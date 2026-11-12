@@ -1,0 +1,972 @@
+#include <ryo/compiler/driver.hpp>
+#include <ryo/compiler/lexer.hpp>
+#include <ryo/compiler/parser.hpp>
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+namespace {
+
+class TemporaryPackage {
+public:
+    TemporaryPackage()
+    {
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        path_ = std::filesystem::temp_directory_path() / ("ryo-driver-test-" + std::to_string(stamp));
+        std::filesystem::create_directories(path_);
+    }
+
+    ~TemporaryPackage()
+    {
+        std::error_code error;
+        std::filesystem::remove_all(path_, error);
+    }
+
+    [[nodiscard]] const std::filesystem::path &path() const
+    {
+        return path_;
+    }
+
+private:
+    std::filesystem::path path_;
+};
+
+} // namespace
+
+TEST_CASE("driver rejects a missing package directory")
+{
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = "/tmp/ryo-package-that-does-not-exist",
+        .output = "/tmp/ryo-output",
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "package directory does not exist");
+}
+
+TEST_CASE("driver rejects a package without source files")
+{
+    TemporaryPackage package;
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .output = package.path() / "out",
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "package contains no non-hidden .ryo source files");
+}
+
+TEST_CASE("driver validates the package header before compilation")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << "func main() {}\n";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .output = package.path() / "out",
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().line == 1);
+    CHECK(result.diagnostics.front().column == 1);
+    CHECK(result.diagnostics.front().message == "source file must begin with `package main`");
+}
+
+TEST_CASE("driver reports declaration errors after parsing")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo")
+        << "package main\n"
+           "type Item struct { id int; id bool }\n"
+           "func main() {}\n";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "duplicate structure field `id`");
+}
+
+TEST_CASE("HIR dump shows resolved semantic operations")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct { id int }
+func main() {
+    item := new(Item{id: 1})
+    drop(item)
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .emit_hir = true,
+    });
+
+    CHECK(result.debug_output.find("item: Item") != std::string::npos);
+    CHECK(result.debug_output.find("new(Item{field#") != std::string::npos);
+    CHECK(result.debug_output.find("drop(item)") != std::string::npos);
+    CHECK(result.debug_output.find("child[0]") == std::string::npos);
+}
+
+TEST_CASE("driver rejects recursive value types")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo")
+        << "package main\n"
+           "type Node struct { next Node }\n"
+           "func main() {}\n";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "recursive type definition involving `Node`");
+}
+
+TEST_CASE("driver requires exactly one valid main function")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo")
+        << "package main\n"
+           "func helper() {}\n";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message
+        == "compilation unit must define exactly one `main` function");
+}
+
+TEST_CASE("driver rejects an expression with incompatible operand types")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+func main() {
+    value := true + 1
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "arithmetic operators require `int` operands");
+}
+
+TEST_CASE("driver rejects non-location assignment targets")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+func main() {
+    1 = 2
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "assignment target is not a location");
+}
+
+TEST_CASE("semantic diagnostics retain the source span")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct {
+    id int
+}
+
+func main() {
+    item := Item{missing: 1}
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() >= 1);
+    CHECK(result.diagnostics.front().message == "unknown structure field `missing`");
+    CHECK(result.diagnostics.front().line == 7);
+    CHECK(result.diagnostics.front().column > 1);
+    CHECK(result.diagnostics.front().source != nullptr);
+    CHECK(result.diagnostics.front().span.has_value());
+}
+
+TEST_CASE("driver rejects use after Owned move")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct {
+    id int
+}
+
+func main() {
+    first := new(Item{id: 1})
+    second := first
+    value := first.id
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "use of moved value `first`");
+}
+
+TEST_CASE("driver rejects use after explicit drop")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct {
+    id int
+}
+
+func main() {
+    item := new(Item{id: 1})
+    drop(item)
+    value := item.id
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "use of dropped value `item`");
+}
+
+TEST_CASE("driver rejects conflicting Borrows")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct {
+    id int
+}
+
+func main() {
+    item := new(Item{id: 1})
+    read := &item
+    edit := &mut item
+    value := read.id
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "Borrow conflicts with an active Borrow");
+}
+
+TEST_CASE("driver consumes an Owned value receiver")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct {
+    id int
+}
+
+func (item Item) Consume() int {
+    return item.id
+}
+
+func main() {
+    item := new(Item{id: 1})
+    item.Consume()
+    value := item.id
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "use of moved value `item`");
+}
+
+TEST_CASE("driver rejects dropping a borrowed value")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct {
+    id int
+}
+
+func main() {
+    item := new(Item{id: 1})
+    read := &item
+    drop(item)
+    value := read.id
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "cannot drop a value while a Borrow is active");
+}
+
+TEST_CASE("driver applies automatic mutable method Borrows")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct {
+    id int
+}
+
+func (item &mut Item) SetID(value int) {
+    item.id = value
+}
+
+func main() {
+    item := new(Item{id: 1})
+    read := &item
+    item.SetID(2)
+    value := read.id
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "Borrow conflicts with an active Borrow");
+}
+
+TEST_CASE("driver rejects direct field access while borrowed")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct {
+    id int
+}
+
+func main() {
+    item := new(Item{id: 1})
+    read := &item
+    item.id = 2
+    value := read.id
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "assignment conflicts with an active Borrow");
+}
+
+TEST_CASE("driver preserves copied shared Borrows")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct {
+    id int
+}
+
+func main() {
+    item := new(Item{id: 1})
+    first := &item
+    second := first
+    item.id = 2
+    value := second.id
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "assignment conflicts with an active Borrow");
+}
+
+TEST_CASE("driver moves exclusive Borrows")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct {
+    id int
+}
+
+func main() {
+    item := new(Item{id: 1})
+    first := &mut item
+    second := first
+    item.id = 2
+    value := second.id
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "assignment conflicts with an active Borrow");
+}
+
+TEST_CASE("driver rejects divergent Owner states at an if merge")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct {
+    id int
+}
+
+func main() {
+    item := new(Item{id: 1})
+    if true {
+        drop(item)
+    } else {
+        value := item.id
+    }
+    value := item.id
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 2);
+    CHECK(result.diagnostics[0].message == "Owner state differs between `if` branches");
+    CHECK(result.diagnostics[1].message == "use of moved value `item`");
+}
+
+TEST_CASE("Borrow return summaries preserve caller dependencies")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct { id int }
+
+func identity(item &Item) &Item {
+    return item
+}
+
+func main() {
+    item := new(Item{id: 1})
+    view := identity(&item)
+    item.id = 2
+    value := view.id
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "assignment conflicts with an active Borrow");
+}
+
+TEST_CASE("Borrow fields preserve their source dependency")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct { id int }
+type View struct { item &Item }
+
+func main() {
+    item := new(Item{id: 1})
+    view := new(View{item: &item})
+    item.id = 2
+    value := view.item.id
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "assignment conflicts with an active Borrow");
+}
+
+TEST_CASE("Borrow return summaries reject local sources")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct { id int }
+
+func invalid() &Item {
+    item := new(Item{id: 1})
+    return &item
+}
+
+func main() {}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message
+        == "returned Borrow depends on a local or Owned parameter");
+}
+
+TEST_CASE("Drop effect analysis rejects allocation and recursive destruction")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct { id int }
+
+func (item &mut Item) Drop() {
+    nested := new(Item{id: 2})
+}
+
+func main() {
+    item := new(Item{id: 1})
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 2);
+    CHECK(result.diagnostics.front().message
+        == "Drop method has forbidden transitive effects");
+    CHECK(result.diagnostics.back().message == "Drop call graph contains a cycle");
+}
+
+TEST_CASE("check-unsafe rejects an untraceable raw pointer")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct { id int }
+
+func read(pointer *Item) int {
+    return (*pointer).id
+}
+
+func main() {}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .check_unsafe = true,
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "-check-unsafe cannot trace the raw-pointer source");
+}
+
+TEST_CASE("check-unsafe rejects raw-pointer access overlapping a Borrow")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct { id int }
+
+func main() {
+    item := new(Item{id: 1})
+    view := &item
+    pointer := addr(item)
+    value := (*pointer).id
+    value2 := view.id
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .check_unsafe = true,
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message
+        == "-check-unsafe cannot prove raw-pointer access is Borrow-compatible");
+}
+
+TEST_CASE("driver rejects divergent Owner state at a while back edge")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct {
+    id int
+}
+
+func main() {
+    item := new(Item{id: 1})
+    while true {
+        drop(item)
+    }
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "Owner state differs across a `while` back edge");
+}
+
+TEST_CASE("driver reports lexical errors before the frontend boundary")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << "package main\nfunc main() { @ }\n";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .output = package.path() / "out",
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().line == 2);
+    CHECK(result.diagnostics.front().column == 15);
+    CHECK(result.diagnostics.front().message == "invalid character in source");
+}
+
+TEST_CASE("lexer rejects the removed question mark operator")
+{
+    const auto result = ryo::compiler::Lexer { }.lex("?");
+
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().line == 1);
+    CHECK(result.diagnostics.front().column == 1);
+    CHECK(result.diagnostics.front().message == "invalid character in source");
+}
+
+TEST_CASE("lexer inserts semicolons and recognizes compound operators")
+{
+    const auto result = ryo::compiler::Lexer { }.lex(
+        "package main\nfunc main() {\nvalue := &mut item\nreturn\n}\n");
+
+    CHECK(result.diagnostics.empty());
+    CHECK(std::count_if(result.tokens.begin(), result.tokens.end(), [](const auto &token) {
+        return token.kind == ryo::compiler::TokenKind::Semicolon;
+    }) == 4);
+    CHECK(std::any_of(result.tokens.begin(), result.tokens.end(), [](const auto &token) {
+        return token.lexeme == "&mut";
+    }));
+}
+
+TEST_CASE("lexer inserts a semicolon after a closing brace")
+{
+    const auto result = ryo::compiler::Lexer { }.lex(
+        "package main\ntype Item struct { id int }\nfunc main() {\n    value := Item{id: 1}\n    drop(value)\n}\n");
+
+    REQUIRE(result.diagnostics.empty());
+    const auto semicolon_after_literal = std::adjacent_find(result.tokens.begin(), result.tokens.end(),
+        [](const auto &left, const auto &right) {
+            return left.lexeme == "}" && right.kind == ryo::compiler::TokenKind::Semicolon;
+        });
+    CHECK(semicolon_after_literal != result.tokens.end());
+}
+
+TEST_CASE("lexer inserts a semicolon after break and continue")
+{
+    const auto result = ryo::compiler::Lexer { }.lex(
+        "package main\nfunc main() {\nwhile true {\n    continue\n    break\n}\n}\n");
+
+    CHECK(result.diagnostics.empty());
+    CHECK(std::count_if(result.tokens.begin(), result.tokens.end(), [](const auto &token) {
+        return token.kind == ryo::compiler::TokenKind::Semicolon;
+    }) >= 4);
+}
+
+TEST_CASE("parser accepts declarations, ownership syntax, and control flow")
+{
+    const auto lexed = ryo::compiler::Lexer { }.lex(R"ryo(
+package main
+
+type Item struct {
+    id int
+}
+
+type Maybe[T] enum {
+    None
+    Some(T)
+}
+
+func (item &mut Item) SetID(id int) {
+    item.id = id
+}
+
+func main() {
+    item := new(Item{id: 1})
+    item.SetID(2)
+    while true {
+        if item.id > 0 {
+            break
+        } else {
+            continue
+        }
+    }
+    switch Some(item) {
+    case Some(value):
+        drop(value)
+    case None:
+        return
+    }
+    option := Maybe[Item].None
+    converted := int(2)
+}
+)ryo");
+
+    REQUIRE(lexed.diagnostics.empty());
+    const auto parsed = ryo::compiler::parse(lexed.tokens);
+    CHECK(parsed.diagnostics.empty());
+    REQUIRE(parsed.source.has_value());
+    CHECK(parsed.source->declarations.size() == 4);
+}
+
+TEST_CASE("parser reports a missing block delimiter")
+{
+    const auto lexed = ryo::compiler::Lexer { }.lex(
+        "package main\nfunc main() { return\n");
+
+    REQUIRE(lexed.diagnostics.empty());
+    const auto parsed = ryo::compiler::parse(lexed.tokens);
+    REQUIRE(parsed.diagnostics.size() == 1);
+    CHECK(parsed.diagnostics.front().message == "expected `}`");
+}
+
+TEST_CASE("standard-library names are ordinary identifiers")
+{
+    const auto result = ryo::compiler::Lexer { }.lex("Unit Option Result\n");
+
+    CHECK(result.diagnostics.empty());
+    REQUIRE(result.tokens.size() >= 4);
+    CHECK(result.tokens[0].kind == ryo::compiler::TokenKind::Identifier);
+    CHECK(result.tokens[1].kind == ryo::compiler::TokenKind::Identifier);
+    CHECK(result.tokens[2].kind == ryo::compiler::TokenKind::Identifier);
+}
+
+TEST_CASE("panic is a zero-argument Never expression")
+{
+    const auto lexed = ryo::compiler::Lexer { }.lex(
+        "package main\nfunc main() { panic() }\n");
+    REQUIRE(lexed.diagnostics.empty());
+
+    const auto parsed = ryo::compiler::parse(lexed.tokens);
+    REQUIRE(parsed.diagnostics.empty());
+    REQUIRE(parsed.source.has_value());
+    const auto &function = std::get<ryo::compiler::FuncDecl>(
+        parsed.source->declarations.front().value);
+    REQUIRE(function.body.size() == 1);
+    REQUIRE(function.body.front()->expression != nullptr);
+    CHECK(function.body.front()->expression->kind == ryo::compiler::Expr::Kind::Call);
+    REQUIRE(function.body.front()->expression->children.size() == 1);
+    CHECK(function.body.front()->expression->children.front()->kind
+        == ryo::compiler::Expr::Kind::Name);
+    CHECK(function.body.front()->expression->children.front()->value == "panic");
+}
+
+TEST_CASE("Owned field moves are rejected")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Child struct { value int }
+type Parent struct { child Child }
+
+func main() {
+    parent := new(Parent{child: new(Child{value: 1})})
+    child := parent.child
+    drop(child)
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "partial moves are not allowed");
+}
+
+TEST_CASE("MIR lowering drives LLVM ABI classification")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Big struct { a int; b int; c int }
+func (Big) Copy() {}
+
+func read(value &Big) int { return value.a }
+func write(value &mut Big, item int) { value.a = item }
+func consume(value Big) int { return value.a }
+func make() Big { return Big{a: 1, b: 2, c: 3} }
+func transform(value Big) Big { return value }
+
+func main() {
+    item := make()
+    value := read(&item)
+    write(&mut item, value)
+    result := consume(item)
+    transformed := transform(item)
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .emit = ryo::compiler::EmitKind::LlvmIr,
+    });
+
+    REQUIRE(result.success);
+    CHECK(result.debug_output.find("ptr readonly") != std::string::npos);
+    CHECK(result.debug_output.find("ptr noalias") != std::string::npos);
+    CHECK(result.debug_output.find("ptr byval(") != std::string::npos);
+    CHECK(result.debug_output.find("ptr sret(") != std::string::npos);
+}
+
+TEST_CASE("LLVM lowering preserves Copy enum layout and switch semantics")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Choice enum { Number(int); Empty }
+func (Choice) Copy() {}
+
+func inspect(value Choice) int {
+    switch value {
+    case Number(number):
+        return number
+    case Empty:
+        return 0
+    }
+}
+
+func main() {
+    choice := Number(7)
+    result := inspect(choice)
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .emit = ryo::compiler::EmitKind::LlvmIr,
+    });
+
+    REQUIRE(result.success);
+    CHECK(result.debug_output.find("%ryo.storage.") != std::string::npos);
+    CHECK(result.debug_output.find("{ [0 x i64], [8 x i8] }") != std::string::npos);
+    CHECK(result.debug_output.find("[8 x i8]") != std::string::npos);
+    CHECK(result.debug_output.find("load i64, ptr %enum.payload.address, align 8")
+        != std::string::npos);
+    CHECK(result.debug_output.find("call i64") != std::string::npos);
+}
+
+TEST_CASE("LLVM lowering promotes stack Owned values at ABI boundaries")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct { value int }
+
+func make() Item {
+    return Item{value: 7}
+}
+
+func consume(item Item) int {
+    return item.value
+}
+
+func main() {
+    stack_value := Item{value: 1}
+    first := consume(stack_value)
+    second := make()
+    result := consume(second)
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .emit = ryo::compiler::EmitKind::LlvmIr,
+    });
+
+    REQUIRE(result.success);
+    CHECK(result.debug_output.find("define internal i64") != std::string::npos);
+    CHECK(result.debug_output.find("ptr sret") != std::string::npos);
+    CHECK(result.debug_output.find("call ptr @ryo_alloc") != std::string::npos);
+}
+
+TEST_CASE("LLVM ABI classification follows the selected target ABI")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Pair struct { left int; right int }
+func (Pair) Copy() {}
+func take(value Pair) int { return value.left }
+func main() {
+    pair := Pair{left: 1, right: 2}
+    result := take(pair)
+}
+)ryo";
+
+    const auto arm64 = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .emit = ryo::compiler::EmitKind::LlvmIr,
+        .target_triple = "aarch64-apple-macosx",
+    });
+    REQUIRE(arm64.success);
+    CHECK(arm64.debug_output.find("define internal i64 @ryo_fn_1(%ryo.storage.")
+        != std::string::npos);
+    CHECK(arm64.debug_output.find("byval(%ryo.storage.") == std::string::npos);
+
+    const auto windows = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .emit = ryo::compiler::EmitKind::LlvmIr,
+        .target_triple = "x86_64-pc-windows-msvc",
+    });
+    REQUIRE(windows.success);
+    CHECK(windows.debug_output.find("define internal i64 @ryo_fn_1(ptr byval(%ryo.storage.")
+        != std::string::npos);
+
+    const auto sysv = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .emit = ryo::compiler::EmitKind::LlvmIr,
+        .target_triple = "x86_64-unknown-linux-gnu",
+    });
+    REQUIRE(sysv.success);
+    CHECK(sysv.debug_output.find("define internal i64 @ryo_fn_1(%ryo.storage.")
+        != std::string::npos);
+}

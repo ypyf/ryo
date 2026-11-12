@@ -1,0 +1,10 @@
+package main
+
+type Child struct{ value int }
+
+type Parent struct{ child Child }
+
+func main() {
+	parent := Parent{child: Child{value: 1}}
+	drop(parent.child)
+}

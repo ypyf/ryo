@@ -1,0 +1,100 @@
+#include <ryo/compiler/driver.hpp>
+
+#include <doctest/doctest.h>
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+
+namespace {
+
+class TemporaryPackage {
+public:
+    TemporaryPackage()
+    {
+        path_ = std::filesystem::temp_directory_path()
+            / ("ryo-semantic-test-" + std::to_string(
+                std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::filesystem::create_directories(path_);
+    }
+
+    ~TemporaryPackage()
+    {
+        std::error_code error;
+        std::filesystem::remove_all(path_, error);
+    }
+
+    [[nodiscard]] const std::filesystem::path &path() const { return path_; }
+
+private:
+    std::filesystem::path path_;
+};
+
+}
+
+TEST_CASE("Copy marker permits copying and rejects explicit Drop")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo")
+        << "package main\n"
+        << "type Point struct { x int }\n"
+        << "func (Point) Copy() {}\n"
+        << "func main() { p := Point{x: 1}; q := p; drop(q) }\n";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    REQUIRE_FALSE(result.diagnostics.empty());
+    CHECK(result.diagnostics.back().message == "cannot drop a Copy value");
+}
+
+TEST_CASE("user-defined structures are Move-only without a Copy marker")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo")
+        << "package main\n"
+        << "type Item struct { id int }\n"
+        << "func main() { item := new(Item{id: 1}); other := item; drop(item); drop(other) }\n";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    REQUIRE_FALSE(result.diagnostics.empty());
+    CHECK(result.diagnostics.front().message.find("moved value") != std::string::npos);
+}
+
+TEST_CASE("Copy generic enum constraints reject Move-only arguments")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo")
+        << "package main\n"
+        << "type Maybe[T: Copy] enum { None; Some(T) }\n"
+        << "type Item struct { id int }\n"
+        << "func consume(value Maybe[Item]) {}\n"
+        << "func main() {}\n";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    REQUIRE_FALSE(result.diagnostics.empty());
+    CHECK(result.diagnostics.front().message.find("Copy constraint") != std::string::npos);
+}
+
+TEST_CASE("Move-only enum values reject use after move")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo")
+        << "package main\n"
+        << "type Choice enum { Number(int); Empty }\n"
+        << "func main() { first := Number(1); second := first; value := first }\n";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "use of moved value `first`");
+}

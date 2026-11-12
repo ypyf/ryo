@@ -1,0 +1,68 @@
+cmake_minimum_required(VERSION 3.28)
+
+if (APPLE)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "15.0")
+endif ()
+
+project(ryo LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON) # Generate the compile_commands.json file for clangd
+
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
+
+if (CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
+    include(CTest)
+    if (BUILD_TESTING)
+        add_subdirectory(Tests)
+    endif ()
+endif ()
+
+if (NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Debug)
+endif ()
+
+add_library(project_options INTERFACE)
+target_compile_features(project_options INTERFACE cxx_std_23)
+
+option(ENABLE_NO_EXCEPTIONS "Disable exceptions" ON)
+option(ENABLE_NO_RTTI "Disable RTTI" ON)
+option(ENABLE_SANITIZER "Enable sanitizer" OFF)
+
+if (ENABLE_NO_EXCEPTIONS)
+    target_compile_options(project_options INTERFACE
+        $<$<CXX_COMPILER_ID:GNU,Clang>:-fno-exceptions>
+        $<$<CXX_COMPILER_ID:MSVC>:/EHs-c->
+    )
+endif ()
+
+if (ENABLE_NO_RTTI)
+    target_compile_options(project_options INTERFACE
+        $<$<CXX_COMPILER_ID:GNU,Clang>:-fno-rtti>
+        $<$<CXX_COMPILER_ID:MSVC>:/GR->
+    )
+endif ()
+
+if (ENABLE_SANITIZER)
+    target_compile_options(project_options INTERFACE
+        $<$<CONFIG:Debug>:-fsanitize=address,undefined -fno-omit-frame-pointer>
+    )
+    target_link_options(project_options INTERFACE
+        $<$<CONFIG:Debug>:-fsanitize=address,undefined>
+    )
+endif ()
+
+if (MSVC)
+    target_compile_options(project_options INTERFACE /W4)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(project_options INTERFACE -Wall -Wextra -Wpedantic -Werror)
+endif ()
+
+add_subdirectory(vendor)
+add_subdirectory(Runtime)
+add_subdirectory(Compiler)
+add_subdirectory(Main)

@@ -1,0 +1,154 @@
+#pragma once
+
+#include <cstddef>
+#include <memory>
+#include <optional>
+#include <string>
+#include <variant>
+#include <vector>
+
+#include <ryo/compiler/lexer.hpp>
+
+namespace ryo::compiler {
+
+struct SourceSpan {
+    std::size_t file_index = 0;
+    std::size_t begin_offset = 0;
+    std::size_t end_offset = 0;
+};
+
+struct TypeExpr {
+    enum class Kind {
+        Named,
+        Pointer,
+        Borrow,
+        MutableBorrow,
+        Unit,
+        Never,
+    } kind = Kind::Named;
+    std::string name;
+    std::vector<TypeExpr> arguments;
+    SourceSpan span;
+};
+
+struct Expr {
+    enum class Kind {
+        Integer,
+        String,
+        Boolean,
+        Unit,
+        Name,
+        Selector,
+        StructLiteral,
+        Unary,
+        Binary,
+        Call,
+    } kind = Kind::Name;
+    std::string value;
+    std::vector<std::string> names;
+    std::vector<TypeExpr> type_arguments;
+    std::vector<std::unique_ptr<Expr>> children;
+    SourceSpan span;
+};
+
+struct Stmt;
+using StmtPtr = std::unique_ptr<Stmt>;
+using ExprPtr = std::unique_ptr<Expr>;
+
+struct SwitchCase {
+    std::string variant;
+    std::optional<std::string> binding;
+    std::vector<StmtPtr> body;
+};
+
+struct Stmt {
+    enum class Kind {
+        Local,
+        Assignment,
+        Expression,
+        If,
+        While,
+        Switch,
+        Break,
+        Continue,
+        Return,
+    } kind = Kind::Expression;
+    std::string name;
+    ExprPtr expression;
+    ExprPtr second_expression;
+    std::vector<StmtPtr> body;
+    std::vector<StmtPtr> else_body;
+    std::vector<SwitchCase> cases;
+    SourceSpan span;
+};
+
+struct FieldDecl {
+    bool is_private = false;
+    std::string name;
+    TypeExpr type;
+    SourceSpan span;
+};
+
+struct VariantDecl {
+    bool is_private = false;
+    std::string name;
+    std::optional<TypeExpr> payload;
+    SourceSpan span;
+};
+
+struct Parameter {
+    std::string name;
+    TypeExpr type;
+    SourceSpan span;
+};
+
+struct TypeDecl {
+    enum class Kind {
+        Struct,
+        Enum,
+        Alias,
+        NewType,
+    } kind = Kind::Struct;
+    bool is_private = false;
+    std::string name;
+    std::vector<std::string> parameters;
+    std::vector<std::string> copy_parameters;
+    std::vector<FieldDecl> fields;
+    std::vector<VariantDecl> variants;
+    std::optional<TypeExpr> underlying;
+    SourceSpan span;
+};
+
+struct FuncDecl {
+    bool is_private = false;
+    std::optional<Parameter> receiver;
+    std::string name;
+    std::vector<Parameter> parameters;
+    std::optional<TypeExpr> return_type;
+    std::vector<StmtPtr> body;
+    SourceSpan span;
+};
+
+struct TopDecl {
+    std::variant<TypeDecl, FuncDecl> value;
+};
+
+struct SourceFile {
+    std::size_t file_index = 0;
+    std::vector<TopDecl> declarations;
+};
+
+struct ParseDiagnostic {
+    std::size_t line = 0;
+    std::size_t column = 0;
+    std::string message;
+};
+
+struct ParseResult {
+    std::optional<SourceFile> source;
+    std::vector<ParseDiagnostic> diagnostics;
+};
+
+[[nodiscard]] ParseResult parse(const std::vector<Token> &tokens);
+
+} // namespace ryo::compiler

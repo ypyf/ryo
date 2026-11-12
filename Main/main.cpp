@@ -1,0 +1,316 @@
+#include <ryo/compiler/driver.hpp>
+
+#include <llvm/Support/Program.h>
+
+#include <cstdlib>
+#include <algorithm>
+#include <filesystem>
+#include <iomanip>
+#include <iostream>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace {
+
+using ryo::compiler::CompileOptions;
+using ryo::compiler::EmitKind;
+
+struct CommandLine {
+    enum class Kind {
+        Build,
+        Run,
+        Help,
+        Version,
+    } kind = Kind::Help;
+    CompileOptions compile;
+    std::vector<std::string> program_arguments;
+};
+
+struct ParseResult {
+    bool success = false;
+    CommandLine command;
+    std::string error;
+};
+
+void print_help(std::ostream &output)
+{
+    output << "Usage: ryo <command> [arguments]\n\n"
+              "Commands:\n"
+              "  build                  Compile the package in the current directory\n"
+              "  run                    Compile and run the package\n"
+              "  help                   Show this help\n"
+              "  version                Show the compiler version\n\n"
+              "Build flags:\n"
+              "  -o <path>              Write the output to path\n"
+              "  --emit=llvm-ir         Emit LLVM IR\n"
+              "  --emit=obj             Emit an object file\n"
+              "  --emit=executable      Emit an executable (default)\n"
+              "  --target=<triple>      Select the LLVM target (default host)\n"
+              "  -check-unsafe          Prove raw-pointer operations statically\n"
+              "  -panic=unwind|abort    Select compilation-unit panic mode (default abort)\n"
+              "  --emit-hir             Dump Typed HIR after type checking\n"
+              "  --emit-mir=<STAGE>[,<STAGE>...]\n"
+              "                         Dump MIR at stages: initial, owner, borrow, drop,\n"
+              "                         cleanup, verified (default verified)\n"
+              "  --dump-on-error       Dump failing MIR stage to stderr (default)\n"
+              "  --no-dump-on-error    Disable automatic MIR dump on error\n"
+              "  -h, --help             Show this help\n";
+}
+
+ParseResult parse_command_line(int argc, char **argv)
+{
+    ParseResult result;
+    if (argc < 2) {
+        result.command.kind = CommandLine::Kind::Help;
+        result.success = true;
+        return result;
+    }
+
+    const std::string_view command(argv[1]);
+    if (command == "help" || command == "--help" || command == "-h") {
+        result.command.kind = CommandLine::Kind::Help;
+        result.success = true;
+        return result;
+    }
+    if (command == "version" || command == "--version") {
+        result.command.kind = CommandLine::Kind::Version;
+        result.success = true;
+        return result;
+    }
+    if (command != "build" && command != "run") {
+        result.error = "unknown command: " + std::string(command);
+        return result;
+    }
+
+    result.command.kind = command == "run" ? CommandLine::Kind::Run
+                                            : CommandLine::Kind::Build;
+    std::error_code current_path_error;
+    result.command.compile.package_directory = std::filesystem::current_path(current_path_error);
+    if (current_path_error) {
+        result.error = "cannot determine current directory: " + current_path_error.message();
+        return result;
+    }
+    bool package_seen = false;
+
+    for (int index = 2; index < argc; ++index) {
+        const std::string_view argument(argv[index]);
+        if (argument == "--") {
+            if (result.command.kind != CommandLine::Kind::Run) {
+                result.error = "`--` is only valid with `run`";
+                return result;
+            }
+            for (++index; index < argc; ++index) {
+                result.command.program_arguments.emplace_back(argv[index]);
+            }
+            break;
+        }
+        if (argument == "--help" || argument == "-h") {
+            result.command.kind = CommandLine::Kind::Help;
+            continue;
+        }
+        if (argument == "-check-unsafe" || argument == "--check-unsafe") {
+            result.command.compile.check_unsafe = true;
+            continue;
+        }
+        if (argument == "-panic=unwind") {
+            result.command.compile.panic_mode = ryo::compiler::PanicMode::Unwind;
+            continue;
+        }
+        if (argument == "-panic=abort") {
+            result.command.compile.panic_mode = ryo::compiler::PanicMode::Abort;
+            continue;
+        }
+        if (argument == "--emit-hir") {
+            result.command.compile.emit_hir = true;
+            continue;
+        }
+        if (argument == "--emit-mir") {
+            result.command.compile.emit_mir_requested = true;
+            result.command.compile.emit_mir = { ryo::compiler::MirDumpStage::Verified };
+            continue;
+        }
+        if (argument == "--dump-on-error") {
+            result.command.compile.dump_on_error = true;
+            continue;
+        }
+        if (argument == "--no-dump-on-error") {
+            result.command.compile.dump_on_error = false;
+            continue;
+        }
+        if (argument.starts_with("--emit-mir=")) {
+            result.command.compile.emit_mir_requested = true;
+            const auto value = argument.substr(11);
+            std::size_t start = 0;
+            while (start <= value.size()) {
+                const auto end = value.find(',', start);
+                const auto name = value.substr(start, end == std::string_view::npos
+                    ? value.size() - start : end - start);
+                const auto stage = [&]() -> std::optional<ryo::compiler::MirDumpStage> {
+                    using Stage = ryo::compiler::MirDumpStage;
+                    if (name == "initial") return Stage::Initial;
+                    if (name == "owner") return Stage::Owner;
+                    if (name == "borrow") return Stage::Borrow;
+                    if (name == "drop") return Stage::Drop;
+                    if (name == "cleanup") return Stage::Cleanup;
+                    if (name == "verified") return Stage::Verified;
+                    return std::nullopt;
+                }();
+                if (!stage.has_value()) {
+                    result.error = "unknown MIR dump stage: " + std::string(name);
+                    return result;
+                }
+                result.command.compile.emit_mir.push_back(*stage);
+                if (end == std::string_view::npos) break;
+                start = end + 1;
+            }
+            continue;
+        }
+        if (argument.starts_with("-panic=")) {
+            result.error = "unknown panic mode: " + std::string(argument.substr(7));
+            return result;
+        }
+        if (argument == "--target") {
+            if (index + 1 >= argc) {
+                result.error = "--target requires a target triple";
+                return result;
+            }
+            result.command.compile.target_triple = argv[++index];
+            continue;
+        }
+        if (argument.starts_with("--target=")) {
+            result.command.compile.target_triple = argument.substr(9);
+            if (result.command.compile.target_triple.empty()) {
+                result.error = "--target requires a target triple";
+                return result;
+            }
+            continue;
+        }
+        if (argument == "-o") {
+            if (++index >= argc) {
+                result.error = "-o requires an output path";
+                return result;
+            }
+            result.command.compile.output = argv[index];
+            continue;
+        }
+        if (argument.starts_with("-o=") || (argument.size() > 2 && argument.starts_with("-o"))) {
+            result.command.compile.output = argument.starts_with("-o=")
+                ? argument.substr(3)
+                : argument.substr(2);
+            if (result.command.compile.output.empty()) {
+                result.error = "-o requires an output path";
+                return result;
+            }
+            continue;
+        }
+        if (argument.starts_with("--emit=")) {
+            const auto value = argument.substr(7);
+            if (value == "llvm-ir") {
+                result.command.compile.emit = EmitKind::LlvmIr;
+            } else if (value == "obj") {
+                result.command.compile.emit = EmitKind::Object;
+            } else if (value == "executable" || value == "exe") {
+                result.command.compile.emit = EmitKind::Executable;
+            } else {
+                result.error = "unknown emit kind: " + std::string(value);
+                return result;
+            }
+            continue;
+        }
+        if (!argument.empty() && argument.front() == '-') {
+            result.error = "unknown option: " + std::string(argument);
+            return result;
+        }
+        if (package_seen) {
+            result.error = "multiple package arguments were provided";
+            return result;
+        }
+        result.command.compile.package_directory = argument;
+        package_seen = true;
+    }
+
+    if (result.command.kind == CommandLine::Kind::Run) {
+        result.command.compile.emit = EmitKind::Executable;
+    }
+    result.success = true;
+    return result;
+}
+
+void print_diagnostic(const ryo::compiler::Diagnostic &diagnostic)
+{
+    if (!diagnostic.file.empty()) {
+        std::cerr << diagnostic.file.string();
+        if (diagnostic.line != 0) {
+            std::cerr << ':' << diagnostic.line << ':' << diagnostic.column;
+        }
+        std::cerr << ": ";
+    }
+    std::cerr << diagnostic.message << '\n';
+    if (!diagnostic.source || !diagnostic.span.has_value()) return;
+
+    const auto &source = *diagnostic.source;
+    const auto offset = std::min(diagnostic.span->begin_offset, source.size());
+    const auto line_start = source.rfind('\n', offset == 0 ? 0 : offset - 1);
+    const auto line_begin = line_start == std::string::npos ? 0 : line_start + 1;
+    const auto line_end = source.find('\n', offset);
+    const auto line_limit = line_end == std::string::npos ? source.size() : line_end;
+    const auto line_text = source.substr(line_begin, line_limit - line_begin);
+    const auto width = std::to_string(diagnostic.line).size();
+    const auto caret_column = offset - line_begin;
+    const auto end = std::min(diagnostic.span->end_offset, line_limit);
+    const auto caret_width = std::max<std::size_t>(1, end > offset ? end - offset : 1);
+    std::cerr << std::string(width, ' ') << " |\n"
+              << std::setw(static_cast<int>(width)) << diagnostic.line << " | " << line_text << '\n'
+              << std::string(width, ' ') << " | " << std::string(caret_column, ' ')
+              << std::string(caret_width, '^') << '\n';
+}
+
+} // namespace
+
+int main(int argc, char **argv)
+{
+    const auto parsed = parse_command_line(argc, argv);
+    if (!parsed.success) {
+        std::cerr << "ryo: " << parsed.error << "\n\n";
+        print_help(std::cerr);
+        return EXIT_FAILURE;
+    }
+    if (parsed.command.kind == CommandLine::Kind::Help) {
+        print_help(std::cout);
+        return EXIT_SUCCESS;
+    }
+    if (parsed.command.kind == CommandLine::Kind::Version) {
+        std::cout << "ryo 0.1.0\n";
+        return EXIT_SUCCESS;
+    }
+
+    const auto result = ryo::compiler::Driver { }.compile(parsed.command.compile);
+    if (!result.debug_output.empty()) std::cout << result.debug_output;
+    if (!result.error_dump.empty()) std::cerr << result.error_dump;
+    for (const auto &diagnostic : result.diagnostics) {
+        print_diagnostic(diagnostic);
+    }
+    if (!result.success) return EXIT_FAILURE;
+    if (parsed.command.kind != CommandLine::Kind::Run) return EXIT_SUCCESS;
+    if (result.output_path.empty()) {
+        std::cerr << "ryo: compiler did not produce an executable path\n";
+        return EXIT_FAILURE;
+    }
+
+    std::vector<std::string> argument_storage;
+    argument_storage.reserve(parsed.command.program_arguments.size() + 1);
+    argument_storage.push_back(result.output_path.string());
+    for (const auto &argument : parsed.command.program_arguments) {
+        argument_storage.push_back(argument);
+    }
+    std::vector<llvm::StringRef> arguments;
+    arguments.reserve(argument_storage.size());
+    for (const auto &argument : argument_storage) arguments.emplace_back(argument);
+    const auto status = llvm::sys::ExecuteAndWait(argument_storage.front(), arguments);
+    if (status < 0) {
+        std::cerr << "ryo: failed to run " << result.output_path.string() << '\n';
+        return EXIT_FAILURE;
+    }
+    return status;
+}
