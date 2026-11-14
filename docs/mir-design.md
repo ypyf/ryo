@@ -22,7 +22,7 @@ Slot {
 
 Slot roots and projections refer to HIR declarations and canonical types. A Slot's type is the type after applying its projection path. Owned values use Slots so initialization, assignment, Move, Drop, and cleanup are explicit. Raw pointer values are SSA values; a dereference through one is represented by an `indirect` Slot root with the pointer SSA value recorded as its address source.
 
-MIR instructions represent constants, reads, Copy, Move, initialization, assignment, field access, Borrow creation and reborrow, raw address creation and dereference, structure and enum construction, allocation, calls, conversion, Drop, release, and cleanup. Every instruction records its result and destination when present, operand IDs, resolved type, effects, and source span. Calls refer to a resolved `FunctionId` and retain the checked call signature.
+MIR instructions represent constants, reads, Copy, Move, initialization, assignment, field access, Borrow creation and reborrow, raw address creation and dereference, structure and enum construction, allocation, calls, conversion, print, Drop, release, and cleanup. Every instruction records its result and destination when present, operand IDs, resolved type, effects, and source span. Calls refer to a resolved `FunctionId` and retain the checked call signature. The typed print operation reads its operand without moving it and carries output/blocking effects. Its source-level contract is defined in [Print](print.md).
 
 Terminator kinds are:
 

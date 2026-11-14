@@ -133,6 +133,10 @@ private:
     [[nodiscard]] static std::string type_key(const TypeExpr &type);
 
     const std::vector<SourceFile> &files_;
+    // Core declarations are compiler-owned and are available without a module
+    // import. They participate in ordinary type lookup just like source
+    // declarations, but are never emitted as user source declarations.
+    std::vector<TypeDecl> core_types_;
     std::vector<SemanticDiagnostic> diagnostics_;
     std::unordered_map<std::string, TypeRef> types_;
     std::unordered_map<std::string, FunctionRef> functions_;

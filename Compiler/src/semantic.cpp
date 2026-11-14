@@ -39,6 +39,37 @@ struct SpanScope {
 SemanticAnalyzer::SemanticAnalyzer(const std::vector<SourceFile> &files)
     : files_(files)
 {
+    for (const auto name : { "int", "bool", "string", "u8" }) {
+        TypeDecl scalar;
+        scalar.kind = TypeDecl::Kind::NewType;
+        scalar.name = name;
+        core_types_.push_back(std::move(scalar));
+    }
+
+    TypeDecl vec;
+    vec.kind = TypeDecl::Kind::Struct;
+    vec.name = "Vec";
+    vec.parameters.push_back("T");
+    core_types_.push_back(std::move(vec));
+
+    TypeDecl result;
+    result.kind = TypeDecl::Kind::Enum;
+    result.name = "Result";
+    result.parameters = { "T", "E" };
+    result.parameter_constraints.resize(2);
+    result.variants.push_back({ false, "Ok", named_type("T"), { } });
+    result.variants.push_back({ false, "Err", named_type("E"), { } });
+    core_types_.push_back(std::move(result));
+
+    for (const auto &type : core_types_) {
+        types_.emplace(type.name, TypeRef { &type, 0 });
+        type_parameter_counts_.emplace(type.name, type.parameters.size());
+        if (type.kind == TypeDecl::Kind::Enum) {
+            for (const auto &variant : type.variants) {
+                variants_[variant.name].push_back({ &type, &variant, 0 });
+            }
+        }
+    }
 }
 
 SemanticResult SemanticAnalyzer::analyze() {
@@ -89,8 +120,10 @@ void SemanticAnalyzer::collect_declarations() {
         for (std::size_t file_index = 0; file_index < files_.size(); ++file_index) {
             for (const auto &top : files_[file_index].declarations) {
                 if (const auto *type = std::get_if<TypeDecl>(&top.value)) {
-                    if (type->name == "Copy") {
-                        report(file_index, "`Copy` is reserved for the compiler marker");
+                    if (type->name == "Copy" || type->name == "int" || type->name == "bool"
+                        || type->name == "string" || type->name == "u8" || type->name == "Vec"
+                        || type->name == "Result") {
+                        report(file_index, "`" + type->name + "` is reserved by the core environment");
                         continue;
                     }
                     if (types_.contains(type->name) || functions_.contains(type->name)) {
@@ -117,7 +150,8 @@ void SemanticAnalyzer::collect_declarations() {
                         }
                     }
                 } else {
-                    if (types_.contains(function.name) || functions_.contains(function.name)) {
+                    if (function.name == "print" || types_.contains(function.name)
+                        || functions_.contains(function.name)) {
                         report(file_index, "duplicate top-level declaration `" + function.name + "`");
                     } else {
                         functions_.emplace(function.name, FunctionRef { &function, file_index });
@@ -366,7 +400,8 @@ void SemanticAnalyzer::validate_type(const TypeExpr &type, std::size_t file_inde
         const bool is_parameter = std::find(parameters.begin(), parameters.end(), type.name)
             != parameters.end();
         const auto declaration = types_.find(type.name);
-        if (type.name != "int" && type.name != "bool" && type.name != "string" && type.name != "Copy"
+        if (type.name != "int" && type.name != "bool" && type.name != "u8"
+            && type.name != "string" && type.name != "Copy" && type.name != "Vec"
             && !is_parameter && declaration == types_.end()) {
             report(file_index, "unknown type `" + type.name + "`");
         }
@@ -748,7 +783,7 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_name(const std::string &name) {
     }
 
 [[nodiscard]] bool SemanticAnalyzer::is_conversion_name(const std::string &name) const {
-        if (name == "int" || name == "bool") {
+        if (name == "int" || name == "bool" || name == "u8") {
             return true;
         }
         const auto found = types_.find(name);
@@ -764,7 +799,8 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_name(const std::string &name) {
         if (normalized.kind != TypeExpr::Kind::Named) {
             return { };
         }
-        if (normalized.name == "int" || normalized.name == "bool") {
+        if (normalized.name == "int" || normalized.name == "bool"
+            || normalized.name == "u8") {
             return normalized.name;
         }
         const auto found = types_.find(normalized.name);
@@ -793,7 +829,8 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_name(const std::string &name) {
         case TypeExpr::Kind::Named:
             break;
         }
-        if (type.name == "int" || type.name == "bool" || type.name == "string") {
+        if (type.name == "int" || type.name == "bool" || type.name == "u8"
+            || type.name == "string") {
             return true;
         }
         if (std::find(copy_parameters.begin(), copy_parameters.end(), type.name)
@@ -1100,9 +1137,19 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
             arguments.push_back(expression.children[index].get());
         }
 
+        if (callee.kind == Expr::Kind::Name) {
+            for (auto scope = scopes_.rbegin(); scope != scopes_.rend(); ++scope) {
+                if (scope->contains(callee.value)) {
+                    report(current_file_, "value `" + callee.value + "` is not callable");
+                    for (const auto *argument : arguments) infer_expression(*argument);
+                    return std::nullopt;
+                }
+            }
+        }
+
         if (callee.kind == Expr::Kind::Name && callee.type_arguments.empty()
             && (callee.value == "panic" || callee.value == "drop" || callee.value == "addr"
-                || callee.value == "new")) {
+                || callee.value == "new" || callee.value == "print")) {
             if (callee.value == "panic") {
                 if (!check_argument_count(arguments, 0)) {
                     for (const auto argument : arguments) infer_expression(*argument);
@@ -1126,6 +1173,9 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
             const auto argument = infer_expression(*arguments.front());
             if (!argument.has_value()) return std::nullopt;
             if (argument->kind == TypeExpr::Kind::Never) return never_type();
+            if (callee.value == "print") {
+                return unit_type();
+            }
             if (callee.value == "drop") {
                 if (!is_location(*arguments.front())) report(current_file_, "`drop` requires a location");
                 else if (is_copy_type(*argument)) report(current_file_, "cannot drop a Copy value");
@@ -1441,6 +1491,20 @@ bool SemanticAnalyzer::same_receiver(const TypeExpr &receiver, const TypeExpr &v
     }
 
 bool SemanticAnalyzer::infer_type_arguments(const TypeExpr &pattern, const TypeExpr &actual, const std::vector<std::string> &parameters, std::vector<TypeExpr> &arguments) const {
+        if (pattern.kind != TypeExpr::Kind::Named && pattern.kind == actual.kind
+            && pattern.arguments.empty()) {
+            const auto parameter = std::find(parameters.begin(), parameters.end(), pattern.name);
+            if (parameter != parameters.end()) {
+                const auto index = static_cast<std::size_t>(parameter - parameters.begin());
+                TypeExpr pointee = actual;
+                pointee.kind = TypeExpr::Kind::Named;
+                if (arguments[index].name.empty()) {
+                    arguments[index] = std::move(pointee);
+                    return true;
+                }
+                return same_type(arguments[index], pointee);
+            }
+        }
         if (pattern.kind == TypeExpr::Kind::Named) {
             const auto parameter = std::find(parameters.begin(), parameters.end(), pattern.name);
             if (parameter != parameters.end() && pattern.arguments.empty()) {
@@ -1473,6 +1537,16 @@ bool SemanticAnalyzer::infer_type_arguments(const TypeExpr &pattern, const TypeE
             }
         }
         TypeExpr result = type;
+        if (type.kind != TypeExpr::Kind::Named && type.arguments.empty()) {
+            const auto parameter = std::find(parameters.begin(), parameters.end(), type.name);
+            if (parameter != parameters.end()) {
+                const auto index = static_cast<std::size_t>(parameter - parameters.begin());
+                if (index < arguments.size()) {
+                    result.name = arguments[index].name;
+                    result.arguments = arguments[index].arguments;
+                }
+            }
+        }
         for (auto &argument : result.arguments) {
             argument = substitute(argument, parameters, arguments);
         }

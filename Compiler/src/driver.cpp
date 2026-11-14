@@ -246,6 +246,10 @@ CompileResult Driver::compile(const CompileOptions &options) const
     auto mir = MirBuilder { }.lower(*hir_verification.verified, {
         .panic_unwind = options.panic_mode == PanicMode::Unwind,
     });
+    for (const auto &diagnostic : monomorphize_mir(mir)) {
+        result.diagnostics.push_back(error(diagnostic, options.package_directory));
+    }
+    if (!result.diagnostics.empty()) return result;
     const auto wants_stage = [&](MirDumpStage stage) {
         if (!options.emit_mir_requested) return false;
         if (options.emit_mir.empty()) return stage == MirDumpStage::Verified;

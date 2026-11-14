@@ -91,6 +91,7 @@ const char *opcode_text(MirOpcode opcode)
     case MirOpcode::Allocate: return "allocate";
     case MirOpcode::TestEnumTag: return "test-enum-tag";
     case MirOpcode::Call: return "call";
+    case MirOpcode::Print: return "print";
     case MirOpcode::Unary: return "unary";
     case MirOpcode::Binary: return "binary";
     case MirOpcode::Convert: return "convert";
@@ -245,6 +246,7 @@ std::string hir_pseudo_expression(const HIRProgram &program, NodeId id)
         + (expression.right.has_value() ? child(*expression.right) : "<missing>") + ")";
     case HIRExpressionKind::Panic: return "panic()";
     case HIRExpressionKind::Drop: return "drop(" + operand() + ")";
+    case HIRExpressionKind::Print: return "print(" + operand() + ")";
     }
     return "<unknown>";
 }

@@ -4,15 +4,18 @@ This document is the formal syntax definition of Ryo. It uses Extended Backus-Na
 
 ## 1. Compilation Units
 
-A compilation unit contains all non-hidden `.ryo` files in one package directory. Every file begins with `package main`. The compilation unit contains exactly one `main` function with no parameters and no return value. Files do not use `import`; declarations in the compilation unit may refer to one another in any order.
+A source file begins with `package main`. No import declaration is defined.
 
 ```ebnf
-source_file ::= "package" "main" statement_terminator { top_decl }
-top_decl   ::= [ "private" ] ( type_decl | func_decl )
+source_file ::= "package" "main" statement_terminator
+                { top_decl [ statement_terminator ] }
+top_decl   ::= [ "private" ] ( type_decl | function_decl | method_decl )
 statement_terminator ::= ";"
 ```
 
-`private` can modify a type, type alias, function, method, structure field, or variant. A declaration without `private` is public. A private declaration is visible in its declaring file and invisible in every other file.
+`private` may precede a type, type alias, function, method, structure field, or
+variant declaration. Its visibility is defined in
+[Compiler Contract](compiler-contract.md).
 
 ## 2. Lexical Forms
 
@@ -34,29 +37,31 @@ Reserved keywords are:
 
 ```text
 package private type struct enum interface func if else while break continue switch case
-return new drop addr panic true false int bool string mut
+return new drop addr panic true false int bool string u8 mut
 ```
 
 `&`, `&mut`, `*`, `:=`, `=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `+`, `-`, `:`, `.`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
 
-At the end of a line, the lexer inserts a semicolon when the last token on that line is an identifier, an integer literal, a string literal, `true`, `false`, `int`, `bool`, `string`, `break`, `continue`, `return`, `)`, `]`, or `}`. An explicit `;` produces the same statement terminator. The final semicolon before a block's `}` may be omitted by the source. Lexing performs semicolon insertion first; the parser then sees both explicit and inserted semicolons as `statement_terminator` tokens.
+At the end of a line, the lexer inserts a semicolon when the last token on that line is an identifier, an integer literal, a string literal, `true`, `false`, `int`, `bool`, `string`, `u8`, `break`, `continue`, `return`, `)`, `]`, or `}`. An explicit `;` produces the same statement terminator. The final semicolon before a block's `}` may be omitted by the source. Lexing performs semicolon insertion first; the parser then sees both explicit and inserted semicolons as `statement_terminator` tokens.
 
 An opening `{` that follows a header ending in an insertion-set token appears on the same line as that header. A line break before that `{` inserts a semicolon and the resulting token sequence is rejected by the grammar. The `struct` and `enum` keywords do not trigger insertion, so their declaration brace may be on the following line. A closing `}` followed by a line break is an insertion point in every context, including a structure declaration and a structure literal. `else` follows the preceding `}` on the same line.
 
-## 3. Type Declarations
+## 3. Declarations
 
 ### 3.1 Type Expressions
 
 ```ebnf
-type_expr      ::= named_type | pointer_type | borrow_type
+type_expr      ::= named_type | pointer_type | borrow_type | unit_type
 named_type     ::= identifier [ "[" type_arg_list "]" ]
-                   | "int" | "bool" | "string"
+                   | "int" | "bool" | "string" | "u8"
 pointer_type   ::= "*" named_type
 borrow_type    ::= "&" named_type | "&mut" named_type
+unit_type      ::= "(" ")"
 type_arg_list  ::= type_expr { "," type_expr }
 ```
 
-`*T` is a raw-pointer type, `&T` is a shared Borrow type, and `&mut T` is an exclusive mutable Borrow type. `int`, `bool`, `string`, `()`, and raw pointers are Copy types. A user-defined structure, enum, or new type is Copy only with its explicit `func (T) Copy() {}` marker and Copy stored values; otherwise an Owned value has unique ownership. Borrow types may occur wherever a `type_expr` is permitted, including fields, variant payloads, generic type arguments, parameters, local declarations, and return types. The compiler infers Borrow dependencies from Owner and Borrow transfer paths. No source syntax declares a dependency. When inference cannot trace a dependency, the Borrow use is a compile-time error and the program uses an Owned transfer or a raw pointer for manual management.
+`*T`, `&T`, and `&mut T` are type forms. Core type names are listed in
+[Core Environment](core-environment.md).
 
 ### 3.2 Structures, Variants, and Type Aliases
 
@@ -76,44 +81,66 @@ field_decl      ::= [ "private" ] identifier type_expr statement_terminator
 variant_decl    ::= [ "private" ] identifier [ "(" type_expr ")" ] statement_terminator
 ```
 
-Structure fields are declared in order. A variant has at most one payload. Enum and interface declarations support type parameters. Type aliases may also declare type parameters and substitute them into their target. Generic functions use the same type-parameter syntax and support interface constraints. A type parameter may be constrained by an interface instantiation that uses itself or an earlier type parameter as an argument. Later type parameters cannot be referenced by an earlier constraint. A type parameter followed by `: Copy` requires every argument at that position to have Copy semantics. A user-defined enum is Copy only when it declares `func (T) Copy() {}` and every instantiated payload is Copy. A parameterized interface substitutes its type arguments into method and embedded-interface declarations. Interfaces remain constraint-only declarations and cannot be used as value types. The following declarations define two parameterized enum types:
+The declaration forms include a new named type (`type Name Existing`), an
+alias (`type Name = Existing`), a parameterized alias, a structure, an enum,
+and an interface:
 
 ```ryo
+type Item struct {
+    id int
+}
+
+type Point struct {
+    x int
+    y int
+}
+
+type UserID int
+type SameItem = Item
+
 type Option[T] enum {
     None
     Some(T)
 }
 
-type Result[T, E] enum {
-    Ok(T)
-    Err(E)
-}
+type ItemOption = Option[Item]
 
-type MaybeCopy[T: Copy] enum {
-    None
-    Some(T)
+type CloneAlias[T] = Clone[T]
+
+type Clone[T] interface {
+    Clone() T
 }
 ```
-
-A new named type uses `type Name Existing`. A type alias uses `type Name = Existing`. By-value ownership recursion, type-alias cycles, and representation cycles in type declarations are compile-time errors.
 
 ### 3.3 Functions and Methods
 
 ```ebnf
-func_decl       ::= "func" [ type_params ] [ receiver ] identifier "(" [ parameter_list ] ")"
+function_decl   ::= "func" identifier [ type_params ] "(" [ parameter_list ] ")"
+                    [ return_type ] block
+method_decl     ::= "func" receiver identifier "(" [ parameter_list ] ")"
                     [ return_type ] block
 receiver        ::= "(" identifier type_expr ")"
                   | "(" type_expr ")"
-parameter_list  ::= parameter { "," parameter }
-parameter       ::= identifier type_expr | identifier "..." type_expr
+parameter_list  ::= parameter { "," parameter } [ "," variadic_parameter ]
+                  | variadic_parameter
+parameter       ::= identifier type_expr
+variadic_parameter ::= identifier "..." type_expr
 return_type     ::= type_expr
 ```
 
-A function returns at most one value. Omitting `return_type` means that the function returns `()`. A parameter list may contain at most one variadic parameter, written `...T`, and that parameter must be last. The variadic marker is part of the parameter type. A receiver may be a named value type, `&T`, or `&mut T`. The receiver variable name is optional; an omitted name is bound as `self`. `Drop` is a special structure method with the fixed receiver type `&mut T`; source code cannot call it directly.
+A receiver may be written with or without a variable name. Methods may use a
+value, shared Borrow, or mutable Borrow receiver. The `...` parameter form is
+restricted to the final position by the grammar. The receiver and method rules
+are defined in [Interfaces](interfaces.md).
 
 ```ryo
 type Item struct {
     id int
+}
+
+type Point struct {
+    x int
+    y int
 }
 
 func (item &Item) ID() int {
@@ -128,10 +155,12 @@ func (item &mut Item) Drop() {
     item.id = 0
 }
 
-type Point struct { x int; y int }
-```
+func (Point) Copy() {}
 
-`Copy` is a predeclared marker interface. Only `int`, `bool`, `string`, `()`, raw pointers, and shared Borrow values satisfy it intrinsically. `&mut T` does not satisfy it. A user-defined structure, enum, or new type satisfies `Copy` only when it declares `func (T) Copy() {}`, every stored value satisfies `Copy`, and the type has no `Drop` method. The marker method must have an empty body, is checked by the compiler, and is not callable as an ordinary method. A type parameter constraint `T: Copy` requires a Copy argument. Copy is a compile-time property. A type alias has the Copy semantics of its target. Interface syntax and static interface constraints are defined in [Interfaces](interfaces.md).
+func (item Item) Consume() int {
+    return item.id
+}
+```
 
 ## 4. Statements
 
@@ -159,9 +188,7 @@ location           ::= identifier { "." identifier }
                      | "(" "*" expression ")" "." identifier { "." identifier }
 ```
 
-A local variable is introduced with `:=`. Names cannot be repeated in one scope; an inner scope may shadow an outer name. `break` and `continue` may occur only in the innermost `while`. A `switch` must cover every variant of the inspected value exactly once. `default` and fallthrough are not supported.
-
-Every normally completing statement produces `()`. An Owned result of an expression statement is destroyed at the end of the statement. A function without a result uses `return`; every reachable exit from a function with a result uses `return expression`.
+The grammar has no `default` case or fallthrough statement.
 
 ## 5. Expressions
 
@@ -182,16 +209,22 @@ primary          ::= int_lit
                    | string_lit
                    | unit_lit
                    | identifier
+                   | qualified_variant
                    | struct_literal
+                   | intrinsic_call
                    | "(" expression ")"
 argument_list    ::= expression { "," expression }
-struct_literal   ::= identifier "{" field_init { "," field_init } "}"
+qualified_variant ::= named_type "." identifier
+struct_literal   ::= identifier "{" [ field_init { "," field_init } ] "}"
 field_init       ::= identifier ":" expression
+intrinsic_call   ::= ( "new" | "drop" | "addr" ) "(" expression ")"
+                   | "panic" "(" ")"
 ```
 
 Field selection and calls have the highest precedence, followed by unary operators, multiplication, addition and subtraction, relational comparison, equality comparison, `&&`, and `||`. Operators at the same precedence associate left-to-right. Unary operators associate right-to-left.
 
-A selector is resolved from its left-hand expression. A selector whose base is a type instantiation selects an enum variant; a selector whose base is a value selects a structure field or method; a selector whose base is a package or module selects a declaration in that namespace. The parser uses the same selector form for all three cases.
+The same selector form spells field access, method selection, and qualified enum
+variant selection.
 
 ### 5.1 Borrow, Raw Pointers, and Allocation
 
@@ -208,14 +241,8 @@ edit.id = 3
 copy := new(Item{id: value})
 ```
 
-`&x` creates a shared Borrow. `&mut x` creates an exclusive mutable Borrow. `addr(x)` obtains a raw pointer; `&` does not mean address-of. A raw pointer accesses a Copy field through `(*p).field`. Heap allocation uses the following form:
-
-```ryo
-a := new(Item{id: 1})
-b := new(Item{id: 2})
-```
-
-`Item{id: 1}` without `new` constructs an Owned value in the current stack or temporary destination. `new(Item{id: 1})` constructs the value in Heap storage.
+The allocation and Borrow behavior of these forms is defined in
+[No-GC Memory Model](no-gc-memory-model.md).
 
 ### 5.2 Variant Construction and Destructuring
 
@@ -224,28 +251,21 @@ func find(id int) Option[Item] {
     if id < 0 { return None }
     return Some(new(Item{id: id}))
 }
-
-func load(id int) Result[Item, int] {
-    if id < 0 { return Err(1) }
-    return Ok(new(Item{id: id}))
-}
-
 ```
 
-When the expected type is known, `None`, `Some(v)`, `Ok(v)`, and `Err(e)` may be written directly. Without an expected type, use a qualified constructor such as `Option[Item].None` or `Result[Item, int].Err(1)`.
+Variant constructors may be written as `None`, `Some(v)`, or with a type
+qualifier such as `Option[Item].None`.
 
 ```ryo
 func main() {
-    switch load(1) {
-    case Ok(item):
+    switch find(1) {
+    case Some(item):
         if item.id > 0 { return }
-    case Err(code):
-        if code != 0 { return }
+    case None:
+        return
     }
 }
 ```
-
-`switch` evaluates its expression once. An Owned variant is consumed, and the active payload is bound to the case local; a Copy variant copies its payload.
 
 ### 5.3 Loops and Control Flow
 
@@ -265,10 +285,6 @@ func count(limit int) int {
     return i
 }
 ```
-
-`while condition { ... }` evaluates the condition before every iteration. `break` exits the innermost loop. `continue` begins the next condition evaluation.
-
-`string` is a Copy type whose value is an immutable UTF-8 byte sequence. A string literal has static storage duration. The language provides no string concatenation, indexing, mutation, or dynamic string construction. `panic()` has type `Never`, does not return, and terminates control flow. One panic mode applies to the entire compilation unit. `-panic=abort` is the default; `-panic=unwind` enables unwinding.
 
 ### 5.4 Scalar Operations, Conversions, and Explicit Destruction
 
@@ -292,8 +308,6 @@ func dispose() {
 }
 ```
 
-Integer operations are `+`, `-`, `*`, and unary `-`. Comparisons are `<`, `<=`, `>`, `>=`, `==`, and `!=`. Boolean operations are `!`, `&&`, and `||`. An explicit conversion has the form `Target(value)` and accepts only Copy types in the same scalar family.
-
 ## 6. Complete Program Example
 
 ```ryo
@@ -305,6 +319,11 @@ type Item struct {
 
 type SameItem = Item
 
+type Option[T] enum {
+    None
+    Some(T)
+}
+
 func (item &Item) ID() int {
     return item.id
 }
@@ -313,24 +332,22 @@ func (item &mut Item) SetID(id int) {
     item.id = id
 }
 
-func load(id int) Result[Item, int] {
+func load(id int) Option[Item] {
     if id < 0 {
-        return Err(1)
+        return None
     }
-    return Ok(new(Item{id: id}))
+    return Some(new(Item{id: id}))
 }
 
 func main() {
     value := load(7)
     switch value {
-    case Ok(n):
-        if n > 0 {
+    case Some(item):
+        if item.id > 0 {
             return
         }
-    case Err(code):
-        if code != 0 {
-            return
-        }
+    case None:
+        return
     }
 }
 ```

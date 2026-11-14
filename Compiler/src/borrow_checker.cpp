@@ -32,7 +32,8 @@ using OwnerStates = std::vector<OwnerState>;
         || expression.kind == TypeExpr::Kind::MutableBorrow) {
         return expression.kind == TypeExpr::Kind::MutableBorrow;
     }
-    if (expression.name == "int" || expression.name == "bool" || expression.name == "string") {
+    if (expression.name == "int" || expression.name == "bool" || expression.name == "u8"
+        || expression.name == "string") {
         return false;
     }
     if (type.declaration_kind == TypeDecl::Kind::Alias
@@ -72,7 +73,7 @@ using OwnerStates = std::vector<OwnerState>;
         break;
     }
     if (type.expression.name == "int" || type.expression.name == "bool"
-        || type.expression.name == "string") return true;
+        || type.expression.name == "u8" || type.expression.name == "string") return true;
     if (type.declaration_kind == TypeDecl::Kind::Alias
         || type.declaration_kind == TypeDecl::Kind::NewType) {
         if (type.declaration_kind == TypeDecl::Kind::NewType && !type.has_copy_marker) {
@@ -115,7 +116,8 @@ using OwnerStates = std::vector<OwnerState>;
     const auto &type = program.types[type_id];
     const auto &expression = type.expression;
     if (expression.kind != TypeExpr::Kind::Named) return false;
-    if (expression.name == "int" || expression.name == "bool" || expression.name == "string") {
+    if (expression.name == "int" || expression.name == "bool" || expression.name == "u8"
+        || expression.name == "string") {
         return false;
     }
     if (is_copy_type(program, type_id)) return false;
@@ -376,7 +378,8 @@ bool BorrowChecker::check_function(MirFunction &function)
             } else if (instruction.opcode == MirOpcode::ConstructStruct
                 || instruction.opcode == MirOpcode::ConstructEnum
                 || instruction.opcode == MirOpcode::Allocate
-                || instruction.opcode == MirOpcode::Call) {
+                || instruction.opcode == MirOpcode::Call
+                || instruction.opcode == MirOpcode::Print) {
                 if (instruction.destination.has_value()
                     && *instruction.destination < tracked.size()
                     && tracked[*instruction.destination]) {
@@ -623,7 +626,7 @@ bool BorrowChecker::check_function(MirFunction &function)
                         }
                     }
                 }
-            } else {
+            } else if (instruction.opcode != MirOpcode::Print) {
                 for (const auto operand : instruction.operands) {
                     const auto found = value_loans.find(operand);
                     if (found != value_loans.end()) {

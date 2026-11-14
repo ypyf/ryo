@@ -4,7 +4,7 @@ LLVM lowering consumes MIR that has passed ownership, Borrow, Drop-effect, clean
 
 ## 1. Target and Type Mapping
 
-One target configuration is selected for a compiler invocation. The default is the host target. `--target=<triple>` selects an explicit target. Supported architectures are `aarch64` (arm64) and `x86_64` (x86-64), each for macOS, Windows, and Linux triples. Other architectures are rejected. LLVM `DataLayout` is obtained from the selected target machine and defines pointer widths, alignments, and aggregate layout. Ryo `int` is signed 64-bit. `bool` has two logical values. `string` is an immutable UTF-8 byte sequence represented by a pointer and byte length. The zero-tuple has no runtime payload. String literals refer to immutable static storage.
+One target configuration is selected for a compiler invocation. The default is the host target. `--target=<triple>` selects an explicit target. Supported architectures are `aarch64` (arm64) and `x86_64` (x86-64), each for macOS, Windows, and Linux triples. Other architectures are rejected. LLVM `DataLayout` is obtained from the selected target machine and defines pointer widths, alignments, and aggregate layout. Ryo `int` is signed 64-bit. `bool` has two logical values. `u8` is an unsigned eight-bit integer. `string` is an immutable UTF-8 view represented by a pointer and byte length. Every `Vec[T]` is an owned aggregate containing a pointer, length, and capacity. The zero-tuple has no runtime payload. String literals refer to immutable static storage. The complete ownership and validation rules are defined in [String and Byte Storage](string-and-byte-storage.md).
 
 Raw pointers, Borrow values, and Owned Heap handles use target pointers. Borrow dependency metadata is compile-time-only and is not stored in runtime values.
 
@@ -30,6 +30,13 @@ Move lowers to the representation copy or pointer transfer required by the type;
 
 LLVM attributes are emitted only from verified MIR facts. Proven Borrow exclusivity may justify `noalias` attributes. Raw-pointer parameters receive no validity or alias attributes without a proof.
 
+A MIR print operation lowers to type-directed writes. The selected concrete
+type and its fields, active enum variant, or vector element type come from
+verified MIR and target layout. The generated code recursively formats values
+and stops writing when the runtime reports failure.
+The runtime writes bytes to standard output but has no Ryo type reflection or
+format dispatch. The source-level contract is defined in [Print](print.md).
+
 In `abort` mode, a panic terminator lowers to a non-returning runtime abort call and executes no pending cleanup. The LLVM lowering contract covers abort mode. Unwind-mode panic remains represented by the MIR panic and cleanup model and has no LLVM lowering contract.
 
 ## 4. Runtime ABI
@@ -42,6 +49,17 @@ release(ptr)
 ```
 
 `alloc` returns suitably aligned raw storage or enters the runtime-fatal allocation-failure path, which performs no cleanup. `release` releases raw storage and never invokes Drop. Compiler-generated destruction functions perform user Drop, field destruction, and storage release in that order.
+
+The runtime output interface is:
+
+```text
+write_stdout(bytes, length) -> bool
+```
+
+The runtime writes all `length` bytes before returning true. It retries a
+partial write until all bytes have been written or a write fails. On failure
+it returns false and does not roll back a prefix already written. The compiler
+stops the current print operation and returns `()` as defined in [Print](print.md).
 
 ## 5. LLVM Verification
 

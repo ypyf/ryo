@@ -4,7 +4,12 @@ The compiler contract defines compilation-unit formation, compilation phases, ma
 
 ## 1. Compilation Unit
 
-The compiler accepts one package directory. All non-hidden `.ryo` files in that directory form one compilation unit. The source-level structure of the compilation unit is defined by [Syntax](syntax.md). Name resolution, access control, type checking, HIR construction, MIR construction, ownership analysis, and backend lowering operate on that unit.
+The compiler accepts one package directory. All non-hidden `.ryo` files in that directory form one compilation unit. The source-level structure of the compilation unit is defined by [Syntax](syntax.md). The unit contains exactly one `main` function with no parameters or return value. Declarations in the unit may refer to one another regardless of source order. Name resolution, access control, type checking, HIR construction, MIR construction, ownership analysis, and backend lowering operate on that unit.
+
+Types, aliases, functions, methods, structure fields, and enum variants are
+public by default. A `private` declaration is visible only within its
+declaring file, including when other files belong to the same compilation
+unit. Inaccessible declarations cannot be named or selected.
 
 ## 2. Compilation Pipeline
 

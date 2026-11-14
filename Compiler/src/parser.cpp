@@ -104,7 +104,8 @@ private:
     [[nodiscard]] bool is_expression_name_token(const Token &token) const
     {
         return is_value_name_token(token) || token.lexeme == "int" || token.lexeme == "bool"
-            || token.lexeme == "string" || token.lexeme == "new" || token.lexeme == "drop"
+            || token.lexeme == "string" || token.lexeme == "u8" || token.lexeme == "new"
+            || token.lexeme == "drop"
             || token.lexeme == "addr" || token.lexeme == "panic";
     }
 

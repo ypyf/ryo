@@ -4,20 +4,7 @@ This document defines interface declarations, method-set satisfaction, interface
 
 ## 1. Interface Declarations
 
-An interface declaration has this form:
-
-```ebnf
-interface_decl ::= "type" identifier [ type_params ] "interface" "{" { interface_spec } "}"
-interface_spec ::= method_spec | embedded_interface
-method_spec ::= identifier "(" [ parameter_list ] ")" [ return_type ] statement_terminator
-embedded_interface ::= identifier [ "[" type_arg_list "]" ] statement_terminator
-parameter_list ::= parameter { "," parameter }
-parameter ::= identifier type_expr | identifier "..." type_expr
-type_params ::= "[" type_parameter { "," type_parameter } "]"
-type_parameter ::= identifier [ ":" constraint ]
-constraint ::= identifier [ "[" type_arg_list "]" ]
-type_arg_list ::= type_expr { "," type_expr }
-```
+Interface declaration grammar is defined in [Syntax](syntax.md).
 
 An interface contains method specifications and embedded interface names. It contains no fields and no method bodies. An interface declaration may declare type parameters; those parameters may occur in method parameter types, result types, and embedded-interface arguments. Each parameter may have an interface constraint. A constraint may refer to the parameter it constrains or to an earlier parameter in the same list. It may not refer to a later parameter. A method name occurs at most once in the complete method set. An embedded interface contributes all of its methods to the containing interface. Embedding an empty interface contributes no methods. `Copy` may be embedded; embedding it adds the compile-time `Copy` requirement and contributes no methods. An empty interface is valid and has an empty method set. Interface methods may declare one variadic parameter, but cannot declare type parameters. A variadic parameter must be the final parameter in its parameter list.
 
@@ -89,6 +76,16 @@ type D[T: C[T]] interface { Bar() }
 
 ## 2. Method Satisfaction
 
+Regular methods have a named receiver type declared in the same compilation
+unit, or its `&T` or `&mut T` form. Borrow receivers require an underlying Heap
+structure; value receivers are available for every named value type. An
+omitted receiver variable name binds as `self`. Methods cannot declare type
+parameters or overload another method of the same named type and name. An alias
+cannot be a method receiver and has its target's methods; a new named type
+inherits no methods. Raw
+pointer types do not inherit their target's methods. Method lookup is separate
+from free-function lookup: `read(x)` and `x.read()` resolve independently.
+
 A type satisfies an interface when its method set contains every method in the instantiated interface method set with an identical name, parameter list, and result type. The type being checked may be a concrete type or an in-scope type parameter. Satisfaction is implicit; no implementation declaration is written at the use site. For example, `T` satisfies `Clone[T]` when its method set contains `Clone() T`; `Wrapper[T]` requires `Clone() T` and `Get() T` after recursive embedding substitution.
 
 The receiver determines the method set that can satisfy an interface:
@@ -101,6 +98,9 @@ An interface method has no receiver in its declaration. A value-receiver method 
 
 When a method is called on a `&T` value, the selected receiver is `&T`. When it is called on a `&mut T` value, the selected receiver is `&T` through a shared reborrow or `&mut T` through an exclusive reborrow. A `Location`-category receiver with static type `T` may call an `&T` receiver; the compiler inserts a shared Borrow for the call. This is allowed because a shared Borrow only adds a read-only loan to already identified storage and cannot change the Owner's state or representation. A value whose static type is `T` cannot call an `&mut T` receiver without an explicit `&mut` expression. An exclusive Borrow changes the access permission to unique mutable access and can invalidate or conflict with existing loans, so its creation must be explicit. These adjustments preserve the source Borrow dependency and do not extend its valid interval.
 
+Borrow receivers do not consume their Owner. Method receivers are evaluated
+before explicit arguments, which are then evaluated in source order.
+
 Method visibility is resolved in the file containing the call or constraint check. A private method participates in satisfaction only when the operation that requires satisfaction is in the same file as the private method's declaration. An interface declaration may not contain a method named `Drop`; such a declaration is a compile-time error. For a user-defined type, the compiler-recognized `func (T) Copy() {}` declaration establishes the `Copy` marker after the stored-value checks in Section 3.
 
 ## 3. The `Copy` Marker Interface
@@ -109,7 +109,7 @@ Method visibility is resolved in the file containing the call or constraint chec
 
 The following types satisfy `Copy` intrinsically:
 
-- `int`, `bool`, `string`, and `()`;
+- `int`, `bool`, `u8`, `string`, and `()`;
 - raw pointers;
 - shared Borrow values `&T`.
 

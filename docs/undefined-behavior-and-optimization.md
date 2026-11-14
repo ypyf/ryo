@@ -8,7 +8,7 @@ Ryo classifies execution into four categories:
 
 1. **Defined behavior:** the specification defines values, evaluation order, cleanup order, and observable effects.
 2. **Compile-time error:** the program violates a static rule. The compiler rejects it and emits no LLVM IR, object file, or executable.
-3. **Runtime-fatal termination:** the runtime immediately terminates the process without pending Drop. Runtime-fatal conditions include Heap allocation failure and detected runtime-internal corruption.
+3. **Runtime-fatal termination:** the runtime immediately terminates the process without pending Drop. Runtime-fatal conditions include Heap allocation failure, detected runtime-internal corruption, and stack exhaustion.
 4. **Undefined behavior:** execution performs an operation listed in Section 3. The compiler need not preserve a result, order, termination mode, or memory effect for that execution and may optimize under the assumption that defined behavior holds.
 
 A compile-time error is not undefined behavior. Owned, Move, Drop, Borrow dependency, type, and `&mut T` exclusivity checks run in every compiler mode. `-check-unsafe` only controls raw-pointer safety proofs.
@@ -29,7 +29,9 @@ Borrow dependency inference, last-use analysis, and field projection analysis ha
 
 `int` is a signed 64-bit integer, and arithmetic wraps in two's-complement 64-bit arithmetic. `bool` has only `true` and `false`. The zero-tuple type has only the value `()`. After type checking, reading, copying, and comparing these values have defined results.
 
-`Option[T]` and `Result[T, E]` access only the active logical variant and its payload. Construction, assignment, Move, `switch`, and Drop process only that active payload. Source code cannot access an inactive payload.
+An enum exposes only its active logical variant and payload. Construction,
+assignment, Move, `switch`, and Drop process only that active payload. Source
+code cannot access an inactive payload.
 
 ### 2.2 Owners and Borrows
 
@@ -44,6 +46,9 @@ A successful `new` creates a stable-address Heap object. The unique Owner destro
 Allocation failure is runtime-fatal termination, not undefined behavior. It runs no user Drop, field Drop, or other cleanup. Explicit `drop(x)`, scope exit, return, `break`, and `continue` use the source-defined cleanup order.
 
 `panic()` is defined non-returning termination. The compilation unit's panic mode determines whether pending cleanup runs: abort mode terminates immediately without cleanup; unwind mode runs cleanup in every unwound frame before uncaught termination. Optimization preserves the selected mode and its cleanup behavior.
+
+Output produced by `print` is observable. Its failure and termination rules
+are defined in [Print](print.md).
 
 A memory leak is defined behavior. Leaked storage is not accessed through a valid Owner or Borrow, user `Drop` is not invoked for the leaked object, and the runtime may retain the storage until process termination. A leak does not make any subsequent access valid.
 
@@ -102,6 +107,7 @@ Calling an Ryo function from external code, fabricating an Ryo argument, or modi
 - Moving, dropping, or replacing a Borrow source while its Borrow is active is a compile-time error.
 - An invalid, missing, or duplicate `switch` variant is a compile-time error.
 - `new` allocation failure is runtime-fatal termination.
+- Stack exhaustion is runtime-fatal termination.
 - A memory leak is defined behavior and is not a use permission for the leaked storage.
 - Integer overflow is defined two's-complement wraparound.
 - A function without a valid cleanup path is a compile-time error.
@@ -118,12 +124,13 @@ For each raw-pointer dereference, `-check-unsafe` proves that the address is tra
 The compiler performs equivalent transformations on programs that pass static checking. Optimized execution preserves:
 
 - defined expression values and observable evaluation order;
-- function results and the logical variants and payloads of `Option` and `Result`;
+- function results and the logical variants and payloads of enums;
 - the count and order of user `Drop` calls and the receiver fields observed by each call;
 - reverse Owned-field destruction, object-release timing, and stable object addresses;
 - `new` success and allocation-failure behavior;
 - runtime-fatal conditions and their ordering;
-- values read or written by valid Borrow and raw-pointer operations.
+- values read or written by valid Borrow and raw-pointer operations;
+- observable output bytes, their order, and the result of output operations.
 
 These equivalence requirements do not apply to execution with undefined behavior. The compiler may eliminate protections for invalid raw-pointer states and may produce any result for such execution. Optimization does not change static diagnostics and runs only after Owner, Borrow dependency, and Drop analysis.
 

@@ -90,6 +90,7 @@ enum class HIRExpressionKind {
     Binary,
     Panic,
     Drop,
+    Print,
 };
 
 enum class HIRStatementKind {
@@ -109,6 +110,7 @@ enum class HIRIntrinsic {
     Drop,
     Addr,
     Panic,
+    Print,
 };
 
 struct HIRField {
@@ -366,6 +368,7 @@ enum class MirOpcode {
     Allocate,
     TestEnumTag,
     Call,
+    Print,
     Unary,
     Binary,
     Convert,
@@ -385,6 +388,7 @@ struct MirInstruction {
     std::optional<FunctionId> callee;
     std::vector<TypeId> type_arguments;
     std::optional<NodeId> variant;
+    std::optional<TypeId> print_type;
     bool drop_before_write = false;
     std::uint32_t effects = 0;
     std::string text;
@@ -524,6 +528,8 @@ struct MirProgram {
     std::vector<MirDeclaration> declarations;
     std::vector<MirFunction> functions;
 };
+
+[[nodiscard]] std::vector<std::string> monomorphize_mir(MirProgram &program);
 
 struct MirBuildOptions {
     bool panic_unwind = false;

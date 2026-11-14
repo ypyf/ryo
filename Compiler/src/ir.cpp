@@ -134,7 +134,8 @@ private:
         if (type.kind == TypeExpr::Kind::MutableBorrow) {
             return false;
         }
-        if (type.name == "int" || type.name == "bool" || type.name == "string") {
+        if (type.name == "int" || type.name == "bool" || type.name == "u8"
+            || type.name == "string") {
             return true;
         }
         const auto same_type = [&](const TypeExpr &left, const TypeExpr &right,
@@ -365,6 +366,24 @@ private:
                 std::nullopt, false);
             return emit(MirOpcode::Constant, expression.type, "()");
         }
+        if (expression.kind == HIRExpressionKind::Print && expression.operand.has_value()) {
+            const auto &source = program_.expressions[*expression.operand];
+            std::vector<ValueId> operands;
+            std::vector<SlotId> slots;
+            if (source.category == HIRValueCategory::Location) {
+                const auto slot = lower_slot(*expression.operand);
+                if (!slot.has_value()) return std::nullopt;
+                slots.push_back(*slot);
+            } else {
+                const auto value = lower_expression(*expression.operand, false);
+                if (!value.has_value()) return std::nullopt;
+                operands.push_back(value->id);
+            }
+            auto result = emit(MirOpcode::Print, expression.type, {}, std::move(operands),
+                std::move(slots));
+            mir_.blocks[current_].instructions.back().print_type = source.type;
+            return result;
+        }
         if (expression.kind == HIRExpressionKind::AddressOf && expression.operand.has_value()) {
             const auto slot = lower_slot(*expression.operand);
             if (!slot.has_value()) return std::nullopt;
@@ -500,6 +519,7 @@ private:
         case HIRExpressionKind::AddressOf:
         case HIRExpressionKind::Panic:
         case HIRExpressionKind::Drop:
+        case HIRExpressionKind::Print:
             return std::nullopt;
         }
         const auto destination = expression.category == HIRValueCategory::Owned
@@ -776,6 +796,7 @@ public:
 
     HIRProgram build()
     {
+        register_core_types();
         predeclare();
         for (std::size_t file = 0; file < files_.size(); ++file) {
             for (std::size_t index = 0; index < files_[file].declarations.size(); ++index) {
@@ -803,6 +824,42 @@ public:
     }
 
 private:
+    void register_core_types()
+    {
+        for (const auto name : { "int", "bool", "string", "u8" }) {
+            const auto type = intern_type(program_, TypeExpr {
+                TypeExpr::Kind::Named, name, { }, { } });
+            program_.types[type].declaration_kind = TypeDecl::Kind::NewType;
+            const auto declaration = add_declaration(HIRDeclarationKind::Type, name, type,
+                std::nullopt, { });
+            types_by_name_.emplace(name, declaration);
+        }
+        const auto vec_template = intern_type(program_, TypeExpr {
+            TypeExpr::Kind::Named, "Vec", { }, { } });
+        program_.types[vec_template].declaration_kind = TypeDecl::Kind::Struct;
+        program_.types[vec_template].parameters = { "T" };
+        const auto vec_declaration = add_declaration(HIRDeclarationKind::Type, "Vec",
+            vec_template, std::nullopt, { });
+        types_by_name_.emplace("Vec", vec_declaration);
+
+        const auto result = intern_type(program_, TypeExpr {
+            TypeExpr::Kind::Named, "Result", { }, { } });
+        program_.types[result].declaration_kind = TypeDecl::Kind::Enum;
+        program_.types[result].parameters = { "T", "E" };
+        program_.types[result].parameter_constraints.resize(2);
+        const auto result_decl = add_declaration(HIRDeclarationKind::Type, "Result", result);
+        types_by_name_.emplace("Result", result_decl);
+        for (const auto &[name, parameter] : { std::pair { "Ok", "T" },
+                 std::pair { "Err", "E" } }) {
+            const auto payload = intern_type(program_, TypeExpr {
+                TypeExpr::Kind::Named, parameter, { }, { } });
+            const auto variant = add_declaration(HIRDeclarationKind::Variant,
+                name, payload, result_decl);
+            program_.types[result].variants.push_back({ variant, name, payload, false, { } });
+            variants_by_name_[name].push_back(variant);
+        }
+    }
+
     const std::vector<SourceFile> &files_;
     const std::unordered_map<const Expr *, TypeExpr> &expression_types_;
     const std::unordered_map<const Expr *, HIRValueCategory> &expression_categories_;
@@ -821,7 +878,7 @@ private:
     DeclarationId current_function_declaration_ = 0;
     std::size_t current_file_ = 0;
 
-    const HIRDeclaration *find_declaration(DeclarationId id) const
+    [[nodiscard]] const HIRDeclaration *find_declaration(DeclarationId id) const
     {
         const auto found = std::find_if(program_.declarations.begin(), program_.declarations.end(),
             [id](const HIRDeclaration &declaration) { return declaration.id == id; });
@@ -844,7 +901,7 @@ private:
             break;
         }
         if (type.expression.name == "int" || type.expression.name == "bool"
-            || type.expression.name == "string") return true;
+            || type.expression.name == "string" || type.expression.name == "u8") return true;
         if (type.declaration_kind == TypeDecl::Kind::Alias) {
             return type.underlying.has_value() && is_copy_type(*type.underlying);
         }
@@ -955,6 +1012,16 @@ private:
             }
         }
         auto result = type;
+        if (type.kind != TypeExpr::Kind::Named && type.arguments.empty()) {
+            const auto parameter = std::find(parameters.begin(), parameters.end(), type.name);
+            if (parameter != parameters.end()) {
+                const auto index = static_cast<std::size_t>(parameter - parameters.begin());
+                if (index < arguments.size()) {
+                    result.name = arguments[index].name;
+                    result.arguments = arguments[index].arguments;
+                }
+            }
+        }
         for (auto &argument : result.arguments) {
             argument = substitute_type(argument, parameters, arguments);
         }
@@ -1252,8 +1319,14 @@ private:
             typed.declaration = resolve_name(source.value);
         } else if (source.kind == Expr::Kind::Selector && !children.empty()) {
             typed.operand = children.front();
-            typed.declaration = resolve_selector(program_.expressions[children.front()].type,
-                source.value);
+            auto base_type = program_.expressions[children.front()].type;
+            if (source.children.front()->kind == Expr::Kind::Name
+                && !source.children.front()->type_arguments.empty()) {
+                base_type = intern_type(program_, TypeExpr { TypeExpr::Kind::Named,
+                    source.children.front()->value,
+                    source.children.front()->type_arguments, { } });
+            }
+            typed.declaration = resolve_selector(base_type, source.value);
         } else if (source.kind == Expr::Kind::Unary && !children.empty()) {
             typed.operand = children.front();
         } else if (source.kind == Expr::Kind::Binary && children.size() == 2) {
@@ -1268,16 +1341,25 @@ private:
                 ? find_declaration(*target_decl) : nullptr;
             if (callee.kind == Expr::Kind::Name
                 && (callee.value == "new" || callee.value == "drop" || callee.value == "addr"
-                    || callee.value == "panic")) {
+                    || callee.value == "panic" || callee.value == "print")) {
                 const auto intrinsic = callee.value == "new" ? HIRIntrinsic::New
                     : callee.value == "drop" ? HIRIntrinsic::Drop
-                    : callee.value == "addr" ? HIRIntrinsic::Addr : HIRIntrinsic::Panic;
+                    : callee.value == "addr" ? HIRIntrinsic::Addr
+                    : callee.value == "print" ? HIRIntrinsic::Print : HIRIntrinsic::Panic;
                 typed.intrinsic = intrinsic;
                 typed.kind = intrinsic == HIRIntrinsic::New ? HIRExpressionKind::Allocate
                     : intrinsic == HIRIntrinsic::Drop ? HIRExpressionKind::Drop
                     : intrinsic == HIRIntrinsic::Addr ? HIRExpressionKind::AddressOf
+                    : intrinsic == HIRIntrinsic::Print ? HIRExpressionKind::Print
                     : HIRExpressionKind::Panic;
-                if (children.size() > 1) typed.operand = children[1];
+                if (children.size() > 1) {
+                    typed.operand = children[1];
+                    if (intrinsic == HIRIntrinsic::Print) {
+                        const auto operand_type = program_.expressions[children[1]].type;
+                        typed.arguments.push_back({ children[1], operand_type,
+                            HIRTransferMode::SharedBorrow });
+                    }
+                }
             } else if (target != nullptr && target->kind == HIRDeclarationKind::Variant) {
                 typed.kind = HIRExpressionKind::ConstructEnum;
                 typed.variant = target->id;
@@ -1572,6 +1654,16 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
             && expression.category != HIRValueCategory::Never) {
             fail("HIR panic does not have Never category");
         }
+        if (expression.kind == HIRExpressionKind::Print
+            && (!expression.operand.has_value()
+                || *expression.operand >= program.expressions.size()
+                || expression.arguments.size() != 1
+                || expression.arguments.front().value != *expression.operand
+                || expression.arguments.front().parameter_type
+                    != program.expressions[*expression.operand].type
+                || expression.arguments.front().transfer != HIRTransferMode::SharedBorrow)) {
+            fail("HIR print has no valid operand");
+        }
     }
     for (const auto &function : program.functions) {
         if (!declaration_exists(function.declaration) || !type_exists(function.return_type)) {
@@ -1587,20 +1679,21 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
 
 TypeId intern_type(HIRProgram &program, const TypeExpr &type)
 {
-    const auto same = [&](const TypeExpr &candidate, const auto &self) -> bool {
-        if (candidate.kind != type.kind || candidate.name != type.name
-            || candidate.arguments.size() != type.arguments.size()) {
+    const auto same = [](const TypeExpr &left, const TypeExpr &right,
+                         const auto &self) -> bool {
+        if (left.kind != right.kind || left.name != right.name
+            || left.arguments.size() != right.arguments.size()) {
             return false;
         }
-        for (std::size_t index = 0; index < candidate.arguments.size(); ++index) {
-            if (!self(candidate.arguments[index], self)) {
+        for (std::size_t index = 0; index < left.arguments.size(); ++index) {
+            if (!self(left.arguments[index], right.arguments[index], self)) {
                 return false;
             }
         }
         return true;
     };
     const auto found = std::find_if(program.types.begin(), program.types.end(),
-        [&](const auto &item) { return same(item.expression, same); });
+        [&](const auto &item) { return same(item.expression, type, same); });
     if (found != program.types.end()) {
         return found->id;
     }
@@ -1803,6 +1896,13 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                     diagnose(function.id, block.id, instruction.span,
                         "MIR enum construction has too many payload operands");
                 }
+                if (instruction.opcode == MirOpcode::Print
+                    && (!instruction.print_type.has_value()
+                        || *instruction.print_type >= program.types.size()
+                        || instruction.slots.size() + instruction.operands.size() != 1)) {
+                    diagnose(function.id, block.id, instruction.span,
+                        "MIR print requires one typed source");
+                }
                 if (instruction.result.has_value()) {
                     if (!value_ids.insert(*instruction.result).second) {
                         diagnose(function.id, block.id, instruction.span,
@@ -1881,6 +1981,19 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
         };
         for (const auto &block : function.blocks) {
             for (const auto &instruction : block.instructions) {
+                if (instruction.opcode == MirOpcode::Print
+                    && instruction.print_type.has_value()
+                    && *instruction.print_type < program.types.size()) {
+                    const auto actual = !instruction.slots.empty()
+                        ? slot_type(instruction.slots.front())
+                        : !instruction.operands.empty()
+                            ? value_type(instruction.operands.front())
+                            : std::nullopt;
+                    if (actual.has_value() && !types_match(*actual, *instruction.print_type)) {
+                        diagnose(function.id, block.id, instruction.span,
+                            "MIR print source type does not match its format type");
+                    }
+                }
                 if (instruction.destination.has_value()) {
                     const auto destination_type = slot_type(*instruction.destination);
                     if (destination_type.has_value()
@@ -2275,7 +2388,7 @@ EffectAnalysisResult DropEffectAnalyzer::analyze(MirProgram &program) const
         if (type.expression.kind == TypeExpr::Kind::MutableBorrow) return false;
         if (type.expression.kind != TypeExpr::Kind::Named) return false;
         if (type.expression.name == "int" || type.expression.name == "bool"
-            || type.expression.name == "string") return false;
+            || type.expression.name == "u8" || type.expression.name == "string") return false;
         if (type.underlying.has_value()) return self(*type.underlying, self, visiting);
         return true;
     };
@@ -2325,6 +2438,10 @@ EffectAnalysisResult DropEffectAnalyzer::analyze(MirProgram &program) const
                         if (const auto found = index_by_id.find(*instruction.callee);
                             found != index_by_id.end()) calls[i].insert(found->second);
                     }
+                    break;
+                case MirOpcode::Print:
+                    direct[i] |= bit(Effect::Block);
+                    instruction.effects |= bit(Effect::Block);
                     break;
                 default:
                     break;

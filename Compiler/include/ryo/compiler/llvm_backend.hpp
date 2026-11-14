@@ -208,6 +208,23 @@ void store_result(const MirInstruction &instruction, Value *result);
 
 void emit_cleanup(std::optional<std::uint32_t> id);
 
+void emit_print_bytes(Value *data, Value *length, Value *success);
+
+void emit_print_text(std::string_view text, Value *success);
+
+void emit_print_number(Value *number, bool signed_decimal, bool hexadecimal,
+    Value *success);
+
+void emit_print_string(Value *value, bool nested, Value *success);
+
+void emit_print_value(TypeId type, Value *value, bool nested, Value *success);
+
+void emit_print_child(TypeId type, Value *value, bool nested, Value *success);
+
+Function *print_function(TypeId type, bool nested);
+
+std::optional<TypeId> find_type_id(const TypeExpr &expression) const;
+
 void lower_instruction(const MirInstruction &instruction);
 
 void add_phi_incoming(const MirFunction &function);
@@ -241,6 +258,8 @@ std::unordered_set<TypeId> building_storage_types_;
 std::unordered_map<FunctionId, Function *> functions_;
 
 std::unordered_map<FunctionId, FunctionABI> function_abis_;
+
+std::unordered_map<std::uint64_t, Function *> print_functions_;
 
 std::unordered_map<ValueId, Value *> values_;
 

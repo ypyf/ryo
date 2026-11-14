@@ -14,10 +14,12 @@ This document records the current compiler implementation status. It is not a la
 - Target-selected internal ABI classification for AArch64, x86-64 SysV, and x86-64 Windows, including direct aggregates, `byval`, Owned pointers, Borrow attributes, and `sret` returns.
 - A single compiler-owned enum layout record per instantiated enum, including discriminant, aligned payload storage, size, alignment, and all construction, access, switch, Move, and destruction paths.
 - ABI attributes are emitted from verified MIR Borrow facts; sret and byval call sites carry matching attributes and alignment.
+- `print(value)` lowers through HIR, MIR, LLVM, and the stdout writer; it formats values structurally and returns `()`.
+- `Result[T, E]` is predeclared in core and uses the ordinary generic enum implementation.
 
 ## Runtime and Output
 
-- The runtime implements `ryo_alloc`, `ryo_release`, and `ryo_panic_abort` as a target static library.
+- The runtime implements `ryo_alloc`, `ryo_release`, `ryo_panic_abort`, and `ryo_write_stdout` as a target static library.
 - The compiler emits the platform `main` entry point and links the generated object with the matching runtime library through the target clang driver.
 - `--emit=obj` writes a target object file below `target/<triple>/` in the invocation's current directory unless an explicit output path is provided.
 - Executable output uses the package name below `target/<triple>/` by default and accepts an explicit `-o` path.

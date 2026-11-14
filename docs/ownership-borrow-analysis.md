@@ -97,6 +97,11 @@ Every Owner and Borrow declared in the loop body is cleaned on every back edge, 
 
 ## 5. Borrow Dependencies and Conflicts
 
+Ryo has no source-level lifetime parameters, outlives clauses, or annotations
+relating a returned Borrow to an input Borrow. The types `&T` and `&mut T`
+specify access permission; the compiler infers provenance and valid use
+intervals from MIR and function bodies.
+
 For every Borrow local, the compiler computes CFG liveness. For each block, `Use[b]` contains BorrowSlots read before their first definition, and `Def[b]` contains BorrowSlots initialized, moved, or reassigned. It iterates to the least fixed point:
 
 ```text
@@ -116,7 +121,7 @@ Dependency ::= { (guard, source_path) }
 
 Creating a Borrow adds the source path under the current guard. Copying, moving, field storage, variant storage, and returning substitute the source expression into the destination expression. At a CFG merge, entries with the same source path are joined by guard disjunction; entries with different source paths are retained. A source is required at a program point when at least one reachable guard selects it. This preserves branch information inside a function and degrades to the union of all reachable sources when the caller cannot observe the guard.
 
-The checker derives a function dependency summary from every reachable return path. The summary maps each returned projection to the formal Borrow parameters, receiver projections, and retained field projections on which it depends, together with the path guard. A call substitutes the actual dependency expressions for the corresponding formal sources. An internal call without a complete summary is a compile-time error. Generic instantiations receive a summary after type arguments and payload projections are substituted. A returned or stored Borrow is accepted only when every substituted source remains valid for the complete destination use interval. No source syntax declares this relation.
+The checker derives a function dependency summary from every reachable return path. The summary maps each returned projection to the formal Borrow parameters, receiver projections, and retained field projections on which it depends, together with the path guard. A call substitutes the actual dependency expressions for the corresponding formal sources. An internal call without a complete summary is a compile-time error. Generic instantiations receive a summary after type arguments and payload projections are substituted. A returned or stored Borrow is accepted only when every substituted source remains valid for the complete destination use interval.
 
 Dependency propagation uses the following fixed-point algorithm:
 
@@ -141,7 +146,40 @@ Access rules are:
 
 Two Shared Loans under one root coexist. Shared and Mutable conflict, as do two Mutable Loans. Loans under different roots do not conflict. Every loop back edge requires that no Loan is active.
 
+### 5.1 Limits of Inference
+
+A function whose returned Borrow always comes from one parameter can have that
+relationship inferred without an annotation. When a result may come from
+several inputs and the caller cannot distinguish the path, the summary requires
+every possible source to remain valid for the result's use interval. For
+example, a function that returns either `a: &T` or `b: &T` depending on a
+condition may force the caller to retain both sources. If a dependency cannot
+be traced, a callee summary is unavailable, or a required source cannot be
+proved live, compilation fails. Ryo has no signature annotation with which to
+state a Borrow relationship for the caller; an annotation in another language
+would still have to be checked against the function body.
+
+This limits APIs whose Borrow relationships must be stated independently of
+an available body, and can reject safe programs when control-flow or alias
+facts are lost at a call boundary. The current compilation unit contains the
+bodies used for summary inference; a separately compiled or opaque function
+cannot supply a Borrow-return contract through source declarations alone.
+The prohibition on loans across loop back edges and the requirement that Owner
+states agree at merges are additional checker restrictions; lifetime
+annotations alone would not remove them.
+
+Conservative dependencies can keep a Borrow live longer, blocking a Move or
+mutation and requiring a different program structure or an Owned transfer.
+Such alternatives may increase allocation or copying costs; the Borrow itself
+has no fixed runtime lifetime-tracking cost. Explicit lifetime relationships
+in a language such as Rust can express some contracts that Ryo cannot state,
+but do not by themselves make Borrow values faster at runtime.
+
 ## 6. Method-Call State Transitions
+
+An Owned field cannot be consumed by a value-receiver call because partial
+moves are prohibited. A shared or mutable Borrow of a field continues to
+protect the root Owner.
 
 Method resolution filters methods visible in the current file and selects one declaration:
 

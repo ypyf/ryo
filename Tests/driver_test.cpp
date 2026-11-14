@@ -6,8 +6,10 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 
 namespace {
@@ -37,6 +39,141 @@ private:
 };
 
 } // namespace
+
+TEST_CASE("print emits structural output without moving its operand")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Inner struct { value int }
+type Outer struct { child Inner; label string }
+type Choice enum { Empty; Item(Inner) }
+func show[T](value T) { print(value) }
+func relay[T](value T) { show[T](value) }
+func showRef[T](value &T) { print(value) }
+func main() {
+    outer := Outer{child: Inner{value: 7}, label: "a\nb"}
+    print(true)
+    print(-42)
+    print("plain")
+    print(outer)
+    print(outer)
+    print(&outer.child)
+    print(&mut outer)
+    print(Item(Inner{value: 9}))
+    print(Empty())
+    result := print(1)
+    print(result)
+    show(123)
+    show(true)
+    relay[string]("nested")
+    show(Item(Inner{value: 8}))
+    showRef[Outer](&outer)
+    borrowed := &mut outer
+    print(borrowed)
+    print(borrowed)
+}
+)ryo";
+
+    const auto executable = package.path() / "print-program";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .output = executable,
+    });
+    REQUIRE(result.success);
+
+    const auto output = package.path() / "output.txt";
+    const auto command = "\"" + result.output_path.string() + "\" > \""
+        + output.string() + "\"";
+    REQUIRE(std::system(command.c_str()) == 0);
+    std::ifstream stream(output, std::ios::binary);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "true\n-42\nplain\n"
+        "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n"
+        "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n"
+        "Inner{value: 7}\n"
+        "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n"
+        "Choice.Item(Inner{value: 9})\nChoice.Empty\n1\n()\n"
+        "123\ntrue\nnested\nChoice.Item(Inner{value: 8})\n"
+        "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n"
+        "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n"
+        "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n");
+}
+
+TEST_CASE("print rejects a moved Owned value")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct { value int }
+func main() {
+    first := Item{value: 1}
+    second := first
+    print(first)
+}
+)ryo";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+    CHECK_FALSE(result.success);
+    REQUIRE_FALSE(result.diagnostics.empty());
+    CHECK(result.diagnostics.front().message == "use of moved value `first`");
+}
+
+TEST_CASE("core Result uses ordinary generic enum construction and ownership")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct { value int }
+func pass(value Result[int, bool]) Result[int, bool] { return value }
+func identity[T, E](value Result[T, E]) Result[T, E] { return value }
+func main() {
+    good := Result[int, bool].Ok(7)
+    bad := Result[int, bool].Err(false)
+    print(good)
+    print(bad)
+    print(pass(Result[int, bool].Ok(9)))
+    print(identity[int, bool](Result[int, bool].Ok(13)))
+    owned := Result[Item, bool].Ok(Item{value: 12})
+    print(owned)
+    moved := owned
+    print(moved)
+}
+)ryo";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .output = package.path() / "result-program",
+    });
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    const auto command = "\"" + result.output_path.string() + "\" > \""
+        + output.string() + "\"";
+    REQUIRE(std::system(command.c_str()) == 0);
+    std::ifstream stream(output, std::ios::binary);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "Result.Ok(7)\nResult.Err(false)\nResult.Ok(9)\n"
+        "Result.Ok(13)\nResult.Ok(Item{value: 12})\n"
+        "Result.Ok(Item{value: 12})\n");
+}
+
+TEST_CASE("core Result follows ordinary enum move rules")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct { value int }
+func main() {
+    first := Result[Item, bool].Ok(Item{value: 1})
+    second := first
+    print(first)
+}
+)ryo";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+    CHECK_FALSE(result.success);
+    REQUIRE_FALSE(result.diagnostics.empty());
+    CHECK(result.diagnostics.front().message == "use of moved value `first`");
+}
 
 TEST_CASE("driver rejects a missing package directory")
 {

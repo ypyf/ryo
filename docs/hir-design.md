@@ -52,6 +52,14 @@ Every declaration referenced by a HIR node has one declaration record. Every typ
 
 `TypeId` identifies one canonical type. Equal structural types share an identity. A declared new type has its own identity. A type alias resolves to the identity of its target. Each instantiated parameterized enum or interface constraint has an identity determined by its declaration and ordered canonical type arguments.
 
+Type checking treats a new named type as distinct from its underlying type:
+values of the two types are not implicitly interchangeable. A new type uses
+its underlying representation, but satisfies Copy only through its own marker
+and eligible stored values. It does not inherit methods or user-defined Drop.
+An alias retains its target's identity, Copy classification, method set, and
+Drop behavior. Alias and by-value representation cycles are rejected during
+type graph construction.
+
 ### 3.2 Types
 
 HIR uses canonical type identities. A type record contains its kind, name, type arguments, underlying type when applicable, fields or variants, and source declaration.
@@ -101,6 +109,7 @@ Borrow(mode, location)
 AddressOf(location, pointer_type)
 Unary(operator, operand, result_type)
 Binary(operator, left, right, result_type)
+Print(value, result_type)
 Panic
 Drop(location)
 ```
@@ -169,12 +178,13 @@ The receiver expression is checked before method selection. A receiver with stat
 
 ### 4.3 Intrinsic Operations
 
-The source calls `new(value)`, `drop(x)`, `addr(x)`, and `panic()` become explicit HIR operations:
+The source calls `new(value)`, `drop(x)`, `addr(x)`, `print(value)`, and `panic()` become explicit HIR operations:
 
 ```text
 Allocate(T, value)
 Drop(location)
 AddressOf(location, *T)
+Print(value)
 Panic
 ```
 
@@ -199,6 +209,9 @@ ConstructEnum(enum_type, variant_declaration, payload)
 ```
 
 The enum declaration, variant declaration, instantiated payload type, and result type are stored directly.
+An unqualified constructor such as `Some(value)` requires an expected enum
+type; a qualified constructor such as `Option[Item].Some(value)` identifies
+the enum explicitly.
 
 ### 4.6 Location Structure
 
@@ -232,7 +245,13 @@ The type checker validates each projection against the preceding type. `verify_h
 
 `&&` and `||` are HIR binary operations with short-circuit evaluation semantics. HIR records operand types and the operator semantics.
 
-### 4.8 Panic
+### 4.8 Print
+
+`Print` records the operand's resolved type and a shared-read transfer. An
+rvalue is materialized in a temporary that remains live through printing.
+Its result type is fixed by [Print](print.md).
+
+### 4.9 Panic
 
 `panic()` becomes the HIR `Panic` operation with result type Never. It has no arguments and no normal result.
 
@@ -276,7 +295,7 @@ No expression HIR is emitted before declaration collection completes.
 2. Substitute type arguments into every instantiated enum payload.
 3. Resolve field and variant types.
 4. Compute Copy/Owned classification and Borrow-bearing type information.
-5. Record function parameter, receiver, and result types. Resolve interface constraints, including parameter substitutions and F-bounded obligations, with the finite constraint algorithm defined by the interface contract.
+5. Record function parameter, receiver, and result types. An omitted source result type resolves to `()`. Resolve interface constraints, including parameter substitutions and F-bounded obligations, with the finite constraint algorithm defined by the interface contract.
 
 ### 6.3 Expression Construction
 
@@ -323,6 +342,8 @@ It verifies:
 - every argument transfer mode matches the parameter type and category;
 - every method receiver mode matches the selected receiver parameter;
 - every intrinsic has its required semantic operands and result type;
+- every `Print` has one typed operand, a shared-read transfer, and the result
+  type defined by [Print](print.md);
 - every `Panic` has result type Never and cannot produce a normal value;
 - every statement body and switch case is structurally complete;
 - no HIR node retains an AST node, AST kind, unresolved source name, or unresolved callee;
