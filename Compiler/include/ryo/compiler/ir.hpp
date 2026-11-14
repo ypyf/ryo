@@ -68,6 +68,7 @@ struct HIRCallTarget {
     enum class Kind { Function, Method } kind = Kind::Function;
     FunctionId function = 0;
     HIRTransferMode receiver_mode = HIRTransferMode::Copy;
+    std::vector<TypeId> type_arguments;
 };
 
 enum class HIRExpressionKind {
@@ -126,6 +127,14 @@ struct HIRVariant {
     SourceSpan span;
 };
 
+struct HIRInterfaceMethod {
+    std::string name;
+    std::vector<TypeId> parameter_types;
+    std::vector<bool> variadic;
+    std::optional<TypeId> return_type;
+    SourceSpan span;
+};
+
 enum class HIRDeclarationKind {
     Type,
     Function,
@@ -149,10 +158,12 @@ struct HIRType {
     TypeId id = 0;
     TypeExpr expression;
     std::vector<std::string> parameters;
-    std::vector<std::string> copy_parameters;
+    std::vector<std::optional<TypeExpr>> parameter_constraints;
     bool has_copy_marker = false;
     std::vector<HIRField> fields;
     std::vector<HIRVariant> variants;
+    std::vector<HIRInterfaceMethod> interface_methods;
+    std::vector<TypeId> embedded_interfaces;
     std::optional<TypeId> underlying;
     std::optional<FunctionId> drop_function;
     TypeDecl::Kind declaration_kind = TypeDecl::Kind::Struct;
@@ -211,6 +222,8 @@ struct HIRFunction {
     DeclarationId declaration = 0;
     std::size_t file_index = 0;
     std::string name;
+    std::vector<std::string> type_parameters;
+    std::vector<std::optional<TypeExpr>> type_parameter_constraints;
     std::optional<HIRParameter> receiver;
     std::vector<HIRParameter> parameters;
     TypeId return_type = 0;
@@ -262,14 +275,24 @@ struct MirVariant {
     SourceSpan span;
 };
 
+struct MirInterfaceMethod {
+    std::string name;
+    std::vector<TypeId> parameter_types;
+    std::vector<bool> variadic;
+    std::optional<TypeId> return_type;
+    SourceSpan span;
+};
+
 struct MirType {
     TypeId id = 0;
     TypeExpr expression;
     std::vector<std::string> parameters;
-    std::vector<std::string> copy_parameters;
+    std::vector<std::optional<TypeExpr>> parameter_constraints;
     bool has_copy_marker = false;
     std::vector<MirField> fields;
     std::vector<MirVariant> variants;
+    std::vector<MirInterfaceMethod> interface_methods;
+    std::vector<TypeId> embedded_interfaces;
     std::optional<TypeId> underlying;
     std::optional<FunctionId> drop_function;
     TypeDecl::Kind declaration_kind = TypeDecl::Kind::Struct;
@@ -360,6 +383,7 @@ struct MirInstruction {
     std::vector<SlotId> slots;
     std::vector<DeclarationId> members;
     std::optional<FunctionId> callee;
+    std::vector<TypeId> type_arguments;
     std::optional<NodeId> variant;
     bool drop_before_write = false;
     std::uint32_t effects = 0;
@@ -480,6 +504,8 @@ struct MirFunction {
     FunctionId id = 0;
     DeclarationId declaration = 0;
     std::string name;
+    std::vector<std::string> type_parameters;
+    std::vector<std::optional<TypeExpr>> type_parameter_constraints;
     std::size_t file_index = 0;
     TypeId return_type = 0;
     std::vector<SlotId> parameter_slots;

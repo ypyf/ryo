@@ -10,11 +10,11 @@ HIR has these responsibilities:
 
 - resolve every value, type, field, method, constructor, and conversion reference;
 - enforce file visibility and declaration rules;
-- canonicalize every type and instantiate every required generic enum type;
+- canonicalize every type and instantiate every required generic enum and interface constraint;
 - check expression, statement, function, method, field, and variant types;
 - determine Copy, Owned, shared Borrow, mutable Borrow, Location, and Never categories;
 - determine the transfer mode of every function argument and result;
-- determine the receiver mode and automatic Borrow for every method call;
+- resolve the receiver mode and required receiver Borrow for every method call;
 - normalize source syntax into explicit semantic operations;
 - provide the verified semantic program consumed by subsequent compiler stages.
 
@@ -50,7 +50,7 @@ HIR construction consumes AST and produces a representation independent of AST n
 
 Every declaration referenced by a HIR node has one declaration record. Every type referenced by a HIR node has one canonical type record.
 
-`TypeId` identifies one canonical type. Equal structural types share an identity. A declared new type has its own identity. A type alias resolves to the identity of its target. Each instantiated parameterized enum has an identity determined by its declaration and ordered canonical type arguments.
+`TypeId` identifies one canonical type. Equal structural types share an identity. A declared new type has its own identity. A type alias resolves to the identity of its target. Each instantiated parameterized enum or interface constraint has an identity determined by its declaration and ordered canonical type arguments.
 
 ### 3.2 Types
 
@@ -64,11 +64,11 @@ HIR preserves the language type forms:
 - exclusive mutable Borrow types `&mut T`;
 - the unit type `()`;
 - the Never type;
-- fully instantiated enum types.
+- fully instantiated enum types and interface constraints.
 
 HIR does not infer a type again. Every expression, parameter, local, field, variant payload, function result, and operation result stores a canonical `TypeId`.
 
-Parameterized enums are the only generic declarations. Each distinct ordered type-argument sequence produces a distinct canonical instantiated enum type. Type aliases do not create a new `TypeId`.
+Each parameterized enum or interface constraint is instantiated with one distinct canonical type identity for each ordered type-argument sequence. A parameterized alias substitutes its arguments into its target and resolves to that target's identity; it does not create a new `TypeId`. Interface constraint identities are compile-time records and cannot be used as value types or type arguments.
 
 ### 3.3 Value Categories
 
@@ -147,25 +147,25 @@ Local(name=x, type=T, initializer=expression)
 
 The type `T` and the initialization transfer mode are fixed during HIR construction.
 
-### 4.2 Method Automatic Borrow
+### 4.2 Method Receiver Normalization
 
 The source form:
 
 ```text
-object.method(arguments)
+receiver.method(arguments)
 ```
 
 becomes a method call whose receiver contains the required semantic operation:
 
 ```text
 Call(
-    target=Method(method_id, receiver_mode=&T or &mut T),
-    receiver=Borrow(location(object), mode),
+    target=Method(method_id, receiver_mode),
+    receiver=receiver,
     arguments=...
 )
 ```
 
-An owned receiver remains an explicit receiver value according to the resolved method signature.
+The receiver expression is checked before method selection. A receiver with static type `T` selects a value-receiver method, or an `&T` receiver with an inserted shared `Borrow` when the receiver has `Location` category. A receiver with static type `&T` or `&mut T` selects the corresponding Borrow-receiver method set. An explicit `&receiver` or `&mut receiver` expression is represented by `Borrow` before it is stored in the call. HIR never inserts a mutable Borrow for an owned `T` receiver.
 
 ### 4.3 Intrinsic Operations
 
@@ -265,7 +265,7 @@ HIR construction is a semantic construction algorithm. It does not perform a str
 1. Collect all type, field, variant, function, method, parameter, and local declarations.
 2. Assign declaration identities and source spans.
 3. Build the type graph, resolve aliases and new types, and reject invalid recursive value representations.
-4. Build method sets and constructor indexes.
+4. Build method sets, interface constraint records, and constructor indexes.
 5. Apply file-level visibility rules.
 
 No expression HIR is emitted before declaration collection completes.
@@ -276,7 +276,7 @@ No expression HIR is emitted before declaration collection completes.
 2. Substitute type arguments into every instantiated enum payload.
 3. Resolve field and variant types.
 4. Compute Copy/Owned classification and Borrow-bearing type information.
-5. Record function parameter, receiver, and result types.
+5. Record function parameter, receiver, and result types. Resolve interface constraints, including parameter substitutions and F-bounded obligations, with the finite constraint algorithm defined by the interface contract.
 
 ### 6.3 Expression Construction
 
@@ -365,7 +365,7 @@ The owner of each compiler fact is fixed:
 | canonical type | yes |
 | conversion selection | yes |
 | method and receiver selection | yes |
-| automatic receiver Borrow | yes |
+| required receiver Borrow | yes |
 | intrinsic selection | yes |
 | argument transfer mode | yes |
 | expression value category | yes |

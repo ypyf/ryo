@@ -32,7 +32,7 @@ The compiler invokes the checker after verified HIR has been lowered to MIR and 
 
 ## 1. Type Pre-Analysis
 
-For each type, the compiler computes one `TypeInfo`: type identity, Copy/Owned classification, layout, field table, variant table, Borrow dependency shape, and Drop entry. A variant layout is recorded as `EnumLayout`, including logical-label to physical-encoding mappings, payload locations, size, alignment, and the destruction entry. Logical labels do not depend on physical encoding. Scalar types and `*T` are Copy. A Heap structure is Owned. Borrow types may occur in fields, variant payloads, generic arguments, parameters, and return types. A by-value ownership cycle is rejected. A Borrow dependency that cannot be represented or proven through the type's transfers is rejected.
+For each type, the compiler computes one `TypeInfo`: type identity, Copy/Owned classification, layout, field table, variant table, Borrow dependency shape, and Drop entry. A variant layout is recorded as `EnumLayout`, including logical-label to physical-encoding mappings, payload locations, size, alignment, and the destruction entry. Logical labels do not depend on physical encoding. Scalar types and `*T` are Copy. A user-defined structure, enum, or new type is Copy only with the explicit empty marker method `func (T) Copy() {}` and Copy stored values; otherwise its classification is Move-only or Owned according to its representation. A Heap structure is Owned. Borrow types may occur in fields, variant payloads, generic arguments, parameters, and return types. A by-value ownership cycle is rejected. A Borrow dependency that cannot be represented or proven through the type's transfers is rejected.
 
 Generic variants are instantiated by complete type-argument sequence. The cache key is the variant declaration plus that sequence; one `TypeInfo` and one `EnumLayout` are created for each key. Copy/Owned classification and Borrow dependency shape are computed recursively over all payloads. A by-value recursion or an invalid Borrow dependency is reported at the type-argument use site.
 
@@ -43,7 +43,7 @@ Type checking proceeds as follows:
 3. Resolve method calls, field access, variant construction, assignments, and control flow, and compute expression types.
 4. After function-body types are known, perform CFG, Owner, and Borrow analysis.
 
-There are no implicit conversions. Explicit conversions accept only Copy types in the same scalar family. Method calls use the receiver's static type; automatic Borrow is inserted only for an `&T` or `&mut T` receiver.
+There are no implicit conversions. Explicit conversions accept only Copy types in the same scalar family. Method calls use the receiver's static type. A `Location`-category owned `T` receiver may be implicitly shared-Borrowed for an `&T` receiver. An `&mut T` receiver requires an explicit mutable Borrow expression before method selection.
 
 A `switch` pattern must be visible in the current file and must cover every visible variant exactly once. A file cannot switch over an enum containing private variants declared in another file.
 
@@ -136,7 +136,7 @@ Access rules are:
 - Writing a Copy field requires no overlapping Loan unless the write uses the corresponding `&mut` Borrow. Field replacement, Move, Drop, and `addr(x)` require no Loan overlapping the complete affected object unless the operation is performed through the current exclusive Borrow without changing the root address.
 - `&T` can be copied into another BorrowSlot. `&mut T` can only be moved into another BorrowSlot; its source becomes `Moved`.
 - An `&T` argument holds a Shared Loan for the call. An `&mut T` argument holds a Mutable Loan. The temporary Loan ends when the callee returns.
-- An automatic method Borrow lasts from receiver evaluation through the complete dependency interval required by the call result and arguments. It ends at method return when no retained value depends on it.
+- An implicit shared or explicit method Borrow lasts from receiver evaluation through the complete dependency interval required by the call result and arguments. It ends at method return when no retained value depends on it.
 - A Borrow may be stored in a field, variant, or return slot. The checker transfers its dependency set with the value and rejects the operation when a source does not outlive the destination or when the transfer cannot be proven.
 
 Two Shared Loans under one root coexist. Shared and Mutable conflict, as do two Mutable Loans. Loans under different roots do not conflict. Every loop back edge requires that no Loan is active.
@@ -146,8 +146,8 @@ Two Shared Loans under one root coexist. Shared and Mutable conflict, as do two 
 Method resolution filters methods visible in the current file and selects one declaration:
 
 1. A value receiver requires a `Live` Owned Slot or Owned temporary and Moves it to the callee.
-2. An `&T` receiver creates an automatic Shared Loan; an `&mut T` receiver creates an automatic Mutable Loan. The Loan remains active for every returned or stored value that depends on the receiver and ends at the last dependent use. It ends at return when no retained value depends on it.
-3. An explicit `&T` or `&mut T` receiver uses an existing BorrowSlot. A mutable receiver suspends and then restores the original slot.
+2. An `&T` receiver uses an existing `&T` Borrow, a shared reborrow of `&mut T`, or an implicit shared Borrow of a `Location`-category `T` receiver. Its Shared Loan remains active for every returned or stored value that depends on the receiver and ends at the last dependent use. It ends at return when no retained value depends on it.
+3. An `&mut T` receiver requires an explicit `&mut T` Borrow and uses the resulting BorrowSlot. A mutable receiver suspends and then restores the original slot.
 4. After receiver evaluation, explicit arguments are evaluated in source order. Each Owned argument is moved to a call temporary immediately after successful evaluation.
 5. The return value enters an expression temporary. An untransferred Owned result is dropped in reverse temporary-stack order.
 

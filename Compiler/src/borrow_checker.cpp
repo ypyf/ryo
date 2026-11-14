@@ -75,22 +75,28 @@ using OwnerStates = std::vector<OwnerState>;
         || type.expression.name == "string") return true;
     if (type.declaration_kind == TypeDecl::Kind::Alias
         || type.declaration_kind == TypeDecl::Kind::NewType) {
+        if (type.declaration_kind == TypeDecl::Kind::NewType && !type.has_copy_marker) {
+            return false;
+        }
         return type.underlying.has_value()
             && is_copy_type(program, *type.underlying, visiting);
     }
     if (!type.has_copy_marker) return false;
     if (type.declaration_kind == TypeDecl::Kind::Struct) {
-        return std::all_of(type.fields.begin(), type.fields.end(), [&](const MirField &field) {
-            auto nested = visiting;
-            return is_copy_type(program, field.type, nested);
-        });
+        return std::all_of(type.fields.begin(), type.fields.end(),
+            [&](const MirField &field) {
+                auto nested = visiting;
+                return is_copy_type(program, field.type, nested);
+            });
     }
     if (type.declaration_kind == TypeDecl::Kind::Enum) {
         return std::all_of(type.variants.begin(), type.variants.end(),
             [&](const MirVariant &variant) {
-                if (!variant.payload.has_value()) return true;
-                auto nested = visiting;
-                return is_copy_type(program, *variant.payload, nested);
+                return !variant.payload.has_value()
+                    || [&] {
+                        auto nested = visiting;
+                        return is_copy_type(program, *variant.payload, nested);
+                    }();
             });
     }
     return false;

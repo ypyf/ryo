@@ -152,11 +152,11 @@ bool LlvmBackend::is_copy_type(TypeId id) const {
         if (record->declaration_kind == TypeDecl::Kind::Alias) {
             return record->underlying.has_value() && is_copy_type(*record->underlying);
         }
-        if (!record->has_copy_marker)
-            return false;
         if (record->declaration_kind == TypeDecl::Kind::NewType) {
-            return record->underlying.has_value() && is_copy_type(*record->underlying);
+            return record->has_copy_marker && record->underlying.has_value()
+                && is_copy_type(*record->underlying);
         }
+        if (!record->has_copy_marker) return false;
         if (record->declaration_kind == TypeDecl::Kind::Struct) {
             return std::all_of(record->fields.begin(), record->fields.end(),
                 [&](const MirField &field) { return is_copy_type(field.type); });

@@ -89,6 +89,14 @@ struct FieldDecl {
     SourceSpan span;
 };
 
+struct InterfaceMethod {
+    bool is_private = false;
+    std::string name;
+    std::vector<struct Parameter> parameters;
+    std::optional<TypeExpr> return_type;
+    SourceSpan span;
+};
+
 struct VariantDecl {
     bool is_private = false;
     std::string name;
@@ -99,6 +107,7 @@ struct VariantDecl {
 struct Parameter {
     std::string name;
     TypeExpr type;
+    bool variadic = false;
     SourceSpan span;
 };
 
@@ -106,15 +115,18 @@ struct TypeDecl {
     enum class Kind {
         Struct,
         Enum,
+        Interface,
         Alias,
         NewType,
     } kind = Kind::Struct;
     bool is_private = false;
     std::string name;
     std::vector<std::string> parameters;
-    std::vector<std::string> copy_parameters;
+    std::vector<std::optional<TypeExpr>> parameter_constraints;
     std::vector<FieldDecl> fields;
     std::vector<VariantDecl> variants;
+    std::vector<InterfaceMethod> interface_methods;
+    std::vector<TypeExpr> embedded_interfaces;
     std::optional<TypeExpr> underlying;
     SourceSpan span;
 };
@@ -123,6 +135,8 @@ struct FuncDecl {
     bool is_private = false;
     std::optional<Parameter> receiver;
     std::string name;
+    std::vector<std::string> type_parameters;
+    std::vector<std::optional<TypeExpr>> type_parameter_constraints;
     std::vector<Parameter> parameters;
     std::optional<TypeExpr> return_type;
     std::vector<StmtPtr> body;

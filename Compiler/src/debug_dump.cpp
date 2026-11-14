@@ -351,6 +351,21 @@ std::string dump_hir(const HIRProgram &program)
             out << "\n\n";
             continue;
         }
+        if (type.declaration_kind == TypeDecl::Kind::Interface) {
+            out << " interface {\n";
+            for (const auto &method : type.interface_methods) {
+                out << "  " << method.name << "(";
+                for (std::size_t index = 0; index < method.parameter_types.size(); ++index) {
+                    if (index != 0) out << ", ";
+                    out << typed_type_text(program, method.parameter_types[index]);
+                }
+                out << ")";
+                if (method.return_type.has_value()) out << " " << typed_type_text(program, *method.return_type);
+                out << ";\n";
+            }
+            out << "}\n\n";
+            continue;
+        }
         out << (type.declaration_kind == TypeDecl::Kind::Enum ? " enum {\n" : " struct {\n");
         for (const auto &field : type.fields) {
             out << "  " << field.name << ": " << typed_type_text(program, field.type) << ";\n";

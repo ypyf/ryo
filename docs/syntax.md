@@ -33,7 +33,7 @@ Identifiers are case-sensitive. Integers use decimal notation. A positive intege
 Reserved keywords are:
 
 ```text
-package private type struct enum func if else while break continue switch case
+package private type struct enum interface func if else while break continue switch case
 return new drop addr panic true false int bool string mut
 ```
 
@@ -56,22 +56,27 @@ borrow_type    ::= "&" named_type | "&mut" named_type
 type_arg_list  ::= type_expr { "," type_expr }
 ```
 
-`*T` is a raw-pointer type, `&T` is a shared Borrow type, and `&mut T` is an exclusive mutable Borrow type. `int`, `bool`, and raw pointers are Copy types. Structures are Owned types. Borrow types may occur wherever a `type_expr` is permitted, including fields, variant payloads, generic type arguments, parameters, local declarations, and return types. The compiler infers Borrow dependencies from Owner and Borrow transfer paths. No source syntax declares a dependency. When inference cannot trace a dependency, the Borrow use is a compile-time error and the program uses an Owned transfer or a raw pointer for manual management.
+`*T` is a raw-pointer type, `&T` is a shared Borrow type, and `&mut T` is an exclusive mutable Borrow type. `int`, `bool`, `string`, `()`, and raw pointers are Copy types. A user-defined structure, enum, or new type is Copy only with its explicit `func (T) Copy() {}` marker and Copy stored values; otherwise an Owned value has unique ownership. Borrow types may occur wherever a `type_expr` is permitted, including fields, variant payloads, generic type arguments, parameters, local declarations, and return types. The compiler infers Borrow dependencies from Owner and Borrow transfer paths. No source syntax declares a dependency. When inference cannot trace a dependency, the Borrow use is a compile-time error and the program uses an Owned transfer or a raw pointer for manual management.
 
 ### 3.2 Structures, Variants, and Type Aliases
 
 ```ebnf
 type_decl       ::= "type" identifier "struct" "{" { field_decl } "}"
                   | "type" identifier [ type_params ] "enum" "{" { variant_decl } "}"
-                  | "type" identifier "=" type_expr
+                  | "type" identifier [ type_params ] "interface" "{" { interface_spec } "}"
+                  | "type" identifier [ type_params ] "=" type_expr
                   | "type" identifier type_expr
 type_params     ::= "[" type_parameter { "," type_parameter } "]"
-type_parameter  ::= identifier [ ":" "Copy" ]
+type_parameter  ::= identifier [ ":" constraint ]
+constraint      ::= identifier [ "[" type_arg_list "]" ]
+interface_spec  ::= method_spec | embedded_interface
+method_spec     ::= identifier "(" [ parameter_list ] ")" [ return_type ] statement_terminator
+embedded_interface ::= identifier [ "[" type_arg_list "]" ] statement_terminator
 field_decl      ::= [ "private" ] identifier type_expr statement_terminator
 variant_decl    ::= [ "private" ] identifier [ "(" type_expr ")" ] statement_terminator
 ```
 
-Structure fields are declared in order. A variant has at most one payload. Variant declarations support type parameters; generic structures and generic functions are not part of the language. A type parameter followed by `: Copy` requires every argument at that position to have Copy semantics. An enum is Copy when all its type parameters have the Copy constraint and every instantiated payload is Copy. The following declarations define two parameterized enum types:
+Structure fields are declared in order. A variant has at most one payload. Enum and interface declarations support type parameters. Type aliases may also declare type parameters and substitute them into their target. Generic functions use the same type-parameter syntax and support interface constraints. A type parameter may be constrained by an interface instantiation that uses itself or an earlier type parameter as an argument. Later type parameters cannot be referenced by an earlier constraint. A type parameter followed by `: Copy` requires every argument at that position to have Copy semantics. A user-defined enum is Copy only when it declares `func (T) Copy() {}` and every instantiated payload is Copy. A parameterized interface substitutes its type arguments into method and embedded-interface declarations. Interfaces remain constraint-only declarations and cannot be used as value types. The following declarations define two parameterized enum types:
 
 ```ryo
 type Option[T] enum {
@@ -95,16 +100,16 @@ A new named type uses `type Name Existing`. A type alias uses `type Name = Exist
 ### 3.3 Functions and Methods
 
 ```ebnf
-func_decl       ::= "func" [ receiver ] identifier "(" [ parameter_list ] ")"
+func_decl       ::= "func" [ type_params ] [ receiver ] identifier "(" [ parameter_list ] ")"
                     [ return_type ] block
 receiver        ::= "(" identifier type_expr ")"
                   | "(" type_expr ")"
 parameter_list  ::= parameter { "," parameter }
-parameter       ::= identifier type_expr
+parameter       ::= identifier type_expr | identifier "..." type_expr
 return_type     ::= type_expr
 ```
 
-A function returns at most one value. Omitting `return_type` means that the function returns `()`. A receiver may be a named value type, `&T`, or `&mut T`. The receiver variable name is optional; an omitted name is bound as `self`. `Drop` is a special structure method with the fixed receiver type `&mut T`; source code cannot call it directly.
+A function returns at most one value. Omitting `return_type` means that the function returns `()`. A parameter list may contain at most one variadic parameter, written `...T`, and that parameter must be last. The variadic marker is part of the parameter type. A receiver may be a named value type, `&T`, or `&mut T`. The receiver variable name is optional; an omitted name is bound as `self`. `Drop` is a special structure method with the fixed receiver type `&mut T`; source code cannot call it directly.
 
 ```ryo
 type Item struct {
@@ -124,10 +129,9 @@ func (item &mut Item) Drop() {
 }
 
 type Point struct { x int; y int }
-func (Point) Copy() {}
 ```
 
-Only `int`, `bool`, `string`, `()`, raw pointers, and shared Borrow values are intrinsically Copy. `&mut T` is not Copy. A user-defined structure, enum, or new type is Move-only unless its declaration has a valid `Copy` marker method of the form `func (T) Copy() {}`. The marker body is empty and is not emitted as a runtime method. The top-level name `Copy` is reserved for the marker. Every field, variant payload, or underlying value of a marked type is Copy. A type with a `Drop` method cannot be Copy. A type alias has the Copy semantics of its target.
+`Copy` is a predeclared marker interface. Only `int`, `bool`, `string`, `()`, raw pointers, and shared Borrow values satisfy it intrinsically. `&mut T` does not satisfy it. A user-defined structure, enum, or new type satisfies `Copy` only when it declares `func (T) Copy() {}`, every stored value satisfies `Copy`, and the type has no `Drop` method. The marker method must have an empty body, is checked by the compiler, and is not callable as an ordinary method. A type parameter constraint `T: Copy` requires a Copy argument. Copy is a compile-time property. A type alias has the Copy semantics of its target. Interface syntax and static interface constraints are defined in [Interfaces](interfaces.md).
 
 ## 4. Statements
 

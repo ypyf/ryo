@@ -157,21 +157,20 @@ private:
         if (named->declaration_kind == TypeDecl::Kind::Alias) {
             return named->underlying.has_value() && is_copy_type(*named->underlying);
         }
-        if (!named->has_copy_marker) {
-            return false;
-        }
         if (named->declaration_kind == TypeDecl::Kind::NewType) {
-            return named->underlying.has_value() && is_copy_type(*named->underlying);
+            return named->has_copy_marker && named->underlying.has_value()
+                && is_copy_type(*named->underlying);
         }
+        if (!named->has_copy_marker) return false;
         if (named->declaration_kind == TypeDecl::Kind::Struct) {
-            return std::all_of(named->fields.begin(), named->fields.end(), [&](const auto &field) {
-                return is_copy_type(field.type);
-            });
+            return std::all_of(named->fields.begin(), named->fields.end(),
+                [&](const HIRField &field) { return is_copy_type(field.type); });
         }
         if (named->declaration_kind == TypeDecl::Kind::Enum) {
-            return std::all_of(named->variants.begin(), named->variants.end(), [&](const auto &variant) {
-                return !variant.payload.has_value() || is_copy_type(*variant.payload);
-            });
+            return std::all_of(named->variants.begin(), named->variants.end(),
+                [&](const HIRVariant &variant) {
+                    return !variant.payload.has_value() || is_copy_type(*variant.payload);
+                });
         }
         return false;
     }
@@ -523,6 +522,8 @@ private:
             }
             if (expression.resolved_call.has_value()) {
                 mir_.blocks[current_].instructions.back().callee = expression.resolved_call->function;
+                mir_.blocks[current_].instructions.back().type_arguments =
+                    expression.resolved_call->type_arguments;
             }
             mir_.blocks[current_].instructions.back().variant = expression.variant;
             mir_.blocks[current_].instructions.back().members = std::move(members);
@@ -847,19 +848,20 @@ private:
         if (type.declaration_kind == TypeDecl::Kind::Alias) {
             return type.underlying.has_value() && is_copy_type(*type.underlying);
         }
-        if (!type.has_copy_marker) return false;
         if (type.declaration_kind == TypeDecl::Kind::NewType) {
-            return type.underlying.has_value() && is_copy_type(*type.underlying);
+            return type.has_copy_marker && type.underlying.has_value()
+                && is_copy_type(*type.underlying);
         }
+        if (!type.has_copy_marker) return false;
         if (type.declaration_kind == TypeDecl::Kind::Struct) {
-            return std::all_of(type.fields.begin(), type.fields.end(), [&](const HIRField &field) {
-                return is_copy_type(field.type);
-            });
+            return std::all_of(type.fields.begin(), type.fields.end(),
+                [&](const HIRField &field) { return is_copy_type(field.type); });
         }
         if (type.declaration_kind == TypeDecl::Kind::Enum) {
-            return std::all_of(type.variants.begin(), type.variants.end(), [&](const HIRVariant &variant) {
-                return !variant.payload.has_value() || is_copy_type(*variant.payload);
-            });
+            return std::all_of(type.variants.begin(), type.variants.end(),
+                [&](const HIRVariant &variant) {
+                    return !variant.payload.has_value() || is_copy_type(*variant.payload);
+                });
         }
         return false;
     }
@@ -978,12 +980,10 @@ private:
             const auto variants = declaration->variants;
             const auto fields = declaration->fields;
             const auto kind = declaration->declaration_kind;
-            const auto copy_parameters = declaration->copy_parameters;
-            const auto has_copy_marker = declaration->has_copy_marker;
             if (parameters.size() != expression.arguments.size()) continue;
             program_.types[index].parameters = parameters;
-            program_.types[index].copy_parameters = copy_parameters;
-            program_.types[index].has_copy_marker = has_copy_marker;
+            program_.types[index].parameter_constraints = declaration->parameter_constraints;
+            program_.types[index].has_copy_marker = declaration->has_copy_marker;
             program_.types[index].declaration_kind = kind;
             for (const auto &field : fields) {
                 const auto &field_type = program_.types[field.type].expression;
@@ -1021,10 +1021,7 @@ private:
                     program_.types[type_id].span = type->span;
                     program_.types[type_id].span.file_index = current_file_;
                     program_.types[type_id].parameters = type->parameters;
-                    program_.types[type_id].copy_parameters = type->copy_parameters;
-                    program_.types[type_id].has_copy_marker = type->kind == TypeDecl::Kind::Enum
-                        && !type->parameters.empty()
-                        && type->copy_parameters.size() == type->parameters.size();
+                    program_.types[type_id].parameter_constraints = type->parameter_constraints;
                     if (type->underlying.has_value()) {
                         const auto underlying = intern_type(program_, *type->underlying);
                         program_.types[type_id].underlying = underlying;
@@ -1050,6 +1047,22 @@ private:
                             variant.is_private, variant_span });
                         variants_by_name_[variant.name].push_back(variant_id);
                     }
+                    for (const auto &method : type->interface_methods) {
+                        HIRInterfaceMethod lowered_method;
+                        lowered_method.name = method.name;
+                        lowered_method.span = method.span;
+                        for (const auto &parameter : method.parameters) {
+                            lowered_method.parameter_types.push_back(intern_type(program_, parameter.type));
+                            lowered_method.variadic.push_back(parameter.variadic);
+                        }
+                        if (method.return_type.has_value()) {
+                            lowered_method.return_type = intern_type(program_, *method.return_type);
+                        }
+                        program_.types[type_id].interface_methods.push_back(std::move(lowered_method));
+                    }
+                    for (const auto &embedded : type->embedded_interfaces) {
+                        program_.types[type_id].embedded_interfaces.push_back(intern_type(program_, embedded));
+                    }
                 } else {
                     const auto &function = std::get<FuncDecl>(top.value);
                     const auto function_id = next_function_++;
@@ -1069,17 +1082,23 @@ private:
                 }
             }
         }
+
+        // Copy is a declaration marker.  Keep the fact on the HIR type so later
+        // stages do not have to recover it from source declarations.
         for (const auto &file : files_) {
             for (const auto &top : file.declarations) {
                 const auto *function = std::get_if<FuncDecl>(&top.value);
                 if (function == nullptr || function->name != "Copy"
-                    || !function->receiver.has_value()) continue;
-                for (auto &type : program_.types) {
-                    if (type.expression.kind == TypeExpr::Kind::Named
-                        && type.expression.arguments.empty()
-                        && type.expression.name == function->receiver->type.name) {
-                        type.has_copy_marker = true;
-                    }
+                    || !function->receiver.has_value()) {
+                    continue;
+                }
+                const auto found = std::find_if(program_.types.begin(), program_.types.end(),
+                    [&](const HIRType &type) {
+                        return type.expression.kind == TypeExpr::Kind::Named
+                            && type.expression.name == function->receiver->type.name;
+                    });
+                if (found != program_.types.end()) {
+                    found->has_copy_marker = true;
                 }
             }
         }
@@ -1107,6 +1126,8 @@ private:
         typed.declaration = current_function_declaration_;
         typed.file_index = file;
         typed.name = function.name;
+        typed.type_parameters = function.type_parameters;
+        typed.type_parameter_constraints = function.type_parameter_constraints;
         typed.is_private = function.is_private;
         typed.span = function.span;
         typed.span.file_index = file;
@@ -1281,7 +1302,10 @@ private:
                         typed.resolved_call = HIRCallTarget {
                             typed.receiver.has_value() ? HIRCallTarget::Kind::Method
                                 : HIRCallTarget::Kind::Function,
-                            found->second, receiver_mode };
+                            found->second, receiver_mode, { } };
+                        for (const auto &argument : callee.type_arguments) {
+                            typed.resolved_call->type_arguments.push_back(intern_type(program_, argument));
+                        }
                         const auto function = function_sources_.find(found->second);
                         if (function != function_sources_.end()) {
                             if (function->second->receiver.has_value()) {
@@ -1596,12 +1620,17 @@ MirProgram MirBuilder::lower(const VerifiedHIR &verified, const MirBuildOptions 
         type.id = source.id;
         type.expression = source.expression;
         type.parameters = source.parameters;
-        type.copy_parameters = source.copy_parameters;
+        type.parameter_constraints = source.parameter_constraints;
         type.has_copy_marker = source.has_copy_marker;
         type.underlying = source.underlying;
         type.drop_function = source.drop_function;
         type.declaration_kind = source.declaration_kind;
         type.span = source.span;
+        for (const auto &method : source.interface_methods) {
+            type.interface_methods.push_back({ method.name, method.parameter_types, method.variadic,
+                method.return_type, method.span });
+        }
+        type.embedded_interfaces = source.embedded_interfaces;
         for (const auto &field : source.fields) {
             type.fields.push_back({ field.declaration, field.name, field.type,
                 field.is_private, field.span });
@@ -1620,6 +1649,8 @@ MirProgram MirBuilder::lower(const VerifiedHIR &verified, const MirBuildOptions 
     }
     for (const auto &function : program.functions) {
         auto lowered = FunctionLowerer(program, function, options.panic_unwind).lower();
+        lowered.type_parameters = function.type_parameters;
+        lowered.type_parameter_constraints = function.type_parameter_constraints;
         const auto materialize = [&](SlotId base_id, TypeId type_id,
                                      const auto &self, std::unordered_set<TypeId> &visiting) -> void {
             if (type_id >= result.types.size() || !visiting.insert(type_id).second) return;
@@ -1823,6 +1854,22 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                 && equivalent_expression(program.types[left].expression,
                     program.types[right].expression, equivalent_expression);
         };
+        const auto substitute_generic = [&](const TypeExpr &type, const MirFunction &callee,
+                                            const std::vector<TypeId> &arguments,
+                                            const auto &self) -> TypeExpr {
+            if (type.kind == TypeExpr::Kind::Named) {
+                const auto found = std::find(callee.type_parameters.begin(), callee.type_parameters.end(), type.name);
+                if (found != callee.type_parameters.end()) {
+                    const auto index = static_cast<std::size_t>(found - callee.type_parameters.begin());
+                    if (index < arguments.size() && arguments[index] < program.types.size()) {
+                        return program.types[arguments[index]].expression;
+                    }
+                }
+            }
+            auto result = type;
+            for (auto &argument : result.arguments) argument = self(argument, callee, arguments, self);
+            return result;
+        };
         const auto validate_value_type = [&](FunctionId owner, BlockId block, SourceSpan span,
                                              ValueId value, TypeId expected, std::string_view context) {
             const auto actual = value_type(value);
@@ -1896,11 +1943,22 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                                 ? std::optional<TypeId> { callee->slots[callee->parameter_slots[index]].type }
                                 : std::nullopt;
                             if (parameter_type.has_value()) {
-                                validate_value_type(function.id, block.id, instruction.span,
-                                    instruction.operands[index], *parameter_type, "call argument");
+                                const auto expected = substitute_generic(program.types[*parameter_type].expression,
+                                    *callee, instruction.type_arguments, substitute_generic);
+                                const auto actual = value_type(instruction.operands[index]);
+                                if (actual.has_value() && !equivalent_expression(
+                                    program.types[*actual].expression, expected, equivalent_expression)) {
+                                    diagnose(function.id, block.id, instruction.span,
+                                        "MIR call argument type does not match its instantiated callee parameter");
+                                }
                             }
                         }
-                        if (!types_match(instruction.type, callee->return_type)) {
+                        const auto expected_return = substitute_generic(
+                            program.types[callee->return_type].expression, *callee,
+                            instruction.type_arguments, substitute_generic);
+                        if (instruction.type >= program.types.size()
+                            || !equivalent_expression(program.types[instruction.type].expression,
+                                expected_return, equivalent_expression)) {
                             diagnose(function.id, block.id, instruction.span,
                                 "MIR call result type does not match its callee");
                         }

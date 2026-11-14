@@ -80,7 +80,8 @@ TEST_CASE("Copy generic enum constraints reject Move-only arguments")
     });
 
     REQUIRE_FALSE(result.diagnostics.empty());
-    CHECK(result.diagnostics.front().message.find("Copy constraint") != std::string::npos);
+    CHECK(result.diagnostics.front().message.find("does not satisfy its interface constraint")
+        != std::string::npos);
 }
 
 TEST_CASE("Move-only enum values reject use after move")
@@ -97,4 +98,56 @@ TEST_CASE("Move-only enum values reject use after move")
 
     REQUIRE(result.diagnostics.size() == 1);
     CHECK(result.diagnostics.front().message == "use of moved value `first`");
+}
+
+TEST_CASE("interfaces are satisfied by the implicit method set")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo")
+        << "package main\n"
+        << "type Readable interface { Read() string }\n"
+        << "type Item struct { value int }\n"
+        << "func (Item) Read() string { return \"x\" }\n"
+        << "func use[T: Readable](value T) {}\n"
+        << "func main() { item := Item{value: 1}; use[Item](item) }\n";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK(result.diagnostics.empty());
+}
+
+TEST_CASE("string satisfies the intrinsic Copy constraint")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo")
+        << "package main\n"
+        << "type Maybe[T: Copy] enum { None; Some(T) }\n"
+        << "func consume(value Maybe[string]) {}\n"
+        << "func main() {}\n";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK(result.diagnostics.empty());
+}
+
+TEST_CASE("user-defined Copy requires the exact marker signature")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo")
+        << "package main\n"
+        << "type Item struct { value int }\n"
+        << "func (Item) Copy(value int) {}\n"
+        << "func main() {}\n";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    REQUIRE_FALSE(result.diagnostics.empty());
+    CHECK(result.diagnostics.front().message.find("Copy` marker must have signature")
+        != std::string::npos);
 }

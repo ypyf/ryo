@@ -79,7 +79,9 @@ TEST_CASE("parser accepts optional receiver names and Copy type constraints")
     const auto &generic = std::get<ryo::compiler::TypeDecl>(
         parsed.source->declarations[0].value);
     REQUIRE(generic.parameters.size() == 1);
-    CHECK(generic.copy_parameters == std::vector<std::string> { "T" });
+    REQUIRE(generic.parameter_constraints.size() == 1);
+    CHECK(generic.parameter_constraints.front().has_value());
+    CHECK(generic.parameter_constraints.front()->name == "Copy");
     const auto &marker = std::get<ryo::compiler::FuncDecl>(
         parsed.source->declarations[2].value);
     REQUIRE(marker.receiver.has_value());

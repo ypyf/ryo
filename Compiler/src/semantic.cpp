@@ -108,10 +108,6 @@ void SemanticAnalyzer::collect_declarations() {
                 }
 
                 const auto &function = std::get<FuncDecl>(top.value);
-                if (!function.receiver.has_value() && function.name == "Copy") {
-                    report(file_index, "`Copy` is reserved for the compiler marker");
-                    continue;
-                }
                 if (function.receiver.has_value()) {
                     const auto receiver_name = receiver_base_name(function.receiver->type);
                     if (!receiver_name.empty()) {
@@ -219,21 +215,7 @@ void SemanticAnalyzer::validate_type_decl(const TypeDecl &type, std::size_t file
         if (parameters.size() != type.parameters.size()) {
             report(file_index, "duplicate type parameter");
         }
-        std::unordered_set<std::string> copy_parameters;
-        for (const auto &parameter : type.copy_parameters) {
-            if (!parameters.contains(parameter)) {
-                report(file_index, "Copy constraint refers to an undeclared type parameter `"
-                    + parameter + "`", type.span);
-            }
-            if (!copy_parameters.insert(parameter).second) {
-                report(file_index, "duplicate Copy constraint for type parameter `" + parameter + "`",
-                    type.span);
-            }
-        }
         if (type.kind == TypeDecl::Kind::Struct) {
-            if (!type.parameters.empty()) {
-                report(file_index, "generic structures are not supported");
-            }
             for (const auto &field : type.fields) {
                 if (!names.insert(field.name).second) {
                     report(file_index, "duplicate structure field `" + field.name + "`");
@@ -257,50 +239,88 @@ void SemanticAnalyzer::validate_type_decl(const TypeDecl &type, std::size_t file
             validate_type(*type.underlying, file_index, { });
             if (type.kind == TypeDecl::Kind::NewType) validate_copy_marker(type, file_index);
         }
+        for (const auto &constraint : type.parameter_constraints) {
+            if (constraint.has_value()) validate_type(*constraint, file_index, type.parameters, true);
+        }
+        if (type.kind == TypeDecl::Kind::Interface) {
+            std::unordered_set<std::string> methods;
+            for (const auto &method : type.interface_methods) {
+                if (!methods.insert(method.name).second) report(file_index, "duplicate interface method `" + method.name + "`", method.span);
+                for (const auto &parameter : method.parameters) validate_type(parameter.type, file_index, type.parameters);
+                if (method.return_type.has_value()) validate_type(*method.return_type, file_index, type.parameters);
+            }
+            for (const auto &embedded : type.embedded_interfaces) validate_type(embedded, file_index, type.parameters, true);
+        }
     }
 
-void SemanticAnalyzer::validate_copy_marker(const TypeDecl &type, std::size_t file_index) {
-        const bool constrained_generic_enum = type.kind == TypeDecl::Kind::Enum
-            && !type.parameters.empty()
-            && type.copy_parameters.size() == type.parameters.size();
-        if (!methods_.contains(type.name + ".Copy") && !constrained_generic_enum) return;
-        if (methods_.contains(type.name + ".Drop")) {
-            report(file_index, "a type cannot implement both `Copy` and `Drop`", type.span);
-        }
-        if (type.kind == TypeDecl::Kind::Struct) {
-            for (const auto &field : type.fields) {
-                if (!is_copy_type(field.type)) {
-                    report(file_index, "Copy requires every field to have a Copy type", field.span);
-                }
-            }
-        } else if (type.kind == TypeDecl::Kind::Enum) {
-            for (const auto &variant : type.variants) {
-                if (variant.payload.has_value()
-                    && !is_copy_type(*variant.payload, type.copy_parameters)) {
-                    report(file_index, "Copy requires every variant payload to have a Copy type",
-                        variant.span);
-                }
-            }
-        } else if (type.kind == TypeDecl::Kind::NewType && type.underlying.has_value()
-            && !is_copy_type(*type.underlying)) {
-            report(file_index, "Copy requires the underlying type to have a Copy type", type.span);
+void SemanticAnalyzer::validate_copy_marker(const TypeDecl &type, std::size_t file_index)
+{
+    const auto found = methods_.find(type.name + ".Copy");
+    if (found == methods_.end()) return;
+    const auto &function = *found->second.declaration;
+    const bool valid_signature = function.receiver.has_value()
+        && function.receiver->type.kind == TypeExpr::Kind::Named
+        && receiver_base_name(function.receiver->type) == type.name
+        && function.parameters.empty() && !function.return_type.has_value()
+        && function.body.empty();
+    if (!valid_signature) {
+        report(file_index, "`Copy` marker must have signature `func (T) Copy() {}`",
+            function.span);
+        return;
+    }
+    if (methods_.contains(type.name + ".Drop")) {
+        report(file_index, "a type cannot implement both `Copy` and `Drop`", type.span);
+        return;
+    }
+    copy_markers_.insert(type.name);
+    std::vector<std::string> copy_parameters;
+    for (std::size_t index = 0; index < type.parameter_constraints.size(); ++index) {
+        const auto &constraint = type.parameter_constraints[index];
+        if (constraint.has_value() && constraint->kind == TypeExpr::Kind::Named
+            && constraint->name == "Copy" && index < type.parameters.size()) {
+            copy_parameters.push_back(type.parameters[index]);
         }
     }
+    if (type.kind == TypeDecl::Kind::Struct) {
+        for (const auto &field : type.fields) {
+            if (!is_copy_type(field.type, copy_parameters)) {
+                report(file_index, "Copy requires every field to have a Copy type", field.span);
+            }
+        }
+    } else if (type.kind == TypeDecl::Kind::Enum) {
+        for (const auto &variant : type.variants) {
+            if (variant.payload.has_value()
+                && !is_copy_type(*variant.payload, copy_parameters)) {
+                report(file_index, "Copy requires every variant payload to have a Copy type",
+                    variant.span);
+            }
+        }
+    } else if (type.kind == TypeDecl::Kind::NewType && type.underlying.has_value()
+        && !is_copy_type(*type.underlying, copy_parameters)) {
+        report(file_index, "Copy requires the underlying type to have a Copy type", type.span);
+    }
+}
 
 void SemanticAnalyzer::validate_func_decl(const FuncDecl &function, std::size_t file_index) {
         std::unordered_set<std::string> names;
+        const auto generic_parameters = function.type_parameters;
+        for (std::size_t index = 0; index < function.type_parameter_constraints.size(); ++index) {
+            if (function.type_parameter_constraints[index].has_value()) {
+                validate_type(*function.type_parameter_constraints[index], file_index, generic_parameters, true);
+            }
+        }
         if (function.receiver.has_value()) {
             names.insert(function.receiver->name);
-            validate_type(function.receiver->type, file_index, { });
+            validate_type(function.receiver->type, file_index, generic_parameters);
         }
         for (const auto &parameter : function.parameters) {
             if (!names.insert(parameter.name).second) {
                 report(file_index, "duplicate function parameter `" + parameter.name + "`");
             }
-            validate_type(parameter.type, file_index, { });
+            validate_type(parameter.type, file_index, generic_parameters);
         }
         if (function.return_type.has_value()) {
-            validate_type(*function.return_type, file_index, { });
+            validate_type(*function.return_type, file_index, generic_parameters);
         }
         if (function.receiver.has_value()) {
             const auto receiver = function.receiver->type;
@@ -327,19 +347,6 @@ void SemanticAnalyzer::validate_func_decl(const FuncDecl &function, std::size_t 
                     || !function.parameters.empty() || function.return_type.has_value())) {
                 report(file_index, "`Drop` has the fixed signature `(&mut T) Drop()`");
             }
-            if (function.name == "Copy") {
-                if (receiver.kind != TypeExpr::Kind::Named || !function.parameters.empty()
-                    || function.return_type.has_value() || !function.body.empty()) {
-                    report(file_index, "`Copy` marker must have signature `func (T) Copy() {}`");
-                }
-                const auto type = types_.find(receiver_base_name(receiver));
-                if (type == types_.end()
-                    || (type->second.declaration->kind != TypeDecl::Kind::Struct
-                        && type->second.declaration->kind != TypeDecl::Kind::Enum
-                        && type->second.declaration->kind != TypeDecl::Kind::NewType)) {
-                    report(file_index, "`Copy` marker receiver must be a user-defined value type");
-                }
-            }
         }
         if (function.name == "main"
             && (function.receiver.has_value() || !function.parameters.empty()
@@ -348,7 +355,7 @@ void SemanticAnalyzer::validate_func_decl(const FuncDecl &function, std::size_t 
         }
     }
 
-void SemanticAnalyzer::validate_type(const TypeExpr &type, std::size_t file_index, const std::vector<std::string> &parameters) {
+void SemanticAnalyzer::validate_type(const TypeExpr &type, std::size_t file_index, const std::vector<std::string> &parameters, bool constraint_position) {
         if (type.kind == TypeExpr::Kind::Unit) {
             return;
         }
@@ -359,9 +366,13 @@ void SemanticAnalyzer::validate_type(const TypeExpr &type, std::size_t file_inde
         const bool is_parameter = std::find(parameters.begin(), parameters.end(), type.name)
             != parameters.end();
         const auto declaration = types_.find(type.name);
-        if (type.name != "int" && type.name != "bool" && type.name != "string"
+        if (type.name != "int" && type.name != "bool" && type.name != "string" && type.name != "Copy"
             && !is_parameter && declaration == types_.end()) {
             report(file_index, "unknown type `" + type.name + "`");
+        }
+        if (declaration != types_.end() && declaration->second.declaration->kind == TypeDecl::Kind::Interface
+            && !constraint_position) {
+            report(file_index, "interface name may only be used in a constraint or embedding");
         }
         if (declaration != types_.end() && declaration->second.declaration->is_private
             && declaration->second.file_index != file_index) {
@@ -374,21 +385,22 @@ void SemanticAnalyzer::validate_type(const TypeExpr &type, std::size_t file_inde
             } else if (count->second != type.arguments.size()) {
                 report(file_index, "wrong number of type arguments for `" + type.name + "`");
             } else if (const auto type_decl = types_.find(type.name); type_decl != types_.end()) {
-                for (const auto &copy_parameter : type_decl->second.declaration->copy_parameters) {
-                    const auto position = std::find(type_decl->second.declaration->parameters.begin(),
-                        type_decl->second.declaration->parameters.end(), copy_parameter);
-                    if (position == type_decl->second.declaration->parameters.end()) continue;
-                    const auto index = static_cast<std::size_t>(position
-                        - type_decl->second.declaration->parameters.begin());
-                    if (index < type.arguments.size() && !is_copy_type(type.arguments[index])) {
-                        report(file_index, "type argument for `" + copy_parameter
-                            + "` does not satisfy the Copy constraint", type.arguments[index].span);
+                for (std::size_t constraint_index = 0; constraint_index < type_decl->second.declaration->parameter_constraints.size(); ++constraint_index) {
+                    const auto &constraint = type_decl->second.declaration->parameter_constraints[constraint_index];
+                    if (!constraint.has_value() || constraint_index >= type.arguments.size()) continue;
+                    auto substituted = substitute(*constraint, type_decl->second.declaration->parameters,
+                        type.arguments);
+                    std::unordered_set<std::string> active;
+                    if (!satisfies_interface(type.arguments[constraint_index], substituted, active)) {
+                        report(file_index, "type argument for `"
+                            + type_decl->second.declaration->parameters[constraint_index]
+                            + "` does not satisfy its interface constraint", type.arguments[constraint_index].span);
                     }
                 }
             }
         }
         for (const auto &argument : type.arguments) {
-            validate_type(argument, file_index, parameters);
+            validate_type(argument, file_index, parameters, constraint_position);
         }
     }
 
@@ -767,7 +779,8 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_name(const std::string &name) {
         return scalar_family(type) == name;
     }
 
-[[nodiscard]] bool SemanticAnalyzer::is_copy_type(const TypeExpr &type, const std::vector<std::string> &copy_parameters) const
+[[nodiscard]] bool SemanticAnalyzer::is_copy_type(const TypeExpr &type,
+    const std::vector<std::string> &copy_parameters) const
     {
         switch (type.kind) {
         case TypeExpr::Kind::Unit:
@@ -792,29 +805,97 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_name(const std::string &name) {
         const auto &declaration = *found->second.declaration;
         if (declaration.kind == TypeDecl::Kind::Alias
             && declaration.underlying.has_value()) {
-            return is_copy_type(*declaration.underlying);
+            return is_copy_type(*declaration.underlying, copy_parameters);
         }
-        const bool constrained_generic_enum = declaration.kind == TypeDecl::Kind::Enum
-            && !declaration.parameters.empty()
-            && declaration.copy_parameters.size() == declaration.parameters.size();
-        if (!methods_.contains(declaration.name + ".Copy") && !constrained_generic_enum) return false;
+        if (!copy_markers_.contains(declaration.name)) return false;
         if (declaration.kind == TypeDecl::Kind::NewType) {
-            return declaration.underlying.has_value() && is_copy_type(*declaration.underlying);
+            return declaration.underlying.has_value()
+                && is_copy_type(*declaration.underlying, copy_parameters);
         }
         if (declaration.kind == TypeDecl::Kind::Struct) {
             return std::all_of(declaration.fields.begin(), declaration.fields.end(),
-                [&](const FieldDecl &field) { return is_copy_type(field.type); });
+                [&](const FieldDecl &field) { return is_copy_type(field.type, copy_parameters); });
         }
         if (declaration.kind == TypeDecl::Kind::Enum) {
             return std::all_of(declaration.variants.begin(), declaration.variants.end(),
                 [&](const VariantDecl &variant) {
                     return !variant.payload.has_value()
-                        || is_copy_type(substitute_payload(type, *variant.payload),
-                            declaration.copy_parameters);
+                        || is_copy_type(substitute_payload(type, *variant.payload), copy_parameters);
                 });
         }
         return false;
     }
+
+[[nodiscard]] bool SemanticAnalyzer::method_satisfies(const TypeExpr &type,
+    const InterfaceMethod &method, const TypeExpr &interface_type,
+    std::unordered_set<std::string> &active) const
+{
+    static_cast<void>(interface_type);
+    static_cast<void>(active);
+    const auto found = methods_.find(receiver_base_name(type) + "." + method.name);
+    if (found == methods_.end()) return false;
+    const auto &candidate = *found->second.declaration;
+    const auto receiver = candidate.receiver->type;
+    bool receiver_ok = false;
+    if (type.kind == TypeExpr::Kind::Named) {
+        receiver_ok = receiver.kind == TypeExpr::Kind::Named
+            || (receiver.kind == TypeExpr::Kind::Borrow && true);
+    } else if (type.kind == TypeExpr::Kind::Borrow) {
+        receiver_ok = receiver.kind == TypeExpr::Kind::Borrow
+            || (receiver.kind == TypeExpr::Kind::Named && is_copy_type(type));
+    } else if (type.kind == TypeExpr::Kind::MutableBorrow) {
+        receiver_ok = receiver.kind == TypeExpr::Kind::Borrow
+            || receiver.kind == TypeExpr::Kind::MutableBorrow
+            || (receiver.kind == TypeExpr::Kind::Named && is_copy_type(type));
+    }
+    if (!receiver_ok || candidate.parameters.size() != method.parameters.size()) return false;
+    for (std::size_t index = 0; index < method.parameters.size(); ++index) {
+        if (candidate.parameters[index].variadic != method.parameters[index].variadic
+            || !same_type(candidate.parameters[index].type, method.parameters[index].type)) return false;
+    }
+    const auto candidate_return = candidate.return_type.value_or(unit_type());
+    const auto method_return = method.return_type.value_or(unit_type());
+    return same_type(candidate_return, method_return);
+}
+
+[[nodiscard]] bool SemanticAnalyzer::satisfies_interface(const TypeExpr &type,
+    const TypeExpr &constraint, std::unordered_set<std::string> &active) const
+{
+    if (constraint.kind != TypeExpr::Kind::Named) return false;
+    if (constraint.name == "Copy") return is_copy_type(type);
+    const auto found = types_.find(constraint.name);
+    if (found == types_.end() || found->second.declaration->kind != TypeDecl::Kind::Interface) {
+        return false;
+    }
+    const auto key = type_key(type) + ":" + type_key(constraint);
+    if (!active.insert(key).second) return true;
+    const auto &declaration = *found->second.declaration;
+    if (constraint.arguments.size() != declaration.parameters.size()) return false;
+    for (std::size_t index = 0; index < declaration.parameters.size(); ++index) {
+        const auto &parameter_constraint = declaration.parameter_constraints[index];
+        if (parameter_constraint.has_value()) {
+            auto substituted = substitute(*parameter_constraint, declaration.parameters,
+                constraint.arguments);
+            if (!satisfies_interface(constraint.arguments[index], substituted, active)) return false;
+        }
+    }
+    for (const auto &method : declaration.interface_methods) {
+        InterfaceMethod substituted = method;
+        for (auto &parameter : substituted.parameters) {
+            parameter.type = substitute(parameter.type, declaration.parameters, constraint.arguments);
+        }
+        if (substituted.return_type.has_value()) {
+            substituted.return_type = substitute(*substituted.return_type, declaration.parameters,
+                constraint.arguments);
+        }
+        if (!method_satisfies(type, substituted, constraint, active)) return false;
+    }
+    for (const auto &embedded : declaration.embedded_interfaces) {
+        auto substituted = substitute(embedded, declaration.parameters, constraint.arguments);
+        if (!satisfies_interface(type, substituted, active)) return false;
+    }
+    return true;
+}
 
 [[nodiscard]] std::size_t SemanticAnalyzer::type_decl_file(const TypeDecl &declaration) const {
         for (const auto &[name, reference] : types_) {
@@ -1081,7 +1162,22 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
                     report(current_file_, "private function cannot be called from another file");
                     return std::nullopt;
                 }
-                return check_function_call(*function->second.declaration, arguments);
+                auto type_arguments = callee.type_arguments;
+                if (type_arguments.empty() && !function->second.declaration->type_parameters.empty()) {
+                    type_arguments.resize(function->second.declaration->type_parameters.size());
+                    for (std::size_t index = 0; index < std::min(arguments.size(), function->second.declaration->parameters.size()); ++index) {
+                        const auto actual = infer_expression(*arguments[index]);
+                        if (actual.has_value()) {
+                            infer_type_arguments(function->second.declaration->parameters[index].type,
+                                *actual, function->second.declaration->type_parameters, type_arguments);
+                        }
+                    }
+                    if (std::ranges::any_of(type_arguments, [](const auto &type) { return type.name.empty(); })) {
+                        report(current_file_, "cannot infer function type arguments");
+                        type_arguments.clear();
+                    }
+                }
+                return check_function_call(*function->second.declaration, arguments, type_arguments);
             }
             const auto candidates = variants_.find(callee.value);
             if (candidates != variants_.end() && candidates->second.size() == 1) {
@@ -1168,19 +1264,42 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_field(const Expr &expression) {
         return field->type;
     }
 
-std::optional<TypeExpr> SemanticAnalyzer::check_function_call(const FuncDecl &function, const std::vector<const Expr *> &arguments) {
+std::optional<TypeExpr> SemanticAnalyzer::check_function_call(const FuncDecl &function, const std::vector<const Expr *> &arguments,
+    const std::vector<TypeExpr> &type_arguments) {
+        if (type_arguments.size() != function.type_parameters.size()) {
+            if (!function.type_parameters.empty()) report(current_file_, "wrong number of function type arguments");
+        }
+        if (type_arguments.size() == function.type_parameters.size()) {
+            for (std::size_t index = 0; index < function.type_parameter_constraints.size(); ++index) {
+                if (!function.type_parameter_constraints[index].has_value()) continue;
+                auto constraint = substitute(*function.type_parameter_constraints[index],
+                    function.type_parameters, type_arguments);
+                std::unordered_set<std::string> active;
+                if (!satisfies_interface(type_arguments[index], constraint, active)) {
+                    report(current_file_, "function type argument does not satisfy its interface constraint",
+                        type_arguments[index].span);
+                }
+            }
+        }
+        std::vector<TypeExpr> parameter_types;
+        parameter_types.reserve(function.parameters.size());
+        for (const auto &parameter : function.parameters) {
+            parameter_types.push_back(substitute(parameter.type, function.type_parameters, type_arguments));
+        }
         check_argument_count(arguments, function.parameters.size());
-        const auto count = std::min(arguments.size(), function.parameters.size());
+        const auto count = std::min(arguments.size(), parameter_types.size());
         for (std::size_t index = 0; index < count; ++index) {
-            const auto actual = infer_expression(*arguments[index], &function.parameters[index].type);
-            if (actual.has_value() && !same_type(*actual, function.parameters[index].type)) {
+            const auto actual = infer_expression(*arguments[index], &parameter_types[index]);
+            if (actual.has_value() && !same_type(*actual, parameter_types[index])) {
                 report(current_file_, "function argument type does not match");
             }
         }
         for (std::size_t index = count; index < arguments.size(); ++index) {
             infer_expression(*arguments[index]);
         }
-        return function.return_type.value_or(unit_type());
+        return function.return_type.has_value()
+            ? substitute(*function.return_type, function.type_parameters, type_arguments)
+            : unit_type();
     }
 
 bool SemanticAnalyzer::check_argument_count(const std::vector<const Expr *> &arguments, std::size_t expected) {
@@ -1224,7 +1343,10 @@ std::optional<TypeExpr> SemanticAnalyzer::check_variant_call(const VariantRef &r
                 return std::nullopt;
             }
         }
-        for (const auto &parameter : declaration.copy_parameters) {
+        for (std::size_t constraint_index = 0; constraint_index < declaration.parameter_constraints.size(); ++constraint_index) {
+            const auto &constraint = declaration.parameter_constraints[constraint_index];
+            if (!constraint.has_value() || constraint->name != "Copy") continue;
+            const auto &parameter = declaration.parameters[constraint_index];
             const auto position = std::find(declaration.parameters.begin(),
                 declaration.parameters.end(), parameter);
             if (position != declaration.parameters.end()) {

@@ -28,6 +28,7 @@ namespace {
         "type",
         "struct",
         "enum",
+        "interface",
         "func",
         "if",
         "else",
@@ -221,6 +222,13 @@ LexResult Lexer::lex(std::string_view source) const
             std::string_view { "&&" },
             std::string_view { "||" },
         };
+        if (source.substr(position).starts_with("...")) {
+            advance(source[position]);
+            advance(source[position]);
+            advance(source[position]);
+            emit(TokenKind::Operator, start, token_line, token_column);
+            continue;
+        }
         if (std::ranges::find(two_character_operators, two_character)
             != two_character_operators.end()) {
             advance(source[position]);

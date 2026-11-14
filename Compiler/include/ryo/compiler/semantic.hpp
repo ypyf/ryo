@@ -58,7 +58,7 @@ private:
     void validate_copy_marker(const TypeDecl &type, std::size_t file_index);
     void validate_func_decl(const FuncDecl &function, std::size_t file_index);
     void validate_type(const TypeExpr &type, std::size_t file_index,
-        const std::vector<std::string> &parameters);
+        const std::vector<std::string> &parameters, bool constraint_position = false);
     [[nodiscard]] bool contains_borrow(const TypeExpr &type) const;
     [[nodiscard]] bool contains_borrow(const TypeExpr &type,
         std::unordered_set<std::string> &seen) const;
@@ -87,6 +87,11 @@ private:
     [[nodiscard]] bool is_scalar_value(const TypeExpr &type, std::string_view name) const;
     [[nodiscard]] bool is_copy_type(const TypeExpr &type,
         const std::vector<std::string> &copy_parameters = {}) const;
+    [[nodiscard]] bool satisfies_interface(const TypeExpr &type, const TypeExpr &constraint,
+        std::unordered_set<std::string> &active) const;
+    [[nodiscard]] bool method_satisfies(const TypeExpr &type, const InterfaceMethod &method,
+        const TypeExpr &interface_type,
+        std::unordered_set<std::string> &active) const;
     [[nodiscard]] std::size_t type_decl_file(const TypeDecl &declaration) const;
     [[nodiscard]] bool variant_is_visible(const VariantDecl &variant,
         const TypeDecl &enum_declaration) const;
@@ -99,7 +104,8 @@ private:
     std::optional<TypeExpr> infer_call(const Expr &expression, const TypeExpr *expected);
     std::optional<TypeExpr> infer_field(const Expr &expression);
     std::optional<TypeExpr> check_function_call(const FuncDecl &function,
-        const std::vector<const Expr *> &arguments);
+        const std::vector<const Expr *> &arguments,
+        const std::vector<TypeExpr> &type_arguments = {});
     bool check_argument_count(const std::vector<const Expr *> &arguments, std::size_t expected);
     std::optional<TypeExpr> check_method_call(const FuncDecl &function,
         const TypeExpr &receiver, const std::vector<const Expr *> &arguments);
@@ -132,6 +138,7 @@ private:
     std::unordered_map<std::string, FunctionRef> functions_;
     std::unordered_map<std::string, std::vector<VariantRef>> variants_;
     std::unordered_map<std::string, FunctionRef> methods_;
+    std::unordered_set<std::string> copy_markers_;
     std::unordered_map<std::string, std::size_t> type_parameter_counts_;
     std::size_t main_count_ = 0;
     std::size_t main_file_ = 0;

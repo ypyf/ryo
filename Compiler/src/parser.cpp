@@ -199,15 +199,16 @@ private:
                 if (!parameter.has_value()) {
                     return std::nullopt;
                 }
-                declaration.parameters.push_back(*parameter);
+                std::optional<TypeExpr> constraint;
                 if (consume(":")) {
-                    auto constraint = take_name(true);
-                    if (!constraint.has_value() || *constraint != "Copy") {
-                        report("only the `Copy` type constraint is supported");
+                    auto parsed_constraint = parse_type();
+                    if (!parsed_constraint.has_value()) {
                         return std::nullopt;
                     }
-                    declaration.copy_parameters.push_back(std::move(*parameter));
+                    constraint = std::move(*parsed_constraint);
                 }
+                declaration.parameters.push_back(std::move(*parameter));
+                declaration.parameter_constraints.push_back(std::move(constraint));
                 if (!consume(",")) {
                     break;
                 }
@@ -218,10 +219,6 @@ private:
         }
 
         if (consume("struct")) {
-            if (!declaration.parameters.empty()) {
-                report("generic structures are not supported");
-                return std::nullopt;
-            }
             declaration.kind = TypeDecl::Kind::Struct;
             if (!expect("{")) {
                 return std::nullopt;
@@ -287,6 +284,69 @@ private:
             return declaration;
         }
 
+        if (consume("interface")) {
+            declaration.kind = TypeDecl::Kind::Interface;
+            if (!expect("{")) {
+                return std::nullopt;
+            }
+            while (!at("}") && !at_end()) {
+                const auto member_start = current();
+                auto member_name = take_name(true);
+                if (!member_name.has_value()) {
+                    return std::nullopt;
+                }
+                if (consume("(")) {
+                    InterfaceMethod method;
+                    method.name = std::move(*member_name);
+                    method.is_private = false;
+                    if (!at(")")) {
+                        while (true) {
+                            auto parameter = parse_parameter();
+                            if (!parameter.has_value()) return std::nullopt;
+                            if (parameter->variadic && !at(",") && !at(")")) {
+                                report("variadic parameter must be last");
+                                return std::nullopt;
+                            }
+                            method.parameters.push_back(std::move(*parameter));
+                            if (!consume(",")) break;
+                            if (method.parameters.back().variadic) {
+                                report("variadic parameter must be last");
+                                return std::nullopt;
+                            }
+                        }
+                    }
+                    if (!expect(")")) return std::nullopt;
+                    if (!at(";") && !at("}") && !at_end()) {
+                        auto return_type = parse_type();
+                        if (!return_type.has_value()) return std::nullopt;
+                        method.return_type = std::move(*return_type);
+                    }
+                    if (!consume_terminator()) return std::nullopt;
+                    method.span = span_from(member_start);
+                    declaration.interface_methods.push_back(std::move(method));
+                } else {
+                    TypeExpr embedded;
+                    embedded.kind = TypeExpr::Kind::Named;
+                    embedded.name = std::move(*member_name);
+                    if (consume("[")) {
+                        while (!at("]") && !at_end()) {
+                            auto argument = parse_type();
+                            if (!argument.has_value()) return std::nullopt;
+                            embedded.arguments.push_back(std::move(*argument));
+                            if (!consume(",")) break;
+                        }
+                        if (!expect("]")) return std::nullopt;
+                    }
+                    embedded.span = span_from(member_start);
+                    declaration.embedded_interfaces.push_back(std::move(embedded));
+                    if (!consume_terminator()) return std::nullopt;
+                }
+            }
+            if (!expect("}")) return std::nullopt;
+            declaration.span = span_from(start);
+            return declaration;
+        }
+
         if (consume("=")) {
             declaration.kind = TypeDecl::Kind::Alias;
         } else {
@@ -312,7 +372,7 @@ private:
             if (at("&") || at("*")) {
                 auto type = parse_type();
                 if (!type.has_value() || !expect(")")) return std::nullopt;
-                declaration.receiver = Parameter { "self", std::move(*type), span_from(receiver_start) };
+                declaration.receiver = Parameter { "self", std::move(*type), false, span_from(receiver_start) };
             } else {
                 auto first = take_name(true);
                 if (!first.has_value()) return std::nullopt;
@@ -321,11 +381,11 @@ private:
                     type.kind = TypeExpr::Kind::Named;
                     type.name = std::move(*first);
                     type.span = span_from(receiver_start);
-                    declaration.receiver = Parameter { "self", std::move(type), span_from(receiver_start) };
+                    declaration.receiver = Parameter { "self", std::move(type), false, span_from(receiver_start) };
                 } else {
                     auto type = parse_type();
                     if (!type.has_value() || !expect(")")) return std::nullopt;
-                    declaration.receiver = Parameter { std::move(*first), std::move(*type),
+                    declaration.receiver = Parameter { std::move(*first), std::move(*type), false,
                         span_from(receiver_start) };
                 }
             }
@@ -335,6 +395,22 @@ private:
             return std::nullopt;
         }
         declaration.name = std::move(*name);
+        if (consume("[")) {
+            while (!at("]") && !at_end()) {
+                auto parameter_name = take_name(true);
+                if (!parameter_name.has_value()) return std::nullopt;
+                std::optional<TypeExpr> constraint;
+                if (consume(":")) {
+                    auto parsed_constraint = parse_type();
+                    if (!parsed_constraint.has_value()) return std::nullopt;
+                    constraint = std::move(*parsed_constraint);
+                }
+                declaration.type_parameters.push_back(std::move(*parameter_name));
+                declaration.type_parameter_constraints.push_back(std::move(constraint));
+                if (!consume(",")) break;
+            }
+            if (!expect("]")) return std::nullopt;
+        }
         if (!expect("(")) {
             return std::nullopt;
         }
@@ -347,6 +423,10 @@ private:
                 declaration.parameters.push_back(std::move(*parameter));
                 if (!consume(",")) {
                     break;
+                }
+                if (declaration.parameters.back().variadic) {
+                    report("variadic parameter must be last");
+                    return std::nullopt;
                 }
             }
         }
@@ -376,11 +456,12 @@ private:
         if (!name.has_value()) {
             return std::nullopt;
         }
+        const bool variadic = consume("...");
         auto type = parse_type();
         if (!type.has_value()) {
             return std::nullopt;
         }
-        return Parameter { std::move(*name), std::move(*type), span_from(start) };
+        return Parameter { std::move(*name), std::move(*type), variadic, span_from(start) };
     }
 
     std::optional<TypeExpr> parse_named_type()
@@ -874,10 +955,6 @@ private:
                 if (!expect("]")) {
                     return nullptr;
                 }
-            }
-            if (!expression->type_arguments.empty() && !at(".")) {
-                report("expected `.` after a type instantiation");
-                return nullptr;
             }
             expression->span = span_from(start);
             return expression;
