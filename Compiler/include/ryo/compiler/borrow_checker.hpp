@@ -24,15 +24,17 @@ struct BorrowCheckResult {
 class BorrowChecker {
 public:
     [[nodiscard]] BorrowCheckResult check(MirProgram &program, bool check_unsafe = false);
+    [[nodiscard]] BorrowCheckResult materialize_cleanup(MirProgram &program);
 
 private:
     const MirProgram *program_ = nullptr;
     bool check_unsafe_ = false;
     std::vector<BorrowDiagnostic> diagnostics_;
-    std::unordered_map<FunctionId, std::set<std::size_t>> dependency_summaries_;
+    std::unordered_map<FunctionId, std::vector<MirDependencySummaryEntry>> dependency_summaries_;
     bool final_pass_ = false;
 
     bool check_function(MirFunction &function);
+    void materialize_cleanup_for_function(MirFunction &function);
     void report(FunctionId function, BlockId block, SourceSpan span, std::string message);
 };
 

@@ -27,12 +27,12 @@ reflection. Values are formatted as follows:
 
 | Type | Output |
 | --- | --- |
-| `int` | Signed base-10 digits |
-| `u8` | Unsigned base-10 digits |
+| signed integer primitive | Signed base-10 digits |
+| unsigned integer primitive | Unsigned base-10 digits |
 | `bool` | `true` or `false` |
 | `()` | `()` |
-| Top-level `string` | Its UTF-8 bytes without quotes |
-| Nested `string` | Quoted UTF-8 text with escaped quotes, backslashes, and control characters |
+| Top-level `string` | Its bytes without quotes; byte semantics are defined in [String and Byte Storage](string-and-byte-storage.md) |
+| Nested `string` | A quoted deterministic byte representation |
 | Raw pointer `*T` | Its address as `0x` followed by lowercase hexadecimal digits, without dereferencing |
 | Borrow `&T` or `&mut T` | The referenced value, recursively formatted |
 | `Vec[T]` | `[element, element, ...]`, in index order |
@@ -45,12 +45,14 @@ An alias has its target's type identity and format. An empty vector prints
 including `private` fields, regardless of the call site. Printing does not
 grant source code access to those fields.
 
-Nested strings are surrounded by double quotes. A quote or backslash in the
-value is preceded by a backslash. Line feed, carriage return, tab, and NUL
-are written with the corresponding backslash escape. Other control code
-points are written as a backslash, `u`, and a brace-delimited lowercase
-hexadecimal code point. Other UTF-8 code points are emitted unchanged. The
-debug representation is not required to parse as a Ryo expression.
+Nested strings are surrounded by double quotes. Printable ASCII bytes are
+written directly except for `"` and `\\`, which are escaped with a preceding
+backslash. Line feed, carriage return, tab, and NUL use `\\n`, `\\r`, `\\t`,
+and `\\0`. Every other byte is written as `\\xNN` with two lowercase
+hexadecimal digits. This formatting operates on the arbitrary bytes defined
+by [String and Byte Storage](string-and-byte-storage.md); it does not decode
+the value as Unicode. The debug representation is not required to parse as a
+Ryo expression.
 
 A raw pointer is never dereferenced by `print`, even when it points to a valid
 object; printing its address has no raw-pointer proof obligation. A Borrow is
@@ -71,6 +73,7 @@ part of its own evaluation. Output may block, so calling `print` from a user
 
 Nested Borrows are recursively dereferenced without cycle detection or a
 depth limit. A cycle or sufficiently deep value may exhaust the process stack.
-Stack exhaustion is runtime-fatal termination: `print` does not return, and
-pending Drop is not run. It is not an I/O error and is not undefined behavior.
+Stack exhaustion follows the detection boundary in [Panic and Diagnostics]
+(panic-and-diagnostics.md): when detected it invokes panic, and otherwise its
+behavior is platform-defined. It is not an I/O error.
 

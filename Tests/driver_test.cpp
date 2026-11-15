@@ -89,15 +89,15 @@ func main() {
     const std::string actual(std::istreambuf_iterator<char> { stream },
         std::istreambuf_iterator<char> { });
     CHECK(actual == "true\n-42\nplain\n"
-        "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n"
-        "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n"
-        "Inner{value: 7}\n"
-        "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n"
-        "Choice.Item(Inner{value: 9})\nChoice.Empty\n1\n()\n"
-        "123\ntrue\nnested\nChoice.Item(Inner{value: 8})\n"
-        "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n"
-        "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n"
-        "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n");
+                    "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n"
+                    "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n"
+                    "Inner{value: 7}\n"
+                    "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n"
+                    "Choice.Item(Inner{value: 9})\nChoice.Empty\n1\n()\n"
+                    "123\ntrue\nnested\nChoice.Item(Inner{value: 8})\n"
+                    "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n"
+                    "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n"
+                    "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n");
 }
 
 TEST_CASE("print rejects a moved Owned value")
@@ -119,30 +119,24 @@ func main() {
     CHECK(result.diagnostics.front().message == "use of moved value `first`");
 }
 
-TEST_CASE("core Result uses ordinary generic enum construction and ownership")
+TEST_CASE("generic Copy constraints preserve value semantics through MIR analysis")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Item struct { value int }
-func pass(value Result[int, bool]) Result[int, bool] { return value }
-func identity[T, E](value Result[T, E]) Result[T, E] { return value }
+type Point struct { x int }
+func (Point) Copy() {}
+func identity[T: Copy](value T) T { return value }
 func main() {
-    good := Result[int, bool].Ok(7)
-    bad := Result[int, bool].Err(false)
-    print(good)
-    print(bad)
-    print(pass(Result.Ok(9)))
-    print(identity[int, bool](Result.Ok(13)))
-    owned := Result[Item, bool].Ok(Item{value: 12})
-    print(owned)
-    moved := owned
-    print(moved)
+    point := Point{x: 7}
+    copied := identity[Point](point)
+    print(point)
+    print(copied)
 }
-
 )ryo";
+
     const auto result = ryo::compiler::Driver { }.compile({
         .package_directory = package.path(),
-        .output = package.path() / "result-program",
+        .output = package.path() / "copy-program",
     });
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
@@ -152,9 +146,25 @@ func main() {
     std::ifstream stream(output, std::ios::binary);
     const std::string actual(std::istreambuf_iterator<char> { stream },
         std::istreambuf_iterator<char> { });
-    CHECK(actual == "Result.Ok(7)\nResult.Err(false)\nResult.Ok(9)\n"
-        "Result.Ok(13)\nResult.Ok(Item{value: 12})\n"
-        "Result.Ok(Item{value: 12})\n");
+    CHECK(actual == "Point{x: 7}\nPoint{x: 7}\n");
+}
+
+TEST_CASE("monomorphization emits only functions reachable from main")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+func main() {}
+func unreachable(value int) int { return value }
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .emit = ryo::compiler::EmitKind::LlvmIr,
+        .opt_level = ryo::compiler::OptLevel::O0,
+    });
+
+    REQUIRE(result.success);
+    CHECK(result.debug_output.find("unreachable") == std::string::npos);
 }
 
 TEST_CASE("qualified enum variants use inferred arguments and type aliases")
@@ -184,7 +194,8 @@ func main() {
         .output = package.path() / "enum-program",
     });
     std::string diagnostics;
-    for (const auto &diagnostic : result.diagnostics) diagnostics += diagnostic.message + "\n";
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
@@ -195,7 +206,7 @@ func main() {
     const std::string actual(std::istreambuf_iterator<char> { stream },
         std::istreambuf_iterator<char> { });
     CHECK(actual == "Maybe.Some(7)\nMaybe.Some(11)\nMaybe.Some(9)\n"
-        "Maybe.None\nMaybe.None\nMaybe.None\nMaybe.None\n");
+                    "Maybe.None\nMaybe.None\nMaybe.None\nMaybe.None\n");
 }
 
 TEST_CASE("a local name takes precedence over an enum type in a selector")
@@ -214,7 +225,8 @@ func main() {
         .output = package.path() / "selector-program",
     });
     std::string diagnostics;
-    for (const auto &diagnostic : result.diagnostics) diagnostics += diagnostic.message + "\n";
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
@@ -258,7 +270,8 @@ func main() {
         .output = package.path() / "switch-program",
     });
     std::string diagnostics;
-    for (const auto &diagnostic : result.diagnostics) diagnostics += diagnostic.message + "\n";
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
@@ -758,6 +771,66 @@ func main() {
     CHECK_FALSE(result.success);
     REQUIRE(result.diagnostics.size() == 1);
     CHECK(result.diagnostics.front().message == "assignment conflicts with an active Borrow");
+}
+
+TEST_CASE("generic Borrow return summaries survive concrete substitution")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct { id int }
+
+func identity[T](value T) T {
+    return value
+}
+
+func main() {
+    item := new(Item{id: 1})
+    view := identity[&Item](&item)
+    item.id = 2
+    value := view.id
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "assignment conflicts with an active Borrow");
+}
+
+TEST_CASE("Borrow return summaries retain branch guards and source parameters")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct { id int }
+
+func choose(condition bool, first &Item, second &Item) &Item {
+    if condition {
+        return first
+    } else {
+        return second
+    }
+}
+
+func main() {
+    item := new(Item{id: 1})
+    view := choose(true, &item, &item)
+    print(view.id)
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .emit = ryo::compiler::EmitKind::LlvmIr,
+        .emit_mir = { ryo::compiler::MirDumpStage::Borrow },
+        .emit_mir_requested = true,
+    });
+
+    REQUIRE(result.success);
+    CHECK(result.debug_output.find("param#1 when edges=#") != std::string::npos);
+    CHECK(result.debug_output.find("param#2 when edges=#") != std::string::npos);
 }
 
 TEST_CASE("Borrow return summaries reject local sources")

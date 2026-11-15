@@ -2,22 +2,36 @@
 
 This document defines the Ryo algorithms for ownership, Borrow dependency, and Drop checking. Borrow dependency, Owned, Move, Drop, and type checks are always enabled. The exclusivity rule for `&mut T` is always enabled. `-check-unsafe` only adds static proofs for raw-pointer address, alignment, target validity, and access conflicts. Analysis failure is a compile-time error; LLVM IR is generated only after analysis succeeds.
 
-The input is Ryo MIR produced from verified HIR after parsing, name resolution, access-control checking, generic variant instantiation, and HIR verification. The output is an analyzed and annotated Ryo MIR program with owner states, Borrow facts, Drop effects, raw-pointer proofs, and explicit cleanup blocks and edges.
+The input is generic Ryo MIR produced from verified HIR after parsing, name
+resolution, access-control checking, type checking, and HIR verification. The
+output of this document's generic phase is an analyzed MIR template with
+reusable Owner, Borrow, dependency, Drop-effect, and raw-pointer summaries.
+Concrete MIR instances are created later by substituting type arguments; their
+layout-dependent cleanup and ABI preparation occur after that substitution.
 
 ## 0. Compiler Boundary
 
-Borrow checking is an independent compiler module. HIR construction and verification resolve declarations, canonical types, operations, locations, calls, conversions, receiver modes, and transfer modes. HIR-to-MIR lowering converts those facts into MIR instructions, Slots, blocks, terminators, and edges. The Borrow checker consumes MIR and does not perform parsing, name lookup, overload selection, type inference, operation selection, or LLVM lowering. It returns analysis diagnostics and persists successful ownership, Borrow, dependency, raw-pointer, Drop-effect, and cleanup facts on MIR; LLVM lowering starts only after the analyzed MIR passes verification.
+Borrow checking is an independent compiler module. HIR construction and verification resolve declarations, canonical types, operations, locations, calls, conversions, receiver modes, and transfer modes. HIR-to-MIR lowering converts those facts into generic MIR instructions, Slots, blocks, terminators, and edges. The Borrow checker consumes generic MIR and does not perform parsing, name lookup, overload selection, type inference, operation selection, monomorphization, or LLVM lowering. It returns analysis diagnostics and persists successful ownership, Borrow, dependency, raw-pointer, and Drop-effect facts on the templates; concrete cleanup is performed after instance substitution.
 
 The module interface is:
 
 ```text
-BorrowChecker::check(MirProgram&, check_unsafe) -> BorrowCheckResult
+BorrowChecker::check(GenericMirProgram&, check_unsafe) -> BorrowCheckResult
 BorrowCheckResult = { diagnostics }
 ```
 
-`MirProgram` contains canonical `TypeId` values, resolved `FunctionId` values, MIR `Slot` paths, typed instructions, explicit transfer operations, expression results, and CFG edge identifiers. Every CFG node, instruction, terminator, edge, and Slot has a source position. MIR Slots are the storage paths used by ownership analysis; HIR `LocationPath` values have already been lowered into them. The checker never reconstructs semantic information from AST nodes or source text.
+`GenericMirProgram` contains canonical `TypeId` values, symbolic type
+parameters and constraints, resolved `FunctionId` values, MIR `Slot` paths,
+typed instructions, explicit transfer operations, expression results, and CFG
+edge identifiers. Every CFG node, instruction, terminator, edge, and Slot has
+a source position. MIR Slots are the storage paths used by ownership analysis;
+HIR `LocationPath` values have already been lowered into them. The checker
+never reconstructs semantic information from AST nodes or source text.
 
-`BorrowChecker::check` mutates the MIR program by attaching owner, Borrow, dependency, raw-pointer, Drop-effect, and cleanup facts. It returns diagnostics separately. A successful result leaves the analyzed MIR available to cleanup elaboration and later LLVM lowering.
+`BorrowChecker::check` mutates the generic MIR program by attaching Owner,
+Borrow, dependency, raw-pointer, and Drop-effect facts and reusable summaries.
+It returns diagnostics separately. A successful result leaves the analyzed
+templates available to concrete instance preparation.
 
 The implementation is split into four components:
 
@@ -26,30 +40,82 @@ The implementation is split into four components:
 3. `owner_dataflow` computes `Uninit`, `Live`, `Moved`, and `Dropped` states and validates state merges.
 4. `loan_dataflow` computes Borrow liveness, dependency propagation, exclusivity conflicts, escape paths, and loop-back-edge constraints.
 
-These components exchange immutable `TypeInfo` and typed CFG records. They do not call the parser or the expression checker.
+These components exchange immutable symbolic `TypeProperties` and typed CFG records. They do not call the parser or the expression checker.
 
-The compiler invokes the checker after verified HIR has been lowered to MIR and before LLVM lowering. The checker reports diagnostics without producing LLVM IR. A failed analysis prevents cleanup completion and LLVM lowering.
+The compiler invokes the checker after verified HIR has been lowered to generic
+MIR and before monomorphization. The checker reports diagnostics without
+producing LLVM IR. A failed analysis prevents concrete instance creation and
+LLVM lowering.
 
 ## 1. Type Pre-Analysis
 
-For each type, the compiler computes one `TypeInfo`: type identity, Copy/Owned classification, layout, field table, variant table, Borrow dependency shape, and Drop entry. A variant layout is recorded as `EnumLayout`, including logical-label to physical-encoding mappings, payload locations, size, alignment, and the destruction entry. Logical labels do not depend on physical encoding. Scalar types and `*T` are Copy. A user-defined structure, enum, or new type is Copy only with the explicit empty marker method `func (T) Copy() {}` and Copy stored values; otherwise its classification is Move-only or Owned according to its representation. A Heap structure is Owned. Borrow types may occur in fields, variant payloads, generic arguments, parameters, and return types. A by-value ownership cycle is rejected. A Borrow dependency that cannot be represented or proven through the type's transfers is rejected.
+For each symbolic type, the compiler computes a `TypeProperties` record:
+identity, Copy/Owned classification when known, Borrow dependency shape, Drop
+requirements, field and variant declarations, and predicates needed to decide
+the unresolved properties. Concrete layout, field offsets, enum encoding, and
+the Drop entry are deferred until the type arguments are substituted. A
+variant's logical labels and payload declarations are available during generic
+analysis; its target-dependent `EnumLayout` is created for each concrete
+instance.
 
-Generic variants are instantiated by complete type-argument sequence. The cache key is the variant declaration plus that sequence; one `TypeInfo` and one `EnumLayout` are created for each key. Copy/Owned classification and Borrow dependency shape are computed recursively over all payloads. A by-value recursion or an invalid Borrow dependency is reported at the type-argument use site.
+Scalar types and `*T` are Copy. A user-defined structure, enum, or new type is
+Copy only with the explicit empty marker method `func (T) Copy() {}` and Copy
+stored values; otherwise its classification is Move-only or Owned according to
+its representation. A Heap structure is Owned. Borrow types may occur in
+fields, variant payloads, generic arguments, parameters, and return types. A
+by-value ownership cycle is rejected. A Borrow dependency that cannot be
+represented or proven through the type's transfers is rejected.
+
+Type identities needed by HIR type checking are instantiated by complete
+type-argument sequence. The cache key is the declaration plus that sequence.
+This type instantiation supplies symbolic or concrete type properties to the
+checker; it does not create a function body instance. Copy/Owned classification
+and Borrow dependency shape are computed recursively over all payloads. A
+by-value recursion or an invalid Borrow dependency is reported at the
+type-argument use site.
 
 Type checking proceeds as follows:
 
 1. Build symbol tables and check duplicate names, type-parameter counts, fields, and variants.
 2. Resolve type expressions and instantiate generic variants.
 3. Resolve method calls, field access, variant construction, assignments, and control flow, and compute expression types.
-4. After function-body types are known, perform CFG, Owner, and Borrow analysis.
+4. After function-body types are known, lower the checked bodies to generic
+   MIR and perform the analyses defined below on those templates.
 
 There are no implicit conversions. Explicit conversions accept only Copy types in the same scalar family. Method calls use the receiver's static type. A `Location`-category owned `T` receiver may be implicitly shared-Borrowed for an `&T` receiver. An `&mut T` receiver requires an explicit mutable Borrow expression before method selection.
 
 A `switch` pattern must be visible in the current file and must cover every visible variant exactly once. A file cannot switch over an enum containing private variants declared in another file.
 
+### 1.1 Symbolic analysis properties
+
+For a type parameter, a property is represented by the strongest fact proved
+from its declared constraints:
+
+```text
+KnownCopy
+KnownNonCopy
+Requires(T: Copy)
+Unknown
+```
+
+The same form is used for Borrow shape, raw-pointer obligations, and Drop
+requirements. An operation
+that needs a concrete fact either succeeds from `KnownCopy`/`KnownNonCopy`,
+records the corresponding predicate for later substitution, or reports a
+generic-body error when the declaration provides no way to prove the fact.
+Conditional Owner transitions and Drop effects retain the predicate that
+guards them. These symbolic facts are the inputs to the generic dataflow
+passes and are instantiated later with the concrete type arguments.
+
 ## 2. Analysis State
 
-The compiler converts each function to a CFG. A basic block contains straight-line statements and ends in a branch, jump, or return. A `while` has a condition block, body entry, back edge, and exit block. `break` jumps to the exit; `continue` jumps to the condition. Return and runtime-fatal edges have no successor.
+The compiler converts each generic function template to a CFG. A basic block
+contains straight-line statements and ends in a branch, jump, or return. A
+`while` has a condition block, body entry, back edge, and exit block. `break`
+jumps to the exit; `continue` jumps to the condition. Return and runtime-fatal
+edges have no successor. The same CFG is copied for a concrete instance only
+after type substitution; the generic facts below are attached to the template
+and then specialized for that instance.
 
 Each CFG point stores:
 
@@ -60,7 +126,12 @@ loans:   LoanId -> Loan
 temps:   temporary Owned stack
 ```
 
-`Slot` is a root and a projection sequence. A projection selects a structure field or an active enum payload. `OwnerState` is `Uninit`, `Live`, `Moved`, or `Dropped`. Copy locations are absent from `owners`. `BorrowState` is `Uninit`, `Live(LoanId)`, or `Moved`; a Borrow variable owns no Heap object.
+`Slot` is a root and a projection sequence. A projection selects a structure
+field or an active enum payload. `OwnerState` is `Uninit`, `Live`, `Moved`, or
+`Dropped`, optionally guarded by a symbolic type predicate. Copy locations are
+absent from `owners` when Copy is proved; a `Requires(T: Copy)` fact records the
+predicate needed to omit them after substitution. `BorrowState` is `Uninit`,
+`Live(LoanId)`, or `Moved`; a Borrow variable owns no Heap object.
 
 A `Loan` contains the root Owner, projection, permission (`Shared` or `Mutable`), creation position, loop depth, and dependency sources. A BorrowSlot also stores the dependency set of the value in that slot. Dependency sources are Owner slots or BorrowSlots; transfers copy or move the set according to the value's Copy/Owned classification.
 
@@ -121,7 +192,7 @@ Dependency ::= { (guard, source_path) }
 
 Creating a Borrow adds the source path under the current guard. Copying, moving, field storage, variant storage, and returning substitute the source expression into the destination expression. At a CFG merge, entries with the same source path are joined by guard disjunction; entries with different source paths are retained. A source is required at a program point when at least one reachable guard selects it. This preserves branch information inside a function and degrades to the union of all reachable sources when the caller cannot observe the guard.
 
-The checker derives a function dependency summary from every reachable return path. The summary maps each returned projection to the formal Borrow parameters, receiver projections, and retained field projections on which it depends, together with the path guard. A call substitutes the actual dependency expressions for the corresponding formal sources. An internal call without a complete summary is a compile-time error. Generic instantiations receive a summary after type arguments and payload projections are substituted. A returned or stored Borrow is accepted only when every substituted source remains valid for the complete destination use interval.
+The checker derives a function dependency summary from every reachable return path. The summary maps each returned projection to explicit formal Borrow parameter projections, receiver projections, and retained field projections on which it depends, together with the path guard. A call substitutes the actual dependency expressions for the corresponding formal sources. An internal call without a complete summary is a compile-time error. A concrete MIR instance receives the template summary after type arguments and payload projections are substituted. A returned or stored Borrow is accepted only when every substituted source remains valid for the complete destination use interval.
 
 Dependency propagation uses the following fixed-point algorithm:
 
@@ -146,7 +217,17 @@ Access rules are:
 
 Two Shared Loans under one root coexist. Shared and Mutable conflict, as do two Mutable Loans. Loans under different roots do not conflict. Every loop back edge requires that no Loan is active.
 
-### 5.1 Limits of Inference
+### 5.1 Generic Summary Instantiation
+
+Owner transitions and Drop effects use the same substitution boundary. A
+conditional transition or effect guarded by `T: Copy`, a Borrow shape, or a
+Drop predicate is retained in the generic summary. Concrete instance
+preparation evaluates the guard from the substituted `TypeProperties`, then
+materializes the corresponding state transition, cleanup operation, or Drop
+entry. A guard that cannot be proven is a generic analysis error, not a reason
+to guess a representation.
+
+### 5.2 Limits of Inference
 
 A function whose returned Borrow always comes from one parameter can have that
 relationship inferred without an annotation. When a result may come from

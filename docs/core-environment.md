@@ -1,14 +1,18 @@
 # Ryo Core Environment
 
 Every compilation unit receives an implicit core environment containing
-built-in operations and core library declarations. The declarations are
-available without an import and share the source declaration namespace.
+predeclared library types and operations. These declarations are available
+without an import and share the source declaration namespace. They are
+provided before source declarations are resolved and are not parser keywords
+or a separate syntax category.
 
 ## Built-in Types
 
-`int`, `bool`, `string`, and `u8` are predeclared value types. Their value and
-Copy semantics are defined by [No-GC Memory Model](no-gc-memory-model.md) and
-[String and Byte Storage](string-and-byte-storage.md).
+`bool`, `string`, `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, and `u64` are
+predeclared value types. Their value and Copy semantics are defined by
+[No-GC Memory Model](no-gc-memory-model.md) and [String and Byte
+Storage](string-and-byte-storage.md). The integer names are distinct fixed
+width types; there is no predeclared `int` type.
 
 `Vec[T]` is the core generic owned, mutable, dynamically sized sequence type.
 It accepts exactly one type argument and follows ordinary generic type
@@ -41,13 +45,23 @@ failure behavior are defined by [Print](print.md).
 
 ## Resolution
 
-Core declarations enter the compilation unit scope before source declarations.
-A source declaration with the name `int`, `bool`, `string`, `u8`, `Vec`, `Copy`,
-or `Result` is rejected as a duplicate declaration. A
-package-level `print` declaration is also rejected. Core library types use
-ordinary generic arity, constraint, and variant resolution. `Vec[int]`,
-`Vec[u8]`, and user-defined element instantiations are all checked through the
-same generic path.
+Core declarations are fallback declarations. A source declaration with a name
+provided by core takes precedence for that compilation unit; references to that
+name then resolve to the source declaration and follow its ordinary declaration
+kind, arity, and type-checking rules. A second source declaration with the same
+top-level name remains a duplicate declaration. This rule applies equally to
+core types and to function-like operations such as `print` and `panic`: a user
+declaration occupies the name, and the built-in operation participates only when
+no source declaration occupies it.
+
+When no source declaration shadows a core name, core library types use ordinary
+generic arity, constraint, and variant resolution. `Vec[i32]`, `Vec[u8]`, and
+user-defined element instantiations are all checked through the same generic
+path.
+
+The source syntax currently has no qualified path for a shadowed core
+declaration. A shadowed declaration is therefore inaccessible by that name in
+the shadowing scope; no compiler-only escape syntax is provided.
 
 The core environment is part of every compilation unit and requires no import
 declaration.

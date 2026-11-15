@@ -2,14 +2,15 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include <ryo/compiler/parser.hpp>
+#include <ryo/compiler/type_layout.hpp>
 
 namespace ryo::compiler {
 
@@ -40,14 +41,19 @@ enum class HIRTransferMode {
 };
 
 struct HIRLocationRoot {
-    enum class Kind { Local, Parameter, Receiver, Temporary, Indirect } kind = Kind::Local;
-    DeclarationId declaration = 0;
+    enum class Kind { Local,
+        Parameter,
+        Receiver,
+        Temporary,
+        Indirect } kind = Kind::Local;
+    std::optional<DeclarationId> declaration;
     std::optional<NodeId> initializer;
     std::optional<NodeId> pointer_value;
 };
 
 struct HIRLocationProjection {
-    enum class Kind { Field, EnumPayload } kind = Kind::Field;
+    enum class Kind { Field,
+        EnumPayload } kind = Kind::Field;
     DeclarationId declaration = 0;
 };
 
@@ -65,7 +71,8 @@ struct HIRArgument {
 };
 
 struct HIRCallTarget {
-    enum class Kind { Function, Method } kind = Kind::Function;
+    enum class Kind { Function,
+        Method } kind = Kind::Function;
     FunctionId function = 0;
     HIRTransferMode receiver_mode = HIRTransferMode::Copy;
     std::vector<TypeId> type_arguments;
@@ -159,9 +166,11 @@ struct HIRDeclaration {
 struct HIRType {
     TypeId id = 0;
     TypeExpr expression;
+    DeclarationId declaration = 0;
     std::vector<std::string> parameters;
     std::vector<std::optional<TypeExpr>> parameter_constraints;
     bool has_copy_marker = false;
+    std::optional<TypeLayoutFacts> layout;
     std::vector<HIRField> fields;
     std::vector<HIRVariant> variants;
     std::vector<HIRInterfaceMethod> interface_methods;
@@ -288,9 +297,11 @@ struct MirInterfaceMethod {
 struct MirType {
     TypeId id = 0;
     TypeExpr expression;
+    DeclarationId declaration = 0;
     std::vector<std::string> parameters;
     std::vector<std::optional<TypeExpr>> parameter_constraints;
     bool has_copy_marker = false;
+    std::optional<TypeLayoutFacts> layout;
     std::vector<MirField> fields;
     std::vector<MirVariant> variants;
     std::vector<MirInterfaceMethod> interface_methods;
@@ -308,7 +319,10 @@ public:
     [[nodiscard]] const HIRProgram &program() const { return program_; }
 
 private:
-    explicit VerifiedHIR(HIRProgram program) : program_(std::move(program)) { }
+    explicit VerifiedHIR(HIRProgram program)
+        : program_(std::move(program))
+    {
+    }
     HIRProgram program_;
     friend HIRVerificationResult verify_hir(const HIRProgram &program);
 };
@@ -333,6 +347,38 @@ struct LocationProjection {
         Dereference,
     } kind = Kind::Field;
     NodeId declaration = 0;
+    bool operator==(const LocationProjection &) const = default;
+};
+
+struct MirDependencySource {
+    std::size_t parameter = 0;
+    std::vector<LocationProjection> projections;
+    std::vector<EdgeId> guard_edges;
+    bool operator==(const MirDependencySource &) const = default;
+};
+
+struct MirDependencySummaryEntry {
+    std::vector<LocationProjection> result_projections;
+    std::vector<MirDependencySource> sources;
+    bool operator==(const MirDependencySummaryEntry &) const = default;
+};
+
+enum class MirPropertyKnowledge {
+    KnownCopy,
+    KnownNonCopy,
+    KnownBorrow,
+    KnownNoBorrow,
+    KnownDrop,
+    KnownNoDrop,
+    RequiresConstraint,
+    Unknown,
+};
+
+struct MirSymbolicTypeProperties {
+    MirPropertyKnowledge copy = MirPropertyKnowledge::Unknown;
+    MirPropertyKnowledge borrow = MirPropertyKnowledge::Unknown;
+    MirPropertyKnowledge drop = MirPropertyKnowledge::Unknown;
+    std::optional<TypeExpr> predicate;
 };
 
 struct MirSlot {
@@ -455,6 +501,8 @@ struct MirBlock {
     BlockId id = 0;
     std::uint32_t scope_depth = 0;
     SourceSpan span;
+    std::vector<MirOwnerStateFact> owner_states;
+    std::vector<MirOwnerStateFact> owner_exit_states;
     struct Parameter {
         ValueId value = 0;
         TypeId type = 0;
@@ -515,10 +563,10 @@ struct MirFunction {
     std::vector<SlotId> parameter_slots;
     std::vector<MirSlot> slots;
     std::vector<MirBlock> blocks;
-    std::vector<MirOwnerStateFact> owner_facts;
     std::vector<MirLoanFact> loans;
     std::vector<MirRawPointerFact> raw_pointer_facts;
-    std::vector<std::size_t> dependency_summary;
+    std::vector<MirSymbolicTypeProperties> symbolic_type_properties;
+    std::vector<MirDependencySummaryEntry> dependency_summary;
     std::vector<MirCleanupBlock> cleanup_blocks;
     std::uint32_t effects = 0;
 };
@@ -529,7 +577,7 @@ struct MirProgram {
     std::vector<MirFunction> functions;
 };
 
-[[nodiscard]] std::vector<std::string> monomorphize_mir(MirProgram &program);
+[[nodiscard]] std::vector<std::string> collect_monomorphized_mir(MirProgram &program);
 
 struct MirBuildOptions {
     bool panic_unwind = false;
@@ -589,12 +637,17 @@ struct MirVerificationResult {
 
 [[nodiscard]] HIRProgram make_hir_program(const std::vector<SourceFile> &files,
     const std::unordered_map<const Expr *, TypeExpr> &expression_types,
-    const std::unordered_map<const Expr *, HIRValueCategory> &expression_categories);
+    const std::unordered_map<const Expr *, HIRValueCategory> &expression_categories,
+    const std::unordered_map<const Expr *, std::vector<TypeExpr>> &expression_type_arguments,
+    const std::unordered_map<const TypeExpr *, const TypeDecl *> &resolved_type_references);
 
 class MirVerifier {
 public:
     [[nodiscard]] MirVerificationResult verify(const MirProgram &program) const;
 };
+
+[[nodiscard]] MirVerificationResult verify_mir_analysis(const MirProgram &program,
+    bool concrete);
 
 class MirBuilder {
 public:
@@ -614,7 +667,6 @@ class DropEffectAnalyzer {
 public:
     [[nodiscard]] EffectAnalysisResult analyze(MirProgram &program) const;
 };
-
 
 [[nodiscard]] TypeId intern_type(HIRProgram &program, const TypeExpr &type);
 

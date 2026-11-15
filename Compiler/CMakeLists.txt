@@ -6,6 +6,8 @@ add_library(compiler
     STATIC
         src/lexer.cpp
         src/parser.cpp
+        src/primitives.cpp
+        src/core.cpp
         src/semantic.cpp
         src/borrow_checker.cpp
         src/ir.cpp

@@ -43,10 +43,6 @@ namespace {
         "addr",
         "true",
         "false",
-        "int",
-        "bool",
-        "string",
-        "u8",
         "mut",
     };
     return std::ranges::find(keywords, value) != keywords.end();
@@ -61,8 +57,7 @@ namespace {
     if (token.kind == TokenKind::Keyword
         && (token.lexeme == "true" || token.lexeme == "false" || token.lexeme == "return"
             || token.lexeme == "break" || token.lexeme == "continue"
-            || token.lexeme == "int" || token.lexeme == "bool" || token.lexeme == "string"
-            || token.lexeme == "u8")) {
+            )) {
         return true;
     }
     return token.kind == TokenKind::Delimiter

@@ -15,7 +15,6 @@ This document records the current compiler implementation status. It is not a la
 - A single compiler-owned enum layout record per instantiated enum, including discriminant, aligned payload storage, size, alignment, and all construction, access, switch, Move, and destruction paths.
 - ABI attributes are emitted from verified MIR Borrow facts; sret and byval call sites carry matching attributes and alignment.
 - `print(value)` lowers through HIR, MIR, LLVM, and the stdout writer; it formats values structurally and returns `()`.
-- `Result[T, E]` is predeclared in core and uses the ordinary generic enum implementation.
 
 ## Runtime and Output
 

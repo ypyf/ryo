@@ -114,6 +114,8 @@ const MirType *semantic_type(TypeId id) const;
 
 const MirType *type_record(TypeId id) const;
 
+const TypeLayoutFacts *layout_input(TypeId id) const;
+
 TypeId pointee_type(TypeId id) const;
 
 const MirField *field_record(TypeId type, DeclarationId declaration) const;

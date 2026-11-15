@@ -109,7 +109,7 @@ Method visibility is resolved in the file containing the call or constraint chec
 
 The following types satisfy `Copy` intrinsically:
 
-- `int`, `bool`, `u8`, `string`, and `()`;
+- all fixed-width integer primitives, `bool`, `string`, and `()`;
 - raw pointers;
 - shared Borrow values `&T`.
 
@@ -119,7 +119,7 @@ The following types satisfy `Copy` intrinsically:
 
 An interface type in a generic constraint requires method-set satisfaction:
 
-A type parameter written as `T: I` requires the argument type to satisfy interface `I`. A parameterized constraint is written as `T: I[A, B]`; its interface arguments are resolved and checked before satisfaction is tested. When an argument is another type parameter, the enclosing declaration's substitutions are applied first and that argument's own constraint must be satisfied at the declaration or use site where `I[A, B]` is instantiated. Instantiating `I[A, B]` also checks `A` and `B` against all constraints declared by `I`, after substituting earlier arguments. The compiler creates a monomorphic instance for each used type argument. The instance calls the statically selected method directly. The generated code contains no interface value, method table, or interface lookup for this call.
+A type parameter written as `T: I` requires the argument type to satisfy interface `I`. A parameterized constraint is written as `T: I[A, B]`; its interface arguments are resolved and checked before satisfaction is tested. When an argument is another type parameter, the enclosing declaration's substitutions are applied first and that argument's own constraint must be satisfied at the declaration or use site where `I[A, B]` is instantiated. Instantiating `I[A, B]` also checks `A` and `B` against all constraints declared by `I`, after substituting earlier arguments. Interface satisfaction is checked while the generic declaration and its obligations are analyzed. When a concrete MIR instance is collected, the compiler substitutes the canonical type arguments and materializes the statically selected method call in that instance. The generated code contains no interface value, method table, or interface lookup for this call.
 
 The compiler rejects a type argument whose method set does not satisfy the constraint. After substitution, the compiler checks the receiver rules in Section 2, including the `Copy` requirement for using a value-receiver method through `&T` or `&mut T`, together with the Borrow dependency and lifetime rules defined in [Ownership, Borrow, and Dependency Analysis](ownership-borrow-analysis.md). A constraint does not change the ownership or Borrow category of the substituted type.
 
@@ -127,8 +127,10 @@ The compiler rejects a type argument whose method set does not satisfy the const
 
 - Interface satisfaction is implicit and is determined by method sets.
 - Interface embedding is compile-time method-set inclusion.
-- Static interface constraints are erased after monomorphization.
-- Generic interface calls use the statically selected method for each monomorphized type argument.
+- Static interface constraints are compile-time facts and leave no runtime
+  interface artifact after concrete MIR instantiation.
+- Generic interface calls use the statically selected method for each concrete
+  MIR instance.
 - `Copy` is a compile-time marker interface.
 - Interface names are not value types and may appear only in constraint position, embedding position, or as a type-alias target.
 - Parameterized interfaces are instantiated before method-set satisfaction is tested.

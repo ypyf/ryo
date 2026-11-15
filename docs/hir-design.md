@@ -10,7 +10,7 @@ HIR has these responsibilities:
 
 - resolve every value, type, field, method, constructor, and conversion reference;
 - enforce file visibility and declaration rules;
-- canonicalize every type and instantiate every required generic enum and interface constraint;
+- resolve canonical types and instantiate the generic type identities required by type checking;
 - check expression, statement, function, method, field, and variant types;
 - determine Copy, Owned, shared Borrow, mutable Borrow, Location, and Never categories;
 - determine the transfer mode of every function argument and result;
@@ -50,7 +50,7 @@ HIR construction consumes AST and produces a representation independent of AST n
 
 Every declaration referenced by a HIR node has one declaration record. Every type referenced by a HIR node has one canonical type record.
 
-`TypeId` identifies one canonical type. Equal structural types share an identity. A declared new type has its own identity. A type alias resolves to the identity of its target. Each instantiated parameterized enum or interface constraint has an identity determined by its declaration and ordered canonical type arguments.
+`TypeId` identifies one canonical type. Equal structural types share an identity. A declared new type has its own identity. A type alias resolves to the identity of its target. Each instantiated parameterized enum or interface constraint has an identity determined by its declaration and ordered canonical type arguments. These identities are created when type checking needs the substituted type; they do not imply that a generic function body has been copied.
 
 Type checking treats a new named type as distinct from its underlying type:
 values of the two types are not implicitly interchangeable. A new type uses
@@ -77,6 +77,12 @@ HIR preserves the language type forms:
 HIR does not infer a type again. Every expression, parameter, local, field, variant payload, function result, and operation result stores a canonical `TypeId`.
 
 Each parameterized enum or interface constraint is instantiated with one distinct canonical type identity for each ordered type-argument sequence. A parameterized alias substitutes its arguments into its target and resolves to that target's identity; it does not create a new `TypeId`. Interface constraint identities are compile-time records and cannot be used as value types or type arguments.
+
+Generic function and method declarations retain their type parameters, constraints,
+and typed bodies in HIR. HIR type checking substitutes type arguments when it
+needs to validate a use, construct a type identity, or discharge an interface
+obligation. The resulting checked declaration remains one generic declaration;
+the concrete code instances are selected after generic MIR analysis.
 
 ### 3.3 Value Categories
 

@@ -4,7 +4,7 @@ The compiler contract defines compilation-unit formation, compilation phases, ma
 
 ## 1. Compilation Unit
 
-The compiler accepts one package directory. All non-hidden `.ryo` files in that directory form one compilation unit. The source-level structure of the compilation unit is defined by [Syntax](syntax.md). The unit contains exactly one `main` function with no parameters or return value. Declarations in the unit may refer to one another regardless of source order. Name resolution, access control, type checking, HIR construction, MIR construction, ownership analysis, and backend lowering operate on that unit.
+The compiler accepts one package directory. All non-hidden `.ryo` files in that directory form one compilation unit. The source-level structure of the compilation unit is defined by [Syntax](syntax.md). The unit contains exactly one `main` function with no parameters or return value. Declarations in the unit may refer to one another regardless of source order. Name resolution, access control, type checking, HIR construction, generic MIR construction, ownership analysis, monomorphization, and backend lowering operate on that unit.
 
 Types, aliases, functions, methods, structure fields, and enum variants are
 public by default. A `private` declaration is visible only within its
@@ -20,18 +20,33 @@ source files
   -> lexical analysis
   -> parsing and AST construction
   -> name resolution and access-control checking
-  -> type graph and generic instantiation
   -> type checking and HIR construction
   -> HIR verification
-  -> MIR construction
-  -> Owner, Borrow, raw-pointer, and Drop-effect analysis
-  -> cleanup elaboration
-  -> MIR verification
+  -> generic MIR construction
+  -> generic MIR verification
+  -> generic Owner, Borrow, raw-pointer, and Drop-effect analysis
+  -> generic analysis-summary verification
+  -> monomorphization collection
+  -> concrete MIR instantiation
+  -> concrete cleanup, Drop glue, and ABI preparation
+  -> concrete MIR verification
   -> LLVM IR lowering
   -> LLVM verification
   -> LLVM optimization
   -> LLVM verification
 ```
+
+HIR constructs the canonical type identities needed for semantic type
+checking, including substituted generic type identities used by expressions,
+fields, variants, and interface obligations. This is type instantiation, not
+creation of concrete function bodies. Generic function and method bodies are
+lowered once to generic MIR templates. Owner, Borrow, raw-pointer, dependency,
+and Drop-effect analysis runs on those templates and stores reusable summaries.
+Monomorphization collection then starts from the entry points and reachable
+calls, creates concrete MIR instances keyed by `(FunctionId, canonical type
+arguments)`, substitutes the generic summaries, and performs the
+representation-dependent cleanup, Drop-glue, layout, and ABI work. LLVM
+receives only verified concrete MIR instances.
 
 An error in a phase prevents all subsequent phases for that compilation unit. Optimization preserves source-level ownership, Borrow, Drop, panic, and evaluation-order semantics.
 
@@ -107,6 +122,12 @@ Debug dumps do not affect program semantics.
 ```text
 initial -> owner -> borrow -> drop -> cleanup -> verified
 ```
+
+`initial` through `drop` describe the generic MIR template and its reusable
+analysis facts. `cleanup` and `verified` describe a concrete MIR instance after
+type substitution, Drop-glue elaboration, and ABI preparation. When a command
+materializes more than one instance, the dump identifies the function and its
+canonical type arguments.
 
 Each MIR dump contains block and edge identifiers, predecessor relationships, source spans, instruction operands and destinations, resolved types, Slot projection paths, and cleanup references. Analysis facts are printed at the stage where they are available. Empty fact sets are omitted.
 

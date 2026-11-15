@@ -27,22 +27,31 @@ int_lit    ::= digit { digit }
 bool_lit   ::= "true" | "false"
 unit_lit   ::= "(" ")"
 string_lit ::= '"' { string_char | escape } '"'
-string_char ::= any UTF-8 code point except '"', '\\', CR, and LF
-escape     ::= "\\" ( "\\" | '"' | "n" | "r" | "t" | "0" )
+string_char ::= any Unicode scalar value encoded as UTF-8 except '"', '\\', CR, and LF
+escape     ::= "\\" ( "\\" | '"' | "n" | "r" | "t" | "0" | "x" hex_digit hex_digit )
+hex_digit  ::= digit | "A".."F" | "a".."f"
 ```
 
-Identifiers are case-sensitive. Integers use decimal notation. A positive integer literal is in the range `0` through `9223372036854775807`. String literals contain UTF-8 text and support `\\`, `\"`, `\n`, `\r`, `\t`, and `\0` escapes. Character and floating-point literals are not part of the language. Comments use `//` or `/* ... */`; block comments do not nest.
+Identifiers are case-sensitive. Integer literals use decimal notation and have
+no fixed lexical range; constant semantics check their value after a target
+primitive type is selected. The source text of a string literal is UTF-8 and
+supports `\\`, `\"`, `\n`, `\r`, `\t`, `\0`, and `\xHH` escapes. The `\xHH`
+escape contributes the single byte whose value is the hexadecimal number
+`HH`. The resulting value's byte and storage semantics are defined in [String
+and Byte Storage](string-and-byte-storage.md).
+Character and floating-point literals are not part of the language. Comments
+use `//` or `/* ... */`; block comments do not nest.
 
 Reserved keywords are:
 
 ```text
 package private type struct enum interface func if else while break continue switch case
-return new drop addr true false int bool string u8 mut
+return var new drop addr true false mut
 ```
 
-`&`, `&mut`, `*`, `:=`, `=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `+`, `-`, `:`, `.`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
+`&`, `&mut`, `*`, `:=`, `=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `+`, `-`, `/`, `%`, `<<`, `>>`, `|`, `^`, `:`, `.`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
 
-At the end of a line, the lexer inserts a semicolon when the last token on that line is an identifier, an integer literal, a string literal, `true`, `false`, `int`, `bool`, `string`, `u8`, `break`, `continue`, `return`, `)`, `]`, or `}`. An explicit `;` produces the same statement terminator. The final semicolon before a block's `}` may be omitted by the source. Lexing performs semicolon insertion first; the parser then sees both explicit and inserted semicolons as `statement_terminator` tokens.
+At the end of a line, the lexer inserts a semicolon when the last token on that line is an identifier, an integer literal, a string literal, `true`, `false`, `break`, `continue`, `return`, `)`, `]`, or `}`. An explicit `;` produces the same statement terminator. The final semicolon before a block's `}` may be omitted by the source. Lexing performs semicolon insertion first; the parser then sees both explicit and inserted semicolons as `statement_terminator` tokens.
 
 An opening `{` that follows a header ending in an insertion-set token appears on the same line as that header. A line break before that `{` inserts a semicolon and the resulting token sequence is rejected by the grammar. The `struct` and `enum` keywords do not trigger insertion, so their declaration brace may be on the following line. A closing `}` followed by a line break is an insertion point in every context, including a structure declaration and a structure literal. `else` follows the preceding `}` on the same line.
 
@@ -53,7 +62,6 @@ An opening `{` that follows a header ending in an insertion-set token appears on
 ```ebnf
 type_expr      ::= named_type | pointer_type | borrow_type | unit_type
 named_type     ::= identifier [ "[" type_arg_list "]" ]
-                   | "int" | "bool" | "string" | "u8"
 pointer_type   ::= "*" named_type
 borrow_type    ::= "&" named_type | "&mut" named_type
 unit_type      ::= "(" ")"
@@ -87,15 +95,15 @@ and an interface:
 
 ```ryo
 type Item struct {
-    id int
+    id i32
 }
 
 type Point struct {
-    x int
-    y int
+    x i32
+    y i32
 }
 
-type UserID int
+type UserID i32
 type SameItem = Item
 
 type Option[T] enum {
@@ -135,19 +143,19 @@ are defined in [Interfaces](interfaces.md).
 
 ```ryo
 type Item struct {
-    id int
+    id i32
 }
 
 type Point struct {
-    x int
-    y int
+    x i32
+    y i32
 }
 
-func (item &Item) ID() int {
+func (item &Item) ID() i32 {
     return item.id
 }
 
-func (item &mut Item) SetID(id int) {
+func (item &mut Item) SetID(id i32) {
     item.id = id
 }
 
@@ -157,7 +165,7 @@ func (item &mut Item) Drop() {
 
 func (Point) Copy() {}
 
-func (item Item) Consume() int {
+func (item Item) Consume() i32 {
     return item.id
 }
 ```
@@ -167,6 +175,7 @@ func (item Item) Consume() int {
 ```ebnf
 block              ::= "{" { statement } "}"
 statement          ::= local_decl statement_terminator
+                     | var_decl statement_terminator
                      | assignment statement_terminator
                      | expression statement_terminator
                      | if_stmt
@@ -176,6 +185,7 @@ statement          ::= local_decl statement_terminator
                      | "continue" statement_terminator
                      | return_stmt statement_terminator
 local_decl         ::= identifier ":=" expression
+var_decl           ::= "var" identifier type_expr [ "=" expression ]
 assignment         ::= location "=" expression
 if_stmt            ::= "if" expression block [ "else" ( if_stmt | block ) ] [ statement_terminator ]
 while_stmt         ::= "while" expression block [ statement_terminator ]
@@ -190,16 +200,26 @@ location           ::= identifier { "." identifier }
 
 The grammar has no `default` case or fallthrough statement.
 
+`var name Type` declares a local with an explicit type. The initializer is
+optional in the syntax; when present, `=` is followed by one expression.
+`name := expression` remains the local declaration form whose type is inferred
+from the initializer. The typing and initialization rules are defined by the
+semantic and ownership specifications.
+
 ## 5. Expressions
 
 ```ebnf
 expression       ::= logical_or
 logical_or       ::= logical_and { "||" logical_and }
-logical_and      ::= equality { "&&" equality }
+logical_and      ::= bitwise_or { "&&" bitwise_or }
+bitwise_or       ::= bitwise_xor { "|" bitwise_xor }
+bitwise_xor      ::= bitwise_and { "^" bitwise_and }
+bitwise_and      ::= equality { "&" equality }
 equality         ::= comparison { ( "==" | "!=" ) comparison }
-comparison       ::= additive { ( "<" | "<=" | ">" | ">=" ) additive }
+comparison       ::= shift { ( "<" | "<=" | ">" | ">=" ) shift }
+shift            ::= additive { ( "<<" | ">>" ) additive }
 additive         ::= multiplicative { ( "+" | "-" ) multiplicative }
-multiplicative   ::= unary { "*" unary }
+multiplicative   ::= unary { ( "*" | "/" | "%" ) unary }
 unary            ::= ( "-" | "!" | "&" | "&mut" | "*" ) unary | postfix
 postfix          ::= primary { selector_suffix | call_suffix }
 selector_suffix  ::= "." identifier
@@ -216,7 +236,14 @@ struct_literal   ::= identifier "{" [ field_init { "," field_init } ] "}"
 field_init       ::= identifier ":" expression
 ```
 
-Field selection and calls have the highest precedence, followed by unary operators, multiplication, addition and subtraction, relational comparison, equality comparison, `&&`, and `||`. Operators at the same precedence associate left-to-right. Unary operators associate right-to-left.
+Field selection and calls have the highest precedence, followed by unary
+operators, multiplication and division, addition and subtraction, shifts,
+relational comparison, equality comparison, bitwise `&`, bitwise `^`, bitwise
+`|`, `&&`, and `||`. Operators at the same precedence associate left-to-right.
+Unary operators associate right-to-left.
+The integer operators `/`, `%`, `<<`, `>>`, `&`, `|`, and `^` use the
+precedence levels shown in the grammar. Their operand types and result rules
+are defined in [Primitive Types](primitive-types.md).
 
 The same selector form spells field access, method selection, and qualified enum
 variant selection.
@@ -242,7 +269,7 @@ The allocation and Borrow behavior of these forms is defined in
 ### 5.2 Variant Construction and Destructuring
 
 ```ryo
-func find(id int) Option[Item] {
+func find(id i32) Option[Item] {
     if id < 0 { return Option.None }
     return Option.Some(new(Item{id: id}))
 }
@@ -268,7 +295,7 @@ func main() {
 ### 5.3 Loops and Control Flow
 
 ```ryo
-func count(limit int) int {
+func count(limit i32) i32 {
     i := 0
     running := true
     while running {
@@ -287,11 +314,11 @@ func count(limit int) int {
 ### 5.4 Scalar Operations, Conversions, and Explicit Destruction
 
 ```ryo
-type UserID int
+type UserID i32
 
-func compute(raw int) int {
+func compute(raw i32) i32 {
     id := UserID(raw)
-    value := int(id) + 2 * 3
+    value := i32(id) + 2 * 3
     valid := value >= 0 && value != 9
     if !valid || value < 0 {
         return 0
@@ -312,7 +339,7 @@ func dispose() {
 package main
 
 type Item struct {
-    id int
+    id i32
 }
 
 type SameItem = Item
@@ -322,15 +349,15 @@ type Option[T] enum {
     Some(T)
 }
 
-func (item &Item) ID() int {
+func (item &Item) ID() i32 {
     return item.id
 }
 
-func (item &mut Item) SetID(id int) {
+func (item &mut Item) SetID(id i32) {
     item.id = id
 }
 
-func load(id int) Option[Item] {
+func load(id i32) Option[Item] {
     if id < 0 {
         return Option.None
     }

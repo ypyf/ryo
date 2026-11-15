@@ -146,12 +146,12 @@ std::string type_expr_text(const TypeExpr &expression)
     }
     result += expression.name;
     if (!expression.arguments.empty()) {
-        result += "[";
+        result += '[';
         for (std::size_t index = 0; index < expression.arguments.size(); ++index) {
             if (index != 0) result += ", ";
             result += type_expr_text(expression.arguments[index]);
         }
-        result += "]";
+        result += ']';
     }
     return result;
 }
@@ -252,7 +252,7 @@ std::string hir_pseudo_expression(const HIRProgram &program, NodeId id)
 }
 
 void dump_hir_expression(std::ostringstream &out, const HIRProgram &program,
-    NodeId id, std::string indent, std::unordered_set<NodeId> &visited)
+    NodeId id, const std::string& indent, std::unordered_set<NodeId> &visited)
 {
     if (id >= program.expressions.size() || !visited.insert(id).second) return;
     const auto &expression = program.expressions[id];
@@ -272,7 +272,7 @@ void dump_hir_expression(std::ostringstream &out, const HIRProgram &program,
 }
 
 void dump_hir_statements(std::ostringstream &out, const HIRProgram &program,
-    const std::vector<NodeId> &statements, std::string indent)
+    const std::vector<NodeId> &statements, const std::string& indent)
 {
     for (const auto statement_id : statements) {
         if (statement_id >= program.statements.size()) continue;
@@ -431,10 +431,11 @@ std::string dump_mir(const MirProgram &program, MirDumpStage stage,
             else for (const auto edge : found->second) out << edge << ',';
             out << " span=" << span_text(block.span) << "\n";
             if (at_least(stage, MirDumpStage::Owner)) {
-                for (const auto &fact : function.owner_facts) {
-                    if (fact.block == block.id) {
-                        out << "    owner slot#" << fact.slot << '=' << owner_text(fact.state) << "\n";
-                    }
+                for (const auto &fact : block.owner_states) {
+                    out << "    owner-in slot#" << fact.slot << '=' << owner_text(fact.state) << "\n";
+                }
+                for (const auto &fact : block.owner_exit_states) {
+                    out << "    owner-out slot#" << fact.slot << '=' << owner_text(fact.state) << "\n";
                 }
             }
             for (const auto &instruction : block.instructions) {
@@ -479,9 +480,29 @@ std::string dump_mir(const MirProgram &program, MirDumpStage stage,
         }
         if (at_least(stage, MirDumpStage::Borrow)) {
             if (!function.dependency_summary.empty()) {
-                out << "  dependency-summary=";
-                for (const auto parameter : function.dependency_summary) out << parameter << ',';
-                out << "\n";
+                out << "  dependency-summary:\n";
+                for (const auto &entry : function.dependency_summary) {
+                    out << "    result=";
+                    for (const auto &projection : entry.result_projections) {
+                        out << (projection.kind == LocationProjection::Kind::Field
+                            ? ".field#" : ".payload#") << projection.declaration;
+                    }
+                    if (entry.result_projections.empty()) out << "<value>";
+                    out << " <- ";
+                    for (const auto &source : entry.sources) {
+                        out << "param#" << source.parameter;
+                        for (const auto &projection : source.projections) {
+                            out << (projection.kind == LocationProjection::Kind::Field
+                                ? ".field#" : ".payload#") << projection.declaration;
+                        }
+                        if (!source.guard_edges.empty()) {
+                            out << " when edges=";
+                            for (const auto edge : source.guard_edges) out << '#' << edge << ',';
+                        }
+                        out << ' ';
+                    }
+                    out << "\n";
+                }
             }
             if (!function.loans.empty()) out << "  borrow-facts:\n";
             for (const auto &loan : function.loans) {

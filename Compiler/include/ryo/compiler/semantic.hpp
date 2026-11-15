@@ -50,6 +50,9 @@ private:
     static std::string receiver_base_name(const TypeExpr &type);
     void validate_declarations();
     void validate_type_cycles();
+    void record_type_references();
+    void record_type_reference(const TypeExpr &type,
+        const std::vector<std::string> &parameters);
     void visit_type_declaration(const std::string &name,
         std::unordered_map<std::string, int> &colors,
         std::unordered_set<std::string> &reported);
@@ -83,10 +86,13 @@ private:
     [[nodiscard]] bool is_local_name(const std::string &name) const;
     [[nodiscard]] bool is_location(const Expr &expression) const;
     [[nodiscard]] bool is_conversion_name(const std::string &name) const;
-    [[nodiscard]] std::string scalar_family(const TypeExpr &type) const;
-    [[nodiscard]] bool is_scalar_value(const TypeExpr &type, std::string_view name) const;
+    [[nodiscard]] const TypeDecl *declaration_for(const TypeExpr &type) const;
+    [[nodiscard]] const TypeDecl *scalar_family(const TypeExpr &type) const;
+    [[nodiscard]] bool is_scalar_value(const TypeExpr &type, const TypeDecl *kind) const;
     [[nodiscard]] bool is_copy_type(const TypeExpr &type,
         const std::vector<std::string> &copy_parameters = {}) const;
+    [[nodiscard]] HIRValueCategory classify_expression_category(const Expr &expression,
+        const TypeExpr &type) const;
     [[nodiscard]] bool satisfies_interface(const TypeExpr &type, const TypeExpr &constraint,
         std::unordered_set<std::string> &active) const;
     [[nodiscard]] bool method_satisfies(const TypeExpr &type, const InterfaceMethod &method,
@@ -134,12 +140,18 @@ private:
     // Core declarations are compiler-owned and are available without a module
     // import. They participate in ordinary type lookup just like source
     // declarations, but are never emitted as user source declarations.
-    std::vector<TypeDecl> core_types_;
     std::vector<SemanticDiagnostic> diagnostics_;
     std::unordered_map<std::string, TypeRef> types_;
     std::unordered_map<std::string, FunctionRef> functions_;
+    std::unordered_set<std::string> user_type_names_;
+    std::unordered_set<std::string> user_function_names_;
     std::unordered_map<std::string, FunctionRef> methods_;
-    std::unordered_set<std::string> copy_markers_;
+    std::unordered_set<const TypeDecl *> copy_markers_;
+    const TypeDecl *copy_interface_ = nullptr;
+    const TypeDecl *default_integer_type_ = nullptr;
+    const TypeDecl *bool_type_ = nullptr;
+    const TypeDecl *string_type_ = nullptr;
+    std::unordered_set<const TypeDecl *> scalar_types_;
     std::unordered_map<std::string, std::size_t> type_parameter_counts_;
     std::size_t main_count_ = 0;
     std::size_t main_file_ = 0;
@@ -149,7 +161,9 @@ private:
     std::size_t loop_depth_ = 0;
     SourceSpan active_span_;
     std::unordered_map<const Expr *, TypeExpr> expression_types_;
+    std::unordered_map<const Expr *, std::vector<TypeExpr>> expression_type_arguments_;
     std::unordered_set<const Expr *> enum_variant_expressions_;
+    std::unordered_map<const TypeExpr *, const TypeDecl *> resolved_type_references_;
 };
 
 } // namespace ryo::compiler

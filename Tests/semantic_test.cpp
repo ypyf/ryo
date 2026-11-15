@@ -2,6 +2,8 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -13,8 +15,7 @@ public:
     TemporaryPackage()
     {
         path_ = std::filesystem::temp_directory_path()
-            / ("ryo-semantic-test-" + std::to_string(
-                std::chrono::steady_clock::now().time_since_epoch().count()));
+            / ("ryo-semantic-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         std::filesystem::create_directories(path_);
     }
 
@@ -182,20 +183,40 @@ TEST_CASE("string satisfies the intrinsic Copy constraint")
     CHECK(result.diagnostics.empty());
 }
 
-TEST_CASE("the implicit core environment provides u8 and Vec[u8]")
+TEST_CASE("source declarations shadow core type and operation names")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
         << "package main\n"
-        << "func byte(value u8) {}\n"
-        << "func consume(value Vec[u8]) {}\n"
-        << "func main() {}\n";
+        << "type int struct { value bool }\n"
+        << "type Copy struct { value bool }\n"
+        << "func print(value int) {}\n"
+        << "func panic(value int) {}\n"
+        << "func main() { value := int{value: true}; marker := Copy{value: false}; print(value); panic(int{value: false}) }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
         .package_directory = package.path(),
     });
 
     CHECK(result.diagnostics.empty());
+}
+
+TEST_CASE("a shadowed type remains distinct from the literal type")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo")
+        << "package main\n"
+        << "type int struct { value bool }\n"
+        << "func consume(value int) {}\n"
+        << "func main() { consume(1) }\n";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    REQUIRE_FALSE(result.diagnostics.empty());
+    CHECK(result.diagnostics.front().message.find("argument type does not match")
+        != std::string::npos);
 }
 
 TEST_CASE("user-defined Copy requires the exact marker signature")
@@ -214,4 +235,41 @@ TEST_CASE("user-defined Copy requires the exact marker signature")
     REQUIRE_FALSE(result.diagnostics.empty());
     CHECK(result.diagnostics.front().message.find("Copy` marker must have signature")
         != std::string::npos);
+}
+
+TEST_CASE("interface constraints reject a pure recursive cycle")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo")
+        << "package main\n"
+        << "type A[T: B[T]] interface {}\n"
+        << "type B[T: A[T]] interface {}\n"
+        << "func main() {}\n";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    REQUIRE_FALSE(result.diagnostics.empty());
+    CHECK(result.diagnostics.front().message.find("interface constraint cycle")
+        != std::string::npos);
+}
+
+TEST_CASE("interface constraints retain a recursive cycle with method requirements")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo")
+        << "package main\n"
+        << "type A[T: B[T]] interface { foo() }\n"
+        << "type B[T: A[T]] interface { bar() }\n"
+        << "func main() {}\n";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK(std::none_of(result.diagnostics.begin(), result.diagnostics.end(),
+        [](const auto &diagnostic) {
+            return diagnostic.message.find("interface constraint cycle") != std::string::npos;
+        }));
 }

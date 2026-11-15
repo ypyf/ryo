@@ -17,6 +17,8 @@ struct SourceSpan {
     std::size_t end_offset = 0;
 };
 
+struct TypeDecl;
+
 struct TypeExpr {
     enum class Kind {
         Named,
@@ -29,6 +31,7 @@ struct TypeExpr {
     std::string name;
     std::vector<TypeExpr> arguments;
     SourceSpan span;
+    const TypeDecl *declaration = nullptr;
 };
 
 struct Expr {
@@ -119,6 +122,7 @@ struct TypeDecl {
         NewType,
     } kind = Kind::Struct;
     bool is_private = false;
+    bool is_primitive = false;
     std::string name;
     std::vector<std::string> parameters;
     std::vector<std::optional<TypeExpr>> parameter_constraints;

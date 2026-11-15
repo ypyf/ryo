@@ -8,7 +8,7 @@ Ryo classifies execution into four categories:
 
 1. **Defined behavior:** the specification defines values, evaluation order, cleanup order, and observable effects.
 2. **Compile-time error:** the program violates a static rule. The compiler rejects it and emits no LLVM IR, object file, or executable.
-3. **Runtime-fatal termination:** the runtime immediately terminates the process without pending Drop. Runtime-fatal conditions include Heap allocation failure, detected runtime-internal corruption, and stack exhaustion.
+3. **Runtime-fatal termination:** the runtime immediately terminates the process without pending Drop. Runtime-fatal conditions include Heap allocation failure and any other failure that the runtime cannot report through the language-level panic behavior.
 4. **Undefined behavior:** execution performs an operation listed in Section 3. The compiler need not preserve a result, order, termination mode, or memory effect for that execution and may optimize under the assumption that defined behavior holds.
 
 A compile-time error is not undefined behavior. Owned, Move, Drop, Borrow dependency, type, and `&mut T` exclusivity checks run in every compiler mode. `-check-unsafe` only controls raw-pointer safety proofs.
@@ -27,7 +27,10 @@ Borrow dependency inference, last-use analysis, and field projection analysis ha
 
 ### 2.1 Value Representation
 
-`int` is a signed 64-bit integer, and arithmetic wraps in two's-complement 64-bit arithmetic. `bool` has only `true` and `false`. The zero-tuple type has only the value `()`. After type checking, reading, copying, and comparing these values have defined results.
+Fixed-width integer primitives use the signedness and width specified by their
+definitions. `bool` has only `true` and `false`. The zero-tuple type has only
+the value `()`. After type checking, reading, copying, and comparing these
+values have defined results.
 
 An enum exposes only its active logical variant and payload. Construction,
 assignment, Move, `switch`, and Drop process only that active payload. Source
@@ -37,7 +40,7 @@ code cannot access an inactive payload.
 
 Every Owned object has one valid Owner. Owner Move changes responsibility and does not change the object address; the source location becomes invalid. A moved local may be reassigned. A Dropped location cannot be reinitialized. The compiler guarantees correct Owner states, cleanup count, and cleanup order for defined behavior.
 
-`&T` is a shared read-only Borrow. Multiple shared Borrows may coexist. `&mut T` is an exclusive mutable Borrow; it cannot overlap a shared Borrow, another mutable Borrow, or direct access to the same object. This rule is always enabled. A Borrow does not extend Owner validity. A Borrow may be stored in a field, variant, generic instantiation, or return value only with a dependency on an Owner or Borrow that remains valid for the stored value's complete use interval. Destroying or moving a dependency source while a dependent Borrow remains live is a compile-time error.
+`&T` is a shared read-only Borrow. Multiple shared Borrows may coexist. `&mut T` is an exclusive mutable Borrow; it cannot overlap a shared Borrow, another mutable Borrow, or direct access to the same object. This rule is always enabled. A Borrow does not extend Owner validity. A Borrow may be stored in a field, variant, generic type instantiation, or return value only with a dependency on an Owner or Borrow that remains valid for the stored value's complete use interval. Destroying or moving a dependency source while a dependent Borrow remains live is a compile-time error.
 
 ### 2.3 Drop and Allocation
 
@@ -46,6 +49,11 @@ A successful `new` creates a stable-address Heap object. The unique Owner destro
 Allocation failure is runtime-fatal termination, not undefined behavior. It runs no user Drop, field Drop, or other cleanup. Explicit `drop(x)`, scope exit, return, `break`, and `continue` use the source-defined cleanup order.
 
 `panic()` is defined non-returning termination. The compilation unit's panic mode determines whether pending cleanup runs: abort mode terminates immediately without cleanup; unwind mode runs cleanup in every unwound frame before uncaught termination. Optimization preserves the selected mode and its cleanup behavior.
+
+Integer division and remainder by zero, checked bounds failures, explicit
+`panic()`, and serious runtime corruption detected by the runtime use this
+panic behavior. Stack exhaustion and invalid memory access follow the
+detection boundary defined in [Panic and Diagnostics](panic-and-diagnostics.md).
 
 Output produced by `print` is observable. Its failure and termination rules
 are defined in [Print](print.md).
@@ -107,7 +115,8 @@ Calling an Ryo function from external code, fabricating an Ryo argument, or modi
 - Moving, dropping, or replacing a Borrow source while its Borrow is active is a compile-time error.
 - An invalid, missing, or duplicate `switch` variant is a compile-time error.
 - `new` allocation failure is runtime-fatal termination.
-- Stack exhaustion is runtime-fatal termination.
+- Stack exhaustion is a panic when detected by the runtime; otherwise its
+  behavior is platform-defined.
 - A memory leak is defined behavior and is not a use permission for the leaked storage.
 - Integer overflow is defined two's-complement wraparound.
 - A function without a valid cleanup path is a compile-time error.

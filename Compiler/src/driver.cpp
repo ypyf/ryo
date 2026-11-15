@@ -16,6 +16,7 @@
 #include <fstream>
 #include <sstream>
 #include <system_error>
+#include <unordered_set>
 #include <utility>
 
 namespace ryo::compiler {
@@ -253,10 +254,6 @@ CompileResult Driver::compile(const CompileOptions &options) const
     auto mir = MirBuilder { }.lower(*hir_verification.verified, {
         .panic_unwind = options.panic_mode == PanicMode::Unwind,
     });
-    for (const auto &diagnostic : monomorphize_mir(mir)) {
-        result.diagnostics.push_back(error(diagnostic, options.package_directory));
-    }
-    if (!result.diagnostics.empty()) return result;
     const auto wants_stage = [&](MirDumpStage stage) {
         if (!options.emit_mir_requested) return false;
         if (options.emit_mir.empty()) return stage == MirDumpStage::Verified;
@@ -298,9 +295,45 @@ CompileResult Driver::compile(const CompileOptions &options) const
         return result;
     }
 
-    const auto effects = DropEffectAnalyzer { }.analyze(mir);
+    const auto generic_effects = DropEffectAnalyzer { }.analyze(mir);
     emit_stage(MirDumpStage::Drop);
-    for (const auto &diagnostic : effects.diagnostics) {
+    const auto generic_analysis = verify_mir_analysis(mir, false);
+    for (const auto &diagnostic : generic_analysis.diagnostics) {
+        result.diagnostics.push_back(error(diagnostic.message, options.package_directory));
+    }
+    if (!result.diagnostics.empty()) {
+        error_stage(MirDumpStage::Borrow, generic_analysis.diagnostics.empty()
+            ? std::nullopt : std::optional<FunctionId> { generic_analysis.diagnostics.front().function });
+        return result;
+    }
+
+    // Generic MIR is the analysis form. Materialize concrete instances only
+    // after the reusable Owner/Borrow/Drop summaries have been established.
+    for (const auto &diagnostic : collect_monomorphized_mir(mir)) {
+        result.diagnostics.push_back(error(diagnostic, options.package_directory));
+    }
+    if (!result.diagnostics.empty()) return result;
+
+    const auto cleanup = BorrowChecker { }.materialize_cleanup(mir);
+    for (const auto &diagnostic : cleanup.diagnostics) {
+        const auto file = diagnostic.span.file_index < files.size()
+            ? files[diagnostic.span.file_index]
+            : options.package_directory;
+        result.diagnostics.push_back(error(diagnostic.message, file));
+    }
+    if (!result.diagnostics.empty()) {
+        error_stage(MirDumpStage::Cleanup, cleanup.diagnostics.empty()
+            ? std::nullopt : std::optional<FunctionId> { cleanup.diagnostics.front().function });
+        return result;
+    }
+    emit_stage(MirDumpStage::Cleanup);
+
+    const auto concrete_effects = DropEffectAnalyzer { }.analyze(mir);
+    std::unordered_set<std::string> effect_keys;
+    const auto append_effect_diagnostics = [&](const auto &diagnostics) {
+        for (const auto &diagnostic : diagnostics) {
+            const auto key = std::to_string(diagnostic.function) + ":" + diagnostic.message;
+            if (!effect_keys.insert(key).second) continue;
         const auto function = std::find_if(semantic.hir_program.functions.begin(),
             semantic.hir_program.functions.end(), [&](const HIRFunction &item) {
                 return item.id == diagnostic.function;
@@ -310,10 +343,14 @@ CompileResult Driver::compile(const CompileOptions &options) const
         const auto file = file_index < files.size() ? files[file_index]
             : options.package_directory;
         result.diagnostics.push_back(error(diagnostic.message, file));
-    }
+        }
+    };
+    append_effect_diagnostics(generic_effects.diagnostics);
+    append_effect_diagnostics(concrete_effects.diagnostics);
     if (!result.diagnostics.empty()) {
-        error_stage(MirDumpStage::Drop, effects.diagnostics.empty()
-            ? std::nullopt : std::optional<FunctionId> { effects.diagnostics.front().function });
+        error_stage(MirDumpStage::Drop, std::optional<FunctionId> {
+            generic_effects.diagnostics.empty() ? concrete_effects.diagnostics.front().function
+                : generic_effects.diagnostics.front().function });
         return result;
     }
 
@@ -330,7 +367,16 @@ CompileResult Driver::compile(const CompileOptions &options) const
         return result;
     }
 
-    emit_stage(MirDumpStage::Cleanup);
+    const auto concrete_analysis = verify_mir_analysis(mir, true);
+    for (const auto &diagnostic : concrete_analysis.diagnostics) {
+        result.diagnostics.push_back(error(diagnostic.message, options.package_directory));
+    }
+    if (!result.diagnostics.empty()) {
+        error_stage(MirDumpStage::Verified, concrete_analysis.diagnostics.empty()
+            ? std::nullopt : std::optional<FunctionId> { concrete_analysis.diagnostics.front().function });
+        return result;
+    }
+
     emit_stage(MirDumpStage::Verified);
 
     if (options.panic_mode == PanicMode::Unwind) {

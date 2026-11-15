@@ -23,8 +23,7 @@ namespace {
 
 bool valid_alignment(std::uint64_t alignment)
 {
-    return alignment != 0 && (alignment & (alignment - 1)) == 0
-        && alignment >= alignof(void *);
+    return alignment != 0 && (alignment & (alignment - 1)) == 0;
 }
 
 } // namespace
@@ -33,18 +32,19 @@ extern "C" void *ryo_alloc(std::uint64_t size, std::uint64_t alignment)
 {
     if (!valid_alignment(alignment)) allocation_failure();
     const auto actual_size = size == 0 ? alignment : size;
+    const auto actual_alignment = std::max<std::uint64_t>(alignment, alignof(void *));
 #if defined(_WIN32)
     if (actual_size > static_cast<std::uint64_t>(static_cast<std::size_t>(-1))) {
         allocation_failure();
     }
     if (auto *result = _aligned_malloc(static_cast<std::size_t>(actual_size),
-            static_cast<std::size_t>(alignment)); result != nullptr) {
+            static_cast<std::size_t>(actual_alignment)); result != nullptr) {
         return result;
     }
     allocation_failure();
 #else
     void *result = nullptr;
-    if (posix_memalign(&result, static_cast<std::size_t>(alignment),
+    if (posix_memalign(&result, static_cast<std::size_t>(actual_alignment),
             static_cast<std::size_t>(actual_size)) != 0 || result == nullptr) {
         allocation_failure();
     }
