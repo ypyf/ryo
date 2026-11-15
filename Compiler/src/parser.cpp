@@ -721,18 +721,8 @@ private:
                 return std::nullopt;
             }
             SwitchCase clause;
-            auto variant = take_name(true);
-            if (!variant.has_value()) {
-                return std::nullopt;
-            }
-            clause.variant = std::move(*variant);
-            if (consume("(")) {
-                auto binding = take_name(true);
-                if (!binding.has_value() || !expect(")")) {
-                    return std::nullopt;
-                }
-                clause.binding = std::move(*binding);
-            }
+            clause.pattern = parse_expression();
+            if (!clause.pattern) return std::nullopt;
             if (!expect(":")) {
                 return std::nullopt;
             }

@@ -90,7 +90,7 @@ TEST_CASE("Move-only enum values reject use after move")
     std::ofstream(package.path() / "main.ryo")
         << "package main\n"
         << "type Choice enum { Number(int); Empty }\n"
-        << "func main() { first := Number(1); second := first; value := first }\n";
+        << "func main() { first := Choice.Number(1); second := first; value := first }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
         .package_directory = package.path(),
@@ -98,6 +98,70 @@ TEST_CASE("Move-only enum values reject use after move")
 
     REQUIRE(result.diagnostics.size() == 1);
     CHECK(result.diagnostics.front().message == "use of moved value `first`");
+}
+
+TEST_CASE("enum variants require a type prefix")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo")
+        << "package main\n"
+        << "type Choice enum { Number(int); Empty }\n"
+        << "func main() { value := Number(1) }\n";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    REQUIRE_FALSE(result.diagnostics.empty());
+    CHECK(result.diagnostics.front().message == "unknown function, method, or variant constructor");
+}
+
+TEST_CASE("generic payloadless variants need an expected type or type arguments")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo")
+        << "package main\n"
+        << "type Maybe[T] enum { None; Some(T) }\n"
+        << "func main() { value := Maybe.None }\n";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    REQUIRE_FALSE(result.diagnostics.empty());
+    CHECK(result.diagnostics.front().message == "cannot infer enum type arguments");
+}
+
+TEST_CASE("an enum variant is a value rather than an assignment location")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo")
+        << "package main\n"
+        << "type Choice enum { Empty }\n"
+        << "func main() { Choice.Empty = Choice.Empty }\n";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    REQUIRE_FALSE(result.diagnostics.empty());
+    CHECK(result.diagnostics.front().message == "assignment target is not a location");
+}
+
+TEST_CASE("an invalid switch pattern reports an error without crashing")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo")
+        << "package main\n"
+        << "type Choice enum { Empty }\n"
+        << "func main() { switch Choice.Empty { case Choice.Empty(): return } }\n";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    REQUIRE_FALSE(result.diagnostics.empty());
+    CHECK(result.diagnostics.front().message == "switch case requires a single binding name");
 }
 
 TEST_CASE("interfaces are satisfied by the implicit method set")

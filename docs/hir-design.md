@@ -209,9 +209,9 @@ ConstructEnum(enum_type, variant_declaration, payload)
 ```
 
 The enum declaration, variant declaration, instantiated payload type, and result type are stored directly.
-An unqualified constructor such as `Some(value)` requires an expected enum
-type; a qualified constructor such as `Option[Item].Some(value)` identifies
-the enum explicitly.
+A variant is selected through its enum type name, as in `Option.Some(value)`.
+Type arguments are inferred from the expected enum type or payload, supplied
+by a type alias, or written explicitly as in `Option[Item].Some(value)`.
 
 ### 4.6 Location Structure
 

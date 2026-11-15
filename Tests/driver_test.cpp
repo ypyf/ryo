@@ -59,14 +59,14 @@ func main() {
     print(outer)
     print(&outer.child)
     print(&mut outer)
-    print(Item(Inner{value: 9}))
-    print(Empty())
+    print(Choice.Item(Inner{value: 9}))
+    print(Choice.Empty)
     result := print(1)
     print(result)
     show(123)
     show(true)
     relay[string]("nested")
-    show(Item(Inner{value: 8}))
+    show(Choice.Item(Inner{value: 8}))
     showRef[Outer](&outer)
     borrowed := &mut outer
     print(borrowed)
@@ -131,13 +131,14 @@ func main() {
     bad := Result[int, bool].Err(false)
     print(good)
     print(bad)
-    print(pass(Result[int, bool].Ok(9)))
-    print(identity[int, bool](Result[int, bool].Ok(13)))
+    print(pass(Result.Ok(9)))
+    print(identity[int, bool](Result.Ok(13)))
     owned := Result[Item, bool].Ok(Item{value: 12})
     print(owned)
     moved := owned
     print(moved)
 }
+
 )ryo";
     const auto result = ryo::compiler::Driver { }.compile({
         .package_directory = package.path(),
@@ -154,6 +155,120 @@ func main() {
     CHECK(actual == "Result.Ok(7)\nResult.Err(false)\nResult.Ok(9)\n"
         "Result.Ok(13)\nResult.Ok(Item{value: 12})\n"
         "Result.Ok(Item{value: 12})\n");
+}
+
+TEST_CASE("qualified enum variants use inferred arguments and type aliases")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Maybe[T] enum { None; Some(T) }
+type IntMaybe = Maybe[int]
+type GenericMaybe[T] = Maybe[T]
+func some(value int) Maybe[int] { return Maybe.Some(value) }
+func empty() Maybe[int] { return Maybe.None }
+func main() {
+    print(some(7))
+    inferred := Maybe.Some(11)
+    print(inferred)
+    second := IntMaybe.Some(9)
+    print(second)
+    print(Maybe[int].None)
+    print(IntMaybe.None)
+    print(GenericMaybe[int].None)
+    print(empty())
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .output = package.path() / "enum-program",
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics) diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    const auto command = "\"" + result.output_path.string() + "\" > \""
+        + output.string() + "\"";
+    REQUIRE(std::system(command.c_str()) == 0);
+    std::ifstream stream(output, std::ios::binary);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "Maybe.Some(7)\nMaybe.Some(11)\nMaybe.Some(9)\n"
+        "Maybe.None\nMaybe.None\nMaybe.None\nMaybe.None\n");
+}
+
+TEST_CASE("a local name takes precedence over an enum type in a selector")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Choice enum { Value }
+type Box struct { Value int }
+func main() {
+    Choice := Box{Value: 4}
+    print(Choice.Value)
+}
+)ryo";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .output = package.path() / "selector-program",
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics) diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    const auto command = "\"" + result.output_path.string() + "\" > \""
+        + output.string() + "\"";
+    REQUIRE(std::system(command.c_str()) == 0);
+    std::ifstream stream(output, std::ios::binary);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "4\n");
+}
+
+TEST_CASE("switch payload binding does not affect state after the switch")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Option[T] enum { Some(T); None }
+type User struct { id int; name string }
+func getUser(id int) Option[User] {
+    if id > 0 {
+        return Option.Some(User{id: id, name: "Alice"})
+    } else {
+        return Option.None
+    }
+}
+func show(choice Option[User]) {
+    switch choice {
+    case Option.Some(user):
+        print(user.name)
+    case Option.None:
+        print("missing")
+    }
+}
+func main() {
+    show(getUser(1))
+    show(getUser(0))
+}
+)ryo";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .output = package.path() / "switch-program",
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics) diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    const auto command = "\"" + result.output_path.string() + "\" > \""
+        + output.string() + "\"";
+    REQUIRE(std::system(command.c_str()) == 0);
+    std::ifstream stream(output, std::ios::binary);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "Alice\nmissing\n");
 }
 
 TEST_CASE("core Result follows ordinary enum move rules")
@@ -881,10 +996,10 @@ func main() {
             continue
         }
     }
-    switch Some(item) {
-    case Some(value):
+    switch Maybe.Some(item) {
+    case Maybe.Some(value):
         drop(value)
-    case None:
+    case Maybe.None:
         return
     }
     option := Maybe[Item].None
@@ -1007,15 +1122,15 @@ func (Choice) Copy() {}
 
 func inspect(value Choice) int {
     switch value {
-    case Number(number):
+    case Choice.Number(number):
         return number
-    case Empty:
+    case Choice.Empty:
         return 0
     }
 }
 
 func main() {
-    choice := Number(7)
+    choice := Choice.Number(7)
     result := inspect(choice)
 }
 )ryo";

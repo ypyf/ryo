@@ -453,6 +453,14 @@ bool BorrowChecker::check_function(MirFunction &function)
                         continue;
                     }
                     if (merged[slot.id] != edge_state[slot.id]) {
+                        const bool both_consumed = (merged[slot.id] == OwnerState::Moved
+                                && edge_state[slot.id] == OwnerState::Dropped)
+                            || (merged[slot.id] == OwnerState::Dropped
+                                && edge_state[slot.id] == OwnerState::Moved);
+                        if (both_consumed) {
+                            merged[slot.id] = OwnerState::Moved;
+                            continue;
+                        }
                         const auto message = edge.kind == MirEdgeKind::LoopBack
                             || edge.kind == MirEdgeKind::Continue
                             ? "Owner state differs across a `while` back edge"

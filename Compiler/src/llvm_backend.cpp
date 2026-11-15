@@ -1635,7 +1635,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction) {
                 result = ConstantPointerNull::get(PointerType::getUnqual(context_));
             break;
         case MirOpcode::Binary: {
-            const auto left_type = instruction.operands.size() > 0
+            const auto left_type = !instruction.operands.empty()
                     && value_type_ids_.contains(instruction.operands[0])
                 ? value_type_ids_.at(instruction.operands[0])
                 : instruction.type;
@@ -1643,7 +1643,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction) {
                     && value_type_ids_.contains(instruction.operands[1])
                 ? value_type_ids_.at(instruction.operands[1])
                 : instruction.type;
-            const auto left = instruction.operands.size() > 0
+            const auto left = !instruction.operands.empty()
                 ? typed_value(instruction.operands[0], left_type)
                 : undef(argument_type(left_type));
             const auto right = instruction.operands.size() > 1

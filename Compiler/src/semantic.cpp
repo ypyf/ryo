@@ -64,11 +64,6 @@ SemanticAnalyzer::SemanticAnalyzer(const std::vector<SourceFile> &files)
     for (const auto &type : core_types_) {
         types_.emplace(type.name, TypeRef { &type, 0 });
         type_parameter_counts_.emplace(type.name, type.parameters.size());
-        if (type.kind == TypeDecl::Kind::Enum) {
-            for (const auto &variant : type.variants) {
-                variants_[variant.name].push_back({ &type, &variant, 0 });
-            }
-        }
     }
 }
 
@@ -85,14 +80,15 @@ SemanticResult SemanticAnalyzer::analyze() {
         std::unordered_map<const Expr *, HIRValueCategory> expression_categories;
         for (const auto &[expression, type] : expression_types_) {
             auto category = HIRValueCategory::Copy;
+            const bool enum_variant = enum_variant_expressions_.contains(expression);
             const bool is_heap_allocation = expression->kind == Expr::Kind::Call
                 && !expression->children.empty()
                 && expression->children.front()->kind == Expr::Kind::Name
                 && expression->children.front()->value == "new";
             if (is_heap_allocation) {
                 category = HIRValueCategory::Owned;
-            } else if (expression->kind == Expr::Kind::Name
-                || expression->kind == Expr::Kind::Selector
+            } else if ((expression->kind == Expr::Kind::Name
+                || (expression->kind == Expr::Kind::Selector && !enum_variant))
                 || (expression->kind == Expr::Kind::Unary && expression->value == "*")) {
                 category = HIRValueCategory::Location;
             } else if (type.kind == TypeExpr::Kind::Never) {
@@ -131,11 +127,6 @@ void SemanticAnalyzer::collect_declarations() {
                     } else {
                         types_.emplace(type->name, TypeRef { type, file_index });
                         type_parameter_counts_.emplace(type->name, type->parameters.size());
-                        if (type->kind == TypeDecl::Kind::Enum) {
-                            for (const auto &variant : type->variants) {
-                                variants_[variant.name].push_back({ type, &variant, file_index });
-                            }
-                        }
                     }
                     continue;
                 }
@@ -270,7 +261,7 @@ void SemanticAnalyzer::validate_type_decl(const TypeDecl &type, std::size_t file
             validate_copy_marker(type, file_index);
         }
         if (type.underlying.has_value()) {
-            validate_type(*type.underlying, file_index, { });
+            validate_type(*type.underlying, file_index, type.parameters);
             if (type.kind == TypeDecl::Kind::NewType) validate_copy_marker(type, file_index);
         }
         for (const auto &constraint : type.parameter_constraints) {
@@ -544,10 +535,10 @@ void SemanticAnalyzer::check_statement(const Stmt &statement) {
             break;
         }
         case Stmt::Kind::Assignment: {
+            const auto left = infer_expression(*statement.expression);
             if (!is_location(*statement.expression)) {
                 report(current_file_, "assignment target is not a location");
             }
-            const auto left = infer_expression(*statement.expression);
             const auto right = left.has_value()
                 ? infer_expression(*statement.second_expression, &*left)
                 : infer_expression(*statement.second_expression);
@@ -679,21 +670,51 @@ void SemanticAnalyzer::check_switch(const Stmt &statement) {
         }
         std::unordered_set<std::string> seen;
         for (const auto &clause : statement.cases) {
-            if (!seen.insert(clause.variant).second) {
-                report(current_file_, "duplicate switch case `" + clause.variant + "`");
+            const auto &pattern = *clause.pattern;
+            const Expr *selector = &pattern;
+            const Expr *binding = nullptr;
+            if (pattern.kind == Expr::Kind::Call) {
+                if (pattern.children.size() != 2) {
+                    report(current_file_, "switch case requires a single binding name", pattern.span);
+                    continue;
+                }
+                selector = pattern.children.front().get();
+                binding = pattern.children[1].get();
+                if (binding->kind != Expr::Kind::Name || !binding->type_arguments.empty()) {
+                    report(current_file_, "switch case requires a binding name", binding->span);
+                    continue;
+                }
+            }
+            if (selector->kind != Expr::Kind::Selector
+                || selector->children.front()->kind != Expr::Kind::Name) {
+                report(current_file_, "switch case requires a qualified enum variant", pattern.span);
                 continue;
             }
-            const auto *variant = find_variant(*enum_type, clause.variant);
+            const auto &qualifier = *selector->children.front();
+            if (is_local_name(qualifier.value)
+                || find_enum(named_type(qualifier.value)) != enum_type
+                || (!qualifier.type_arguments.empty()
+                    && !same_type(resolve_alias(named_type_with_arguments(qualifier.value,
+                        qualifier.type_arguments)), *inspected))) {
+                report(current_file_, "switch case enum type does not match the switched value",
+                    qualifier.span);
+                continue;
+            }
+            if (!seen.insert(selector->value).second) {
+                report(current_file_, "duplicate switch case `" + selector->value + "`");
+                continue;
+            }
+            const auto *variant = find_variant(*enum_type, selector->value);
             if (variant == nullptr || !variant_is_visible(*variant, *enum_type)) {
-                report(current_file_, "unknown switch variant `" + clause.variant + "`");
+                report(current_file_, "unknown switch variant `" + selector->value + "`");
                 continue;
             }
             scopes_.emplace_back();
-            if (clause.binding.has_value()) {
+            if (binding != nullptr) {
                 if (!variant->payload.has_value()) {
                     report(current_file_, "switch case has no payload to bind");
                 } else {
-                    add_local(*clause.binding, substitute_payload(*inspected, *variant->payload));
+                    add_local(binding->value, substitute_payload(*inspected, *variant->payload));
                 }
             } else if (variant->payload.has_value()) {
                 report(current_file_, "switch case must bind its payload");
@@ -727,7 +748,7 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_expression(const Expr &expressio
             result = infer_name(expression.value);
             break;
         case Expr::Kind::Selector:
-            result = infer_selector(expression);
+            result = infer_selector(expression, expected);
             break;
         case Expr::Kind::StructLiteral:
             result = infer_struct_literal(expression);
@@ -777,8 +798,16 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_name(const std::string &name) {
         return std::nullopt;
     }
 
-[[nodiscard]] bool SemanticAnalyzer::is_location(const Expr &expression) {
-        return expression.kind == Expr::Kind::Name || expression.kind == Expr::Kind::Selector
+bool SemanticAnalyzer::is_local_name(const std::string &name) const {
+        return std::ranges::any_of(scopes_, [&](const auto &scope) {
+            return scope.contains(name);
+        });
+    }
+
+[[nodiscard]] bool SemanticAnalyzer::is_location(const Expr &expression) const {
+        return expression.kind == Expr::Kind::Name
+            || (expression.kind == Expr::Kind::Selector
+                && !enum_variant_expressions_.contains(&expression))
             || (expression.kind == Expr::Kind::Unary && expression.value == "*");
     }
 
@@ -945,52 +974,41 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_name(const std::string &name) {
     }
 
 [[nodiscard]] bool SemanticAnalyzer::variant_is_visible(const VariantDecl &variant, const TypeDecl &enum_declaration) const {
-        const auto owner_file = type_decl_file(enum_declaration);
-        const auto found = variants_.find(variant.name);
-        if (found == variants_.end()) {
-            return false;
-        }
-        for (const auto &reference : found->second) {
-            if (reference.variant == &variant && reference.enum_declaration == &enum_declaration) {
-                return !variant.is_private || owner_file == current_file_;
-            }
-        }
-        return false;
+        return !variant.is_private || type_decl_file(enum_declaration) == current_file_;
     }
 
-[[nodiscard]] std::vector<const SemanticAnalyzer::VariantRef *> SemanticAnalyzer::visible_variants(
-    const std::vector<SemanticAnalyzer::VariantRef> &candidates) const {
-        std::vector<const VariantRef *> visible;
-        for (const auto &candidate : candidates) {
-            if (!candidate.variant->is_private
-                || candidate.file_index == current_file_) {
-                visible.push_back(&candidate);
-            }
-        }
-        return visible;
-    }
-
-std::optional<TypeExpr> SemanticAnalyzer::infer_selector(const Expr &expression) {
+std::optional<TypeExpr> SemanticAnalyzer::infer_selector(const Expr &expression,
+    const TypeExpr *expected) {
         if (expression.children.size() != 1) {
             report(current_file_, "invalid selector expression");
             return std::nullopt;
         }
         const auto &base = *expression.children.front();
-        if (base.kind == Expr::Kind::Name && !base.type_arguments.empty()) {
+        if (base.kind == Expr::Kind::Name && !is_local_name(base.value)
+            && types_.contains(base.value)
+            && find_enum(named_type(base.value)) != nullptr) {
             const auto type_ref = types_.find(base.value);
             if (type_ref != types_.end() && type_ref->second.declaration->is_private
                 && type_ref->second.file_index != current_file_) {
                 report(current_file_, "private type cannot be referenced from another file");
                 return std::nullopt;
             }
-            const auto type = named_type_with_arguments(base.value, base.type_arguments);
-            const auto *enum_type = find_enum(type);
+            const auto *enum_type = find_enum(named_type(base.value));
             const auto *variant = enum_type == nullptr
                 ? nullptr
                 : find_variant(*enum_type, expression.value);
             if (enum_type != nullptr && variant != nullptr
                 && variant_is_visible(*variant, *enum_type)) {
-                return type;
+                enum_variant_expressions_.insert(&expression);
+                if (variant->payload.has_value()) {
+                    report(current_file_, "variant constructor requires one payload",
+                        expression.span);
+                    return std::nullopt;
+                }
+                const auto qualified_type = resolve_alias(
+                    named_type_with_arguments(base.value, base.type_arguments));
+                return check_variant_call({ enum_type, variant },
+                    qualified_type.arguments, { }, expected);
             }
             report(current_file_, "unknown qualified variant");
             return std::nullopt;
@@ -1229,17 +1247,12 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
                 }
                 return check_function_call(*function->second.declaration, arguments, type_arguments);
             }
-            const auto candidates = variants_.find(callee.value);
-            if (candidates != variants_.end() && candidates->second.size() == 1) {
-                const auto visible = visible_variants(candidates->second);
-                if (visible.size() == 1) {
-                    return check_variant_call(*visible.front(), { }, arguments, expected);
-                }
-            }
         }
         if (callee.kind == Expr::Kind::Selector) {
             const auto &base = *callee.children.front();
-            if (base.kind == Expr::Kind::Name && !base.type_arguments.empty()) {
+            if (base.kind == Expr::Kind::Name && !is_local_name(base.value)
+                && types_.contains(base.value)
+                && find_enum(named_type(base.value)) != nullptr) {
                 const auto type_ref = types_.find(base.value);
                 if (type_ref != types_.end() && type_ref->second.declaration->is_private
                     && type_ref->second.file_index != current_file_) {
@@ -1251,8 +1264,15 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
                 if (enum_type != nullptr) {
                     const auto *variant = find_variant(*enum_type, callee.value);
                     if (variant != nullptr && variant_is_visible(*variant, *enum_type)) {
-                        return check_variant_call({ enum_type, variant, current_file_ },
-                            base.type_arguments, arguments, expected);
+                        if (!variant->payload.has_value()) {
+                            report(current_file_, "payloadless variant is a value and cannot be called",
+                                callee.span);
+                            return std::nullopt;
+                        }
+                        const auto qualified_type = resolve_alias(
+                            named_type_with_arguments(base.value, base.type_arguments));
+                        return check_variant_call({ enum_type, variant },
+                            qualified_type.arguments, arguments, expected);
                     }
                 }
             }
@@ -1387,9 +1407,11 @@ std::optional<TypeExpr> SemanticAnalyzer::check_variant_call(const VariantRef &r
                 }
             }
         }
-        if (resolved_arguments.size() != declaration.parameters.size()) {
+        if (resolved_arguments.size() != declaration.parameters.size()
+            || std::ranges::any_of(resolved_arguments,
+                [](const TypeExpr &argument) { return argument.name.empty(); })) {
             if (!declaration.parameters.empty()) {
-                report(current_file_, "generic variant constructor requires a complete type");
+                report(current_file_, "cannot infer enum type arguments");
                 return std::nullopt;
             }
         }
@@ -1556,7 +1578,7 @@ bool SemanticAnalyzer::infer_type_arguments(const TypeExpr &pattern, const TypeE
 [[nodiscard]] TypeExpr SemanticAnalyzer::resolve_alias(const TypeExpr &type) const {
         TypeExpr current = type;
         std::unordered_set<std::string> seen;
-        while (current.kind == TypeExpr::Kind::Named && current.arguments.empty()) {
+        while (current.kind == TypeExpr::Kind::Named) {
             if (!seen.insert(current.name).second) {
                 break;
             }
@@ -1565,7 +1587,9 @@ bool SemanticAnalyzer::infer_type_arguments(const TypeExpr &pattern, const TypeE
                 || !found->second.declaration->underlying.has_value()) {
                 break;
             }
-            current = *found->second.declaration->underlying;
+            const auto &alias = *found->second.declaration;
+            if (current.arguments.size() != alias.parameters.size()) break;
+            current = substitute(*alias.underlying, alias.parameters, current.arguments);
         }
         return current;
     }

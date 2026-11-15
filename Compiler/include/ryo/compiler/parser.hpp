@@ -56,8 +56,7 @@ using StmtPtr = std::unique_ptr<Stmt>;
 using ExprPtr = std::unique_ptr<Expr>;
 
 struct SwitchCase {
-    std::string variant;
-    std::optional<std::string> binding;
+    ExprPtr pattern;
     std::vector<StmtPtr> body;
 };
 

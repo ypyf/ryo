@@ -714,6 +714,9 @@ private:
                     emit(MirOpcode::Move, binding.type, {}, { value->id },
                         { value->slot.value_or(0) }, slot, false);
                     mir_.blocks[current_].instructions.back().variant = clause.variant;
+                } else if (!is_copy_type(value->type) && value->slot.has_value()) {
+                    emit(MirOpcode::Drop, value->type, {}, {}, { *value->slot },
+                        std::nullopt, false);
                 }
                 lower_statements(clause.body, false);
                 scopes_.pop_back();
@@ -856,7 +859,6 @@ private:
             const auto variant = add_declaration(HIRDeclarationKind::Variant,
                 name, payload, result_decl);
             program_.types[result].variants.push_back({ variant, name, payload, false, { } });
-            variants_by_name_[name].push_back(variant);
         }
     }
 
@@ -872,7 +874,6 @@ private:
     std::unordered_map<const TypeDecl *, DeclarationId> type_declarations_;
     std::unordered_map<std::string, DeclarationId> functions_by_name_;
     std::unordered_map<std::string, DeclarationId> types_by_name_;
-    std::unordered_map<std::string, std::vector<DeclarationId>> variants_by_name_;
     std::unordered_map<std::string, DeclarationId> methods_by_name_;
     std::vector<std::unordered_map<std::string, DeclarationId>> scopes_;
     DeclarationId current_function_declaration_ = 0;
@@ -1112,7 +1113,6 @@ private:
                             variant.name, payload.value_or(type_id), declaration, variant_span);
                         program_.types[type_id].variants.push_back({ variant_id, variant.name, payload,
                             variant.is_private, variant_span });
-                        variants_by_name_[variant.name].push_back(variant_id);
                     }
                     for (const auto &method : type->interface_methods) {
                         HIRInterfaceMethod lowered_method;
@@ -1255,16 +1255,23 @@ private:
                     : TypeExpr { };
                 for (const auto &source_case : source->cases) {
                     HIRSwitchCase clause;
-                    clause.variant = resolve_variant(switch_type, source_case.variant);
+                    const auto &pattern = *source_case.pattern;
+                    const auto *selector = &pattern;
+                    const Expr *binding = nullptr;
+                    if (pattern.kind == Expr::Kind::Call && !pattern.children.empty()) {
+                        selector = pattern.children.front().get();
+                        if (pattern.children.size() == 2) binding = pattern.children[1].get();
+                    }
+                    clause.variant = resolve_variant(switch_type, selector->value);
                     scopes_.emplace_back();
-                    if (source_case.binding.has_value()) {
+                    if (binding != nullptr) {
                         const auto payload_type = variant_payload_type(switch_type,
-                            source_case.variant).value_or(0);
+                            selector->value).value_or(0);
                         const auto declaration = add_declaration(HIRDeclarationKind::Local,
-                            *source_case.binding, payload_type, current_function_declaration_,
+                            binding->value, payload_type, current_function_declaration_,
                             source->span);
-                        scopes_.back().emplace(*source_case.binding, declaration);
-                        clause.binding = HIRParameter { declaration, *source_case.binding,
+                        scopes_.back().emplace(binding->value, declaration);
+                        clause.binding = HIRParameter { declaration, binding->value,
                             payload_type, { current_file_, source->span.begin_offset,
                                 source->span.end_offset } };
                     }
@@ -1283,7 +1290,8 @@ private:
         return result;
     }
 
-    NodeId build_expression(const Expr &source)
+    NodeId build_expression(const Expr &source,
+        std::optional<TypeId> expected_type = std::nullopt)
     {
         HIRExpression typed;
         typed.id = static_cast<NodeId>(program_.expressions.size());
@@ -1306,27 +1314,49 @@ private:
         typed.operation = source.value;
         if (const auto found = expression_types_.find(&source); found != expression_types_.end()) {
             typed.type = intern_type(program_, found->second);
+        } else if (expected_type.has_value()) {
+            typed.type = *expected_type;
         }
         if (const auto found = expression_categories_.find(&source);
             found != expression_categories_.end()) {
             typed.category = found->second;
         }
         std::vector<NodeId> children;
-        for (const auto &child : source.children) {
-            children.push_back(build_expression(*child));
+        std::optional<DeclarationId> variant_declaration;
+        if (source.kind == Expr::Kind::Selector && !source.children.empty()
+            && source.children.front()->kind == Expr::Kind::Name) {
+            const auto qualifier = resolve_name(source.children.front()->value);
+            const auto *declaration = qualifier.has_value()
+                ? find_declaration(*qualifier) : nullptr;
+            if (declaration != nullptr && declaration->kind == HIRDeclarationKind::Type) {
+                const auto selected = resolve_selector(declaration->type, source.value);
+                const auto *member = selected.has_value() ? find_declaration(*selected) : nullptr;
+                if (member != nullptr && member->kind == HIRDeclarationKind::Variant) {
+                    variant_declaration = member->id;
+                }
+            }
+        }
+        for (std::size_t index = 0; index < source.children.size(); ++index) {
+            if (variant_declaration.has_value()) break;
+            if (source.kind == Expr::Kind::Call && index == 0
+                && source.children[index]->kind == Expr::Kind::Selector) {
+                children.push_back(build_expression(*source.children[index], typed.type));
+            } else {
+                children.push_back(build_expression(*source.children[index]));
+            }
         }
         if (source.kind == Expr::Kind::Name) {
             typed.declaration = resolve_name(source.value);
-        } else if (source.kind == Expr::Kind::Selector && !children.empty()) {
-            typed.operand = children.front();
-            auto base_type = program_.expressions[children.front()].type;
-            if (source.children.front()->kind == Expr::Kind::Name
-                && !source.children.front()->type_arguments.empty()) {
-                base_type = intern_type(program_, TypeExpr { TypeExpr::Kind::Named,
-                    source.children.front()->value,
-                    source.children.front()->type_arguments, { } });
+        } else if (source.kind == Expr::Kind::Selector) {
+            if (variant_declaration.has_value()) {
+                typed.declaration = variant_declaration;
+                typed.kind = HIRExpressionKind::ConstructEnum;
+                typed.variant = typed.declaration;
+            } else if (!children.empty()) {
+                typed.operand = children.front();
+                typed.declaration = resolve_selector(
+                    program_.expressions[children.front()].type, source.value);
             }
-            typed.declaration = resolve_selector(base_type, source.value);
         } else if (source.kind == Expr::Kind::Unary && !children.empty()) {
             typed.operand = children.front();
         } else if (source.kind == Expr::Kind::Binary && children.size() == 2) {
@@ -1419,13 +1449,6 @@ private:
                 }
             }
         }
-        if (source.kind == Expr::Kind::Name && typed.declaration.has_value()) {
-            const auto *found = find_declaration(*typed.declaration);
-            if (found != nullptr && found->kind == HIRDeclarationKind::Variant) {
-                typed.kind = HIRExpressionKind::ConstructEnum;
-                typed.variant = found->id;
-            }
-        }
         if (typed.kind == HIRExpressionKind::ConstructStruct) {
             const auto type = std::find_if(program_.types.begin(), program_.types.end(),
                 [&](const HIRType &candidate) { return candidate.id == typed.type; });
@@ -1456,10 +1479,6 @@ private:
         if (const auto found = types_by_name_.find(name); found != types_by_name_.end()) {
             return found->second;
         }
-        if (const auto found = variants_by_name_.find(name);
-            found != variants_by_name_.end() && found->second.size() == 1) {
-            return found->second.front();
-        }
         return std::nullopt;
     }
 
@@ -1471,6 +1490,15 @@ private:
         auto type = program_.types[base_type].expression;
         while (type.kind == TypeExpr::Kind::Borrow || type.kind == TypeExpr::Kind::MutableBorrow) {
             type.kind = TypeExpr::Kind::Named;
+        }
+        for (std::size_t depth = 0; depth < program_.types.size(); ++depth) {
+            const auto alias = types_by_name_.find(type.name);
+            if (alias == types_by_name_.end()) break;
+            const auto alias_type = program_.declarations[alias->second].type;
+            const auto &record = program_.types[alias_type];
+            if (record.declaration_kind != TypeDecl::Kind::Alias
+                || !record.underlying.has_value()) break;
+            type = program_.types[*record.underlying].expression;
         }
         const auto typed_type = std::find_if(program_.types.begin(), program_.types.end(),
             [&](const HIRType &candidate) {

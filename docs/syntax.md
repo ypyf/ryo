@@ -182,7 +182,7 @@ while_stmt         ::= "while" expression block [ statement_terminator ]
 return_stmt        ::= "return" [ expression ]
 switch_stmt        ::= "switch" expression "{" { case_clause } "}" [ statement_terminator ]
 case_clause        ::= "case" pattern ":" { statement }
-pattern            ::= identifier [ "(" identifier ")" ]
+pattern            ::= expression
 location           ::= identifier { "." identifier }
                      | "*" unary
                      | "(" "*" expression ")" "." identifier { "." identifier }
@@ -208,17 +208,12 @@ primary          ::= int_lit
                    | bool_lit
                    | string_lit
                    | unit_lit
-                   | identifier
-                   | qualified_variant
+                   | identifier [ "[" type_arg_list "]" ]
                    | struct_literal
-                   | intrinsic_call
                    | "(" expression ")"
 argument_list    ::= expression { "," expression }
-qualified_variant ::= named_type "." identifier
 struct_literal   ::= identifier "{" [ field_init { "," field_init } ] "}"
 field_init       ::= identifier ":" expression
-intrinsic_call   ::= ( "new" | "drop" | "addr" ) "(" expression ")"
-                   | "panic" "(" ")"
 ```
 
 Field selection and calls have the highest precedence, followed by unary operators, multiplication, addition and subtraction, relational comparison, equality comparison, `&&`, and `||`. Operators at the same precedence associate left-to-right. Unary operators associate right-to-left.
@@ -248,20 +243,23 @@ The allocation and Borrow behavior of these forms is defined in
 
 ```ryo
 func find(id int) Option[Item] {
-    if id < 0 { return None }
-    return Some(new(Item{id: id}))
+    if id < 0 { return Option.None }
+    return Option.Some(new(Item{id: id}))
 }
 ```
 
-Variant constructors may be written as `None`, `Some(v)`, or with a type
-qualifier such as `Option[Item].None`.
+An enum variant is selected through its enum type name. Type arguments may be
+omitted when the expected enum type, the payload, or a type alias determines
+them; otherwise they must be supplied on the type name, as in `Option[Item].None`.
+Payloadless variants are values, while payload variants take one argument.
+Case patterns use the same selector syntax and may bind one payload name.
 
 ```ryo
 func main() {
     switch find(1) {
-    case Some(item):
+    case Option.Some(item):
         if item.id > 0 { return }
-    case None:
+    case Option.None:
         return
     }
 }
@@ -334,19 +332,19 @@ func (item &mut Item) SetID(id int) {
 
 func load(id int) Option[Item] {
     if id < 0 {
-        return None
+        return Option.None
     }
-    return Some(new(Item{id: id}))
+    return Option.Some(new(Item{id: id}))
 }
 
 func main() {
     value := load(7)
     switch value {
-    case Some(item):
+    case Option.Some(item):
         if item.id > 0 {
             return
         }
-    case None:
+    case Option.None:
         return
     }
 }

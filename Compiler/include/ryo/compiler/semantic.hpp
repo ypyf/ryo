@@ -43,7 +43,6 @@ private:
     struct VariantRef {
         const TypeDecl *enum_declaration = nullptr;
         const VariantDecl *variant = nullptr;
-        std::size_t file_index = 0;
     };
 
     void report(std::size_t file_index, std::string message, SourceSpan span = {});
@@ -81,7 +80,8 @@ private:
     std::optional<TypeExpr> infer_expression(const Expr &expression,
         const TypeExpr *expected = nullptr);
     std::optional<TypeExpr> infer_name(const std::string &name);
-    [[nodiscard]] static bool is_location(const Expr &expression);
+    [[nodiscard]] bool is_local_name(const std::string &name) const;
+    [[nodiscard]] bool is_location(const Expr &expression) const;
     [[nodiscard]] bool is_conversion_name(const std::string &name) const;
     [[nodiscard]] std::string scalar_family(const TypeExpr &type) const;
     [[nodiscard]] bool is_scalar_value(const TypeExpr &type, std::string_view name) const;
@@ -95,9 +95,7 @@ private:
     [[nodiscard]] std::size_t type_decl_file(const TypeDecl &declaration) const;
     [[nodiscard]] bool variant_is_visible(const VariantDecl &variant,
         const TypeDecl &enum_declaration) const;
-    [[nodiscard]] std::vector<const VariantRef *> visible_variants(
-        const std::vector<VariantRef> &candidates) const;
-    std::optional<TypeExpr> infer_selector(const Expr &expression);
+    std::optional<TypeExpr> infer_selector(const Expr &expression, const TypeExpr *expected);
     std::optional<TypeExpr> infer_struct_literal(const Expr &expression);
     std::optional<TypeExpr> infer_unary(const Expr &expression);
     std::optional<TypeExpr> infer_binary(const Expr &expression);
@@ -140,7 +138,6 @@ private:
     std::vector<SemanticDiagnostic> diagnostics_;
     std::unordered_map<std::string, TypeRef> types_;
     std::unordered_map<std::string, FunctionRef> functions_;
-    std::unordered_map<std::string, std::vector<VariantRef>> variants_;
     std::unordered_map<std::string, FunctionRef> methods_;
     std::unordered_set<std::string> copy_markers_;
     std::unordered_map<std::string, std::size_t> type_parameter_counts_;
@@ -152,6 +149,7 @@ private:
     std::size_t loop_depth_ = 0;
     SourceSpan active_span_;
     std::unordered_map<const Expr *, TypeExpr> expression_types_;
+    std::unordered_set<const Expr *> enum_variant_expressions_;
 };
 
 } // namespace ryo::compiler
