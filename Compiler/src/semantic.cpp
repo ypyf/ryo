@@ -116,7 +116,8 @@ void SemanticAnalyzer::collect_declarations() {
         for (std::size_t file_index = 0; file_index < files_.size(); ++file_index) {
             for (const auto &top : files_[file_index].declarations) {
                 if (const auto *type = std::get_if<TypeDecl>(&top.value)) {
-                    if (type->name == "Copy" || type->name == "int" || type->name == "bool"
+                    if (type->name == "Copy" || type->name == "panic"
+                        || type->name == "int" || type->name == "bool"
                         || type->name == "string" || type->name == "u8" || type->name == "Vec"
                         || type->name == "Result") {
                         report(file_index, "`" + type->name + "` is reserved by the core environment");
@@ -141,7 +142,8 @@ void SemanticAnalyzer::collect_declarations() {
                         }
                     }
                 } else {
-                    if (function.name == "print" || types_.contains(function.name)
+                    if (function.name == "print" || function.name == "panic"
+                        || types_.contains(function.name)
                         || functions_.contains(function.name)) {
                         report(file_index, "duplicate top-level declaration `" + function.name + "`");
                     } else {

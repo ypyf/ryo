@@ -2,7 +2,7 @@
 
 ## 1. Panic
 
-`panic()` is a built-in expression with type `Never`. It accepts no arguments and has no result value. Evaluation terminates normal control flow at the call site. No source-level handler or recovery operation is defined.
+`panic()` is a built-in function with type `Never`. It accepts no arguments and has no result value. Evaluation terminates normal control flow at the call site. No source-level handler or recovery operation is defined.
 
 Every compilation unit uses one panic mode. The command-line option `-panic=abort` selects abort mode; `-panic=unwind` selects unwind mode. Abort mode is the default. A function has no source-level panic-mode annotation, and the compiler defines no `nopanic` function property.
 

@@ -37,7 +37,7 @@ Reserved keywords are:
 
 ```text
 package private type struct enum interface func if else while break continue switch case
-return new drop addr panic true false int bool string u8 mut
+return new drop addr true false int bool string u8 mut
 ```
 
 `&`, `&mut`, `*`, `:=`, `=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `+`, `-`, `:`, `.`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.

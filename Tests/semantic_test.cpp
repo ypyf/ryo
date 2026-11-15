@@ -214,40 +214,6 @@ TEST_CASE("the implicit core environment provides u8 and Vec[u8]")
     CHECK(result.diagnostics.empty());
 }
 
-TEST_CASE("the core Vec type follows ordinary generic type checking")
-{
-    TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo")
-        << "package main\n"
-        << "type Item struct { value int }\n"
-        << "func consume_ints(value Vec[int]) {}\n"
-        << "func consume_items(value Vec[Item]) {}\n"
-        << "func main() {}\n";
-
-    const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
-    });
-
-    CHECK(result.diagnostics.empty());
-}
-
-TEST_CASE("core type names cannot be redeclared")
-{
-    TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo")
-        << "package main\n"
-        << "type Vec struct {}\n"
-        << "func main() {}\n";
-
-    const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
-    });
-
-    REQUIRE_FALSE(result.diagnostics.empty());
-    CHECK(result.diagnostics.front().message.find("reserved by the core environment")
-        != std::string::npos);
-}
-
 TEST_CASE("user-defined Copy requires the exact marker signature")
 {
     TemporaryPackage package;

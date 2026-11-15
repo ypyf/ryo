@@ -47,7 +47,6 @@ namespace {
         "bool",
         "string",
         "u8",
-        "panic",
         "mut",
     };
     return std::ranges::find(keywords, value) != keywords.end();

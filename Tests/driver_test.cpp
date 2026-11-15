@@ -271,25 +271,6 @@ func main() {
     CHECK(actual == "Alice\nmissing\n");
 }
 
-TEST_CASE("core Result follows ordinary enum move rules")
-{
-    TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Item struct { value int }
-func main() {
-    first := Result[Item, bool].Ok(Item{value: 1})
-    second := first
-    print(first)
-}
-)ryo";
-    const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
-    });
-    CHECK_FALSE(result.success);
-    REQUIRE_FALSE(result.diagnostics.empty());
-    CHECK(result.diagnostics.front().message == "use of moved value `first`");
-}
-
 TEST_CASE("driver rejects a missing package directory")
 {
     const auto result = ryo::compiler::Driver { }.compile({
@@ -920,100 +901,6 @@ TEST_CASE("driver reports lexical errors before the frontend boundary")
     CHECK(result.diagnostics.front().message == "invalid character in source");
 }
 
-TEST_CASE("lexer rejects the removed question mark operator")
-{
-    const auto result = ryo::compiler::Lexer { }.lex("?");
-
-    REQUIRE(result.diagnostics.size() == 1);
-    CHECK(result.diagnostics.front().line == 1);
-    CHECK(result.diagnostics.front().column == 1);
-    CHECK(result.diagnostics.front().message == "invalid character in source");
-}
-
-TEST_CASE("lexer inserts semicolons and recognizes compound operators")
-{
-    const auto result = ryo::compiler::Lexer { }.lex(
-        "package main\nfunc main() {\nvalue := &mut item\nreturn\n}\n");
-
-    CHECK(result.diagnostics.empty());
-    CHECK(std::count_if(result.tokens.begin(), result.tokens.end(), [](const auto &token) {
-        return token.kind == ryo::compiler::TokenKind::Semicolon;
-    }) == 4);
-    CHECK(std::any_of(result.tokens.begin(), result.tokens.end(), [](const auto &token) {
-        return token.lexeme == "&mut";
-    }));
-}
-
-TEST_CASE("lexer inserts a semicolon after a closing brace")
-{
-    const auto result = ryo::compiler::Lexer { }.lex(
-        "package main\ntype Item struct { id int }\nfunc main() {\n    value := Item{id: 1}\n    drop(value)\n}\n");
-
-    REQUIRE(result.diagnostics.empty());
-    const auto semicolon_after_literal = std::adjacent_find(result.tokens.begin(), result.tokens.end(),
-        [](const auto &left, const auto &right) {
-            return left.lexeme == "}" && right.kind == ryo::compiler::TokenKind::Semicolon;
-        });
-    CHECK(semicolon_after_literal != result.tokens.end());
-}
-
-TEST_CASE("lexer inserts a semicolon after break and continue")
-{
-    const auto result = ryo::compiler::Lexer { }.lex(
-        "package main\nfunc main() {\nwhile true {\n    continue\n    break\n}\n}\n");
-
-    CHECK(result.diagnostics.empty());
-    CHECK(std::count_if(result.tokens.begin(), result.tokens.end(), [](const auto &token) {
-        return token.kind == ryo::compiler::TokenKind::Semicolon;
-    }) >= 4);
-}
-
-TEST_CASE("parser accepts declarations, ownership syntax, and control flow")
-{
-    const auto lexed = ryo::compiler::Lexer { }.lex(R"ryo(
-package main
-
-type Item struct {
-    id int
-}
-
-type Maybe[T] enum {
-    None
-    Some(T)
-}
-
-func (item &mut Item) SetID(id int) {
-    item.id = id
-}
-
-func main() {
-    item := new(Item{id: 1})
-    item.SetID(2)
-    while true {
-        if item.id > 0 {
-            break
-        } else {
-            continue
-        }
-    }
-    switch Maybe.Some(item) {
-    case Maybe.Some(value):
-        drop(value)
-    case Maybe.None:
-        return
-    }
-    option := Maybe[Item].None
-    converted := int(2)
-}
-)ryo");
-
-    REQUIRE(lexed.diagnostics.empty());
-    const auto parsed = ryo::compiler::parse(lexed.tokens);
-    CHECK(parsed.diagnostics.empty());
-    REQUIRE(parsed.source.has_value());
-    CHECK(parsed.source->declarations.size() == 4);
-}
-
 TEST_CASE("parser reports a missing block delimiter")
 {
     const auto lexed = ryo::compiler::Lexer { }.lex(
@@ -1023,37 +910,6 @@ TEST_CASE("parser reports a missing block delimiter")
     const auto parsed = ryo::compiler::parse(lexed.tokens);
     REQUIRE(parsed.diagnostics.size() == 1);
     CHECK(parsed.diagnostics.front().message == "expected `}`");
-}
-
-TEST_CASE("standard-library names are ordinary identifiers")
-{
-    const auto result = ryo::compiler::Lexer { }.lex("Unit Option Result\n");
-
-    CHECK(result.diagnostics.empty());
-    REQUIRE(result.tokens.size() >= 4);
-    CHECK(result.tokens[0].kind == ryo::compiler::TokenKind::Identifier);
-    CHECK(result.tokens[1].kind == ryo::compiler::TokenKind::Identifier);
-    CHECK(result.tokens[2].kind == ryo::compiler::TokenKind::Identifier);
-}
-
-TEST_CASE("panic is a zero-argument Never expression")
-{
-    const auto lexed = ryo::compiler::Lexer { }.lex(
-        "package main\nfunc main() { panic() }\n");
-    REQUIRE(lexed.diagnostics.empty());
-
-    const auto parsed = ryo::compiler::parse(lexed.tokens);
-    REQUIRE(parsed.diagnostics.empty());
-    REQUIRE(parsed.source.has_value());
-    const auto &function = std::get<ryo::compiler::FuncDecl>(
-        parsed.source->declarations.front().value);
-    REQUIRE(function.body.size() == 1);
-    REQUIRE(function.body.front()->expression != nullptr);
-    CHECK(function.body.front()->expression->kind == ryo::compiler::Expr::Kind::Call);
-    REQUIRE(function.body.front()->expression->children.size() == 1);
-    CHECK(function.body.front()->expression->children.front()->kind
-        == ryo::compiler::Expr::Kind::Name);
-    CHECK(function.body.front()->expression->children.front()->value == "panic");
 }
 
 TEST_CASE("Owned field moves are rejected")

@@ -106,7 +106,7 @@ private:
         return is_value_name_token(token) || token.lexeme == "int" || token.lexeme == "bool"
             || token.lexeme == "string" || token.lexeme == "u8" || token.lexeme == "new"
             || token.lexeme == "drop"
-            || token.lexeme == "addr" || token.lexeme == "panic";
+            || token.lexeme == "addr";
     }
 
     std::optional<std::string> take_name(bool value_name = false)
