@@ -41,7 +41,7 @@ struct CompileOptions {
     bool emit_hir = false;
     std::vector<MirDumpStage> emit_mir;
     bool emit_mir_requested = false;
-    bool dump_on_error = true;
+    bool dump_on_error = false;
 };
 
 struct Diagnostic {

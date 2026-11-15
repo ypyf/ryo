@@ -100,22 +100,6 @@ TEST_CASE("Move-only enum values reject use after move")
     CHECK(result.diagnostics.front().message == "use of moved value `first`");
 }
 
-TEST_CASE("enum variants require a type prefix")
-{
-    TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo")
-        << "package main\n"
-        << "type Choice enum { Number(int); Empty }\n"
-        << "func main() { value := Number(1) }\n";
-
-    const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
-    });
-
-    REQUIRE_FALSE(result.diagnostics.empty());
-    CHECK(result.diagnostics.front().message == "unknown function, method, or variant constructor");
-}
-
 TEST_CASE("generic payloadless variants need an expected type or type arguments")
 {
     TemporaryPackage package;

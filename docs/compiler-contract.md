@@ -69,7 +69,6 @@ The following options apply to compilation:
 --emit-hir
 --emit-mir[=stage[,stage...]]
 --dump-on-error
---no-dump-on-error
 --target=<triple>
 --sysroot=<path>
 --opt-level=<0|1|2|3>
@@ -111,4 +110,4 @@ initial -> owner -> borrow -> drop -> cleanup -> verified
 
 Each MIR dump contains block and edge identifiers, predecessor relationships, source spans, instruction operands and destinations, resolved types, Slot projection paths, and cleanup references. Analysis facts are printed at the stage where they are available. Empty fact sets are omitted.
 
-`--dump-on-error` writes the failing MIR stage to standard error when MIR verification or analysis reports an error. `--no-dump-on-error` disables this automatic dump.
+By default, MIR verification and analysis errors report diagnostics without an automatic dump. `--dump-on-error` also writes the failing MIR stage to standard error.

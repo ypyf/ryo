@@ -55,8 +55,7 @@ void print_help(std::ostream &output)
               "  --emit-mir=<STAGE>[,<STAGE>...]\n"
               "                         Dump MIR at stages: initial, owner, borrow, drop,\n"
               "                         cleanup, verified (default verified)\n"
-              "  --dump-on-error       Dump failing MIR stage to stderr (default)\n"
-              "  --no-dump-on-error    Disable automatic MIR dump on error\n"
+              "  --dump-on-error       Dump failing MIR stage to stderr\n"
               "  -h, --help             Show this help\n";
 }
 
@@ -138,10 +137,6 @@ ParseResult parse_command_line(int argc, char **argv)
         }
         if (argument == "--dump-on-error") {
             result.command.compile.dump_on_error = true;
-            continue;
-        }
-        if (argument == "--no-dump-on-error") {
-            result.command.compile.dump_on_error = false;
             continue;
         }
         if (argument.starts_with("--emit-mir=")) {
