@@ -19,6 +19,7 @@ using ryo::compiler::EmitKind;
 struct CommandLine {
     enum class Kind {
         Build,
+        Compile,
         Run,
         Help,
         Version,
@@ -37,16 +38,17 @@ void print_help(std::ostream &output)
 {
     output << "Usage: ryo <command> [arguments]\n\n"
               "Commands:\n"
-              "  build                  Compile the package in the current directory\n"
-              "  run                    Compile and run the package\n"
+              "  build                  Build an executable\n"
+              "  compile                Compile to an object file without linking\n"
+              "  run                    Build and run the package\n"
               "  help                   Show this help\n"
               "  version                Show the compiler version\n\n"
-              "Build flags:\n"
+              "Compilation flags:\n"
               "  -o <path>              Write the output to path\n"
-              "  --emit=llvm-ir         Emit LLVM IR\n"
-              "  --emit=obj             Emit an object file\n"
-              "  --emit=executable      Emit an executable (default)\n"
+              "  --emit=llvm-ir         Emit LLVM IR with `compile`\n"
               "  --target=<triple>      Select the LLVM target (default host)\n"
+              "  --sysroot=<path>       Target system root for compiling and linking\n"
+              "  --opt-level=<0|1|2|3> LLVM optimization level (default 3)\n"
               "  -check-unsafe          Prove raw-pointer operations statically\n"
               "  -panic=unwind|abort    Select compilation-unit panic mode (default abort)\n"
               "  --emit-hir             Dump Typed HIR after type checking\n"
@@ -78,13 +80,17 @@ ParseResult parse_command_line(int argc, char **argv)
         result.success = true;
         return result;
     }
-    if (command != "build" && command != "run") {
+    if (command != "build" && command != "compile" && command != "run") {
         result.error = "unknown command: " + std::string(command);
         return result;
     }
 
     result.command.kind = command == "run" ? CommandLine::Kind::Run
-                                            : CommandLine::Kind::Build;
+        : command == "compile" ? CommandLine::Kind::Compile
+        : CommandLine::Kind::Build;
+    if (result.command.kind == CommandLine::Kind::Compile) {
+        result.command.compile.emit = EmitKind::Object;
+    }
     std::error_code current_path_error;
     result.command.compile.package_directory = std::filesystem::current_path(current_path_error);
     if (current_path_error) {
@@ -178,12 +184,49 @@ ParseResult parse_command_line(int argc, char **argv)
             result.command.compile.target_triple = argv[++index];
             continue;
         }
+        if (argument == "--opt-level" || argument.starts_with("--opt-level=")) {
+            std::string_view value;
+            if (argument == "--opt-level") {
+                if (index + 1 >= argc) {
+                    result.error = "--opt-level requires 0, 1, 2, or 3";
+                    return result;
+                }
+                value = argv[++index];
+            } else {
+                value = argument.substr(12);
+            }
+            if (value.size() != 1 || value.front() < '0' || value.front() > '3') {
+                result.error = "--opt-level requires 0, 1, 2, or 3";
+                return result;
+            }
+            result.command.compile.opt_level = static_cast<ryo::compiler::OptLevel>(
+                value.front() - '0');
+            continue;
+        }
         if (argument.starts_with("--target=")) {
             result.command.compile.target_triple = argument.substr(9);
             if (result.command.compile.target_triple.empty()) {
                 result.error = "--target requires a target triple";
                 return result;
             }
+            continue;
+        }
+        if (argument == "--sysroot" || argument.starts_with("--sysroot=")) {
+            std::string_view value;
+            if (argument == "--sysroot") {
+                if (index + 1 >= argc) {
+                    result.error = "--sysroot requires a path";
+                    return result;
+                }
+                value = argv[++index];
+            } else {
+                value = argument.substr(10);
+            }
+            if (value.empty()) {
+                result.error = "--sysroot requires a path";
+                return result;
+            }
+            result.command.compile.sysroot = value;
             continue;
         }
         if (argument == "-o") {
@@ -205,13 +248,13 @@ ParseResult parse_command_line(int argc, char **argv)
             continue;
         }
         if (argument.starts_with("--emit=")) {
+            if (result.command.kind != CommandLine::Kind::Compile) {
+                result.error = "--emit is only valid with `compile`";
+                return result;
+            }
             const auto value = argument.substr(7);
             if (value == "llvm-ir") {
                 result.command.compile.emit = EmitKind::LlvmIr;
-            } else if (value == "obj") {
-                result.command.compile.emit = EmitKind::Object;
-            } else if (value == "executable" || value == "exe") {
-                result.command.compile.emit = EmitKind::Executable;
             } else {
                 result.error = "unknown emit kind: " + std::string(value);
                 return result;
@@ -230,9 +273,6 @@ ParseResult parse_command_line(int argc, char **argv)
         package_seen = true;
     }
 
-    if (result.command.kind == CommandLine::Kind::Run) {
-        result.command.compile.emit = EmitKind::Executable;
-    }
     result.success = true;
     return result;
 }

@@ -31,4 +31,9 @@ target_link_libraries(RyoSemanticTest
 )
 add_test(NAME RyoSemanticTest COMMAND RyoSemanticTest)
 
+add_test(NAME RyoCliTest COMMAND ${CMAKE_COMMAND}
+    "-DRYO=$<TARGET_FILE:ryo>"
+    "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/cli-test"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/cli_test.cmake")
+
 include_directories(SYSTEM ${CMAKE_SOURCE_DIR}/vendor/include)

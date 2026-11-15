@@ -6,3 +6,4 @@ target_link_libraries(ryo
         project_options
         compiler::compiler
 )
+install(TARGETS ryo RUNTIME DESTINATION bin)

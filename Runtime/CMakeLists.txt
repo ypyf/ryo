@@ -1,6 +1,5 @@
-add_library(ryo_runtime STATIC
-    ryo_runtime.cpp
-)
+set(RYO_RUNTIME_SOURCE_DIR "${CMAKE_BINARY_DIR}/share/ryo/runtime")
+file(MAKE_DIRECTORY "${RYO_RUNTIME_SOURCE_DIR}")
+configure_file(ryo_runtime.cpp "${RYO_RUNTIME_SOURCE_DIR}/ryo_runtime.cpp" COPYONLY)
 
-target_link_libraries(ryo_runtime PRIVATE project_options)
-set_target_properties(ryo_runtime PROPERTIES OUTPUT_NAME ryo_runtime)
+install(FILES ryo_runtime.cpp DESTINATION share/ryo/runtime)

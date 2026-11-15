@@ -32,6 +32,7 @@
 #include <vector>
 
 #include <ryo/compiler/ir.hpp>
+#include <ryo/compiler/driver.hpp>
 
 namespace ryo::compiler {
 
@@ -46,7 +47,8 @@ struct LlvmBackendResult {
 
 class LlvmBackend {
 public:
-    explicit LlvmBackend(const MirProgram &program, std::string requested_triple);
+    explicit LlvmBackend(const MirProgram &program, std::string requested_triple,
+        OptLevel opt_level);
     LlvmBackendResult lower();
     [[nodiscard]] std::optional<std::string> emit_object(const std::filesystem::path &path);
 
@@ -242,6 +244,8 @@ Module module_;
 IRBuilder<> builder_;
 
 std::unique_ptr<TargetMachine> target_machine_;
+
+OptLevel opt_level_ = OptLevel::O3;
 
 LlvmBackendResult result_;
 

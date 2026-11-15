@@ -988,6 +988,7 @@ func main() {
     const auto result = ryo::compiler::Driver { }.compile({
         .package_directory = package.path(),
         .emit = ryo::compiler::EmitKind::LlvmIr,
+        .opt_level = ryo::compiler::OptLevel::O0,
     });
 
     REQUIRE(result.success);
@@ -1022,6 +1023,7 @@ func main() {
     const auto result = ryo::compiler::Driver { }.compile({
         .package_directory = package.path(),
         .emit = ryo::compiler::EmitKind::LlvmIr,
+        .opt_level = ryo::compiler::OptLevel::O0,
     });
 
     REQUIRE(result.success);
@@ -1058,6 +1060,7 @@ func main() {
     const auto result = ryo::compiler::Driver { }.compile({
         .package_directory = package.path(),
         .emit = ryo::compiler::EmitKind::LlvmIr,
+        .opt_level = ryo::compiler::OptLevel::O0,
     });
 
     REQUIRE(result.success);
@@ -1082,6 +1085,7 @@ func main() {
     const auto arm64 = ryo::compiler::Driver { }.compile({
         .package_directory = package.path(),
         .emit = ryo::compiler::EmitKind::LlvmIr,
+        .opt_level = ryo::compiler::OptLevel::O0,
         .target_triple = "aarch64-apple-macosx",
     });
     REQUIRE(arm64.success);
@@ -1092,6 +1096,7 @@ func main() {
     const auto windows = ryo::compiler::Driver { }.compile({
         .package_directory = package.path(),
         .emit = ryo::compiler::EmitKind::LlvmIr,
+        .opt_level = ryo::compiler::OptLevel::O0,
         .target_triple = "x86_64-pc-windows-msvc",
     });
     REQUIRE(windows.success);
@@ -1101,9 +1106,68 @@ func main() {
     const auto sysv = ryo::compiler::Driver { }.compile({
         .package_directory = package.path(),
         .emit = ryo::compiler::EmitKind::LlvmIr,
+        .opt_level = ryo::compiler::OptLevel::O0,
         .target_triple = "x86_64-unknown-linux-gnu",
     });
     REQUIRE(sysv.success);
     CHECK(sysv.debug_output.find("define internal i64 @ryo_fn_1(%ryo.storage.")
         != std::string::npos);
+}
+
+TEST_CASE("LLVM optimization defaults to O3")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+func increment(value int) int { return value + 0 }
+func main() { print(increment(41)) }
+)ryo";
+
+    const auto unoptimized = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .emit = ryo::compiler::EmitKind::LlvmIr,
+        .opt_level = ryo::compiler::OptLevel::O0,
+    });
+    const auto optimized = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .emit = ryo::compiler::EmitKind::LlvmIr,
+    });
+    REQUIRE(unoptimized.success);
+    REQUIRE(optimized.success);
+    CHECK(unoptimized.debug_output.find("add i64") != std::string::npos);
+    CHECK(optimized.debug_output.find("define internal i64 @ryo_fn_1")
+        == std::string::npos);
+}
+
+TEST_CASE("each optimization level compiles and links its runtime")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct { value int }
+func main() {
+    item := new(Item{value: 7})
+    print(item)
+    drop(item)
+}
+)ryo";
+
+    for (const auto level : { ryo::compiler::OptLevel::O0,
+             ryo::compiler::OptLevel::O1, ryo::compiler::OptLevel::O2,
+             ryo::compiler::OptLevel::O3 }) {
+        const auto number = static_cast<int>(level);
+        const auto output = package.path() / ("program-O" + std::to_string(number));
+        const auto result = ryo::compiler::Driver { }.compile({
+            .package_directory = package.path(),
+            .output = output,
+            .opt_level = level,
+        });
+        REQUIRE(result.success);
+        const auto captured = package.path() / ("output-O" + std::to_string(number));
+        const auto command = "\"" + output.string() + "\" > \""
+            + captured.string() + "\"";
+        REQUIRE(std::system(command.c_str()) == 0);
+        std::ifstream stream(captured);
+        const std::string actual(std::istreambuf_iterator<char> { stream },
+            std::istreambuf_iterator<char> { });
+        CHECK(actual == "Item{value: 7}\n");
+    }
 }

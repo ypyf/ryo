@@ -8,6 +8,7 @@
 #include <ryo/compiler/semantic.hpp>
 
 #include <llvm/Support/Program.h>
+#include <llvm/Support/FileSystem.h>
 #include <llvm/TargetParser/Host.h>
 
 #include <algorithm>
@@ -102,6 +103,15 @@ void set_source_location(Diagnostic &diagnostic)
     return triple;
 }
 
+[[nodiscard]] std::optional<path> runtime_source()
+{
+    const auto executable = llvm::sys::fs::getMainExecutable("",
+        reinterpret_cast<void *>(&runtime_source));
+    if (executable.empty()) return std::nullopt;
+    return path(executable).parent_path().parent_path() / "share" / "ryo" / "runtime"
+        / "ryo_runtime.cpp";
+}
+
 [[nodiscard]] path default_executable_path(const path &package_directory,
     const path &target_directory)
 {
@@ -113,15 +123,12 @@ void set_source_location(Diagnostic &diagnostic)
     return target_directory / name;
 }
 
-[[nodiscard]] std::optional<std::string> link_executable(const path &object,
-    const path &runtime, const path &output, std::string_view triple, const path &diagnostic_file)
+[[nodiscard]] std::optional<std::string> run_clang(std::vector<std::string> storage,
+    const path &diagnostic_file, std::string_view phase)
 {
-    const auto linker = llvm::sys::findProgramByName("clang");
-    if (!linker) return std::string("cannot find `clang` for executable linking");
-    std::vector<std::string> storage {
-        *linker, "--target=" + std::string(triple), object.string(), runtime.string(),
-        "-o", output.string(),
-    };
+    const auto clang = llvm::sys::findProgramByName("clang");
+    if (!clang) return std::string("cannot find `clang` for ") + std::string(phase);
+    storage.insert(storage.begin(), *clang);
     std::vector<llvm::StringRef> arguments;
     arguments.reserve(storage.size());
     for (const auto &argument : storage) arguments.emplace_back(argument);
@@ -129,7 +136,7 @@ void set_source_location(Diagnostic &diagnostic)
     std::vector<std::optional<llvm::StringRef>> redirects {
         std::nullopt, std::nullopt, llvm::StringRef(diagnostic_path),
     };
-    const auto status = llvm::sys::ExecuteAndWait(*linker, arguments, std::nullopt,
+    const auto status = llvm::sys::ExecuteAndWait(*clang, arguments, std::nullopt,
         redirects);
     std::ifstream input(diagnostic_file);
     std::ostringstream message;
@@ -139,7 +146,7 @@ void set_source_location(Diagnostic &diagnostic)
     std::error_code remove_error;
     std::filesystem::remove(diagnostic_file, remove_error);
     if (status == 0) return std::nullopt;
-    return "linker failed (exit status " + std::to_string(status) + ")"
+    return std::string(phase) + " failed (exit status " + std::to_string(status) + ")"
         + (detail.empty() ? std::string { } : ": " + detail);
 }
 
@@ -331,7 +338,7 @@ CompileResult Driver::compile(const CompileOptions &options) const
             "LLVM lowering for -panic=unwind is not implemented"));
         return result;
     }
-    auto backend = LlvmBackend { mir, options.target_triple };
+    auto backend = LlvmBackend { mir, options.target_triple, options.opt_level };
     const auto llvm = backend.lower();
     for (const auto &diagnostic : llvm.diagnostics) {
         result.diagnostics.push_back(error(diagnostic, options.package_directory));
@@ -359,7 +366,8 @@ CompileResult Driver::compile(const CompileOptions &options) const
         result.diagnostics.push_back(error("cannot determine current directory: " + ec.message()));
         return result;
     }
-    const auto target_directory = current_directory / "target" / target_directory_name(triple);
+    const auto target_directory = current_directory / "target" / target_directory_name(triple)
+        / ("O" + std::to_string(static_cast<int>(options.opt_level)));
     if (!std::filesystem::create_directories(target_directory, ec) && ec) {
         result.diagnostics.push_back(error("cannot create target directory: " + ec.message(),
             target_directory));
@@ -374,6 +382,21 @@ CompileResult Driver::compile(const CompileOptions &options) const
             object_path.parent_path()));
         return result;
     }
+    std::optional<path> runtime;
+    std::optional<path> runtime_source_path;
+    if (options.emit == EmitKind::Executable) {
+        runtime_source_path = runtime_source();
+        if (!runtime_source_path.has_value()) {
+            result.diagnostics.push_back(error("cannot locate the ryo executable for runtime source lookup"));
+            return result;
+        }
+        if (!std::filesystem::exists(*runtime_source_path, ec) || ec) {
+            result.diagnostics.push_back(error("runtime source does not exist: "
+                + runtime_source_path->string(), *runtime_source_path));
+            return result;
+        }
+        runtime = target_directory / "runtime.o";
+    }
     if (const auto diagnostic = backend.emit_object(object_path);
         diagnostic.has_value()) {
         result.diagnostics.push_back(error(*diagnostic, object_path));
@@ -384,14 +407,21 @@ CompileResult Driver::compile(const CompileOptions &options) const
         result.success = true;
         return result;
     }
-#ifdef RYO_RUNTIME_LIBRARY_PATH
-    const path runtime = RYO_RUNTIME_LIBRARY_PATH;
-#else
-    const path runtime = target_directory / "libryo_runtime.a";
-#endif
-    if (!std::filesystem::exists(runtime, ec) || ec) {
-        result.diagnostics.push_back(error("runtime library does not exist: " + runtime.string(),
-            runtime));
+    std::vector<std::string> runtime_command {
+        "--target=" + triple,
+        "-x", "c++", "-std=c++23",
+        "-O" + std::to_string(static_cast<int>(options.opt_level)),
+        "-fno-exceptions", "-fno-rtti", "-c",
+        runtime_source_path->string(), "-o", runtime->string(),
+    };
+    if (!options.sysroot.empty()) {
+        runtime_command.insert(runtime_command.begin() + 1,
+            "--sysroot=" + options.sysroot.string());
+    }
+    if (const auto diagnostic = run_clang(std::move(runtime_command),
+            target_directory / "runtime.stderr", "runtime compilation");
+        diagnostic.has_value()) {
+        result.diagnostics.push_back(error(*diagnostic, *runtime));
         return result;
     }
     const auto output = options.output.empty()
@@ -402,9 +432,16 @@ CompileResult Driver::compile(const CompileOptions &options) const
             output.parent_path()));
         return result;
     }
-    const auto link_diagnostics = target_directory / "link.stderr";
-    if (const auto diagnostic = link_executable(object_path, runtime, output, triple,
-            link_diagnostics); diagnostic.has_value()) {
+    std::vector<std::string> link_command {
+        "--target=" + triple, object_path.string(), runtime->string(),
+        "-o", output.string(),
+    };
+    if (!options.sysroot.empty()) {
+        link_command.insert(link_command.begin() + 1,
+            "--sysroot=" + options.sysroot.string());
+    }
+    if (const auto diagnostic = run_clang(std::move(link_command),
+            target_directory / "link.stderr", "linker"); diagnostic.has_value()) {
         result.diagnostics.push_back(error(*diagnostic, output));
         return result;
     }

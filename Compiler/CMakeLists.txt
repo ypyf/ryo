@@ -20,10 +20,6 @@ target_link_libraries(compiler
         unordered_dense::unordered_dense
         ${RYO_LLVM_LIBS}
 )
-add_dependencies(compiler ryo_runtime)
-target_compile_definitions(compiler PRIVATE
-    RYO_RUNTIME_LIBRARY_PATH="$<TARGET_FILE:ryo_runtime>"
-)
 target_include_directories(compiler
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

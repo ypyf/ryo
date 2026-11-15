@@ -48,12 +48,16 @@ The command-line forms are:
 ```text
 ryo build [package-directory]
 ryo build [package-directory] -o output
-ryo build [package-directory] --emit=llvm-ir [-o output.ll]
-ryo build [package-directory] --emit=obj [-o output.o]
+ryo compile [package-directory] [-o output.o]
+ryo compile [package-directory] --emit=llvm-ir [-o output.ll]
 ryo run [package-directory] [-- program-arguments]
 ```
 
-The `-o` option selects the output path. `--emit=llvm-ir` emits verified LLVM IR. Object and executable output use the runtime and target-linking contract. `ryo run` builds an executable and invokes it; arguments after `--` are passed to the executable.
+`ryo build` compiles and links an executable. `ryo compile` emits a target
+object without compiling the runtime or linking; `--emit=llvm-ir` selects
+verified LLVM IR instead. `--emit` is valid only with `compile`. The `-o`
+option selects the output path. `ryo run` builds an executable and invokes it;
+arguments after `--` are passed to the executable.
 
 `--target=<triple>` selects the LLVM target. Without this option the compiler uses the host target. The accepted target architectures are `aarch64` and `x86_64`; accepted operating systems are macOS, Windows, and Linux. Other target combinations are rejected.
 
@@ -67,7 +71,25 @@ The following options apply to compilation:
 --dump-on-error
 --no-dump-on-error
 --target=<triple>
+--sysroot=<path>
+--opt-level=<0|1|2|3>
 ```
+
+`--opt-level` selects the LLVM module and target code generation optimization
+level. The default is `3`, corresponding to LLVM `-O3`. The selected pipeline
+applies to LLVM IR output, object files, and executables. Level `0` uses
+LLVM's O0 pipeline. For executable builds, Clang compiles the runtime source
+with the selected target triple and the same numeric optimization level, then
+links its object with the Ryo object. The compiler finds the source relative
+to its own executable at `../share/ryo/runtime/ryo_runtime.cpp`; both the CMake
+build and install layouts provide this path. The runtime object, Ryo object,
+and default executable are written beneath `target/<triple>/O<level>/` in the
+current directory. `ryo compile` does not compile the runtime.
+
+`--sysroot=<path>` passes a target system root to Clang for runtime compilation
+and executable linking. Cross-target executable builds require a Clang driver,
+target headers, libraries, and linker that support the selected target. A
+missing target toolchain causes a compilation or linker diagnostic.
 
 One panic mode applies to the complete compilation unit. The panic semantics are defined in [Panic and Diagnostics](panic-and-diagnostics.md).
 

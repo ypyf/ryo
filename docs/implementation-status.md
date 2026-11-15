@@ -4,7 +4,7 @@ This document records the current compiler implementation status. It is not a la
 
 ## Implemented
 
-- C++ compiler build and `ryo build`/`ryo run` command-line interface.
+- C++ compiler build and `ryo build`/`ryo compile`/`ryo run` command-line interface.
 - Lexing, parsing, source spans, package discovery, visibility, aliases, new named types, methods, generic enum construction, and type checking.
 - Typed HIR construction and HIR verification.
 - MIR construction with CFG blocks, Slots, typed instructions, terminators, loop edges, switch edges, and source spans.
@@ -19,10 +19,10 @@ This document records the current compiler implementation status. It is not a la
 
 ## Runtime and Output
 
-- The runtime implements `ryo_alloc`, `ryo_release`, `ryo_panic_abort`, and `ryo_write_stdout` as a target static library.
-- The compiler emits the platform `main` entry point and links the generated object with the matching runtime library through the target clang driver.
-- `--emit=obj` writes a target object file below `target/<triple>/` in the invocation's current directory unless an explicit output path is provided.
-- Executable output uses the package name below `target/<triple>/` by default and accepts an explicit `-o` path.
+- The distributed runtime source implements `ryo_alloc`, `ryo_release`, `ryo_panic_abort`, and `ryo_write_stdout`.
+- For executable builds, the compiler compiles the runtime source with the target Clang driver and links the resulting object with the Ryo object.
+- `ryo compile` writes a target object file below `target/<triple>/O<level>/` in the invocation's current directory unless an explicit output path is provided.
+- Executable output uses the package name below `target/<triple>/O<level>/` by default and accepts an explicit `-o` path.
 
 ## Not Implemented
 

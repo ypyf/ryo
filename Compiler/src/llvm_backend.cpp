@@ -1,13 +1,15 @@
 #include <ryo/compiler/llvm_backend.hpp>
 
+#include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/FileSystem.h>
 
 namespace ryo::compiler {
 
 using namespace llvm;
 
-LlvmBackend::LlvmBackend(const MirProgram &program, std::string requested_triple)
-    : program_(program), module_("ryo", context_), builder_(context_)
+LlvmBackend::LlvmBackend(const MirProgram &program, std::string requested_triple,
+    OptLevel opt_level)
+    : program_(program), module_("ryo", context_), builder_(context_), opt_level_(opt_level)
 {
         const auto triple = requested_triple.empty()
             ? sys::getDefaultTargetTriple()
@@ -46,8 +48,17 @@ LlvmBackend::LlvmBackend(const MirProgram &program, std::string requested_triple
             result_.diagnostics.push_back("unknown LLVM target `" + triple + "`: " + error);
             return;
         }
+        const auto codegen_level = [&] {
+            switch (opt_level_) {
+            case OptLevel::O0: return CodeGenOptLevel::None;
+            case OptLevel::O1: return CodeGenOptLevel::Less;
+            case OptLevel::O2: return CodeGenOptLevel::Default;
+            case OptLevel::O3: return CodeGenOptLevel::Aggressive;
+            }
+            return CodeGenOptLevel::Aggressive;
+        }();
         target_machine_.reset(target->createTargetMachine(llvm_triple, "generic", "",
-            TargetOptions { }, std::nullopt));
+            TargetOptions { }, std::nullopt, std::nullopt, codegen_level));
         if (target_machine_ == nullptr) {
             result_.diagnostics.push_back("LLVM cannot create target machine for `" + triple + "`");
             return;
@@ -73,6 +84,37 @@ LlvmBackendResult LlvmBackend::lower() {
         if (verifyModule(module_, &diagnostics)) {
             diagnostics.flush();
             result_.diagnostics.push_back("LLVM module verification failed: " + verification);
+            return result_;
+        }
+
+        PassBuilder passes(target_machine_.get());
+        LoopAnalysisManager loops;
+        FunctionAnalysisManager functions;
+        CGSCCAnalysisManager call_graph;
+        ModuleAnalysisManager modules;
+        passes.registerLoopAnalyses(loops);
+        passes.registerFunctionAnalyses(functions);
+        passes.registerCGSCCAnalyses(call_graph);
+        passes.registerModuleAnalyses(modules);
+        passes.crossRegisterProxies(loops, functions, call_graph, modules);
+        const auto level = [&] {
+            switch (opt_level_) {
+            case OptLevel::O0: return OptimizationLevel::O0;
+            case OptLevel::O1: return OptimizationLevel::O1;
+            case OptLevel::O2: return OptimizationLevel::O2;
+            case OptLevel::O3: return OptimizationLevel::O3;
+            }
+            return OptimizationLevel::O3;
+        }();
+        auto pipeline = level == OptimizationLevel::O0
+            ? passes.buildO0DefaultPipeline(level)
+            : passes.buildPerModuleDefaultPipeline(level);
+        pipeline.run(module_, modules);
+        verification.clear();
+        if (verifyModule(module_, &diagnostics)) {
+            diagnostics.flush();
+            result_.diagnostics.push_back("optimized LLVM module verification failed: "
+                + verification);
             return result_;
         }
 

@@ -22,13 +22,22 @@ enum class PanicMode {
     Abort,
 };
 
+enum class OptLevel {
+    O0,
+    O1,
+    O2,
+    O3,
+};
+
 struct CompileOptions {
     std::filesystem::path package_directory;
     std::filesystem::path output;
     EmitKind emit = EmitKind::Executable;
     bool check_unsafe = false;
     PanicMode panic_mode = PanicMode::Abort;
+    OptLevel opt_level = OptLevel::O3;
     std::string target_triple;
+    std::filesystem::path sysroot;
     bool emit_hir = false;
     std::vector<MirDumpStage> emit_mir;
     bool emit_mir_requested = false;
