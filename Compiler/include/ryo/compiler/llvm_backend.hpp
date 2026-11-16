@@ -7,8 +7,8 @@
 #include <llvm/IR/Function.h>
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/Instructions.h>
-#include <llvm/IR/LegacyPassManager.h>
 #include <llvm/IR/LLVMContext.h>
+#include <llvm/IR/LegacyPassManager.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/MC/TargetRegistry.h>
@@ -31,8 +31,8 @@
 #include <utility>
 #include <vector>
 
-#include <ryo/compiler/ir.hpp>
 #include <ryo/compiler/driver.hpp>
+#include <ryo/compiler/ir.hpp>
 
 namespace ryo::compiler {
 
@@ -53,7 +53,11 @@ public:
     [[nodiscard]] std::optional<std::string> emit_object(const std::filesystem::path &path);
 
 private:
-    enum class ABIKind { Direct, ByVal, OwnedPointer, BorrowPointer, SRet };
+    enum class ABIKind { Direct,
+        ByVal,
+        OwnedPointer,
+        BorrowPointer,
+        SRet };
 
     enum class TargetABI {
         AArch64,
@@ -86,211 +90,219 @@ private:
         bool has_sret = false;
     };
 
-bool is_borrow_type(TypeId id) const;
+    bool is_borrow_type(TypeId id) const;
 
-bool is_mutable_borrow_type(TypeId id) const;
+    bool is_mutable_borrow_type(TypeId id) const;
 
-bool is_owned_type(TypeId id) const;
+    bool is_owned_type(TypeId id) const;
 
-bool is_copy_type(TypeId id) const;
+    bool is_copy_type(TypeId id) const;
 
-std::uint64_t direct_aggregate_limit() const;
+    std::uint64_t direct_aggregate_limit() const;
 
-bool is_large_copy(TypeId id);
+    bool is_large_copy(TypeId id);
 
-bool naturally_aligned_aggregate(TypeId id);
+    bool naturally_aligned_aggregate(TypeId id);
 
-bool target_direct_aggregate(TypeId id);
+    bool target_direct_aggregate(TypeId id);
 
-bool verified_borrow_fact(const MirFunction *function, SlotId slot, bool mutable_) const;
+    bool verified_borrow_fact(const MirFunction *function, SlotId slot, bool mutable_) const;
 
-ABIArg classify_argument(TypeId id, const MirFunction *function = nullptr, std::optional<SlotId> slot = std::nullopt);
+    ABIArg classify_argument(TypeId id, const MirFunction *function = nullptr, std::optional<SlotId> slot = std::nullopt);
 
-ABIArg classify_result(TypeId id);
+    ABIArg classify_result(TypeId id);
 
-FunctionABI function_abi(const MirFunction &function);
+    FunctionABI function_abi(const MirFunction &function);
 
-const MirType *semantic_type(TypeId id) const;
+    const MirType *semantic_type(TypeId id) const;
 
-const MirType *type_record(TypeId id) const;
+    const MirType *type_record(TypeId id) const;
 
-const TypeLayoutFacts *layout_input(TypeId id) const;
+    const TypeLayoutFacts *layout_input(TypeId id) const;
 
-TypeId pointee_type(TypeId id) const;
+    TypeId pointee_type(TypeId id) const;
 
-const MirField *field_record(TypeId type, DeclarationId declaration) const;
+    const MirField *field_record(TypeId type, DeclarationId declaration) const;
 
-const MirVariant *variant_record(TypeId type, DeclarationId declaration) const;
+    const MirVariant *variant_record(TypeId type, DeclarationId declaration) const;
 
-std::optional<unsigned> field_index(TypeId type, DeclarationId declaration) const;
+    std::optional<unsigned> field_index(TypeId type, DeclarationId declaration) const;
 
-std::optional<unsigned> variant_index(TypeId type, DeclarationId declaration) const;
+    std::optional<unsigned> variant_index(TypeId type, DeclarationId declaration) const;
 
-const MirType *mir_type(TypeId id) const;
+    const MirType *mir_type(TypeId id) const;
 
-const MirFunction *mir_function(FunctionId id) const;
+    const MirFunction *mir_function(FunctionId id) const;
 
-bool is_named_handle(TypeId id) const;
+    bool is_named_handle(TypeId id) const;
 
-bool is_aggregate_type(TypeId id) const;
+    bool is_aggregate_type(TypeId id) const;
 
-Type *slot_value_type(const MirSlot &slot);
+    Type *slot_value_type(const MirSlot &slot);
 
-Type *storage_type(TypeId id);
+    Type *storage_type(TypeId id);
 
-Type *value_type(TypeId id);
+    Type *value_type(TypeId id);
 
-Type *argument_type(TypeId id);
+    Type *argument_type(TypeId id);
 
-Value *undef(Type *type);
+    Value *undef(Type *type);
 
-AllocaInst *create_alloca(Type *type, std::uint64_t alignment, const Twine &name);
+    AllocaInst *create_alloca(Type *type, std::uint64_t alignment, const Twine &name);
 
-Value *coerce(Value *value, Type *expected);
+    Value *coerce(Value *value, Type *expected);
 
-void mark_pointer(Value *value, bool heap);
+    void mark_pointer(Value *value, bool heap);
 
-bool pointer_is_heap(Value *value) const;
+    bool pointer_is_heap(Value *value) const;
 
-void mark_field(Value *object, unsigned index, bool heap);
+    void mark_field(Value *object, unsigned index, bool heap);
 
-std::optional<bool> field_is_heap(Value *object, unsigned index) const;
+    std::optional<bool> field_is_heap(Value *object, unsigned index) const;
 
-Value *move_object_to_heap(TypeId type, Value *source);
+    Value *move_object_to_heap(TypeId type, Value *source);
 
-Value *ensure_owned_heap(TypeId type, Value *value);
+    Value *ensure_owned_heap(TypeId type, Value *value);
 
-Value *enum_address(TypeId type, Value *value);
+    Value *enum_address(TypeId type, Value *value);
 
-Value *enum_tag(TypeId type, Value *value);
+    Value *enum_tag(TypeId type, Value *value);
 
-Type *sret_storage_type(const ABIArg &result);
+    Type *sret_storage_type(const ABIArg &result);
 
-void declare_runtime();
+    void declare_runtime();
 
-void declare_program_entry();
+    void declare_program_entry();
 
-Function *declare_function(const MirFunction &function);
+    Function *declare_function(const MirFunction &function);
 
-Value *constant(TypeId id, std::string_view text);
+    Value *constant(TypeId id, std::string_view text);
 
-Value *value(ValueId id, TypeId fallback_type);
+    Value *value(ValueId id, TypeId fallback_type);
 
-Value *typed_value(ValueId id, TypeId fallback_type);
+    Value *typed_value(ValueId id, TypeId fallback_type);
 
-AllocaInst *slot_pointer(SlotId id);
+    AllocaInst *slot_pointer(SlotId id);
 
-std::optional<SlotId> root_slot(SlotId id) const;
+    std::optional<SlotId> root_slot(SlotId id) const;
 
-Value *slot_address(SlotId id);
+    Value *slot_address(SlotId id);
 
-Value *slot_value(SlotId id, TypeId type);
+    Value *slot_value(SlotId id, TypeId type);
 
-void create_slots(const MirFunction &function);
+    void create_slots(const MirFunction &function);
 
-void bind_parameters(const MirFunction &function);
+    void bind_parameters(const MirFunction &function);
 
-void save_result(const MirInstruction &instruction, Value *result);
+    void save_result(const MirInstruction &instruction, Value *result);
 
-Value *object_value(SlotId slot);
+    Value *object_value(SlotId slot);
 
-Value *object_address(SlotId slot);
+    Value *object_address(SlotId slot);
 
-Value *heap_alloc(TypeId type);
+    Value *heap_alloc(TypeId type);
 
-Value *enum_payload_address(TypeId type, Value *object);
+    Value *zero_sized_address(std::uint64_t alignment);
 
-const EnumLayout *enum_layout(TypeId type);
+    bool zero_sized_type(TypeId type);
 
-Value *enum_tag_address(TypeId type, Value *object);
+    Value *enum_payload_address(TypeId type, Value *object);
 
-void emit_destroy_object(TypeId type, Value *object, bool release);
+    const EnumLayout *enum_layout(TypeId type);
 
-void emit_cleanup_action(const MirCleanupAction &action);
+    Value *enum_tag_address(TypeId type, Value *object);
 
-void store_result(const MirInstruction &instruction, Value *result);
+    void emit_destroy_object(TypeId type, Value *object, bool release);
 
-void emit_cleanup(std::optional<std::uint32_t> id);
+    void emit_cleanup_action(const MirCleanupAction &action);
 
-void emit_print_bytes(Value *data, Value *length, Value *success);
+    void store_result(const MirInstruction &instruction, Value *result);
 
-void emit_print_text(std::string_view text, Value *success);
+    void emit_cleanup(std::optional<std::uint32_t> id);
 
-void emit_print_number(Value *number, bool signed_decimal, bool hexadecimal,
-    Value *success);
+    void emit_print_bytes(Value *data, Value *length);
 
-void emit_print_string(Value *value, bool nested, Value *success);
+    void emit_print_text(std::string_view text);
 
-void emit_print_value(TypeId type, Value *value, bool nested, Value *success);
+    void emit_print_number(Value *number, bool signed_decimal, bool hexadecimal);
 
-void emit_print_child(TypeId type, Value *value, bool nested, Value *success);
+    void emit_print_string(Value *value, bool nested);
 
-Function *print_function(TypeId type, bool nested);
+    void emit_print_value(TypeId type, Value *value, bool nested);
 
-std::optional<TypeId> find_type_id(const TypeExpr &expression) const;
+    void emit_print_child(TypeId type, Value *value, bool nested);
 
-void lower_instruction(const MirInstruction &instruction);
+    Function *print_function(TypeId type, bool nested);
 
-void add_phi_incoming(const MirFunction &function);
+    std::optional<TypeId> find_type_id(const TypeExpr &expression) const;
 
-void lower_terminator(const MirTerminator &terminator);
+    void lower_instruction(const MirInstruction &instruction);
 
-void lower_function(const MirFunction &function);
+    void add_phi_incoming(const MirFunction &function);
 
-const MirProgram &program_;
+    void lower_terminator(const MirTerminator &terminator);
 
-LLVMContext context_;
+    void lower_function(const MirFunction &function);
 
-Module module_;
+    void end_alloca_lifetimes();
 
-IRBuilder<> builder_;
+    const MirProgram &program_;
 
-std::unique_ptr<TargetMachine> target_machine_;
+    LLVMContext context_;
 
-OptLevel opt_level_ = OptLevel::O3;
+    Module module_;
 
-LlvmBackendResult result_;
+    IRBuilder<> builder_;
 
-TargetABI target_abi_ = TargetABI::AArch64;
+    std::unique_ptr<TargetMachine> target_machine_;
 
-std::unordered_map<TypeId, Type *> value_types_;
+    OptLevel opt_level_ = OptLevel::O3;
 
-std::unordered_map<TypeId, Type *> storage_types_;
+    LlvmBackendResult result_;
 
-std::unordered_map<TypeId, EnumLayout> enum_layouts_;
+    TargetABI target_abi_ = TargetABI::AArch64;
 
-std::unordered_set<TypeId> building_storage_types_;
+    std::unordered_map<TypeId, Type *> value_types_;
 
-std::unordered_map<FunctionId, Function *> functions_;
+    std::unordered_map<TypeId, Type *> storage_types_;
 
-std::unordered_map<FunctionId, FunctionABI> function_abis_;
+    std::unordered_map<TypeId, EnumLayout> enum_layouts_;
 
-std::unordered_map<std::uint64_t, Function *> print_functions_;
+    std::unordered_set<TypeId> building_storage_types_;
 
-std::unordered_map<ValueId, Value *> values_;
+    std::unordered_map<FunctionId, Function *> functions_;
 
-std::unordered_map<ValueId, TypeId> value_type_ids_;
+    std::unordered_map<FunctionId, FunctionABI> function_abis_;
 
-std::unordered_map<SlotId, AllocaInst *> slots_;
+    std::unordered_map<std::uint64_t, Function *> print_functions_;
 
-// Pointer provenance is needed because a named structure value is represented
+    std::unordered_map<ValueId, Value *> values_;
+
+    std::unordered_map<ValueId, TypeId> value_type_ids_;
+
+    std::unordered_map<SlotId, AllocaInst *> slots_;
+
+    // Pointer provenance is needed because a named structure value is represented
     // as a pointer while stack and Heap storage have different destruction rules.
     std::unordered_map<Value *, bool> pointer_heap_;
 
-std::unordered_map<Value *, bool> address_heap_;
+    std::unordered_map<Value *, bool> address_heap_;
 
-std::unordered_map<Value *, std::unordered_map<unsigned, bool>> object_fields_heap_;
+    std::unordered_map<Value *, std::unordered_map<unsigned, bool>> object_fields_heap_;
 
-std::unordered_map<SlotId, Value *> slot_objects_;
+    std::unordered_map<Value *, unsigned> known_enum_variants_;
 
-std::unordered_map<BlockId, BasicBlock *> blocks_;
+    std::vector<AllocaInst *> lifetimed_allocas_;
 
-Function *current_function_ = nullptr;
+    std::unordered_map<SlotId, Value *> slot_objects_;
 
-const MirFunction *current_mir_ = nullptr;
+    std::unordered_map<BlockId, BasicBlock *> blocks_;
 
-Value *current_sret_ = nullptr;
+    Function *current_function_ = nullptr;
 
+    const MirFunction *current_mir_ = nullptr;
+
+    Value *current_sret_ = nullptr;
 };
 
 } // namespace ryo::compiler

@@ -637,7 +637,16 @@ AllocaInst *LlvmBackend::create_alloca(Type *type, std::uint64_t alignment, cons
     auto *allocation = builder_.CreateAlloca(type, nullptr, name);
     if (alignment > 1)
         allocation->setAlignment(Align(alignment));
+    builder_.CreateLifetimeStart(allocation);
+    lifetimed_allocas_.push_back(allocation);
     return allocation;
+}
+
+void LlvmBackend::end_alloca_lifetimes()
+{
+    for (auto *allocation : lifetimed_allocas_) {
+        builder_.CreateLifetimeEnd(allocation);
+    }
 }
 
 Value *LlvmBackend::coerce(Value *value, Type *expected)
@@ -791,15 +800,29 @@ Type *LlvmBackend::sret_storage_type(const LlvmBackend::ABIArg &result)
 void LlvmBackend::declare_runtime()
 {
     auto *ptr = PointerType::getUnqual(context_);
-    module_.getOrInsertFunction("ryo_alloc",
+    auto alloc = module_.getOrInsertFunction("ryo_alloc",
         FunctionType::get(ptr, { Type::getInt64Ty(context_), Type::getInt64Ty(context_) }, false));
-    module_.getOrInsertFunction("ryo_release",
+    auto *alloc_function = dyn_cast<Function>(alloc.getCallee());
+    alloc_function->setReturnDoesNotAlias();
+    alloc_function->addRetAttr(Attribute::NonNull);
+    alloc_function->addFnAttr(Attribute::NoUnwind);
+    alloc_function->addFnAttr(Attribute::NoFree);
+    alloc_function->addFnAttr(Attribute::getWithAllocKind(context_,
+        AllocFnKind::Alloc | AllocFnKind::Uninitialized | AllocFnKind::Aligned));
+    alloc_function->addParamAttr(1, Attribute::AllocAlign);
+    auto release = module_.getOrInsertFunction("ryo_release",
         FunctionType::get(Type::getVoidTy(context_), { ptr }, false));
-    module_.getOrInsertFunction("ryo_panic_abort",
+    dyn_cast<Function>(release.getCallee())->addFnAttr(Attribute::NoUnwind);
+    auto panic = module_.getOrInsertFunction("ryo_panic_abort",
         FunctionType::get(Type::getVoidTy(context_), { }, false));
-    module_.getOrInsertFunction("ryo_write_stdout",
+    auto *panic_function = dyn_cast<Function>(panic.getCallee());
+    panic_function->addFnAttr(Attribute::NoReturn);
+    panic_function->addFnAttr(Attribute::NoUnwind);
+    panic_function->addFnAttr(Attribute::Cold);
+    auto write = module_.getOrInsertFunction("ryo_write_stdout",
         FunctionType::get(Type::getInt1Ty(context_),
             { ptr, Type::getInt64Ty(context_) }, false));
+    dyn_cast<Function>(write.getCallee())->addFnAttr(Attribute::NoUnwind);
 }
 
 void LlvmBackend::declare_program_entry()
@@ -1123,6 +1146,9 @@ Value *LlvmBackend::object_value(SlotId slot)
             const auto fields = object_fields_heap_.find(source->second);
             if (fields != object_fields_heap_.end())
                 object_fields_heap_[object] = fields->second;
+            if (const auto known = known_enum_variants_.find(source->second);
+                known != known_enum_variants_.end())
+                known_enum_variants_[object] = known->second;
         }
     }
     return object;
@@ -1144,7 +1170,26 @@ Value *LlvmBackend::heap_alloc(TypeId type)
     auto *storage = storage_type(type);
     const auto size = module_.getDataLayout().getTypeAllocSize(storage);
     const auto align = module_.getDataLayout().getABITypeAlign(storage).value();
+    if (size == 0)
+        return zero_sized_address(align);
     return builder_.CreateCall(module_.getFunction("ryo_alloc"), { ConstantInt::get(Type::getInt64Ty(context_), size), ConstantInt::get(Type::getInt64Ty(context_), align) }, "heap.object");
+}
+
+Value *LlvmBackend::zero_sized_address(std::uint64_t alignment)
+{
+    if (alignment == 0)
+        alignment = 1;
+    const auto pointer_bits = module_.getDataLayout().getPointerSizeInBits();
+    auto *integer_type = IntegerType::get(context_, pointer_bits);
+    auto *address = ConstantInt::get(integer_type, alignment);
+    return ConstantExpr::getIntToPtr(address, PointerType::getUnqual(context_));
+}
+
+bool LlvmBackend::zero_sized_type(TypeId type)
+{
+    auto *storage = storage_type(type);
+    return storage != nullptr && storage->isSized()
+        && module_.getDataLayout().getTypeAllocSize(storage).isZero();
 }
 
 Value *LlvmBackend::enum_payload_address(TypeId type, Value *object)
@@ -1228,7 +1273,7 @@ void LlvmBackend::emit_destroy_object(TypeId type, Value *object, bool release)
         }
         builder_.SetInsertPoint(merge);
     }
-    if (release)
+    if (release && !zero_sized_type(type))
         builder_.CreateCall(module_.getFunction("ryo_release"), { object });
 }
 
@@ -1269,7 +1314,8 @@ void LlvmBackend::emit_cleanup_action(const MirCleanupAction &action)
         }
         break;
     case MirCleanupAction::Kind::ReleaseStorage:
-        if (slot.storage == MirStorageKind::Heap && is_owned_type(slot.type)) {
+        if (slot.storage == MirStorageKind::Heap && is_owned_type(slot.type)
+            && !zero_sized_type(slot.type)) {
             if (auto *object = object_value(action.slot)) {
                 builder_.CreateCall(module_.getFunction("ryo_release"), { object });
             }
@@ -1332,31 +1378,23 @@ std::optional<TypeId> LlvmBackend::find_type_id(const TypeExpr &expression) cons
     return std::nullopt;
 }
 
-void LlvmBackend::emit_print_bytes(Value *data, Value *length, Value *success)
+void LlvmBackend::emit_print_bytes(Value *data, Value *length)
 {
-    auto *write = BasicBlock::Create(context_, "print.write", current_function_);
-    auto *done = BasicBlock::Create(context_, "print.next", current_function_);
-    builder_.CreateCondBr(builder_.CreateLoad(builder_.getInt1Ty(), success), write, done);
-    builder_.SetInsertPoint(write);
-    auto *written = builder_.CreateCall(module_.getFunction("ryo_write_stdout"),
-        { data, length });
-    builder_.CreateStore(written, success);
-    builder_.CreateBr(done);
-    builder_.SetInsertPoint(done);
+    builder_.CreateCall(module_.getFunction("ryo_write_stdout"), { data, length });
 }
 
-void LlvmBackend::emit_print_text(std::string_view text, Value *success)
+void LlvmBackend::emit_print_text(std::string_view text)
 {
     if (text.empty())
         return;
     auto *global = builder_.CreateGlobalString(StringRef(text.data(), text.size()), "print.text");
     auto *bytes = builder_.CreateInBoundsGEP(global->getValueType(), global,
         { builder_.getInt32(0), builder_.getInt32(0) });
-    emit_print_bytes(bytes, builder_.getInt64(text.size()), success);
+    emit_print_bytes(bytes, builder_.getInt64(text.size()));
 }
 
 void LlvmBackend::emit_print_number(Value *number, bool signed_decimal,
-    bool hexadecimal, Value *success)
+    bool hexadecimal)
 {
     auto *integer = number->getType()->isPointerTy()
         ? builder_.CreatePtrToInt(number, builder_.getInt64Ty())
@@ -1412,18 +1450,18 @@ void LlvmBackend::emit_print_number(Value *number, bool signed_decimal,
     auto *begin = builder_.CreateLoad(builder_.getInt64Ty(), position);
     emit_print_bytes(builder_.CreateInBoundsGEP(array_type, buffer,
                          { builder_.getInt64(0), begin }),
-        builder_.CreateSub(builder_.getInt64(32), begin), success);
+        builder_.CreateSub(builder_.getInt64(32), begin));
 }
 
-void LlvmBackend::emit_print_string(Value *value, bool nested, Value *success)
+void LlvmBackend::emit_print_string(Value *value, bool nested)
 {
     auto *bytes = builder_.CreateExtractValue(value, { 0 });
     auto *length = builder_.CreateExtractValue(value, { 1 });
     if (!nested) {
-        emit_print_bytes(bytes, length, success);
+        emit_print_bytes(bytes, length);
         return;
     }
-    emit_print_text("\"", success);
+    emit_print_text("\"");
     auto *index = builder_.CreateAlloca(builder_.getInt64Ty());
     builder_.CreateStore(builder_.getInt64(0), index);
     auto *loop = BasicBlock::Create(context_, "print.string", current_function_);
@@ -1433,10 +1471,7 @@ void LlvmBackend::emit_print_string(Value *value, bool nested, Value *success)
     builder_.CreateBr(loop);
     builder_.SetInsertPoint(loop);
     auto *offset = builder_.CreateLoad(builder_.getInt64Ty(), index);
-    builder_.CreateCondBr(builder_.CreateAnd(
-                              builder_.CreateICmpULT(offset, length),
-                              builder_.CreateLoad(builder_.getInt1Ty(), success)),
-        body, done);
+    builder_.CreateCondBr(builder_.CreateICmpULT(offset, length), body, done);
     builder_.SetInsertPoint(body);
     auto *address = builder_.CreateInBoundsGEP(builder_.getInt8Ty(), bytes, offset);
     auto *byte = builder_.CreateLoad(builder_.getInt8Ty(), address);
@@ -1452,7 +1487,7 @@ void LlvmBackend::emit_print_string(Value *value, bool nested, Value *success)
         auto *case_block = BasicBlock::Create(context_, "print.string.escape", current_function_);
         dispatch->addCase(builder_.getInt8(character), case_block);
         builder_.SetInsertPoint(case_block);
-        emit_print_text(escaped, success);
+        emit_print_text(escaped);
         builder_.CreateBr(advance);
     }
     builder_.SetInsertPoint(ordinary);
@@ -1476,19 +1511,19 @@ void LlvmBackend::emit_print_string(Value *value, bool nested, Value *success)
     auto *escape_c1 = BasicBlock::Create(context_, "print.string.c1.escape", current_function_);
     builder_.CreateCondBr(is_c1, escape_c1, raw);
     builder_.SetInsertPoint(escape_c1);
-    emit_print_text("\\u{", success);
+    emit_print_text("\\u{");
     emit_print_number(builder_.CreateZExt(next_byte, builder_.getInt64Ty()),
-        false, true, success);
-    emit_print_text("}", success);
+        false, true);
+    emit_print_text("}");
     builder_.CreateStore(next_offset, index);
     builder_.CreateBr(advance);
     builder_.SetInsertPoint(raw);
-    emit_print_bytes(address, builder_.getInt64(1), success);
+    emit_print_bytes(address, builder_.getInt64(1));
     builder_.CreateBr(advance);
     builder_.SetInsertPoint(control);
-    emit_print_text("\\u{", success);
-    emit_print_number(builder_.CreateZExt(byte, builder_.getInt64Ty()), false, true, success);
-    emit_print_text("}", success);
+    emit_print_text("\\u{");
+    emit_print_number(builder_.CreateZExt(byte, builder_.getInt64Ty()), false, true);
+    emit_print_text("}");
     builder_.CreateBr(advance);
     builder_.SetInsertPoint(advance);
     builder_.CreateStore(builder_.CreateAdd(builder_.CreateLoad(builder_.getInt64Ty(), index),
@@ -1496,19 +1531,13 @@ void LlvmBackend::emit_print_string(Value *value, bool nested, Value *success)
         index);
     builder_.CreateBr(loop);
     builder_.SetInsertPoint(done);
-    emit_print_text("\"", success);
+    emit_print_text("\"");
 }
 
-void LlvmBackend::emit_print_child(TypeId type, Value *value, bool nested, Value *success)
+void LlvmBackend::emit_print_child(TypeId type, Value *value, bool nested)
 {
-    auto *call = BasicBlock::Create(context_, "print.child", current_function_);
-    auto *done = BasicBlock::Create(context_, "print.child.done", current_function_);
-    builder_.CreateCondBr(builder_.CreateLoad(builder_.getInt1Ty(), success), call, done);
-    builder_.SetInsertPoint(call);
     builder_.CreateCall(print_function(type, nested),
-        { coerce(value, argument_type(type)), success });
-    builder_.CreateBr(done);
-    builder_.SetInsertPoint(done);
+        { coerce(value, argument_type(type)) });
 }
 
 Function *LlvmBackend::print_function(TypeId type, bool nested)
@@ -1517,7 +1546,7 @@ Function *LlvmBackend::print_function(TypeId type, bool nested)
     if (const auto found = print_functions_.find(key); found != print_functions_.end())
         return found->second;
     auto *signature = FunctionType::get(builder_.getVoidTy(),
-        { argument_type(type), PointerType::getUnqual(context_) }, false);
+        { argument_type(type) }, false);
     auto *function = Function::Create(signature, GlobalValue::InternalLinkage,
         "ryo_print_" + std::to_string(type) + (nested ? "_nested" : ""), module_);
     print_functions_.emplace(key, function);
@@ -1527,26 +1556,25 @@ Function *LlvmBackend::print_function(TypeId type, bool nested)
     builder_.SetInsertPoint(BasicBlock::Create(context_, "entry", function));
     auto argument = function->arg_begin();
     auto *data = &*argument++;
-    auto *success = &*argument;
-    emit_print_value(type, data, nested, success);
+    emit_print_value(type, data, nested);
     builder_.CreateRetVoid();
     current_function_ = previous;
     return function;
 }
 
-void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested, Value *success)
+void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested)
 {
     const auto *record = type_record(type);
     if (record == nullptr)
         return;
     const auto &expression = record->expression;
     if (expression.kind == TypeExpr::Kind::Unit) {
-        emit_print_text("()", success);
+        emit_print_text("()");
         return;
     }
     if (expression.kind == TypeExpr::Kind::Pointer) {
-        emit_print_text("0x", success);
-        emit_print_number(value, false, true, success);
+        emit_print_text("0x");
+        emit_print_number(value, false, true);
         return;
     }
     if (expression.kind == TypeExpr::Kind::Borrow
@@ -1559,14 +1587,14 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested, Value
         }
         auto *target_value = is_owned_type(*target) ? value
                                                     : builder_.CreateLoad(argument_type(*target), value);
-        emit_print_child(*target, target_value, nested, success);
+        emit_print_child(*target, target_value, nested);
         return;
     }
     if (expression.kind != TypeExpr::Kind::Named)
         return;
     if (const auto *input = layout_input(type); input != nullptr
         && input->scalar_bits.has_value() && !input->scalar_boolean) {
-        emit_print_number(value, input->scalar_signed.value_or(false), false, success);
+        emit_print_number(value, input->scalar_signed.value_or(false), false);
         return;
     }
     if (const auto *input = layout_input(type); input != nullptr && input->scalar_boolean) {
@@ -1575,16 +1603,16 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested, Value
         auto *done = BasicBlock::Create(context_, "print.bool.done", current_function_);
         builder_.CreateCondBr(value, yes, no);
         builder_.SetInsertPoint(yes);
-        emit_print_text("true", success);
+        emit_print_text("true");
         builder_.CreateBr(done);
         builder_.SetInsertPoint(no);
-        emit_print_text("false", success);
+        emit_print_text("false");
         builder_.CreateBr(done);
         builder_.SetInsertPoint(done);
         return;
     }
     if (const auto *input = layout_input(type); input != nullptr && input->byte_view) {
-        emit_print_string(value, nested, success);
+        emit_print_string(value, nested);
         return;
     }
     if (const auto *input = layout_input(type); input != nullptr
@@ -1599,7 +1627,7 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested, Value
             : value;
         auto *data = builder_.CreateExtractValue(vector, { 0 });
         auto *length = builder_.CreateExtractValue(vector, { 1 });
-        emit_print_text("[", success);
+        emit_print_text("[");
         auto *index = builder_.CreateAlloca(builder_.getInt64Ty());
         builder_.CreateStore(builder_.getInt64(0), index);
         auto *loop = BasicBlock::Create(context_, "print.vec.loop", current_function_);
@@ -1608,59 +1636,60 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested, Value
         builder_.CreateBr(loop);
         builder_.SetInsertPoint(loop);
         auto *position = builder_.CreateLoad(builder_.getInt64Ty(), index);
-        builder_.CreateCondBr(builder_.CreateAnd(
-                                  builder_.CreateICmpULT(position, length),
-                                  builder_.CreateLoad(builder_.getInt1Ty(), success)),
-            body, done);
+        builder_.CreateCondBr(builder_.CreateICmpULT(position, length), body, done);
         builder_.SetInsertPoint(body);
         auto *comma = BasicBlock::Create(context_, "print.vec.comma", current_function_);
         auto *element_block = BasicBlock::Create(context_, "print.vec.value", current_function_);
         builder_.CreateCondBr(builder_.CreateICmpNE(position, builder_.getInt64(0)),
             comma, element_block);
         builder_.SetInsertPoint(comma);
-        emit_print_text(", ", success);
+        emit_print_text(", ");
         builder_.CreateBr(element_block);
         builder_.SetInsertPoint(element_block);
         auto *address = builder_.CreateInBoundsGEP(argument_type(*element), data, position);
-        emit_print_child(*element, builder_.CreateLoad(argument_type(*element), address),
-            true, success);
+        emit_print_child(*element, builder_.CreateLoad(argument_type(*element), address), true);
         builder_.CreateStore(builder_.CreateAdd(position, builder_.getInt64(1)), index);
         builder_.CreateBr(loop);
         builder_.SetInsertPoint(done);
-        emit_print_text("]", success);
+        emit_print_text("]");
         return;
     }
     if (record->underlying.has_value()) {
         if (record->declaration_kind == TypeDecl::Kind::NewType) {
-            emit_print_text(expression.name + "(", success);
+            emit_print_text(expression.name + "(");
         }
-        emit_print_child(*record->underlying, value, nested, success);
+        emit_print_child(*record->underlying, value, nested);
         if (record->declaration_kind == TypeDecl::Kind::NewType)
-            emit_print_text(")", success);
+            emit_print_text(")");
         return;
     }
     if (record->declaration_kind == TypeDecl::Kind::Struct) {
-        emit_print_text(expression.name + "{", success);
+        emit_print_text(expression.name + "{");
         auto *object = value;
-        if (!object->getType()->isPointerTy()) {
+        const bool aggregate_value = !object->getType()->isPointerTy();
+        if (!aggregate_value) {
+            object = value;
+        } else if (!is_copy_type(type)) {
             object = builder_.CreateAlloca(storage_type(type));
             builder_.CreateStore(value, object);
         }
         for (unsigned index = 0; index < record->fields.size(); ++index) {
             const auto &field = record->fields[index];
             if (index != 0)
-                emit_print_text(", ", success);
-            emit_print_text(field.name + ": ", success);
-            auto *address = builder_.CreateStructGEP(storage_type(type), object, index);
-            emit_print_child(field.type,
-                builder_.CreateLoad(argument_type(field.type), address), true, success);
+                emit_print_text(", ");
+            emit_print_text(field.name + ": ");
+            auto *field_value = aggregate_value
+                ? builder_.CreateExtractValue(value, { index })
+                : builder_.CreateLoad(argument_type(field.type),
+                      builder_.CreateStructGEP(storage_type(type), object, index));
+            emit_print_child(field.type, field_value, true);
         }
-        emit_print_text("}", success);
+        emit_print_text("}");
         return;
     }
     if (record->declaration_kind == TypeDecl::Kind::Enum) {
-        auto *object = enum_address(type, value);
-        auto *tag = builder_.CreateLoad(builder_.getInt32Ty(), enum_tag_address(type, object));
+        auto *object = value->getType()->isPointerTy() ? value : nullptr;
+        auto *tag = enum_tag(type, value);
         auto *done = BasicBlock::Create(context_, "print.enum.done", current_function_);
         auto *dispatch = builder_.CreateSwitch(tag, done,
             static_cast<unsigned>(record->variants.size()));
@@ -1669,13 +1698,15 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested, Value
             auto *case_block = BasicBlock::Create(context_, "print.enum.variant", current_function_);
             dispatch->addCase(builder_.getInt32(index), case_block);
             builder_.SetInsertPoint(case_block);
-            emit_print_text(expression.name + "." + variant.name, success);
+            emit_print_text(expression.name + "." + variant.name);
             if (variant.payload.has_value()) {
-                emit_print_text("(", success);
+                emit_print_text("(");
+                if (object == nullptr)
+                    object = enum_address(type, value);
                 auto *address = enum_payload_address(type, object);
                 emit_print_child(*variant.payload,
-                    builder_.CreateLoad(argument_type(*variant.payload), address), true, success);
-                emit_print_text(")", success);
+                    builder_.CreateLoad(argument_type(*variant.payload), address), true);
+                emit_print_text(")");
             }
             builder_.CreateBr(done);
         }
@@ -1870,12 +1901,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             else if (!instruction.operands.empty())
                 source = typed_value(instruction.operands.front(), source_type);
             if (source != nullptr) {
-                IRBuilder<> entry_builder(&current_function_->getEntryBlock(),
-                    current_function_->getEntryBlock().begin());
-                auto *success = entry_builder.CreateAlloca(builder_.getInt1Ty());
-                builder_.CreateStore(builder_.getTrue(), success);
-                emit_print_child(source_type, source, false, success);
-                emit_print_text("\n", success);
+                emit_print_child(source_type, source, false);
+                emit_print_text("\n");
             }
         }
         result = undef(argument_type(instruction.type));
@@ -1887,6 +1914,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                 result = heap_alloc(instruction.type);
                 builder_.CreateStore(coerce(source, storage_type(instruction.type)), result);
                 mark_pointer(result, true);
+            } else if (source != nullptr && pointer_is_heap(source)) {
+                result = source;
             } else {
                 result = move_object_to_heap(instruction.type, source);
             }
@@ -1894,47 +1923,36 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         if (result == nullptr)
             result = heap_alloc(instruction.type);
         mark_pointer(result, true);
+        if (!instruction.operands.empty()) {
+            const auto source = value(instruction.operands.front(), instruction.type);
+            if (const auto known = known_enum_variants_.find(source);
+                known != known_enum_variants_.end())
+                known_enum_variants_[result] = known->second;
+        }
         break;
     case MirOpcode::ConstructStruct:
     case MirOpcode::ConstructEnum: {
-        if (is_copy_type(instruction.type)) {
+        if (is_copy_type(instruction.type)
+            && instruction.opcode == MirOpcode::ConstructStruct) {
             auto *storage = storage_type(instruction.type);
-            auto *object = builder_.CreateAlloca(storage, nullptr, "copy.object");
-            if (instruction.opcode == MirOpcode::ConstructStruct
-                && isa<StructType>(storage)) {
+            Value *copy = UndefValue::get(storage);
+            if (isa<StructType>(storage)) {
                 auto *structure = cast<StructType>(storage);
                 for (std::size_t index = 0; index < instruction.operands.size()
                     && index < structure->getNumElements();
                     ++index) {
-                    auto *field = builder_.CreateStructGEP(structure, object, index);
                     const auto field_type = index < instruction.members.size()
                         ? field_record(instruction.type, instruction.members[index])
                         : nullptr;
                     auto *field_value = field_type == nullptr
                         ? operand(index)
                         : value(instruction.operands[index], field_type->type);
-                    builder_.CreateStore(coerce(field_value, structure->getElementType(index)), field);
-                }
-            } else if (instruction.opcode == MirOpcode::ConstructEnum
-                && isa<StructType>(storage)) {
-                const auto tag = variant_index(instruction.type,
-                    instruction.variant.value_or(0))
-                                     .value_or(0);
-                builder_.CreateStore(ConstantInt::get(Type::getInt32Ty(context_), tag),
-                    enum_tag_address(instruction.type, object));
-                if (!instruction.operands.empty()) {
-                    const auto *variant = variant_record(instruction.type,
-                        instruction.variant.value_or(0));
-                    if (variant != nullptr && variant->payload.has_value()) {
-                        auto *payload = enum_payload_address(instruction.type, object);
-                        auto *payload_value = value(instruction.operands.front(),
-                            *variant->payload);
-                        builder_.CreateStore(coerce(payload_value, argument_type(*variant->payload)),
-                            payload);
-                    }
+                    copy = builder_.CreateInsertValue(copy,
+                        coerce(field_value, structure->getElementType(index)),
+                        { static_cast<unsigned>(index) });
                 }
             }
-            result = builder_.CreateLoad(storage, object, "copy.value");
+            result = copy;
             break;
         }
         auto *object = builder_.CreateAlloca(storage_type(instruction.type), nullptr, "object");
@@ -1987,6 +2005,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                     }
                 }
             }
+            known_enum_variants_[result] = tag;
         }
         break;
     }
@@ -2045,6 +2064,12 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         if (!instruction.slots.empty() && current_mir_ != nullptr) {
             auto *object = object_value(instruction.slots.front());
             const auto enum_type = current_mir_->slots[instruction.slots.front()].type;
+            if (const auto known = known_enum_variants_.find(object);
+                known != known_enum_variants_.end()) {
+                result = builder_.getInt1(known->second
+                    == variant_index(enum_type, instruction.variant.value_or(0)).value_or(0));
+                break;
+            }
             auto *tag = enum_tag(enum_type, object);
             result = builder_.CreateICmpEQ(tag, ConstantInt::get(Type::getInt32Ty(context_), variant_index(enum_type, instruction.variant.value_or(0)).value_or(0)));
         }
@@ -2102,13 +2127,16 @@ void LlvmBackend::lower_terminator(const MirTerminator &terminator)
                 builder_.CreateStore(coerce(returned, sret_storage_type(function_abis_.at(current_mir_->id).result)), current_sret_);
             }
             emit_cleanup(terminator.cleanup_block);
+            end_alloca_lifetimes();
             builder_.CreateRetVoid();
         } else if (current_function_->getReturnType()->isVoidTy() || terminator.operands.empty()) {
             emit_cleanup(terminator.cleanup_block);
+            end_alloca_lifetimes();
             builder_.CreateRetVoid();
         } else {
             auto *returned = value(terminator.operands.front(), current_mir_->return_type);
             emit_cleanup(terminator.cleanup_block);
+            end_alloca_lifetimes();
             builder_.CreateRet(coerce(returned, current_function_->getReturnType()));
         }
         break;
@@ -2166,6 +2194,28 @@ void LlvmBackend::lower_terminator(const MirTerminator &terminator)
                 ? TypeId { 0 }
                 : type_found->second;
             auto *object = value(terminator.operands.front(), enum_type);
+            if (const auto known = known_enum_variants_.find(object);
+                known != known_enum_variants_.end()) {
+                const auto matching = std::find_if(terminator.successors.begin(),
+                    terminator.successors.end(), [&](const MirEdge &edge) {
+                        return variant_index(enum_type, edge.variant.value_or(0)).value_or(0)
+                            == known->second;
+                    });
+                if (matching == terminator.successors.end()) {
+                    builder_.CreateUnreachable();
+                    break;
+                }
+                if (!matching->cleanup_block.has_value()) {
+                    builder_.CreateBr(blocks_.at(matching->target));
+                    break;
+                }
+                auto *cleanup = BasicBlock::Create(context_, "cleanup.variant", current_function_);
+                builder_.CreateBr(cleanup);
+                builder_.SetInsertPoint(cleanup);
+                emit_cleanup(matching->cleanup_block);
+                builder_.CreateBr(blocks_.at(matching->target));
+                break;
+            }
             auto *tag = enum_tag(enum_type, object);
             auto *switch_inst = builder_.CreateSwitch(tag,
                 blocks_.at(terminator.successors.front().target),
@@ -2192,6 +2242,7 @@ void LlvmBackend::lower_terminator(const MirTerminator &terminator)
     case MirTerminatorKind::Unwind:
     case MirTerminatorKind::Abort:
         emit_cleanup(terminator.cleanup_block);
+        end_alloca_lifetimes();
         builder_.CreateCall(module_.getFunction("ryo_panic_abort"));
         builder_.CreateUnreachable();
         break;
@@ -2212,6 +2263,8 @@ void LlvmBackend::lower_function(const MirFunction &function)
     pointer_heap_.clear();
     address_heap_.clear();
     object_fields_heap_.clear();
+    known_enum_variants_.clear();
+    lifetimed_allocas_.clear();
     slot_objects_.clear();
     blocks_.clear();
     for (const auto &block : function.blocks) {
@@ -2237,6 +2290,7 @@ void LlvmBackend::lower_function(const MirFunction &function)
             lower_terminator(*block.terminator);
     }
     add_phi_incoming(function);
+    lifetimed_allocas_.clear();
     current_mir_ = nullptr;
     current_sret_ = nullptr;
 }

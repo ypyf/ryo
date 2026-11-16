@@ -16,13 +16,13 @@ types and raw pointers are Copy, while `Vec[T]` is Move-only. A user-defined
 structure, enum, or new type is Copy only with an explicit marker and Copy
 stored values, as defined in [Interfaces](interfaces.md). A non-Copy structure
 type `T` is Owned and represents the unique responsibility for destroying its
-Heap object. Moving an Owner between variables, parameters, return slots,
+object. Moving an Owner between variables, parameters, return slots,
 structure fields, and variant payloads transfers ownership and immediately
 invalidates the source location. Copying a raw pointer copies only its address.
 Borrow never transfers ownership. The storage and lifetime rules for `string`
 and `Vec[T]` are defined in [String and Byte Storage](string-and-byte-storage.md).
 
-`T{...}` constructs `T` in the current stack or temporary destination and returns an Owned `T`. `new(T{...})` constructs `T` on the process Heap and returns an Owned `T`. Allocation failure terminates the process immediately and runs no Drop. A successfully constructed object is destroyed by its Owned value. Move does not change the object address. Allocation and release metadata are not part of the source-level object layout.
+`T{...}` constructs `T` in the current stack or temporary destination and returns an Owned `T`. `new(T{...})` returns an Owned `T` on the process Heap for types with nonzero storage. A zero-sized type has no storage allocation: its `new` result has a nonzero, correctly aligned address that may be shared with other zero-sized objects. The address is stable during the object's lifetime but is not an object-identity token. Allocation failure terminates the process immediately and runs no Drop. A successfully constructed object is destroyed by its Owned value; a zero-sized object still runs its `Drop` method, but has no storage release. Move does not change the object address. Allocation and release metadata are not part of the source-level object layout.
 
 | Operation | Copy | Owned `T` | Borrow |
 | --- | --- | --- | --- |
@@ -51,7 +51,7 @@ Every Borrow carries a dependency set containing its source Owner or source Borr
 
 The compiler ends a local Borrow binding at the last reachable use or transfer of that binding. A local binding declared in a nested block ends before control continues in the enclosing block; a Borrow transferred to a field, variant, return slot, or call result remains active through the destination's use interval. A source Owner remains protected while any dependent Borrow value remains usable. Distinct structure-field projections are independent Borrow locations; an operation on the complete object conflicts with every field projection. Enum payloads are treated as overlapping projections because their physical representation and active variant are unified by the type layout.
 
-`*T` is a non-owning, Copy raw pointer. `addr(x)` takes the address of a Heap structure held by an Owner local or Owned parameter and returns `*T`. Moving the Owner does not change the address. A raw pointer may be passed or returned, but it does not extend target validity. Raw-pointer access to a Copy field uses `(*p).field`. A raw pointer cannot move, drop, or replace an entire object. The program is responsible for the address, alignment, target-validity, and access-conflict conditions of a dereference. Ryo has no `unsafe` block.
+`*T` is a non-owning, Copy raw pointer. `addr(x)` takes the address of a Heap structure held by an Owner local or Owned parameter and returns `*T`. For a zero-sized `T`, the only address guarantees are that the pointer is nonzero and correctly aligned; two such objects may have the same address. Moving the Owner does not change the address. A raw pointer may be passed or returned, but it does not extend target validity. Raw-pointer access to a Copy field uses `(*p).field`. A raw pointer cannot move, drop, or replace an entire object. The program is responsible for the address, alignment, target-validity, and access-conflict conditions of a dereference. Ryo has no `unsafe` block.
 
 Borrow dependency, Owned, Move, Drop, and type checks are enabled in every compiler mode. `&mut T` always denotes an exclusive mutable Borrow of the same object; overlap with a shared Borrow, another mutable Borrow, or direct access is a compile-time error. `-check-unsafe` only adds static proof obligations for raw-pointer address, alignment, target validity, and access conflicts. Failure to prove a raw-pointer operation safe is a compile-time error in that mode. The option never disables or weakens any Borrow dependency, Owned, Move, Drop, or type check.
 
@@ -59,7 +59,7 @@ Borrow dependency, Owned, Move, Drop, and type checks are enabled in every compi
 
 An Owned local is dropped when its scope exits, in reverse initialization order. A function return evaluates and transfers the result first, then drops remaining Owned locals from inner scopes outward. A moved location is not dropped. `drop(x)` explicitly destroys an Owner; using `x` afterward is a compile-time error.
 
-Each structure type may define one `Drop` method. Destruction invokes the method first, then destroys still-owned Owned fields in reverse declaration order, and finally releases the object storage. `Drop` receives `&mut T`, cannot move or drop fields, cannot allocate, block, panic, or start an asynchronous task, and does not return an error. The compiler checks the transitive call graph of `Drop` under the same restrictions.
+Each structure type may define one `Drop` method. Destruction invokes the method first, then destroys still-owned Owned fields in reverse declaration order, and finally releases nonzero object storage. `Drop` receives `&mut T`, cannot move or drop fields, cannot allocate, block, panic, or start an asynchronous task, and does not return an error. The compiler checks the transitive call graph of `Drop` under the same restrictions.
 
 A new named structure type uses only its own user-defined `Drop`, if any. It
 does not invoke the underlying type's user-defined `Drop`; its Owned fields
@@ -82,4 +82,4 @@ The continuing paths of `if/else`, `while`, and variant `switch` must have ident
 - User `Drop` runs before Owned-field Drop; fields are destroyed in reverse declaration order.
 - Copying a raw pointer does not create an Owner; `-check-unsafe` rejects a dereference it cannot prove valid.
 - `T{...}` uses the current stack or temporary destination.
-- `new(T{...})` uses the runtime Heap allocation and destruction path.
+- `new(T{...})` uses the runtime Heap allocation and destruction path for nonzero-sized types; a zero-sized result does not allocate or release storage.

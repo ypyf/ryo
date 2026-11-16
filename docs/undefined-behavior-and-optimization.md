@@ -44,9 +44,15 @@ Every Owned object has one valid Owner. Owner Move changes responsibility and do
 
 ### 2.3 Drop and Allocation
 
-A successful `new` creates a stable-address Heap object. The unique Owner destroys it. User `Drop` runs first, Owned fields are then destroyed in reverse declaration order, and storage is released last. A defined execution performs one complete destruction sequence for each object.
+A successful `new` creates an Owned object. A nonzero-sized object has a stable Heap address. A zero-sized object has a nonzero, correctly aligned address that may be shared with other zero-sized objects; its address is not an object-identity token. The unique logical Owner destroys the object. User `Drop` runs first, Owned fields are then destroyed in reverse declaration order, and nonzero storage is released last. A defined execution performs one complete destruction sequence for each object. Creating a zero-sized object does not invoke the allocating runtime path and cannot fail as an allocation.
 
-Allocation failure is runtime-fatal termination, not undefined behavior. It runs no user Drop, field Drop, or other cleanup. Explicit `drop(x)`, scope exit, return, `break`, and `continue` use the source-defined cleanup order.
+Allocation failure is runtime-fatal termination, not undefined behavior. It is
+observable program behavior: a successful allocation continues execution, while
+a failed allocation terminates the process. This remains observable even when
+the allocation result is not used, so an optimization must not remove the
+allocation attempt or turn its failure into continued execution. Allocation
+failure runs no user Drop, field Drop, or other cleanup. Explicit `drop(x)`,
+scope exit, return, `break`, and `continue` use the source-defined cleanup order.
 
 `panic()` is defined non-returning termination. The compilation unit's panic mode determines whether pending cleanup runs: abort mode terminates immediately without cleanup; unwind mode runs cleanup in every unwound frame before uncaught termination. Optimization preserves the selected mode and its cleanup behavior.
 
@@ -68,7 +74,7 @@ The language has only the following undefined behavior. Any source operation not
 
 Reading or writing `(*p).field` through `*T` is undefined behavior when any of these conditions holds:
 
-- `p` is not the valid address of a Heap object of type `T`;
+- `p` is not the valid nonzero, correctly aligned address of an object of type `T`;
 - `p` is null, dangling, freed, or points to storage reclaimed by the runtime;
 - `p` does not satisfy the required alignment;
 - the target storage is too small for the field;
@@ -77,7 +83,7 @@ Reading or writing `(*p).field` through `*T` is undefined behavior when any of t
 - access reads an uninitialized field representation;
 - a write produces a representation not permitted by the field type.
 
-`addr(x)` is valid only while the object owned by `x` is alive. Owner Move does not invalidate the address. `drop(x)`, scope cleanup, and object destruction invalidate it immediately. Copying, passing, and returning a raw pointer do not extend target validity.
+`addr(x)` is valid only while the object owned by `x` is alive. For a zero-sized object, the pointer is only guaranteed to be nonzero and correctly aligned and may equal the address of another zero-sized object. Owner Move does not invalidate the address. `drop(x)`, scope cleanup, and object destruction invalidate it immediately. Copying, passing, and returning a raw pointer do not extend target validity.
 
 ### 3.2 Raw-Pointer Access Conflicts
 
@@ -135,7 +141,7 @@ The compiler performs equivalent transformations on programs that pass static ch
 - defined expression values and observable evaluation order;
 - function results and the logical variants and payloads of enums;
 - the count and order of user `Drop` calls and the receiver fields observed by each call;
-- reverse Owned-field destruction, object-release timing, and stable object addresses;
+- reverse Owned-field destruction, object-release timing, and stable object addresses (with shared addresses permitted for zero-sized objects);
 - `new` success and allocation-failure behavior;
 - runtime-fatal conditions and their ordering;
 - values read or written by valid Borrow and raw-pointer operations;

@@ -62,9 +62,9 @@ read. The `0x` address is process-specific and is not stable across runs.
 ## 3. Output and Failure
 
 `print` writes the formatted bytes to standard output, then writes one `\n`.
-If a write fails, it stops writing and returns `()`. Bytes already written
-remain visible; the operation does not roll them back. A failure before the
-final newline does not cause a later newline write.
+The runtime reports no write result to the language. A failed write does not
+roll back bytes already written; `print` ignores the failure, continues its
+remaining output attempts, and returns `()`.
 
 Formatting itself does not allocate heap storage. It may use bounded stack
 scratch space for scalar conversion. The operand expression may allocate as

@@ -1215,3 +1215,51 @@ func main() {
         CHECK(actual == "Item{value: 7}\n");
     }
 }
+
+TEST_CASE("zero-sized allocations use a shared aligned address without storage allocation")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Empty struct {}
+func main() {
+    first := new(Empty{})
+    second := new(Empty{})
+    print(addr(first))
+    print(addr(second))
+    drop(first)
+    drop(second)
+}
+)ryo";
+
+    const auto ir = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .emit = ryo::compiler::EmitKind::LlvmIr,
+        .opt_level = ryo::compiler::OptLevel::O0,
+    });
+    REQUIRE(ir.success);
+    CHECK(ir.debug_output.find("inttoptr") != std::string::npos);
+    CHECK(ir.debug_output.find("@ryo.zst.") == std::string::npos);
+    CHECK(ir.debug_output.find("call ptr @ryo_alloc") == std::string::npos);
+
+    const auto executable = package.path() / "zst-program";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .output = executable,
+    });
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    const auto command = "\"" + result.output_path.string() + "\" > \""
+        + output.string() + "\"";
+    REQUIRE(std::system(command.c_str()) == 0);
+    std::ifstream stream(output);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    const auto first_end = actual.find('\n');
+    REQUIRE(first_end != std::string::npos);
+    const auto second_end = actual.find('\n', first_end + 1);
+    REQUIRE(second_end != std::string::npos);
+    const auto first = actual.substr(0, first_end);
+    const auto second = actual.substr(first_end + 1, second_end - first_end - 1);
+    CHECK(first != "0x0");
+    CHECK(second == first);
+}

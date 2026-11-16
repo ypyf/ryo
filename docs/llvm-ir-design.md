@@ -13,7 +13,7 @@ One target configuration is selected for a compiler invocation. The default is t
 
 Raw pointers, Borrow values, and Owned Heap handles use target pointers. Borrow dependency metadata is compile-time-only and is not stored in runtime values.
 
-Heap structures have stable addresses. An Owner handle is the object pointer and contains no allocator pointer, reference count, or runtime Drop pointer. The compiler computes structure field offsets and alignments from LLVM storage types. A generated type-specific destruction function invokes user Drop, destroys Owned fields in reverse declaration order, then calls runtime `release(ptr)`.
+Nonzero-sized Heap structures have stable addresses. Zero-sized objects do not require storage allocation; their nonzero, correctly aligned address may be shared with other zero-sized objects. An Owner's logical identity is maintained by MIR ownership state and is not derived from a zero-sized object's pointer. The compiler computes structure field offsets and alignments from LLVM storage types. A generated type-specific destruction function invokes user Drop, destroys Owned fields in reverse declaration order, then calls runtime `release(ptr)` only for nonzero storage.
 
 Each concrete enum instance has one logical `EnumLayout` containing variant
 identities, payload types, physical encodings, payload offsets and alignments,
@@ -68,7 +68,20 @@ alloc(size, align) -> ptr
 release(ptr)
 ```
 
-`alloc` returns suitably aligned raw storage or enters the runtime-fatal allocation-failure path, which performs no cleanup. `release` releases raw storage and never invokes Drop. Compiler-generated destruction functions perform user Drop, field destruction, and storage release in that order.
+`alloc` returns suitably aligned raw storage for a nonzero size or enters the
+runtime-fatal allocation-failure path, which performs no cleanup. A zero-size
+request is not sent to the runtime allocator. LLVM lowering creates a private,
+nonzero integer-to-pointer sentinel whose address equals the required ZST
+alignment; these addresses are correctly aligned and may be shared by multiple
+zero-sized objects. The sentinel is never dereferenced or released as storage.
+The runtime allocator treats a zero-size request as an invalid internal call.
+The observability of
+allocation success and failure, including allocations whose result is unused,
+is defined in [Undefined Behavior and Optimization](undefined-behavior-and-optimization.md#23-drop-and-allocation).
+LLVM lowering and optimization follow that rule. `release` releases raw
+storage and never invokes Drop. Compiler-generated destruction functions
+perform user Drop, field destruction, and storage release in that order; a
+zero-sized object has no storage release.
 
 The runtime output interface is:
 
@@ -76,10 +89,10 @@ The runtime output interface is:
 write_stdout(bytes, length) -> bool
 ```
 
-The runtime writes all `length` bytes before returning true. It retries a
-partial write until all bytes have been written or a write fails. On failure
-it returns false and does not roll back a prefix already written. The compiler
-stops the current print operation and returns `()` as defined in [Print](print.md).
+The runtime attempts to write all `length` bytes and retries partial writes.
+It returns `true` after a complete write and `false` after a failure. A write
+failure does not roll back bytes already written; `print` ignores the result
+and returns `()` as defined in [Print](print.md).
 
 ## 5. LLVM Verification
 
