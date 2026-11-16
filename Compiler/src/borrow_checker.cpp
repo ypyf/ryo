@@ -26,7 +26,8 @@ using OwnerStates = std::vector<OwnerState>;
     const auto &type = program.types[type_id];
     const auto &expression = type.expression;
     auto copy_visiting = visiting;
-    if (is_copy_type(program, type_id, copy_visiting, function)) return false;
+    if (is_copy_type(program, type_id, copy_visiting, function))
+        return false;
     if (expression.kind == TypeExpr::Kind::Pointer
         || expression.kind == TypeExpr::Kind::Borrow
         || expression.kind == TypeExpr::Kind::Unit
@@ -51,7 +52,8 @@ using OwnerStates = std::vector<OwnerState>;
 [[nodiscard]] bool is_copy_type(const MirProgram &program, TypeId type_id,
     std::unordered_set<TypeId> &visiting, const MirFunction *function)
 {
-    if (type_id >= program.types.size() || !visiting.insert(type_id).second) return false;
+    if (type_id >= program.types.size() || !visiting.insert(type_id).second)
+        return false;
     const auto &type = program.types[type_id];
     if (function != nullptr && type.expression.kind == TypeExpr::Kind::Named) {
         const auto parameter = std::find(function->type_parameters.begin(),
@@ -83,7 +85,8 @@ using OwnerStates = std::vector<OwnerState>;
         return !type.underlying.has_value()
             || is_copy_type(program, *type.underlying, visiting, function);
     }
-    if (!type.has_copy_marker) return false;
+    if (!type.has_copy_marker)
+        return false;
     if (type.declaration_kind == TypeDecl::Kind::Struct) {
         return std::all_of(type.fields.begin(), type.fields.end(),
             [&](const MirField &field) {
@@ -96,9 +99,9 @@ using OwnerStates = std::vector<OwnerState>;
             [&](const MirVariant &variant) {
                 return !variant.payload.has_value()
                     || [&] {
-                        auto nested = visiting;
-                        return is_copy_type(program, *variant.payload, nested, function);
-                    }();
+                           auto nested = visiting;
+                           return is_copy_type(program, *variant.payload, nested, function);
+                       }();
             });
     }
     return false;
@@ -107,13 +110,17 @@ using OwnerStates = std::vector<OwnerState>;
 [[nodiscard]] bool is_heap_owned(const MirProgram &program, TypeId type_id,
     std::unordered_set<TypeId> &visiting, const MirFunction *function)
 {
-    if (type_id >= program.types.size() || !visiting.insert(type_id).second) return false;
+    if (type_id >= program.types.size() || !visiting.insert(type_id).second)
+        return false;
     const auto &type = program.types[type_id];
     const auto &expression = type.expression;
-    if (expression.kind != TypeExpr::Kind::Named) return false;
+    if (expression.kind != TypeExpr::Kind::Named)
+        return false;
     auto copy_visiting = visiting;
-    if (is_copy_type(program, type_id, copy_visiting, function)) return false;
-    if (type.underlying.has_value()) return is_heap_owned(program, *type.underlying, visiting, function);
+    if (is_copy_type(program, type_id, copy_visiting, function))
+        return false;
+    if (type.underlying.has_value())
+        return is_heap_owned(program, *type.underlying, visiting, function);
     return true;
 }
 
@@ -143,7 +150,7 @@ void BorrowChecker::report(FunctionId function, BlockId block, SourceSpan span,
 bool BorrowChecker::check_function(MirFunction &function)
 {
     if (function.blocks.empty() || find_block(function, 0) == nullptr) {
-        report(function.id, 0, {}, "MIR function has no entry block");
+        report(function.id, 0, { }, "MIR function has no entry block");
         return false;
     }
 
@@ -153,7 +160,8 @@ bool BorrowChecker::check_function(MirFunction &function)
     }
     std::unordered_map<BlockId, std::vector<std::pair<BlockId, EdgeId>>> predecessors;
     for (const auto &block : function.blocks) {
-        if (!block.terminator.has_value()) continue;
+        if (!block.terminator.has_value())
+            continue;
         for (const auto &edge : block.terminator->successors) {
             predecessors[edge.target].push_back({ block.id, edge.id });
         }
@@ -163,9 +171,11 @@ bool BorrowChecker::check_function(MirFunction &function)
     while (!reachable_worklist.empty()) {
         const auto block = reachable_worklist.back();
         reachable_worklist.pop_back();
-        if (!reachable_blocks.insert(block).second) continue;
+        if (!reachable_blocks.insert(block).second)
+            continue;
         const auto found = find_block(function, block);
-        if (found == nullptr || !found->terminator.has_value()) continue;
+        if (found == nullptr || !found->terminator.has_value())
+            continue;
         for (const auto &edge : found->terminator->successors) {
             reachable_worklist.push_back(edge.target);
         }
@@ -174,14 +184,16 @@ bool BorrowChecker::check_function(MirFunction &function)
         std::vector<std::vector<EdgeId>> paths;
         const auto walk = [&](BlockId block, std::vector<EdgeId> &reverse,
                               std::unordered_set<BlockId> &visited, const auto &self) -> void {
-            if (!reachable_blocks.contains(block)) return;
+            if (!reachable_blocks.contains(block))
+                return;
             if (block == 0) {
                 auto path = reverse;
                 std::ranges::reverse(path);
                 paths.push_back(std::move(path));
                 return;
             }
-            if (!visited.insert(block).second) return;
+            if (!visited.insert(block).second)
+                return;
             const auto found = predecessors.find(block);
             if (found != predecessors.end()) {
                 for (const auto &[previous, edge] : found->second) {
@@ -195,11 +207,13 @@ bool BorrowChecker::check_function(MirFunction &function)
         std::vector<EdgeId> reverse;
         std::unordered_set<BlockId> visited;
         walk(target, reverse, visited, walk);
-        if (paths.empty()) paths.push_back({});
+        if (paths.empty())
+            paths.push_back({ });
         return paths;
     };
     for (auto &block : function.blocks) {
-        for (auto &instruction : block.instructions) instruction.drop_before_write = false;
+        for (auto &instruction : block.instructions)
+            instruction.drop_before_write = false;
     }
 
     function.symbolic_type_properties.clear();
@@ -229,11 +243,13 @@ bool BorrowChecker::check_function(MirFunction &function)
                     && candidate.root_declaration == slot.root_declaration
                     && candidate.projections.empty();
             });
-        if (found == function.slots.end()) return std::nullopt;
+        if (found == function.slots.end())
+            return std::nullopt;
         return found->id;
     };
     const auto slot_name = [&](SlotId slot_id) {
-        if (slot_id >= function.slots.size()) return std::string("<unknown>");
+        if (slot_id >= function.slots.size())
+            return std::string("<unknown>");
         const auto declaration = function.slots[slot_id].root_declaration;
         const auto found = std::find_if(program_->declarations.begin(), program_->declarations.end(),
             [declaration](const MirDeclaration &item) { return item.id == declaration; });
@@ -258,22 +274,26 @@ bool BorrowChecker::check_function(MirFunction &function)
         }
     }
     const auto is_prefix = [](const auto &prefix, const auto &path) {
-        if (prefix.size() > path.size()) return false;
+        if (prefix.size() > path.size())
+            return false;
         for (std::size_t i = 0; i < prefix.size(); ++i) {
             if (prefix[i].kind != path[i].kind
-                || prefix[i].declaration != path[i].declaration) return false;
+                || prefix[i].declaration != path[i].declaration)
+                return false;
         }
         return true;
     };
     const auto tracked_ancestor = [&](SlotId slot_id) -> std::optional<SlotId> {
-        if (slot_id >= function.slots.size()) return std::nullopt;
+        if (slot_id >= function.slots.size())
+            return std::nullopt;
         const auto &slot = function.slots[slot_id];
         std::optional<SlotId> result;
         std::size_t depth = 0;
         for (const auto &candidate : function.slots) {
             if (!tracked[candidate.id] || candidate.root_kind != slot.root_kind
                 || candidate.root_declaration != slot.root_declaration
-                || !is_prefix(candidate.projections, slot.projections)) continue;
+                || !is_prefix(candidate.projections, slot.projections))
+                continue;
             if (!result.has_value() || candidate.projections.size() > depth) {
                 result = candidate.id;
                 depth = candidate.projections.size();
@@ -282,7 +302,8 @@ bool BorrowChecker::check_function(MirFunction &function)
         return result;
     };
     const auto set_tree_state = [&](OwnerStates &state, SlotId base, OwnerState value) {
-        if (base >= function.slots.size()) return;
+        if (base >= function.slots.size())
+            return;
         const auto &slot = function.slots[base];
         for (const auto &candidate : function.slots) {
             if (candidate.id < state.size() && tracked[candidate.id]
@@ -295,24 +316,31 @@ bool BorrowChecker::check_function(MirFunction &function)
     };
     const auto borrow_carrier = [&](TypeId type_id, const auto &self,
                                     std::unordered_set<TypeId> &visiting) -> bool {
-        if (type_id >= program_->types.size() || !visiting.insert(type_id).second) return false;
+        if (type_id >= program_->types.size() || !visiting.insert(type_id).second)
+            return false;
         const auto &type = program_->types[type_id];
         if (type.expression.kind == TypeExpr::Kind::Borrow
-            || type.expression.kind == TypeExpr::Kind::MutableBorrow) return true;
+            || type.expression.kind == TypeExpr::Kind::MutableBorrow)
+            return true;
         if (type.expression.kind == TypeExpr::Kind::Pointer
             || (type.declaration_kind == TypeDecl::Kind::NewType
                 && type.has_copy_marker && !type.underlying.has_value())
             || type.expression.kind == TypeExpr::Kind::Unit
-            || type.expression.kind == TypeExpr::Kind::Never) return false;
-        if (type.underlying.has_value() && self(*type.underlying, self, visiting)) return true;
+            || type.expression.kind == TypeExpr::Kind::Never)
+            return false;
+        if (type.underlying.has_value() && self(*type.underlying, self, visiting))
+            return true;
         for (const auto &field : type.fields) {
             auto nested = visiting;
-            if (self(field.type, self, nested)) return true;
+            if (self(field.type, self, nested))
+                return true;
         }
         for (const auto &variant : type.variants) {
-            if (!variant.payload.has_value()) continue;
+            if (!variant.payload.has_value())
+                continue;
             auto nested = visiting;
-            if (self(*variant.payload, self, nested)) return true;
+            if (self(*variant.payload, self, nested))
+                return true;
         }
         return false;
     };
@@ -353,19 +381,23 @@ bool BorrowChecker::check_function(MirFunction &function)
                 return instruction.slots[i];
             };
             const auto validate_live = [&](SlotId slot_id, bool drop = false) {
-                if (slot_id >= function.slots.size()) return;
+                if (slot_id >= function.slots.size())
+                    return;
                 const auto owner = tracked_ancestor(slot_id);
-                if (!owner.has_value() || state[*owner] == OwnerState::Live) return;
+                if (!owner.has_value() || state[*owner] == OwnerState::Live)
+                    return;
                 const auto state_name = state[*owner] == OwnerState::Moved ? "moved"
-                    : state[*owner] == OwnerState::Dropped ? "dropped" : "uninitialized";
+                    : state[*owner] == OwnerState::Dropped                 ? "dropped"
+                                                                           : "uninitialized";
                 const auto action = drop ? "cannot drop" : "use of";
                 report(function.id, block.id, instruction.span,
                     std::string(action) + " " + state_name + " value `" + slot_name(*owner) + "`");
             };
             if (instruction.opcode != MirOpcode::Initialize
                 && instruction.opcode != MirOpcode::Assign) {
-                for (const auto slot : instruction.slots) validate_live(slot,
-                    instruction.opcode == MirOpcode::Drop);
+                for (const auto slot : instruction.slots)
+                    validate_live(slot,
+                        instruction.opcode == MirOpcode::Drop);
             }
             if (instruction.opcode == MirOpcode::Move) {
                 const auto source = get_slot(0);
@@ -385,7 +417,8 @@ bool BorrowChecker::check_function(MirFunction &function)
                 }
             } else if (instruction.opcode == MirOpcode::Read) {
                 const auto source = get_slot(0);
-                if (source.has_value()) validate_live(*source);
+                if (source.has_value())
+                    validate_live(*source);
             } else if (instruction.opcode == MirOpcode::Initialize) {
                 if (!instruction.slots.empty()) {
                     const auto source = instruction.slots.front();
@@ -431,7 +464,8 @@ bool BorrowChecker::check_function(MirFunction &function)
                 || instruction.opcode == MirOpcode::Release) {
                 const auto target = get_slot(0);
                 if (target.has_value()) {
-                    if (tracked[*target]) set_tree_state(state, *target, OwnerState::Dropped);
+                    if (tracked[*target])
+                        set_tree_state(state, *target, OwnerState::Dropped);
                 }
             } else if (instruction.opcode == MirOpcode::ConstructStruct
                 || instruction.opcode == MirOpcode::ConstructEnum
@@ -467,7 +501,8 @@ bool BorrowChecker::check_function(MirFunction &function)
             for (const auto operand : block.terminator->operands) {
                 const auto slot = value_destinations.find(operand);
                 if (slot != value_destinations.end() && slot->second < tracked.size()
-                && tracked[slot->second]) set_tree_state(state, slot->second, OwnerState::Moved);
+                    && tracked[slot->second])
+                    set_tree_state(state, slot->second, OwnerState::Moved);
             }
         }
 
@@ -512,7 +547,7 @@ bool BorrowChecker::check_function(MirFunction &function)
                     }
                     if (merged[slot.id] != edge_state[slot.id]) {
                         const bool both_consumed = (merged[slot.id] == OwnerState::Moved
-                                && edge_state[slot.id] == OwnerState::Dropped)
+                                                       && edge_state[slot.id] == OwnerState::Dropped)
                             || (merged[slot.id] == OwnerState::Dropped
                                 && edge_state[slot.id] == OwnerState::Moved);
                         if (both_consumed) {
@@ -520,7 +555,7 @@ bool BorrowChecker::check_function(MirFunction &function)
                             continue;
                         }
                         const auto message = edge.kind == MirEdgeKind::LoopBack
-                            || edge.kind == MirEdgeKind::Continue
+                                || edge.kind == MirEdgeKind::Continue
                             ? "Owner state differs across a `while` back edge"
                             : "Owner state differs between `if` branches";
                         report(function.id, edge.target, edge.span, message);
@@ -569,9 +604,11 @@ bool BorrowChecker::check_function(MirFunction &function)
         borrow_slot[slot.id] = carries_borrow(slot.type);
     }
     const auto carrier_slot = [&](SlotId slot) -> std::optional<SlotId> {
-        if (slot >= function.slots.size()) return std::nullopt;
+        if (slot >= function.slots.size())
+            return std::nullopt;
         const auto root = root_slot(function.slots[slot]);
-        if (root.has_value() && borrow_slot[*root]) return root;
+        if (root.has_value() && borrow_slot[*root])
+            return root;
         return borrow_slot[slot] ? std::optional<SlotId> { slot } : std::nullopt;
     };
 
@@ -581,21 +618,24 @@ bool BorrowChecker::check_function(MirFunction &function)
         const auto &block = function.blocks[index];
         for (const auto &instruction : block.instructions) {
             for (const auto slot : instruction.slots) {
-                if (slot >= borrow_slot.size()) continue;
+                if (slot >= borrow_slot.size())
+                    continue;
                 const auto root = root_slot(function.slots[slot]);
                 for (const auto slot : { std::optional<SlotId> { slot }, root }) {
                     if (slot.has_value() && *slot < borrow_slot.size() && borrow_slot[*slot]
-                        && !def[index].contains(*slot)) use[index].insert(*slot);
+                        && !def[index].contains(*slot))
+                        use[index].insert(*slot);
                 }
             }
             if (instruction.destination.has_value()
                 && *instruction.destination < borrow_slot.size()) {
-                if (const auto slot = carrier_slot(*instruction.destination)) def[index].insert(*slot);
+                if (const auto slot = carrier_slot(*instruction.destination))
+                    def[index].insert(*slot);
             }
             if (instruction.opcode == MirOpcode::Move && !instruction.slots.empty()
-                && instruction.slots.front() < borrow_slot.size()
-                ) {
-                if (const auto slot = carrier_slot(instruction.slots.front())) def[index].insert(*slot);
+                && instruction.slots.front() < borrow_slot.size()) {
+                if (const auto slot = carrier_slot(instruction.slots.front()))
+                    def[index].insert(*slot);
             }
         }
     }
@@ -616,7 +656,8 @@ bool BorrowChecker::check_function(MirFunction &function)
             }
             SlotSet next_in = use[index];
             for (const auto slot : next_out) {
-                if (!def[index].contains(slot)) next_in.insert(slot);
+                if (!def[index].contains(slot))
+                    next_in.insert(slot);
             }
             if (next_in != live_in[index] || next_out != live_out[index]) {
                 live_in[index] = std::move(next_in);
@@ -644,12 +685,14 @@ bool BorrowChecker::check_function(MirFunction &function)
     };
     const auto source_paths_for = [&](SlotId slot, const LoanState &state) {
         std::vector<SlotPath> paths;
-        if (slot >= function.slots.size()) return paths;
+        if (slot >= function.slots.size())
+            return paths;
         const auto carrier = carrier_slot(slot);
         if (carrier.has_value() && !state[*carrier].empty()) {
             for (const auto origin : state[*carrier]) {
                 const auto found = loan_info.find(origin);
-                if (found == loan_info.end()) continue;
+                if (found == loan_info.end())
+                    continue;
                 for (auto path : found->second.sources) {
                     const auto &projections = function.slots[slot].projections;
                     path.projections.insert(path.projections.end(), projections.begin(),
@@ -658,32 +701,35 @@ bool BorrowChecker::check_function(MirFunction &function)
                 }
             }
         }
-        if (paths.empty()) paths.push_back(path_for_slot(slot));
+        if (paths.empty())
+            paths.push_back(path_for_slot(slot));
         return paths;
     };
     std::unordered_map<ValueId, LoanSet> value_loans;
     std::unordered_map<ValueId, std::vector<SlotPath>> value_paths;
     const auto projection_matches = [](const std::vector<LocationProjection> &actual,
-                                       const std::vector<LocationProjection> &required) {
-        if (required.empty()) return true;
-        if (actual.size() < required.size()) return false;
-        const auto offset = actual.size() - required.size();
+                                        const std::vector<LocationProjection> &required) {
+        if (required.empty())
+            return true;
+        if (actual.size() < required.size())
+            return false;
+        const auto offset = static_cast<std::ptrdiff_t>(actual.size() - required.size());
         return std::equal(required.begin(), required.end(), actual.begin() + offset);
     };
     std::vector<std::optional<LoanState>> loan_in(function.blocks.size());
     loan_in[block_index.at(0)] = LoanState(function.slots.size());
     ValueId external_loan = std::numeric_limits<ValueId>::max();
     for (std::size_t parameter_index = 0;
-         parameter_index < function.parameter_slots.size(); ++parameter_index) {
+        parameter_index < function.parameter_slots.size(); ++parameter_index) {
         const auto slot = function.parameter_slots[parameter_index];
         if (slot >= function.slots.size() || function.slots[slot].type >= program_->types.size()) {
             continue;
         }
         const auto kind = program_->types[function.slots[slot].type].expression.kind;
-        if (kind != TypeExpr::Kind::Borrow && kind != TypeExpr::Kind::MutableBorrow) continue;
+        if (kind != TypeExpr::Kind::Borrow && kind != TypeExpr::Kind::MutableBorrow)
+            continue;
         const auto id = external_loan--;
-        loan_info.emplace(id, LoanInfo { { path_for_slot(slot) },
-            kind == TypeExpr::Kind::MutableBorrow });
+        loan_info.emplace(id, LoanInfo { { path_for_slot(slot) }, kind == TypeExpr::Kind::MutableBorrow });
         value_paths[id] = { path_for_slot(slot) };
         (*loan_in[block_index.at(0)])[slot].insert(id);
     }
@@ -703,18 +749,17 @@ bool BorrowChecker::check_function(MirFunction &function)
                     if (summary != dependency_summaries_.end()) {
                         for (const auto &entry : summary->second) {
                             for (const auto &source : entry.sources) {
-                                if (source.parameter >= instruction.operands.size()) continue;
+                                if (source.parameter >= instruction.operands.size())
+                                    continue;
                                 const auto found = value_loans.find(
                                     instruction.operands[source.parameter]);
                                 if (found != value_loans.end()) {
                                     for (const auto origin : found->second) {
                                         const auto info = loan_info.find(origin);
-                                        if (info == loan_info.end() || std::any_of(
-                                                info->second.sources.begin(), info->second.sources.end(),
-                                                [&](const auto &path) {
-                                                    return projection_matches(path.projections,
-                                                        source.projections);
-                                                })) {
+                                        if (info == loan_info.end() || std::any_of(info->second.sources.begin(), info->second.sources.end(), [&](const auto &path) {
+                                                return projection_matches(path.projections,
+                                                    source.projections);
+                                            })) {
                                             origins.insert(origin);
                                         }
                                     }
@@ -748,15 +793,12 @@ bool BorrowChecker::check_function(MirFunction &function)
                     || instruction.opcode == MirOpcode::ReborrowMutable)
                 && instruction.result.has_value() && !instruction.slots.empty()) {
                 const auto id = *instruction.result;
-                loan_info.insert_or_assign(id, LoanInfo {
-                    source_paths_for(instruction.slots.front(), state),
-                    instruction.opcode == MirOpcode::BorrowMutable
-                        || instruction.opcode == MirOpcode::ReborrowMutable });
+                loan_info.insert_or_assign(id, LoanInfo { source_paths_for(instruction.slots.front(), state), instruction.opcode == MirOpcode::BorrowMutable || instruction.opcode == MirOpcode::ReborrowMutable });
                 value_paths[id] = loan_info[id].sources;
                 origins.insert(id);
             } else if ((instruction.opcode == MirOpcode::Read
-                    || instruction.opcode == MirOpcode::Copy
-                    || instruction.opcode == MirOpcode::Move)
+                           || instruction.opcode == MirOpcode::Copy
+                           || instruction.opcode == MirOpcode::Move)
                 && instruction.result.has_value() && !instruction.slots.empty()) {
                 const auto source = instruction.slots.front();
                 if (const auto slot = carrier_slot(source)) {
@@ -782,24 +824,24 @@ bool BorrowChecker::check_function(MirFunction &function)
             if ((instruction.opcode == MirOpcode::Initialize
                     || instruction.opcode == MirOpcode::Assign)
                 && instruction.destination.has_value()
-                && *instruction.destination < state.size()
-                ) {
+                && *instruction.destination < state.size()) {
                 if (const auto slot = carrier_slot(*instruction.destination)) {
                     state[*slot] = std::move(origins);
                 }
             }
             if (instruction.opcode == MirOpcode::Move && !instruction.slots.empty()
-                && instruction.slots.front() < state.size()
-                ) {
+                && instruction.slots.front() < state.size()) {
                 if (const auto slot = carrier_slot(instruction.slots.front())) {
                     state[*slot].clear();
                 }
             }
         }
-        if (!function.blocks[index].terminator.has_value()) continue;
+        if (!function.blocks[index].terminator.has_value())
+            continue;
         for (const auto &edge : function.blocks[index].terminator->successors) {
             const auto found = block_index.find(edge.target);
-            if (found == block_index.end()) continue;
+            if (found == block_index.end())
+                continue;
             const auto successor = found->second;
             bool changed = false;
             if (!loan_in[successor].has_value()) {
@@ -825,7 +867,7 @@ bool BorrowChecker::check_function(MirFunction &function)
         || (function.return_type < program_->types.size()
             && program_->types[function.return_type].expression.kind == TypeExpr::Kind::Named
             && std::find(function.type_parameters.begin(), function.type_parameters.end(),
-                program_->types[function.return_type].expression.name)
+                   program_->types[function.return_type].expression.name)
                 != function.type_parameters.end());
     const auto source_slot_for_value = [&](ValueId value) -> std::optional<SlotId> {
         for (const auto &candidate_block : function.blocks) {
@@ -839,9 +881,11 @@ bool BorrowChecker::check_function(MirFunction &function)
     };
     for (const auto &block : function.blocks) {
         if (!block.terminator.has_value()
-            || block.terminator->kind != MirTerminatorKind::Return) continue;
+            || block.terminator->kind != MirTerminatorKind::Return)
+            continue;
         for (const auto value : block.terminator->operands) {
-            if (!returns_borrow) continue;
+            if (!returns_borrow)
+                continue;
             const auto origins = value_loans.find(value);
             if (origins == value_loans.end() || origins->second.empty()) {
                 // A symbolic type parameter can be instantiated with a Borrow
@@ -859,20 +903,19 @@ bool BorrowChecker::check_function(MirFunction &function)
                     const auto parameter = root == function.slots.end()
                         ? function.parameter_slots.end()
                         : std::find(function.parameter_slots.begin(),
-                            function.parameter_slots.end(), root->id);
+                              function.parameter_slots.end(), root->id);
                     const bool symbolic_parameter = root != function.slots.end()
                         && root->type < program_->types.size()
                         && program_->types[root->type].expression.kind == TypeExpr::Kind::Named
                         && std::find(function.type_parameters.begin(),
-                            function.type_parameters.end(),
-                            program_->types[root->type].expression.name)
+                               function.type_parameters.end(),
+                               program_->types[root->type].expression.name)
                             != function.type_parameters.end();
                     if (parameter != function.parameter_slots.end() && symbolic_parameter) {
                         for (const auto &guard : guard_paths(block.id)) {
                             MirDependencySummaryEntry entry;
                             entry.result_projections = slot.projections;
-                            entry.sources.push_back({
-                                static_cast<std::size_t>(parameter - function.parameter_slots.begin()),
+                            entry.sources.push_back({ static_cast<std::size_t>(parameter - function.parameter_slots.begin()),
                                 slot.projections, guard });
                             if (std::find(next_summary.begin(), next_summary.end(), entry)
                                 == next_summary.end()) {
@@ -904,10 +947,11 @@ bool BorrowChecker::check_function(MirFunction &function)
                     const auto parameter = root == function.slots.end()
                         ? function.parameter_slots.end()
                         : std::find(function.parameter_slots.begin(),
-                            function.parameter_slots.end(), root->id);
+                              function.parameter_slots.end(), root->id);
                     const auto source_kind = root != function.slots.end()
-                        && root->type < program_->types.size()
-                        ? program_->types[root->type].expression.kind : TypeExpr::Kind::Named;
+                            && root->type < program_->types.size()
+                        ? program_->types[root->type].expression.kind
+                        : TypeExpr::Kind::Named;
                     if (parameter != function.parameter_slots.end()
                         && (source_kind == TypeExpr::Kind::Borrow
                             || source_kind == TypeExpr::Kind::MutableBorrow)) {
@@ -934,7 +978,7 @@ bool BorrowChecker::check_function(MirFunction &function)
         }
     }
     if (final_pass_ && returned_borrow_without_source) {
-        report(function.id, 0, {}, "returned Borrow dependency cannot be proven");
+        report(function.id, 0, { }, "returned Borrow dependency cannot be proven");
     }
     const auto old_summary = dependency_summaries_[function.id];
     const bool summary_changed = old_summary != next_summary;
@@ -954,7 +998,8 @@ bool BorrowChecker::check_function(MirFunction &function)
                         && slot.root_declaration == source.root_declaration
                         && slot.projections.empty();
                 });
-            if (root != function.slots.end()) fact.source = root->id;
+            if (root != function.slots.end())
+                fact.source = root->id;
             fact.source_projections = source.projections;
             for (const auto &dependency : info.sources) {
                 const auto dependency_root = std::find_if(function.slots.begin(),
@@ -985,15 +1030,20 @@ bool BorrowChecker::check_function(MirFunction &function)
             const auto &instruction = function.blocks[index].instructions[instruction_index];
             if (instruction.destination.has_value()
                 && *instruction.destination < borrow_slot.size()
-                && borrow_slot[*instruction.destination]) live.erase(*instruction.destination);
+                && borrow_slot[*instruction.destination])
+                live.erase(*instruction.destination);
             if (instruction.opcode == MirOpcode::Move && !instruction.slots.empty()
                 && instruction.slots.front() < borrow_slot.size()
-                && borrow_slot[instruction.slots.front()]) live.erase(instruction.slots.front());
+                && borrow_slot[instruction.slots.front()])
+                live.erase(instruction.slots.front());
             for (const auto slot : instruction.slots) {
-                if (slot >= borrow_slot.size()) continue;
+                if (slot >= borrow_slot.size())
+                    continue;
                 const auto root = root_slot(function.slots[slot]);
-                if (borrow_slot[slot]) live.insert(slot);
-                if (root.has_value() && borrow_slot[*root]) live.insert(*root);
+                if (borrow_slot[slot])
+                    live.insert(slot);
+                if (root.has_value() && borrow_slot[*root])
+                    live.insert(*root);
             }
             live_before[index][instruction_index] = live;
         }
@@ -1010,13 +1060,13 @@ bool BorrowChecker::check_function(MirFunction &function)
         }
         for (const auto &block : function.blocks) {
             for (std::size_t instruction_index = 0;
-                 instruction_index < block.instructions.size(); ++instruction_index) {
+                instruction_index < block.instructions.size(); ++instruction_index) {
                 const auto &instruction = block.instructions[instruction_index];
                 if (instruction.result == value && !fact.definition.has_value()) {
                     fact.definition = std::pair { block.id, instruction_index };
                 }
                 if (std::find(instruction.operands.begin(), instruction.operands.end(), value)
-                        != instruction.operands.end()) {
+                    != instruction.operands.end()) {
                     fact.last_use = std::pair { block.id, instruction_index };
                 }
             }
@@ -1027,7 +1077,7 @@ bool BorrowChecker::check_function(MirFunction &function)
                 }
                 for (const auto &edge : block.terminator->successors) {
                     if (std::find(edge.arguments.begin(), edge.arguments.end(), value)
-                            != edge.arguments.end()) {
+                        != edge.arguments.end()) {
                         fact.last_use = std::pair { block.id, block.instructions.size() };
                     }
                 }
@@ -1037,17 +1087,22 @@ bool BorrowChecker::check_function(MirFunction &function)
 
     const auto overlaps_loan = [&](SlotId slot, const LoanInfo &loan) {
         return std::any_of(loan.sources.begin(), loan.sources.end(), [&](const SlotPath &path) {
-            if (slot >= function.slots.size()) return true;
+            if (slot >= function.slots.size())
+                return true;
             const auto access = path_for_slot(slot);
             if (access.root_kind != path.root_kind
-                || access.root_declaration != path.root_declaration) return false;
+                || access.root_declaration != path.root_declaration)
+                return false;
             const auto shared = std::min(access.projections.size(), path.projections.size());
             for (std::size_t index = 0; index < shared; ++index) {
                 const auto &a = access.projections[index];
                 const auto &b = path.projections[index];
-                if (a.kind != b.kind) return true;
-                if (a.kind == LocationProjection::Kind::EnumPayload) return true;
-                if (a.declaration != b.declaration) return false;
+                if (a.kind != b.kind)
+                    return true;
+                if (a.kind == LocationProjection::Kind::EnumPayload)
+                    return true;
+                if (a.declaration != b.declaration)
+                    return false;
             }
             return true;
         });
@@ -1062,9 +1117,12 @@ bool BorrowChecker::check_function(MirFunction &function)
                 for (std::size_t index = 0; index < shared; ++index) {
                     const auto &x = a.projections[index];
                     const auto &y = b.projections[index];
-                    if (x.kind != y.kind) return true;
-                    if (x.kind == LocationProjection::Kind::EnumPayload) return true;
-                    if (x.declaration != y.declaration) return false;
+                    if (x.kind != y.kind)
+                        return true;
+                    if (x.kind == LocationProjection::Kind::EnumPayload)
+                        return true;
+                    if (x.declaration != y.declaration)
+                        return false;
                 }
                 return true;
             });
@@ -1114,16 +1172,19 @@ bool BorrowChecker::check_function(MirFunction &function)
                     std::optional<SlotId> target;
                     if (!instruction.operands.empty()) {
                         const auto found = raw_value_targets.find(instruction.operands.front());
-                        if (found != raw_value_targets.end()) target = found->second;
+                        if (found != raw_value_targets.end())
+                            target = found->second;
                     }
                     state[destination] = target;
                 }
             }
         }
-        if (!function.blocks[index].terminator.has_value()) continue;
+        if (!function.blocks[index].terminator.has_value())
+            continue;
         for (const auto &edge : function.blocks[index].terminator->successors) {
             const auto found = block_index.find(edge.target);
-            if (found == block_index.end()) continue;
+            if (found == block_index.end())
+                continue;
             const auto successor = found->second;
             bool changed = false;
             if (!raw_in[successor].has_value()) {
@@ -1146,16 +1207,18 @@ bool BorrowChecker::check_function(MirFunction &function)
     }
 
     for (std::size_t index = 0; index < function.blocks.size(); ++index) {
-        if (!loan_in[index].has_value()) continue;
+        if (!loan_in[index].has_value())
+            continue;
         auto state = *loan_in[index];
         const auto &block = function.blocks[index];
         for (std::size_t instruction_index = 0;
-             instruction_index < block.instructions.size(); ++instruction_index) {
+            instruction_index < block.instructions.size(); ++instruction_index) {
             const auto &instruction = block.instructions[instruction_index];
             LoanSet active;
             const auto &live = live_before[index][instruction_index];
             for (const auto slot : live) {
-                if (slot < state.size()) active.insert(state[slot].begin(), state[slot].end());
+                if (slot < state.size())
+                    active.insert(state[slot].begin(), state[slot].end());
             }
             const auto source = instruction.slots.empty()
                 ? std::optional<SlotId> { }
@@ -1166,27 +1229,30 @@ bool BorrowChecker::check_function(MirFunction &function)
                     through_loans = state[*slot];
                 }
             }
-            if (check_unsafe_ && (instruction.opcode == MirOpcode::RawRead
-                    || instruction.opcode == MirOpcode::RawWrite)) {
+            if (check_unsafe_ && (instruction.opcode == MirOpcode::RawRead || instruction.opcode == MirOpcode::RawWrite)) {
                 std::optional<SlotId> raw_target;
                 if (!instruction.operands.empty()) {
                     const auto found = raw_value_targets.find(instruction.operands.front());
-                    if (found != raw_value_targets.end()) raw_target = found->second;
+                    if (found != raw_value_targets.end())
+                        raw_target = found->second;
                 }
                 if (!raw_target.has_value() && !instruction.operands.empty()) {
                     std::unordered_set<ValueId> visiting_values;
                     const auto trace_value = [&](ValueId value, const auto &self)
                         -> std::optional<SlotId> {
-                        if (!visiting_values.insert(value).second) return std::nullopt;
+                        if (!visiting_values.insert(value).second)
+                            return std::nullopt;
                         const auto known = raw_value_targets.find(value);
                         if (known != raw_value_targets.end() && known->second.has_value()) {
                             return known->second;
                         }
                         for (const auto &candidate_block : function.blocks) {
                             for (const auto &candidate : candidate_block.instructions) {
-                                if (candidate.result != value) continue;
+                                if (candidate.result != value)
+                                    continue;
                                 if (candidate.opcode == MirOpcode::AddressOf
-                                    && !candidate.slots.empty()) return candidate.slots.front();
+                                    && !candidate.slots.empty())
+                                    return candidate.slots.front();
                                 if ((candidate.opcode == MirOpcode::Read
                                         || candidate.opcode == MirOpcode::Copy
                                         || candidate.opcode == MirOpcode::Move)
@@ -1206,7 +1272,8 @@ bool BorrowChecker::check_function(MirFunction &function)
                                     }
                                 }
                                 for (const auto operand : candidate.operands) {
-                                    if (auto result = self(operand, self)) return result;
+                                    if (auto result = self(operand, self))
+                                        return result;
                                 }
                             }
                         }
@@ -1216,7 +1283,8 @@ bool BorrowChecker::check_function(MirFunction &function)
                 }
                 if (!raw_target.has_value()) {
                     function.raw_pointer_facts.push_back({ instruction.operands.empty() ? 0
-                        : instruction.operands.front(), std::nullopt, false,
+                                                                                        : instruction.operands.front(),
+                        std::nullopt, false,
                         "source cannot be traced", instruction.span });
                     report(function.id, block.id, instruction.span,
                         active.empty()
@@ -1234,23 +1302,23 @@ bool BorrowChecker::check_function(MirFunction &function)
                             raw_target, false, "Borrow conflict", instruction.span });
                         report(function.id, block.id, instruction.span,
                             "-check-unsafe cannot prove raw-pointer access is Borrow-compatible");
-                    }
-                    else {
+                    } else {
                         function.raw_pointer_facts.push_back({ instruction.operands.front(),
                             raw_target, true, "address, validity, layout, alignment, and alias facts proven",
                             instruction.span });
                     }
                 }
             }
-            if (!check_unsafe_ && (instruction.opcode == MirOpcode::RawRead
-                    || instruction.opcode == MirOpcode::RawWrite)) {
+            if (!check_unsafe_ && (instruction.opcode == MirOpcode::RawRead || instruction.opcode == MirOpcode::RawWrite)) {
                 std::optional<SlotId> target;
                 if (!instruction.operands.empty()) {
                     const auto found = raw_value_targets.find(instruction.operands.front());
-                    if (found != raw_value_targets.end()) target = found->second;
+                    if (found != raw_value_targets.end())
+                        target = found->second;
                 }
                 function.raw_pointer_facts.push_back({ instruction.operands.empty() ? 0
-                    : instruction.operands.front(), target, false,
+                                                                                    : instruction.operands.front(),
+                    target, false,
                     "not checked because -check-unsafe is disabled", instruction.span });
             }
             const bool creates_loan = instruction.opcode == MirOpcode::BorrowShared
@@ -1261,11 +1329,14 @@ bool BorrowChecker::check_function(MirFunction &function)
                 const bool mutable_ = instruction.opcode == MirOpcode::BorrowMutable
                     || instruction.opcode == MirOpcode::ReborrowMutable;
                 const auto created = instruction.result.has_value()
-                    ? loan_info.find(*instruction.result) : loan_info.end();
+                    ? loan_info.find(*instruction.result)
+                    : loan_info.end();
                 for (const auto loan : active) {
-                    if (through_loans.contains(loan)) continue;
+                    if (through_loans.contains(loan))
+                        continue;
                     const auto existing = loan_info.find(loan);
-                    if (existing == loan_info.end()) continue;
+                    if (existing == loan_info.end())
+                        continue;
                     const bool overlap = created != loan_info.end()
                         ? loans_overlap(created->second, existing->second)
                         : overlaps_loan(*source, existing->second);
@@ -1283,13 +1354,13 @@ bool BorrowChecker::check_function(MirFunction &function)
                     || instruction.opcode == MirOpcode::WriteField
                     || instruction.opcode == MirOpcode::RawWrite;
                 for (const auto loan : active) {
-                    if (through_loans.contains(loan)) continue;
+                    if (through_loans.contains(loan))
+                        continue;
                     const auto existing = loan_info.find(loan);
                     if (existing != loan_info.end() && overlaps_loan(*source, existing->second)
                         && (writes || existing->second.mutable_)) {
                         report(function.id, block.id, instruction.span,
-                            writes && (instruction.opcode == MirOpcode::Drop
-                                    || instruction.opcode == MirOpcode::Release)
+                            writes && (instruction.opcode == MirOpcode::Drop || instruction.opcode == MirOpcode::Release)
                                 ? "cannot drop a value while a Borrow is active"
                                 : writes ? "assignment conflicts with an active Borrow"
                                          : "access conflicts with an active mutable Borrow");
@@ -1304,18 +1375,17 @@ bool BorrowChecker::check_function(MirFunction &function)
                 if (summary != dependency_summaries_.end()) {
                     for (const auto &entry : summary->second) {
                         for (const auto &source : entry.sources) {
-                            if (source.parameter >= instruction.operands.size()) continue;
+                            if (source.parameter >= instruction.operands.size())
+                                continue;
                             const auto found = value_loans.find(
                                 instruction.operands[source.parameter]);
                             if (found != value_loans.end()) {
                                 for (const auto origin : found->second) {
                                     const auto info = loan_info.find(origin);
-                                    if (info == loan_info.end() || std::any_of(
-                                            info->second.sources.begin(), info->second.sources.end(),
-                                            [&](const auto &path) {
-                                                return projection_matches(path.projections,
-                                                    source.projections);
-                                            })) {
+                                    if (info == loan_info.end() || std::any_of(info->second.sources.begin(), info->second.sources.end(), [&](const auto &path) {
+                                            return projection_matches(path.projections,
+                                                source.projections);
+                                        })) {
                                         origins.insert(origin);
                                     }
                                 }
@@ -1331,7 +1401,8 @@ bool BorrowChecker::check_function(MirFunction &function)
                     }
                 }
             }
-            if (creates_loan && instruction.result.has_value()) origins.insert(*instruction.result);
+            if (creates_loan && instruction.result.has_value())
+                origins.insert(*instruction.result);
             if ((instruction.opcode == MirOpcode::Initialize
                     || instruction.opcode == MirOpcode::Assign)
                 && instruction.destination.has_value()
@@ -1363,9 +1434,11 @@ bool BorrowChecker::check_function(MirFunction &function)
         }
         if (block.terminator.has_value()) {
             for (const auto &edge : block.terminator->successors) {
-                if (edge.kind != MirEdgeKind::LoopBack && edge.kind != MirEdgeKind::Continue) continue;
+                if (edge.kind != MirEdgeKind::LoopBack && edge.kind != MirEdgeKind::Continue)
+                    continue;
                 const auto target = block_index.find(edge.target);
-                if (target == block_index.end()) continue;
+                if (target == block_index.end())
+                    continue;
                 for (const auto slot : live_in[target->second]) {
                     if (slot < state.size() && !state[slot].empty()) {
                         report(function.id, block.id, edge.span,
@@ -1384,7 +1457,8 @@ void BorrowChecker::materialize_cleanup_for_function(MirFunction &function)
 {
     std::vector<bool> tracked(function.slots.size(), false);
     for (const auto &slot : function.slots) {
-        if (slot.id >= tracked.size()) continue;
+        if (slot.id >= tracked.size())
+            continue;
         const bool raw_projection = std::any_of(slot.projections.begin(), slot.projections.end(),
             [](const LocationProjection &projection) {
                 return projection.kind == LocationProjection::Kind::Dereference;
@@ -1406,7 +1480,8 @@ void BorrowChecker::materialize_cleanup_for_function(MirFunction &function)
     for (auto &block : function.blocks) {
         if (block.terminator.has_value()) {
             block.terminator->cleanup_block.reset();
-            for (auto &edge : block.terminator->successors) edge.cleanup_block.reset();
+            for (auto &edge : block.terminator->successors)
+                edge.cleanup_block.reset();
         }
     }
     std::uint32_t next_cleanup = 0;
@@ -1419,27 +1494,29 @@ void BorrowChecker::materialize_cleanup_for_function(MirFunction &function)
         }
     }
     const auto append_cleanup = [&](EdgeId edge_id, MirEdgeKind terminal,
-                                   std::optional<BlockId> continuation,
-                                   std::uint32_t max_depth, bool all_live,
-                                   const OwnerStates &state) {
+                                    std::optional<BlockId> continuation,
+                                    std::uint32_t max_depth, bool all_live,
+                                    const OwnerStates &state) {
         MirCleanupBlock cleanup;
         cleanup.id = next_cleanup++;
         cleanup.source_edge = edge_id;
         cleanup.continuation = continuation;
         cleanup.terminal_kind = terminal;
         const auto drop_function = [&](TypeId type_id, const auto &self,
-                                        std::unordered_set<TypeId> &visiting)
+                                       std::unordered_set<TypeId> &visiting)
             -> std::optional<FunctionId> {
             if (type_id >= program_->types.size() || !visiting.insert(type_id).second) {
                 return std::nullopt;
             }
             const auto &type = program_->types[type_id];
-            if (type.drop_function.has_value()) return type.drop_function;
-            if (type.underlying.has_value()) return self(*type.underlying, self, visiting);
+            if (type.drop_function.has_value())
+                return type.drop_function;
+            if (type.underlying.has_value())
+                return self(*type.underlying, self, visiting);
             return std::nullopt;
         };
         const auto slot_for_path = [&](const MirSlot &root,
-                                        const std::vector<LocationProjection> &path)
+                                       const std::vector<LocationProjection> &path)
             -> std::optional<SlotId> {
             const auto found = std::find_if(function.slots.begin(), function.slots.end(),
                 [&](const MirSlot &candidate) {
@@ -1452,10 +1529,11 @@ void BorrowChecker::materialize_cleanup_for_function(MirFunction &function)
                             });
                 });
             return found == function.slots.end() ? std::nullopt
-                                                   : std::optional<SlotId> { found->id };
+                                                 : std::optional<SlotId> { found->id };
         };
         const auto emit_destroy = [&](SlotId slot_id, const auto &self) -> void {
-            if (slot_id >= function.slots.size() || state[slot_id] != OwnerState::Live) return;
+            if (slot_id >= function.slots.size() || state[slot_id] != OwnerState::Live)
+                return;
             const auto &slot = function.slots[slot_id];
             std::unordered_set<TypeId> visiting;
             if (const auto drop = drop_function(slot.type, drop_function, visiting)) {
@@ -1471,7 +1549,8 @@ void BorrowChecker::materialize_cleanup_for_function(MirFunction &function)
                 && type->declaration_kind == TypeDecl::Kind::Struct) {
                 for (auto field = type->fields.rbegin(); field != type->fields.rend(); ++field) {
                     std::unordered_set<TypeId> owned_visiting;
-                    if (!is_heap_owned(*program_, field->type, owned_visiting, nullptr)) continue;
+                    if (!is_heap_owned(*program_, field->type, owned_visiting, nullptr))
+                        continue;
                     auto path = slot.projections;
                     path.push_back({ LocationProjection::Kind::Field, field->declaration });
                     if (const auto child = slot_for_path(function.slots[root_slot(slot).value_or(slot_id)], path)) {
@@ -1517,14 +1596,16 @@ void BorrowChecker::materialize_cleanup_for_function(MirFunction &function)
         const auto state_for = [&](const auto &facts) {
             OwnerStates state(function.slots.size(), OwnerState::Uninit);
             for (const auto &fact : facts) {
-                if (fact.slot < state.size()) state[fact.slot] = fact.state;
+                if (fact.slot < state.size())
+                    state[fact.slot] = fact.state;
             }
             return state;
         };
         const auto state = state_for(block.owner_exit_states);
         for (auto &edge : terminator.successors) {
             const auto *target = find_block(function, edge.target);
-            if (target == nullptr) continue;
+            if (target == nullptr)
+                continue;
             const auto edge_state = state_for(edge.owner_states);
             edge.cleanup_block = append_cleanup(edge.id, edge.kind, edge.target,
                 target->scope_depth, false, edge_state);
@@ -1550,7 +1631,8 @@ BorrowCheckResult BorrowChecker::check(MirProgram &program, bool check_unsafe)
     std::size_t iteration = 0;
     while (changed && iteration++ <= program.functions.size() + 1) {
         changed = false;
-        for (auto &function : program.functions) changed = check_function(function) || changed;
+        for (auto &function : program.functions)
+            changed = check_function(function) || changed;
     }
     final_pass_ = true;
     for (auto &function : program.functions) {
@@ -1563,7 +1645,8 @@ BorrowCheckResult BorrowChecker::materialize_cleanup(MirProgram &program)
 {
     program_ = &program;
     diagnostics_.clear();
-    for (auto &function : program.functions) materialize_cleanup_for_function(function);
+    for (auto &function : program.functions)
+        materialize_cleanup_for_function(function);
     return { std::move(diagnostics_) };
 }
 

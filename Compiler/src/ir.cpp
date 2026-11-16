@@ -5,9 +5,7 @@
 #include <algorithm>
 #include <functional>
 #include <limits>
-#include <sstream>
 #include <unordered_set>
-
 #include <utility>
 
 namespace ryo::compiler {
@@ -119,7 +117,7 @@ private:
     std::vector<LoopTargets> loops_;
     SourceSpan active_span_;
 
-    const HIRDeclaration *declaration(DeclarationId id) const
+    [[nodiscard]] const HIRDeclaration *declaration(DeclarationId id) const
     {
         const auto found = std::find_if(program_.declarations.begin(), program_.declarations.end(),
             [&](const auto &candidate) { return candidate.id == id; });

@@ -52,8 +52,9 @@ LLVM's poison-producing exceptional case.
 
 A MIR print operation lowers to type-directed formatting. The selected concrete
 type and its fields, active enum variant, or vector element type come from
-verified MIR and target layout. The generated code measures and fills a
-contiguous byte buffer, appends a newline, then makes one runtime output call.
+verified MIR and target layout. The generated code formats in one pass into a
+fixed-size buffer, writes full buffers as needed, appends a newline, and writes
+the remaining bytes. After a failed write, it makes no further output calls.
 The source-level contract is defined in [Print](print.md); the linked runtime
 interface is defined in [Runtime](runtime.md).
 

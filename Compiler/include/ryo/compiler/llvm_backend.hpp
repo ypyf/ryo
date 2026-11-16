@@ -278,6 +278,8 @@ private:
 
     Value *print_position_ = nullptr;
 
+    Value *print_failed_ = nullptr;
+
     std::unordered_map<ValueId, Value *> values_;
 
     std::unordered_map<ValueId, TypeId> value_type_ids_;

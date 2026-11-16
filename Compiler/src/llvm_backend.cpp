@@ -7,6 +7,12 @@ namespace ryo::compiler {
 
 using namespace llvm;
 
+namespace {
+
+constexpr std::uint64_t print_buffer_capacity = 4096;
+
+}
+
 LlvmBackend::LlvmBackend(const MirProgram &program, std::string requested_triple,
     OptLevel opt_level)
     : program_(program)
@@ -1380,18 +1386,52 @@ std::optional<TypeId> LlvmBackend::find_type_id(const TypeExpr &expression) cons
 
 void LlvmBackend::emit_print_bytes(Value *data, Value *length)
 {
-    auto *position = builder_.CreateLoad(builder_.getInt64Ty(), print_position_);
+    auto *start = builder_.GetInsertBlock();
     auto *copy = BasicBlock::Create(context_, "print.copy", current_function_);
+    auto *flush = BasicBlock::Create(context_, "print.flush", current_function_);
+    auto *advance = BasicBlock::Create(context_, "print.advance", current_function_);
     auto *done = BasicBlock::Create(context_, "print.copy.done", current_function_);
-    auto *has_bytes = builder_.CreateICmpNE(length, builder_.getInt64(0));
-    auto *has_buffer = builder_.CreateIsNotNull(print_buffer_);
-    builder_.CreateCondBr(builder_.CreateAnd(has_bytes, has_buffer), copy, done);
+    auto *failed = builder_.CreateLoad(builder_.getInt1Ty(), print_failed_);
+    builder_.CreateCondBr(builder_.CreateAnd(
+                              builder_.CreateICmpNE(length, builder_.getInt64(0)),
+                              builder_.CreateNot(failed)),
+        copy, done);
+
     builder_.SetInsertPoint(copy);
+    auto *remaining = builder_.CreatePHI(builder_.getInt64Ty(), 2);
+    auto *offset = builder_.CreatePHI(builder_.getInt64Ty(), 2);
+    remaining->addIncoming(length, start);
+    offset->addIncoming(builder_.getInt64(0), start);
+    auto *position = builder_.CreateLoad(builder_.getInt64Ty(), print_position_);
+    auto *available = builder_.CreateSub(builder_.getInt64(print_buffer_capacity), position);
+    auto *count = builder_.CreateSelect(builder_.CreateICmpULT(remaining, available),
+        remaining, available);
     auto *destination = builder_.CreateInBoundsGEP(builder_.getInt8Ty(), print_buffer_, position);
-    builder_.CreateMemCpy(destination, MaybeAlign(1), data, MaybeAlign(1), length);
-    builder_.CreateBr(done);
+    auto *source = builder_.CreateInBoundsGEP(builder_.getInt8Ty(), data, offset);
+    builder_.CreateMemCpy(destination, MaybeAlign(1), source, MaybeAlign(1), count);
+    auto *next_position = builder_.CreateAdd(position, count);
+    auto *next_remaining = builder_.CreateSub(remaining, count);
+    auto *next_offset = builder_.CreateAdd(offset, count);
+    builder_.CreateStore(next_position, print_position_);
+    builder_.CreateCondBr(
+        builder_.CreateICmpEQ(next_position, builder_.getInt64(print_buffer_capacity)),
+        flush, advance);
+
+    builder_.SetInsertPoint(flush);
+    auto *written = builder_.CreateCall(module_.getFunction("ryo_write_stdout"),
+        { print_buffer_, builder_.getInt64(print_buffer_capacity) });
+    builder_.CreateStore(builder_.CreateNot(written), print_failed_);
+    builder_.CreateStore(builder_.getInt64(0), print_position_);
+    builder_.CreateBr(advance);
+
+    builder_.SetInsertPoint(advance);
+    auto *can_continue = builder_.CreateAnd(
+        builder_.CreateICmpNE(next_remaining, builder_.getInt64(0)),
+        builder_.CreateNot(builder_.CreateLoad(builder_.getInt1Ty(), print_failed_)));
+    builder_.CreateCondBr(can_continue, copy, done);
+    remaining->addIncoming(next_remaining, advance);
+    offset->addIncoming(next_offset, advance);
     builder_.SetInsertPoint(done);
-    builder_.CreateStore(builder_.CreateAdd(position, length), print_position_);
 }
 
 void LlvmBackend::emit_print_text(std::string_view text)
@@ -1548,7 +1588,7 @@ void LlvmBackend::emit_print_string(Value *value, bool nested)
 void LlvmBackend::emit_print_child(TypeId type, Value *value, bool nested)
 {
     builder_.CreateCall(print_function(type, nested),
-        { coerce(value, argument_type(type)), print_buffer_, print_position_ });
+        { coerce(value, argument_type(type)), print_buffer_, print_position_, print_failed_ });
 }
 
 Function *LlvmBackend::print_function(TypeId type, bool nested)
@@ -1558,7 +1598,7 @@ Function *LlvmBackend::print_function(TypeId type, bool nested)
         return found->second;
     auto *signature = FunctionType::get(builder_.getVoidTy(),
         { argument_type(type), PointerType::getUnqual(context_),
-            PointerType::getUnqual(context_) }, false);
+            PointerType::getUnqual(context_), PointerType::getUnqual(context_) }, false);
     auto *function = Function::Create(signature, GlobalValue::InternalLinkage,
         "ryo_print_" + std::to_string(type) + (nested ? "_nested" : ""), module_);
     print_functions_.emplace(key, function);
@@ -1566,17 +1606,20 @@ Function *LlvmBackend::print_function(TypeId type, bool nested)
     auto *previous = current_function_;
     auto *previous_buffer = print_buffer_;
     auto *previous_position = print_position_;
+    auto *previous_failed = print_failed_;
     current_function_ = function;
     builder_.SetInsertPoint(BasicBlock::Create(context_, "entry", function));
     auto argument = function->arg_begin();
     auto *data = &*argument++;
     print_buffer_ = &*argument++;
     print_position_ = &*argument++;
+    print_failed_ = &*argument++;
     emit_print_value(type, data, nested);
     builder_.CreateRetVoid();
     current_function_ = previous;
     print_buffer_ = previous_buffer;
     print_position_ = previous_position;
+    print_failed_ = previous_failed;
     return function;
 }
 
@@ -1920,24 +1963,39 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                 source = typed_value(instruction.operands.front(), source_type);
             if (source != nullptr) {
                 auto *saved_stack = builder_.CreateStackSave();
-                auto *position = builder_.CreateAlloca(builder_.getInt64Ty(), nullptr,
-                    "print.length");
-                builder_.CreateStore(builder_.getInt64(0), position);
-                auto *formatter = print_function(source_type, false);
-                builder_.CreateCall(formatter,
-                    { source, ConstantPointerNull::get(PointerType::getUnqual(context_)),
-                        position });
-                auto *length = builder_.CreateLoad(builder_.getInt64Ty(), position);
-                auto *total = builder_.CreateAdd(length, builder_.getInt64(1));
-                auto *buffer = builder_.CreateAlloca(builder_.getInt8Ty(), total,
+                auto *buffer = builder_.CreateAlloca(
+                    ArrayType::get(builder_.getInt8Ty(), print_buffer_capacity), nullptr,
                     "print.buffer");
+                auto *position = builder_.CreateAlloca(builder_.getInt64Ty(), nullptr,
+                    "print.position");
+                auto *failed = builder_.CreateAlloca(builder_.getInt1Ty(), nullptr,
+                    "print.failed");
                 builder_.CreateStore(builder_.getInt64(0), position);
-                builder_.CreateCall(formatter, { source, buffer, position });
-                auto *end = builder_.CreateLoad(builder_.getInt64Ty(), position);
-                builder_.CreateStore(builder_.getInt8('\n'),
-                    builder_.CreateInBoundsGEP(builder_.getInt8Ty(), buffer, end));
+                builder_.CreateStore(builder_.getFalse(), failed);
+                auto *formatter = print_function(source_type, false);
+                builder_.CreateCall(formatter, { source, buffer, position, failed });
+                auto *previous_buffer = print_buffer_;
+                auto *previous_position = print_position_;
+                auto *previous_failed = print_failed_;
+                print_buffer_ = buffer;
+                print_position_ = position;
+                print_failed_ = failed;
+                emit_print_text("\n");
+                print_buffer_ = previous_buffer;
+                print_position_ = previous_position;
+                print_failed_ = previous_failed;
+                auto *remaining = builder_.CreateLoad(builder_.getInt64Ty(), position);
+                auto *flush = BasicBlock::Create(context_, "print.final.flush", current_function_);
+                auto *done = BasicBlock::Create(context_, "print.final.done", current_function_);
+                builder_.CreateCondBr(builder_.CreateAnd(
+                                          builder_.CreateICmpNE(remaining, builder_.getInt64(0)),
+                                          builder_.CreateNot(builder_.CreateLoad(builder_.getInt1Ty(), failed))),
+                    flush, done);
+                builder_.SetInsertPoint(flush);
                 builder_.CreateCall(module_.getFunction("ryo_write_stdout"),
-                    { buffer, total });
+                    { buffer, remaining });
+                builder_.CreateBr(done);
+                builder_.SetInsertPoint(done);
                 builder_.CreateStackRestore(saved_stack);
             }
         }

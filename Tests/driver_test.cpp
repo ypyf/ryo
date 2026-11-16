@@ -100,6 +100,39 @@ func main() {
                     "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n");
 }
 
+TEST_CASE("print preserves empty and long formatted strings")
+{
+    TemporaryPackage package;
+    const std::string long_text(10000, 'x');
+    std::ofstream(package.path() / "main.ryo")
+        << "package main\n"
+           "type Box struct { value string }\n"
+           "func main() {\n"
+           "    print(\"\")\n"
+           "    value := \""
+        << long_text
+        << "\"\n"
+           "    print(value)\n"
+           "    print(Box{value: value})\n"
+           "}\n";
+
+    const auto executable = package.path() / "print-long-string";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .output = executable,
+    });
+    REQUIRE(result.success);
+
+    const auto output = package.path() / "output.txt";
+    const auto command = "\"" + result.output_path.string() + "\" > \""
+        + output.string() + "\"";
+    REQUIRE(std::system(command.c_str()) == 0);
+    std::ifstream stream(output, std::ios::binary);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "\n" + long_text + "\nBox{value: \"" + long_text + "\"}\n");
+}
+
 TEST_CASE("print rejects a moved Owned value")
 {
     TemporaryPackage package;
