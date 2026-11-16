@@ -1665,7 +1665,7 @@ std::optional<TypeExpr> SemanticAnalyzer::check_variant_call(const VariantRef &r
             }
         }
     }
-    const auto enum_type = named_type_with_arguments(declaration.name, resolved_arguments);
+    auto enum_type = named_type_with_arguments(declaration.name, resolved_arguments);
     if (variant.payload.has_value()) {
         if (arguments.size() != 1) {
             report(current_file_, "variant constructor requires one payload");

@@ -2166,7 +2166,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
             if (found != callee.type_parameters.end()) {
                 const auto index = static_cast<std::size_t>(found - callee.type_parameters.begin());
                 if (index < arguments.size() && arguments[index] < program.types.size()) {
-                    const auto replacement = program.types[arguments[index]].expression;
+                    auto replacement = program.types[arguments[index]].expression;
                     if (type.kind == TypeExpr::Kind::Named)
                         return replacement;
                     auto wrapped = type;

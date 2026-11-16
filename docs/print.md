@@ -61,15 +61,12 @@ read. The `0x` address is process-specific and is not stable across runs.
 
 ## 3. Output and Failure
 
-`print` writes the formatted bytes to standard output, then writes one `\n`.
-The runtime reports no write result to the language. A failed write does not
-roll back bytes already written; `print` ignores the failure, continues its
-remaining output attempts, and returns `()`.
+`print` writes the formatted value followed by one `\n` to standard output.
+A write failure may leave a prefix of the output visible. `print` ignores the
+failure and returns `()`.
 
-Formatting itself does not allocate heap storage. It may use bounded stack
-scratch space for scalar conversion. The operand expression may allocate as
-part of its own evaluation. Output may block, so calling `print` from a user
-`Drop` method is rejected by the ordinary Drop-effect rules.
+Output may block, so calling `print` from a user `Drop` method is rejected by
+the ordinary Drop-effect rules.
 
 Nested Borrows are recursively dereferenced without cycle detection or a
 depth limit. A cycle or sufficiently deep value may exhaust the process stack.

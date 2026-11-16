@@ -1,7 +1,6 @@
 #include <ryo/compiler/parser.hpp>
 
 #include <algorithm>
-#include <array>
 #include <utility>
 
 namespace ryo::compiler {

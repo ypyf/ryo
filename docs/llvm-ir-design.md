@@ -50,49 +50,22 @@ signed minimum value divided by `-1` is handled as the defined Ryo result
 with that operand pair. This preserves Ryo's arithmetic rule without relying on
 LLVM's poison-producing exceptional case.
 
-A MIR print operation lowers to type-directed writes. The selected concrete
+A MIR print operation lowers to type-directed formatting. The selected concrete
 type and its fields, active enum variant, or vector element type come from
-verified MIR and target layout. The generated code recursively formats values
-and stops writing when the runtime reports failure.
-The runtime writes bytes to standard output but has no Ryo type reflection or
-format dispatch. The source-level contract is defined in [Print](print.md).
+verified MIR and target layout. The generated code measures and fills a
+contiguous byte buffer, appends a newline, then makes one runtime output call.
+The source-level contract is defined in [Print](print.md); the linked runtime
+interface is defined in [Runtime](runtime.md).
 
 In `abort` mode, a panic terminator lowers to a non-returning runtime abort call and executes no pending cleanup. The LLVM lowering contract covers abort mode. Unwind-mode panic remains represented by the MIR panic and cleanup model and has no LLVM lowering contract.
 
-## 4. Runtime ABI
+## 4. Runtime Calls
 
-The runtime storage interface is:
-
-```text
-alloc(size, align) -> ptr
-release(ptr)
-```
-
-`alloc` returns suitably aligned raw storage for a nonzero size or enters the
-runtime-fatal allocation-failure path, which performs no cleanup. A zero-size
-request is not sent to the runtime allocator. LLVM lowering creates a private,
-nonzero integer-to-pointer sentinel whose address equals the required ZST
-alignment; these addresses are correctly aligned and may be shared by multiple
-zero-sized objects. The sentinel is never dereferenced or released as storage.
-The runtime allocator treats a zero-size request as an invalid internal call.
-The observability of
-allocation success and failure, including allocations whose result is unused,
-is defined in [Undefined Behavior and Optimization](undefined-behavior-and-optimization.md#23-drop-and-allocation).
-LLVM lowering and optimization follow that rule. `release` releases raw
-storage and never invokes Drop. Compiler-generated destruction functions
-perform user Drop, field destruction, and storage release in that order; a
-zero-sized object has no storage release.
-
-The runtime output interface is:
-
-```text
-write_stdout(bytes, length) -> bool
-```
-
-The runtime attempts to write all `length` bytes and retries partial writes.
-It returns `true` after a complete write and `false` after a failure. A write
-failure does not roll back bytes already written; `print` ignores the result
-and returns `()` as defined in [Print](print.md).
+Generated code calls the functions defined in [Runtime](runtime.md). LLVM
+lowering supplies only nonzero sizes to `ryo_alloc`; for a zero-sized object it
+uses a nonzero, correctly aligned integer-to-pointer sentinel. Generated
+destruction calls `ryo_release` only for nonzero storage. Allocation failure
+observability follows [Undefined Behavior and Optimization](undefined-behavior-and-optimization.md#23-drop-and-allocation).
 
 ## 5. LLVM Verification
 

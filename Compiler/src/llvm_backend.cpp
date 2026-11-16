@@ -1380,7 +1380,18 @@ std::optional<TypeId> LlvmBackend::find_type_id(const TypeExpr &expression) cons
 
 void LlvmBackend::emit_print_bytes(Value *data, Value *length)
 {
-    builder_.CreateCall(module_.getFunction("ryo_write_stdout"), { data, length });
+    auto *position = builder_.CreateLoad(builder_.getInt64Ty(), print_position_);
+    auto *copy = BasicBlock::Create(context_, "print.copy", current_function_);
+    auto *done = BasicBlock::Create(context_, "print.copy.done", current_function_);
+    auto *has_bytes = builder_.CreateICmpNE(length, builder_.getInt64(0));
+    auto *has_buffer = builder_.CreateIsNotNull(print_buffer_);
+    builder_.CreateCondBr(builder_.CreateAnd(has_bytes, has_buffer), copy, done);
+    builder_.SetInsertPoint(copy);
+    auto *destination = builder_.CreateInBoundsGEP(builder_.getInt8Ty(), print_buffer_, position);
+    builder_.CreateMemCpy(destination, MaybeAlign(1), data, MaybeAlign(1), length);
+    builder_.CreateBr(done);
+    builder_.SetInsertPoint(done);
+    builder_.CreateStore(builder_.CreateAdd(position, length), print_position_);
 }
 
 void LlvmBackend::emit_print_text(std::string_view text)
@@ -1537,7 +1548,7 @@ void LlvmBackend::emit_print_string(Value *value, bool nested)
 void LlvmBackend::emit_print_child(TypeId type, Value *value, bool nested)
 {
     builder_.CreateCall(print_function(type, nested),
-        { coerce(value, argument_type(type)) });
+        { coerce(value, argument_type(type)), print_buffer_, print_position_ });
 }
 
 Function *LlvmBackend::print_function(TypeId type, bool nested)
@@ -1546,19 +1557,26 @@ Function *LlvmBackend::print_function(TypeId type, bool nested)
     if (const auto found = print_functions_.find(key); found != print_functions_.end())
         return found->second;
     auto *signature = FunctionType::get(builder_.getVoidTy(),
-        { argument_type(type) }, false);
+        { argument_type(type), PointerType::getUnqual(context_),
+            PointerType::getUnqual(context_) }, false);
     auto *function = Function::Create(signature, GlobalValue::InternalLinkage,
         "ryo_print_" + std::to_string(type) + (nested ? "_nested" : ""), module_);
     print_functions_.emplace(key, function);
     IRBuilder<>::InsertPointGuard guard(builder_);
     auto *previous = current_function_;
+    auto *previous_buffer = print_buffer_;
+    auto *previous_position = print_position_;
     current_function_ = function;
     builder_.SetInsertPoint(BasicBlock::Create(context_, "entry", function));
     auto argument = function->arg_begin();
     auto *data = &*argument++;
+    print_buffer_ = &*argument++;
+    print_position_ = &*argument++;
     emit_print_value(type, data, nested);
     builder_.CreateRetVoid();
     current_function_ = previous;
+    print_buffer_ = previous_buffer;
+    print_position_ = previous_position;
     return function;
 }
 
@@ -1901,8 +1919,26 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             else if (!instruction.operands.empty())
                 source = typed_value(instruction.operands.front(), source_type);
             if (source != nullptr) {
-                emit_print_child(source_type, source, false);
-                emit_print_text("\n");
+                auto *saved_stack = builder_.CreateStackSave();
+                auto *position = builder_.CreateAlloca(builder_.getInt64Ty(), nullptr,
+                    "print.length");
+                builder_.CreateStore(builder_.getInt64(0), position);
+                auto *formatter = print_function(source_type, false);
+                builder_.CreateCall(formatter,
+                    { source, ConstantPointerNull::get(PointerType::getUnqual(context_)),
+                        position });
+                auto *length = builder_.CreateLoad(builder_.getInt64Ty(), position);
+                auto *total = builder_.CreateAdd(length, builder_.getInt64(1));
+                auto *buffer = builder_.CreateAlloca(builder_.getInt8Ty(), total,
+                    "print.buffer");
+                builder_.CreateStore(builder_.getInt64(0), position);
+                builder_.CreateCall(formatter, { source, buffer, position });
+                auto *end = builder_.CreateLoad(builder_.getInt64Ty(), position);
+                builder_.CreateStore(builder_.getInt8('\n'),
+                    builder_.CreateInBoundsGEP(builder_.getInt8Ty(), buffer, end));
+                builder_.CreateCall(module_.getFunction("ryo_write_stdout"),
+                    { buffer, total });
+                builder_.CreateStackRestore(saved_stack);
             }
         }
         result = undef(argument_type(instruction.type));

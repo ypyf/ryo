@@ -19,7 +19,6 @@
 #include <llvm/TargetParser/Host.h>
 #include <llvm/TargetParser/Triple.h>
 
-#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -28,7 +27,6 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
-#include <utility>
 #include <vector>
 
 #include <ryo/compiler/driver.hpp>
@@ -275,6 +273,10 @@ private:
     std::unordered_map<FunctionId, FunctionABI> function_abis_;
 
     std::unordered_map<std::uint64_t, Function *> print_functions_;
+
+    Value *print_buffer_ = nullptr;
+
+    Value *print_position_ = nullptr;
 
     std::unordered_map<ValueId, Value *> values_;
 
