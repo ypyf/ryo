@@ -1371,6 +1371,21 @@ bool BorrowChecker::check_function(MirFunction &function)
 
             LoanSet origins;
             if (instruction.opcode == MirOpcode::Call && instruction.callee.has_value()) {
+                std::vector<const LoanInfo *> call_loans;
+                for (const auto operand : instruction.operands) {
+                    const auto found = loan_info.find(operand);
+                    if (found != loan_info.end())
+                        call_loans.push_back(&found->second);
+                }
+                for (std::size_t left = 0; left < call_loans.size(); ++left) {
+                    for (std::size_t right = left + 1; right < call_loans.size(); ++right) {
+                        if (loans_overlap(*call_loans[left], *call_loans[right])
+                            && (call_loans[left]->mutable_ || call_loans[right]->mutable_)) {
+                            report(function.id, block.id, instruction.span,
+                                "call arguments contain conflicting Borrows");
+                        }
+                    }
+                }
                 const auto summary = dependency_summaries_.find(*instruction.callee);
                 if (summary != dependency_summaries_.end()) {
                     for (const auto &entry : summary->second) {

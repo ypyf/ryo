@@ -1394,8 +1394,15 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
                 for (std::size_t index = 0; index < std::min(arguments.size(), function->second.declaration->parameters.size()); ++index) {
                     const auto actual = infer_expression(*arguments[index]);
                     if (actual.has_value()) {
-                        infer_type_arguments(function->second.declaration->parameters[index].type,
-                            *actual, function->second.declaration->type_parameters, type_arguments);
+                        auto pattern = function->second.declaration->parameters[index].type;
+                        if ((pattern.kind == TypeExpr::Kind::Borrow
+                                || pattern.kind == TypeExpr::Kind::MutableBorrow)
+                            && actual->kind != TypeExpr::Kind::Borrow
+                            && actual->kind != TypeExpr::Kind::MutableBorrow) {
+                            pattern.kind = TypeExpr::Kind::Named;
+                        }
+                        infer_type_arguments(pattern, *actual,
+                            function->second.declaration->type_parameters, type_arguments);
                     }
                 }
                 if (std::ranges::any_of(type_arguments, [](const auto &type) { return type.name.empty(); })) {
@@ -1591,8 +1598,20 @@ std::optional<TypeExpr> SemanticAnalyzer::check_function_call(const FuncDecl &fu
     check_argument_count(arguments, function.parameters.size());
     const auto count = std::min(arguments.size(), parameter_types.size());
     for (std::size_t index = 0; index < count; ++index) {
-        const auto actual = infer_expression(*arguments[index], &parameter_types[index]);
-        if (actual.has_value() && !same_type(*actual, parameter_types[index])) {
+        const auto &parameter = parameter_types[index];
+        const auto actual = infer_expression(*arguments[index]);
+        if (!actual.has_value())
+            continue;
+        const bool borrow_parameter = parameter.kind == TypeExpr::Kind::Borrow
+            || parameter.kind == TypeExpr::Kind::MutableBorrow;
+        bool matches = same_type(*actual, parameter);
+        if (borrow_parameter && !matches) {
+            auto referent = parameter;
+            referent.kind = TypeExpr::Kind::Named;
+            matches = same_type(*actual, referent)
+                && is_location(*arguments[index]);
+        }
+        if (!matches) {
             report(current_file_, "function argument type does not match");
         }
     }

@@ -14,7 +14,7 @@ HIR has these responsibilities:
 - check expression, statement, function, method, field, and variant types;
 - determine Copy, Owned, shared Borrow, mutable Borrow, Location, and Never categories;
 - determine the transfer mode of every function argument and result;
-- resolve the receiver mode and required receiver Borrow for every method call;
+- resolve the receiver mode and Borrow operations for every call;
 - normalize source syntax into explicit semantic operations;
 - provide the verified semantic program consumed by subsequent compiler stages.
 
@@ -180,7 +180,7 @@ Call(
 )
 ```
 
-The receiver expression is checked before method selection. A receiver with static type `T` selects a value-receiver method, or an `&T` receiver with an inserted shared `Borrow` when the receiver has `Location` category. A receiver with static type `&T` or `&mut T` selects the corresponding Borrow-receiver method set. An explicit `&receiver` or `&mut receiver` expression is represented by `Borrow` before it is stored in the call. HIR never inserts a mutable Borrow for an owned `T` receiver.
+The receiver expression is checked before method selection. A receiver with static type `T` selects a value-receiver method, or a Borrow receiver with an inserted Borrow when the receiver has `Location` category. A receiver with static type `&T` or `&mut T` selects the corresponding Borrow-receiver method set. Function arguments are checked against their parameter types; when a parameter is `&T` or `&mut T`, HIR records the corresponding Borrow transfer for a matching `T` location. Explicit Borrow expressions remain ordinary argument values. The Borrow operation, rather than source spelling, determines the call transfer mode.
 
 ### 4.3 Intrinsic Operations
 

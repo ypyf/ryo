@@ -475,7 +475,26 @@ private:
             operands.push_back(receiver->id);
         }
         for (const auto &argument_info : expression.arguments) {
-            const auto argument = lower_expression(argument_info.value, true);
+            const auto &argument_expression = program_.expressions[argument_info.value];
+            std::optional<Value> argument;
+            const auto parameter_kind = argument_info.parameter_type < program_.types.size()
+                ? program_.types[argument_info.parameter_type].expression.kind
+                : TypeExpr::Kind::Named;
+            const bool implicit_borrow = argument_expression.type != argument_info.parameter_type
+                && argument_expression.category == HIRValueCategory::Location
+                && (parameter_kind == TypeExpr::Kind::Borrow
+                    || parameter_kind == TypeExpr::Kind::MutableBorrow);
+            if (implicit_borrow) {
+                const auto source = lower_slot(argument_info.value);
+                if (!source.has_value())
+                    return std::nullopt;
+                argument = emit(parameter_kind == TypeExpr::Kind::MutableBorrow
+                        ? MirOpcode::BorrowMutable
+                        : MirOpcode::BorrowShared,
+                    argument_info.parameter_type, { }, { }, { *source });
+            } else {
+                argument = lower_expression(argument_info.value, true);
+            }
             if (!argument.has_value())
                 return std::nullopt;
             operands.push_back(argument->id);
@@ -1556,8 +1575,11 @@ private:
                             for (std::size_t index = 0; index < function->second->parameters.size()
                                 && index + offset < children.size();
                                 ++index) {
-                                const auto parameter = intern_type(
-                                    function->second->parameters[index].type);
+                                const auto parameter_type = substitute_type(
+                                    function->second->parameters[index].type,
+                                    function->second->type_parameters,
+                                    resolved_arguments);
+                                const auto parameter = intern_type(parameter_type);
                                 auto mode = HIRTransferMode::Copy;
                                 if (parameter < program_.types.size()) {
                                     const auto kind = program_.types[parameter].expression.kind;
@@ -1784,7 +1806,7 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
             if (function != program.functions.end()) {
                 if (expression.arguments.size() != function->parameters.size()) {
                     fail("HIR call argument count does not match its target");
-                } else {
+                } else if (function->type_parameters.empty()) {
                     for (std::size_t index = 0; index < expression.arguments.size(); ++index) {
                         const auto &argument = expression.arguments[index];
                         if (argument.parameter_type != function->parameters[index].type) {

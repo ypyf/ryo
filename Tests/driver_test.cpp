@@ -67,7 +67,7 @@ func main() {
     show(true)
     relay[string]("nested")
     show(Choice.Item(Inner{value: 8}))
-    showRef[Outer](&outer)
+    showRef[Outer](outer)
     borrowed := &mut outer
     print(borrowed)
     print(borrowed)
@@ -767,7 +767,7 @@ func identity(item &Item) &Item {
 
 func main() {
     item := new(Item{id: 1})
-    view := identity(&item)
+    view := identity(item)
     item.id = 2
     value := view.id
 }
@@ -780,6 +780,29 @@ func main() {
     CHECK_FALSE(result.success);
     REQUIRE(result.diagnostics.size() == 1);
     CHECK(result.diagnostics.front().message == "assignment conflicts with an active Borrow");
+}
+
+TEST_CASE("implicit mutable call arguments preserve Borrow exclusivity")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct { id int }
+
+func updateBoth(first &mut Item, second &mut Item) {}
+
+func main() {
+    item := new(Item{id: 1})
+    updateBoth(item, item)
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "call arguments contain conflicting Borrows");
 }
 
 TEST_CASE("Borrow fields preserve their source dependency")
@@ -818,7 +841,7 @@ func identity[T](value T) T {
 
 func main() {
     item := new(Item{id: 1})
-    view := identity[&Item](&item)
+    view := identity[&Item](item)
     item.id = 2
     value := view.id
 }
@@ -849,7 +872,7 @@ func choose(condition bool, first &Item, second &Item) &Item {
 
 func main() {
     item := new(Item{id: 1})
-    view := choose(true, &item, &item)
+    view := choose(true, item, item)
     print(view.id)
 }
 )ryo";
@@ -1055,8 +1078,8 @@ func transform(value Big) Big { return value }
 
 func main() {
     item := make()
-    value := read(&item)
-    write(&mut item, value)
+    value := read(item)
+    write(item, value)
     result := consume(item)
     transformed := transform(item)
 }

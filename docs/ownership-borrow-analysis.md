@@ -82,7 +82,7 @@ Type checking proceeds as follows:
 4. After function-body types are known, lower the checked bodies to generic
    MIR and perform the analyses defined below on those templates.
 
-There are no implicit conversions. Explicit conversions accept only Copy types in the same scalar family. Method calls use the receiver's static type. A `Location`-category owned `T` receiver may be implicitly shared-Borrowed for an `&T` receiver. An `&mut T` receiver requires an explicit mutable Borrow expression before method selection.
+There are no implicit value conversions. Explicit conversions accept only Copy types in the same scalar family. Method calls use the receiver's static type. A `Location`-category `T` receiver may be implicitly Borrowed to match an `&T` or `&mut T` receiver. Function arguments follow the same rule: a `T` location passed to an `&T` or `&mut T` parameter is implicitly Borrowed for the call. An existing compatible Borrow value may also be passed directly.
 
 A `switch` pattern must be visible in the current file and must cover every visible variant exactly once. A file cannot switch over an enum containing private variants declared in another file.
 
@@ -154,7 +154,7 @@ The state transitions are:
 
 The checker applies these transitions to local bindings, parameters, value-receiver method calls, function arguments, return expressions, `drop`, `switch` payload bindings, and Borrow expressions. It snapshots Owner states at `if` and `while` control-flow boundaries and rejects a state difference at a merge or loop back edge. Loan records are attached to Borrow bindings and are released at the last counted use or scope exit.
 
-Call arguments are checked in source order. An Owned argument is consumed when the parameter is Owned. A temporary `&T` or `&mut T` argument creates a call loan that remains active through argument evaluation and is released when the call completes. Two call arguments that create overlapping loans are rejected before the call is accepted. A value-receiver method call consumes the receiver; Borrow-receiver calls keep the receiver Owner live.
+Call arguments are checked in source order. An Owned argument is consumed when the parameter is Owned. An implicit or explicit `&T` or `&mut T` argument creates a call loan that remains active through argument evaluation and is released when the call completes. Two call arguments that create overlapping conflicting loans are rejected before the call is accepted. A value-receiver method call consumes the receiver; Borrow-receiver calls keep the receiver Owner live.
 
 For `x = x`, the right-hand-side Move and left-hand-side write name the same Slot and are rejected. A moved local can be restored to `Live` by one new assignment. Reading, Borrowing, or dropping it before that assignment is rejected. `Dropped` is terminal and cannot be reinitialized.
 
@@ -212,7 +212,7 @@ Access rules are:
 - Writing a Copy field requires no overlapping Loan unless the write uses the corresponding `&mut` Borrow. Field replacement, Move, Drop, and `addr(x)` require no Loan overlapping the complete affected object unless the operation is performed through the current exclusive Borrow without changing the root address.
 - `&T` can be copied into another BorrowSlot. `&mut T` can only be moved into another BorrowSlot; its source becomes `Moved`.
 - An `&T` argument holds a Shared Loan for the call. An `&mut T` argument holds a Mutable Loan. The temporary Loan ends when the callee returns.
-- An implicit shared or explicit method Borrow lasts from receiver evaluation through the complete dependency interval required by the call result and arguments. It ends at method return when no retained value depends on it.
+- An implicit or explicit method Borrow lasts from receiver evaluation through the complete dependency interval required by the call result and arguments. It ends at method return when no retained value depends on it.
 - A Borrow may be stored in a field, variant, or return slot. The checker transfers its dependency set with the value and rejects the operation when a source does not outlive the destination or when the transfer cannot be proven.
 
 Two Shared Loans under one root coexist. Shared and Mutable conflict, as do two Mutable Loans. Loans under different roots do not conflict. Every loop back edge requires that no Loan is active.
@@ -266,7 +266,7 @@ Method resolution filters methods visible in the current file and selects one de
 
 1. A value receiver requires a `Live` Owned Slot or Owned temporary and Moves it to the callee.
 2. An `&T` receiver uses an existing `&T` Borrow, a shared reborrow of `&mut T`, or an implicit shared Borrow of a `Location`-category `T` receiver. Its Shared Loan remains active for every returned or stored value that depends on the receiver and ends at the last dependent use. It ends at return when no retained value depends on it.
-3. An `&mut T` receiver requires an explicit `&mut T` Borrow and uses the resulting BorrowSlot. A mutable receiver suspends and then restores the original slot.
+3. An `&mut T` receiver creates a mutable Borrow and uses the resulting BorrowSlot. A mutable receiver suspends and then restores the original slot.
 4. After receiver evaluation, explicit arguments are evaluated in source order. Each Owned argument is moved to a call temporary immediately after successful evaluation.
 5. The return value enters an expression temporary. An untransferred Owned result is dropped in reverse temporary-stack order.
 
