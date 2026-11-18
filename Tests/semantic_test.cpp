@@ -139,14 +139,30 @@ TEST_CASE("an invalid switch pattern reports an error without crashing")
     std::ofstream(package.path() / "main.ryo")
         << "package main\n"
         << "type Choice enum { Empty }\n"
-        << "func main() { switch Choice.Empty { case Choice.Empty(): return } }\n";
+        << "func main() { switch Choice.Empty { case Choice.Empty(value): return } }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
         .package_directory = package.path(),
     });
 
     REQUIRE_FALSE(result.diagnostics.empty());
-    CHECK(result.diagnostics.front().message == "switch case requires a single binding name");
+    CHECK(result.diagnostics.front().message == "switch case has no payload to bind or discard");
+}
+
+TEST_CASE("a payload variant cannot be matched without binding or discard")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo")
+        << "package main\n"
+        << "type Choice enum { Value(int); Empty }\n"
+        << "func main() { switch Choice.Value(1) { case Choice.Value: return; case Choice.Empty: return } }\n";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    REQUIRE_FALSE(result.diagnostics.empty());
+    CHECK(result.diagnostics.front().message == "switch case must bind or discard its payload");
 }
 
 TEST_CASE("interfaces are satisfied by the implicit method set")

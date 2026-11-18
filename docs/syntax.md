@@ -46,7 +46,7 @@ Reserved keywords are:
 
 ```text
 package private type struct enum interface func if else while break continue switch case
-return var new drop addr true false mut
+return var new drop addr discard true false mut
 ```
 
 `&`, `&mut`, `*`, `:=`, `=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `+`, `-`, `/`, `%`, `<<`, `>>`, `|`, `^`, `:`, `.`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
@@ -185,23 +185,27 @@ statement          ::= local_decl statement_terminator
                      | "continue" statement_terminator
                      | return_stmt statement_terminator
 local_decl         ::= identifier ":=" expression
-var_decl           ::= "var" identifier type_expr [ "=" expression ]
+var_decl           ::= "var" identifier type_expr "=" expression
 assignment         ::= location "=" expression
-if_stmt            ::= "if" expression block [ "else" ( if_stmt | block ) ] [ statement_terminator ]
+if_stmt            ::= "if" expression [ "case" enum_pattern ] block
+                       [ "else" ( if_stmt | block ) ] [ statement_terminator ]
 while_stmt         ::= "while" expression block [ statement_terminator ]
 return_stmt        ::= "return" [ expression ]
 switch_stmt        ::= "switch" expression "{" { case_clause } "}" [ statement_terminator ]
-case_clause        ::= "case" pattern ":" { statement }
-pattern            ::= expression
+case_clause        ::= "case" enum_pattern ":" { statement }
+enum_pattern       ::= named_type "." identifier
+                        [ "(" ( identifier | "discard" ) ")" ]
 location           ::= identifier { "." identifier }
                      | "*" unary
                      | "(" "*" expression ")" "." identifier { "." identifier }
 ```
 
-The grammar has no `default` case or fallthrough statement.
+The grammar has no `default` case or fallthrough statement. Patterns are not
+general expressions.
 
-`var name Type` declares a local with an explicit type. The initializer is
-optional in the syntax; when present, `=` is followed by one expression.
+`var name Type = expression` declares a local with an explicit type and
+initializer. A Borrow initializer must be a Borrow expression or value;
+the declared type does not implicitly borrow its initializer.
 `name := expression` remains the local declaration form whose type is inferred
 from the initializer. The typing and initialization rules are defined by the
 semantic and ownership specifications.
@@ -229,6 +233,8 @@ primary          ::= int_lit
                    | string_lit
                    | unit_lit
                    | identifier [ "[" type_arg_list "]" ]
+                   | "addr"
+                   | "new" | "drop"
                    | struct_literal
                    | "(" expression ")"
 argument_list    ::= expression { "," expression }
@@ -253,8 +259,8 @@ variant selection.
 ```ryo
 item := new(Item{id: 1})
 read := item.ID()
-view := &item
-edit := &mut item
+var view &Item = &item
+var edit &mut Item = &mut item
 edit.SetID(2)
 p := addr(item)
 value := (*p).id
@@ -263,8 +269,11 @@ edit.id = 3
 copy := new(Item{id: value})
 ```
 
-The allocation and Borrow behavior of these forms is defined in
-[No-GC Memory Model](no-gc-memory-model.md).
+`&item` and `&mut item` create shared and mutable Borrow values, including
+when the local type is inferred with `:=`. `addr(item)` obtains a raw `*T`
+pointer. Function parameters of type `&T` or `&mut T` still borrow matching
+locations implicitly at a call site. The allocation and Borrow behavior is defined in
+[Semantic Specification](semantic.md).
 
 ### 5.2 Variant Construction and Destructuring
 
@@ -278,8 +287,13 @@ func find(id i32) Option[Item] {
 An enum variant is selected through its enum type name. Type arguments may be
 omitted when the expected enum type, the payload, or a type alias determines
 them; otherwise they must be supplied on the type name, as in `Option[Item].None`.
-Payloadless variants are values, while payload variants take one argument.
-Case patterns use the same selector syntax and may bind one payload name.
+Payloadless variants are values, while payload variants require either a
+binding or the explicit `discard` pattern. A payloadless variant must not have
+either form.
+
+An `if case` statement tests one enum variant and makes its payload binding
+available only in the success block. The optional `else` block runs when the
+scrutinee has another variant.
 
 ```ryo
 func main() {
@@ -288,6 +302,18 @@ func main() {
         if item.id > 0 { return }
     case Option.None:
         return
+    }
+}
+```
+
+The single-variant form is:
+
+```ryo
+func show(result Option[Item]) {
+    if result case Option.Some(item) {
+        print(item)
+    } else {
+        print("missing")
     }
 }
 ```

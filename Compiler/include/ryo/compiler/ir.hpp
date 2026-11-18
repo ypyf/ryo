@@ -212,6 +212,7 @@ struct HIRExpression {
 struct HIRSwitchCase {
     DeclarationId variant = 0;
     std::optional<HIRParameter> binding;
+    bool discard_payload = false;
     std::vector<NodeId> body;
 };
 
@@ -219,10 +220,12 @@ struct HIRStatement {
     NodeId id = 0;
     SourceSpan span;
     HIRStatementKind kind = HIRStatementKind::Expression;
+    bool is_if_case = false;
     std::string name;
     std::optional<NodeId> expression;
     std::optional<NodeId> second_expression;
     std::optional<HIRParameter> binding;
+    HIRTransferMode initializer_transfer = HIRTransferMode::Copy;
     std::vector<NodeId> body;
     std::vector<NodeId> else_body;
     std::vector<HIRSwitchCase> cases;
@@ -645,7 +648,7 @@ public:
 
 class MirBuilder {
 public:
-    [[nodiscard]] MirProgram lower(const VerifiedHIR &program) const;
+    [[nodiscard]] MirProgram lower(const VerifiedHIR &verified) const;
 };
 
 struct HIRVerificationResult {

@@ -84,7 +84,12 @@ Reading or writing `(*p).field` through `*T` is undefined behavior when any of t
 - access reads an uninitialized field representation;
 - a write produces a representation not permitted by the field type.
 
-`addr(x)` is valid only while the object owned by `x` is alive. For a zero-sized object, the pointer is only guaranteed to be nonzero and correctly aligned and may equal the address of another zero-sized object. Owner Move does not invalidate the address. `drop(x)`, scope cleanup, and object destruction invalidate it immediately. Copying, passing, and returning a raw pointer do not extend target validity.
+An address obtained by `addr(x)` is valid only while the object owned by `x` is
+alive. For a zero-sized object, the pointer is only guaranteed to be nonzero
+and correctly aligned and may equal the address of another zero-sized object.
+Owner Move does not invalidate the address. `drop(x)`, scope cleanup, and
+object destruction invalidate it immediately. Copying, passing, and returning
+a raw pointer do not extend target validity.
 
 ### 3.2 Raw-Pointer Access Conflicts
 

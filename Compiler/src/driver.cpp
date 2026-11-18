@@ -34,7 +34,7 @@ using std::filesystem::path;
     result.column = column;
     result.message = std::move(message);
     result.source = std::move(source);
-    result.span = std::move(span);
+    result.span = span;
     return result;
 }
 

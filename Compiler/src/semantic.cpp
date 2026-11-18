@@ -708,9 +708,16 @@ void SemanticAnalyzer::check_statement(const Stmt &statement)
     active_span_ = statement.span;
     switch (statement.kind) {
     case Stmt::Kind::Local: {
-        const auto type = infer_expression(*statement.expression);
-        if (type.has_value()) {
-            add_local(statement.name, *type);
+        const auto actual = infer_expression(*statement.expression,
+            statement.declared_type.has_value() ? &*statement.declared_type : nullptr);
+        if (statement.declared_type.has_value()) {
+            const auto &expected = *statement.declared_type;
+            if (!actual.has_value() || !same_type(*actual, expected)) {
+                report(current_file_, "local initializer type does not match");
+            }
+            add_local(statement.name, expected);
+        } else if (actual.has_value()) {
+            add_local(statement.name, *actual);
         }
         break;
     }
@@ -731,8 +738,12 @@ void SemanticAnalyzer::check_statement(const Stmt &statement)
         infer_expression(*statement.expression);
         break;
     case Stmt::Kind::If:
-        check_condition(*statement.expression);
-        check_block(statement.body, true);
+        if (statement.pattern.has_value()) {
+            check_if_case(statement);
+        } else {
+            check_condition(*statement.expression);
+            check_block(statement.body, true);
+        }
         check_block(statement.else_body, true);
         break;
     case Stmt::Kind::While:
@@ -827,6 +838,62 @@ void SemanticAnalyzer::check_condition(const Expr &expression)
     }
 }
 
+void SemanticAnalyzer::check_if_case(const Stmt &statement)
+{
+    const auto inspected = infer_expression(*statement.expression);
+    if (!inspected.has_value())
+        return;
+    const auto *enum_type = find_enum(*inspected);
+    if (enum_type == nullptr) {
+        report(current_file_, "if case expression must have an enum type");
+        return;
+    }
+
+    const auto &pattern = *statement.pattern;
+    auto info = check_enum_pattern(pattern, *inspected, *enum_type, "if case");
+    if (!info.has_value())
+        return;
+    scopes_.emplace_back();
+    if (info->binding.has_value())
+        add_local(*info->binding, *info->payload_type);
+    check_block(statement.body, false);
+    scopes_.pop_back();
+}
+
+std::optional<SemanticAnalyzer::EnumPatternInfo> SemanticAnalyzer::check_enum_pattern(
+    const EnumPattern &pattern, const TypeExpr &inspected, const TypeDecl &enum_type,
+    std::string_view context)
+{
+    const auto &matched_type = pattern.enum_type;
+    if (is_local_name(matched_type.name)
+        || find_enum(matched_type) != &enum_type
+        || (!matched_type.arguments.empty()
+            && !same_type(resolve_alias(matched_type), inspected))) {
+        report(current_file_, std::string(context) + " enum type does not match the matched value",
+            matched_type.span);
+        return std::nullopt;
+    }
+    const auto *variant = find_variant(enum_type, pattern.variant);
+    if (variant == nullptr || !variant_is_visible(*variant, enum_type)) {
+        report(current_file_, "unknown " + std::string(context) + " variant `" + pattern.variant + "`",
+            pattern.variant_span);
+        return std::nullopt;
+    }
+    if (variant->payload.has_value()
+        ? (!pattern.binding.has_value() && !pattern.discard)
+        : (pattern.binding.has_value() || pattern.discard)) {
+        report(current_file_, variant->payload.has_value()
+                ? std::string(context) + " must bind or discard its payload"
+                : std::string(context) + " has no payload to bind or discard",
+            pattern.span);
+        return std::nullopt;
+    }
+    EnumPatternInfo result { variant, pattern.binding, pattern.discard, std::nullopt };
+    if (variant->payload.has_value())
+        result.payload_type = substitute_payload(inspected, *variant->payload);
+    return result;
+}
+
 void SemanticAnalyzer::check_return(const Stmt &statement)
 {
     const auto expected = current_function_->return_type.value_or(unit_type());
@@ -856,56 +923,16 @@ void SemanticAnalyzer::check_switch(const Stmt &statement)
     }
     std::unordered_set<std::string> seen;
     for (const auto &clause : statement.cases) {
-        const auto &pattern = *clause.pattern;
-        const Expr *selector = &pattern;
-        const Expr *binding = nullptr;
-        if (pattern.kind == Expr::Kind::Call) {
-            if (pattern.children.size() != 2) {
-                report(current_file_, "switch case requires a single binding name", pattern.span);
-                continue;
-            }
-            selector = pattern.children.front().get();
-            binding = pattern.children[1].get();
-            if (binding->kind != Expr::Kind::Name || !binding->type_arguments.empty()) {
-                report(current_file_, "switch case requires a binding name", binding->span);
-                continue;
-            }
-        }
-        if (selector->kind != Expr::Kind::Selector
-            || selector->children.front()->kind != Expr::Kind::Name) {
-            report(current_file_, "switch case requires a qualified enum variant", pattern.span);
+        const auto info = check_enum_pattern(clause.pattern, *inspected, *enum_type, "switch case");
+        if (!info.has_value())
             continue;
-        }
-        const auto &qualifier = *selector->children.front();
-        if (is_local_name(qualifier.value)
-            || find_enum(named_type(qualifier.value)) != enum_type
-            || (!qualifier.type_arguments.empty()
-                && !same_type(resolve_alias(named_type_with_arguments(qualifier.value,
-                                  qualifier.type_arguments)),
-                    *inspected))) {
-            report(current_file_, "switch case enum type does not match the switched value",
-                qualifier.span);
-            continue;
-        }
-        if (!seen.insert(selector->value).second) {
-            report(current_file_, "duplicate switch case `" + selector->value + "`");
-            continue;
-        }
-        const auto *variant = find_variant(*enum_type, selector->value);
-        if (variant == nullptr || !variant_is_visible(*variant, *enum_type)) {
-            report(current_file_, "unknown switch variant `" + selector->value + "`");
+        if (!seen.insert(info->variant->name).second) {
+            report(current_file_, "duplicate switch case `" + info->variant->name + "`");
             continue;
         }
         scopes_.emplace_back();
-        if (binding != nullptr) {
-            if (!variant->payload.has_value()) {
-                report(current_file_, "switch case has no payload to bind");
-            } else {
-                add_local(binding->value, substitute_payload(*inspected, *variant->payload));
-            }
-        } else if (variant->payload.has_value()) {
-            report(current_file_, "switch case must bind its payload");
-        }
+        if (info->binding.has_value())
+            add_local(*info->binding, *info->payload_type);
         check_block(clause.body, false);
         scopes_.pop_back();
     }
@@ -1292,12 +1319,14 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_unary(const Expr &expression)
         return builtin_type(bool_type_, bool_type_->name);
     }
     if (expression.value == "&" || expression.value == "&mut") {
-        if (!is_location(*expression.children.front())) {
-            report(current_file_, "Borrow requires a location");
+        if (!is_location(*expression.children.front()) || child->kind != TypeExpr::Kind::Named) {
+            report(current_file_, "borrow requires a named-type location");
         }
-        TypeExpr borrow = *child;
-        borrow.kind = expression.value == "&" ? TypeExpr::Kind::Borrow
-                                              : TypeExpr::Kind::MutableBorrow;
+        const auto borrow_kind = expression.value == "&mut"
+            ? TypeExpr::Kind::MutableBorrow
+            : TypeExpr::Kind::Borrow;
+        auto borrow = *child;
+        borrow.kind = borrow_kind;
         return borrow;
     }
     if (expression.value == "*") {
@@ -1420,8 +1449,9 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
     }
 
     if (callee.kind == Expr::Kind::Name && callee.type_arguments.empty()
-        && (callee.value == "panic" || callee.value == "drop" || callee.value == "addr"
-            || callee.value == "new" || callee.value == "print")) {
+        && (callee.value == "panic" || callee.value == "drop"
+            || callee.value == "new" || callee.value == "print"
+            || callee.value == "addr")) {
         if (callee.value == "panic") {
             if (!check_argument_count(arguments, 0)) {
                 for (const auto argument : arguments)
@@ -1449,6 +1479,15 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
             return std::nullopt;
         if (argument->kind == TypeExpr::Kind::Never)
             return never_type();
+        if (callee.value == "addr") {
+            if (!is_location(*arguments.front()) || argument->kind != TypeExpr::Kind::Named
+                || find_structure(*argument) == nullptr) {
+                report(current_file_, "addr requires a structure location");
+            }
+            auto pointer = *argument;
+            pointer.kind = TypeExpr::Kind::Pointer;
+            return pointer;
+        }
         if (callee.value == "print") {
             return unit_type();
         }
@@ -1459,13 +1498,8 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
                 report(current_file_, "cannot drop a Copy value");
             return unit_type();
         }
-        if (!is_location(*arguments.front()) || argument->kind != TypeExpr::Kind::Named
-            || find_structure(*argument) == nullptr) {
-            report(current_file_, "`addr` requires a structure location");
-        }
-        auto pointer = *argument;
-        pointer.kind = TypeExpr::Kind::Pointer;
-        return pointer;
+        report(current_file_, "unknown built-in function");
+        return std::nullopt;
     }
 
     if (callee.kind == Expr::Kind::Name && is_conversion_name(callee.value)) {

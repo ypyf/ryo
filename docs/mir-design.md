@@ -113,7 +113,7 @@ MIR preparation.
 
 ## 4. Analysis Facts and Cleanup
 
-Owner states, Borrow loans and dependencies, liveness, Drop effects, and raw-pointer proof results are analysis facts attached to MIR Slots, instructions, blocks, and edges. They are annotations on MIR rather than additional IR layers. Their dataflow algorithms and static acceptance rules are defined in [Ownership, Borrow, and Dependency Analysis](ownership-borrow-analysis.md).
+Owner states, Borrow loans and dependencies, liveness, Drop effects, and raw-pointer proof results are analysis facts attached to MIR Slots, instructions, blocks, and edges. They are annotations on MIR rather than additional IR layers. Their dataflow algorithms and static acceptance rules are defined in [Semantic Specification](semantic.md).
 
 Function dependency summaries are explicit entries mapping a returned projection to
 formal parameter projections. Call-site analysis substitutes actual dependency

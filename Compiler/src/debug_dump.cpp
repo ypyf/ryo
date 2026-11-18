@@ -321,6 +321,8 @@ void dump_hir_statements(std::ostringstream &out, const HIRProgram &program,
             if (clause.binding.has_value()) {
                 out << " binds=#" << clause.binding->declaration << '(' << clause.binding->name
                     << ": " << typed_type_text(program, clause.binding->type) << ')';
+            } else if (clause.discard_payload) {
+                out << " discards-payload";
             }
             out << ":\n";
             dump_hir_statements(out, program, clause.body, indent + "    ");

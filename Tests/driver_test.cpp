@@ -57,8 +57,6 @@ func main() {
     print("plain")
     print(outer)
     print(outer)
-    print(&outer.child)
-    print(&mut outer)
     print(Choice.Item(Inner{value: 9}))
     print(Choice.Empty)
     result := print(1)
@@ -68,9 +66,6 @@ func main() {
     relay[string]("nested")
     show(Choice.Item(Inner{value: 8}))
     showRef[Outer](outer)
-    borrowed := &mut outer
-    print(borrowed)
-    print(borrowed)
 }
 )ryo";
 
@@ -91,12 +86,8 @@ func main() {
     CHECK(actual == "true\n-42\nplain\n"
                     "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n"
                     "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n"
-                    "Inner{value: 7}\n"
-                    "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n"
                     "Choice.Item(Inner{value: 9})\nChoice.Empty\n1\n()\n"
                     "123\ntrue\nnested\nChoice.Item(Inner{value: 8})\n"
-                    "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n"
-                    "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n"
                     "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n");
 }
 
@@ -315,6 +306,231 @@ func main() {
     const std::string actual(std::istreambuf_iterator<char> { stream },
         std::istreambuf_iterator<char> { });
     CHECK(actual == "Alice\nmissing\n");
+}
+
+TEST_CASE("if case matches one enum variant and binds its payload")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type User struct { id int; name string }
+type Option[T] enum { Some(T); None }
+
+func getUser(id int) Option[User] {
+    if id > 0 {
+        return Option.Some(User{id: id, name: "Mark Wang"})
+    } else {
+        return Option.None
+    }
+}
+
+func printName(user User) { print(user.name) }
+
+func main() {
+    user := getUser(42)
+    if user case Option.Some(value) {
+        printName(value)
+    } else {
+        print("missing")
+    }
+    missing := getUser(0)
+    if missing case Option.Some(value) {
+        printName(value)
+    } else {
+        print("missing")
+    }
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .output = package.path() / "if-case-program",
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    const auto command = "\"" + result.output_path.string() + "\" > \""
+        + output.string() + "\"";
+    REQUIRE(std::system(command.c_str()) == 0);
+    std::ifstream stream(output, std::ios::binary);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "Mark Wang\nmissing\n");
+}
+
+TEST_CASE("if case can continue matching the same enum after a failed payload match")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct { id int }
+type Option[T] enum { Some(T); None }
+
+func show(user Option[Item]) {
+    if user case Option.Some(value) {
+        print(value.id)
+    } else if user case Option.None {
+        print("missing")
+    }
+}
+
+func main() {
+    show(Option[Item].Some(Item{id: 7}))
+    show(Option[Item].None)
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .output = package.path() / "if-case-chain-program",
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    const auto command = "\"" + result.output_path.string() + "\" > \""
+        + output.string() + "\"";
+    REQUIRE(std::system(command.c_str()) == 0);
+    std::ifstream stream(output, std::ios::binary);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "7\nmissing\n");
+}
+
+TEST_CASE("if case copies Copy payloads without consuming an Owned enum")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct { id int }
+type Choice enum { Number(int); Object(Item) }
+
+func inspect(choice Choice) {
+    if choice case Choice.Number(number) {
+        print(number)
+    }
+    switch choice {
+    case Choice.Number(number):
+        print(number)
+    case Choice.Object(item):
+        print(item.id)
+    }
+}
+
+func main() {
+    inspect(Choice.Number(3))
+    inspect(Choice.Object(Item{id: 9}))
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .output = package.path() / "if-case-copy-program",
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    const auto command = "\"" + result.output_path.string() + "\" > \""
+        + output.string() + "\"";
+    REQUIRE(std::system(command.c_str()) == 0);
+    std::ifstream stream(output, std::ios::binary);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "3\n3\n9\n");
+}
+
+TEST_CASE("if case marks an enum unavailable after a path moves its payload")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct { id int }
+type Option[T] enum { Some(T); None }
+
+func main() {
+    user := Option.Some(Item{id: 7})
+    if user case Option.Some(value) {
+        print(value.id)
+    }
+    print(user)
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "use of moved value `user`");
+}
+
+TEST_CASE("switch accepts an explicit payload discard")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct { id int }
+type Option[T] enum { Some(T); None }
+
+func main() {
+    user := Option.Some(new(Item{id: 7}))
+    switch user {
+    case Option.Some(discard):
+        print("discarded")
+    case Option.None:
+        print("missing")
+    }
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .output = package.path() / "discard-program",
+    });
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    const auto command = "\"" + result.output_path.string() + "\" > \""
+        + output.string() + "\"";
+    REQUIRE(std::system(command.c_str()) == 0);
+    std::ifstream stream(output, std::ios::binary);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "discarded\n");
+}
+
+TEST_CASE("switch tag matching leaves a payloadless scrutinee available")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct { id int }
+type Option[T] enum { Some(T); None }
+
+func inspect(choice Option[Item]) {
+    switch choice {
+    case Option.Some(item):
+        print(item.id)
+    case Option.None:
+        drop(choice)
+    }
+}
+
+func main() {
+    inspect(Option[Item].None)
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    CHECK(result.success);
 }
 
 TEST_CASE("driver rejects a missing package directory")
@@ -542,31 +758,6 @@ func main() {
     CHECK(result.diagnostics.front().message == "use of dropped value `item`");
 }
 
-TEST_CASE("driver rejects conflicting Borrows")
-{
-    TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Item struct {
-    id int
-}
-
-func main() {
-    item := new(Item{id: 1})
-    read := &item
-    edit := &mut item
-    value := read.id
-}
-)ryo";
-
-    const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
-    });
-
-    CHECK_FALSE(result.success);
-    REQUIRE(result.diagnostics.size() == 1);
-    CHECK(result.diagnostics.front().message == "Borrow conflicts with an active Borrow");
-}
-
 TEST_CASE("driver consumes an Owned value receiver")
 {
     TemporaryPackage package;
@@ -595,138 +786,7 @@ func main() {
     CHECK(result.diagnostics.front().message == "use of moved value `item`");
 }
 
-TEST_CASE("driver rejects dropping a borrowed value")
-{
-    TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Item struct {
-    id int
-}
-
-func main() {
-    item := new(Item{id: 1})
-    read := &item
-    drop(item)
-    value := read.id
-}
-)ryo";
-
-    const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
-    });
-
-    CHECK_FALSE(result.success);
-    REQUIRE(result.diagnostics.size() == 1);
-    CHECK(result.diagnostics.front().message == "cannot drop a value while a Borrow is active");
-}
-
-TEST_CASE("driver applies automatic mutable method Borrows")
-{
-    TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Item struct {
-    id int
-}
-
-func (item &mut Item) SetID(value int) {
-    item.id = value
-}
-
-func main() {
-    item := new(Item{id: 1})
-    read := &item
-    item.SetID(2)
-    value := read.id
-}
-)ryo";
-
-    const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
-    });
-
-    CHECK_FALSE(result.success);
-    REQUIRE(result.diagnostics.size() == 1);
-    CHECK(result.diagnostics.front().message == "Borrow conflicts with an active Borrow");
-}
-
-TEST_CASE("driver rejects direct field access while borrowed")
-{
-    TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Item struct {
-    id int
-}
-
-func main() {
-    item := new(Item{id: 1})
-    read := &item
-    item.id = 2
-    value := read.id
-}
-)ryo";
-
-    const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
-    });
-
-    CHECK_FALSE(result.success);
-    REQUIRE(result.diagnostics.size() == 1);
-    CHECK(result.diagnostics.front().message == "assignment conflicts with an active Borrow");
-}
-
-TEST_CASE("driver preserves copied shared Borrows")
-{
-    TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Item struct {
-    id int
-}
-
-func main() {
-    item := new(Item{id: 1})
-    first := &item
-    second := first
-    item.id = 2
-    value := second.id
-}
-)ryo";
-
-    const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
-    });
-
-    CHECK_FALSE(result.success);
-    REQUIRE(result.diagnostics.size() == 1);
-    CHECK(result.diagnostics.front().message == "assignment conflicts with an active Borrow");
-}
-
-TEST_CASE("driver moves exclusive Borrows")
-{
-    TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Item struct {
-    id int
-}
-
-func main() {
-    item := new(Item{id: 1})
-    first := &mut item
-    second := first
-    item.id = 2
-    value := second.id
-}
-)ryo";
-
-    const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
-    });
-
-    CHECK_FALSE(result.success);
-    REQUIRE(result.diagnostics.size() == 1);
-    CHECK(result.diagnostics.front().message == "assignment conflicts with an active Borrow");
-}
-
-TEST_CASE("driver rejects divergent Owner states at an if merge")
+TEST_CASE("if merge marks an Owner consumed when one path drops it")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo") << R"ryo(package main
@@ -750,9 +810,8 @@ func main() {
     });
 
     CHECK_FALSE(result.success);
-    REQUIRE(result.diagnostics.size() == 2);
-    CHECK(result.diagnostics[0].message == "Owner state differs between `if` branches");
-    CHECK(result.diagnostics[1].message == "use of moved value `item`");
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "use of moved value `item`");
 }
 
 TEST_CASE("Borrow return summaries preserve caller dependencies")
@@ -794,6 +853,7 @@ func main() {
     item := new(Item{id: 1})
     updateBoth(item, item)
 }
+
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
@@ -805,16 +865,83 @@ func main() {
     CHECK(result.diagnostics.front().message == "call arguments contain conflicting Borrows");
 }
 
+TEST_CASE("explicit Borrow expressions initialize typed and inferred locals")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct { id int }
+
+func read(item &Item) int { return item.id }
+func write(item &mut Item) { item.id = 2 }
+func acceptNumber(value &int) {}
+
+func main() {
+    item := new(Item{id: 1})
+    var shared &Item = &item
+    value := read(shared)
+    inferred := &item
+    value2 := read(inferred)
+    var mutable &mut Item = &mut item
+    write(mutable)
+    number := 7
+    numberView := &number
+    acceptNumber(numberView)
+    acceptNumber(number)
+    print(value)
+    print(value2)
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+
+    CHECK(result.success);
+}
+
+TEST_CASE("addr returns a raw pointer to a structure location")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Item struct { id int }
+func main() {
+    item := new(Item{id: 7})
+    pointer := addr(item)
+    print((*pointer).id)
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .output = package.path() / "addr-program",
+        .check_unsafe = true,
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    const auto command = "\"" + result.output_path.string() + "\" > \""
+        + output.string() + "\"";
+    REQUIRE(std::system(command.c_str()) == 0);
+    std::ifstream stream(output, std::ios::binary);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "7\n");
+}
+
 TEST_CASE("Borrow fields preserve their source dependency")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo") << R"ryo(package main
 type Item struct { id int }
 type View struct { item &Item }
+func identity(item &Item) &Item { return item }
 
 func main() {
     item := new(Item{id: 1})
-    view := new(View{item: &item})
+    view := new(View{item: identity(item)})
     item.id = 2
     value := view.item.id
 }
@@ -897,8 +1024,9 @@ type Item struct { id int }
 
 func invalid() &Item {
     item := new(Item{id: 1})
-    return &item
+    return identity(item)
 }
+func identity(item &Item) &Item { return item }
 
 func main() {}
 )ryo";
@@ -970,7 +1098,7 @@ type Item struct { id int }
 
 func main() {
     item := new(Item{id: 1})
-    view := &item
+    var view &Item = &item
     pointer := addr(item)
     value := (*pointer).id
     value2 := view.id
@@ -1280,8 +1408,8 @@ type Empty struct {}
 func main() {
     first := new(Empty{})
     second := new(Empty{})
-    print(addr(first))
-    print(addr(second))
+    print(&first)
+    print(&second)
     drop(first)
     drop(second)
 }

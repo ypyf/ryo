@@ -58,8 +58,17 @@ struct Stmt;
 using StmtPtr = std::unique_ptr<Stmt>;
 using ExprPtr = std::unique_ptr<Expr>;
 
+struct EnumPattern {
+    TypeExpr enum_type;
+    std::string variant;
+    std::optional<std::string> binding;
+    bool discard = false;
+    SourceSpan span;
+    SourceSpan variant_span;
+};
+
 struct SwitchCase {
-    ExprPtr pattern;
+    EnumPattern pattern;
     std::vector<StmtPtr> body;
 };
 
@@ -76,7 +85,9 @@ struct Stmt {
         Return,
     } kind = Kind::Expression;
     std::string name;
+    std::optional<TypeExpr> declared_type;
     ExprPtr expression;
+    std::optional<EnumPattern> pattern;
     ExprPtr second_expression;
     std::vector<StmtPtr> body;
     std::vector<StmtPtr> else_body;

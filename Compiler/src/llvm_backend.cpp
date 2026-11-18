@@ -1796,7 +1796,9 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         if (instruction.opcode == MirOpcode::RawRead && !instruction.operands.empty()) {
             result = builder_.CreateLoad(argument_type(instruction.type),
                 typed_value(instruction.operands.front(), instruction.type));
-        } else if (instruction.opcode == MirOpcode::Move && instruction.variant.has_value()
+        } else if ((instruction.opcode == MirOpcode::Move
+                       || instruction.opcode == MirOpcode::Copy)
+            && instruction.variant.has_value()
             && !instruction.slots.empty() && current_mir_ != nullptr) {
             const auto source = instruction.slots.front();
             if (source < current_mir_->slots.size()) {

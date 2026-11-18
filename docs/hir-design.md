@@ -180,15 +180,27 @@ Call(
 )
 ```
 
-The receiver expression is checked before method selection. A receiver with static type `T` selects a value-receiver method, or a Borrow receiver with an inserted Borrow when the receiver has `Location` category. A receiver with static type `&T` or `&mut T` selects the corresponding Borrow-receiver method set. Function arguments are checked against their parameter types; when a parameter is `&T` or `&mut T`, HIR records the corresponding Borrow transfer for a matching `T` location. Explicit Borrow expressions remain ordinary argument values. The Borrow operation, rather than source spelling, determines the call transfer mode.
+The receiver expression is checked before method selection. A receiver with static type `T` selects a value-receiver method, or a Borrow receiver with an inserted Borrow when the receiver has `Location` category. A receiver with static type `&T` or `&mut T` selects the corresponding Borrow-receiver method set. Function arguments are checked against their parameter types; when a parameter is `&T` or `&mut T`, HIR records the corresponding Borrow transfer for a matching `T` location. The source expressions `&x` and `&mut x` create Borrow values; `addr(x)` creates a raw pointer.
 
-### 4.3 Intrinsic Operations
+### 4.3 Enum Pattern Normalization
 
-The source calls `new(value)`, `drop(x)`, `addr(x)`, `print(value)`, and `panic()` become explicit HIR operations:
+The parser records an enum pattern as `(enum_type, variant, binding|discard?)`.
+Semantic analysis validates it and resolves its payload type. HIR represents
+pattern statements as `Switch` cases with resolved variant and binding or
+discard information. `switch` is exhaustive; `if case` has a success case and
+failure cases for its optional `else` body.
+
+Tag dispatch reads the scrutinee. A binding moves an Owned payload or copies a
+Copy payload. `discard` consumes the selected payload.
+
+### 4.4 Intrinsic Operations
+
+The source calls `new(value)`, `drop(x)`, `addr(x)`, `print(value)`, and `panic()` become explicit HIR operations. The expressions `&x` and `&mut x` become Borrow operations:
 
 ```text
 Allocate(T, value)
 Drop(location)
+Borrow(mode, location)
 AddressOf(location, *T)
 Print(value)
 Panic
@@ -196,7 +208,7 @@ Panic
 
 They are not represented as ordinary calls with a source-name callee. Their arity, operand category, result type, and Location requirements are checked before HIR construction completes.
 
-### 4.4 Type Conversion
+### 4.5 Type Conversion
 
 A source conversion becomes:
 
@@ -206,7 +218,7 @@ Convert(target_type, value)
 
 The target type and conversion validity are already established. A type name used as a conversion target is not represented as a runtime function.
 
-### 4.5 Enum Variant Construction
+### 4.6 Enum Variant Construction
 
 A source variant constructor becomes:
 
@@ -219,7 +231,7 @@ A variant is selected through its enum type name, as in `Option.Some(value)`.
 Type arguments are inferred from the expected enum type or payload, supplied
 by a type alias, or written explicitly as in `Option[Item].Some(value)`.
 
-### 4.6 Location Structure
+### 4.7 Location Structure
 
 `Location` is the value category defined in Section 3.3. Every expression with category `Location` carries a `LocationPath`. The path identifies storage and is not itself the stored value. Its structure is a root followed by a projection chain:
 
@@ -247,17 +259,17 @@ Field selection over a Location appends a `field` projection and produces an exp
 
 The type checker validates each projection against the preceding type. `verify_hir` validates that the root declaration or initializer exists, that each projection is valid for its input type, and that `root_type` and `result_type` match the types at the beginning and end of the path.
 
-### 4.7 Short-Circuit Operators
+### 4.8 Short-Circuit Operators
 
 `&&` and `||` are HIR binary operations with short-circuit evaluation semantics. HIR records operand types and the operator semantics.
 
-### 4.8 Print
+### 4.9 Print
 
 `Print` records the operand's resolved type and a shared-read transfer. An
 rvalue is materialized in a temporary that remains live through printing.
 Its result type is fixed by [Print](print.md).
 
-### 4.9 Panic
+### 4.10 Panic
 
 `panic()` becomes the HIR `Panic` operation with result type Never. It has no arguments and no normal result.
 
@@ -277,7 +289,7 @@ Continue
 Return(value)
 ```
 
-Each local statement stores its resolved declaration and canonical type. Each assignment stores a verified Location-category destination with its `LocationPath` and a value whose type is already checked against the destination type. Each switch case stores the resolved variant declaration and an optional payload binding declaration.
+Each local statement stores its resolved declaration and canonical type. Each assignment stores a verified Location-category destination with its `LocationPath` and a value whose type is already checked against the destination type. Each switch case stores the resolved variant declaration and optional payload binding or discard information.
 
 Statement bodies remain structured in HIR.
 

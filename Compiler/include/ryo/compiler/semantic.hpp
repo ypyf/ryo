@@ -30,6 +30,13 @@ public:
     [[nodiscard]] SemanticResult analyze();
 
 private:
+    struct EnumPatternInfo {
+        const VariantDecl *variant = nullptr;
+        std::optional<std::string> binding;
+        bool discard = false;
+        std::optional<TypeExpr> payload_type;
+    };
+
     struct FunctionRef {
         const FuncDecl *declaration = nullptr;
         std::size_t file_index = 0;
@@ -77,6 +84,10 @@ private:
     [[nodiscard]] bool statement_can_fall_through(const Stmt &statement) const;
     void add_local(const std::string &name, const TypeExpr &type);
     void check_condition(const Expr &expression);
+    void check_if_case(const Stmt &statement);
+    [[nodiscard]] std::optional<EnumPatternInfo> check_enum_pattern(
+        const EnumPattern &pattern, const TypeExpr &inspected, const TypeDecl &enum_type,
+        std::string_view context);
     void check_return(const Stmt &statement);
     void check_switch(const Stmt &statement);
 

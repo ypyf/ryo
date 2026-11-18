@@ -10,7 +10,7 @@ or a separate syntax category.
 
 `bool`, `string`, `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, and `u64` are
 predeclared value types. Their value and Copy semantics are defined by
-[No-GC Memory Model](no-gc-memory-model.md) and [String and Byte
+[Semantic Specification](semantic.md) and [String and Byte
 Storage](string-and-byte-storage.md). The integer names are distinct fixed
 width types; there is no predeclared `int` type.
 

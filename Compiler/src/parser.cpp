@@ -103,8 +103,7 @@ private:
     [[nodiscard]] bool is_expression_name_token(const Token &token) const
     {
         return is_value_name_token(token) || token.lexeme == "new"
-            || token.lexeme == "drop"
-            || token.lexeme == "addr";
+            || token.lexeme == "drop" || token.lexeme == "addr";
     }
 
     std::optional<std::string> take_name(bool value_name = false)
@@ -609,6 +608,25 @@ private:
             statement->span = span_from(start);
             return statement;
         }
+        if (at("var")) {
+            const auto start = current();
+            consume("var");
+            auto name = take_name(true);
+            auto type = parse_type();
+            if (!name.has_value() || !type.has_value() || !expect("=")) {
+                return std::nullopt;
+            }
+            auto statement = std::make_unique<Stmt>();
+            statement->kind = Stmt::Kind::Local;
+            statement->name = std::move(*name);
+            statement->declared_type = std::move(*type);
+            statement->expression = parse_expression();
+            if (!statement->expression || !consume_terminator()) {
+                return std::nullopt;
+            }
+            statement->span = span_from(start);
+            return statement;
+        }
         if (is_value_name_token(current()) && at_next(":=")) {
             const auto start = current();
             auto name = take_name(true);
@@ -663,8 +681,13 @@ private:
         auto statement = std::make_unique<Stmt>();
         statement->kind = Stmt::Kind::If;
         statement->expression = parse_condition_expression();
+        const bool has_pattern = consume("case");
+        if (has_pattern) {
+            statement->pattern = parse_enum_pattern();
+        }
         auto body = parse_block();
-        if (!statement->expression || !body.has_value()) {
+        if (!statement->expression || (has_pattern && !statement->pattern)
+            || !body.has_value()) {
             return std::nullopt;
         }
         statement->body = std::move(*body);
@@ -719,8 +742,9 @@ private:
                 return std::nullopt;
             }
             SwitchCase clause;
-            clause.pattern = parse_expression();
-            if (!clause.pattern) return std::nullopt;
+            auto pattern = parse_enum_pattern();
+            if (!pattern.has_value()) return std::nullopt;
+            clause.pattern = std::move(*pattern);
             if (!expect(":")) {
                 return std::nullopt;
             }
@@ -741,6 +765,32 @@ private:
         }
         statement->span = span_from(start);
         return statement;
+    }
+
+    std::optional<EnumPattern> parse_enum_pattern()
+    {
+        const auto start = current();
+        auto enum_type = parse_named_type();
+        if (!enum_type.has_value() || !expect("."))
+            return std::nullopt;
+        auto variant = take_name(true);
+        if (!variant.has_value())
+            return std::nullopt;
+        std::optional<std::string> binding;
+        bool discard = false;
+        if (consume("(")) {
+            if (consume("discard")) {
+                discard = true;
+            } else {
+                auto name = take_name(true);
+                if (!name.has_value()) return std::nullopt;
+                binding = std::move(*name);
+            }
+            if (!expect(")")) return std::nullopt;
+        }
+        const auto end = position_ == 0 ? start.end_offset : tokens_[position_ - 1].end_offset;
+        return EnumPattern { std::move(*enum_type), std::move(*variant), std::move(binding), discard,
+            { 0, start.begin_offset, end }, { 0, start.begin_offset, end } };
     }
 
     ExprPtr parse_condition_expression()

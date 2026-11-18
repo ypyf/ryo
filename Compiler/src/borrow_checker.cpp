@@ -550,7 +550,16 @@ bool BorrowChecker::check_function(MirFunction &function)
                                                        && edge_state[slot.id] == OwnerState::Dropped)
                             || (merged[slot.id] == OwnerState::Dropped
                                 && edge_state[slot.id] == OwnerState::Moved);
-                        if (both_consumed) {
+                        const bool ordinary_merge = edge.kind != MirEdgeKind::LoopBack
+                            && edge.kind != MirEdgeKind::Continue;
+                        const bool merged_consumed = merged[slot.id] == OwnerState::Moved
+                            || merged[slot.id] == OwnerState::Dropped;
+                        const bool incoming_consumed = edge_state[slot.id] == OwnerState::Moved
+                            || edge_state[slot.id] == OwnerState::Dropped;
+                        const bool one_consumed = ordinary_merge
+                            && ((merged_consumed && edge_state[slot.id] == OwnerState::Live)
+                                || (merged[slot.id] == OwnerState::Live && incoming_consumed));
+                        if (both_consumed || one_consumed) {
                             merged[slot.id] = OwnerState::Moved;
                             continue;
                         }
@@ -1511,7 +1520,8 @@ void BorrowChecker::materialize_cleanup_for_function(MirFunction &function)
     const auto append_cleanup = [&](EdgeId edge_id, MirEdgeKind terminal,
                                     std::optional<BlockId> continuation,
                                     std::uint32_t max_depth, bool all_live,
-                                    const OwnerStates &state) {
+                                    const OwnerStates &state,
+                                    const std::vector<SlotId> &forced_slots) {
         MirCleanupBlock cleanup;
         cleanup.id = next_cleanup++;
         cleanup.source_edge = edge_id;
@@ -1586,9 +1596,11 @@ void BorrowChecker::materialize_cleanup_for_function(MirFunction &function)
             return is_heap_owned(*program_, type_id, visiting, nullptr);
         };
         for (const auto &slot : function.slots) {
+            const bool forced = std::find(forced_slots.begin(), forced_slots.end(), slot.id)
+                != forced_slots.end();
             if (!slot.projections.empty() || slot.id >= tracked.size()
                 || !heap_owned(slot.type)
-                || (!all_live && slot.scope_depth <= max_depth)
+                || (!all_live && !forced && slot.scope_depth <= max_depth)
                 || state[slot.id] != OwnerState::Live) {
                 continue;
             }
@@ -1622,12 +1634,20 @@ void BorrowChecker::materialize_cleanup_for_function(MirFunction &function)
             if (target == nullptr)
                 continue;
             const auto edge_state = state_for(edge.owner_states);
+            std::vector<SlotId> forced_slots;
+            for (const auto &fact : target->owner_states) {
+                if (fact.slot < edge_state.size()
+                    && fact.state == OwnerState::Moved
+                    && edge_state[fact.slot] == OwnerState::Live) {
+                    forced_slots.push_back(fact.slot);
+                }
+            }
             edge.cleanup_block = append_cleanup(edge.id, edge.kind, edge.target,
-                target->scope_depth, false, edge_state);
+                target->scope_depth, false, edge_state, forced_slots);
         }
         if (terminator.kind == MirTerminatorKind::Return) {
             terminator.cleanup_block = append_cleanup(next_synthetic_edge++,
-                MirEdgeKind::Return, std::nullopt, 0, true, state);
+                MirEdgeKind::Return, std::nullopt, 0, true, state, { });
         }
     }
 }

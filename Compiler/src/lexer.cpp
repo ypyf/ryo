@@ -41,6 +41,8 @@ namespace {
         "new",
         "drop",
         "addr",
+        "discard",
+        "var",
         "true",
         "false",
         "mut",

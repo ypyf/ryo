@@ -1,6 +1,12 @@
-# Ryo Ownership, Borrow, and Dependency Analysis
+# Ryo Semantic Specification
 
-This document defines the Ryo algorithms for ownership, Borrow dependency, and Drop checking. Borrow dependency, Owned, Move, Drop, and type checks are always enabled. The exclusivity rule for `&mut T` is always enabled. `-check-unsafe` only adds static proofs for raw-pointer address, alignment, target validity, and access conflicts. Analysis failure is a compile-time error; LLVM IR is generated only after analysis succeeds.
+This document defines Ryo's value, storage, ownership, Borrow, raw-pointer,
+Drop, and dependency semantics, together with the compiler analyses that check
+them. Borrow dependency, Owned, Move, Drop, and type checks are always enabled.
+The exclusivity rule for `&mut T` is always enabled. `-check-unsafe` only adds
+static proofs for raw-pointer address, alignment, target validity, and access
+conflicts. Analysis failure is a compile-time error; LLVM IR is generated only
+after analysis succeeds.
 
 The input is generic Ryo MIR produced from verified HIR after parsing, name
 resolution, access-control checking, type checking, and HIR verification. The
@@ -66,6 +72,9 @@ fields, variant payloads, generic arguments, parameters, and return types. A
 by-value ownership cycle is rejected. A Borrow dependency that cannot be
 represented or proven through the type's transfers is rejected.
 
+`Vec[T]` is Move-only. The storage and lifetime rules for `string` and
+`Vec[T]` are defined in [String and Byte Storage](string-and-byte-storage.md).
+
 Type identities needed by HIR type checking are instantiated by complete
 type-argument sequence. The cache key is the declaration plus that sequence.
 This type instantiation supplies symbolic or concrete type properties to the
@@ -107,6 +116,49 @@ Conditional Owner transitions and Drop effects retain the predicate that
 guards them. These symbolic facts are the inputs to the generic dataflow
 passes and are instantiated later with the concrete type arguments.
 
+### 1.2 Storage and value model
+
+Structure fields may contain Copy values, Owned values, or Borrow values, and
+every field is initialized. Recursive by-value ownership is a compile-time
+error. Partial moves are not supported. Copy values are duplicated; non-Copy
+values are moved. A non-Copy structure, enum, or new type is Owned and carries
+the responsibility for destroying its object. Raw pointers are Copy and do not
+carry ownership.
+
+The transfer rules are:
+
+| Operation | Copy | Owned | Borrow |
+| --- | --- | --- | --- |
+| Assignment | Copy | Move; source becomes invalid | `&T` copies; `&mut T` moves |
+| Argument | Copy | Move to the parameter | Shared or exclusive call Borrow |
+| Return | Copy | Move to the caller | Transfer the Borrow dependency |
+| Field or variant construction | Copy | Move into the destination | Store the dependency |
+| `drop(x)` | No operation | Destroy the object | End it after dependent uses |
+
+`T{...}` constructs a value in the current stack or temporary destination.
+`new(T{...})` creates an Owned Heap value for a nonzero-sized type. A zero-sized
+value has a nonzero, correctly aligned address that may be shared with other
+zero-sized values; its address is not an identity token and no storage is
+allocated or released. Allocation failure terminates the process immediately
+without cleanup. Moving an Owner does not change the object's address.
+
+Reading, Borrowing, or dropping a moved source is a compile-time error. A
+moved location may be assigned a new value. Field assignment evaluates the
+new value, drops the old value, and then commits the new value. A source object
+or field cannot be moved, dropped, or replaced while a conflicting Borrow is
+active.
+
+A function returns at most one value. An Owned result is placed in the return
+slot before remaining locals are dropped. A result containing a Borrow also
+transfers its dependency set; every source must remain valid for the complete
+use interval of the returned value. Returning a Borrow from a local Owner or
+temporary that is cleaned during the return is invalid.
+
+Enum construction copies a Copy payload and moves an Owned payload into the
+active variant. Dropping an Owned enum destroys only the Owned payload of its
+active variant; inactive payload storage is never read. Variant assignment,
+argument passing, return, and field storage follow the same Copy/Owned rules.
+
 ## 2. Analysis State
 
 The compiler converts each generic function template to a CFG. A basic block
@@ -135,7 +187,7 @@ predicate needed to omit them after substitution. `BorrowState` is `Uninit`,
 
 A `Loan` contains the root Owner, projection, permission (`Shared` or `Mutable`), creation position, loop depth, and dependency sources. A BorrowSlot also stores the dependency set of the value in that slot. Dependency sources are Owner slots or BorrowSlots; transfers copy or move the set according to the value's Copy/Owned classification.
 
-Two Slots overlap only when they have the same root and one projection is a prefix of the other, or when their first differing projections designate the same storage. Slots with different roots are disjoint. Distinct structure fields are disjoint. A whole-object operation overlaps every projection under its root. Enum payload projections overlap the enum itself and each other because only one payload is active and the representation may be optimized. A field-level Borrow therefore conflicts only with accesses to the same field, an enclosing Slot, or an overlapping projection. The checker uses whole-object overlap for object Move, object Drop, object replacement, `addr`, and any operation that can change the object's address or representation.
+Two Slots overlap only when they have the same root and one projection is a prefix of the other, or when their first differing projections designate the same storage. Slots with different roots are disjoint. Distinct structure fields are disjoint. A whole-object operation overlaps every projection under its root. Enum payload projections overlap the enum itself and each other because only one payload is active and the representation may be optimized. A field-level Borrow therefore conflicts only with accesses to the same field, an enclosing Slot, or an overlapping projection. The checker uses whole-object overlap for object Move, object Drop, object replacement, raw address acquisition, and any operation that can change the object's address or representation.
 
 ## 3. Owner Data Flow
 
@@ -145,14 +197,14 @@ The state transitions are:
 
 - Reading an Owned Slot requires `Live` and leaves it unchanged.
 - Moving an Owned Slot requires `Live`, changes the source to `Moved`, and gives the destination `Live`.
-- Constructing an Owned variant moves the Owned payload into the active payload and copies a Copy payload. A `switch` consumes an Owned variant, moves the active Owned payload to its case binding, and marks the source `Moved`; a Copy variant copies its payload.
+- Constructing an Owned variant moves the Owned payload into the active payload and copies a Copy payload. Enum pattern tests read the tag without moving the scrutinee. A successful binding moves an Owned payload and marks its source `Moved`, or copies a Copy payload and keeps the source live; `discard` explicitly discards the active payload. Match branches retain their path-specific states until the merge.
 - `drop(x)` requires `Live` and no conflicting Loan, performs Drop, and changes the state to `Dropped`.
 - `x = expr` analyzes `expr` first. A `Live` target is dropped; an `Uninit` or `Moved` target is not dropped; the target then becomes `Live`. Assignment to `Dropped` is an error.
 - A local declaration uses a new name only. A successful Owned initializer produces `Live`.
 - A value-receiver call Moves the receiver to the callee. A Borrow-receiver call leaves the Owner state unchanged.
 - A return writes the result to the return slot, transfers its Borrow dependency set, verifies that every dependency outlives the returned value, cleans remaining `Live` Owners, and does not participate in later merges. A dependency on a local Owner or temporary cleaned by the return is rejected.
 
-The checker applies these transitions to local bindings, parameters, value-receiver method calls, function arguments, return expressions, `drop`, `switch` payload bindings, and Borrow expressions. It snapshots Owner states at `if` and `while` control-flow boundaries and rejects a state difference at a merge or loop back edge. Loan records are attached to Borrow bindings and are released at the last counted use or scope exit.
+The checker applies these transitions to local bindings, parameters, value-receiver method calls, function arguments, return expressions, `drop`, `switch` payload bindings, and Borrow expressions. It snapshots Owner states at `if` and `while` control-flow boundaries. Ordinary branch merges use the path-sensitive rule in Section 4; loop back edges require consistent outer Owner states. Loan records are attached to Borrow bindings and are released at the last counted use or scope exit.
 
 Call arguments are checked in source order. An Owned argument is consumed when the parameter is Owned. An implicit or explicit `&T` or `&mut T` argument creates a call loan that remains active through argument evaluation and is released when the call completes. Two call arguments that create overlapping conflicting loans are rejected before the call is accepted. A value-receiver method call consumes the receiver; Borrow-receiver calls keep the receiver Owner live.
 
@@ -160,7 +212,12 @@ For `x = x`, the right-hand-side Move and left-hand-side write name the same Slo
 
 ## 4. CFG Merges and Loops
 
-At an ordinary merge, all reachable predecessors must give every outer Owner exactly the same state. `Live`, `Moved`, `Uninit`, and `Dropped` do not merge; a difference is an error. A local declared inside a branch is cleaned before branch exit and does not enter the outer merge. An `if` without `else` uses the input state for its false edge.
+At an ordinary merge, ownership is merged by path. If one incoming path is
+`Moved` or `Dropped` and another is `Live`, the value is treated as consumed
+for later uses; the live incoming path receives cleanup before the merge.
+Other incompatible states remain errors. A local declared inside a branch is
+cleaned before branch exit and does not enter the outer merge. An `if` without
+`else` uses the input state for its false edge.
 
 Let the state at a `while` condition entry be `H`. The condition cannot change an outer Owner state. The false edge enters the exit with `H`. Normal body completion and `continue` clean loop locals and must produce `H` for the back edge. Each `break` cleans loop locals and must produce `H` before entering the exit. Inconsistent states are errors; no permissive merge is used.
 
@@ -168,7 +225,9 @@ Every Owner and Borrow declared in the loop body is cleaned on every back edge, 
 
 ## 5. Borrow Dependencies and Conflicts
 
-Ryo has no source-level lifetime parameters, outlives clauses, or annotations
+Ryo uses non-lexical lifetime (NLL) analysis: Borrow validity is based on
+control-flow liveness and last reachable use, not only on lexical scope. Ryo
+has no source-level lifetime parameters, outlives clauses, or annotations
 relating a returned Borrow to an input Borrow. The types `&T` and `&mut T`
 specify access permission; the compiler infers provenance and valid use
 intervals from MIR and function bodies.
@@ -204,18 +263,34 @@ Dependency propagation uses the following fixed-point algorithm:
 
 The summary calculation is independent of runtime representation. It records provenance and guards for static checking; it does not insert a source identifier into a Borrow value.
 
-Creating `&x` or `&x.field` requires a `Live` root Owner and no active Mutable Loan under that root. Creating `&mut x` or `&mut x.field` requires a `Live` root Owner and no active Loan under that root. Success registers a Loan and sets the Borrow variable to `Live(LoanId)`.
+Creating a shared Borrow with `&x` or `&x.field` requires a `Live` root Owner
+and no active Mutable Loan under that root. Creating a mutable Borrow with
+`&mut x` or `&mut x.field` requires a `Live` root Owner and no active Loan
+under that root. A Borrow expression can initialize a typed local or infer
+its type with `:=`; a typed local does not automatically borrow its initializer.
+A matching Borrow parameter applies the same rule implicitly for the duration
+of a call. Success registers a Loan and sets the Borrow variable or call
+transfer to `Live(LoanId)`.
 
 Access rules are:
 
 - Reading a Copy field requires no overlapping Mutable Loan unless the access uses the corresponding Borrow.
-- Writing a Copy field requires no overlapping Loan unless the write uses the corresponding `&mut` Borrow. Field replacement, Move, Drop, and `addr(x)` require no Loan overlapping the complete affected object unless the operation is performed through the current exclusive Borrow without changing the root address.
+- Writing a Copy field requires no overlapping Loan unless the write uses the corresponding `&mut` Borrow. Field replacement, Move, Drop, and raw address acquisition require no Loan overlapping the complete affected object unless the operation is performed through the current exclusive Borrow without changing the root address.
 - `&T` can be copied into another BorrowSlot. `&mut T` can only be moved into another BorrowSlot; its source becomes `Moved`.
 - An `&T` argument holds a Shared Loan for the call. An `&mut T` argument holds a Mutable Loan. The temporary Loan ends when the callee returns.
 - An implicit or explicit method Borrow lasts from receiver evaluation through the complete dependency interval required by the call result and arguments. It ends at method return when no retained value depends on it.
 - A Borrow may be stored in a field, variant, or return slot. The checker transfers its dependency set with the value and rejects the operation when a source does not outlive the destination or when the transfer cannot be proven.
 
 Two Shared Loans under one root coexist. Shared and Mutable conflict, as do two Mutable Loans. Loans under different roots do not conflict. Every loop back edge requires that no Loan is active.
+
+`*T` is a non-owning, Copy raw pointer. `addr(x)` obtains a raw address and
+does not create a Borrow value. A raw pointer may be copied, passed, or
+returned, but does not extend target validity. It cannot move, drop, or replace
+an object. Dereference requires a valid address, alignment, live target, and
+non-conflicting access; the compiler checks these obligations only when
+`-check-unsafe` is enabled. Ryo has no `unsafe` block. For a zero-sized type,
+the pointer is only guaranteed to be nonzero and correctly aligned, and may be
+shared with another zero-sized object.
 
 ### 5.1 Generic Summary Instantiation
 
@@ -245,9 +320,11 @@ an available body, and can reject safe programs when control-flow or alias
 facts are lost at a call boundary. The current compilation unit contains the
 bodies used for summary inference; a separately compiled or opaque function
 cannot supply a Borrow-return contract through source declarations alone.
-The prohibition on loans across loop back edges and the requirement that Owner
-states agree at merges are additional checker restrictions; lifetime
-annotations alone would not remove them.
+The prohibition on loans across loop back edges and the requirement that outer
+Owner states agree on loop back edges are additional checker restrictions;
+lifetime annotations alone would not remove them. Ordinary branch merges use
+the path-sensitive consumption rule in Section 4 rather than requiring all
+incoming Owner states to be identical.
 
 Conservative dependencies can keep a Borrow live longer, blocking a Move or
 mutation and requiring a different program structure or an Owned transfer.
@@ -256,7 +333,31 @@ has no fixed runtime lifetime-tracking cost. Explicit lifetime relationships
 in a language such as Rust can express some contracts that Ryo cannot state,
 but do not by themselves make Borrow values faster at runtime.
 
-## 6. Method-Call State Transitions
+## 6. Drop and destruction
+
+An Owned local is dropped at scope exit in reverse initialization order. A
+function transfers its result first, then drops remaining Owned locals from
+inner scopes outward. `drop(x)` explicitly destroys an Owner; using `x`
+afterward is invalid. A moved or uninitialized location is skipped.
+
+Each structure type may define one `Drop` method. Destruction invokes user
+`Drop` first, destroys Owned fields in reverse declaration order, and releases
+nonzero storage last. `Drop` receives `&mut T`, cannot move or drop fields,
+allocate, block, panic, or start an asynchronous task, and does not return an
+error. The transitive `Drop` call graph must satisfy the same restrictions.
+
+A new named structure uses only its own user-defined `Drop`; its underlying
+type's user-defined `Drop` is not inherited. Owned fields still follow the
+normal destruction sequence. An alias has its target's Drop behavior.
+
+At an ordinary branch join, a value consumed on any incoming path is
+unavailable after the join; live incoming paths are cleaned up. Loop back
+edges require the same outer Owner states on every iteration. Loop locals are
+cleaned on back edges, `break`, `continue`, and `return`. No Borrow may remain
+active on a loop back edge. Panic and runtime-fatal termination run no pending
+Drop.
+
+## 7. Method-Call State Transitions
 
 An Owned field cannot be consumed by a value-receiver call because partial
 moves are prohibited. A shared or mutable Borrow of a field continues to
@@ -272,7 +373,7 @@ Method resolution filters methods visible in the current file and selects one de
 
 The method body uses ordinary Owner and Borrow analysis. Receiver access and parameter permissions are determined statically at the call site.
 
-## 7. Temporary Values and Cleanup Plans
+## 8. Temporary Values and Cleanup Plans
 
 The expression checker returns `(Type, ValueKind, CleanupStack)`. Each Owned expression result enters a temporary slot. Transfer to a variable, field, argument, or return slot removes it from the stack. Untransferred slots are dropped in reverse order at expression end.
 
@@ -282,7 +383,7 @@ Each scope maintains an Owner stack in initialization order. Normal exit, `break
 
 Field assignment has this fixed order: evaluate the new value and its dependency set, verify that every dependency remains valid for the destination field's use interval, end the old field's related Borrow when no dependent value remains, Drop the old field object, write the new field, and transfer the new source and dependency set. Created temporaries are cleaned in reverse order. A nested lexical block is the source-level mechanism for ending local Borrow bindings declared in that block before the enclosing block continues; transferred Borrow values remain active at their destinations.
 
-## 8. Drop-Effect Analysis
+## 9. Drop-Effect Analysis
 
 The compiler computes an `EffectSet` containing `Alloc`, `MoveOwned`, `DropOwned`, `UnsafeDeref`, `Block`, `Spawn`, `Fatal`, and `Call`. Atomic operations have fixed effects. Calls add callee summaries. A conditional, loop, or `switch` uses the union of all reachable-path effects.
 
@@ -290,6 +391,6 @@ Ordinary function summaries are the least fixed point over strongly connected co
 
 The compiler-generated destruction entry is excluded from source effect summaries. It calls user `Drop`, then destroys Owned fields in reverse order. Source code cannot call `Drop`; the cleanup plan and generated entry determine every destruction count.
 
-## 9. Diagnostics
+## 10. Diagnostics
 
 Every diagnostic contains a file, line, column, error category, and involved Slot or Loan. Diagnostics identify the source position and the involved Slot, Loan, declaration, or control-flow edge. A diagnostic does not change the program state or continue compilation with an invalid analysis result.

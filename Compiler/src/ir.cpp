@@ -751,9 +751,13 @@ private:
         if (statement.kind == HIRStatementKind::Switch) {
             if (!statement.expression.has_value())
                 return;
-            const auto value = lower_expression(*statement.expression, true);
+            const auto scrutinee_slot = lower_slot(*statement.expression);
+            const auto value = lower_expression(*statement.expression, false);
             if (!value.has_value())
                 return;
+            const auto source_slot = scrutinee_slot.has_value()
+                ? scrutinee_slot
+                : value->slot;
             const auto merge = new_block();
             std::vector<BlockId> targets;
             targets.reserve(statement.cases.size());
@@ -779,11 +783,17 @@ private:
                         binding.type);
                     slots_by_declaration_.emplace(binding.declaration, slot);
                     scopes_.back().push_back(slot);
-                    emit(MirOpcode::Move, binding.type, { }, { value->id },
-                        { value->slot.value_or(0) }, slot, false);
-                    mir_.blocks[current_].instructions.back().variant = clause.variant;
-                } else if (!is_copy_type(value->type) && value->slot.has_value()) {
-                    emit(MirOpcode::Drop, value->type, { }, { }, { *value->slot },
+                    if (source_slot.has_value()) {
+                        const auto opcode = is_copy_type(binding.type)
+                            ? MirOpcode::Copy
+                            : MirOpcode::Move;
+                        emit(opcode, binding.type, { }, { value->id },
+                            { *source_slot }, slot, false);
+                        mir_.blocks[current_].instructions.back().variant = clause.variant;
+                    }
+                } else if (clause.discard_payload && source_slot.has_value()
+                    && !is_copy_type(value->type)) {
+                    emit(MirOpcode::Drop, value->type, { }, { }, { *source_slot },
                         std::nullopt, false);
                 }
                 lower_statements(clause.body, false);
@@ -1356,6 +1366,10 @@ private:
                 : source->kind == Stmt::Kind::Break        ? HIRStatementKind::Break
                 : source->kind == Stmt::Kind::Continue     ? HIRStatementKind::Continue
                                                            : HIRStatementKind::Return;
+            if (source->pattern.has_value()) {
+                typed.kind = HIRStatementKind::Switch;
+                typed.is_if_case = true;
+            }
             typed.name = source->name;
             typed.span = source->span;
             typed.span.file_index = current_file_;
@@ -1366,47 +1380,73 @@ private:
                 typed.second_expression = build_expression(*source->second_expression);
             }
             if (source->kind == Stmt::Kind::Local && typed.expression.has_value()) {
-                const auto type = program_.expressions[*typed.expression].type;
+                const auto type = source->declared_type.has_value()
+                    ? intern_type(*source->declared_type)
+                    : program_.expressions[*typed.expression].type;
                 const auto declaration = add_declaration(HIRDeclarationKind::Local,
                     source->name, type, current_function_declaration_, source->span);
                 scopes_.back().insert_or_assign(source->name, declaration);
                 typed.binding = HIRParameter { declaration, source->name, type,
                     { current_file_, source->span.begin_offset, source->span.end_offset } };
             }
-            if (source->kind == Stmt::Kind::If || source->kind == Stmt::Kind::While) {
+            if ((source->kind == Stmt::Kind::If || source->kind == Stmt::Kind::While)
+                && !source->pattern.has_value()) {
                 typed.body = build_statements(source->body, true);
                 typed.else_body = build_statements(source->else_body, true);
             }
-            if (source->kind == Stmt::Kind::Switch) {
+            if (source->kind == Stmt::Kind::Switch || source->pattern.has_value()) {
                 const auto switch_type = typed.expression.has_value()
                     ? program_.types[program_.expressions[*typed.expression].type].expression
                     : TypeExpr { };
-                for (const auto &source_case : source->cases) {
-                    HIRSwitchCase clause;
-                    const auto &pattern = *source_case.pattern;
-                    const auto *selector = &pattern;
-                    const Expr *binding = nullptr;
-                    if (pattern.kind == Expr::Kind::Call && !pattern.children.empty()) {
-                        selector = pattern.children.front().get();
-                        if (pattern.children.size() == 2)
-                            binding = pattern.children[1].get();
+                std::vector<const EnumPattern *> patterns;
+                std::vector<const std::vector<StmtPtr> *> bodies;
+                if (source->pattern.has_value()) {
+                    patterns.push_back(&*source->pattern);
+                    bodies.push_back(&source->body);
+                } else {
+                    for (const auto &source_case : source->cases) {
+                        patterns.push_back(&source_case.pattern);
+                        bodies.push_back(&source_case.body);
                     }
-                    clause.variant = resolve_variant(switch_type, selector->value);
+                }
+                for (std::size_t case_index = 0; case_index < patterns.size(); ++case_index) {
+                    HIRSwitchCase clause;
+                    const auto &pattern = *patterns[case_index];
+                    clause.variant = resolve_variant(switch_type, pattern.variant);
+                    clause.discard_payload = pattern.discard;
                     scopes_.emplace_back();
-                    if (binding != nullptr) {
+                    if (pattern.binding.has_value()) {
                         const auto payload_type = variant_payload_type(switch_type,
-                            selector->value)
+                            pattern.variant)
                                                       .value_or(0);
                         const auto declaration = add_declaration(HIRDeclarationKind::Local,
-                            binding->value, payload_type, current_function_declaration_,
-                            source->span);
-                        scopes_.back().emplace(binding->value, declaration);
-                        clause.binding = HIRParameter { declaration, binding->value,
-                            payload_type, { current_file_, source->span.begin_offset, source->span.end_offset } };
+                            *pattern.binding, payload_type, current_function_declaration_,
+                            pattern.span);
+                        scopes_.back().emplace(*pattern.binding, declaration);
+                        clause.binding = HIRParameter { declaration, *pattern.binding,
+                            payload_type, { current_file_, pattern.span.begin_offset, pattern.span.end_offset } };
                     }
-                    clause.body = build_statements(source_case.body, false);
+                    clause.body = build_statements(*bodies[case_index], false);
                     scopes_.pop_back();
                     typed.cases.push_back(std::move(clause));
+                }
+                if (source->pattern.has_value() && typed.expression.has_value()) {
+                    const auto type = std::find_if(program_.types.begin(), program_.types.end(),
+                        [&](const HIRType &candidate) {
+                            return candidate.expression.kind == TypeExpr::Kind::Named
+                                && candidate.expression.name == switch_type.name;
+                        });
+                    if (type != program_.types.end()) {
+                        const auto matched = typed.cases.front().variant;
+                        for (const auto &variant : type->variants) {
+                            if (variant.declaration == matched)
+                                continue;
+                            HIRSwitchCase clause;
+                            clause.variant = variant.declaration;
+                            clause.body = build_statements(source->else_body, true);
+                            typed.cases.push_back(std::move(clause));
+                        }
+                    }
                 }
             }
             typed.id = static_cast<NodeId>(program_.statements.size());
@@ -1433,7 +1473,7 @@ private:
             : source.kind == Expr::Kind::Name                            ? HIRExpressionKind::Read
             : source.kind == Expr::Kind::Selector                        ? HIRExpressionKind::Read
             : source.kind == Expr::Kind::StructLiteral                   ? HIRExpressionKind::ConstructStruct
-            : source.kind == Expr::Kind::Unary && source.value == "&"    ? HIRExpressionKind::BorrowShared
+            : source.kind == Expr::Kind::Unary && source.value == "&"  ? HIRExpressionKind::BorrowShared
             : source.kind == Expr::Kind::Unary && source.value == "&mut" ? HIRExpressionKind::BorrowMutable
             : source.kind == Expr::Kind::Unary && source.value == "*"    ? HIRExpressionKind::Dereference
             : source.kind == Expr::Kind::Unary                           ? HIRExpressionKind::Unary
@@ -1502,8 +1542,9 @@ private:
                 ? find_declaration(*target_decl)
                 : nullptr;
             if (callee.kind == Expr::Kind::Name && !target_decl.has_value()
-                && (callee.value == "new" || callee.value == "drop" || callee.value == "addr"
-                    || callee.value == "panic" || callee.value == "print")) {
+                && (callee.value == "new" || callee.value == "drop"
+                    || callee.value == "panic" || callee.value == "print"
+                    || callee.value == "addr")) {
                 const auto intrinsic = callee.value == "new" ? HIRIntrinsic::New
                     : callee.value == "drop"                 ? HIRIntrinsic::Drop
                     : callee.value == "addr"                 ? HIRIntrinsic::Addr
