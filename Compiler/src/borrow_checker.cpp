@@ -1613,9 +1613,6 @@ void BorrowChecker::materialize_cleanup_for_function(MirFunction &function)
         if (terminator.kind == MirTerminatorKind::Return) {
             terminator.cleanup_block = append_cleanup(next_synthetic_edge++,
                 MirEdgeKind::Return, std::nullopt, 0, true, state);
-        } else if (terminator.kind == MirTerminatorKind::Unwind) {
-            terminator.cleanup_block = append_cleanup(next_synthetic_edge++,
-                MirEdgeKind::Unwind, std::nullopt, 0, true, state);
         }
     }
 }

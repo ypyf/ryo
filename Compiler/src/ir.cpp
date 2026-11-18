@@ -20,10 +20,9 @@ struct SpanScope {
 
 class FunctionLowerer {
 public:
-    FunctionLowerer(const HIRProgram &program, const HIRFunction &function, bool panic_unwind)
+    FunctionLowerer(const HIRProgram &program, const HIRFunction &function)
         : program_(program)
         , function_(function)
-        , panic_unwind_(panic_unwind)
     {
         mir_.id = function_.id;
         mir_.declaration = function_.declaration;
@@ -105,7 +104,6 @@ private:
 
     const HIRProgram &program_;
     const HIRFunction &function_;
-    bool panic_unwind_;
     MirFunction mir_;
     BlockId current_ = 0;
     NodeId next_instruction_ = 0;
@@ -795,17 +793,7 @@ private:
         MirTerminator terminator;
         terminator.kind = MirTerminatorKind::Panic;
         terminator.span = active_span_;
-        if (panic_unwind_) {
-            const auto unwind = new_block();
-            terminator.successors.push_back(edge(unwind, MirEdgeKind::Unwind));
-            mir_.blocks[current_].terminator = std::move(terminator);
-            current_ = unwind;
-            MirTerminator exit_terminator;
-            exit_terminator.kind = MirTerminatorKind::Unwind;
-            mir_.blocks[current_].terminator = std::move(exit_terminator);
-        } else {
-            mir_.blocks[current_].terminator = std::move(terminator);
-        }
+        mir_.blocks[current_].terminator = std::move(terminator);
     }
 
     BlockId new_block()
@@ -1888,7 +1876,7 @@ TypeId intern_type(HIRProgram &program, const TypeExpr &type)
     return id;
 }
 
-MirProgram MirBuilder::lower(const VerifiedHIR &verified, const MirBuildOptions &options) const
+MirProgram MirBuilder::lower(const VerifiedHIR &verified) const
 {
     const auto &program = verified.program();
     MirProgram result;
@@ -1927,7 +1915,7 @@ MirProgram MirBuilder::lower(const VerifiedHIR &verified, const MirBuildOptions 
             source.parent, source.type, source.span });
     }
     for (const auto &function : program.functions) {
-        auto lowered = FunctionLowerer(program, function, options.panic_unwind).lower();
+        auto lowered = FunctionLowerer(program, function).lower();
         lowered.type_parameters = function.type_parameters;
         lowered.type_parameter_constraints = function.type_parameter_constraints;
         const auto materialize = [&](SlotId base_id, TypeId type_id,
@@ -2351,7 +2339,6 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                 }
                 break;
             case MirTerminatorKind::Panic:
-            case MirTerminatorKind::Unwind:
             case MirTerminatorKind::Abort:
             case MirTerminatorKind::Unreachable:
                 if (!terminator.operands.empty()) {
@@ -2405,7 +2392,6 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
             }
 
             const bool terminal = terminator.kind == MirTerminatorKind::Return
-                || terminator.kind == MirTerminatorKind::Unwind
                 || terminator.kind == MirTerminatorKind::Abort
                 || terminator.kind == MirTerminatorKind::Unreachable;
             if (terminal && !terminator.successors.empty()) {
@@ -2455,11 +2441,9 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                 }
             }
             if (terminator.kind == MirTerminatorKind::Panic
-                && (terminator.successors.size() > 1
-                    || (!terminator.successors.empty()
-                        && terminator.successors.front().kind != MirEdgeKind::Unwind))) {
+                && !terminator.successors.empty()) {
                 diagnose(function.id, block.id, terminator.span,
-                    "MIR panic may have only an exceptional unwind successor");
+                    "MIR panic cannot have successors");
             }
         }
 

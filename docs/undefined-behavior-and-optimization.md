@@ -54,7 +54,8 @@ allocation attempt or turn its failure into continued execution. Allocation
 failure runs no user Drop, field Drop, or other cleanup. Explicit `drop(x)`,
 scope exit, return, `break`, and `continue` use the source-defined cleanup order.
 
-`panic()` is defined non-returning termination. The compilation unit's panic mode determines whether pending cleanup runs: abort mode terminates immediately without cleanup; unwind mode runs cleanup in every unwound frame before uncaught termination. Optimization preserves the selected mode and its cleanup behavior.
+`panic()` is defined non-returning termination. It terminates immediately
+without pending cleanup. Optimization preserves this behavior.
 
 Integer division and remainder by zero, checked bounds failures, explicit
 `panic()`, and serious runtime corruption detected by the runtime use this

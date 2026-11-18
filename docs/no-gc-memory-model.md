@@ -66,7 +66,7 @@ does not invoke the underlying type's user-defined `Drop`; its Owned fields
 still receive the normal destruction sequence. An alias has its target's Drop
 behavior.
 
-The continuing paths of `if/else`, `while`, and variant `switch` must have identical outer Owner initialization states at their merge points. Each `while` iteration drops loop-local Owners and Borrows before the back edge. `continue` evaluates the condition again; `break` exits the loop. No Borrow may survive a back edge. A Borrow that ends before the iteration ends is valid. Inconsistent Owner states at a loop back edge or exit point are compile-time errors. Early `return` performs its own cleanup. Abort-mode panic terminates immediately without pending Drop; unwind-mode panic runs cleanup along the unwind path, as defined in [Panic and Diagnostics](panic-and-diagnostics.md). Allocation failure and runtime-fatal errors terminate without cleanup.
+The continuing paths of `if/else`, `while`, and variant `switch` must have identical outer Owner initialization states at their merge points. Each `while` iteration drops loop-local Owners and Borrows before the back edge. `continue` evaluates the condition again; `break` exits the loop. No Borrow may survive a back edge. A Borrow that ends before the iteration ends is valid. Inconsistent Owner states at a loop back edge or exit point are compile-time errors. Early `return` performs its own cleanup. Panic terminates immediately without pending Drop. Allocation failure and runtime-fatal errors terminate without cleanup.
 
 ## 5. Required Behavior
 

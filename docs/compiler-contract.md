@@ -80,7 +80,6 @@ The following options apply to compilation:
 
 ```text
 -check-unsafe
--panic=abort|unwind
 --emit-hir
 --emit-mir[=stage[,stage...]]
 --dump-on-error
@@ -105,7 +104,7 @@ and executable linking. Cross-target executable builds require a Clang driver,
 target headers, libraries, and linker that support the selected target. A
 missing target toolchain causes a compilation or linker diagnostic.
 
-One panic mode applies to the complete compilation unit. The panic semantics are defined in [Panic and Diagnostics](panic-and-diagnostics.md).
+Panic semantics are defined in [Panic and Diagnostics](panic-and-diagnostics.md).
 
 ## 5. Diagnostics
 

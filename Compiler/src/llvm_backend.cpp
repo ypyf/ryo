@@ -2333,7 +2333,6 @@ void LlvmBackend::lower_terminator(const MirTerminator &terminator)
         }
         break;
     case MirTerminatorKind::Panic:
-    case MirTerminatorKind::Unwind:
     case MirTerminatorKind::Abort:
         emit_cleanup(terminator.cleanup_block);
         end_alloca_lifetimes();

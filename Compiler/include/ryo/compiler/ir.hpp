@@ -447,7 +447,6 @@ enum class MirTerminatorKind {
     Switch,
     Panic,
     Return,
-    Unwind,
     Abort,
     Unreachable,
 };
@@ -461,7 +460,6 @@ enum class MirEdgeKind {
     Break,
     Continue,
     Return,
-    Unwind,
     Abort,
 };
 
@@ -579,10 +577,6 @@ struct MirProgram {
 
 [[nodiscard]] std::vector<std::string> collect_monomorphized_mir(MirProgram &program);
 
-struct MirBuildOptions {
-    bool panic_unwind = false;
-};
-
 enum class MirDumpStage {
     Initial,
     Owner,
@@ -651,8 +645,7 @@ public:
 
 class MirBuilder {
 public:
-    [[nodiscard]] MirProgram lower(const VerifiedHIR &program,
-        const MirBuildOptions &options = { }) const;
+    [[nodiscard]] MirProgram lower(const VerifiedHIR &program) const;
 };
 
 struct HIRVerificationResult {

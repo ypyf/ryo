@@ -251,9 +251,7 @@ CompileResult Driver::compile(const CompileOptions &options) const
     }
     if (!result.diagnostics.empty() || hir_verification.verified == nullptr) return result;
 
-    auto mir = MirBuilder { }.lower(*hir_verification.verified, {
-        .panic_unwind = options.panic_mode == PanicMode::Unwind,
-    });
+    auto mir = MirBuilder { }.lower(*hir_verification.verified);
     const auto wants_stage = [&](MirDumpStage stage) {
         if (!options.emit_mir_requested) return false;
         if (options.emit_mir.empty()) return stage == MirDumpStage::Verified;
@@ -379,11 +377,6 @@ CompileResult Driver::compile(const CompileOptions &options) const
 
     emit_stage(MirDumpStage::Verified);
 
-    if (options.panic_mode == PanicMode::Unwind) {
-        result.diagnostics.push_back(error(
-            "LLVM lowering for -panic=unwind is not implemented"));
-        return result;
-    }
     auto backend = LlvmBackend { mir, options.target_triple, options.opt_level };
     const auto llvm = backend.lower();
     for (const auto &diagnostic : llvm.diagnostics) {

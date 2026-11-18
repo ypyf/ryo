@@ -32,14 +32,15 @@ ConditionalBranch
 Switch
 Return
 Panic
-Unwind
 Abort
 Unreachable
 ```
 
 `while`, `break`, and `continue` lower to explicit blocks and edges. Every edge has a stable ID, source block, target block when present, edge kind, source span, and optional cleanup-block reference.
 
-`panic()` is represented as a terminator with no operands, result, or normal successor. The panic mode and cleanup behavior are defined in [Panic and Diagnostics](panic-and-diagnostics.md). MIR records the mode-specific terminal or unwind edges.
+`panic()` is represented as a terminator with no operands, result, or normal
+successor. It terminates the process without pending cleanup, as defined in
+[Panic and Diagnostics](panic-and-diagnostics.md).
 
 ## 2. HIR-to-MIR Lowering
 
@@ -124,10 +125,12 @@ ordered cleanup sequence. Cleanup uses explicit MIR operations to invoke user
 Drop, destroy Owned fields in reverse declaration order, release Heap object
 storage, and end compiler temporaries. Edge-specific cleanup blocks represent
 sequences that require control flow. A cleanup block has one incoming edge and
-one continuation, except terminal return, unwind, and abort cleanup. Cleanup
+one continuation, except terminal return and abort cleanup. Cleanup
 blocks are ordinary MIR blocks and pass the same verifier as other blocks.
 
-Return transfers its result before cleaning remaining locals. `break`, `continue`, and loop back edges clean scopes that are exited before branching. Unwind edges clean live Owned values in reverse initialization order. Abort and runtime-fatal edges run no pending cleanup.
+Return transfers its result before cleaning remaining locals. `break`,
+`continue`, and loop back edges clean scopes that are exited before branching.
+Abort and runtime-fatal edges run no pending cleanup.
 
 ## 5. MIR Invariants and Verification
 
@@ -144,7 +147,9 @@ After Borrow analysis, each Borrow has a dependency description, every dependenc
 
 After Drop-effect analysis, each user Drop's transitive effects satisfy the language restrictions and its call graph contains no cycle.
 
-After cleanup elaboration, normal, loop-control, unwind, abort, and runtime-fatal exits have their specified cleanup behavior. Runtime-fatal and abort edges contain no cleanup; unwind edges contain cleanup for all live values in unwound frames.
+After cleanup elaboration, normal, loop-control, abort, and runtime-fatal exits
+have their specified cleanup behavior. Abort and runtime-fatal edges contain no
+cleanup.
 
 The generic verifier runs after template construction and after generic
 analysis annotation. The concrete verifier runs after substitution, concrete

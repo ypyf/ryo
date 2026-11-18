@@ -62,7 +62,6 @@ const char *edge_text(MirEdgeKind kind)
     case MirEdgeKind::Break:
     case MirEdgeKind::Continue: return "loop-control";
     case MirEdgeKind::Return: return "return";
-    case MirEdgeKind::Unwind: return "unwind";
     case MirEdgeKind::Abort: return "runtime-fatal";
     }
     return "unknown";
@@ -109,7 +108,6 @@ const char *terminator_text(MirTerminatorKind kind)
     case MirTerminatorKind::Switch: return "switch";
     case MirTerminatorKind::Panic: return "panic";
     case MirTerminatorKind::Return: return "return";
-    case MirTerminatorKind::Unwind: return "unwind";
     case MirTerminatorKind::Abort: return "abort";
     case MirTerminatorKind::Unreachable: return "unreachable";
     }

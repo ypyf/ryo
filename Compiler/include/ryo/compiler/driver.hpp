@@ -17,11 +17,6 @@ enum class EmitKind {
     Object,
 };
 
-enum class PanicMode {
-    Unwind,
-    Abort,
-};
-
 enum class OptLevel {
     O0,
     O1,
@@ -34,7 +29,6 @@ struct CompileOptions {
     std::filesystem::path output;
     EmitKind emit = EmitKind::Executable;
     bool check_unsafe = false;
-    PanicMode panic_mode = PanicMode::Abort;
     OptLevel opt_level = OptLevel::O3;
     std::string target_triple;
     std::filesystem::path sysroot;

@@ -58,7 +58,8 @@ the remaining bytes. After a failed write, it makes no further output calls.
 The source-level contract is defined in [Print](print.md); the linked runtime
 interface is defined in [Runtime](runtime.md).
 
-In `abort` mode, a panic terminator lowers to a non-returning runtime abort call and executes no pending cleanup. The LLVM lowering contract covers abort mode. Unwind-mode panic remains represented by the MIR panic and cleanup model and has no LLVM lowering contract.
+The panic terminator lowers to a non-returning runtime abort call and executes
+no pending cleanup.
 
 ## 4. Runtime Calls
 

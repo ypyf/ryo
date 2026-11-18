@@ -50,7 +50,6 @@ void print_help(std::ostream &output)
               "  --sysroot=<path>       Target system root for compiling and linking\n"
               "  --opt-level=<0|1|2|3> LLVM optimization level (default 3)\n"
               "  -check-unsafe          Prove raw-pointer operations statically\n"
-              "  -panic=unwind|abort    Select compilation-unit panic mode (default abort)\n"
               "  --emit-hir             Dump Typed HIR after type checking\n"
               "  --emit-mir=<STAGE>[,<STAGE>...]\n"
               "                         Dump MIR at stages: initial, owner, borrow, drop,\n"
@@ -118,14 +117,6 @@ ParseResult parse_command_line(int argc, char **argv)
             result.command.compile.check_unsafe = true;
             continue;
         }
-        if (argument == "-panic=unwind") {
-            result.command.compile.panic_mode = ryo::compiler::PanicMode::Unwind;
-            continue;
-        }
-        if (argument == "-panic=abort") {
-            result.command.compile.panic_mode = ryo::compiler::PanicMode::Abort;
-            continue;
-        }
         if (argument == "--emit-hir") {
             result.command.compile.emit_hir = true;
             continue;
@@ -166,10 +157,6 @@ ParseResult parse_command_line(int argc, char **argv)
                 start = end + 1;
             }
             continue;
-        }
-        if (argument.starts_with("-panic=")) {
-            result.error = "unknown panic mode: " + std::string(argument.substr(7));
-            return result;
         }
         if (argument == "--target") {
             if (index + 1 >= argc) {
