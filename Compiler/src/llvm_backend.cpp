@@ -2152,7 +2152,9 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
     case MirOpcode::ReborrowShared:
     case MirOpcode::ReborrowMutable:
         if (!instruction.slots.empty())
-            result = slot_address(instruction.slots.front());
+            result = instruction.opcode == MirOpcode::ReadField
+                ? slot_address(instruction.slots.front())
+                : slot_value(instruction.slots.front(), instruction.type);
         if (result != nullptr)
             mark_pointer(result, true);
         break;

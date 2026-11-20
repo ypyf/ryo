@@ -712,7 +712,8 @@ void SemanticAnalyzer::check_statement(const Stmt &statement)
             statement.declared_type.has_value() ? &*statement.declared_type : nullptr);
         if (statement.declared_type.has_value()) {
             const auto &expected = *statement.declared_type;
-            if (!actual.has_value() || !same_type(*actual, expected)) {
+            if (!actual.has_value() || (!same_type(*actual, expected)
+                    && !can_reborrow_shared(*actual, expected, *statement.expression))) {
                 report(current_file_, "local initializer type does not match");
             }
             add_local(statement.name, expected);
@@ -729,7 +730,8 @@ void SemanticAnalyzer::check_statement(const Stmt &statement)
         const auto right = left.has_value()
             ? infer_expression(*statement.second_expression, &*left)
             : infer_expression(*statement.second_expression);
-        if (left.has_value() && right.has_value() && !same_type(*left, *right)) {
+        if (left.has_value() && right.has_value() && !same_type(*left, *right)
+            && !can_reborrow_shared(*right, *left, *statement.second_expression)) {
             report(current_file_, "assignment types do not match");
         }
         break;
@@ -1426,11 +1428,15 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
                         auto pattern = function->second.declaration->parameters[index].type;
                         if ((pattern.kind == TypeExpr::Kind::Borrow
                                 || pattern.kind == TypeExpr::Kind::MutableBorrow)
-                            && actual->kind != TypeExpr::Kind::Borrow
-                            && actual->kind != TypeExpr::Kind::MutableBorrow) {
+                            && actual->kind != pattern.kind) {
                             pattern.kind = TypeExpr::Kind::Named;
                         }
-                        infer_type_arguments(pattern, *actual,
+                        auto inferred_actual = *actual;
+                        if (pattern.kind == TypeExpr::Kind::Named
+                            && (inferred_actual.kind == TypeExpr::Kind::Borrow
+                                || inferred_actual.kind == TypeExpr::Kind::MutableBorrow))
+                            inferred_actual.kind = TypeExpr::Kind::Named;
+                        infer_type_arguments(pattern, inferred_actual,
                             function->second.declaration->type_parameters, type_arguments);
                     }
                 }
@@ -1645,6 +1651,8 @@ std::optional<TypeExpr> SemanticAnalyzer::check_function_call(const FuncDecl &fu
             matches = same_type(*actual, referent)
                 && is_location(*arguments[index]);
         }
+        if (!matches)
+            matches = can_reborrow_shared(*actual, parameter, *arguments[index]);
         if (!matches) {
             report(current_file_, "function argument type does not match");
         }
@@ -1893,6 +1901,17 @@ bool SemanticAnalyzer::infer_type_arguments(const TypeExpr &pattern, const TypeE
             current.arguments);
     }
     return current;
+}
+
+[[nodiscard]] bool SemanticAnalyzer::can_reborrow_shared(const TypeExpr &source,
+    const TypeExpr &target, const Expr &expression) const
+{
+    if (source.kind != TypeExpr::Kind::MutableBorrow
+        || target.kind != TypeExpr::Kind::Borrow || !is_location(expression))
+        return false;
+    auto shared = source;
+    shared.kind = TypeExpr::Kind::Borrow;
+    return same_type(shared, target);
 }
 
 [[nodiscard]] bool SemanticAnalyzer::same_type(const TypeExpr &left, const TypeExpr &right) const

@@ -102,6 +102,8 @@ private:
     [[nodiscard]] bool is_scalar_value(const TypeExpr &type, const TypeDecl *kind) const;
     [[nodiscard]] bool is_copy_type(const TypeExpr &type,
         const std::vector<std::string> &copy_parameters = {}) const;
+    [[nodiscard]] bool can_reborrow_shared(const TypeExpr &source,
+        const TypeExpr &target, const Expr &expression) const;
     [[nodiscard]] HIRValueCategory classify_expression_category(const Expr &expression,
         const TypeExpr &type) const;
     [[nodiscard]] bool satisfies_interface(const TypeExpr &type, const TypeExpr &constraint,

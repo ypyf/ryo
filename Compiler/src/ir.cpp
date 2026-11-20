@@ -374,9 +374,14 @@ private:
             const auto slot = lower_slot(*expression.operand);
             if (!slot.has_value())
                 return std::nullopt;
+            const auto source_type = mir_.slots[*slot].type;
+            const auto source_kind = source_type < program_.types.size()
+                ? program_.types[source_type].expression.kind
+                : TypeExpr::Kind::Named;
+            const bool reborrow = source_kind == TypeExpr::Kind::MutableBorrow;
             return emit(expression.kind == HIRExpressionKind::BorrowMutable
-                    ? MirOpcode::BorrowMutable
-                    : MirOpcode::BorrowShared,
+                    ? (reborrow ? MirOpcode::ReborrowMutable : MirOpcode::BorrowMutable)
+                    : (reborrow ? MirOpcode::ReborrowShared : MirOpcode::BorrowShared),
                 expression.type, { }, { }, { *slot });
         }
         if (expression.kind == HIRExpressionKind::Drop && expression.operand.has_value()) {
@@ -463,9 +468,14 @@ private:
                 const auto source = lower_slot(*expression.receiver);
                 if (!source.has_value())
                     return std::nullopt;
+                const auto source_type = mir_.slots[*source].type;
+                const auto source_kind = source_type < program_.types.size()
+                    ? program_.types[source_type].expression.kind
+                    : TypeExpr::Kind::Named;
+                const bool reborrow = source_kind == TypeExpr::Kind::MutableBorrow;
                 receiver = emit(receiver_type.kind == TypeExpr::Kind::MutableBorrow
-                        ? MirOpcode::BorrowMutable
-                        : MirOpcode::BorrowShared,
+                        ? (reborrow ? MirOpcode::ReborrowMutable : MirOpcode::BorrowMutable)
+                        : (reborrow ? MirOpcode::ReborrowShared : MirOpcode::BorrowShared),
                     receiver_parameter.type, { }, { }, { *source });
             } else {
                 receiver = lower_expression(*expression.receiver, true);
@@ -484,13 +494,20 @@ private:
                 && argument_expression.category == HIRValueCategory::Location
                 && (parameter_kind == TypeExpr::Kind::Borrow
                     || parameter_kind == TypeExpr::Kind::MutableBorrow);
-            if (implicit_borrow) {
+            const auto actual_kind = argument_expression.type < program_.types.size()
+                ? program_.types[argument_expression.type].expression.kind
+                : TypeExpr::Kind::Named;
+            const bool mutable_reborrow = argument_expression.category == HIRValueCategory::Location
+                && actual_kind == TypeExpr::Kind::MutableBorrow
+                && (parameter_kind == TypeExpr::Kind::Borrow
+                    || parameter_kind == TypeExpr::Kind::MutableBorrow);
+            if (implicit_borrow || mutable_reborrow) {
                 const auto source = lower_slot(argument_info.value);
                 if (!source.has_value())
                     return std::nullopt;
                 argument = emit(parameter_kind == TypeExpr::Kind::MutableBorrow
-                        ? MirOpcode::BorrowMutable
-                        : MirOpcode::BorrowShared,
+                        ? (mutable_reborrow ? MirOpcode::ReborrowMutable : MirOpcode::BorrowMutable)
+                        : (mutable_reborrow ? MirOpcode::ReborrowShared : MirOpcode::BorrowShared),
                     argument_info.parameter_type, { }, { }, { *source });
             } else {
                 argument = lower_expression(argument_info.value, true);
@@ -1374,10 +1391,18 @@ private:
             typed.span = source->span;
             typed.span.file_index = current_file_;
             if (source->expression != nullptr) {
-                typed.expression = build_expression(*source->expression);
+                const auto expected = source->kind == Stmt::Kind::Local
+                        && source->declared_type.has_value()
+                    ? std::optional<TypeId> { intern_type(*source->declared_type) }
+                    : std::nullopt;
+                typed.expression = build_expression(*source->expression, expected);
             }
             if (source->second_expression != nullptr) {
-                typed.second_expression = build_expression(*source->second_expression);
+                const auto expected = source->kind == Stmt::Kind::Assignment
+                        && typed.expression.has_value()
+                    ? std::optional<TypeId> { program_.expressions[*typed.expression].type }
+                    : std::nullopt;
+                typed.second_expression = build_expression(*source->second_expression, expected);
             }
             if (source->kind == Stmt::Kind::Local && typed.expression.has_value()) {
                 const auto type = source->declared_type.has_value()
@@ -1653,7 +1678,25 @@ private:
         }
         typed.id = static_cast<NodeId>(program_.expressions.size());
         program_.expressions.push_back(std::move(typed));
-        return static_cast<NodeId>(program_.expressions.size() - 1);
+        const auto source_id = static_cast<NodeId>(program_.expressions.size() - 1);
+        if (expected_type.has_value() && *expected_type < program_.types.size()
+            && program_.types[*expected_type].expression.kind == TypeExpr::Kind::Borrow
+            && program_.expressions[source_id].category == HIRValueCategory::Location) {
+            const auto source_type = program_.expressions[source_id].type;
+            if (source_type < program_.types.size()
+                && program_.types[source_type].expression.kind == TypeExpr::Kind::MutableBorrow) {
+                HIRExpression reborrow;
+                reborrow.id = static_cast<NodeId>(program_.expressions.size());
+                reborrow.span = program_.expressions[source_id].span;
+                reborrow.kind = HIRExpressionKind::BorrowShared;
+                reborrow.type = *expected_type;
+                reborrow.category = HIRValueCategory::SharedBorrow;
+                reborrow.operand = source_id;
+                program_.expressions.push_back(std::move(reborrow));
+                return static_cast<NodeId>(program_.expressions.size() - 1);
+            }
+        }
+        return source_id;
     }
 
     std::optional<DeclarationId> resolve_name(const std::string &name) const

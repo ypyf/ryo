@@ -272,8 +272,9 @@ copy := new(Item{id: value})
 `&item` and `&mut item` create shared and mutable Borrow values, including
 when the local type is inferred with `:=`. `addr(item)` obtains a raw `*T`
 pointer. Function parameters of type `&T` or `&mut T` still borrow matching
-locations implicitly at a call site. The allocation and Borrow behavior is defined in
-[Semantic Specification](semantic.md).
+locations implicitly at a call site. An `&mut T` value may also reborrow as
+`&T` for a shared Borrow target or call parameter. The allocation and Borrow
+behavior is defined in [Semantic Specification](semantic.md).
 
 ### 5.2 Variant Construction and Destructuring
 

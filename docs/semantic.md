@@ -276,7 +276,8 @@ Access rules are:
 
 - Reading a Copy field requires no overlapping Mutable Loan unless the access uses the corresponding Borrow.
 - Writing a Copy field requires no overlapping Loan unless the write uses the corresponding `&mut` Borrow. Field replacement, Move, Drop, and raw address acquisition require no Loan overlapping the complete affected object unless the operation is performed through the current exclusive Borrow without changing the root address.
-- `&T` can be copied into another BorrowSlot. `&mut T` can only be moved into another BorrowSlot; its source becomes `Moved`.
+- `&T` can be copied. Assigning `&mut T` to another `&mut T` moves it.
+- An `&mut T` location reborrows as `&T` for a shared Borrow initializer, assignment, or call argument. It reborrows as `&mut T` for a matching call parameter. The source remains usable after the reborrow's last use; it cannot be used in conflict with an active reborrow.
 - An `&T` argument holds a Shared Loan for the call. An `&mut T` argument holds a Mutable Loan. The temporary Loan ends when the callee returns.
 - An implicit or explicit method Borrow lasts from receiver evaluation through the complete dependency interval required by the call result and arguments. It ends at method return when no retained value depends on it.
 - A Borrow may be stored in a field, variant, or return slot. The checker transfers its dependency set with the value and rejects the operation when a source does not outlive the destination or when the transfer cannot be proven.

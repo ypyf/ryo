@@ -627,6 +627,9 @@ bool BorrowChecker::check_function(MirFunction &function)
         const auto &block = function.blocks[index];
         for (const auto &instruction : block.instructions) {
             for (const auto slot : instruction.slots) {
+                if (instruction.opcode == MirOpcode::Assign
+                    && instruction.destination == slot)
+                    continue;
                 if (slot >= borrow_slot.size())
                     continue;
                 const auto root = root_slot(function.slots[slot]);
@@ -1046,6 +1049,9 @@ bool BorrowChecker::check_function(MirFunction &function)
                 && borrow_slot[instruction.slots.front()])
                 live.erase(instruction.slots.front());
             for (const auto slot : instruction.slots) {
+                if (instruction.opcode == MirOpcode::Assign
+                    && instruction.destination == slot)
+                    continue;
                 if (slot >= borrow_slot.size())
                     continue;
                 const auto root = root_slot(function.slots[slot]);

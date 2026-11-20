@@ -899,6 +899,79 @@ func main() {
     CHECK(result.success);
 }
 
+TEST_CASE("mutable Borrow reborrows as shared for locals and calls")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type User struct { id int }
+func read(user &User) int { return user.id }
+func bump(user &mut User) { user.id = user.id + 1 }
+func accept[T](value &T) {}
+func (user &User) ID() int { return user.id }
+func (user &mut User) Bump() { user.id = user.id + 1 }
+
+func main() {
+    user := new(User{id: 1})
+    u := &mut user
+    var uu &User = u
+    print(read(uu))
+    bump(u)
+    print(read(u))
+    uu = u
+    print(read(uu))
+    bump(u)
+    print(read(u))
+    accept(u)
+    print(u.ID())
+    u.Bump()
+    print(u.ID())
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .output = package.path() / "reborrow-program",
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    const auto command = "\"" + result.output_path.string() + "\" > \""
+        + output.string() + "\"";
+    REQUIRE(std::system(command.c_str()) == 0);
+    std::ifstream stream(output, std::ios::binary);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "1\n2\n2\n3\n3\n4\n");
+}
+
+TEST_CASE("a live shared reborrow blocks a mutable reborrow")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type User struct { id int }
+func read(user &User) int { return user.id }
+func bump(user &mut User) { user.id = user.id + 1 }
+
+func main() {
+    user := new(User{id: 1})
+    u := &mut user
+    var view &User = u
+    bump(u)
+    print(read(view))
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "Borrow conflicts with an active Borrow");
+}
+
 TEST_CASE("addr returns a raw pointer to a structure location")
 {
     TemporaryPackage package;
