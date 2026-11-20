@@ -30,6 +30,13 @@ namespace {
         "enum",
         "interface",
         "func",
+        "effect",
+        "uses",
+        "with",
+        "handle",
+        "handler",
+        "resume",
+        "extern",
         "if",
         "else",
         "while",
@@ -38,9 +45,6 @@ namespace {
         "switch",
         "case",
         "return",
-        "new",
-        "drop",
-        "addr",
         "discard",
         "var",
         "true",
@@ -219,6 +223,8 @@ LexResult Lexer::lex(std::string_view source) const
             std::string_view { ">=" },
             std::string_view { "&&" },
             std::string_view { "||" },
+            std::string_view { "<<" },
+            std::string_view { ">>" },
         };
         if (source.substr(position).starts_with("...")) {
             advance(source[position]);
@@ -234,16 +240,7 @@ LexResult Lexer::lex(std::string_view source) const
             emit(TokenKind::Operator, start, token_line, token_column);
             continue;
         }
-        if (character == '&' && source.substr(position).starts_with("&mut")
-            && (position + 4 == source.size() || !is_identifier_part(source[position + 4]))) {
-            advance('&');
-            advance('m');
-            advance('u');
-            advance('t');
-            emit(TokenKind::Operator, start, token_line, token_column);
-            continue;
-        }
-        constexpr std::string_view operators = "&*!<>=+-";
+        constexpr std::string_view operators = "*!<>=+-/%&|^~";
         constexpr std::string_view delimiters = "(){}[],;:.";
         if (operators.find(character) != std::string_view::npos) {
             advance(character);

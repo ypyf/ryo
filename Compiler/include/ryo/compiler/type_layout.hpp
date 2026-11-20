@@ -11,6 +11,7 @@ struct TypeLayoutFacts {
     bool scalar_boolean = false;
     bool byte_view = false;
     bool sequence_view = false;
+    bool pointer_sized = false;
 };
 
 } // namespace ryo::compiler

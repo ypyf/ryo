@@ -180,7 +180,7 @@ Call(
 )
 ```
 
-The receiver expression is checked before method selection. A receiver with static type `T` selects a value-receiver method, or a Borrow receiver with an inserted Borrow when the receiver has `Location` category. A receiver with static type `&T` or `&mut T` selects the corresponding Borrow-receiver method set. Function arguments are checked against their parameter types; when a parameter is `&T` or `&mut T`, HIR records the corresponding Borrow transfer for a matching `T` location. The source expressions `&x` and `&mut x` create Borrow values; `addr(x)` creates a raw pointer.
+The receiver expression is checked before method selection. Receivers use ordinary value semantics. Function arguments are checked against their parameter types. The source expression `&x` creates a raw pointer to an addressable location.
 
 ### 4.3 Enum Pattern Normalization
 
@@ -190,18 +190,18 @@ pattern statements as `Switch` cases with resolved variant and binding or
 discard information. `switch` is exhaustive; `if case` has a success case and
 failure cases for its optional `else` body.
 
-Tag dispatch reads the scrutinee. A binding moves an Owned payload or copies a
-Copy payload. `discard` consumes the selected payload.
+Tag dispatch reads the scrutinee without consuming it. A successful payload
+binding creates a value copy of the payload. `discard` ignores the selected
+payload.
 
 ### 4.4 Intrinsic Operations
 
-The source calls `new(value)`, `drop(x)`, `addr(x)`, `print(value)`, and `panic()` become explicit HIR operations. The expressions `&x` and `&mut x` become Borrow operations:
+The source expressions `&x` and `*p` become address-of and dereference HIR
+operations. `print(value)` and `panic()` become explicit HIR operations:
 
 ```text
-Allocate(T, value)
-Drop(location)
-Borrow(mode, location)
 AddressOf(location, *T)
+Dereference(pointer, T)
 Print(value)
 Panic
 ```

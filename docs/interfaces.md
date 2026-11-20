@@ -51,6 +51,9 @@ type ReadWrite interface {
 
 An interface declaration introduces a named interface constraint. Its identity is determined by its declaration and, for a parameterized interface, its ordered type arguments. Every use of a parameterized interface supplies exactly one value type expression for each declared parameter; an interface name or constraint alias is not a type argument. Type arguments are substituted from left to right. Each argument is checked against its parameter's constraint after all earlier arguments have been substituted. The substituted arguments are then applied recursively to the interface method set and to every embedded interface before method satisfaction is checked.
 
+Effects use the same method-specification syntax but are distinct declarations.
+Their handler matching rules are defined in [Effect System](effect-system.md).
+
 A type parameter in an interface, function, or parameterized alias may refer to itself in a constraint, as in `T: Clone[T]`. Constraint checking records each active `(type, constraint)` obligation. Re-encountering the same active obligation does not recursively expand it; the instantiated interface's method set is still checked. A distinct unresolved constraint cycle is a compile-time error. An interface name is used as a compile-time constraint. An interface name may appear as an embedded interface name or as the target of a type alias. A type alias whose target is an interface declaration, an interface instantiation, or another constraint alias remains a constraint alias and cannot be used as a value type, field type, parameter type, result type, or type argument.
 
 F-bounded constraints are permitted. A self-reference such as `T: Clone[T]` is valid because `Clone` has no parameter constraint that recursively requires `T: Clone[T]`. The compiler resolves constraints with a finite obligation worklist:

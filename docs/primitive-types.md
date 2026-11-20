@@ -44,7 +44,9 @@ The core environment provides these primitive types:
 | `u16` | unsigned 16-bit integers | Decimal integer literals, arithmetic, comparison, and conversion rules use the unsigned 16-bit domain. |
 | `u32` | unsigned 32-bit integers | Decimal integer literals, arithmetic, comparison, and conversion rules use the unsigned 32-bit domain. |
 | `u64` | unsigned 64-bit integers | Decimal integer literals, arithmetic, comparison, and conversion rules use the unsigned 64-bit domain. |
-| `string` | defined in [String and Byte Storage](string-and-byte-storage.md) | Core primitive identity; value, storage, byte-operation, and borrow rules are defined there. |
+| `isize` | signed integer with the target pointer width | Its width is the selected target's pointer width. |
+| `usize` | unsigned integer with the target pointer width | Its width is the selected target's pointer width. |
+| `string` | defined in [String and Byte Storage](string-and-byte-storage.md) | Core primitive identity and storage representation. |
 
 Each fixed-width integer's width and signedness are part of its primitive
 definition. No integer primitive is an alias of another integer primitive.
@@ -95,13 +97,14 @@ integer type, it is converted to that type if its value is representable.
 Otherwise, the program is rejected at compile time.
 
 When no context determines an integer type, an untyped integer constant
-defaults to `i32`. This default is specific to Ryo and does not depend on
-source declarations that shadow the name `i32`.
+defaults to `isize`. Integer constants retain arbitrary precision until this
+defaulting or another context assigns a concrete integer type. The constant
+must be representable by that type.
 
 Shift expressions have separate typing rules. The left operand determines the
 result type when it is typed. An untyped left operand remains an untyped exact
 integer when the shift count is an untyped non-negative constant; the result is
-then typed by its surrounding context or defaults to `i32` when no context
+then typed by its surrounding context or defaults to `isize` when no context
 exists. A typed left operand accepts an integer shift count, including an
 untyped constant that is representable as a non-negative shift count. A
 negative constant shift count is a compile-time error; a negative runtime
@@ -118,7 +121,7 @@ For example:
 | `var a i32 = 10; b := a + 2` | Legal; `b` has type `i32` |
 | `var a i32 = 10; var b u8 = a + 2` | Compile-time error; both operands are typed differently |
 | `var a u8 = 10; var b i32 = 20; c := a + b` | Compile-time error; both operands are typed differently |
-| `x := 1 + 2` | Legal; `x` has the default type `i32` |
+| `x := 1 + 2` | Legal; `x` has the default type `isize` |
 
 An explicit conversion from an integer primitive of width `M` to an integer
 primitive of width `N` converts the source bit pattern to the target width.
@@ -135,27 +138,9 @@ Primitive semantics include:
 2. An operator is valid only for the primitive operands specified by the
    language rules.
 3. An integer value cannot be used as a Boolean value.
-4. Copy, borrow, and Drop behavior is determined by the resolved type
-   definition.
-5. An invalid primitive value is not a valid Ryo value.
+4. An invalid primitive value is not a valid Ryo value.
 
-### 2.2 Primitive Ownership Properties
-
-| Primitive | Copy | Drop | Ownership fact |
-| --- | --- | --- | --- |
-| `bool` | yes | no | one-byte scalar value |
-| `i8`, `i16`, `i32`, `i64` | yes | no | signed scalar value; every bit pattern of the declared width is valid |
-| `u8`, `u16`, `u32`, `u64` | yes | no | unsigned scalar value; every bit pattern of the declared width is valid |
-| `string` | yes | no | Copy and ownership behavior are defined in [String and Byte Storage](string-and-byte-storage.md) |
-
-Every primitive in this table is Copy and therefore is not an Owned value. The
-Owned category applies to non-Copy values such as user-defined aggregates and
-`Vec[T]`; it is not inferred from the primitive table's Drop column. The table
-describes language properties. It does not by itself select a calling
-convention or a target machine type. String-specific Copy and borrow behavior
-is defined in [String and Byte Storage](string-and-byte-storage.md).
-
-### 2.3 Boolean Semantics
+### 2.2 Boolean Semantics
 
 The language values of `bool` are exactly `false` and `true`. Their memory
 encodings are byte `0` and byte `1`. Integer values are not implicitly or
@@ -167,10 +152,10 @@ Boolean operators accept only `bool` operands. `&&` and `||` short-circuit,
 and `==` and `!=` compare Boolean values. Every Boolean operator produces a
 valid `bool`.
 
-### 2.4 String Semantics
+### 2.3 String Semantics
 
 `string` is a core primitive. Its value domain, byte operations, storage
-representation, conversions, and borrow dependencies are defined in [String
+representation, and conversions are defined in [String
 and Byte Storage](string-and-byte-storage.md).
 
 ## 3. Core Declarations and Source Programs
@@ -182,8 +167,7 @@ type-name syntax.
 Source declarations participate in ordinary name lookup. If a source program
 declares a type with the same spelling as a core primitive, that source
 declaration is selected in that scope and is an ordinary user-defined type. It
-does not inherit the primitive's value domain, operators, Copy behavior, or
-layout.
+does not inherit the primitive's value domain, operators, or layout.
 
 ```ryo
 type i32 struct {
@@ -211,7 +195,7 @@ The resolved definition of a primitive contains:
 - the primitive's value domain;
 - literal and operator rules;
 - signedness, width, or encoding when applicable;
-- Copy, borrow, and Drop properties;
+- signedness and width properties;
 - target-independent memory-representation rules; and
 - the layout rule used by the target layout computation.
 
@@ -234,7 +218,7 @@ definition.
 The `string` primitive definition is resolved using the representation and
 storage rules in [String and Byte Storage](string-and-byte-storage.md). That
 document supplies the pointer-and-length representation, byte semantics,
-literal storage, conversions, and borrow dependency rules.
+literal storage and conversions.
 
 The primitive definition is target-independent. A selected target produces its
 own size and alignment result. One resolved primitive identity may
@@ -258,7 +242,7 @@ a unary minus with its decimal literal as specified in Section 2.1.
 
 Name resolution selects a declaration from the source and core declarations.
 If the selected declaration is a primitive, semantic analysis applies its
-value domain, literal rules, operator rules, and ownership facts to literals,
+value domain, literal rules, and operator rules to literals,
 operators, assignments, calls, and conversions.
 
 If a source declaration shadows a core primitive name, the source declaration's
@@ -273,8 +257,7 @@ checked against that definition.
 ### 5.4 MIR
 
 MIR carries the selected primitive identity on values, MIR Slots, locations,
-instructions, and function signatures. MIR analyses use its Copy, borrow, and
-Drop facts.
+instructions, and function signatures.
 
 ### 5.5 Post-MIR Layout and ABI
 
@@ -295,8 +278,7 @@ size and alignment.
 The three kinds of information remain distinct:
 
 - **Resolved type definition:** target-independent language facts such as
-  width, signedness, value domain, valid Boolean encodings, and Copy/Drop
-  properties.
+  width, signedness, value domain, and valid Boolean encodings.
 - **Target layout:** the selected target's size, alignment, storage type, and
   physical representation for one resolved type identity.
 - **ABI classification:** the selected target calling convention's parameter

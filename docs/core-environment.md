@@ -8,33 +8,44 @@ or a separate syntax category.
 
 ## Built-in Types
 
-`bool`, `string`, `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, and `u64` are
-predeclared value types. Their value and Copy semantics are defined by
-[Semantic Specification](semantic.md) and [String and Byte
+`bool`, `string`, `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `isize`,
+and `usize` are predeclared value types. Their value semantics are defined by
+[Primitive Types](primitive-types.md) and [String and Byte
 Storage](string-and-byte-storage.md). The integer names are distinct fixed
 width types; there is no predeclared `int` type.
 
-`Vec[T]` is the core generic owned, mutable, dynamically sized sequence type.
+`Vec[T]` is the core generic mutable, dynamically sized sequence type.
 It accepts exactly one type argument and follows ordinary generic type
-checking. Every instantiation is Move-only and has the pointer, length, and
-capacity representation defined by [String and Byte Storage](string-and-byte-storage.md);
-the element type determines the element layout and drop behavior.
+checking. Every instantiation has the pointer, length, and capacity
+representation defined by [String and Byte Storage](string-and-byte-storage.md);
+the element type determines the element layout.
 
 The core environment declares no source-level structure fields, methods, or
 constructors for `Vec[T]`. The type is resolved through the ordinary type
 lookup path and can be used in fields, parameters, return types, and generic
 arguments.
 
-`Copy` is the predeclared marker constraint. Its declaration and satisfaction
-rules are defined by [Interfaces](interfaces.md).
-
 ## Core Library Declarations
 
 The implicit core library declares `Result[T, E]` as an ordinary generic enum
 with variants `Ok(T)` and `Err(E)`. It accepts two value-type arguments.
-The declaration uses the same type checking,
-ownership, Drop, layout, and variant construction rules as user-defined enums.
+The declaration uses the same type checking, layout, and variant construction
+rules as user-defined enums.
 `Result` has no dedicated syntax or compiler-specific enum representation.
+
+The core environment declares `Alloc` as an effect with `alloc` and `free`
+operations, and `HeapAlloc` as a predeclared value handling that effect
+for the process-wide heap allocator. `HeapAlloc` participates in `handle` like
+any user-defined handler value. Its contract is defined in
+[Effect System](effect-system.md).
+
+The compiler registers the operations of `HeapAlloc` as core handler
+declarations. They participate in effect selection and signature checking like
+user handlers. A function or handler may carry native implementation metadata
+consisting of a target symbol and its call signature mapping. The selected
+metadata is consumed during lowering and does not affect effect selection;
+`HeapAlloc` uses the same mechanism as future external functions, methods, or
+handlers.
 
 ## Built-in Operations
 

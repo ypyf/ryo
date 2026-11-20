@@ -25,19 +25,9 @@ using BlockId = std::uint32_t;
 using EdgeId = std::uint32_t;
 
 enum class HIRValueCategory {
-    Copy,
-    Owned,
-    SharedBorrow,
-    MutableBorrow,
+    Value,
     Location,
     Never,
-};
-
-enum class HIRTransferMode {
-    Copy,
-    Move,
-    SharedBorrow,
-    MutableBorrow,
 };
 
 struct HIRLocationRoot {
@@ -67,14 +57,12 @@ struct HIRLocationPath {
 struct HIRArgument {
     NodeId value = 0;
     TypeId parameter_type = 0;
-    HIRTransferMode transfer = HIRTransferMode::Copy;
 };
 
 struct HIRCallTarget {
     enum class Kind { Function,
         Method } kind = Kind::Function;
     FunctionId function = 0;
-    HIRTransferMode receiver_mode = HIRTransferMode::Copy;
     std::vector<TypeId> type_arguments;
 };
 
@@ -86,17 +74,16 @@ enum class HIRExpressionKind {
     Read,
     ConstructStruct,
     ConstructEnum,
-    Allocate,
     Call,
+    Perform,
+    Handle,
+    Resume,
     Convert,
-    BorrowShared,
-    BorrowMutable,
     AddressOf,
     Dereference,
     Unary,
     Binary,
     Panic,
-    Drop,
     Print,
 };
 
@@ -113,9 +100,6 @@ enum class HIRStatementKind {
 };
 
 enum class HIRIntrinsic {
-    New,
-    Drop,
-    Addr,
     Panic,
     Print,
 };
@@ -147,6 +131,7 @@ struct HIRInterfaceMethod {
 enum class HIRDeclarationKind {
     Type,
     Function,
+    Value,
     Field,
     Variant,
     Parameter,
@@ -169,14 +154,12 @@ struct HIRType {
     DeclarationId declaration = 0;
     std::vector<std::string> parameters;
     std::vector<std::optional<TypeExpr>> parameter_constraints;
-    bool has_copy_marker = false;
     std::optional<TypeLayoutFacts> layout;
     std::vector<HIRField> fields;
     std::vector<HIRVariant> variants;
     std::vector<HIRInterfaceMethod> interface_methods;
     std::vector<TypeId> embedded_interfaces;
     std::optional<TypeId> underlying;
-    std::optional<FunctionId> drop_function;
     TypeDecl::Kind declaration_kind = TypeDecl::Kind::Struct;
     SourceSpan span;
 };
@@ -188,12 +171,33 @@ struct HIRParameter {
     SourceSpan span;
 };
 
+struct HandlerBinding {
+    struct Operation {
+        std::string name;
+        FunctionId function = 0;
+        std::optional<NativeImplementation> native_implementation;
+    };
+    TypeId effect_type = 0;
+    std::size_t entry = 0;
+    std::vector<Operation> operations;
+};
+
+struct ResolvedHandlerSelection {
+    struct Operation {
+        std::string name;
+        const FuncDecl *handler = nullptr;
+    };
+    TypeExpr effect;
+    std::size_t entry = 0;
+    std::vector<Operation> operations;
+};
+
 struct HIRExpression {
     NodeId id = 0;
     SourceSpan span;
     HIRExpressionKind kind = HIRExpressionKind::Read;
     TypeId type = 0;
-    HIRValueCategory category = HIRValueCategory::Copy;
+    HIRValueCategory category = HIRValueCategory::Value;
     std::string literal;
     std::string operation;
     std::optional<DeclarationId> declaration;
@@ -204,6 +208,12 @@ struct HIRExpression {
     std::optional<NodeId> left;
     std::optional<NodeId> right;
     std::vector<HIRArgument> arguments;
+    std::vector<NodeId> handler_entries;
+    std::vector<HandlerBinding> handler_bindings;
+    std::vector<NodeId> body;
+    std::optional<std::string> effect_operation;
+    std::optional<TypeId> effect_type;
+    std::optional<TypeId> continuation_result_type;
     std::vector<std::pair<DeclarationId, NodeId>> field_values;
     std::optional<DeclarationId> variant;
     std::optional<HIRLocationPath> location;
@@ -225,7 +235,6 @@ struct HIRStatement {
     std::optional<NodeId> expression;
     std::optional<NodeId> second_expression;
     std::optional<HIRParameter> binding;
-    HIRTransferMode initializer_transfer = HIRTransferMode::Copy;
     std::vector<NodeId> body;
     std::vector<NodeId> else_body;
     std::vector<HIRSwitchCase> cases;
@@ -241,8 +250,10 @@ struct HIRFunction {
     std::optional<HIRParameter> receiver;
     std::vector<HIRParameter> parameters;
     TypeId return_type = 0;
+    std::vector<TypeId> effect_bounds;
     std::vector<NodeId> body;
     bool is_private = false;
+    bool is_handler = false;
     SourceSpan span;
 };
 
@@ -303,14 +314,12 @@ struct MirType {
     DeclarationId declaration = 0;
     std::vector<std::string> parameters;
     std::vector<std::optional<TypeExpr>> parameter_constraints;
-    bool has_copy_marker = false;
     std::optional<TypeLayoutFacts> layout;
     std::vector<MirField> fields;
     std::vector<MirVariant> variants;
     std::vector<MirInterfaceMethod> interface_methods;
     std::vector<TypeId> embedded_interfaces;
     std::optional<TypeId> underlying;
-    std::optional<FunctionId> drop_function;
     TypeDecl::Kind declaration_kind = TypeDecl::Kind::Struct;
     SourceSpan span;
 };
@@ -337,12 +346,6 @@ enum class LocationRootKind {
     ReturnSlot,
 };
 
-enum class MirStorageKind {
-    Unknown,
-    Stack,
-    Heap,
-};
-
 struct LocationProjection {
     enum class Kind {
         Field,
@@ -351,37 +354,6 @@ struct LocationProjection {
     } kind = Kind::Field;
     NodeId declaration = 0;
     bool operator==(const LocationProjection &) const = default;
-};
-
-struct MirDependencySource {
-    std::size_t parameter = 0;
-    std::vector<LocationProjection> projections;
-    std::vector<EdgeId> guard_edges;
-    bool operator==(const MirDependencySource &) const = default;
-};
-
-struct MirDependencySummaryEntry {
-    std::vector<LocationProjection> result_projections;
-    std::vector<MirDependencySource> sources;
-    bool operator==(const MirDependencySummaryEntry &) const = default;
-};
-
-enum class MirPropertyKnowledge {
-    KnownCopy,
-    KnownNonCopy,
-    KnownBorrow,
-    KnownNoBorrow,
-    KnownDrop,
-    KnownNoDrop,
-    RequiresConstraint,
-    Unknown,
-};
-
-struct MirSymbolicTypeProperties {
-    MirPropertyKnowledge copy = MirPropertyKnowledge::Unknown;
-    MirPropertyKnowledge borrow = MirPropertyKnowledge::Unknown;
-    MirPropertyKnowledge drop = MirPropertyKnowledge::Unknown;
-    std::optional<TypeExpr> predicate;
 };
 
 struct MirSlot {
@@ -393,36 +365,30 @@ struct MirSlot {
     std::uint32_t scope_depth = 0;
     std::optional<ValueId> raw_pointer_value;
     SourceSpan span;
-    MirStorageKind storage = MirStorageKind::Unknown;
 };
 
 enum class MirOpcode {
     Constant,
-    Copy,
     Read,
-    Move,
     Initialize,
     Assign,
     ReadField,
     WriteField,
-    BorrowShared,
-    BorrowMutable,
-    ReborrowShared,
-    ReborrowMutable,
     AddressOf,
     RawRead,
     RawWrite,
     ConstructStruct,
     ConstructEnum,
-    Allocate,
     TestEnumTag,
     Call,
+    Perform,
+    HandleBegin,
+    HandleEnd,
+    Resume,
     Print,
     Unary,
     Binary,
     Convert,
-    Drop,
-    Release,
 };
 
 struct MirInstruction {
@@ -436,10 +402,15 @@ struct MirInstruction {
     std::vector<DeclarationId> members;
     std::optional<FunctionId> callee;
     std::vector<TypeId> type_arguments;
+    std::optional<std::string> effect_operation;
+    std::optional<TypeId> effect_type;
+    std::optional<FunctionId> static_handler;
+    std::optional<NativeImplementation> static_native_implementation;
+    std::optional<TypeId> continuation_result_type;
+    std::optional<NodeId> handler_scope;
+    std::vector<HandlerBinding> handler_bindings;
     std::optional<NodeId> variant;
     std::optional<TypeId> print_type;
-    bool drop_before_write = false;
-    std::uint32_t effects = 0;
     std::string text;
     SourceSpan span;
 };
@@ -466,35 +437,19 @@ enum class MirEdgeKind {
     Abort,
 };
 
-enum class OwnerState {
-    Uninit,
-    Live,
-    Moved,
-    Dropped,
-};
-
-struct MirOwnerStateFact {
-    BlockId block = 0;
-    SlotId slot = 0;
-    OwnerState state = OwnerState::Uninit;
-};
-
 struct MirEdge {
     EdgeId id = 0;
     BlockId target = 0;
     MirEdgeKind kind = MirEdgeKind::Normal;
     std::optional<DeclarationId> variant;
-    std::optional<std::uint32_t> cleanup_block;
     std::vector<ValueId> arguments;
     SourceSpan span;
-    std::vector<MirOwnerStateFact> owner_states;
 };
 
 struct MirTerminator {
     MirTerminatorKind kind = MirTerminatorKind::Unreachable;
     std::vector<ValueId> operands;
     std::vector<MirEdge> successors;
-    std::optional<std::uint32_t> cleanup_block;
     SourceSpan span;
 };
 
@@ -502,8 +457,6 @@ struct MirBlock {
     BlockId id = 0;
     std::uint32_t scope_depth = 0;
     SourceSpan span;
-    std::vector<MirOwnerStateFact> owner_states;
-    std::vector<MirOwnerStateFact> owner_exit_states;
     struct Parameter {
         ValueId value = 0;
         TypeId type = 0;
@@ -511,38 +464,6 @@ struct MirBlock {
     std::vector<Parameter> parameters;
     std::vector<MirInstruction> instructions;
     std::optional<MirTerminator> terminator;
-};
-
-struct MirCleanupAction {
-    enum class Kind {
-        InvokeUserDrop,
-        DestroyOwnedFields,
-        ReleaseStorage,
-        EndTemporary,
-    } kind = Kind::InvokeUserDrop;
-    SlotId slot = 0;
-    std::optional<FunctionId> callee;
-    SourceSpan span;
-};
-
-struct MirCleanupBlock {
-    std::uint32_t id = 0;
-    EdgeId source_edge = 0;
-    std::vector<MirCleanupAction> actions;
-    std::optional<BlockId> continuation;
-    MirEdgeKind terminal_kind = MirEdgeKind::Normal;
-    std::uint32_t effects = 0;
-};
-
-struct MirLoanFact {
-    ValueId value = 0;
-    SlotId source = 0;
-    std::vector<LocationProjection> source_projections;
-    bool mutable_ = false;
-    std::vector<SlotId> dependencies;
-    std::optional<std::pair<BlockId, std::size_t>> definition;
-    std::optional<std::pair<BlockId, std::size_t>> last_use;
-    std::vector<ValueId> loan_set;
 };
 
 struct MirRawPointerFact {
@@ -553,23 +474,33 @@ struct MirRawPointerFact {
     SourceSpan span;
 };
 
+struct MirContinuationPoint {
+    NodeId instruction = 0;
+    BlockId resume_block = 0;
+    std::vector<ValueId> live_values;
+    std::vector<TypeId> frame_types;
+    std::vector<SlotId> live_slots;
+    std::vector<TypeId> slot_types;
+    std::vector<TypeId> effects;
+};
+
 struct MirFunction {
     FunctionId id = 0;
     DeclarationId declaration = 0;
     std::string name;
+    bool has_receiver = false;
+    bool is_handler = false;
+    bool has_continuation = false;
     std::vector<std::string> type_parameters;
     std::vector<std::optional<TypeExpr>> type_parameter_constraints;
     std::size_t file_index = 0;
     TypeId return_type = 0;
+    std::vector<TypeId> effect_bounds;
     std::vector<SlotId> parameter_slots;
     std::vector<MirSlot> slots;
     std::vector<MirBlock> blocks;
-    std::vector<MirLoanFact> loans;
     std::vector<MirRawPointerFact> raw_pointer_facts;
-    std::vector<MirSymbolicTypeProperties> symbolic_type_properties;
-    std::vector<MirDependencySummaryEntry> dependency_summary;
-    std::vector<MirCleanupBlock> cleanup_blocks;
-    std::uint32_t effects = 0;
+    std::vector<MirContinuationPoint> continuation_points;
 };
 
 struct MirProgram {
@@ -580,12 +511,12 @@ struct MirProgram {
 
 [[nodiscard]] std::vector<std::string> collect_monomorphized_mir(MirProgram &program);
 
+// Computes the stack-bounded values that must survive each potentially
+// suspending effect operation or effectful call.
+void analyze_mir_continuations(MirProgram &program);
+
 enum class MirDumpStage {
     Initial,
-    Owner,
-    Borrow,
-    Drop,
-    Cleanup,
     Verified,
 };
 
@@ -594,33 +525,6 @@ struct MirDiagnostic {
     std::optional<BlockId> block;
     SourceSpan span;
     std::string message;
-};
-
-enum class Effect : std::uint32_t {
-    Alloc = 1U << 0U,
-    MoveOwned = 1U << 1U,
-    DropOwned = 1U << 2U,
-    UnsafeDeref = 1U << 3U,
-    Block = 1U << 4U,
-    Spawn = 1U << 5U,
-    Fatal = 1U << 6U,
-};
-
-struct EffectFact {
-    FunctionId function = 0;
-    std::uint32_t effects = 0;
-};
-
-struct EffectDiagnostic {
-    FunctionId function = 0;
-    SourceSpan span;
-    std::string message;
-};
-
-struct EffectAnalysisResult {
-    std::vector<EffectFact> summaries;
-    std::vector<EffectDiagnostic> diagnostics;
-    [[nodiscard]] bool valid() const { return diagnostics.empty(); }
 };
 
 struct MirVerificationResult {
@@ -634,9 +538,14 @@ struct MirVerificationResult {
 
 [[nodiscard]] HIRProgram make_hir_program(const std::vector<SourceFile> &files,
     const std::unordered_map<const Expr *, TypeExpr> &expression_types,
+    const std::unordered_map<const Expr *, std::string> &integer_constants,
+    const std::unordered_map<const Expr *, bool> &boolean_constants,
     const std::unordered_map<const Expr *, HIRValueCategory> &expression_categories,
     const std::unordered_map<const Expr *, std::vector<TypeExpr>> &expression_type_arguments,
-    const std::unordered_map<const TypeExpr *, const TypeDecl *> &resolved_type_references);
+    const std::unordered_map<const TypeExpr *, const TypeDecl *> &resolved_type_references,
+    const std::unordered_map<const Expr *, TypeExpr> &effect_calls,
+    const std::unordered_map<const Expr *, std::vector<ResolvedHandlerSelection>>
+        &handler_selections);
 
 class MirVerifier {
 public:
@@ -658,11 +567,6 @@ struct HIRVerificationResult {
 };
 
 [[nodiscard]] HIRVerificationResult verify_hir(const HIRProgram &program);
-
-class DropEffectAnalyzer {
-public:
-    [[nodiscard]] EffectAnalysisResult analyze(MirProgram &program) const;
-};
 
 [[nodiscard]] TypeId intern_type(HIRProgram &program, const TypeExpr &type);
 

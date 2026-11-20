@@ -9,12 +9,12 @@ A source file begins with `package main`. No import declaration is defined.
 ```ebnf
 source_file ::= "package" "main" statement_terminator
                 { top_decl [ statement_terminator ] }
-top_decl   ::= [ "private" ] ( type_decl | function_decl | method_decl )
+top_decl   ::= [ "private" ] ( type_decl | function_decl | method_decl | handler_decl )
 statement_terminator ::= ";"
 ```
 
-`private` may precede a type, type alias, function, method, structure field, or
-variant declaration. Its visibility is defined in
+`private` may precede a type, type alias, function, method, handler, structure
+field, or variant declaration. Its visibility is defined in
 [Compiler Contract](compiler-contract.md).
 
 ## 2. Lexical Forms
@@ -45,30 +45,29 @@ use `//` or `/* ... */`; block comments do not nest.
 Reserved keywords are:
 
 ```text
-package private type struct enum interface func if else while break continue switch case
-return var new drop addr discard true false mut
+package private type struct enum interface effect func if else while break continue switch case
+return var discard true false mut handle handler with resume uses
 ```
 
-`&`, `&mut`, `*`, `:=`, `=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `+`, `-`, `/`, `%`, `<<`, `>>`, `|`, `^`, `:`, `.`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
+`&`, `*`, `:=`, `=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `+`, `-`, `/`, `%`, `<<`, `>>`, `|`, `^`, `:`, `.`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
 
 At the end of a line, the lexer inserts a semicolon when the last token on that line is an identifier, an integer literal, a string literal, `true`, `false`, `break`, `continue`, `return`, `)`, `]`, or `}`. An explicit `;` produces the same statement terminator. The final semicolon before a block's `}` may be omitted by the source. Lexing performs semicolon insertion first; the parser then sees both explicit and inserted semicolons as `statement_terminator` tokens.
 
-An opening `{` that follows a header ending in an insertion-set token appears on the same line as that header. A line break before that `{` inserts a semicolon and the resulting token sequence is rejected by the grammar. The `struct` and `enum` keywords do not trigger insertion, so their declaration brace may be on the following line. A closing `}` followed by a line break is an insertion point in every context, including a structure declaration and a structure literal. `else` follows the preceding `}` on the same line.
+An opening `{` that follows a header ending in an insertion-set token appears on the same line as that header. A line break before that `{` inserts a semicolon and the resulting token sequence is rejected by the grammar. The `struct`, `enum`, and `effect` keywords do not trigger insertion, so their declaration brace may be on the following line. A closing `}` followed by a line break is an insertion point in every context, including a structure declaration and a structure literal. `else` follows the preceding `}` on the same line.
 
 ## 3. Declarations
 
 ### 3.1 Type Expressions
 
 ```ebnf
-type_expr      ::= named_type | pointer_type | borrow_type | unit_type
+type_expr      ::= named_type | pointer_type | unit_type | function_type
 named_type     ::= identifier [ "[" type_arg_list "]" ]
 pointer_type   ::= "*" named_type
-borrow_type    ::= "&" named_type | "&mut" named_type
 unit_type      ::= "(" ")"
 type_arg_list  ::= type_expr { "," type_expr }
 ```
 
-`*T`, `&T`, and `&mut T` are type forms. Core type names are listed in
+`*T` is a raw pointer type. Core type names are listed in
 [Core Environment](core-environment.md).
 
 ### 3.2 Structures, Variants, and Type Aliases
@@ -77,6 +76,8 @@ type_arg_list  ::= type_expr { "," type_expr }
 type_decl       ::= "type" identifier "struct" "{" { field_decl } "}"
                   | "type" identifier [ type_params ] "enum" "{" { variant_decl } "}"
                   | "type" identifier [ type_params ] "interface" "{" { interface_spec } "}"
+                  | "type" identifier [ type_params ] "effect"
+                    "{" method_spec { method_spec } "}"
                   | "type" identifier [ type_params ] "=" type_expr
                   | "type" identifier type_expr
 type_params     ::= "[" type_parameter { "," type_parameter } "]"
@@ -91,7 +92,7 @@ variant_decl    ::= [ "private" ] identifier [ "(" type_expr ")" ] statement_ter
 
 The declaration forms include a new named type (`type Name Existing`), an
 alias (`type Name = Existing`), a parameterized alias, a structure, an enum,
-and an interface:
+an interface, and an effect:
 
 ```ryo
 type Item struct {
@@ -118,15 +119,22 @@ type CloneAlias[T] = Clone[T]
 type Clone[T] interface {
     Clone() T
 }
+
+type Ask effect {
+    value() i64
+}
 ```
 
 ### 3.3 Functions and Methods
 
 ```ebnf
 function_decl   ::= "func" identifier [ type_params ] "(" [ parameter_list ] ")"
-                    [ return_type ] block
+                    [ return_type ] [ "uses" effect_set ] block
 method_decl     ::= "func" receiver identifier "(" [ parameter_list ] ")"
-                    [ return_type ] block
+                    [ return_type ] [ "uses" effect_set ] block
+handler_decl    ::= "handler" receiver "{"
+                    handler_operation { handler_operation } "}"
+handler_operation ::= identifier "(" [ parameter_list ] ")" block
 receiver        ::= "(" identifier type_expr ")"
                   | "(" type_expr ")"
 parameter_list  ::= parameter { "," parameter } [ "," variadic_parameter ]
@@ -134,12 +142,22 @@ parameter_list  ::= parameter { "," parameter } [ "," variadic_parameter ]
 parameter       ::= identifier type_expr
 variadic_parameter ::= identifier "..." type_expr
 return_type     ::= type_expr
+effect_name     ::= named_type
+effect_set      ::= "[" [ effect_name { "," effect_name } ] "]"
+function_type   ::= "func" "(" [ type_list ] ")" [ return_type ]
+                    [ "uses" ( effect_set | identifier ) ]
+type_list       ::= type_expr { "," type_expr }
 ```
 
-A receiver may be written with or without a variable name. Methods may use a
-value, shared Borrow, or mutable Borrow receiver. The `...` parameter form is
-restricted to the final position by the grammar. The receiver and method rules
-are defined in [Interfaces](interfaces.md).
+A receiver may be written with or without a variable name. It is passed by
+value. The `...` parameter form is restricted to the final position by the
+grammar. The receiver and method rules are defined in [Interfaces](interfaces.md).
+Handler declarations contain one or more operation implementations. Each
+operation uses the same parameter syntax; its result type is determined by the
+enclosing `handle` expression. See
+[Effect System](effect-system.md).
+Omitting `uses` on a function, method, or function type and writing `uses []`
+are equivalent: both declare an empty effect bound.
 
 ```ryo
 type Item struct {
@@ -151,19 +169,13 @@ type Point struct {
     y i32
 }
 
-func (item &Item) ID() i32 {
+func (item Item) ID() i32 {
     return item.id
 }
 
-func (item &mut Item) SetID(id i32) {
+func (item Item) SetID(id i32) {
     item.id = id
 }
-
-func (item &mut Item) Drop() {
-    item.id = 0
-}
-
-func (Point) Copy() {}
 
 func (item Item) Consume() i32 {
     return item.id
@@ -204,11 +216,8 @@ The grammar has no `default` case or fallthrough statement. Patterns are not
 general expressions.
 
 `var name Type = expression` declares a local with an explicit type and
-initializer. A Borrow initializer must be a Borrow expression or value;
-the declared type does not implicitly borrow its initializer.
+initializer.
 `name := expression` remains the local declaration form whose type is inferred
-from the initializer. The typing and initialization rules are defined by the
-semantic and ownership specifications.
 
 ## 5. Expressions
 
@@ -224,7 +233,7 @@ comparison       ::= shift { ( "<" | "<=" | ">" | ">=" ) shift }
 shift            ::= additive { ( "<<" | ">>" ) additive }
 additive         ::= multiplicative { ( "+" | "-" ) multiplicative }
 multiplicative   ::= unary { ( "*" | "/" | "%" ) unary }
-unary            ::= ( "-" | "!" | "&" | "&mut" | "*" ) unary | postfix
+unary            ::= ( "-" | "!" | "&" | "*" ) unary | postfix
 postfix          ::= primary { selector_suffix | call_suffix }
 selector_suffix  ::= "." identifier
 call_suffix      ::= "(" [ argument_list ] ")"
@@ -233,13 +242,18 @@ primary          ::= int_lit
                    | string_lit
                    | unit_lit
                    | identifier [ "[" type_arg_list "]" ]
-                   | "addr"
-                   | "new" | "drop"
                    | struct_literal
+                   | handler_expr
+                   | resume_expr
                    | "(" expression ")"
 argument_list    ::= expression { "," expression }
 struct_literal   ::= identifier "{" [ field_init { "," field_init } ] "}"
 field_init       ::= identifier ":" expression
+handler_expr     ::= "handle" handler_body "with" handler_group
+handler_group    ::= "{" expression statement_terminator
+                    { expression statement_terminator } "}"
+handler_body     ::= expression | block
+resume_expr      ::= "resume" "(" [ expression ] ")"
 ```
 
 Field selection and calls have the highest precedence, followed by unary
@@ -254,34 +268,26 @@ are defined in [Primitive Types](primitive-types.md).
 The same selector form spells field access, method selection, and qualified enum
 variant selection.
 
-### 5.1 Borrow, Raw Pointers, and Allocation
+### 5.1 Raw Pointers
 
 ```ryo
-item := new(Item{id: 1})
-read := item.ID()
-var view &Item = &item
-var edit &mut Item = &mut item
-edit.SetID(2)
-p := addr(item)
+item := Item{id: 1}
+p := &item
 value := (*p).id
-edit.id = 3
 (*p).id = 4
-copy := new(Item{id: value})
 ```
 
-`&item` and `&mut item` create shared and mutable Borrow values, including
-when the local type is inferred with `:=`. `addr(item)` obtains a raw `*T`
-pointer. Function parameters of type `&T` or `&mut T` still borrow matching
-locations implicitly at a call site. An `&mut T` value may also reborrow as
-`&T` for a shared Borrow target or call parameter. The allocation and Borrow
-behavior is defined in [Semantic Specification](semantic.md).
+`&item` obtains a raw `*T` pointer to an addressable location.
+`*p` reads or writes through a raw pointer. Pointer validity, alignment,
+object lifetime, and aliasing requirements are defined in
+[Undefined Behavior and Optimization](undefined-behavior-and-optimization.md).
 
 ### 5.2 Variant Construction and Destructuring
 
 ```ryo
 func find(id i32) Option[Item] {
     if id < 0 { return Option.None }
-    return Option.Some(new(Item{id: id}))
+    return Option.Some(Item{id: id})
 }
 ```
 
@@ -338,7 +344,7 @@ func count(limit i32) i32 {
 }
 ```
 
-### 5.4 Scalar Operations, Conversions, and Explicit Destruction
+### 5.4 Scalar Operations and Conversions
 
 ```ryo
 type UserID i32
@@ -354,10 +360,6 @@ func compute(raw i32) i32 {
     }
 }
 
-func dispose() {
-    item := new(Item{id: 1})
-    drop(item)
-}
 ```
 
 ## 6. Complete Program Example
@@ -376,11 +378,11 @@ type Option[T] enum {
     Some(T)
 }
 
-func (item &Item) ID() i32 {
+func (item Item) ID() i32 {
     return item.id
 }
 
-func (item &mut Item) SetID(id i32) {
+func (item Item) SetID(id i32) {
     item.id = id
 }
 
@@ -388,7 +390,7 @@ func load(id i32) Option[Item] {
     if id < 0 {
         return Option.None
     }
-    return Option.Some(new(Item{id: id}))
+    return Option.Some(Item{id: id})
 }
 
 func main() {

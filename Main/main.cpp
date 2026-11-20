@@ -52,8 +52,7 @@ void print_help(std::ostream &output)
               "  -check-unsafe          Prove raw-pointer operations statically\n"
               "  --emit-hir             Dump Typed HIR after type checking\n"
               "  --emit-mir=<STAGE>[,<STAGE>...]\n"
-              "                         Dump MIR at stages: initial, owner, borrow, drop,\n"
-              "                         cleanup, verified (default verified)\n"
+              "                         Dump MIR at stages: initial, verified (default verified)\n"
               "  --dump-on-error       Dump failing MIR stage to stderr\n"
               "  -h, --help             Show this help\n";
 }
@@ -141,10 +140,6 @@ ParseResult parse_command_line(int argc, char **argv)
                 const auto stage = [&]() -> std::optional<ryo::compiler::MirDumpStage> {
                     using Stage = ryo::compiler::MirDumpStage;
                     if (name == "initial") return Stage::Initial;
-                    if (name == "owner") return Stage::Owner;
-                    if (name == "borrow") return Stage::Borrow;
-                    if (name == "drop") return Stage::Drop;
-                    if (name == "cleanup") return Stage::Cleanup;
                     if (name == "verified") return Stage::Verified;
                     return std::nullopt;
                 }();

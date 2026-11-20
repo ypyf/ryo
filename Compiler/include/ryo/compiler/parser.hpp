@@ -18,13 +18,12 @@ struct SourceSpan {
 };
 
 struct TypeDecl;
+struct Stmt;
 
 struct TypeExpr {
     enum class Kind {
         Named,
         Pointer,
-        Borrow,
-        MutableBorrow,
         Unit,
         Never,
     } kind = Kind::Named;
@@ -46,15 +45,18 @@ struct Expr {
         Unary,
         Binary,
         Call,
+        Handle,
+        Resume,
     } kind = Kind::Name;
     std::string value;
     std::vector<std::string> names;
     std::vector<TypeExpr> type_arguments;
     std::vector<std::unique_ptr<Expr>> children;
+    std::vector<std::unique_ptr<Stmt>> body;
+    std::vector<std::unique_ptr<Expr>> handlers;
     SourceSpan span;
 };
 
-struct Stmt;
 using StmtPtr = std::unique_ptr<Stmt>;
 using ExprPtr = std::unique_ptr<Expr>;
 
@@ -124,6 +126,12 @@ struct Parameter {
     SourceSpan span;
 };
 
+struct NativeImplementation {
+    std::string symbol;
+    std::vector<std::size_t> argument_indices;
+    bool returns_value = false;
+};
+
 struct TypeDecl {
     enum class Kind {
         Struct,
@@ -154,11 +162,22 @@ struct FuncDecl {
     std::vector<Parameter> parameters;
     std::optional<TypeExpr> return_type;
     std::vector<StmtPtr> body;
+    bool is_handler = false;
+    std::optional<std::vector<TypeExpr>> uses;
+    std::optional<NativeImplementation> native_implementation;
+    SourceSpan span;
+};
+
+struct EffectDecl {
+    bool is_private = false;
+    std::string name;
+    std::vector<std::string> parameters;
+    std::vector<InterfaceMethod> operations;
     SourceSpan span;
 };
 
 struct TopDecl {
-    std::variant<TypeDecl, FuncDecl> value;
+    std::variant<TypeDecl, FuncDecl, EffectDecl> value;
 };
 
 struct SourceFile {

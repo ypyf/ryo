@@ -1,4 +1,7 @@
 #include <ryo/compiler/driver.hpp>
+#include <ryo/compiler/lexer.hpp>
+#include <ryo/compiler/parser.hpp>
+#include <ryo/compiler/semantic.hpp>
 
 #include <doctest/doctest.h>
 
@@ -7,6 +10,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 
 namespace {
 
@@ -33,47 +37,27 @@ private:
 
 }
 
-TEST_CASE("Copy marker permits copying and rejects explicit Drop")
+std::optional<std::vector<ryo::compiler::SemanticDiagnostic>> effect_diagnostics(
+    std::string_view source)
 {
-    TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo")
-        << "package main\n"
-        << "type Point struct { x int }\n"
-        << "func (Point) Copy() {}\n"
-        << "func main() { p := Point{x: 1}; q := p; drop(q) }\n";
-
-    const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
-    });
-
-    REQUIRE_FALSE(result.diagnostics.empty());
-    CHECK(result.diagnostics.back().message == "cannot drop a Copy value");
+    const auto lexed = ryo::compiler::Lexer { }.lex(source);
+    if (!lexed.diagnostics.empty()) return std::nullopt;
+    auto parsed = ryo::compiler::parse(lexed.tokens);
+    if (!parsed.source.has_value()) return std::nullopt;
+    std::vector<ryo::compiler::SourceFile> files;
+    files.push_back(std::move(*parsed.source));
+    return ryo::compiler::SemanticAnalyzer { files }.analyze().diagnostics;
 }
 
-TEST_CASE("user-defined structures are Move-only without a Copy marker")
+TEST_CASE("unknown type diagnostics point to the type name")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
         << "package main\n"
-        << "type Item struct { id int }\n"
-        << "func main() { item := new(Item{id: 1}); other := item; drop(item); drop(other) }\n";
-
-    const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
-    });
-
-    REQUIRE_FALSE(result.diagnostics.empty());
-    CHECK(result.diagnostics.front().message.find("moved value") != std::string::npos);
-}
-
-TEST_CASE("Copy generic enum constraints reject Move-only arguments")
-{
-    TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo")
-        << "package main\n"
-        << "type Maybe[T: Copy] enum { None; Some(T) }\n"
-        << "type Item struct { id int }\n"
-        << "func consume(value Maybe[Item]) {}\n"
+        << "type User struct {\n"
+        << "\tid int\n"
+        << "\tname string\n"
+        << "}\n"
         << "func main() {}\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
@@ -81,24 +65,188 @@ TEST_CASE("Copy generic enum constraints reject Move-only arguments")
     });
 
     REQUIRE_FALSE(result.diagnostics.empty());
-    CHECK(result.diagnostics.front().message.find("does not satisfy its interface constraint")
-        != std::string::npos);
+    const auto &diagnostic = result.diagnostics.front();
+    CHECK(diagnostic.message == "unknown type `int`");
+    CHECK(diagnostic.line == 3);
+    CHECK(diagnostic.column == 5);
 }
 
-TEST_CASE("Move-only enum values reject use after move")
+TEST_CASE("an omitted uses clause has an empty algebraic effect bound")
 {
-    TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo")
-        << "package main\n"
-        << "type Choice enum { Number(int); Empty }\n"
-        << "func main() { first := Choice.Number(1); second := first; value := first }\n";
+    const auto diagnostics = effect_diagnostics(R"(
+package main
+type Ask effect { value() i64 }
+func read() i64 { return Ask.value() }
+func main() {}
+)");
+    REQUIRE(diagnostics.has_value());
+    CHECK(std::ranges::any_of(*diagnostics, [](const auto &diagnostic) {
+        return diagnostic.message == "effect `Ask` exceeds uses bound";
+    }));
+}
 
-    const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+TEST_CASE("a lexical handler discharges the effect of a call")
+{
+    const auto diagnostics = effect_diagnostics(R"(
+package main
+type Ask effect { value() i64 }
+type Answer struct { number i64 }
+handler (h Answer) { value() { return resume(h.number) } }
+func read() i64 uses [Ask] { return Ask.value() }
+func main() {
+    result := handle read() with { Answer{number: 41} }
+    print(result)
+}
+)");
+    REQUIRE(diagnostics.has_value());
+    CHECK(diagnostics->empty());
+}
+
+TEST_CASE("effect contracts and lexical handler selection reach MIR")
+{
+    const auto lexed = ryo::compiler::Lexer { }.lex(R"(
+package main
+type Ask effect { value() i64 }
+type Answer struct { number i64 }
+handler (h Answer) { value() { return resume(h.number) } }
+func read() i64 uses [Ask] { return Ask.value() }
+func main() { handle read() with { Answer{number: 41} } }
+)");
+    REQUIRE(lexed.diagnostics.empty());
+    auto parsed = ryo::compiler::parse(lexed.tokens);
+    REQUIRE(parsed.source.has_value());
+    std::vector<ryo::compiler::SourceFile> files;
+    files.push_back(std::move(*parsed.source));
+    const auto analyzed = ryo::compiler::SemanticAnalyzer { files }.analyze();
+    REQUIRE(analyzed.diagnostics.empty());
+    const auto verified = ryo::compiler::verify_hir(analyzed.hir_program);
+    REQUIRE(verified.valid());
+    auto mir = ryo::compiler::MirBuilder { }.lower(*verified.verified);
+    ryo::compiler::analyze_mir_continuations(mir);
+    const auto mir_verification = ryo::compiler::MirVerifier { }.verify(mir);
+    std::string verification_messages;
+    for (const auto &diagnostic : mir_verification.diagnostics)
+        verification_messages += diagnostic.message + "\n";
+    INFO(verification_messages);
+    REQUIRE(mir_verification.valid());
+
+    const auto read = std::ranges::find_if(mir.functions,
+        [](const auto &function) { return function.name == "read"; });
+    REQUIRE(read != mir.functions.end());
+    REQUIRE(read->effect_bounds.size() == 1);
+    CHECK(mir.types[read->effect_bounds.front()].expression.name == "Ask");
+
+    const auto main = std::ranges::find_if(mir.functions,
+        [](const auto &function) { return function.name == "main"; });
+    REQUIRE(main != mir.functions.end());
+    const ryo::compiler::MirInstruction *begin = nullptr;
+    for (const auto &block : main->blocks)
+        for (const auto &instruction : block.instructions)
+            if (instruction.opcode == ryo::compiler::MirOpcode::HandleBegin)
+                begin = &instruction;
+    REQUIRE(begin != nullptr);
+    REQUIRE(begin->handler_bindings.size() == 1);
+    const auto &binding = begin->handler_bindings.front();
+    CHECK(mir.types[binding.effect_type].expression.name == "Ask");
+    CHECK(binding.entry == 0);
+    REQUIRE(binding.operations.size() == 1);
+    CHECK(binding.operations.front().name == "value");
+    const auto handler = std::ranges::find_if(mir.functions, [&](const auto &function) {
+        return function.id == binding.operations.front().function;
     });
+    REQUIRE(handler != mir.functions.end());
+    CHECK(handler->name == "value");
 
-    REQUIRE(result.diagnostics.size() == 1);
-    CHECK(result.diagnostics.front().message == "use of moved value `first`");
+    CHECK(read->continuation_points.size() == 1);
+    CHECK(read->continuation_points.front().effects.size() == 1);
+    CHECK(mir.types[read->continuation_points.front().effects.front()].expression.name == "Ask");
+}
+
+TEST_CASE("resume uses the operation result type and is one shot")
+{
+    const auto diagnostics = effect_diagnostics(R"(
+package main
+type Ask effect { value() i64 }
+type Answer struct { number i64 }
+handler (h Answer) {
+    value() {
+    first := resume("wrong")
+    return resume(h.number)
+    }
+}
+func read() i64 uses [Ask] { return Ask.value() }
+func main() { print(handle read() with { Answer{number: 41} }) }
+)");
+    REQUIRE(diagnostics.has_value());
+    CHECK(std::ranges::any_of(*diagnostics, [](const auto &diagnostic) {
+        return diagnostic.message == "resume argument type does not match operation result";
+    }));
+    CHECK(std::ranges::any_of(*diagnostics, [](const auto &diagnostic) {
+        return diagnostic.message == "handler may resume a continuation more than once";
+    }));
+}
+
+TEST_CASE("one-shot analysis joins branches and detects repeated loop resumes")
+{
+    const auto branches = effect_diagnostics(R"(
+package main
+type Ask effect { value() i64 }
+type Answer struct { number i64 }
+handler (h Answer) {
+    value() {
+    if h.number > 0 { return resume(h.number) } else { return resume(0) }
+    }
+}
+func read() i64 uses [Ask] { return Ask.value() }
+func main() { print(handle read() with { Answer{number: 1} }) }
+)");
+    REQUIRE(branches.has_value());
+    CHECK(branches->empty());
+
+    const auto loop = effect_diagnostics(R"(
+package main
+type Ask effect { value() i64 }
+type Answer struct { number i64 }
+handler (h Answer) {
+    value() {
+    while h.number > 0 { resume(h.number) }
+    return 0
+    }
+}
+func read() i64 uses [Ask] { return Ask.value() }
+func main() { print(handle read() with { Answer{number: 1} }) }
+)");
+    REQUIRE(loop.has_value());
+    CHECK(std::ranges::any_of(*loop, [](const auto &diagnostic) {
+        return diagnostic.message == "handler may resume a continuation more than once";
+    }));
+}
+
+TEST_CASE("a normally completing handler must resume its continuation")
+{
+    const auto missing = effect_diagnostics(R"(
+package main
+type Ask effect { value() i64 }
+type Answer struct {}
+handler (Answer) { value() { return 41 } }
+func read() i64 uses [Ask] { return Ask.value() }
+func main() { print(handle read() with { Answer{} }) }
+)");
+    REQUIRE(missing.has_value());
+    CHECK(std::ranges::any_of(*missing, [](const auto &diagnostic) {
+        return diagnostic.message == "handler may complete without resuming its continuation";
+    }));
+
+    const auto terminating = effect_diagnostics(R"(
+package main
+type Ask effect { value() i64 }
+type Answer struct {}
+handler (Answer) { value() { panic() } }
+func read() i64 uses [Ask] { return Ask.value() }
+func main() { print(handle read() with { Answer{} }) }
+)");
+    REQUIRE(terminating.has_value());
+    CHECK(terminating->empty());
 }
 
 TEST_CASE("generic payloadless variants need an expected type or type arguments")
@@ -154,7 +302,7 @@ TEST_CASE("a payload variant cannot be matched without binding or discard")
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
         << "package main\n"
-        << "type Choice enum { Value(int); Empty }\n"
+        << "type Choice enum { Value(i64); Empty }\n"
         << "func main() { switch Choice.Value(1) { case Choice.Value: return; case Choice.Empty: return } }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
@@ -171,26 +319,10 @@ TEST_CASE("interfaces are satisfied by the implicit method set")
     std::ofstream(package.path() / "main.ryo")
         << "package main\n"
         << "type Readable interface { Read() string }\n"
-        << "type Item struct { value int }\n"
+        << "type Item struct { value i64 }\n"
         << "func (Item) Read() string { return \"x\" }\n"
         << "func use[T: Readable](value T) {}\n"
         << "func main() { item := Item{value: 1}; use[Item](item) }\n";
-
-    const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
-    });
-
-    CHECK(result.diagnostics.empty());
-}
-
-TEST_CASE("string satisfies the intrinsic Copy constraint")
-{
-    TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo")
-        << "package main\n"
-        << "type Maybe[T: Copy] enum { None; Some(T) }\n"
-        << "func consume(value Maybe[string]) {}\n"
-        << "func main() {}\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
         .package_directory = package.path(),
@@ -204,11 +336,11 @@ TEST_CASE("source declarations shadow core type and operation names")
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
         << "package main\n"
-        << "type int struct { value bool }\n"
-        << "type Copy struct { value bool }\n"
-        << "func print(value int) {}\n"
-        << "func panic(value int) {}\n"
-        << "func main() { value := int{value: true}; marker := Copy{value: false}; print(value); panic(int{value: false}) }\n";
+        << "type i64 struct { value bool }\n"
+        << "type Marker struct { value bool }\n"
+        << "func print(value i64) {}\n"
+        << "func panic(value i64) {}\n"
+        << "func main() { value := i64{value: true}; marker := Marker{value: false}; print(value); panic(i64{value: false}) }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
         .package_directory = package.path(),
@@ -222,8 +354,8 @@ TEST_CASE("a shadowed type remains distinct from the literal type")
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
         << "package main\n"
-        << "type int struct { value bool }\n"
-        << "func consume(value int) {}\n"
+        << "type i64 struct { value bool }\n"
+        << "func consume(value i64) {}\n"
         << "func main() { consume(1) }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
@@ -232,24 +364,6 @@ TEST_CASE("a shadowed type remains distinct from the literal type")
 
     REQUIRE_FALSE(result.diagnostics.empty());
     CHECK(result.diagnostics.front().message.find("argument type does not match")
-        != std::string::npos);
-}
-
-TEST_CASE("user-defined Copy requires the exact marker signature")
-{
-    TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo")
-        << "package main\n"
-        << "type Item struct { value int }\n"
-        << "func (Item) Copy(value int) {}\n"
-        << "func main() {}\n";
-
-    const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
-    });
-
-    REQUIRE_FALSE(result.diagnostics.empty());
-    CHECK(result.diagnostics.front().message.find("Copy` marker must have signature")
         != std::string::npos);
 }
 

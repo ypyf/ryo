@@ -84,12 +84,8 @@ Reading or writing `(*p).field` through `*T` is undefined behavior when any of t
 - access reads an uninitialized field representation;
 - a write produces a representation not permitted by the field type.
 
-An address obtained by `addr(x)` is valid only while the object owned by `x` is
-alive. For a zero-sized object, the pointer is only guaranteed to be nonzero
-and correctly aligned and may equal the address of another zero-sized object.
-Owner Move does not invalidate the address. `drop(x)`, scope cleanup, and
-object destruction invalidate it immediately. Copying, passing, and returning
-a raw pointer do not extend target validity.
+An address obtained by `&x` is valid only while the object at `x` remains alive.
+Copying, passing, and returning a raw pointer do not extend target validity.
 
 ### 3.2 Raw-Pointer Access Conflicts
 
@@ -136,9 +132,9 @@ Calling an Ryo function from external code, fabricating an Ryo argument, or modi
 
 ## 5. `-check-unsafe` Boundary
 
-Default mode allows a raw-pointer operation that the compiler cannot prove safe; execution still has the Section 3 requirements, and violating one is undefined behavior. Default mode does not weaken type, Owner, Move, Drop, Borrow dependency, or `&mut T` exclusivity checks.
+Default mode allows a raw-pointer operation that the compiler cannot prove safe; execution still has the Section 3 requirements, and violating one is undefined behavior.
 
-For each raw-pointer dereference, `-check-unsafe` proves that the address is traceable to `addr(x)` in the current function or its Copy chain, the Owner is alive, the address is stable, the layout and alignment are valid, and no active Borrow or direct access conflicts. Failure is a compile-time error. The mode does not convert raw pointers to Borrows or extend their targets' validity.
+For each raw-pointer dereference, `-check-unsafe` attempts to prove that the address is traceable to an address-of expression in the current function, that the target remains live, and that layout and alignment are valid. Failure is a compile-time error in this mode.
 
 ## 6. Optimization Principles
 
