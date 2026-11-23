@@ -1,6 +1,6 @@
 # Ryo Undefined Behavior and Compiler Optimization
 
-This document independently defines Ryo undefined behavior, compiler handling, and LLVM optimization constraints. The language has no external functions, assembly, reflection, concurrent tasks, channels, globals, arrays, slices, maps, or closures.
+This document independently defines Ryo undefined behavior, compiler handling, and LLVM optimization constraints. The language has no external functions, assembly, reflection, concurrent tasks, channels, globals, arrays, maps, or closures. Slice semantics are defined in [Slices](slices.md).
 
 ## 1. Behavior Categories
 
@@ -42,17 +42,12 @@ Every Owned object has one valid Owner. Owner Move changes responsibility and do
 
 `&T` is a shared read-only Borrow. Multiple shared Borrows may coexist. `&mut T` is an exclusive mutable Borrow; it cannot overlap a shared Borrow, another mutable Borrow, or direct access to the same object. This rule is always enabled. A Borrow does not extend Owner validity. A Borrow may be stored in a field, variant, generic type instantiation, or return value only with a dependency on an Owner or Borrow that remains valid for the stored value's complete use interval. Destroying or moving a dependency source while a dependent Borrow remains live is a compile-time error.
 
-### 2.3 Drop and Allocation
+### 2.3 Allocation
 
-A successful `new` creates an Owned object. A nonzero-sized object has a stable Heap address. A zero-sized object has a nonzero, correctly aligned address that may be shared with other zero-sized objects; its address is not an object-identity token. The unique logical Owner destroys the object. User `Drop` runs first, Owned fields are then destroyed in reverse declaration order, and nonzero storage is released last. A defined execution performs one complete destruction sequence for each object. Creating a zero-sized object does not invoke the allocating runtime path and cannot fail as an allocation.
-
-Allocation failure is runtime-fatal termination, not undefined behavior. It is
-observable program behavior: a successful allocation continues execution, while
-a failed allocation terminates the process. This remains observable even when
-the allocation result is not used, so an optimization must not remove the
-allocation attempt or turn its failure into continued execution. Allocation
-failure runs no user Drop, field Drop, or other cleanup. Explicit `drop(x)`,
-scope exit, return, `break`, and `continue` use the source-defined cleanup order.
+Allocation-specific validity, release, zero-allocation, and failure rules are
+defined in [Allocation](allocation.md). Those rules are observable
+when applying the optimization constraints below; allocation and release are
+explicit effect operations and are never inserted implicitly.
 
 `panic()` is defined non-returning termination. It terminates immediately
 without pending cleanup. Optimization preserves this behavior.
@@ -122,7 +117,7 @@ Calling an Ryo function from external code, fabricating an Ryo argument, or modi
 - A Borrow that survives a `while` back edge is a compile-time error.
 - Moving, dropping, or replacing a Borrow source while its Borrow is active is a compile-time error.
 - An invalid, missing, or duplicate `switch` variant is a compile-time error.
-- `new` allocation failure is runtime-fatal termination.
+- Failure of a valid nonzero `Alloc` allocation is runtime-fatal termination.
 - Stack exhaustion is a panic when detected by the runtime; otherwise its
   behavior is platform-defined.
 - A memory leak is defined behavior and is not a use permission for the leaked storage.
@@ -144,7 +139,7 @@ The compiler performs equivalent transformations on programs that pass static ch
 - function results and the logical variants and payloads of enums;
 - the count and order of user `Drop` calls and the receiver fields observed by each call;
 - reverse Owned-field destruction, object-release timing, and stable object addresses (with shared addresses permitted for zero-sized objects);
-- `new` success and allocation-failure behavior;
+- successful `Alloc` requests and allocation-failure behavior;
 - runtime-fatal conditions and their ordering;
 - values read or written by valid Borrow and raw-pointer operations;
 - observable output bytes, their order, and the result of output operations.
@@ -172,7 +167,7 @@ No-alias optimization may use field projections only when projection-overlap ana
 
 The following transformations require proof that defined behavior is unchanged:
 
-- eliminating `new` or releasing a Heap object early;
+- eliminating a valid allocation or releasing its storage early;
 - reordering allocation and calls in a way that changes allocation failure, user Drop, or runtime-fatal ordering;
 - deleting or merging user Drop calls;
 - treating `&mut T` as aliased or treating an unproven raw pointer as non-aliased;

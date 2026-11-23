@@ -1,13 +1,13 @@
 # Ryo Effect System
 
 This specification defines algebraic operations declared by effects,
-handlers, continuations, effect contracts, and heap allocation. A handler has
-lexical extent. Every handler invocation that completes normally must resume
-its suspended continuation exactly once. A continuation cannot be abandoned,
-reused, or allowed to escape its handler invocation during normal execution.
-Effect handling requires neither garbage collection nor implicit heap
-allocation. Suspending and resuming a continuation do not themselves allocate
-or release heap storage.
+handlers, continuations, and effect contracts. A handler has lexical extent.
+Every handler invocation that completes normally must resume its suspended
+continuation exactly once. A continuation cannot be abandoned, reused, or
+allowed to escape its handler invocation during normal execution. Effect
+handling requires neither garbage collection nor a runtime effect registry.
+Suspending and resuming a continuation do not themselves allocate or release
+storage.
 
 ## Declarations and calls
 
@@ -32,6 +32,20 @@ the declared argument and result types after substitution. An effect name is
 not a value type or an ordinary interface constraint. An effect has at least
 one operation, and operation names within it are unique.
 
+Effect identity is nominal. Each effect declaration introduces a distinct
+effect identity, and each concrete type-argument sequence produces a distinct
+instantiation of that identity. Two effects with identical operation
+signatures are still different effects: a `uses` bound for one does not admit
+the other, and an operation selected from one is not an operation of the
+other. Effects have no implicit structural equivalence or subtyping relation.
+
+An operation may declare its own type parameters, independently of the type
+parameters of its enclosing effect. The operation type arguments are written
+after the operation name at the call site, as in `E.op[T](value)`. They use
+the same substitution, constraint checking, and monomorphization rules as
+generic functions and methods. The operation's concrete type arguments are
+part of its statically resolved signature and are available to its handler.
+
 The following productions extend the Ryo grammar. `type_params`,
 `type_arg_list`, `parameter_list`, `return_type`, `expression`, `block`, and
 `statement_terminator` have their usual meanings.
@@ -39,11 +53,12 @@ The following productions extend the Ryo grammar. `type_params`,
 ```ebnf
 effect_decl       ::= "type" identifier [ type_params ] "effect"
                       "{" effect_operation { effect_operation } "}"
-effect_operation  ::= identifier "(" [ parameter_list ] ")"
+effect_operation  ::= identifier [ type_params ]
+                      "(" [ parameter_list ] ")"
                       [ return_type ] statement_terminator
 effect_name       ::= identifier [ "[" type_arg_list "]" ]
 effect_set        ::= "[" [ effect_name { "," effect_name } ] "]"
-effect_call       ::= effect_name "." identifier
+effect_call       ::= effect_name "." identifier [ "[" type_arg_list "]" ]
                       "(" [ argument_list ] ")"
 function_decl     ::= "func" identifier [ type_params ]
                       "(" [ parameter_list ] ")" [ return_type ]
@@ -53,7 +68,8 @@ method_decl       ::= "func" receiver identifier
                       [ "uses" effect_set ] block
 handler_decl      ::= "handler" receiver "{"
                       handler_operation { handler_operation } "}"
-handler_operation ::= identifier "(" [ parameter_list ] ")" block
+handler_operation ::= identifier [ type_params ]
+                      "(" [ parameter_list ] ")" block
 function_type     ::= "func" "(" [ type_list ] ")"
                       [ return_type ] [ "uses" ( effect_set | identifier ) ]
 type_list         ::= type_expr { "," type_expr }
@@ -72,10 +88,15 @@ handler environment; all entries become active together before the body runs.
 Each evaluated value remains available throughout the handler expression, and
 its handlers use ordinary receiver passing rules. For an operation of `E`, a
 handler entry matches `E` when its static receiver type has handler declarations
-with the same names and parameter types as every operation of `E`. The effect
-declaration supplies the type of the value passed to `resume`; the enclosing
-`handle` supplies the handler body's result type. If two entries in one group
-match the same `E`, compilation fails.
+with the same names and parameter types as every operation of `E` after effect
+type arguments and operation type arguments have been substituted. Handler
+matching is structural: a receiver does not name or declare an effect that it
+implements. One receiver can therefore match several nominally distinct
+effects when their required handler operation sets are compatible. This
+structural match does not make those effects interchangeable in effect bounds
+or operation calls. The effect declaration supplies the type of the value
+passed to `resume`; the enclosing `handle` supplies the handler body's result
+type. If two entries in one group match the same `E`, compilation fails.
 If none match, resolution continues at the next enclosing handler group. One
 handler declaration may handle operations from multiple effects when their
 names and parameter types match; its body is checked separately for each selected
@@ -323,61 +344,10 @@ Recursive calls and nested effects can require multiple simultaneous frames;
 running out of stack space is treated the same as stack exhaustion from
 ordinary function calls.
 
-## Allocation
-
-`Alloc` is a predeclared effect:
-
-```ryo
-type Alloc effect {
-    alloc(size u64, alignment u64) *u8
-    free(pointer *u8)
-}
-```
-
-Every handler for `Alloc` obeys the same operation contract. For valid nonzero
-`size` and power-of-two `alignment`, a successful `alloc` provides a distinct
-live allocation of at least `size` bytes at the requested alignment. The
-pointer remains valid until `free` uses the original base pointer and underlying
-allocator instance. `free` invalidates the allocation
-before resuming its caller. A handler may delay physical reclamation, but
-access through the released pointer is still undefined behavior. A handler
-that cannot fulfill `alloc` must terminate the computation rather than resume
-with an invalid pointer. An `Alloc` handler that violates this contract causes
-undefined behavior.
-
-`HeapAlloc` is a predeclared core value whose type implements `Alloc` for the
-process-wide default heap allocator. It is selected like any other handler
-value. Its `alloc` returns nonnull storage on success. Invalid arguments or
-allocation failure terminate the process without cleanup.
-
-```ryo
-func reserve() *u8 uses [Alloc] {
-    return Alloc.alloc(64, 8)
-}
-
-func main() {
-    handle {
-        pointer := reserve()
-        Alloc.free(pointer)
-    } with {
-        HeapAlloc
-    }
-}
-```
-
-An allocated pointer may leave the handler's extent. It remains valid until
-released; a later `free` must run under a handler backed by the same
-underlying allocator instance. This can be a new activation of `HeapAlloc`.
-Passing a different base pointer or allocator;
-releasing twice; and accessing released or uninitialized storage are
-undefined behavior. Leaking storage is permitted. A handler's completion,
-`return`, and `panic()` do not release allocations. The `-check-unsafe` mode
-rejects a relevant pointer operation when its required validity cannot be
-proven at compile time.
-
 ## Termination
 
 `panic()` terminates the process immediately; no handler can catch or
-resume it. Pending continuations and allocations receive no automatic
-cleanup. Runtime storage for handlers and continuations has bounded dynamic
-lifetime and requires no garbage collection.
+resume it. Pending continuations receive no automatic cleanup. Storage
+allocated through `Alloc` follows the explicit release rules in
+[Allocation](allocation.md). Runtime storage for handlers and continuations
+has bounded dynamic lifetime and requires no garbage collection.

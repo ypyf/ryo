@@ -25,6 +25,9 @@ constructors for `Vec[T]`. The type is resolved through the ordinary type
 lookup path and can be used in fields, parameters, return types, and generic
 arguments.
 
+`[]T` is the core non-owning slice type. Its representation and access rules
+are defined in [Slices](slices.md).
+
 ## Core Library Declarations
 
 The implicit core library declares `Result[T, E]` as an ordinary generic enum
@@ -33,11 +36,22 @@ The declaration uses the same type checking, layout, and variant construction
 rules as user-defined enums.
 `Result` has no dedicated syntax or compiler-specific enum representation.
 
-The core environment declares `Alloc` as an effect with `alloc` and `free`
-operations, and `HeapAlloc` as a predeclared value handling that effect
-for the process-wide heap allocator. `HeapAlloc` participates in `handle` like
-any user-defined handler value. Its contract is defined in
-[Effect System](effect-system.md).
+The core environment also declares `AllocationError` as an ordinary enum with
+the variant `Overflow`:
+
+```ryo
+type AllocationError enum {
+    Overflow
+}
+```
+
+It is the error type returned by `allocate` when the requested byte count
+cannot be represented by `usize`.
+
+The core environment declares `Alloc` as a byte-level effect with `alloc` and
+`free` operations, `HeapAlloc` as a predeclared value handling that effect,
+and `allocate` and `deallocate` as generic slice allocation wrappers. Their
+contracts are defined in [Allocation](allocation.md).
 
 The compiler registers the operations of `HeapAlloc` as core handler
 declarations. They participate in effect selection and signature checking like

@@ -390,7 +390,7 @@ The verifier runs in every build configuration. It is a required compiler phase 
 
 ## 10. Language Forms Represented
 
-HIR defines a translation for every construct in the language syntax. The following forms have no HIR node because they are not part of that syntax: function types and function pointers, closures, arrays, tuples with nonzero arity, indexing, compound assignment, and labeled `break` or `continue`. The type and value `()` remain supported.
+HIR defines a translation for every construct in the language syntax. The following forms have no HIR node because they are not part of that syntax: function types and function pointers, closures, arrays, tuples with nonzero arity, compound assignment, and labeled `break` or `continue`. Slice types, slice construction, and slice indexing are represented by their ordinary type, call, and raw-pointer access operations. The type and value `()` remain supported.
 
 Conversions are explicit only. Each valid explicit conversion becomes `Convert(target_type, value)`. Type checking does not insert implicit conversions.
 

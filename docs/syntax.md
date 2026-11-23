@@ -60,9 +60,10 @@ An opening `{` that follows a header ending in an insertion-set token appears on
 ### 3.1 Type Expressions
 
 ```ebnf
-type_expr      ::= named_type | pointer_type | unit_type | function_type
+type_expr      ::= named_type | pointer_type | slice_type | unit_type | function_type
 named_type     ::= identifier [ "[" type_arg_list "]" ]
 pointer_type   ::= "*" named_type
+slice_type     ::= "[" "]" type_expr
 unit_type      ::= "(" ")"
 type_arg_list  ::= type_expr { "," type_expr }
 ```
@@ -77,7 +78,7 @@ type_decl       ::= "type" identifier "struct" "{" { field_decl } "}"
                   | "type" identifier [ type_params ] "enum" "{" { variant_decl } "}"
                   | "type" identifier [ type_params ] "interface" "{" { interface_spec } "}"
                   | "type" identifier [ type_params ] "effect"
-                    "{" method_spec { method_spec } "}"
+                    "{" effect_operation { effect_operation } "}"
                   | "type" identifier [ type_params ] "=" type_expr
                   | "type" identifier type_expr
 type_params     ::= "[" type_parameter { "," type_parameter } "]"
@@ -85,6 +86,8 @@ type_parameter  ::= identifier [ ":" constraint ]
 constraint      ::= identifier [ "[" type_arg_list "]" ]
 interface_spec  ::= method_spec | embedded_interface
 method_spec     ::= identifier "(" [ parameter_list ] ")" [ return_type ] statement_terminator
+effect_operation ::= identifier [ type_params ]
+                     "(" [ parameter_list ] ")" [ return_type ] statement_terminator
 embedded_interface ::= identifier [ "[" type_arg_list "]" ] statement_terminator
 field_decl      ::= [ "private" ] identifier type_expr statement_terminator
 variant_decl    ::= [ "private" ] identifier [ "(" type_expr ")" ] statement_terminator
@@ -134,7 +137,8 @@ method_decl     ::= "func" receiver identifier "(" [ parameter_list ] ")"
                     [ return_type ] [ "uses" effect_set ] block
 handler_decl    ::= "handler" receiver "{"
                     handler_operation { handler_operation } "}"
-handler_operation ::= identifier "(" [ parameter_list ] ")" block
+handler_operation ::= identifier [ type_params ]
+                      "(" [ parameter_list ] ")" block
 receiver        ::= "(" identifier type_expr ")"
                   | "(" type_expr ")"
 parameter_list  ::= parameter { "," parameter } [ "," variadic_parameter ]
@@ -234,8 +238,9 @@ shift            ::= additive { ( "<<" | ">>" ) additive }
 additive         ::= multiplicative { ( "+" | "-" ) multiplicative }
 multiplicative   ::= unary { ( "*" | "/" | "%" ) unary }
 unary            ::= ( "-" | "!" | "&" | "*" ) unary | postfix
-postfix          ::= primary { selector_suffix | call_suffix }
+postfix          ::= primary { selector_suffix | index_suffix | call_suffix }
 selector_suffix  ::= "." identifier
+index_suffix     ::= "[" expression "]"
 call_suffix      ::= "(" [ argument_list ] ")"
 primary          ::= int_lit
                    | bool_lit

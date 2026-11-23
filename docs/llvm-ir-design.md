@@ -9,7 +9,7 @@ analysis. MIR structure and verification are defined in [MIR Design](mir-design.
 
 ## 1. Target and Type Mapping
 
-One target configuration is selected for a compiler invocation. The default is the host target. `--target=<triple>` selects an explicit target. Supported architectures are `aarch64` (arm64) and `x86_64` (x86-64), each for macOS, Windows, and Linux triples. Other architectures are rejected. LLVM `DataLayout` is obtained from the selected target machine and defines pointer widths, alignments, and aggregate layout. Fixed-width integer primitives use the signedness and width specified by their definitions. `bool` has two logical values. The target layout, LLVM representation, and literal storage rules for `string` are defined in [String and Byte Storage](string-and-byte-storage.md). Every `Vec[T]` is an owned aggregate containing a pointer, length, and capacity. The zero-tuple has no runtime payload. The complete ownership and validation rules are defined in [String and Byte Storage](string-and-byte-storage.md).
+One target configuration is selected for a compiler invocation. The default is the host target. `--target=<triple>` selects an explicit target. Supported architectures are `aarch64` (arm64) and `x86_64` (x86-64), each for macOS, Windows, and Linux triples. Other architectures are rejected. LLVM `DataLayout` is obtained from the selected target machine and defines pointer widths, alignments, and aggregate layout. Fixed-width integer primitives use the signedness and width specified by their definitions. `bool` has two logical values. The target layout, LLVM representation, and literal storage rules for `string` are defined in [String and Byte Storage](string-and-byte-storage.md). `[]T` is a language-level slice type; its semantic model and source operations are defined in [Slices](slices.md), while its backend representation is selected by the implementation. Every `Vec[T]` is an owned aggregate containing a pointer, length, and capacity. The zero-tuple has no runtime payload. The complete ownership and validation rules are defined in [String and Byte Storage](string-and-byte-storage.md).
 
 Raw pointers, Borrow values, and Owned Heap handles use target pointers. Borrow dependency metadata is compile-time-only and is not stored in runtime values.
 
@@ -63,11 +63,10 @@ no pending cleanup.
 
 ## 4. Runtime Calls
 
-Generated code calls the functions defined in [Runtime](runtime.md). LLVM
-lowering supplies only nonzero sizes to `ryo_alloc`; for a zero-sized object it
-uses a nonzero, correctly aligned integer-to-pointer sentinel. Generated
-destruction calls `ryo_release` only for nonzero storage. Allocation failure
-observability follows [Undefined Behavior and Optimization](undefined-behavior-and-optimization.md#23-drop-and-allocation).
+Generated code calls the functions defined in [Runtime](runtime.md). The
+byte-level allocation lowering is specified in [Allocation](allocation.md);
+slice construction and zero-sized element handling are specified in
+[Slices](slices.md).
 
 ## 5. LLVM Verification
 

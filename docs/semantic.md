@@ -3,6 +3,7 @@
 This document summarizes the language semantics. Syntax is defined
 in [syntax.md](syntax.md); effects are defined in
 [effect-system.md](effect-system.md).
+Slice representation and access are defined in [slices.md](slices.md).
 
 ## Values and storage
 
@@ -12,9 +13,8 @@ copies each field recursively; pointer assignment copies the address and does
 not copy the pointed-to object. Aliasing through pointers is governed by the
 raw-pointer rules in [undefined-behavior-and-optimization.md](undefined-behavior-and-optimization.md).
 
-The language does not implicitly allocate or release storage. `new` and `drop`
-are not language operations. Allocation APIs are provided through effects,
-whose handlers are selected by lexical scope.
+The language does not implicitly allocate or release storage. Allocation APIs
+are provided through effects, whose handlers are selected by lexical scope.
 
 ## Calls and methods
 
