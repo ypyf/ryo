@@ -85,8 +85,7 @@ structure; value receivers are available for every named value type. An
 omitted receiver variable name binds as `self`. Methods cannot declare type
 parameters or overload another method of the same named type and name. An alias
 cannot be a method receiver and has its target's methods; a new named type
-inherits no methods. Raw
-pointer types do not inherit their target's methods. Method lookup is separate
+inherits no methods. Pointer types do not inherit their target's methods. Method lookup is separate
 from free-function lookup: `read(x)` and `x.read()` resolve independently.
 
 A type satisfies an interface when its method set contains every method in the instantiated interface method set with an identical name, parameter list, and result type. The type being checked may be a concrete type or an in-scope type parameter. Satisfaction is implicit; no implementation declaration is written at the use site. For example, `T` satisfies `Clone[T]` when its method set contains `Clone() T`; `Wrapper[T]` requires `Clone() T` and `Get() T` after recursive embedding substitution.
@@ -113,7 +112,7 @@ Method visibility is resolved in the file containing the call or constraint chec
 The following types satisfy `Copy` intrinsically:
 
 - all fixed-width integer primitives, `bool`, `string`, and `()`;
-- raw pointers;
+- pointers;
 - shared Borrow values `&T`.
 
 `&mut T` does not satisfy `Copy`. A user-defined structure, enum, or new named type satisfies `Copy` only when it declares the compiler-recognized marker method `func (T) Copy() {}`. The declaration is valid only when every stored value satisfies `Copy`. A generic type parameter satisfies `Copy` only under a `T: Copy` constraint. The compiler checks the constraint after substitution. The marker method is not an ordinary interface method and is not callable.

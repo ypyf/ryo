@@ -71,6 +71,37 @@ TEST_CASE("unknown type diagnostics point to the type name")
     CHECK(diagnostic.column == 5);
 }
 
+TEST_CASE("nil receives its pointer type from an expected type")
+{
+    const auto diagnostics = effect_diagnostics(R"(
+package main
+type Item struct {}
+func accept(value *Item) *Item { return value }
+func main() {
+    var first *Item = nil
+    second := accept(nil)
+    items := []Item(nil, usize(0))
+    print(first == nil)
+    print(nil != second)
+    print(items.len)
+}
+)");
+    REQUIRE(diagnostics.has_value());
+    CHECK(diagnostics->empty());
+}
+
+TEST_CASE("nil without a pointer type context is rejected")
+{
+    const auto diagnostics = effect_diagnostics(R"(
+package main
+func main() { value := nil }
+)");
+    REQUIRE(diagnostics.has_value());
+    CHECK(std::ranges::any_of(*diagnostics, [](const auto &diagnostic) {
+        return diagnostic.message == "`nil` requires an expected pointer type";
+    }));
+}
+
 TEST_CASE("an omitted uses clause has an empty algebraic effect bound")
 {
     const auto diagnostics = effect_diagnostics(R"(
@@ -454,7 +485,7 @@ func main() {}
     }));
 }
 
-TEST_CASE("raw pointer equality is accepted but pointer offsets and slice equality are rejected")
+TEST_CASE("pointer equality is accepted but pointer offsets and slice equality are rejected")
 {
     const auto pointer_equality = effect_diagnostics(R"(
 package main

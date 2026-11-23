@@ -39,6 +39,7 @@ struct Expr {
         Integer,
         String,
         Boolean,
+        Null,
         Unit,
         Name,
         Selector,

@@ -137,7 +137,7 @@ private:
         std::vector<LocationProjection> projections = { })
     {
         const auto id = static_cast<SlotId>(mir_.slots.size());
-        mir_.slots.push_back({ .id = id, .root_kind = root_kind, .root_declaration = root, .type = type, .projections = std::move(projections), .scope_depth = static_cast<std::uint32_t>(scopes_.empty() ? 0 : scopes_.size() - 1), .raw_pointer_value = std::nullopt, .span = active_span_ });
+        mir_.slots.push_back({ .id = id, .root_kind = root_kind, .root_declaration = root, .type = type, .projections = std::move(projections), .scope_depth = static_cast<std::uint32_t>(scopes_.empty() ? 0 : scopes_.size() - 1), .pointer_value = std::nullopt, .span = active_span_ });
         return id;
     }
 
@@ -151,16 +151,18 @@ private:
 
     SlotId project_slot(SlotId base, DeclarationId member, TypeId type,
         LocationProjection::Kind kind = LocationProjection::Kind::Field,
-        std::optional<ValueId> raw_pointer_value = std::nullopt)
+        std::optional<ValueId> pointer_value = std::nullopt)
     {
         const auto &base_slot = mir_.slots[base];
         auto projections = base_slot.projections;
+        const auto base_pointer_value = base_slot.pointer_value;
+        const auto root_kind = base_slot.root_kind;
+        const auto root_declaration = base_slot.root_declaration;
         projections.push_back({ kind, member, std::nullopt });
-        const auto slot = make_slot(base_slot.root_kind, base_slot.root_declaration, type,
-            std::move(projections));
-        mir_.slots[slot].raw_pointer_value = raw_pointer_value.has_value()
-            ? raw_pointer_value
-            : base_slot.raw_pointer_value;
+        const auto slot = make_slot(root_kind, root_declaration, type, std::move(projections));
+        mir_.slots[slot].pointer_value = pointer_value.has_value()
+            ? pointer_value
+            : base_pointer_value;
         return slot;
     }
 
@@ -177,8 +179,8 @@ private:
                 && path.root.pointer_value.has_value()) {
                 const auto pointer = lower_expression(*path.root.pointer_value, false);
                 if (pointer.has_value()) {
-                    current = project_slot(pointer->slot.value_or(temporary_slot(pointer->type)),
-                        0, path.result_type, LocationProjection::Kind::Dereference, pointer->id);
+                    current = project_slot(temporary_slot(pointer->type), 0,
+                        path.root_type, LocationProjection::Kind::Dereference, pointer->id);
                 }
             } else {
                 if (path.root.declaration.has_value()) {
@@ -294,15 +296,13 @@ private:
         static_cast<void>(consume);
         const auto &typed_slot = mir_.slots[slot];
         const auto slot_type = typed_slot.type;
-        const bool raw_dereference = std::any_of(typed_slot.projections.begin(),
-            typed_slot.projections.end(), [](const LocationProjection &projection) {
-                return projection.kind == LocationProjection::Kind::Dereference;
-            });
-        const auto opcode = raw_dereference ? MirOpcode::RawRead : MirOpcode::Read;
+        const bool pointer_dereference = typed_slot.projections.size() == 1
+            && typed_slot.projections.front().kind == LocationProjection::Kind::Dereference;
+        const auto opcode = pointer_dereference ? MirOpcode::PointerRead : MirOpcode::Read;
         const auto destination = std::nullopt;
         std::vector<ValueId> operands;
-        if (raw_dereference && typed_slot.raw_pointer_value.has_value()) {
-            operands.push_back(*typed_slot.raw_pointer_value);
+        if (pointer_dereference && typed_slot.pointer_value.has_value()) {
+            operands.push_back(*typed_slot.pointer_value);
         }
         auto value = emit(opcode, slot_type, { }, std::move(operands), { slot }, destination);
         if (value.has_value())
@@ -519,6 +519,7 @@ private:
         case HIRExpressionKind::Integer:
         case HIRExpressionKind::String:
         case HIRExpressionKind::Boolean:
+        case HIRExpressionKind::Null:
         case HIRExpressionKind::Unit:
             opcode = MirOpcode::Constant;
             break;
@@ -543,7 +544,7 @@ private:
             opcode = MirOpcode::Perform;
             break;
         case HIRExpressionKind::Dereference:
-            opcode = MirOpcode::RawRead;
+            opcode = MirOpcode::PointerRead;
             break;
         case HIRExpressionKind::Unary:
             opcode = MirOpcode::Unary;
@@ -664,18 +665,15 @@ private:
             const auto value = lower_expression(*statement.second_expression, true);
             if (!value.has_value())
                 return;
-            const bool raw_dereference = std::any_of(
-                mir_.slots[*destination].projections.begin(),
-                mir_.slots[*destination].projections.end(),
-                [](const LocationProjection &projection) {
-                    return projection.kind == LocationProjection::Kind::Dereference;
-                });
+            const auto &destination_projections = mir_.slots[*destination].projections;
+            const bool pointer_dereference = destination_projections.size() == 1
+                && destination_projections.front().kind == LocationProjection::Kind::Dereference;
             std::vector<ValueId> operands;
-            if (raw_dereference && mir_.slots[*destination].raw_pointer_value.has_value()) {
-                operands.push_back(*mir_.slots[*destination].raw_pointer_value);
+            if (pointer_dereference && mir_.slots[*destination].pointer_value.has_value()) {
+                operands.push_back(*mir_.slots[*destination].pointer_value);
             }
             operands.push_back(value->id);
-            emit(raw_dereference ? MirOpcode::RawWrite : MirOpcode::Assign,
+            emit(pointer_dereference ? MirOpcode::PointerWrite : MirOpcode::Assign,
                 mir_.slots[*destination].type, { }, std::move(operands),
                 { *destination, value->slot.value_or(*destination) }, *destination, false);
             if (value->slot.has_value()) {
@@ -930,6 +928,28 @@ private:
         }
         populate_effect_methods(id, resolved);
         return id;
+    }
+
+    [[nodiscard]] std::optional<TypeId> dereferenced_type(TypeId type)
+    {
+        std::unordered_set<TypeId> seen;
+        while (type < program_.types.size() && seen.insert(type).second) {
+            const auto &record = program_.types[type];
+            if (record.declaration_kind != TypeDecl::Kind::Alias
+                || !record.underlying.has_value())
+                break;
+            type = *record.underlying;
+        }
+        if (type >= program_.types.size())
+            return std::nullopt;
+        const auto &pointer = program_.types[type].expression;
+        if (pointer.kind != TypeExpr::Kind::Pointer)
+            return std::nullopt;
+        if (pointer.name.empty() && pointer.arguments.size() == 1)
+            return intern_type(pointer.arguments.front());
+        TypeExpr pointee = pointer;
+        pointee.kind = TypeExpr::Kind::Named;
+        return intern_type(pointee);
     }
 
     void populate_effect_methods(TypeId id, const TypeExpr &effect_type)
@@ -1471,6 +1491,7 @@ private:
         typed.kind = source.kind == Expr::Kind::Integer               ? HIRExpressionKind::Integer
             : source.kind == Expr::Kind::String                       ? HIRExpressionKind::String
             : source.kind == Expr::Kind::Boolean                      ? HIRExpressionKind::Boolean
+            : source.kind == Expr::Kind::Null                         ? HIRExpressionKind::Null
             : source.kind == Expr::Kind::Unit                         ? HIRExpressionKind::Unit
             : source.kind == Expr::Kind::Name                         ? HIRExpressionKind::Read
             : source.kind == Expr::Kind::Selector                     ? HIRExpressionKind::Read
@@ -1604,9 +1625,26 @@ private:
                 typed.kind = HIRExpressionKind::ConstructEnum;
                 typed.variant = typed.declaration;
             } else if (!children.empty()) {
-                typed.operand = children.front();
+                auto base = children.front();
+                while (true) {
+                    const auto pointee = dereferenced_type(
+                        program_.expressions[base].type);
+                    if (!pointee.has_value())
+                        break;
+                    HIRExpression dereference;
+                    dereference.id = static_cast<NodeId>(program_.expressions.size());
+                    dereference.span = typed.span;
+                    dereference.kind = HIRExpressionKind::Dereference;
+                    dereference.type = *pointee;
+                    dereference.category = HIRValueCategory::Location;
+                    dereference.operation = "*";
+                    dereference.operand = base;
+                    program_.expressions.push_back(std::move(dereference));
+                    base = static_cast<NodeId>(program_.expressions.size() - 1);
+                }
+                typed.operand = base;
                 typed.declaration = resolve_selector(
-                    program_.expressions[children.front()].type, source.value);
+                    program_.expressions[base].type, source.value);
             }
         } else if (source.kind == Expr::Kind::Unary && !children.empty()) {
             typed.operand = children.front();
@@ -2122,7 +2160,7 @@ MirProgram MirBuilder::lower(const VerifiedHIR &verified) const
                         .type = field.type,
                         .projections = std::move(projections),
                         .scope_depth = base.scope_depth,
-                        .raw_pointer_value = base.raw_pointer_value,
+                        .pointer_value = base.pointer_value,
                         .span = field.span,
                     });
                 } else {
@@ -2612,7 +2650,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                         && (instruction.opcode == MirOpcode::Initialize
                             || instruction.opcode == MirOpcode::Assign
                             || instruction.opcode == MirOpcode::WriteField
-                            || instruction.opcode == MirOpcode::RawWrite)
+                            || instruction.opcode == MirOpcode::PointerWrite)
                         && *destination_type != instruction.type) {
                         diagnose(function.id, block.id, instruction.span,
                             "MIR write destination type does not match instruction type");

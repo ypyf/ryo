@@ -11,7 +11,7 @@ defined in [MIR Design](mir-design.md).
 
 One target configuration is selected for a compiler invocation. The default is the host target. `--target=<triple>` selects an explicit target. Supported architectures are `aarch64` (arm64) and `x86_64` (x86-64), each for macOS, Windows, and Linux triples. Other architectures are rejected. LLVM `DataLayout` is obtained from the selected target machine and defines pointer widths, alignments, and aggregate layout. Fixed-width integer primitives use the signedness and width specified by their definitions. `bool` has two logical values. The target layout, LLVM representation, and literal storage rules for `string` are defined in [String and Byte Storage](string-and-byte-storage.md). `[]T` is a language-level slice type; its semantic model and source operations are defined in [Slices](slices.md), while its backend representation is selected by the implementation. Every `Vec[T]` is an owned aggregate containing a pointer, length, and capacity. The zero-tuple has no runtime payload. The complete ownership and validation rules are defined in [String and Byte Storage](string-and-byte-storage.md).
 
-Raw pointer values use target pointers. `[]T` uses the backend-selected
+Pointer values use target pointers. `[]T` uses the backend-selected
 representation described in [Slices](slices.md); it is not required to have a
 fixed LLVM layout.
 
@@ -53,7 +53,7 @@ Each MIR block maps to an LLVM basic block, and each MIR edge maps to a branch o
 Value transfer lowers to the representation copy required by the type. Enum
 construction, tag tests, and access use the same `EnumLayout` mapping.
 
-LLVM attributes are emitted only from verified MIR facts. Raw-pointer
+LLVM attributes are emitted only from verified MIR facts. Pointer
 parameters receive no validity, alignment, dereferenceability, or alias
 attributes without a source-level proof. Pointer equality lowers to an address
 comparison and does not establish that either pointer can access an object.
@@ -88,7 +88,7 @@ LLVM verification runs after lowering and after each optimization pipeline. It c
 
 Optimizations preserve defined values, evaluation order, allocation-failure
 and runtime-fatal behavior, panic-mode behavior, stable object addresses,
-logical enum values, and valid raw-pointer accesses.
+logical enum values, and valid pointer accesses.
 Enum physical representation changes use one consistent `EnumLayout`
 transformation. Permitted and forbidden transformations are defined in
 [Undefined Behavior and Optimization](undefined-behavior-and-optimization.md).

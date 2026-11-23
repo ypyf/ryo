@@ -49,6 +49,7 @@ namespace {
         "var",
         "true",
         "false",
+        "nil",
         "mut",
     };
     return std::ranges::find(keywords, value) != keywords.end();
@@ -61,7 +62,8 @@ namespace {
         return true;
     }
     if (token.kind == TokenKind::Keyword
-        && (token.lexeme == "true" || token.lexeme == "false" || token.lexeme == "return"
+        && (token.lexeme == "true" || token.lexeme == "false" || token.lexeme == "nil"
+            || token.lexeme == "return"
             || token.lexeme == "break" || token.lexeme == "continue"
             )) {
         return true;

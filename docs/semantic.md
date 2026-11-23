@@ -11,7 +11,7 @@ Ryo values are stored directly in variables, fields, array elements, and enum
 payloads. Assigning a value copies its representation. Aggregate assignment
 copies each field recursively; pointer assignment copies the address and does
 not copy the pointed-to object. Aliasing through pointers is governed by the
-raw-pointer rules in [undefined-behavior-and-optimization.md](undefined-behavior-and-optimization.md).
+pointer rules in [undefined-behavior-and-optimization.md](undefined-behavior-and-optimization.md).
 
 The language does not implicitly allocate or release storage. Allocation APIs
 are provided through effects, whose handlers are selected by lexical scope.
@@ -33,10 +33,10 @@ matched payload.
 
 ## Pointers
 
-`*T` is a raw pointer type. `&x` obtains the address of a location, and `*p`
+`*T` is a pointer type. `&x` obtains the address of a location, and `*p`
 accesses the pointed-to value. Pointer validity, alignment, object
 lifetime, and aliasing are not established by the type system. Violating the
-raw-pointer preconditions is undefined behavior. `-check-unsafe` rejects an
+pointer preconditions is undefined behavior. `-check-unsafe` rejects an
 operation when its safety cannot be proven by the compiler.
 
 Null is a valid pointer value when it satisfies the pointer type's alignment
@@ -47,6 +47,12 @@ pointers interchangeable for object access. Pointer arithmetic and pointer
 subtraction are unsupported and are compile-time errors. The explicit
 conversion syntax does not convert pointers to integers or to other pointer
 types.
+
+`nil` is an untyped null pointer literal. An expected pointer type `*T` gives
+it that type, so it may initialize, be passed to, or be returned from a context
+requiring `*T`. In a pointer equality comparison, the other operand supplies
+the type. Without an expected pointer type, `nil` has no inferable type and is
+a compile-time error.
 
 `&*p` evaluates the dereference before taking its address. It has the same
 non-null, alignment, object-validity, and lifetime requirements as `*p`, even

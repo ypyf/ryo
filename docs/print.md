@@ -28,7 +28,7 @@ reflection. Values are formatted as follows:
 | `()` | `()` |
 | Top-level `string` | Its bytes without quotes; byte semantics are defined in [String and Byte Storage](string-and-byte-storage.md) |
 | Nested `string` | A quoted deterministic byte representation |
-| Raw pointer `*T` | Its address as `0x` followed by lowercase hexadecimal digits, without dereferencing |
+| Pointer `*T` | Its address as `0x` followed by lowercase hexadecimal digits, without dereferencing |
 | Borrow `&T` or `&mut T` | The referenced value, recursively formatted |
 | `Vec[T]` | `[element, element, ...]`, in index order |
 | Structure `T` | `T{field: value, field: value, ...}`, in field declaration order |
@@ -49,8 +49,8 @@ by [String and Byte Storage](string-and-byte-storage.md); it does not decode
 the value as Unicode. The debug representation is not required to parse as a
 Ryo expression.
 
-A raw pointer is never dereferenced by `print`, even when it points to a valid
-object; printing its address has no raw-pointer proof obligation. A Borrow is
+A pointer is never dereferenced by `print`, even when it points to a valid
+object; printing its address has no pointer proof obligation. A Borrow is
 different: it refers to a statically validated live source and is recursively
 read. The `0x` address is process-specific and is not stable across runs.
 

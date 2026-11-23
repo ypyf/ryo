@@ -8,7 +8,7 @@ HIR expressions and their `Location` category are defined in [HIR Design](hir-de
 
 Each function is a directed graph of basic blocks. Instructions in a block are in evaluation order. Every block ends with one terminator that defines all successor edges or has no successors. Each block, instruction, terminator, edge, and storage Slot has a stable function-local ID and source span.
 
-An SSA value represents a computed Copy value or a borrowed/raw address value that is directly represented as an operand. A `Slot` identifies storage:
+An SSA value represents a computed Copy value or a borrowed/pointer address value that is directly represented as an operand. A `Slot` identifies storage:
 
 ```text
 Slot {
@@ -20,9 +20,9 @@ Slot {
 }
 ```
 
-Slot roots and projections refer to HIR declarations and canonical types. A Slot's type is the type after applying its projection path. Slots represent addressable storage for initialization, assignment, and reads. Raw pointer values are SSA values; a dereference through one is represented by an `indirect` Slot root with the pointer SSA value recorded as its address source.
+Slot roots and projections refer to HIR declarations and canonical types. A Slot's type is the type after applying its projection path. Slots represent addressable storage for initialization, assignment, and reads. Pointer values are SSA values; a dereference through one is represented by an `indirect` Slot root with the pointer SSA value recorded as its address source.
 
-MIR instructions represent constants, reads, value transfer, initialization, assignment, field access, raw address creation and dereference, structure and enum construction, allocation, calls, conversion, print, and control flow. Every instruction records its result and destination when present, operand IDs, resolved type, effects, and source span. Calls refer to a resolved `FunctionId` and retain the checked call signature. The typed print operation reads its operand and carries output/blocking effects. Its source-level contract is defined in [Print](print.md).
+MIR instructions represent constants, reads, value transfer, initialization, assignment, field access, pointer address creation and dereference, structure and enum construction, allocation, calls, conversion, print, and control flow. Every instruction records its result and destination when present, operand IDs, resolved type, effects, and source span. Calls refer to a resolved `FunctionId` and retain the checked call signature. The typed print operation reads its operand and carries output/blocking effects. Its source-level contract is defined in [Print](print.md).
 
 Terminator kinds are:
 
@@ -79,7 +79,7 @@ template once:
 2. Compute symbolic type properties and required predicates, including
    `KnownCopy`, `KnownNonCopy`, and `Requires(T: Copy)`.
 3. Compute effect summaries to a fixed point over the generic call graph.
-4. Run effect-bound and raw-pointer analyses using those symbolic properties.
+4. Run effect-bound and pointer analyses using those symbolic properties.
 5. Verify and store the resulting generic summaries on the template.
 
 The second phase collects and materializes only the concrete functions needed
@@ -110,7 +110,7 @@ MIR preparation.
 
 ## 4. Analysis Facts
 
-Effect summaries and raw-pointer proof results are analysis facts attached to MIR instructions, blocks, and edges. They are annotations on MIR rather than additional IR layers. Their static acceptance rules are defined in [Semantic Model](semantic.md) and [Effect System](effect-system.md).
+Effect summaries and pointer proof results are analysis facts attached to MIR instructions, blocks, and edges. They are annotations on MIR rather than additional IR layers. Their static acceptance rules are defined in [Semantic Model](semantic.md) and [Effect System](effect-system.md).
 
 Function dependency summaries are explicit entries mapping a returned projection to
 formal parameter projections. Call-site analysis substitutes actual dependency
@@ -146,7 +146,7 @@ The compiler constructs and validates MIR in this order:
 2. Lower declarations into generic MIR templates and ordinary MIR functions.
 3. Verify the generic CFG and symbolic operations.
 4. Compute symbolic type properties and generic effect summaries.
-5. Run generic effect and raw-pointer analysis once per template.
+5. Run generic effect and pointer analysis once per template.
 6. Verify and retain generic analysis summaries.
 7. Collect concrete monomorphization roots and reachable generic calls.
 8. Instantiate concrete MIR using the cache key `(FunctionId, type arguments)`.

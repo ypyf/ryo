@@ -304,7 +304,7 @@ results, and uses the already classified parameter and result modes.
 LLVM lowering represents the Boolean language value as LLVM `i1` where an SSA
 value is required and uses one byte for memory. Stores extend `i1` to `i8`.
 A non-0/1 byte is an invalid Boolean representation and has the undefined
-behavior specified for invalid raw-pointer or runtime representations. Integer
+behavior specified for invalid pointer or runtime representations. Integer
 overflow remains modulo `2^N`; the corresponding LLVM arithmetic has no
 overflow assumptions. Signed division and remainder lower through a checked
 path: division or remainder by zero invokes `panic()`, and the signed pair

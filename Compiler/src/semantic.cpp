@@ -1241,6 +1241,17 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_expression(const Expr &expressio
     case Expr::Kind::Boolean:
         result = builtin_type(bool_type_, bool_type_->name);
         break;
+    case Expr::Kind::Null:
+        if (expected != nullptr) {
+            auto resolved = resolve_alias(*expected);
+            if (resolved.kind == TypeExpr::Kind::Pointer) {
+                result = *expected;
+            }
+        }
+        if (!result.has_value()) {
+            report(current_file_, "`nil` requires an expected pointer type", expression.span);
+        }
+        break;
     case Expr::Kind::Unit:
         result = unit_type();
         break;
@@ -1702,7 +1713,7 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_unary(const Expr &expression)
     }
     if (expression.value == "*") {
         if (child->kind != TypeExpr::Kind::Pointer) {
-            report(current_file_, "dereference requires a raw pointer");
+            report(current_file_, "dereference requires a pointer");
             return std::nullopt;
         }
         if (child->name.empty() && child->arguments.size() == 1)
@@ -1717,6 +1728,34 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_unary(const Expr &expression)
 
 std::optional<TypeExpr> SemanticAnalyzer::infer_binary(const Expr &expression)
 {
+    if (expression.value == "==" || expression.value == "!=") {
+        const auto &left_expression = *expression.children[0];
+        const auto &right_expression = *expression.children[1];
+        if (left_expression.kind == Expr::Kind::Null
+            && right_expression.kind != Expr::Kind::Null) {
+            const auto right = infer_expression(right_expression);
+            const auto left = right.has_value()
+                    && resolve_alias(*right).kind == TypeExpr::Kind::Pointer
+                ? infer_expression(left_expression, &*right)
+                : infer_expression(left_expression);
+            if (!left.has_value() || !right.has_value()) return std::nullopt;
+            if (!same_type(*left, *right))
+                report(current_file_, "equality operands must have the same type");
+            return builtin_type(bool_type_, bool_type_->name);
+        }
+        if (right_expression.kind == Expr::Kind::Null
+            && left_expression.kind != Expr::Kind::Null) {
+            const auto left = infer_expression(left_expression);
+            const auto right = left.has_value()
+                    && resolve_alias(*left).kind == TypeExpr::Kind::Pointer
+                ? infer_expression(right_expression, &*left)
+                : infer_expression(right_expression);
+            if (!left.has_value() || !right.has_value()) return std::nullopt;
+            if (!same_type(*left, *right))
+                report(current_file_, "equality operands must have the same type");
+            return builtin_type(bool_type_, bool_type_->name);
+        }
+    }
     const bool left_constant = integer_constant(*expression.children[0]).has_value();
     const bool right_constant = integer_constant(*expression.children[1]).has_value();
     std::optional<TypeExpr> left;
@@ -2090,12 +2129,24 @@ void SemanticAnalyzer::require_effect(const TypeExpr &effect, SourceSpan span)
 
 std::optional<TypeExpr> SemanticAnalyzer::infer_field(const Expr &expression)
 {
-    const auto base = infer_expression(*expression.children.front());
+    auto base = infer_expression(*expression.children.front());
     if (!base.has_value()) {
         return std::nullopt;
     }
     if (base->kind == TypeExpr::Kind::Never) {
         return never_type();
+    }
+    while (true) {
+        const auto normalized = resolve_alias(*base);
+        if (normalized.kind != TypeExpr::Kind::Pointer)
+            break;
+        if (normalized.name.empty() && normalized.arguments.size() == 1) {
+            base = normalized.arguments.front();
+        } else {
+            TypeExpr pointee = normalized;
+            pointee.kind = TypeExpr::Kind::Named;
+            base = std::move(pointee);
+        }
     }
     if (base->kind == TypeExpr::Kind::Slice) {
         if (expression.value == "len") {

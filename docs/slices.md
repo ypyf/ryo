@@ -44,7 +44,7 @@ For a non-zero-sized element type `T` and `length > 0`, the memory region
 beginning at `pointer` must contain `length` adjacent, properly aligned,
 initialized elements of `T`. The required byte size `size_of(T) * length`
 must be representable, and computing the address of the region's end must not
-overflow. The pointer and the complete region must satisfy the raw-pointer
+overflow. The pointer and the complete region must satisfy the pointer
 validity and lifetime rules.
 
 For a zero-sized element type `T`, no backing storage is required. The pointer
@@ -105,7 +105,7 @@ corresponding initialized object. For a zero-sized element type, it produces a
 `*T` that may be null. If non-null, it satisfies the alignment requirement,
 but designates no object and must not be dereferenced or used as storage.
 
-Range slicing is not a language construct. The raw-pointer validity and
+Range slicing is not a language construct. The pointer validity and
 aliasing rules apply to every nonzero-sized slice access.
 
 ## Allocation Example

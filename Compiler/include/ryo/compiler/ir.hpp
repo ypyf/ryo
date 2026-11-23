@@ -72,6 +72,7 @@ enum class HIRExpressionKind {
     Integer,
     String,
     Boolean,
+    Null,
     Unit,
     Read,
     ConstructStruct,
@@ -370,7 +371,7 @@ struct MirSlot {
     TypeId type = 0;
     std::vector<LocationProjection> projections;
     std::uint32_t scope_depth = 0;
-    std::optional<ValueId> raw_pointer_value;
+    std::optional<ValueId> pointer_value;
     SourceSpan span;
 };
 
@@ -382,8 +383,8 @@ enum class MirOpcode {
     ReadField,
     WriteField,
     AddressOf,
-    RawRead,
-    RawWrite,
+    PointerRead,
+    PointerWrite,
     ConstructStruct,
     ConstructEnum,
     TestEnumTag,
@@ -474,7 +475,7 @@ struct MirBlock {
     std::optional<MirTerminator> terminator;
 };
 
-struct MirRawPointerFact {
+struct MirPointerFact {
     ValueId value = 0;
     std::optional<SlotId> target;
     bool proven = false;
@@ -507,7 +508,7 @@ struct MirFunction {
     std::vector<SlotId> parameter_slots;
     std::vector<MirSlot> slots;
     std::vector<MirBlock> blocks;
-    std::vector<MirRawPointerFact> raw_pointer_facts;
+    std::vector<MirPointerFact> pointer_facts;
     std::vector<MirContinuationPoint> continuation_points;
 };
 

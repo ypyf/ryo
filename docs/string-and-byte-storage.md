@@ -97,7 +97,7 @@ mutates its bytes. Byte indexing, slicing, comparison, and concatenation use
 byte offsets and byte values. Unicode-aware operations, including UTF-8
 validation and decoding, are separate library operations.
 
-Operations that read or write `Vec[T]` must satisfy the raw-pointer validity
+Operations that read or write `Vec[T]` must satisfy the pointer validity
 rules for every accessed element. An operation that may reallocate the vector
 invalidates existing views into its old storage.
 

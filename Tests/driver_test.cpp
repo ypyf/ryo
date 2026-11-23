@@ -89,6 +89,35 @@ func main() {
                     "123\ntrue\nnested\nChoice.Item(Inner{value: 8})\n");
 }
 
+TEST_CASE("nil pointer constants lower and compare by address")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+func identity(value *i32) *i32 { return value }
+func main() {
+    first := identity(nil)
+    print(first == nil)
+    print(nil != first)
+}
+
+)ryo";
+
+    const auto executable = package.path() / "nil-program";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .output = executable,
+    });
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    const auto command = "\"" + result.output_path.string() + "\" > \""
+        + output.string() + "\"";
+    REQUIRE(std::system(command.c_str()) == 0);
+    std::ifstream stream(output);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "true\nfalse\n");
+}
+
 TEST_CASE("a non-suspending handle preserves its body result")
 {
     TemporaryPackage package;
@@ -1147,7 +1176,7 @@ func main() {
     CHECK(result.diagnostics.front().span.has_value());
 }
 
-TEST_CASE("address-of returns a raw pointer to a structure location")
+TEST_CASE("address-of returns a pointer to a structure location")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo") << R"ryo(package main
@@ -1180,7 +1209,67 @@ func main() {
     CHECK(actual == "7\n");
 }
 
-TEST_CASE("raw pointer equality compares the pointed-to addresses")
+TEST_CASE("pointer dereference field access preserves neighboring fields")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type User struct { id i64; name i64 }
+func main() {
+    user := User{id: 7, name: 9}
+    pointer := &user
+    (*pointer).name = 42
+    print((*pointer).id)
+    print((*pointer).name)
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .output = package.path() / "pointer-field-program",
+    });
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    const auto command = "\"" + result.output_path.string() + "\" > \""
+        + output.string() + "\"";
+    REQUIRE(std::system(command.c_str()) == 0);
+    std::ifstream stream(output);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "7\n42\n");
+}
+
+TEST_CASE("pointer field selection automatically dereferences nested pointers")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type User struct { age i64 }
+func main() {
+    user := User{age: 7}
+    first := &user
+    second := &first
+    third := &second
+    third.age = 42
+    print(user.age)
+    print((**third).age)
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .output = package.path() / "nested-pointer-field-program",
+    });
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    const auto command = "\"" + result.output_path.string() + "\" > \""
+        + output.string() + "\"";
+    REQUIRE(std::system(command.c_str()) == 0);
+    std::ifstream stream(output);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "42\n42\n");
+}
+
+TEST_CASE("pointer equality compares the pointed-to addresses")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo") << R"ryo(package main

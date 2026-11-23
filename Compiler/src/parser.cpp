@@ -1191,6 +1191,15 @@ private:
             expression->span = span_from(start);
             return expression;
         }
+        if (at("nil")) {
+            const auto start = current();
+            auto expression = std::make_unique<Expr>();
+            expression->kind = Expr::Kind::Null;
+            expression->value = "nil";
+            ++position_;
+            expression->span = span_from(start);
+            return expression;
+        }
         if (consume("(")) {
             const auto start = tokens_[position_ - 1];
             if (consume(")")) {

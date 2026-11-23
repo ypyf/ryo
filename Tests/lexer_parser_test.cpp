@@ -99,3 +99,17 @@ func main() {
     CHECK(parsed.diagnostics.empty());
     CHECK(parsed.source.has_value());
 }
+
+TEST_CASE("parser accepts nil as a null pointer literal")
+{
+    const auto lexed = ryo::compiler::Lexer { }.lex(R"(
+package main
+func main() {
+    var value *i32 = nil
+}
+)");
+    REQUIRE(lexed.diagnostics.empty());
+    const auto parsed = ryo::compiler::parse(lexed.tokens);
+    CHECK(parsed.diagnostics.empty());
+    CHECK(parsed.source.has_value());
+}

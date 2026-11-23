@@ -169,7 +169,7 @@ Call(
 )
 ```
 
-The receiver expression is checked before method selection. Receivers use ordinary value semantics. Function arguments are checked against their parameter types. The source expression `&x` creates a raw pointer to an addressable location.
+The receiver expression is checked before method selection. Receivers use ordinary value semantics. Function arguments are checked against their parameter types. The source expression `&x` creates a pointer to an addressable location.
 
 ### 4.3 Enum Pattern Normalization
 
@@ -242,7 +242,7 @@ Projection = field(field_declaration)
            | enum_payload(variant_declaration)
 ```
 
-Field selection over a Location appends a `field` projection and produces an expression with category `Location`. Dereferencing a raw pointer creates an `indirect` root; subsequent field selection appends projections to that root. A field selection on an Owned temporary uses a `temporary` root. `root_type` is the type identified by the root, and `result_type` is the type obtained after applying the complete projection chain.
+Field selection over a Location appends a `field` projection and produces an expression with category `Location`. Dereferencing a pointer creates an `indirect` root; subsequent field selection appends projections to that root. A field selection on an Owned temporary uses a `temporary` root. `root_type` is the type identified by the root, and `result_type` is the type obtained after applying the complete projection chain.
 
 `Read` and `AddressOf` take an expression whose category is `Location` and whose payload is a `LocationPath`. An `Assign` destination has the same category and payload requirement. The HIR operands contain the normalized root and projection chain, not an AST selector or unary expression. `Read` produces the loaded value with its resolved type and value category.
 

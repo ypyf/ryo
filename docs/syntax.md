@@ -25,6 +25,7 @@ letter     ::= "A".."Z" | "a".."z" | "_"
 digit      ::= "0".."9"
 int_lit    ::= digit { digit }
 bool_lit   ::= "true" | "false"
+nil_lit    ::= "nil"
 unit_lit   ::= "(" ")"
 string_lit ::= '"' { string_char | escape } '"'
 string_char ::= any Unicode scalar value encoded as UTF-8 except '"', '\\', CR, and LF
@@ -46,12 +47,12 @@ Reserved keywords are:
 
 ```text
 package private type struct enum interface effect func if else while break continue switch case
-return var discard true false mut handle handler with resume uses
+return var discard true false nil mut handle handler with resume uses
 ```
 
 `&`, `*`, `:=`, `=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `+`, `-`, `/`, `%`, `<<`, `>>`, `|`, `^`, `:`, `.`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
 
-At the end of a line, the lexer inserts a semicolon when the last token on that line is an identifier, an integer literal, a string literal, `true`, `false`, `break`, `continue`, `return`, `)`, `]`, or `}`. An explicit `;` produces the same statement terminator. The final semicolon before a block's `}` may be omitted by the source. Lexing performs semicolon insertion first; the parser then sees both explicit and inserted semicolons as `statement_terminator` tokens.
+At the end of a line, the lexer inserts a semicolon when the last token on that line is an identifier, an integer literal, a string literal, `true`, `false`, `nil`, `break`, `continue`, `return`, `)`, `]`, or `}`. An explicit `;` produces the same statement terminator. The final semicolon before a block's `}` may be omitted by the source. Lexing performs semicolon insertion first; the parser then sees both explicit and inserted semicolons as `statement_terminator` tokens.
 
 An opening `{` that follows a header ending in an insertion-set token appears on the same line as that header. A line break before that `{` inserts a semicolon and the resulting token sequence is rejected by the grammar. The `struct`, `enum`, and `effect` keywords do not trigger insertion, so their declaration brace may be on the following line. A closing `}` followed by a line break is an insertion point in every context, including a structure declaration and a structure literal. `else` follows the preceding `}` on the same line.
 
@@ -68,7 +69,7 @@ unit_type      ::= "(" ")"
 type_arg_list  ::= type_expr { "," type_expr }
 ```
 
-`*T` is a raw pointer type. The pointee may itself be a compound type, for
+`*T` is a pointer type. The pointee may itself be a compound type, for
 example `*[]T`. Core type names are listed in
 [Core Environment](core-environment.md).
 
@@ -245,6 +246,7 @@ index_suffix     ::= "[" expression "]"
 call_suffix      ::= "(" [ argument_list ] ")"
 primary          ::= int_lit
                    | bool_lit
+                   | nil_lit
                    | string_lit
                    | unit_lit
                    | slice_conversion
@@ -276,19 +278,31 @@ are defined in [Primitive Types](primitive-types.md).
 The same selector form spells field access, method selection, and qualified enum
 variant selection.
 
-### 5.1 Raw Pointers
+### 5.1 Pointers
 
 ```ryo
 item := Item{id: 1}
 p := &item
 value := (*p).id
 (*p).id = 4
+var absent *Item = nil
 ```
 
-`&item` obtains a raw `*T` pointer to an addressable location.
-`*p` reads or writes through a raw pointer. Pointer validity, alignment,
+`nil` is a null pointer literal. Its pointer type is determined by the
+expected type; it cannot determine a variable's type by itself. Its pointer
+value and alignment requirements are defined in
+[Semantic Model](semantic.md).
+
+`&item` obtains a `*T` pointer to an addressable location.
+`*p` reads or writes through a pointer. Pointer validity, alignment,
 object lifetime, and aliasing requirements are defined in
 [Undefined Behavior and Optimization](undefined-behavior-and-optimization.md).
+For structure field selection, `p.field` implicitly dereferences `p` as many
+times as needed to reach the structure containing `field`; it is equivalent to
+the corresponding explicit chain of `*` operations followed by `.field`.
+Thus, if `p` has type `***User`, `p.age` and `(**p).age` select the same field.
+This rule applies to field selection; explicit `*` remains available when the
+pointer value itself or a specific intermediate pointee is needed.
 Pointer equality is defined by [Semantic Model](semantic.md). Pointer
 arithmetic and pointer subtraction are not supported; `*T + integer`,
 `*T - integer`, and pointer subtraction are compile-time errors.

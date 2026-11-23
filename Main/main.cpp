@@ -49,7 +49,7 @@ void print_help(std::ostream &output)
               "  --target=<triple>      Select the LLVM target (default host)\n"
               "  --sysroot=<path>       Target system root for compiling and linking\n"
               "  --opt-level=<0|1|2|3> LLVM optimization level (default 3)\n"
-              "  -check-unsafe          Prove raw-pointer operations statically\n"
+              "  -check-unsafe          Prove pointer operations statically\n"
               "  --emit-hir             Dump Typed HIR after type checking\n"
               "  --emit-mir=<STAGE>[,<STAGE>...]\n"
               "                         Dump MIR at stages: initial, verified (default verified)\n"

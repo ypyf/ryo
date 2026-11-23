@@ -24,7 +24,7 @@ source files
   -> HIR verification
   -> generic MIR construction
   -> generic MIR verification
-  -> generic effect and raw-pointer analysis
+  -> generic effect and pointer analysis
   -> generic analysis-summary verification
   -> monomorphization collection
   -> concrete MIR instantiation
@@ -40,7 +40,7 @@ HIR constructs the canonical type identities needed for semantic type
 checking, including substituted generic type identities used by expressions,
 fields, variants, and interface obligations. This is type instantiation, not
 creation of concrete function bodies. Generic function and method bodies are
-lowered once to generic MIR templates. Effect and raw-pointer analysis runs on
+lowered once to generic MIR templates. Effect and pointer analysis runs on
 those templates and stores reusable summaries. Monomorphization collection
 then starts from the entry points and reachable calls, creates concrete MIR
 instances keyed by `(FunctionId, canonical type arguments)`, substitutes the
@@ -52,10 +52,10 @@ An error in a phase prevents all subsequent phases for that compilation unit. Op
 ## 3. Static Checks
 
 The compiler always performs type checking, type and interface constraint
-checking, effect-bound checking, raw-pointer checking, and control-flow
+checking, effect-bound checking, pointer checking, and control-flow
 validation.
 
-`-check-unsafe` adds proof checking for raw-pointer address, validity, alignment, layout, and access conflicts. Failure to prove a raw-pointer condition is a compile-time error in that mode. The option does not disable or weaken any other static check.
+`-check-unsafe` adds proof checking for pointer address, validity, alignment, layout, and access conflicts. Failure to prove a pointer condition is a compile-time error in that mode. The option does not disable or weaken any other static check.
 
 ## 4. Commands and Outputs
 

@@ -75,8 +75,8 @@ const char *opcode_text(MirOpcode opcode)
     case MirOpcode::ReadField: return "read-field";
     case MirOpcode::WriteField: return "write-field";
     case MirOpcode::AddressOf: return "address-of";
-    case MirOpcode::RawRead: return "raw-read";
-    case MirOpcode::RawWrite: return "raw-write";
+    case MirOpcode::PointerRead: return "pointer-read";
+    case MirOpcode::PointerWrite: return "pointer-write";
     case MirOpcode::ConstructStruct: return "construct-struct";
     case MirOpcode::ConstructEnum: return "construct-enum";
     case MirOpcode::TestEnumTag: return "test-enum-tag";
@@ -183,6 +183,7 @@ std::string hir_pseudo_expression(const HIRProgram &program, NodeId id)
     case HIRExpressionKind::Integer:
     case HIRExpressionKind::String:
     case HIRExpressionKind::Boolean: return expression.literal;
+    case HIRExpressionKind::Null: return "nil";
     case HIRExpressionKind::Unit: return "()";
     case HIRExpressionKind::Read: {
         if (!expression.declaration.has_value()) return "<read>";
@@ -465,8 +466,8 @@ std::string dump_mir(const MirProgram &program, MirDumpStage stage,
                 out << "\n";
             }
         }
-        if (!function.raw_pointer_facts.empty()) out << "  raw-pointers:\n";
-        for (const auto &fact : function.raw_pointer_facts)
+        if (!function.pointer_facts.empty()) out << "  pointers:\n";
+        for (const auto &fact : function.pointer_facts)
             out << "    value=%" << fact.value << " proven=" << (fact.proven ? "true" : "false") << "\n";
         for (const auto &point : function.continuation_points) {
             out << "  continuation ins#" << point.instruction << " resume=#"

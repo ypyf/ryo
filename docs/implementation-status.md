@@ -12,7 +12,7 @@ This document records the current compiler implementation status. It is not a la
   resolution, one-shot `resume` checking, continuation lowering, and static
   handler-wrapper calls when the provider is known at the operation site.
 - MIR construction with CFG blocks, Slots, typed instructions, terminators, loop edges, switch edges, and source spans.
-- Raw pointer address and dereference lowering, structure and enum values, calls, returns, branches, loops, switch lowering, and LLVM module verification.
+- Pointer address and dereference lowering, structure and enum values, calls, returns, branches, loops, switch lowering, and LLVM module verification.
 - Target-selected internal ABI classification for AArch64, x86-64 SysV, and x86-64 Windows, including direct aggregates, `byval`, and `sret` returns.
 - Enum layout with a discriminant and aligned payload storage.
 - `print(value)` lowers through HIR, MIR, LLVM, and the stdout writer; it formats values structurally and returns `()`.

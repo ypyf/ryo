@@ -936,6 +936,8 @@ Function *LlvmBackend::declare_continuation(const MirFunction &function)
 Value *LlvmBackend::constant(TypeId id, std::string_view text)
 {
     auto *type = value_type(id);
+    if (type->isPointerTy() && text == "nil")
+        return ConstantPointerNull::get(cast<PointerType>(type));
     if (type->isIntegerTy(1))
         return ConstantInt::get(type, text == "true");
     if (type->isIntegerTy()) {
@@ -1052,20 +1054,13 @@ Value *LlvmBackend::slot_address(SlotId id)
     std::size_t projection_start = 0;
     if (!slot.projections.empty()
         && slot.projections.front().kind == LocationProjection::Kind::Dereference) {
-        if (!slot.raw_pointer_value.has_value())
+        if (!slot.pointer_value.has_value())
             return nullptr;
-        address = value(*slot.raw_pointer_value, current_type);
+        address = value(*slot.pointer_value, current_type);
         projection_start = 1;
         current_type = pointee_type(current_type);
     } else {
-        const bool indirect = current_type < program_.types.size()
-            && program_.types[current_type].expression.kind == TypeExpr::Kind::Pointer;
-        if (indirect) {
-            address = builder_.CreateLoad(PointerType::getUnqual(context_), root_alloca, "root.address");
-            current_type = pointee_type(current_type);
-        } else {
-            address = root_alloca;
-        }
+        address = root_alloca;
     }
     if (address == nullptr)
         return nullptr;
@@ -1159,9 +1154,9 @@ Value *LlvmBackend::slot_address(SlotId id)
                 return nullptr;
             current_type = *variant->payload;
         } else if (projection.kind == LocationProjection::Kind::Dereference) {
-            if (!slot.raw_pointer_value.has_value())
+            if (!slot.pointer_value.has_value())
                 return nullptr;
-            address = value(*slot.raw_pointer_value, current_type);
+            address = value(*slot.pointer_value, current_type);
             current_type = pointee_type(current_type);
         }
     }
@@ -1715,8 +1710,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         result = constant(instruction.type, instruction.text);
         break;
     case MirOpcode::Read:
-    case MirOpcode::RawRead:
-        if (instruction.opcode == MirOpcode::RawRead && !instruction.operands.empty()) {
+    case MirOpcode::PointerRead:
+        if (instruction.opcode == MirOpcode::PointerRead && !instruction.operands.empty()) {
             result = builder_.CreateLoad(argument_type(instruction.type),
                 typed_value(instruction.operands.front(), instruction.type));
         } else if (instruction.variant.has_value() && !instruction.operands.empty()) {
@@ -2469,8 +2464,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
     case MirOpcode::Initialize:
     case MirOpcode::Assign:
     case MirOpcode::WriteField:
-    case MirOpcode::RawWrite:
-        if (instruction.opcode == MirOpcode::RawWrite && !instruction.operands.empty()) {
+    case MirOpcode::PointerWrite:
+        if (instruction.opcode == MirOpcode::PointerWrite && !instruction.operands.empty()) {
             auto *target = typed_value(instruction.operands.front(), instruction.type);
             auto *stored = instruction.operands.size() > 1
                 ? typed_value(instruction.operands.back(), instruction.type)
@@ -2517,7 +2512,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         && instruction.opcode != MirOpcode::Initialize
         && instruction.opcode != MirOpcode::Assign
         && instruction.opcode != MirOpcode::WriteField
-        && instruction.opcode != MirOpcode::RawWrite
+        && instruction.opcode != MirOpcode::PointerWrite
         ) {
         store_result(instruction, result);
     }
