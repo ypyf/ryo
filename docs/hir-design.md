@@ -14,7 +14,7 @@ HIR has these responsibilities:
 - check expression, statement, function, method, field, and variant types;
 - determine Copy, Owned, shared Borrow, mutable Borrow, Location, and Never categories;
 - determine the transfer mode of every function argument and result;
-- resolve the receiver mode and Borrow operations for every call;
+- resolve the receiver mode for every call;
 - normalize source syntax into explicit semantic operations;
 - provide the verified semantic program consumed by subsequent compiler stages.
 
@@ -54,11 +54,9 @@ Every declaration referenced by a HIR node has one declaration record. Every typ
 
 Type checking treats a new named type as distinct from its underlying type:
 values of the two types are not implicitly interchangeable. A new type uses
-its underlying representation, but satisfies Copy only through its own marker
-and eligible stored values. It does not inherit methods or user-defined Drop.
-An alias retains its target's identity, Copy classification, method set, and
-Drop behavior. Alias and by-value representation cycles are rejected during
-type graph construction.
+its underlying representation and does not inherit methods. An alias retains
+its target's identity and method set. Alias and by-value representation cycles
+are rejected during type graph construction.
 
 ### 3.2 Types
 
@@ -68,8 +66,6 @@ HIR preserves the language type forms:
 
 - named types;
 - pointer types `*T`;
-- shared Borrow types `&T`;
-- exclusive mutable Borrow types `&mut T`;
 - the unit type `()`;
 - the Never type;
 - fully instantiated enum types and interface constraints.
@@ -88,16 +84,11 @@ the concrete code instances are selected after generic MIR analysis.
 
 Every HIR expression has one value category:
 
-- `Copy`: the expression can be copied;
-- `Owned`: the expression produces an owned value;
-- `SharedBorrow`: the expression produces `&T`;
-- `MutableBorrow`: the expression produces `&mut T`;
-- `Location`: evaluating the expression identifies storage rather than producing the stored value; the storage can be read, written, borrowed, dropped, or addressed according to its type;
+- `Value`: the expression produces a value;
+- `Location`: evaluating the expression identifies storage that can be read, written, or addressed according to its type;
 - `Never`: evaluation cannot continue normally.
 
 The category is a type-checking result and is stored on the expression.
-
-`Owned` is a value category. `Move` is a transfer mode. A value has category `Owned`; an operation transfers it by `Move` when its source is consumed.
 
 ### 3.4 Expressions
 
@@ -111,13 +102,11 @@ ConstructEnum(enum_type, variant, payload)
 Allocate(type, value)
 Call(target, receiver, arguments, result_type)
 Convert(target_type, value)
-Borrow(mode, location)
 AddressOf(location, pointer_type)
 Unary(operator, operand, result_type)
 Binary(operator, left, right, result_type)
 Print(value, result_type)
 Panic
-Drop(location)
 ```
 
 Each operation stores explicit typed operands. A call does not contain a callee expression. It stores a resolved call target:
@@ -136,11 +125,11 @@ The argument list stores one `HIRArgument` per parameter:
 HIRArgument {
     value: HIRExpression
     parameter_type: TypeId
-    transfer: Copy | Move | SharedBorrow | MutableBorrow
+    transfer: Value
 }
 ```
 
-The receiver is stored separately from ordinary arguments. A method receiver stores the resolved receiver parameter type and selected receiver mode. Automatic receiver Borrow is therefore an HIR result.
+The receiver is stored separately from ordinary arguments and records its resolved parameter type.
 
 ## 4. Syntax Normalization
 
@@ -255,7 +244,7 @@ Projection = field(field_declaration)
 
 Field selection over a Location appends a `field` projection and produces an expression with category `Location`. Dereferencing a raw pointer creates an `indirect` root; subsequent field selection appends projections to that root. A field selection on an Owned temporary uses a `temporary` root. `root_type` is the type identified by the root, and `result_type` is the type obtained after applying the complete projection chain.
 
-`Read`, `Borrow`, `AddressOf`, and `Drop` each take an expression whose category is `Location` and whose payload is a `LocationPath`. An `Assign` destination has the same category and payload requirement. The HIR operands contain the normalized root and projection chain, not an AST selector or unary expression. `Read` produces the loaded value with its resolved type and value category.
+`Read` and `AddressOf` take an expression whose category is `Location` and whose payload is a `LocationPath`. An `Assign` destination has the same category and payload requirement. The HIR operands contain the normalized root and projection chain, not an AST selector or unary expression. `Read` produces the loaded value with its resolved type and value category.
 
 The type checker validates each projection against the preceding type. `verify_hir` validates that the root declaration or initializer exists, that each projection is valid for its input type, and that `root_type` and `result_type` match the types at the beginning and end of the path.
 
@@ -312,7 +301,7 @@ No expression HIR is emitted before declaration collection completes.
 1. Resolve every type expression to a canonical `TypeId`.
 2. Substitute type arguments into every instantiated enum payload.
 3. Resolve field and variant types.
-4. Compute Copy/Owned classification and Borrow-bearing type information.
+4. Resolve parameter, receiver, and result transfer types.
 5. Record function parameter, receiver, and result types. An omitted source result type resolves to `()`. Resolve interface constraints, including parameter substitutions and F-bounded obligations, with the finite constraint algorithm defined by the interface contract.
 
 ### 6.3 Expression Construction
@@ -352,7 +341,7 @@ It verifies:
 - every expression has a canonical result type;
 - every operation has the required operand count and operand form;
 - every expression with category `Location` carries a valid `LocationPath`;
-- every `Read`, `Borrow`, `AddressOf`, and `Drop` operand, and every `Assign` destination, has category `Location`;
+- every `Read` and `AddressOf` operand, and every `Assign` destination, has category `Location`;
 - every Location-category expression's type equals its `LocationPath.result_type`;
 - every field projection references a field of the preceding type;
 - every Enum construction references a variant of the result enum type;
@@ -390,7 +379,7 @@ The verifier runs in every build configuration. It is a required compiler phase 
 
 ## 10. Language Forms Represented
 
-HIR defines a translation for every construct in the language syntax. The following forms have no HIR node because they are not part of that syntax: function types and function pointers, closures, arrays, tuples with nonzero arity, compound assignment, and labeled `break` or `continue`. Slice types, slice construction, and slice indexing are represented by their ordinary type, call, and raw-pointer access operations. The type and value `()` remain supported.
+HIR defines a translation for every construct in the language syntax. The following forms have no HIR node because they are not part of that syntax: function types and function pointers, closures, arrays, tuples with nonzero arity, compound assignment, and labeled `break` or `continue`. Slice types, slice construction, and slice indexing are represented by their ordinary type, explicit conversion, and location projection operations. The type and value `()` remain supported.
 
 Conversions are explicit only. Each valid explicit conversion becomes `Convert(target_type, value)`. Type checking does not insert implicit conversions.
 

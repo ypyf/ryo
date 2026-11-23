@@ -43,8 +43,10 @@ struct HIRLocationRoot {
 
 struct HIRLocationProjection {
     enum class Kind { Field,
-        EnumPayload } kind = Kind::Field;
+        EnumPayload,
+        Index } kind = Kind::Field;
     DeclarationId declaration = 0;
+    std::optional<NodeId> index;
 };
 
 struct HIRLocationPath {
@@ -81,6 +83,8 @@ enum class HIRExpressionKind {
     Convert,
     AddressOf,
     Dereference,
+    Index,
+    SliceConstruct,
     Unary,
     Binary,
     Panic,
@@ -205,6 +209,7 @@ struct HIRExpression {
     std::optional<HIRIntrinsic> intrinsic;
     std::optional<NodeId> receiver;
     std::optional<NodeId> operand;
+    std::optional<NodeId> index;
     std::optional<NodeId> left;
     std::optional<NodeId> right;
     std::vector<HIRArgument> arguments;
@@ -350,9 +355,11 @@ struct LocationProjection {
     enum class Kind {
         Field,
         EnumPayload,
+        Index,
         Dereference,
     } kind = Kind::Field;
     NodeId declaration = 0;
+    std::optional<ValueId> index;
     bool operator==(const LocationProjection &) const = default;
 };
 
@@ -389,6 +396,7 @@ enum class MirOpcode {
     Unary,
     Binary,
     Convert,
+    SliceConstruct,
 };
 
 struct MirInstruction {

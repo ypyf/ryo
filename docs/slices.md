@@ -27,60 +27,86 @@ type Slice[T] struct {
 `items.ptr` and `items.len` are the source-level projections. This structure
 is a semantic model, not a required ABI or LLVM representation. An
 implementation may use another representation as long as all specified slice
-operations have the same observable behavior. An empty slice has `len == 0`;
-its pointer is not dereferenced.
+operations have the same observable behavior.
 
-The core operation
+## Slice Construction
 
-```ryo
-empty_slice[T](length usize) []T
-```
+A slice value is formed with the explicit conversion `[]T(pointer, length)`.
+The resulting value has type `[]T`, contains `length` elements of `T`, and
+begins at `pointer`.
 
-creates a slice with the requested logical length without allocating or
-releasing storage. `length` must be zero unless `size_of(T) == 0`.
+The pointer operand must have static type `*T`. The length operand must have
+static type `usize`.
 
-The core operation
+The conversion does not allocate, initialize, or release storage.
 
-```ryo
-slice[T](pointer *T, length usize) []T
-```
+For a non-zero-sized element type `T` and `length > 0`, the memory region
+beginning at `pointer` must contain `length` adjacent, properly aligned,
+initialized elements of `T`. The required byte size `size_of(T) * length`
+must be representable, and computing the address of the region's end must not
+overflow. The pointer and the complete region must satisfy the raw-pointer
+validity and lifetime rules.
 
-creates a view over an existing region. The region must contain `length`
-adjacent initialized elements of `T`. `slice` does not allocate or release
-storage.
+For a zero-sized element type `T`, no backing storage is required. The pointer
+argument is not dereferenced and may be null. If non-null, it must satisfy the
+alignment requirement of `*T`, but it need not point to valid storage and does
+not represent a `T` object. The resulting slice retains the specified logical
+length.
+
+When `length` is zero, no backing storage, live allocation, or associated
+objects are required, and `pointer` need not be dereferenceable. It must still
+be a valid `*T` pointer value and satisfy `align_of(T)` when non-null. It may
+be null when null is a valid, suitably aligned `*T` value. Invalid pointer
+representations and non-null misaligned values are not made valid by zero
+length.
+
+The conversion does not extend the lifetime of referenced storage. For a
+non-zero-sized element type with nonzero length, violating pointer validity,
+alignment, initialization, region-size, or address-calculation requirements
+is undefined behavior. For a zero-sized element type, only the non-null
+pointer alignment requirement applies. For zero length, the pointer-value
+validity and alignment requirements above apply, but no object or allocation
+association is required.
+
+No implicit conversion may change a pointer into a slice or a slice into a
+pointer. Constructing a slice from a pointer and a logical length therefore
+requires the explicit conversion defined above. Other valid implicit
+conversions must preserve the value's pointer or slice category.
+
+`*[]T` is also distinct from `[]T` and is not implicitly converted. Accessing
+`items.ptr` explicitly produces `*T`; taking the address of `items[index]`
+explicitly produces `*T`. Neither operation constructs or updates a slice.
+
+Reading `items.ptr` or `items.len` reads only the slice value; it does not
+access the referenced memory. The pointer may be null or non-dereferenceable,
+subject to the applicable pointer-value rules.
 
 ## Zero-Sized Elements
 
-For `size_of(T) == 0`, `empty_slice[T](count)` preserves the requested logical
-length without allocating storage. Its pointer is a special zero-allocation
-pointer that satisfies the alignment requirement of `*T`.
-
-The pointer does not designate a `T` object. It must not be dereferenced,
-passed to `Alloc.free`, or used as storage for a field or element. A
-zero-sized slice may still be copied, compared by length, passed to functions,
-and returned. Operations that only manipulate the logical length do not access
-the pointer.
+For `size_of(T) == 0`, an in-bounds `items[index]` read or write is valid, and
+the implementation may perform it without memory access. The pointer stored in
+the slice must not be dereferenced or used as storage for a field or element.
+A zero-sized slice may still be copied, passed to functions, and returned.
+Slice equality is not defined; comparing slices with `==` or `!=` is a
+compile-time error.
 
 `deallocate` recognizes both `len == 0` and `size_of(T) == 0` and returns
 without invoking `Alloc.free`.
-
-The special pointer is an implementation detail of the slice contract. Its
-numeric value is not an object identity. An implementation may represent it by
-`null` internally, provided the source-level non-dereference and alignment
-rules remain satisfied.
 
 ## Access
 
 Indexing a nonempty slice requires `index < items.len`. An in-bounds access to
 a nonzero-sized slice accesses the corresponding initialized `T` object. An
-out-of-bounds access is a checked runtime failure. Access through a zero-sized
-slice must not dereference its special pointer; a compiler may implement
-zero-sized element reads and writes without storage access.
+out-of-bounds access is a checked runtime failure.
 
-Slicing a slice creates another view over the selected range without copying
-elements. The resulting view must remain within the source view's range.
-Creating a view does not extend the lifetime of its storage. The raw-pointer
-validity and aliasing rules apply to every nonzero-sized slice access.
+Taking the address of an in-bounds element is separate from accessing it. For
+a nonzero-sized element type, `&items[index]` produces a `*T` to the
+corresponding initialized object. For a zero-sized element type, it produces a
+`*T` that may be null. If non-null, it satisfies the alignment requirement,
+but designates no object and must not be dereferenced or used as storage.
+
+Range slicing is not a language construct. The raw-pointer validity and
+aliasing rules apply to every nonzero-sized slice access.
 
 ## Allocation Example
 

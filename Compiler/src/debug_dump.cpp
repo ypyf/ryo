@@ -8,6 +8,8 @@
 namespace ryo::compiler {
 namespace {
 
+std::string type_expr_text(const TypeExpr &expression);
+
 std::string span_text(const SourceSpan &span)
 {
     std::ostringstream out;
@@ -28,7 +30,20 @@ std::string type_text(const MirProgram &program, TypeId type)
 {
     if (type >= program.types.size()) return "<unavailable: unknown type>";
     const auto &expression = program.types[type].expression;
-    if (expression.kind == TypeExpr::Kind::Pointer) return "*" + expression.name;
+    if (expression.kind == TypeExpr::Kind::Pointer) {
+        if (expression.name.empty() && expression.arguments.size() == 1)
+            return "*" + type_expr_text(expression.arguments.front());
+        std::string result = "*" + expression.name;
+        if (!expression.arguments.empty()) {
+            result += '[';
+            for (std::size_t index = 0; index < expression.arguments.size(); ++index) {
+                if (index != 0) result += ", ";
+                result += type_expr_text(expression.arguments[index]);
+            }
+            result += ']';
+        }
+        return result;
+    }
     if (expression.kind == TypeExpr::Kind::Unit) return "()";
     if (expression.kind == TypeExpr::Kind::Never) return "Never";
     return expression.name;
@@ -74,6 +89,7 @@ const char *opcode_text(MirOpcode opcode)
     case MirOpcode::Unary: return "unary";
     case MirOpcode::Binary: return "binary";
     case MirOpcode::Convert: return "convert";
+    case MirOpcode::SliceConstruct: return "slice-construct";
     }
     return "unknown";
 }
@@ -98,17 +114,27 @@ std::string slot_text(const MirSlot &slot)
     out << "root#" << slot.root_declaration;
     for (const auto &projection : slot.projections) {
         out << (projection.kind == LocationProjection::Kind::Field ? ".field#"
-            : projection.kind == LocationProjection::Kind::EnumPayload ? ".payload#" : ".deref#")
-            << projection.declaration;
+            : projection.kind == LocationProjection::Kind::EnumPayload ? ".payload#"
+            : projection.kind == LocationProjection::Kind::Index ? "[index]" : ".deref#")
+            << (projection.kind == LocationProjection::Kind::Index ? 0 : projection.declaration);
     }
     return out.str();
 }
 
 std::string type_expr_text(const TypeExpr &expression)
 {
+    if (expression.kind == TypeExpr::Kind::Slice) {
+        return expression.arguments.empty() ? "[]<?>"
+                                            : "[]" + type_expr_text(expression.arguments.front());
+    }
+    if (expression.kind == TypeExpr::Kind::Pointer
+        && expression.name.empty() && expression.arguments.size() == 1) {
+        return "*" + type_expr_text(expression.arguments.front());
+    }
     std::string result;
     switch (expression.kind) {
     case TypeExpr::Kind::Pointer: result = "*"; break;
+    case TypeExpr::Kind::Slice: result = "[]"; break;
     case TypeExpr::Kind::Unit: return "()";
     case TypeExpr::Kind::Never: return "Never";
     case TypeExpr::Kind::Named: break;
@@ -194,8 +220,13 @@ std::string hir_pseudo_expression(const HIRProgram &program, NodeId id)
     case HIRExpressionKind::Handle: return "handle <body>";
     case HIRExpressionKind::Resume: return "resume(" + (expression.operand.has_value() ? operand() : "") + ")";
     case HIRExpressionKind::Convert: return typed_type_text(program, expression.type) + "(" + operand() + ")";
+    case HIRExpressionKind::SliceConstruct:
+        return typed_type_text(program, expression.type) + "(<pointer>, <length>)";
     case HIRExpressionKind::AddressOf: return "&" + operand();
     case HIRExpressionKind::Dereference: return "(*" + operand() + ")";
+    case HIRExpressionKind::Index:
+        return operand() + "[" + (expression.index.has_value()
+            ? child(*expression.index) : "<missing>") + "]";
     case HIRExpressionKind::Unary: return expression.operation + operand();
     case HIRExpressionKind::Binary: return "(" + (expression.left.has_value() ? child(*expression.left) : "<missing>")
         + " " + expression.operation + " "
@@ -214,6 +245,7 @@ void dump_hir_expression(std::ostringstream &out, const HIRProgram &program,
     out << indent << hir_pseudo_expression(program, id);
     out << '\n';
     if (expression.operand.has_value()) dump_hir_expression(out, program, *expression.operand, indent + "  ", visited);
+    if (expression.index.has_value()) dump_hir_expression(out, program, *expression.index, indent + "  ", visited);
     if (expression.left.has_value()) dump_hir_expression(out, program, *expression.left, indent + "  ", visited);
     if (expression.right.has_value()) dump_hir_expression(out, program, *expression.right, indent + "  ", visited);
     if (expression.receiver.has_value()) dump_hir_expression(out, program, *expression.receiver, indent + "  ", visited);

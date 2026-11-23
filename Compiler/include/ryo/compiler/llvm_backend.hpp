@@ -128,6 +128,8 @@ private:
 
     Type *argument_type(TypeId id);
 
+    bool is_zero_sized(TypeId id);
+
     Value *undef(Type *type);
 
     AllocaInst *create_alloca(Type *type, std::uint64_t alignment, const Twine &name);

@@ -39,6 +39,20 @@ lifetime, and aliasing are not established by the type system. Violating the
 raw-pointer preconditions is undefined behavior. `-check-unsafe` rejects an
 operation when its safety cannot be proven by the compiler.
 
+Null is a valid pointer value when it satisfies the pointer type's alignment
+requirement. Pointer values may be copied, passed, returned, and compared
+without accessing the pointee. Equality between pointers of the same type
+compares addresses and ignores provenance; equal addresses do not make
+pointers interchangeable for object access. Pointer arithmetic and pointer
+subtraction are unsupported and are compile-time errors. The explicit
+conversion syntax does not convert pointers to integers or to other pointer
+types.
+
+`&*p` evaluates the dereference before taking its address. It has the same
+non-null, alignment, object-validity, and lifetime requirements as `*p`, even
+if the compiler removes the redundant address computation. A ZST slice element
+address may be null; it designates no object and cannot be dereferenced.
+
 ## Effects
 
 An effect declaration names algebraic operations. Omitting `uses` or writing

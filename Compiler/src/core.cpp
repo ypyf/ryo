@@ -28,8 +28,8 @@ const std::vector<EffectDecl> &core_effects()
         alloc.name = "Alloc";
         alloc.operations.push_back({ .name = "alloc",
             .parameters = {
-                Parameter { .name = "size", .type = named("u64") },
-                Parameter { .name = "alignment", .type = named("u64") },
+                Parameter { .name = "size", .type = named("usize") },
+                Parameter { .name = "alignment", .type = named("usize") },
             },
             .return_type = pointer("u8") });
         alloc.operations.push_back({ .name = "free",
@@ -65,8 +65,8 @@ const std::vector<FuncDecl> &core_handler_declarations()
         alloc.receiver = receiver();
         alloc.name = "alloc";
         alloc.parameters = {
-            Parameter { .name = "size", .type = named("u64") },
-            Parameter { .name = "alignment", .type = named("u64") },
+            Parameter { .name = "size", .type = named("usize") },
+            Parameter { .name = "alignment", .type = named("usize") },
         };
         alloc.return_type = pointer("u8");
         alloc.is_handler = true;

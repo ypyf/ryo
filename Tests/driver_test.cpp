@@ -98,6 +98,7 @@ func main() {
     value := handle 42 with { Handler{} }
     print(value)
 }
+
 )ryo";
 
     const auto executable = package.path() / "handle-program";
@@ -114,6 +115,90 @@ func main() {
     const std::string actual(std::istreambuf_iterator<char> { stream },
         std::istreambuf_iterator<char> { });
     CHECK(actual == "42\n");
+}
+
+TEST_CASE("slice indexing and fields lower through the backend")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+func read(values []i32, index usize) i32 {
+    values[index] = 7
+    return values[index]
+}
+func length(values []i32) usize { return values.len }
+func pointer(values []i32) *i32 { return values.ptr }
+func main() {}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    CHECK(result.success);
+}
+
+TEST_CASE("explicit slice construction reads and writes the referenced region")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+func main() {
+    value := i32(7)
+    items := []i32(&value, usize(1))
+    items[0] = 9
+    print(items[0])
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    CHECK(result.success);
+    const auto command = "\"" + result.output_path.string() + "\" > \""
+        + (package.path() / "output.txt").string() + "\"";
+    REQUIRE(std::system(command.c_str()) == 0);
+    std::ifstream output(package.path() / "output.txt");
+    const std::string actual(std::istreambuf_iterator<char> { output },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "9\n");
+}
+
+TEST_CASE("zero-sized slice indexing preserves length without object access")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Empty struct {}
+func main() {
+    value := Empty{}
+    items := []Empty(&value, usize(2))
+    items[1] = value
+    pointer := &items[1]
+    print(items.len)
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    const auto command = "\"" + result.output_path.string() + "\" > \""
+        + output.string() + "\"";
+    REQUIRE(std::system(command.c_str()) == 0);
+    std::ifstream stream(output);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "2\n");
 }
 
 TEST_CASE("one-shot effect dispatch works through a pointer and generic enum")
@@ -1093,6 +1178,37 @@ func main() {
     const std::string actual(std::istreambuf_iterator<char> { stream },
         std::istreambuf_iterator<char> { });
     CHECK(actual == "7\n");
+}
+
+TEST_CASE("raw pointer equality compares the pointed-to addresses")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+func main() {
+    value := 7
+    first := &value
+    second := &value
+    print(first == second)
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .output = package.path() / "pointer-equality-program",
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    const auto command = "\"" + result.output_path.string() + "\" > \""
+        + output.string() + "\"";
+    REQUIRE(std::system(command.c_str()) == 0);
+    std::ifstream stream(output, std::ios::binary);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "true\n");
 }
 
 TEST_CASE("driver reports lexical errors before the frontend boundary")

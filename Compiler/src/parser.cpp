@@ -643,12 +643,37 @@ private:
             return TypeExpr { TypeExpr::Kind::Unit, { }, { }, span_from(start) };
         }
         if (consume("*")) {
-            auto type = parse_named_type();
-            if (!type.has_value()) {
+            auto pointee = parse_type();
+            if (!pointee.has_value()) {
                 return std::nullopt;
             }
-            type->kind = TypeExpr::Kind::Pointer;
-            type->span = span_from(start);
+            TypeExpr type;
+            if (pointee->kind == TypeExpr::Kind::Named) {
+                // Keep the existing compact representation for pointers to a
+                // named type: the name and generic arguments are the pointee.
+                type = std::move(*pointee);
+                type.kind = TypeExpr::Kind::Pointer;
+            } else {
+                // A pointer to a compound type (for example *[]T) stores the
+                // complete pointee as its single type argument.
+                type.kind = TypeExpr::Kind::Pointer;
+                type.arguments.push_back(std::move(*pointee));
+            }
+            type.span = span_from(start);
+            return type;
+        }
+        if (consume("[")) {
+            if (!expect("]")) {
+                return std::nullopt;
+            }
+            auto element = parse_type();
+            if (!element.has_value()) {
+                return std::nullopt;
+            }
+            TypeExpr type;
+            type.kind = TypeExpr::Kind::Slice;
+            type.arguments.push_back(std::move(*element));
+            type.span = span_from(start);
             return type;
         }
         return parse_named_type();
@@ -1012,6 +1037,21 @@ private:
             return nullptr;
         }
         while (true) {
+            if (consume("[")) {
+                const auto begin = expression->span.begin_offset;
+                auto index = parse_expression();
+                if (!index || !expect("]")) {
+                    return nullptr;
+                }
+                auto indexed = std::make_unique<Expr>();
+                indexed->kind = Expr::Kind::Index;
+                indexed->span = { 0, begin,
+                    position_ == 0 ? 0 : tokens_[position_ - 1].end_offset };
+                indexed->children.push_back(std::move(expression));
+                indexed->children.push_back(std::move(index));
+                expression = std::move(indexed);
+                continue;
+            }
             if (consume(".")) {
                 const auto begin = expression->span.begin_offset;
                 auto name = take_name(true);
@@ -1111,6 +1151,28 @@ private:
             expression->span = span_from(start);
             return expression;
         }
+        if (at("[")) {
+            const auto start = current();
+            ++position_;
+            if (!expect("]")) {
+                return nullptr;
+            }
+            auto element = parse_type();
+            if (!element.has_value()) {
+                return nullptr;
+            }
+            auto expression = std::make_unique<Expr>();
+            expression->kind = Expr::Kind::Name;
+            expression->value = "[]";
+            TypeExpr slice;
+            slice.kind = TypeExpr::Kind::Slice;
+            slice.arguments.push_back(std::move(*element));
+            slice.span = { 0, start.begin_offset,
+                position_ == 0 ? start.end_offset : tokens_[position_ - 1].end_offset };
+            expression->constructed_type = std::move(slice);
+            expression->span = span_from(start);
+            return expression;
+        }
         if (at(TokenKind::Integer)) {
             const auto start = current();
             auto expression = std::make_unique<Expr>();
@@ -1156,7 +1218,21 @@ private:
             auto expression = std::make_unique<Expr>();
             expression->kind = Expr::Kind::Name;
             expression->value = std::move(name);
-            if (consume("[")) {
+            bool has_type_arguments = false;
+            if (at("[")) {
+                std::size_t depth = 0;
+                for (std::size_t cursor = position_; cursor < tokens_.size(); ++cursor) {
+                    if (tokens_[cursor].lexeme == "[") {
+                        ++depth;
+                    } else if (tokens_[cursor].lexeme == "]" && --depth == 0) {
+                        has_type_arguments = cursor + 1 < tokens_.size()
+                            && (tokens_[cursor + 1].lexeme == "("
+                                || tokens_[cursor + 1].lexeme == ".");
+                        break;
+                    }
+                }
+            }
+            if (has_type_arguments && consume("[")) {
                 while (!at("]") && !at_end()) {
                     auto argument = parse_type();
                     if (!argument.has_value()) {

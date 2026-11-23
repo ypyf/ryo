@@ -155,7 +155,7 @@ private:
     {
         const auto &base_slot = mir_.slots[base];
         auto projections = base_slot.projections;
-        projections.push_back({ kind, member });
+        projections.push_back({ kind, member, std::nullopt });
         const auto slot = make_slot(base_slot.root_kind, base_slot.root_declaration, type,
             std::move(projections));
         mir_.slots[slot].raw_pointer_value = raw_pointer_value.has_value()
@@ -189,6 +189,17 @@ private:
             }
             if (current.has_value()) {
                 for (const auto &projection : path.projections) {
+                    if (projection.kind == HIRLocationProjection::Kind::Index
+                        && projection.index.has_value()) {
+                        const auto index = lower_expression(*projection.index, false);
+                        if (!index.has_value())
+                            return std::nullopt;
+                        const auto slot = project_slot(*current, 0, path.result_type,
+                            LocationProjection::Kind::Index);
+                        mir_.slots[slot].projections.back().index = index->id;
+                        current = slot;
+                        continue;
+                    }
                     const auto *member = declaration(projection.declaration);
                     if (member == nullptr)
                         return std::nullopt;
@@ -227,6 +238,17 @@ private:
             }
             return project_slot(pointer->slot.value_or(temporary_slot(pointer->type)), 0,
                 expression.type, LocationProjection::Kind::Dereference, pointer->id);
+        }
+        if (expression.kind == HIRExpressionKind::Index && expression.operand.has_value()
+            && expression.index.has_value()) {
+            const auto base = lower_slot(*expression.operand);
+            const auto index = lower_expression(*expression.index, false);
+            if (!base.has_value() || !index.has_value())
+                return std::nullopt;
+            const auto slot = project_slot(*base, 0, expression.type,
+                LocationProjection::Kind::Index);
+            mir_.slots[slot].projections.back().index = index->id;
+            return slot;
         }
         return std::nullopt;
     }
@@ -362,7 +384,8 @@ private:
             return emit(MirOpcode::Resume, expression.type, { }, std::move(operands));
         }
         if ((expression.kind == HIRExpressionKind::Read
-                || expression.kind == HIRExpressionKind::Dereference)
+                || expression.kind == HIRExpressionKind::Dereference
+                || expression.kind == HIRExpressionKind::Index)
             && expression.category == HIRValueCategory::Location) {
             const auto slot = lower_slot(expression_id);
             return slot.has_value() ? load_slot(*slot, consume) : std::nullopt;
@@ -465,12 +488,21 @@ private:
                 return std::nullopt;
             operands.push_back(value->id);
         } else if ((expression.kind == HIRExpressionKind::Convert
+                       || expression.kind == HIRExpressionKind::SliceConstruct
                        || expression.kind == HIRExpressionKind::Unary)
             && expression.operand.has_value()) {
             const auto value = lower_expression(*expression.operand, true);
             if (!value.has_value())
                 return std::nullopt;
             operands.push_back(value->id);
+        } else if (expression.kind == HIRExpressionKind::SliceConstruct
+            && expression.left.has_value() && expression.right.has_value()) {
+            const auto pointer = lower_expression(*expression.left, true);
+            const auto length = lower_expression(*expression.right, true);
+            if (!pointer.has_value() || !length.has_value())
+                return std::nullopt;
+            operands.push_back(pointer->id);
+            operands.push_back(length->id);
         } else if (expression.kind == HIRExpressionKind::Binary
             && expression.left.has_value() && expression.right.has_value()) {
             const auto left = lower_expression(*expression.left, false);
@@ -501,6 +533,9 @@ private:
         case HIRExpressionKind::Convert:
             opcode = MirOpcode::Convert;
             break;
+        case HIRExpressionKind::SliceConstruct:
+            opcode = MirOpcode::SliceConstruct;
+            break;
         case HIRExpressionKind::Call:
             opcode = MirOpcode::Call;
             break;
@@ -517,6 +552,9 @@ private:
             opcode = MirOpcode::Binary;
             break;
         case HIRExpressionKind::Read:
+            opcode = MirOpcode::Read;
+            break;
+        case HIRExpressionKind::Index:
             opcode = MirOpcode::Read;
             break;
         case HIRExpressionKind::AddressOf:
@@ -866,6 +904,30 @@ private:
     {
         const auto resolved = resolve_type_identity(source);
         const auto id = ryo::compiler::intern_type(program_, resolved);
+        if (resolved.kind == TypeExpr::Kind::Slice) {
+            if (program_.types[id].fields.empty() && resolved.arguments.size() == 1) {
+                static_cast<void>(intern_type(resolved.arguments.front()));
+                TypeExpr pointer;
+                pointer.kind = TypeExpr::Kind::Pointer;
+                if (resolved.arguments.front().kind == TypeExpr::Kind::Named) {
+                    pointer.name = resolved.arguments.front().name;
+                    pointer.arguments = resolved.arguments.front().arguments;
+                } else {
+                    pointer.arguments.push_back(resolved.arguments.front());
+                }
+                const auto pointer_type = intern_type(pointer);
+                const auto usize_type = intern_type(TypeExpr { TypeExpr::Kind::Named,
+                    "usize", { }, { } });
+                const auto ptr_declaration = add_declaration(HIRDeclarationKind::Field,
+                    "ptr", pointer_type);
+                const auto len_declaration = add_declaration(HIRDeclarationKind::Field,
+                    "len", usize_type);
+                program_.types[id].fields.push_back({ ptr_declaration, "ptr", pointer_type,
+                    false, resolved.span });
+                program_.types[id].fields.push_back({ len_declaration, "len", usize_type,
+                    false, resolved.span });
+            }
+        }
         populate_effect_methods(id, resolved);
         return id;
     }
@@ -986,7 +1048,8 @@ private:
             const auto *field = find_declaration(*expression.declaration);
             if (!base.has_value() || field == nullptr)
                 return std::nullopt;
-            base->projections.push_back({ HIRLocationProjection::Kind::Field, field->id });
+            base->projections.push_back({ HIRLocationProjection::Kind::Field, field->id,
+                std::nullopt });
             base->result_type = field->type;
             expression.location = *base;
             return expression.location;
@@ -1022,6 +1085,17 @@ private:
             path.result_type = expression.type;
             expression.location = path;
             return path;
+        }
+        if (expression.kind == HIRExpressionKind::Index && expression.operand.has_value()
+            && expression.index.has_value()) {
+            auto base = location_for(*expression.operand);
+            if (!base.has_value())
+                return std::nullopt;
+            base->projections.push_back({ HIRLocationProjection::Kind::Index, 0,
+                expression.index });
+            base->result_type = expression.type;
+            expression.location = *base;
+            return expression.location;
         }
         return std::nullopt;
     }
@@ -1404,10 +1478,15 @@ private:
             : source.kind == Expr::Kind::Unary && source.value == "&" ? HIRExpressionKind::AddressOf
             : source.kind == Expr::Kind::Unary && source.value == "*" ? HIRExpressionKind::Dereference
             : source.kind == Expr::Kind::Unary                        ? HIRExpressionKind::Unary
+            : source.kind == Expr::Kind::Index                        ? HIRExpressionKind::Index
             : source.kind == Expr::Kind::Binary                       ? HIRExpressionKind::Binary
             : source.kind == Expr::Kind::Handle                       ? HIRExpressionKind::Handle
             : source.kind == Expr::Kind::Resume                       ? HIRExpressionKind::Resume
                                                                       : HIRExpressionKind::Call;
+        if (source.constructed_type.has_value()) {
+            typed.kind = HIRExpressionKind::SliceConstruct;
+            typed.type = intern_type(*source.constructed_type);
+        }
         typed.literal = source.value;
         typed.operation = source.value;
         if (const auto found = expression_types_.find(&source); found != expression_types_.end()) {
@@ -1534,6 +1613,9 @@ private:
         } else if (source.kind == Expr::Kind::Binary && children.size() == 2) {
             typed.left = children[0];
             typed.right = children[1];
+        } else if (source.kind == Expr::Kind::Index && children.size() == 2) {
+            typed.operand = children[0];
+            typed.index = children[1];
         }
         if (source.kind == Expr::Kind::Call && !source.children.empty()) {
             const auto &callee = *source.children.front();
@@ -1542,6 +1624,14 @@ private:
             const auto target = target_decl.has_value()
                 ? find_declaration(*target_decl)
                 : nullptr;
+            if (callee.constructed_type.has_value()) {
+                typed.kind = HIRExpressionKind::SliceConstruct;
+                typed.type = intern_type(*callee.constructed_type);
+                if (children.size() > 2) {
+                    typed.left = children[1];
+                    typed.right = children[2];
+                }
+            }
             if (callee.kind == Expr::Kind::Name && !target_decl.has_value()
                 && (callee.value == "panic" || callee.value == "print")) {
                 const auto intrinsic = callee.value == "print"
@@ -1657,6 +1747,14 @@ private:
     std::optional<DeclarationId> resolve_selector(TypeId base_type, const std::string &name) const
     {
         if (base_type >= program_.types.size()) {
+            return std::nullopt;
+        }
+        if (program_.types[base_type].expression.kind == TypeExpr::Kind::Slice) {
+            const auto &fields = program_.types[base_type].fields;
+            const auto field = std::find_if(fields.begin(), fields.end(),
+                [&](const HIRField &candidate) { return candidate.name == name; });
+            if (field != fields.end())
+                return field->declaration;
             return std::nullopt;
         }
         auto type = program_.types[base_type].expression;
@@ -2001,7 +2099,8 @@ MirProgram MirBuilder::lower(const VerifiedHIR &verified) const
             for (const auto &field : type.fields) {
                 const auto base = lowered.slots[base_id];
                 auto projections = base.projections;
-                projections.push_back({ LocationProjection::Kind::Field, field.declaration });
+                projections.push_back({ LocationProjection::Kind::Field, field.declaration,
+                    std::nullopt });
                 auto found = std::find_if(lowered.slots.begin(), lowered.slots.end(),
                     [&](const MirSlot &candidate) {
                         return candidate.root_kind == base.root_kind
@@ -2433,6 +2532,9 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
             switch (expression.kind) {
             case TypeExpr::Kind::Pointer:
                 result = "*";
+                break;
+            case TypeExpr::Kind::Slice:
+                result = "[]";
                 break;
             case TypeExpr::Kind::Unit:
                 return "()";

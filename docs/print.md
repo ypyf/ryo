@@ -8,13 +8,8 @@ generic type parameters after instantiation.
 
 ## 1. Evaluation
 
-`print(value)` evaluates `value` exactly once, then reads it under a shared
-Borrow for the duration of printing. An Owned value is not moved or dropped by
-`print`; it remains usable after the call. A temporary value remains alive
-through the complete print and is then cleaned up in normal expression order.
-An `&mut T` operand is shared-reborrowed during the print, and its exclusive
-Borrow becomes usable again afterward. A moved or uninitialized operand is a
-compile-time error. The unit result contains no Borrow of its operand.
+`print(value)` evaluates `value` exactly once and formats the resulting value.
+The unit result contains no reference to its operand.
 
 `print` is resolved as the predeclared core operation. A package-level source
 declaration cannot replace it, and a local value cannot be called as `print`.
@@ -65,8 +60,7 @@ read. The `0x` address is process-specific and is not stable across runs.
 A write failure may leave a prefix of the output visible. `print` ignores the
 failure and returns `()`.
 
-Output may block, so calling `print` from a user `Drop` method is rejected by
-the ordinary Drop-effect rules.
+Output may block. Its effect and failure behavior are defined above.
 
 Nested Borrows are recursively dereferenced without cycle detection or a
 depth limit. A cycle or sufficiently deep value may exhaust the process stack.

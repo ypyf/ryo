@@ -57,48 +57,23 @@ that error to `AllocationError.Overflow`.
 
 The wrapper has three cases:
 
-1. If `count == 0`, it returns `Result.Ok(empty_slice[T](0))` and does not
-   invoke `Alloc`.
+1. If `count == 0`, it returns an empty `[]T` value with logical length zero
+   and does not invoke `Alloc`.
 2. If `size_of(T) == 0` and `count > 0`, it returns `Result.Ok` containing a
-   slice of logical length `count`, using a special aligned pointer. It does
-   not invoke `Alloc`.
+   `[]T` value of logical length `count`. It does not invoke `Alloc`; its
+   pointer may be null and is never dereferenced.
 3. Otherwise it checks `size_of(T) * count` with checked multiplication. On
-   success it invokes `Alloc.alloc(size, align_of(T))` and returns a slice over
-   the resulting region.
+   success it invokes `Alloc.alloc(size, align_of(T))` and returns a `[]T`
+   view over the resulting region with logical length `count`.
 
-The standard implementation is equivalent to:
-
-```ryo
-func allocate[T](count usize) Result[[]T, AllocationError] uses [Alloc] {
-    if count == 0 {
-        return Result.Ok(empty_slice[T](0))
-    }
-
-    if size_of(T) == 0 {
-        return Result.Ok(empty_slice[T](count))
-    }
-
-    size_result := checked_mul(size_of(T), count)
-    switch size_result {
-    case Result.Err(discard):
-        return Result.Err(AllocationError.Overflow)
-    case Result.Ok(size):
-        ptr := Alloc.alloc(size, align_of(T))
-        return Result.Ok(slice(cast[*T](ptr), count))
-    }
-}
-
-func deallocate[T](items []T) uses [Alloc] {
-    if items.len == 0 || size_of(T) == 0 {
-        return
-    }
-
-    Alloc.free(cast[*u8](items.ptr))
-}
-```
-
-`empty_slice[T]` and `slice` are core slice operations. Their representation
-and special-pointer rules are defined in [Slices](slices.md).
+The returned view uses the slice-construction conversion defined in
+[Slices](slices.md). `deallocate` returns immediately when `items.len == 0`
+or `size_of(T) == 0`; otherwise it passes the slice pointer to `Alloc.free`.
+The caller must select the same underlying `Alloc` handler instance that
+provided the allocation. A slice carries no allocator identity, so the wrapper
+cannot verify this match. The pointer must be the original allocation base;
+the slice length is not an allocation-size token and is not passed to
+`Alloc.free`.
 
 ## Handlers
 

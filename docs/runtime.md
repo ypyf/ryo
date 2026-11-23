@@ -38,8 +38,8 @@ contract before reaching this ABI.
 `ryo_release` requires the original base address returned by `ryo_alloc` for
 the same runtime allocator. Passing a null, foreign, non-base, or already
 released pointer violates the runtime ABI. The runtime does not receive a
-source-level type, element count, alignment, or ownership token, and performs
-no destruction of language values before releasing the bytes.
+source-level type, element count, alignment, or allocation token. Releasing
+bytes does not inspect or transform language values stored there.
 
 The runtime does not release leaked regions automatically.
 

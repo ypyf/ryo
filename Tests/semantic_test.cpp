@@ -331,6 +331,160 @@ TEST_CASE("interfaces are satisfied by the implicit method set")
     CHECK(result.diagnostics.empty());
 }
 
+TEST_CASE("slice types support nested elements, fields, indexing, and assignment")
+{
+    const auto diagnostics = effect_diagnostics(R"(
+package main
+type Box struct { values [][]i32 }
+func first[T](values []T) T { return values[0] }
+func inspect(box Box, values []i32, index usize) i32 {
+    values[index] = box.values[0][index]
+    return values[index]
+}
+func main() {}
+)");
+    REQUIRE(diagnostics.has_value());
+    CHECK(diagnostics->empty());
+}
+
+TEST_CASE("slice indexing requires an integer index")
+{
+    const auto diagnostics = effect_diagnostics(R"(
+package main
+func read(values []i32, index bool) i32 { return values[index] }
+func main() {}
+)");
+    REQUIRE(diagnostics.has_value());
+    CHECK(std::ranges::any_of(*diagnostics, [](const auto &diagnostic) {
+        return diagnostic.message == "slice index must be an integer";
+    }));
+}
+
+TEST_CASE("slice-only fields are checked by semantic analysis")
+{
+    const auto length = effect_diagnostics(R"(
+package main
+func length(values []i32) usize { return values.len }
+func pointer(values []i32) *i32 { return values.ptr }
+func main() {}
+)");
+    REQUIRE(length.has_value());
+    CHECK(length->empty());
+
+    const auto invalid = effect_diagnostics(R"(
+package main
+func invalid(values []i32) i32 { return values.capacity }
+func main() {}
+)");
+    REQUIRE(invalid.has_value());
+    CHECK(std::ranges::any_of(*invalid, [](const auto &diagnostic) {
+        return diagnostic.message == "unknown slice field `capacity`";
+    }));
+}
+
+TEST_CASE("indexing a non-slice is rejected")
+{
+    const auto diagnostics = effect_diagnostics(R"(
+package main
+func invalid(value i32) i32 { return value[0] }
+func main() {}
+)");
+    REQUIRE(diagnostics.has_value());
+    CHECK(std::ranges::any_of(*diagnostics, [](const auto &diagnostic) {
+        return diagnostic.message == "indexing requires a slice";
+    }));
+}
+
+TEST_CASE("slice fields and nested indexing preserve their exact types")
+{
+    const auto diagnostics = effect_diagnostics(R"(
+package main
+func view(values [][]i32, index usize) *[]i32 {
+    row := values[index]
+    return &row
+}
+func read(values [][][]i32, i usize, j usize, k usize) i32 {
+    return values[i][j][k]
+}
+func lengths(values []i32) usize {
+    pointer := values.ptr
+    return values.len
+}
+func main() {}
+)");
+    REQUIRE(diagnostics.has_value());
+    CHECK(diagnostics->empty());
+}
+
+TEST_CASE("generic pointer parameters preserve slice pointees")
+{
+    const auto diagnostics = effect_diagnostics(R"(
+package main
+func identity[T](value *T) *T { return value }
+func main() {}
+)");
+    REQUIRE(diagnostics.has_value());
+    CHECK(diagnostics->empty());
+}
+
+TEST_CASE("slice construction requires an element pointer and usize length")
+{
+    const auto valid = effect_diagnostics(R"(
+package main
+func read(value *i32, count usize) i32 {
+    items := []i32(value, count)
+    return items[0]
+}
+func main() {}
+)");
+    REQUIRE(valid.has_value());
+    CHECK(valid->empty());
+
+    const auto invalid = effect_diagnostics(R"(
+package main
+func invalid(value i32) []i32 {
+    return []i32(value, 1)
+}
+func main() {}
+)");
+    REQUIRE(invalid.has_value());
+    CHECK(std::ranges::any_of(*invalid, [](const auto &diagnostic) {
+        return diagnostic.message == "slice conversion requires a pointer to its element type"
+            || diagnostic.message == "slice conversion length must have type `usize`";
+    }));
+}
+
+TEST_CASE("raw pointer equality is accepted but pointer offsets and slice equality are rejected")
+{
+    const auto pointer_equality = effect_diagnostics(R"(
+package main
+func equal(left *i32, right *i32) bool { return left == right }
+func main() {}
+)");
+    REQUIRE(pointer_equality.has_value());
+    CHECK(pointer_equality->empty());
+
+    const auto pointer_offset = effect_diagnostics(R"(
+package main
+func offset(pointer *i32) *i32 { return pointer + 1 }
+func main() {}
+)");
+    REQUIRE(pointer_offset.has_value());
+    CHECK(std::ranges::any_of(*pointer_offset, [](const auto &diagnostic) {
+        return diagnostic.message == "arithmetic operands must have the same integer type";
+    }));
+
+    const auto slice_equality = effect_diagnostics(R"(
+package main
+func equal(left []i32, right []i32) bool { return left == right }
+func main() {}
+)");
+    REQUIRE(slice_equality.has_value());
+    CHECK(std::ranges::any_of(*slice_equality, [](const auto &diagnostic) {
+        return diagnostic.message == "slice equality is not supported";
+    }));
+}
+
 TEST_CASE("source declarations shadow core type and operation names")
 {
     TemporaryPackage package;

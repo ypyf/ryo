@@ -62,13 +62,14 @@ An opening `{` that follows a header ending in an insertion-set token appears on
 ```ebnf
 type_expr      ::= named_type | pointer_type | slice_type | unit_type | function_type
 named_type     ::= identifier [ "[" type_arg_list "]" ]
-pointer_type   ::= "*" named_type
+pointer_type   ::= "*" type_expr
 slice_type     ::= "[" "]" type_expr
 unit_type      ::= "(" ")"
 type_arg_list  ::= type_expr { "," type_expr }
 ```
 
-`*T` is a raw pointer type. Core type names are listed in
+`*T` is a raw pointer type. The pointee may itself be a compound type, for
+example `*[]T`. Core type names are listed in
 [Core Environment](core-environment.md).
 
 ### 3.2 Structures, Variants, and Type Aliases
@@ -246,6 +247,7 @@ primary          ::= int_lit
                    | bool_lit
                    | string_lit
                    | unit_lit
+                   | slice_conversion
                    | identifier [ "[" type_arg_list "]" ]
                    | struct_literal
                    | handler_expr
@@ -253,6 +255,7 @@ primary          ::= int_lit
                    | "(" expression ")"
 argument_list    ::= expression { "," expression }
 struct_literal   ::= identifier "{" [ field_init { "," field_init } ] "}"
+slice_conversion ::= "[" "]" type_expr "(" expression "," expression ")"
 field_init       ::= identifier ":" expression
 handler_expr     ::= "handle" handler_body "with" handler_group
 handler_group    ::= "{" expression statement_terminator
@@ -286,6 +289,9 @@ value := (*p).id
 `*p` reads or writes through a raw pointer. Pointer validity, alignment,
 object lifetime, and aliasing requirements are defined in
 [Undefined Behavior and Optimization](undefined-behavior-and-optimization.md).
+Pointer equality is defined by [Semantic Model](semantic.md). Pointer
+arithmetic and pointer subtraction are not supported; `*T + integer`,
+`*T - integer`, and pointer subtraction are compile-time errors.
 
 ### 5.2 Variant Construction and Destructuring
 

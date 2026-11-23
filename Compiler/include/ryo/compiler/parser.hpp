@@ -24,6 +24,7 @@ struct TypeExpr {
     enum class Kind {
         Named,
         Pointer,
+        Slice,
         Unit,
         Never,
     } kind = Kind::Named;
@@ -41,6 +42,7 @@ struct Expr {
         Unit,
         Name,
         Selector,
+        Index,
         StructLiteral,
         Unary,
         Binary,
@@ -51,6 +53,7 @@ struct Expr {
     std::string value;
     std::vector<std::string> names;
     std::vector<TypeExpr> type_arguments;
+    std::optional<TypeExpr> constructed_type;
     std::vector<std::unique_ptr<Expr>> children;
     std::vector<std::unique_ptr<Stmt>> body;
     std::vector<std::unique_ptr<Expr>> handlers;

@@ -137,6 +137,7 @@ private:
     [[nodiscard]] bool variant_is_visible(const VariantDecl &variant,
         const TypeDecl &enum_declaration) const;
     std::optional<TypeExpr> infer_selector(const Expr &expression, const TypeExpr *expected);
+    std::optional<TypeExpr> infer_index(const Expr &expression);
     std::optional<TypeExpr> infer_struct_literal(const Expr &expression);
     std::optional<TypeExpr> infer_unary(const Expr &expression);
     std::optional<TypeExpr> infer_binary(const Expr &expression);

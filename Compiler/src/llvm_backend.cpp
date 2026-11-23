@@ -552,6 +552,10 @@ TypeId LlvmBackend::pointee_type(TypeId id) const
     const auto *record = type_record(id);
     if (record == nullptr || record->expression.kind != TypeExpr::Kind::Pointer)
         return id;
+    if (record->expression.name.empty() && record->expression.arguments.size() == 1) {
+        const auto found = find_type_id(record->expression.arguments.front());
+        return found.value_or(id);
+    }
     const auto found = std::find_if(program_.types.begin(), program_.types.end(),
         [&](const MirType &candidate) {
             return candidate.expression.kind == TypeExpr::Kind::Named
@@ -647,6 +651,13 @@ Type *LlvmBackend::storage_type(TypeId id)
     case TypeExpr::Kind::Pointer:
         result = PointerType::getUnqual(context_);
         break;
+    case TypeExpr::Kind::Slice:
+        // Slice's source representation is semantic. This backend chooses a
+        // pair of pointer-sized fields, without making that layout a language
+        // or ABI guarantee.
+        result = StructType::get(context_, { PointerType::getUnqual(context_),
+                                                IntegerType::get(context_, module_.getDataLayout().getPointerSizeInBits()) }, false);
+        break;
     case TypeExpr::Kind::Named:
         if (const auto *input = layout_input(id); input != nullptr
             && (input->scalar_bits.has_value() || input->pointer_sized)) {
@@ -739,6 +750,14 @@ Type *LlvmBackend::argument_type(TypeId id)
 {
     auto *result = value_type(id);
     return result->isVoidTy() ? Type::getInt8Ty(context_) : result;
+}
+
+bool LlvmBackend::is_zero_sized(TypeId id)
+{
+    auto *type = storage_type(id);
+    return type != nullptr && (type->isVoidTy()
+        || (type->isSized()
+            && module_.getDataLayout().getTypeAllocSize(type).getFixedValue() == 0));
 }
 
 Value *LlvmBackend::undef(Type *type)
@@ -1054,10 +1073,63 @@ Value *LlvmBackend::slot_address(SlotId id)
         const auto &projection = slot.projections[index];
         current_type = pointee_type(current_type);
         const auto *record = semantic_type(current_type);
-        if (projection.kind == LocationProjection::Kind::Field) {
+        if (projection.kind == LocationProjection::Kind::Index) {
+            if (record == nullptr || record->expression.kind != TypeExpr::Kind::Slice
+                || !projection.index.has_value() || record->expression.arguments.size() != 1)
+                return nullptr;
+            const auto element = find_type_id(record->expression.arguments.front());
+            const auto index_type = value_type_ids_.find(*projection.index);
+            if (!element.has_value() || index_type == value_type_ids_.end())
+                return nullptr;
+            auto *data_address = builder_.CreateStructGEP(storage_type(current_type), address, 0,
+                "slice.ptr");
+            auto *length_address = builder_.CreateStructGEP(storage_type(current_type), address, 1,
+                "slice.len");
+            auto *length = builder_.CreateLoad(
+                IntegerType::get(context_, module_.getDataLayout().getPointerSizeInBits()),
+                length_address, "slice.length");
+            auto *index_integer = typed_value(*projection.index, index_type->second);
+            const auto comparison_bits = std::max(
+                cast<IntegerType>(index_integer->getType())->getBitWidth(),
+                cast<IntegerType>(length->getType())->getBitWidth());
+            auto *comparison_type = IntegerType::get(context_, comparison_bits);
+            auto *checked_index = builder_.CreateZExtOrTrunc(index_integer,
+                comparison_type, "slice.index.checked");
+            auto *checked_length = builder_.CreateZExtOrTrunc(length,
+                comparison_type, "slice.length.checked");
+            auto *in_bounds = builder_.CreateICmpULT(checked_index, checked_length,
+                "slice.index.in_bounds");
+            const auto *index_layout = layout_input(index_type->second);
+            if (index_layout != nullptr
+                && index_layout->scalar_signed.value_or(false)) {
+                auto *nonnegative = builder_.CreateICmpSGE(index_integer,
+                    ConstantInt::get(index_integer->getType(), 0),
+                    "slice.index.nonnegative");
+                in_bounds = builder_.CreateAnd(nonnegative, in_bounds,
+                    "slice.index.valid");
+            }
+            auto *access = BasicBlock::Create(context_, "slice.index.access", current_function_);
+            auto *failure = BasicBlock::Create(context_, "slice.index.panic", current_function_);
+            builder_.CreateCondBr(in_bounds, access, failure);
+            builder_.SetInsertPoint(failure);
+            end_alloca_lifetimes();
+            builder_.CreateCall(module_.getFunction("ryo_panic_abort"));
+            builder_.CreateUnreachable();
+            builder_.SetInsertPoint(access);
+            auto *data = builder_.CreateLoad(PointerType::getUnqual(context_), data_address,
+                "slice.data");
+            auto *index_value = index_integer;
+            if (is_zero_sized(*element))
+                address = data;
+            else
+                address = builder_.CreateInBoundsGEP(argument_type(*element), data,
+                    index_value, "slice.index");
+            current_type = *element;
+        } else if (projection.kind == LocationProjection::Kind::Field) {
             const auto field = field_index(current_type, projection.declaration);
             if (!field.has_value() || record == nullptr
-                || record->declaration_kind != TypeDecl::Kind::Struct)
+                || (record->declaration_kind != TypeDecl::Kind::Struct
+                    && record->expression.kind != TypeExpr::Kind::Slice))
                 return nullptr;
             address = builder_.CreateStructGEP(storage_type(current_type), address, *field,
                 "field.address");
@@ -1109,6 +1181,8 @@ Value *LlvmBackend::slot_value(SlotId id, TypeId type)
     }
     if (address == nullptr)
         return undef(argument_type(type));
+    if (is_zero_sized(type))
+        return Constant::getNullValue(argument_type(type));
     return builder_.CreateLoad(slot_value_type(slot), address, "slot.value");
 }
 
@@ -1224,6 +1298,8 @@ void LlvmBackend::store_result(const MirInstruction &instruction, Value *result)
         ? static_cast<Value *>(slot_pointer(*instruction.destination))
         : slot_address(*instruction.destination);
     if (address == nullptr)
+        return;
+    if (is_zero_sized(destination.type))
         return;
     auto *stored = coerce(result, slot_value_type(destination));
     builder_.CreateStore(stored, address);
@@ -1814,6 +1890,23 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             }
         }
         break;
+    case MirOpcode::SliceConstruct:
+        if (instruction.operands.size() >= 2
+            && value_type_ids_.contains(instruction.operands[0])
+            && value_type_ids_.contains(instruction.operands[1])) {
+            auto *slice = argument_type(instruction.type);
+            auto *pointer = typed_value(instruction.operands[0],
+                value_type_ids_.at(instruction.operands[0]));
+            auto *length = typed_value(instruction.operands[1],
+                value_type_ids_.at(instruction.operands[1]));
+            Value *value = UndefValue::get(slice);
+            value = builder_.CreateInsertValue(value,
+                coerce(pointer, PointerType::getUnqual(context_)), { 0 });
+            auto *length_type = cast<StructType>(slice)->getElementType(1);
+            value = builder_.CreateInsertValue(value, coerce(length, length_type), { 1 });
+            result = value;
+        }
+        break;
     case MirOpcode::Call:
         if (instruction.callee.has_value()) {
             const auto found = functions_.find(*instruction.callee);
@@ -2386,6 +2479,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                 builder_.CreateStore(stored, target);
         } else if (instruction.destination.has_value() && !instruction.operands.empty()) {
             const auto &destination_slot = current_mir_->slots[instruction.destination.value()];
+            if (is_zero_sized(destination_slot.type))
+                break;
             auto *pointer = destination_slot.projections.empty()
                 ? static_cast<Value *>(slot_pointer(instruction.destination.value()))
                 : slot_address(instruction.destination.value());
