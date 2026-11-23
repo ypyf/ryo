@@ -1,4 +1,45 @@
-# Ryo Slices
+# Ryo Pointers and Slices
+
+## Pointers
+
+`*T` is a pointer to a value of type `T`. `&x` obtains a pointer to an
+addressable location, and `*p` accesses the pointed-to value. For field
+selection, `p.field` implicitly dereferences `p` as many times as needed to
+reach the structure containing `field`; for example, with `p: ***User`,
+`p.age`, `(*p).age`, `(**p).age`, and `(***p).age` all access the same
+`User.age` field. Field selection performs any remaining dereferences needed
+to reach the structure.
+
+`nil` is an untyped null pointer literal. An expected pointer type `*T` gives
+it that type, including in initialization, argument, and return contexts. In
+a pointer equality comparison, the other operand supplies the type. Without
+an expected pointer type, `nil` has no inferable type and is a compile-time
+error.
+
+A null value is valid when it is a valid `*T` representation and satisfies
+`align_of(T)`. Pointer values may be copied, passed, returned, and compared
+without accessing the pointee. Copying a pointer copies its address, not the
+pointed-to object, and does not extend that object's lifetime.
+
+Equality between pointers of the same type compares addresses and ignores
+provenance. Equal addresses do not make pointers interchangeable for object
+access. Pointer arithmetic, pointer subtraction, and conversions between
+pointers and integers or other pointer types are unsupported and are
+compile-time errors.
+
+Reading or writing through `*T` requires a non-null, correctly aligned pointer
+associated with a live object of the required type, with the access within
+that object. The object must be initialized before a read; a write must
+produce a valid representation for the destination type. An address obtained
+by `&x` can access that object only while it remains alive. Copying, passing,
+and returning a pointer do not extend the object's or allocation's lifetime.
+Violating these requirements is undefined behavior. `&*p` evaluates the
+dereference before taking its address and has the same requirements as `*p`.
+The static checking behavior is defined in
+[Undefined Behavior and Optimization](undefined-behavior-and-optimization.md).
+
+No implicit conversion changes a pointer into a slice or a slice into a
+pointer. The explicit slice construction conversion is defined below.
 
 `[]T` is a non-owning view of a contiguous sequence of `T` values. A slice
 contains a pointer and a logical length. It does not contain an allocator
@@ -28,6 +69,9 @@ type Slice[T] struct {
 is a semantic model, not a required ABI or LLVM representation. An
 implementation may use another representation as long as all specified slice
 operations have the same observable behavior.
+
+Slice equality is not defined; comparing slices with `==` or `!=` is a
+compile-time error.
 
 ## Slice Construction
 
@@ -68,10 +112,8 @@ pointer alignment requirement applies. For zero length, the pointer-value
 validity and alignment requirements above apply, but no object or allocation
 association is required.
 
-No implicit conversion may change a pointer into a slice or a slice into a
-pointer. Constructing a slice from a pointer and a logical length therefore
-requires the explicit conversion defined above. Other valid implicit
-conversions must preserve the value's pointer or slice category.
+Other valid implicit conversions must preserve the value's pointer or slice
+category.
 
 `*[]T` is also distinct from `[]T` and is not implicitly converted. Accessing
 `items.ptr` explicitly produces `*T`; taking the address of `items[index]`
@@ -87,8 +129,6 @@ For `size_of(T) == 0`, an in-bounds `items[index]` read or write is valid, and
 the implementation may perform it without memory access. The pointer stored in
 the slice must not be dereferenced or used as storage for a field or element.
 A zero-sized slice may still be copied, passed to functions, and returned.
-Slice equality is not defined; comparing slices with `==` or `!=` is a
-compile-time error.
 
 `deallocate` recognizes both `len == 0` and `size_of(T) == 0` and returns
 without invoking `Alloc.free`.

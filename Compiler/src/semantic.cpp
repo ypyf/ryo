@@ -2380,7 +2380,7 @@ bool SemanticAnalyzer::same_receiver(const TypeExpr &receiver, const TypeExpr &v
 bool SemanticAnalyzer::infer_type_arguments(const TypeExpr &pattern, const TypeExpr &actual, const std::vector<std::string> &parameters, std::vector<TypeExpr> &arguments) const
 {
     if (pattern.kind == TypeExpr::Kind::Pointer && actual.kind == TypeExpr::Kind::Pointer
-        && pattern.name.size() > 0 && pattern.arguments.empty()
+        && !pattern.name.empty() && pattern.arguments.empty()
         && std::find(parameters.begin(), parameters.end(), pattern.name) != parameters.end()) {
         TypeExpr pointee;
         if (actual.name.empty() && actual.arguments.size() == 1)

@@ -9,10 +9,10 @@ defined in [MIR Design](mir-design.md).
 
 ## 1. Target and Type Mapping
 
-One target configuration is selected for a compiler invocation. The default is the host target. `--target=<triple>` selects an explicit target. Supported architectures are `aarch64` (arm64) and `x86_64` (x86-64), each for macOS, Windows, and Linux triples. Other architectures are rejected. LLVM `DataLayout` is obtained from the selected target machine and defines pointer widths, alignments, and aggregate layout. Fixed-width integer primitives use the signedness and width specified by their definitions. `bool` has two logical values. The target layout, LLVM representation, and literal storage rules for `string` are defined in [String and Byte Storage](string-and-byte-storage.md). `[]T` is a language-level slice type; its semantic model and source operations are defined in [Slices](slices.md), while its backend representation is selected by the implementation. Every `Vec[T]` is an owned aggregate containing a pointer, length, and capacity. The zero-tuple has no runtime payload. The complete ownership and validation rules are defined in [String and Byte Storage](string-and-byte-storage.md).
+One target configuration is selected for a compiler invocation. The default is the host target. `--target=<triple>` selects an explicit target. Supported architectures are `aarch64` (arm64) and `x86_64` (x86-64), each for macOS, Windows, and Linux triples. Other architectures are rejected. LLVM `DataLayout` is obtained from the selected target machine and defines pointer widths, alignments, and aggregate layout. Fixed-width integer primitives use the signedness and width specified by their definitions. `bool` has two logical values. The target layout, LLVM representation, and literal storage rules for `string` are defined in [String and Byte Storage](string-and-byte-storage.md). `[]T` is a language-level slice type; its semantic model and source operations are defined in [Pointers and Slices](pointers-and-slices.md), while its backend representation is selected by the implementation. Every `Vec[T]` is an owned aggregate containing a pointer, length, and capacity. The zero-tuple has no runtime payload. The complete ownership and validation rules are defined in [String and Byte Storage](string-and-byte-storage.md).
 
 Pointer values use target pointers. `[]T` uses the backend-selected
-representation described in [Slices](slices.md); it is not required to have a
+representation described in [Pointers and Slices](pointers-and-slices.md); it is not required to have a
 fixed LLVM layout.
 
 Nonzero-sized objects have stable addresses while live. Zero-sized objects do
@@ -80,7 +80,7 @@ The panic terminator lowers to a non-returning runtime abort call.
 Generated code calls the functions defined in [Runtime](runtime.md). The
 byte-level allocation lowering is specified in [Allocation](allocation.md);
 slice construction and zero-sized element handling are specified in
-[Slices](slices.md).
+[Pointers and Slices](pointers-and-slices.md).
 
 ## 5. LLVM Verification
 

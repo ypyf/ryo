@@ -26,7 +26,7 @@ lookup path and can be used in fields, parameters, return types, and generic
 arguments.
 
 `[]T` is the core non-owning slice type. Its representation and access rules
-are defined in [Slices](slices.md).
+are defined in [Pointers and Slices](pointers-and-slices.md).
 
 ## Core Library Declarations
 

@@ -3,7 +3,7 @@
 Ryo exposes explicit memory allocation through the predeclared `Alloc` effect.
 The effect is a byte-level protocol. Type-aware allocation is provided by the
 core `allocate` and `deallocate` functions, whose slice contract is defined in
-[Slices](slices.md).
+[Pointers and Slices](pointers-and-slices.md).
 
 Ryo does not insert heap allocation or release implicitly.
 
@@ -67,7 +67,7 @@ The wrapper has three cases:
    view over the resulting region with logical length `count`.
 
 The returned view uses the slice-construction conversion defined in
-[Slices](slices.md). `deallocate` returns immediately when `items.len == 0`
+[Pointers and Slices](pointers-and-slices.md). `deallocate` returns immediately when `items.len == 0`
 or `size_of(T) == 0`; otherwise it passes the slice pointer to `Alloc.free`.
 The caller must select the same underlying `Alloc` handler instance that
 provided the allocation. A slice carries no allocator identity, so the wrapper

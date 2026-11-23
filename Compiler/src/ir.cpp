@@ -553,8 +553,6 @@ private:
             opcode = MirOpcode::Binary;
             break;
         case HIRExpressionKind::Read:
-            opcode = MirOpcode::Read;
-            break;
         case HIRExpressionKind::Index:
             opcode = MirOpcode::Read;
             break;

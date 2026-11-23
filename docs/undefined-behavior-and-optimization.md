@@ -1,6 +1,6 @@
 # Ryo Undefined Behavior and Compiler Optimization
 
-This document independently defines Ryo undefined behavior, compiler handling, and LLVM optimization constraints. The language has no external functions, assembly, reflection, concurrent tasks, channels, globals, arrays, maps, or closures. Slice semantics are defined in [Slices](slices.md).
+This document independently defines Ryo undefined behavior, compiler handling, and LLVM optimization constraints. The language has no external functions, assembly, reflection, concurrent tasks, channels, globals, arrays, maps, or closures. Pointer and slice semantics are defined in [Pointers and Slices](pointers-and-slices.md).
 
 ## 1. Behavior Categories
 
@@ -68,20 +68,8 @@ The language has only the following undefined behavior. Any source operation not
 
 ### 3.1 Invalid Pointer Access
 
-Reading or writing through `*T`, including `*p` and `(*p).field`, is undefined
-behavior unless the pointer is non-null, correctly aligned, associated with a
-live object of the required type, and the accessed bytes are within that
-object. The access must occur after construction completes and before the
-object's lifetime ends. A read requires an initialized, valid value
-representation; a write must produce a representation permitted by the
-destination type. A ZST slice element address designates no object and cannot
-be dereferenced, even though an in-bounds ZST slice read or write is permitted
-by [Slices](slices.md) without storage access.
-
-An address obtained by `&x` can access that object only while it remains alive.
-Copying, passing, and returning a pointer do not extend object or allocation
-lifetime. `&*p` evaluates a dereference and has these same validity
-requirements; it is not a way to validate or normalize a pointer.
+Pointer access that violates the requirements in
+[Pointers and Slices](pointers-and-slices.md) is undefined behavior.
 
 ### 3.2 Corrupt Runtime Representation
 
@@ -108,7 +96,8 @@ Calling an Ryo function from external code, fabricating an Ryo argument, or modi
   behavior is platform-defined.
 - A memory leak is defined behavior and is not a use permission for the leaked storage.
 - Integer overflow is defined two's-complement wraparound.
-- Pointer arithmetic and pointer subtraction are compile-time errors.
+- Pointer arithmetic and subtraction are compile-time errors under
+  [Pointers and Slices](pointers-and-slices.md).
 
 ## 5. `-check-unsafe` Boundary
 

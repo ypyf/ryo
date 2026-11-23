@@ -288,24 +288,9 @@ value := (*p).id
 var absent *Item = nil
 ```
 
-`nil` is a null pointer literal. Its pointer type is determined by the
-expected type; it cannot determine a variable's type by itself. Its pointer
-value and alignment requirements are defined in
-[Semantic Model](semantic.md).
-
-`&item` obtains a `*T` pointer to an addressable location.
-`*p` reads or writes through a pointer. Pointer validity, alignment,
-object lifetime, and aliasing requirements are defined in
-[Undefined Behavior and Optimization](undefined-behavior-and-optimization.md).
-For structure field selection, `p.field` implicitly dereferences `p` as many
-times as needed to reach the structure containing `field`; it is equivalent to
-the corresponding explicit chain of `*` operations followed by `.field`.
-Thus, if `p` has type `***User`, `p.age` and `(**p).age` select the same field.
-This rule applies to field selection; explicit `*` remains available when the
-pointer value itself or a specific intermediate pointee is needed.
-Pointer equality is defined by [Semantic Model](semantic.md). Pointer
-arithmetic and pointer subtraction are not supported; `*T + integer`,
-`*T - integer`, and pointer subtraction are compile-time errors.
+Pointer expressions use `&` for address-of and `*` for dereference. Pointer
+and slice behavior, including field-selection auto-dereference, is defined in
+[Pointers and Slices](pointers-and-slices.md).
 
 ### 5.2 Variant Construction and Destructuring
 
