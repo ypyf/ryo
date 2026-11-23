@@ -86,6 +86,8 @@ enum class HIRExpressionKind {
     Dereference,
     Index,
     SliceConstruct,
+    TypeSize,
+    TypeAlignment,
     Unary,
     Binary,
     Panic,
@@ -222,6 +224,7 @@ struct HIRExpression {
     std::optional<TypeId> continuation_result_type;
     std::vector<std::pair<DeclarationId, NodeId>> field_values;
     std::optional<DeclarationId> variant;
+    std::optional<TypeId> layout_type;
     std::optional<HIRLocationPath> location;
 };
 
@@ -385,6 +388,8 @@ enum class MirOpcode {
     AddressOf,
     PointerRead,
     PointerWrite,
+    TypeSize,
+    TypeAlignment,
     ConstructStruct,
     ConstructEnum,
     TestEnumTag,

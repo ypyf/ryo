@@ -4,7 +4,6 @@
 
 #include <doctest/doctest.h>
 
-#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -116,6 +115,215 @@ func main() {
     const std::string actual(std::istreambuf_iterator<char> { stream },
         std::istreambuf_iterator<char> { });
     CHECK(actual == "true\nfalse\n");
+}
+
+TEST_CASE("checked_mul reports products that do not fit usize")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+func main() {
+    product := checked_mul(6, 7)
+    switch product {
+    case Result.Ok(value):
+        print(value)
+    case Result.Err(discard):
+        print("unexpected overflow")
+    }
+
+    maximum := ~usize(0)
+    overflow := checked_mul(maximum, 2)
+    switch overflow {
+    case Result.Ok(discard):
+        print("unexpected product")
+    case Result.Err(discard):
+        print("overflow")
+    }
+}
+)ryo";
+
+    const auto executable = package.path() / "checked-mul-program";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .output = executable,
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
+                + output.string() + "\"")
+                    .c_str())
+        == 0);
+    std::ifstream stream(output);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "42\noverflow\n");
+}
+
+TEST_CASE("alloc returns a slice with the requested logical length")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Empty struct {}
+
+func main() {
+    handle {
+        ordinary := alloc[u32](2)
+        switch ordinary {
+        case Result.Ok(items):
+            print(items.len)
+            free(items)
+        case Result.Err(discard):
+            print("unexpected overflow")
+        }
+
+        empty := alloc[u32](0)
+        switch empty {
+        case Result.Ok(items):
+            print(items.len)
+        case Result.Err(discard):
+            print("unexpected overflow")
+        }
+
+        zero_sized := alloc[Empty](3)
+        switch zero_sized {
+        case Result.Ok(items):
+            print(items.len)
+            free(items)
+        case Result.Err(discard):
+            print("unexpected overflow")
+        }
+
+        overflow := alloc[u64](~usize(0))
+        switch overflow {
+        case Result.Ok(discard):
+            print("unexpected product")
+        case Result.Err(discard):
+            print("overflow")
+        }
+
+    } with { HeapAlloc }
+}
+)ryo";
+
+    const auto executable = package.path() / "allocation-program";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .output = executable,
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
+                + output.string() + "\"")
+                    .c_str())
+        == 0);
+    std::ifstream stream(output);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "2\n0\n3\noverflow\n");
+}
+
+TEST_CASE("if-case preserves an allocated slice for explicit free")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+func main() {
+    handle {
+        if alloc[u32](1) case Result.Ok(items) {
+            free(items)
+        }
+    } with { HeapAlloc }
+}
+)ryo";
+    const auto executable = package.path() / "if-case-allocation-program";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .output = executable,
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    REQUIRE(std::system(("\"" + result.output_path.string() + "\"").c_str()) == 0);
+}
+
+TEST_CASE("layout queries take type arguments in ordinary call syntax")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+type Empty struct {}
+type Box[T] struct { value T }
+func size[T]() usize { return sizeof(T) }
+func main() {
+    print(sizeof(u32) > 0)
+    print(alignof(*u8) > 0)
+    print(sizeof([]u8) > 0)
+    print(sizeof(Box[u32]) > 0)
+    print(size[Empty]() == 0)
+}
+)ryo";
+
+    const auto executable = package.path() / "layout-queries";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .output = executable,
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+
+    const auto output = package.path() / "output.txt";
+    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
+                + output.string() + "\"")
+                    .c_str())
+        == 0);
+    std::ifstream stream(output);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "true\ntrue\ntrue\ntrue\ntrue\n");
+}
+
+TEST_CASE("pointer casts preserve the address across pointee types")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
+func main() {
+    value := 7
+    original := &value
+    bytes := ptr_cast[*u8](original)
+    restored := ptr_cast[*i64](bytes)
+    *restored = 42
+    print(value)
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .package_directory = package.path(),
+        .output = package.path() / "pointer-cast-program",
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
+                + output.string() + "\"")
+                    .c_str())
+        == 0);
+    std::ifstream stream(output);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "42\n");
 }
 
 TEST_CASE("a non-suspending handle preserves its body result")
@@ -318,12 +526,15 @@ func main() { print(handle read() with { Answer{number: 41} }) }
 )ryo";
     const auto executable = package.path() / "answer-program";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(), .output = executable,
+        .package_directory = package.path(),
+        .output = executable,
     });
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
     REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"").c_str()) == 0);
+                + output.string() + "\"")
+                    .c_str())
+        == 0);
     std::ifstream stream(output);
     const std::string actual(std::istreambuf_iterator<char> { stream },
         std::istreambuf_iterator<char> { });
@@ -353,12 +564,15 @@ func main() {
 )ryo";
     const auto executable = package.path() / "nested-effect-program";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(), .output = executable,
+        .package_directory = package.path(),
+        .output = executable,
     });
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
     REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"").c_str()) == 0);
+                + output.string() + "\"")
+                    .c_str())
+        == 0);
     std::ifstream stream(output);
     const std::string actual(std::istreambuf_iterator<char> { stream },
         std::istreambuf_iterator<char> { });
@@ -381,12 +595,15 @@ func main() { print(handle compute() with { Answer{} }) }
 )ryo";
     const auto executable = package.path() / "distinct-effect-results";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(), .output = executable,
+        .package_directory = package.path(),
+        .output = executable,
     });
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
     REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"").c_str()) == 0);
+                + output.string() + "\"")
+                    .c_str())
+        == 0);
     std::ifstream stream(output);
     const std::string actual(std::istreambuf_iterator<char> { stream },
         std::istreambuf_iterator<char> { });
@@ -414,7 +631,8 @@ func main() {
 )ryo";
     const auto executable = package.path() / "control-flow-effects";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(), .output = executable,
+        .package_directory = package.path(),
+        .output = executable,
     });
     std::string diagnostics;
     for (const auto &diagnostic : result.diagnostics)
@@ -423,7 +641,9 @@ func main() {
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
     REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"").c_str()) == 0);
+                + output.string() + "\"")
+                    .c_str())
+        == 0);
     std::ifstream stream(output);
     const std::string actual(std::istreambuf_iterator<char> { stream },
         std::istreambuf_iterator<char> { });
@@ -459,7 +679,8 @@ func main() {
 )ryo";
     const auto executable = package.path() / "repeated-effects";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(), .output = executable,
+        .package_directory = package.path(),
+        .output = executable,
     });
     std::string diagnostics;
     for (const auto &diagnostic : result.diagnostics)
@@ -468,7 +689,9 @@ func main() {
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
     REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"").c_str()) == 0);
+                + output.string() + "\"")
+                    .c_str())
+        == 0);
     std::ifstream stream(output);
     const std::string actual(std::istreambuf_iterator<char> { stream },
         std::istreambuf_iterator<char> { });
@@ -498,7 +721,8 @@ func main() {
 )ryo";
     const auto executable = package.path() / "different-result-types";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(), .output = executable,
+        .package_directory = package.path(),
+        .output = executable,
     });
     std::string diagnostics;
     for (const auto &diagnostic : result.diagnostics)
@@ -507,7 +731,9 @@ func main() {
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
     REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"").c_str()) == 0);
+                + output.string() + "\"")
+                    .c_str())
+        == 0);
     std::ifstream stream(output);
     const std::string actual(std::istreambuf_iterator<char> { stream },
         std::istreambuf_iterator<char> { });
@@ -544,7 +770,8 @@ func main() {
 )ryo";
     const auto executable = package.path() / "forward-alloc-program";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(), .output = executable,
+        .package_directory = package.path(),
+        .output = executable,
     });
     std::string diagnostics;
     for (const auto &diagnostic : result.diagnostics)
@@ -553,7 +780,9 @@ func main() {
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
     REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"").c_str()) == 0);
+                + output.string() + "\"")
+                    .c_str())
+        == 0);
     std::ifstream stream(output);
     const std::string actual(std::istreambuf_iterator<char> { stream },
         std::istreambuf_iterator<char> { });
@@ -586,7 +815,8 @@ func main() {
 )ryo";
     const auto executable = package.path() / "runtime-handler-selection-program";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(), .output = executable,
+        .package_directory = package.path(),
+        .output = executable,
     });
     std::string diagnostics;
     for (const auto &diagnostic : result.diagnostics)
@@ -595,7 +825,9 @@ func main() {
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
     REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"").c_str()) == 0);
+                + output.string() + "\"")
+                    .c_str())
+        == 0);
     std::ifstream stream(output);
     const std::string actual(std::istreambuf_iterator<char> { stream },
         std::istreambuf_iterator<char> { });
@@ -631,7 +863,8 @@ func main() {
 )ryo";
     const auto executable = package.path() / "recursive-effect-program";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(), .output = executable,
+        .package_directory = package.path(),
+        .output = executable,
     });
     std::string diagnostics;
     for (const auto &diagnostic : result.diagnostics)
@@ -640,7 +873,9 @@ func main() {
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
     REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"").c_str()) == 0);
+                + output.string() + "\"")
+                    .c_str())
+        == 0);
     std::ifstream stream(output);
     const std::string actual(std::istreambuf_iterator<char> { stream },
         std::istreambuf_iterator<char> { });
@@ -681,7 +916,8 @@ func main() {
 )ryo";
     const auto executable = package.path() / "resumed-enum-program";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(), .output = executable,
+        .package_directory = package.path(),
+        .output = executable,
     });
     std::string diagnostics;
     for (const auto &diagnostic : result.diagnostics)
@@ -690,7 +926,9 @@ func main() {
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
     REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"").c_str()) == 0);
+                + output.string() + "\"")
+                    .c_str())
+        == 0);
     std::ifstream stream(output);
     const std::string actual(std::istreambuf_iterator<char> { stream },
         std::istreambuf_iterator<char> { });
@@ -727,7 +965,12 @@ TEST_CASE("print preserves empty and long formatted strings")
     std::ifstream stream(output, std::ios::binary);
     const std::string actual(std::istreambuf_iterator<char> { stream },
         std::istreambuf_iterator<char> { });
-    CHECK(actual == "\n" + long_text + "\nBox{value: \"" + long_text + "\"}\n");
+    std::string expected = "*\n*";
+    expected += long_text;
+    expected += "*\n*Box{value: *\\\"*";
+    expected += long_text;
+    expected += "*\\\"*}*\n*";
+    CHECK(actual == expected);
 }
 
 TEST_CASE("monomorphization emits only functions reachable from main")
@@ -1525,7 +1768,9 @@ func main() {
     REQUIRE(linked.success);
     const auto output = package.path() / "output.txt";
     REQUIRE(std::system(("\"" + linked.output_path.string() + "\" > \""
-        + output.string() + "\"").c_str()) == 0);
+                + output.string() + "\"")
+                    .c_str())
+        == 0);
     std::ifstream stream(output);
     const std::string actual(std::istreambuf_iterator<char> { stream },
         std::istreambuf_iterator<char> { });

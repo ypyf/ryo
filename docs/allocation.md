@@ -2,7 +2,7 @@
 
 Ryo exposes explicit memory allocation through the predeclared `Alloc` effect.
 The effect is a byte-level protocol. Type-aware allocation is provided by the
-core `allocate` and `deallocate` functions, whose slice contract is defined in
+core `alloc` and `free` functions, whose slice contract is defined in
 [Pointers and Slices](pointers-and-slices.md).
 
 Ryo does not insert heap allocation or release implicitly.
@@ -36,8 +36,8 @@ layouts, or overflow handling. Those are properties of the core wrappers.
 The core environment exports these generic functions:
 
 ```ryo
-func allocate[T](count usize) Result[[]T, AllocationError] uses [Alloc]
-func deallocate[T](items []T) uses [Alloc]
+func alloc[T](count usize) Result[[]T, AllocationError] uses [Alloc]
+func free[T](items []T) uses [Alloc]
 ```
 
 These are ordinary generic library functions. Their behavior is expressed by
@@ -45,30 +45,28 @@ the source-level slice and `Alloc` operations below; the compiler does not
 special-case either function name.
 
 `AllocationError` contains `Overflow`, which indicates that the requested
-`size_of(T) * count` cannot be represented by `usize`. `allocate` reports this
+`sizeof(T) * count` cannot be represented by `usize`. `alloc` reports this
 case as `Result.Err(AllocationError.Overflow)` and does not perform an
 allocation. The caller chooses whether to propagate, recover, or panic from
 the error.
-
-`checked_mul(a, b)` is a core arithmetic operation with result type
-`Result[usize, ()]`. `Result.Ok(value)` contains the product; `Result.Err(())`
-indicates that the product is outside the `usize` range. `allocate` converts
-that error to `AllocationError.Overflow`.
 
 The wrapper has three cases:
 
 1. If `count == 0`, it returns an empty `[]T` value with logical length zero
    and does not invoke `Alloc`.
-2. If `size_of(T) == 0` and `count > 0`, it returns `Result.Ok` containing a
+2. If `sizeof(T) == 0` and `count > 0`, it returns `Result.Ok` containing a
    `[]T` value of logical length `count`. It does not invoke `Alloc`; its
    pointer may be null and is never dereferenced.
-3. Otherwise it checks `size_of(T) * count` with checked multiplication. On
-   success it invokes `Alloc.alloc(size, align_of(T))` and returns a `[]T`
-   view over the resulting region with logical length `count`.
+3. Otherwise it checks whether `sizeof(T) * count` is representable by
+   `usize`. If not, it returns `Result.Err(AllocationError.Overflow)` without
+   invoking `Alloc`. On success it invokes `Alloc.alloc(size, alignof(T))`
+   and returns a `[]T` view over the resulting region with logical length
+   `count`.
 
 The returned view uses the slice-construction conversion defined in
-[Pointers and Slices](pointers-and-slices.md). `deallocate` returns immediately when `items.len == 0`
-or `size_of(T) == 0`; otherwise it passes the slice pointer to `Alloc.free`.
+[Pointers and Slices](pointers-and-slices.md). `free` returns immediately
+when `items.len == 0` or `sizeof(T) == 0`; otherwise it passes the slice
+pointer to `Alloc.free`.
 The caller must select the same underlying `Alloc` handler instance that
 provided the allocation. A slice carries no allocator identity, so the wrapper
 cannot verify this match. The pointer must be the original allocation base;
@@ -129,7 +127,7 @@ The following allocation operations are undefined behavior:
 - freeing a non-base pointer or freeing a nonzero allocation twice; and
 - accessing storage after it has been released.
 
-Overflow in the core `allocate` wrapper is not undefined behavior. It produces
+Overflow in the core `alloc` wrapper is not undefined behavior. It produces
 `Result.Err(AllocationError.Overflow)` and does not call `Alloc`.
 
 Failure of a valid nonzero allocation is runtime-fatal termination. The

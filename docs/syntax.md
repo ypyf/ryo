@@ -275,6 +275,11 @@ The integer operators `/`, `%`, `<<`, `>>`, `&`, `|`, and `^` use the
 precedence levels shown in the grammar. Their operand types and result rules
 are defined in [Primitive Types](primitive-types.md).
 
+`sizeof` and `alignof` use ordinary call syntax with one type argument, for
+example `sizeof(u32)`, `alignof(*Item)`, or `sizeof([]u8)`. Their argument
+denotes a type rather than a runtime value. Generic functions may pass a type
+parameter in the same position, as in `sizeof(T)`.
+
 The same selector form spells field access, method selection, and qualified enum
 variant selection.
 
@@ -291,6 +296,8 @@ var absent *Item = nil
 Pointer expressions use `&` for address-of and `*` for dereference. Pointer
 and slice behavior, including field-selection auto-dereference, is defined in
 [Pointers and Slices](pointers-and-slices.md).
+`ptr_cast[*T](pointer)` is the built-in explicit conversion to pointer type
+`*T`.
 
 ### 5.2 Variant Construction and Destructuring
 
@@ -415,4 +422,3 @@ func main() {
     }
 }
 ```
-

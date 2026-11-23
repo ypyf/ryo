@@ -39,6 +39,48 @@ struct SpanScope {
     return type;
 }
 
+[[nodiscard]] std::optional<TypeExpr> type_from_syntax(const Expr &expression)
+{
+    if (expression.constructed_type.has_value())
+        return expression.constructed_type;
+    if (expression.kind == Expr::Kind::Name) {
+        auto type = named_type(expression.value);
+        type.arguments = expression.type_arguments;
+        type.span = expression.span;
+        return type;
+    }
+    if (expression.kind == Expr::Kind::Unit)
+        return TypeExpr { TypeExpr::Kind::Unit, { }, { }, expression.span };
+    if (expression.kind == Expr::Kind::Unary && expression.value == "*"
+        && expression.children.size() == 1) {
+        const auto pointee = type_from_syntax(*expression.children.front());
+        if (!pointee.has_value())
+            return std::nullopt;
+        TypeExpr type;
+        type.kind = TypeExpr::Kind::Pointer;
+        type.span = expression.span;
+        if (pointee->kind == TypeExpr::Kind::Named) {
+            type.name = pointee->name;
+            type.arguments = pointee->arguments;
+        } else {
+            type.arguments.push_back(*pointee);
+        }
+        return type;
+    }
+    if (expression.kind == Expr::Kind::Index && expression.children.size() == 2) {
+        const auto base = type_from_syntax(*expression.children.front());
+        const auto argument = type_from_syntax(*expression.children.back());
+        if (!base.has_value() || base->kind != TypeExpr::Kind::Named
+            || !argument.has_value())
+            return std::nullopt;
+        auto type = *base;
+        type.arguments.push_back(*argument);
+        type.span = expression.span;
+        return type;
+    }
+    return std::nullopt;
+}
+
 [[nodiscard]] TypeExpr builtin_type(const TypeDecl *declaration, std::string name)
 {
     TypeExpr type = named_type(std::move(name));
@@ -1738,7 +1780,8 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_binary(const Expr &expression)
                     && resolve_alias(*right).kind == TypeExpr::Kind::Pointer
                 ? infer_expression(left_expression, &*right)
                 : infer_expression(left_expression);
-            if (!left.has_value() || !right.has_value()) return std::nullopt;
+            if (!left.has_value() || !right.has_value())
+                return std::nullopt;
             if (!same_type(*left, *right))
                 report(current_file_, "equality operands must have the same type");
             return builtin_type(bool_type_, bool_type_->name);
@@ -1750,7 +1793,8 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_binary(const Expr &expression)
                     && resolve_alias(*left).kind == TypeExpr::Kind::Pointer
                 ? infer_expression(right_expression, &*left)
                 : infer_expression(right_expression);
-            if (!left.has_value() || !right.has_value()) return std::nullopt;
+            if (!left.has_value() || !right.has_value())
+                return std::nullopt;
             if (!same_type(*left, *right))
                 report(current_file_, "equality operands must have the same type");
             return builtin_type(bool_type_, bool_type_->name);
@@ -1831,6 +1875,51 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
         arguments.push_back(expression.children[index].get());
     }
 
+    if (callee.kind == Expr::Kind::Name
+        && (callee.value == "sizeof" || callee.value == "alignof")) {
+        if (!callee.type_arguments.empty() || arguments.size() != 1) {
+            report(current_file_, "layout query requires one type argument",
+                expression.span);
+            return std::nullopt;
+        }
+        const auto &argument = *arguments.front();
+        const auto type_argument = type_from_syntax(argument);
+        if (!type_argument.has_value()) {
+            report(current_file_, "layout query argument is not a type",
+                argument.span);
+            return std::nullopt;
+        }
+        validate_type(*type_argument, current_file_,
+            current_function_ == nullptr ? std::vector<std::string> { }
+                                         : current_function_->type_parameters);
+        expression_type_arguments_[&expression] = { *type_argument };
+        const auto usize = types_.find("usize");
+        return usize == types_.end()
+            ? std::optional<TypeExpr> { named_type("usize") }
+            : std::optional<TypeExpr> { builtin_type(usize->second.declaration, "usize") };
+    }
+
+    if (callee.kind == Expr::Kind::Name && callee.value == "ptr_cast") {
+        if (callee.type_arguments.size() != 1
+            || callee.type_arguments.front().kind != TypeExpr::Kind::Pointer) {
+            report(current_file_, "`ptr_cast` requires one pointer target type", callee.span);
+            for (const auto *argument : arguments)
+                infer_expression(*argument);
+            return std::nullopt;
+        }
+        if (arguments.size() != 1) {
+            report(current_file_, "`ptr_cast` requires one pointer argument", expression.span);
+            for (const auto *argument : arguments)
+                infer_expression(*argument);
+            return callee.type_arguments.front();
+        }
+        const auto source = infer_expression(*arguments.front());
+        if (source.has_value() && resolve_alias(*source).kind != TypeExpr::Kind::Pointer)
+            report(current_file_, "`ptr_cast` requires a pointer argument",
+                arguments.front()->span);
+        return callee.type_arguments.front();
+    }
+
     if (callee.constructed_type.has_value()) {
         const auto &target = *callee.constructed_type;
         if (target.kind != TypeExpr::Kind::Slice || target.arguments.size() != 1) {
@@ -1853,14 +1942,14 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
             pointer.arguments.push_back(element);
         }
         const auto actual_pointer = infer_expression(*arguments[0], &pointer);
-        const auto actual_length = infer_expression(*arguments[1]);
-        if (actual_pointer.has_value() && !same_type(*actual_pointer, pointer))
-            report(current_file_, "slice conversion requires a pointer to its element type",
-                arguments[0]->span);
         const auto usize = types_.find("usize");
         const auto expected_length = usize == types_.end()
             ? named_type("usize")
             : builtin_type(usize->second.declaration, "usize");
+        const auto actual_length = infer_expression(*arguments[1], &expected_length);
+        if (actual_pointer.has_value() && !same_type(*actual_pointer, pointer))
+            report(current_file_, "slice conversion requires a pointer to its element type",
+                arguments[0]->span);
         if (actual_length.has_value() && !same_type(*actual_length, expected_length))
             report(current_file_, "slice conversion length must have type `usize`",
                 arguments[1]->span);
@@ -1900,10 +1989,20 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
                             function->second.declaration->type_parameters, type_arguments);
                     }
                 }
-                if (std::ranges::any_of(type_arguments, [](const auto &type) { return type.name.empty(); })) {
+                if (std::ranges::any_of(type_arguments, [](const auto &type) {
+                        return type.kind == TypeExpr::Kind::Named
+                            && type.name.empty() && type.arguments.empty();
+                    })) {
                     report(current_file_, "cannot infer function type arguments");
                     type_arguments.clear();
                 }
+            }
+            if (!callee.type_arguments.empty()) {
+                for (const auto &type_argument : type_arguments)
+                    validate_type(type_argument, current_file_,
+                        current_function_ == nullptr
+                            ? std::vector<std::string> { }
+                            : current_function_->type_parameters);
             }
             const auto result = check_function_call(*function->second.declaration,
                 arguments, type_arguments);
@@ -2293,7 +2392,10 @@ std::optional<TypeExpr> SemanticAnalyzer::check_variant_call(const VariantRef &r
     }
     if (resolved_arguments.size() != declaration.parameters.size()
         || std::ranges::any_of(resolved_arguments,
-            [](const TypeExpr &argument) { return argument.name.empty(); })) {
+            [](const TypeExpr &argument) {
+                return argument.kind == TypeExpr::Kind::Named
+                    && argument.name.empty() && argument.arguments.empty();
+            })) {
         if (!declaration.parameters.empty()) {
             report(current_file_, "cannot infer enum type arguments");
             return std::nullopt;
@@ -2391,7 +2493,8 @@ bool SemanticAnalyzer::infer_type_arguments(const TypeExpr &pattern, const TypeE
             pointee.arguments = actual.arguments;
         }
         const auto index = static_cast<std::size_t>(std::find(parameters.begin(),
-            parameters.end(), pattern.name) - parameters.begin());
+                                                        parameters.end(), pattern.name)
+            - parameters.begin());
         if (arguments[index].name.empty() && arguments[index].arguments.empty()) {
             arguments[index] = pointee;
             return true;
@@ -2452,7 +2555,8 @@ bool SemanticAnalyzer::infer_type_arguments(const TypeExpr &pattern, const TypeE
             if (index < arguments.size()) {
                 if (type.kind == TypeExpr::Kind::Pointer) {
                     result.name = arguments[index].kind == TypeExpr::Kind::Named
-                        ? arguments[index].name : std::string { };
+                        ? arguments[index].name
+                        : std::string { };
                     result.arguments = arguments[index].kind == TypeExpr::Kind::Named
                         ? arguments[index].arguments
                         : std::vector<TypeExpr> { arguments[index] };

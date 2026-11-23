@@ -71,6 +71,19 @@ TEST_CASE("unknown type diagnostics point to the type name")
     CHECK(diagnostic.column == 5);
 }
 
+TEST_CASE("explicit generic function arguments must name valid types")
+{
+    const auto diagnostics = effect_diagnostics(R"(
+package main
+func identity[T](value T) T { return value }
+func main() { value := identity[Missing](1) }
+)");
+    REQUIRE(diagnostics.has_value());
+    CHECK(std::ranges::any_of(*diagnostics, [](const auto &diagnostic) {
+        return diagnostic.message == "unknown type `Missing`";
+    }));
+}
+
 TEST_CASE("nil receives its pointer type from an expected type")
 {
     const auto diagnostics = effect_diagnostics(R"(

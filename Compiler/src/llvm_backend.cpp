@@ -569,8 +569,18 @@ const MirField *LlvmBackend::field_record(TypeId type, DeclarationId declaration
     const auto *record = semantic_type(type);
     if (record == nullptr)
         return nullptr;
-    const auto found = std::find_if(record->fields.begin(), record->fields.end(),
+    auto found = std::find_if(record->fields.begin(), record->fields.end(),
         [declaration](const MirField &field) { return field.declaration == declaration; });
+    if (found == record->fields.end()) {
+        const auto source = std::find_if(program_.declarations.begin(),
+            program_.declarations.end(),
+            [declaration](const MirDeclaration &candidate) {
+                return candidate.id == declaration;
+            });
+        if (source != program_.declarations.end())
+            found = std::find_if(record->fields.begin(), record->fields.end(),
+                [&](const MirField &field) { return field.name == source->name; });
+    }
     return found == record->fields.end() ? nullptr : &*found;
 }
 
@@ -592,6 +602,16 @@ std::optional<unsigned> LlvmBackend::field_index(TypeId type, DeclarationId decl
     for (unsigned index = 0; index < record->fields.size(); ++index) {
         if (record->fields[index].declaration == declaration)
             return index;
+    }
+    const auto source = std::find_if(program_.declarations.begin(),
+        program_.declarations.end(),
+        [declaration](const MirDeclaration &candidate) {
+            return candidate.id == declaration;
+        });
+    if (source != program_.declarations.end()) {
+        for (unsigned index = 0; index < record->fields.size(); ++index)
+            if (record->fields[index].name == source->name)
+                return index;
     }
     return std::nullopt;
 }
@@ -1743,6 +1763,24 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         }
         if (result == nullptr)
             result = ConstantPointerNull::get(PointerType::getUnqual(context_));
+        break;
+    case MirOpcode::TypeSize:
+    case MirOpcode::TypeAlignment:
+        if (!instruction.type_arguments.empty()) {
+            const auto queried_type = instruction.type_arguments.front();
+            auto *layout_type = storage_type(queried_type);
+            std::uint64_t layout_value = 0;
+            if (instruction.opcode == MirOpcode::TypeAlignment) {
+                layout_value = layout_type->isVoidTy()
+                    ? 1
+                    : module_.getDataLayout().getABITypeAlign(layout_type).value();
+            } else if (!layout_type->isVoidTy()) {
+                layout_value = module_.getDataLayout().getTypeAllocSize(layout_type)
+                    .getFixedValue();
+            }
+            result = ConstantInt::get(cast<IntegerType>(argument_type(instruction.type)),
+                layout_value);
+        }
         break;
     case MirOpcode::Binary: {
         const auto left_type = !instruction.operands.empty()

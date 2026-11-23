@@ -1232,8 +1232,14 @@ private:
                 std::size_t depth = 0;
                 for (std::size_t cursor = position_; cursor < tokens_.size(); ++cursor) {
                     if (tokens_[cursor].lexeme == "[") {
+                        if (cursor + 1 < tokens_.size()
+                            && tokens_[cursor + 1].lexeme == "]") {
+                            ++cursor;
+                            continue;
+                        }
                         ++depth;
-                    } else if (tokens_[cursor].lexeme == "]" && --depth == 0) {
+                    } else if (tokens_[cursor].lexeme == "]" && depth > 0
+                        && --depth == 0) {
                         has_type_arguments = cursor + 1 < tokens_.size()
                             && (tokens_[cursor + 1].lexeme == "("
                                 || tokens_[cursor + 1].lexeme == ".");

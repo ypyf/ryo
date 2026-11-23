@@ -6,15 +6,17 @@
 #include <ryo/compiler/parser.hpp>
 #include <ryo/compiler/semantic.hpp>
 
-#include <llvm/Support/Program.h>
 #include <llvm/Support/FileSystem.h>
+#include <llvm/Support/Program.h>
 #include <llvm/TargetParser/Host.h>
 
 #include <algorithm>
 #include <cctype>
 #include <fstream>
 #include <sstream>
+#include <string_view>
 #include <system_error>
+#include <unordered_set>
 #include <utility>
 
 namespace ryo::compiler {
@@ -38,7 +40,8 @@ using std::filesystem::path;
 
 void set_source_location(Diagnostic &diagnostic)
 {
-    if (!diagnostic.source || !diagnostic.span.has_value()) return;
+    if (!diagnostic.source || !diagnostic.span.has_value())
+        return;
     const auto &source = *diagnostic.source;
     const auto offset = std::min(diagnostic.span->begin_offset, source.size());
     diagnostic.line = 1;
@@ -106,7 +109,8 @@ void set_source_location(Diagnostic &diagnostic)
 {
     const auto executable = llvm::sys::fs::getMainExecutable("",
         reinterpret_cast<void *>(&runtime_source));
-    if (executable.empty()) return std::nullopt;
+    if (executable.empty())
+        return std::nullopt;
     return path(executable).parent_path().parent_path() / "share" / "ryo" / "runtime"
         / "ryo_runtime.cpp";
 }
@@ -126,14 +130,18 @@ void set_source_location(Diagnostic &diagnostic)
     const path &diagnostic_file, std::string_view phase)
 {
     const auto clang = llvm::sys::findProgramByName("clang");
-    if (!clang) return std::string("cannot find `clang` for ") + std::string(phase);
+    if (!clang)
+        return std::string("cannot find `clang` for ") + std::string(phase);
     storage.insert(storage.begin(), *clang);
     std::vector<llvm::StringRef> arguments;
     arguments.reserve(storage.size());
-    for (const auto &argument : storage) arguments.emplace_back(argument);
+    for (const auto &argument : storage)
+        arguments.emplace_back(argument);
     const auto diagnostic_path = diagnostic_file.string();
     std::vector<std::optional<llvm::StringRef>> redirects {
-        std::nullopt, std::nullopt, llvm::StringRef(diagnostic_path),
+        std::nullopt,
+        std::nullopt,
+        llvm::StringRef(diagnostic_path),
     };
     const auto status = llvm::sys::ExecuteAndWait(*clang, arguments, std::nullopt,
         redirects);
@@ -141,10 +149,12 @@ void set_source_location(Diagnostic &diagnostic)
     std::ostringstream message;
     message << input.rdbuf();
     auto detail = message.str();
-    if (!detail.empty() && detail.back() == '\n') detail.pop_back();
+    if (!detail.empty() && detail.back() == '\n')
+        detail.pop_back();
     std::error_code remove_error;
     std::filesystem::remove(diagnostic_file, remove_error);
-    if (status == 0) return std::nullopt;
+    if (status == 0)
+        return std::nullopt;
     return std::string(phase) + " failed (exit status " + std::to_string(status) + ")"
         + (detail.empty() ? std::string { } : ": " + detail);
 }
@@ -220,12 +230,105 @@ CompileResult Driver::compile(const CompileOptions &options) const
         }
     }
 
+    static constexpr std::string_view core_source = R"ryo(package main
+type Result[T, E] enum {
+    Ok(T)
+    Err(E)
+}
+
+type AllocationError enum {
+    Overflow
+}
+
+func checked_mul(a usize, b usize) Result[usize, ()] {
+    if b == 0 {
+        return Result[usize, ()].Ok(0)
+    }
+    if a > (~usize(0) / b) {
+        return Result[usize, ()].Err(())
+    }
+    return Result[usize, ()].Ok(a * b)
+}
+
+func alloc[T](count usize) Result[[]T, AllocationError] uses [Alloc] {
+    if count == 0 {
+        return Result[[]T, AllocationError].Ok([]T(nil, 0))
+    }
+    element_size := sizeof(T)
+    if element_size == 0 {
+        return Result[[]T, AllocationError].Ok([]T(nil, count))
+    }
+    product := checked_mul(element_size, count)
+    switch product {
+    case Result.Ok(byte_count):
+        pointer := Alloc.alloc(byte_count, alignof(T))
+        return Result[[]T, AllocationError].Ok([]T(ptr_cast[*T](pointer), count))
+    case Result.Err(discard):
+        return Result[[]T, AllocationError].Err(AllocationError.Overflow)
+    }
+}
+
+func free[T](items []T) uses [Alloc] {
+    if items.len == 0 {
+        return
+    }
+    if sizeof(T) == 0 {
+        return
+    }
+    Alloc.free(ptr_cast[*u8](items.ptr))
+}
+)ryo";
+    const auto core_lexed = Lexer { }.lex(core_source);
+    auto core_parsed = core_lexed.diagnostics.empty()
+        ? parse(core_lexed.tokens)
+        : ParseResult { };
+    if (!core_lexed.diagnostics.empty() || !core_parsed.source.has_value()) {
+        std::string message = "invalid embedded core library source";
+        if (!core_lexed.diagnostics.empty())
+            message += ": " + core_lexed.diagnostics.front().message;
+        else if (!core_parsed.diagnostics.empty()) {
+            const auto &diagnostic = core_parsed.diagnostics.front();
+            message += " at " + std::to_string(diagnostic.line) + ":"
+                + std::to_string(diagnostic.column) + ": " + diagnostic.message;
+            std::size_t line_begin = 0;
+            for (std::size_t line = 1; line < diagnostic.line; ++line) {
+                line_begin = core_source.find('\n', line_begin) + 1;
+            }
+            const auto line_end = core_source.find('\n', line_begin);
+            message += " near `" + std::string(core_source.substr(line_begin, line_end == std::string_view::npos ? core_source.size() - line_begin : line_end - line_begin)) + "`";
+        }
+        result.diagnostics.push_back(error(std::move(message)));
+        return result;
+    }
+    std::unordered_set<std::string> declared_names;
+    for (const auto &file : parsed_files) {
+        for (const auto &declaration : file.declarations) {
+            if (const auto *type = std::get_if<TypeDecl>(&declaration.value))
+                declared_names.insert(type->name);
+            else if (const auto *effect = std::get_if<EffectDecl>(&declaration.value))
+                declared_names.insert(effect->name);
+            else if (const auto *function = std::get_if<FuncDecl>(&declaration.value);
+                function != nullptr && !function->receiver.has_value())
+                declared_names.insert(function->name);
+        }
+    }
+    std::erase_if(core_parsed.source->declarations, [&](const TopDecl &declaration) {
+        const auto name = std::visit([](const auto &value) { return value.name; },
+            declaration.value);
+        return declared_names.contains(name);
+    });
+    core_parsed.source->file_index = parsed_files.size();
+    parsed_files.push_back(std::move(*core_parsed.source));
+    files.push_back(options.package_directory / "<core>");
+    source_texts.push_back(std::make_shared<const std::string>(core_source));
+
     if (!result.diagnostics.empty()) {
         return result;
     }
 
     const auto semantic = SemanticAnalyzer { parsed_files }.analyze();
-    if (options.emit_hir) result.debug_output = dump_hir(semantic.hir_program);
+    if (options.emit_hir)
+        result.debug_output = dump_hir(semantic.hir_program);
     for (const auto &diagnostic : semantic.diagnostics) {
         const auto file = diagnostic.file_index < files.size()
             ? files[diagnostic.file_index]
@@ -247,20 +350,25 @@ CompileResult Driver::compile(const CompileOptions &options) const
         result.diagnostics.push_back(error("HIR verification: " + message,
             options.package_directory));
     }
-    if (!result.diagnostics.empty() || hir_verification.verified == nullptr) return result;
+    if (!result.diagnostics.empty() || hir_verification.verified == nullptr)
+        return result;
 
     auto mir = MirBuilder { }.lower(*hir_verification.verified);
     const auto wants_stage = [&](MirDumpStage stage) {
-        if (!options.emit_mir_requested) return false;
-        if (options.emit_mir.empty()) return stage == MirDumpStage::Verified;
+        if (!options.emit_mir_requested)
+            return false;
+        if (options.emit_mir.empty())
+            return stage == MirDumpStage::Verified;
         return std::find(options.emit_mir.begin(), options.emit_mir.end(), stage)
             != options.emit_mir.end();
     };
     const auto emit_stage = [&](MirDumpStage stage) {
-        if (wants_stage(stage)) result.debug_output += dump_mir(mir, stage);
+        if (wants_stage(stage))
+            result.debug_output += dump_mir(mir, stage);
     };
     const auto error_stage = [&](MirDumpStage stage, std::optional<FunctionId> function = std::nullopt) {
-        if (options.dump_on_error) result.error_dump += dump_mir(mir, stage, function);
+        if (options.dump_on_error)
+            result.error_dump += dump_mir(mir, stage, function);
     };
     emit_stage(MirDumpStage::Initial);
     const auto mir_verification = MirVerifier { }.verify(mir);
@@ -271,15 +379,15 @@ CompileResult Driver::compile(const CompileOptions &options) const
         result.diagnostics.push_back(error(diagnostic.message, file));
     }
     if (!result.diagnostics.empty()) {
-        error_stage(MirDumpStage::Initial, mir_verification.diagnostics.empty()
-            ? std::nullopt : std::optional<FunctionId> { mir_verification.diagnostics.front().function });
+        error_stage(MirDumpStage::Initial, mir_verification.diagnostics.empty() ? std::nullopt : std::optional<FunctionId> { mir_verification.diagnostics.front().function });
         return result;
     }
 
     for (const auto &diagnostic : collect_monomorphized_mir(mir)) {
         result.diagnostics.push_back(error(diagnostic, options.package_directory));
     }
-    if (!result.diagnostics.empty()) return result;
+    if (!result.diagnostics.empty())
+        return result;
 
     analyze_mir_continuations(mir);
 
@@ -291,8 +399,7 @@ CompileResult Driver::compile(const CompileOptions &options) const
         result.diagnostics.push_back(error(diagnostic.message, file));
     }
     if (!result.diagnostics.empty()) {
-        error_stage(MirDumpStage::Verified, analyzed_verification.diagnostics.empty()
-            ? std::nullopt : std::optional<FunctionId> { analyzed_verification.diagnostics.front().function });
+        error_stage(MirDumpStage::Verified, analyzed_verification.diagnostics.empty() ? std::nullopt : std::optional<FunctionId> { analyzed_verification.diagnostics.front().function });
         return result;
     }
 
@@ -303,7 +410,8 @@ CompileResult Driver::compile(const CompileOptions &options) const
     for (const auto &diagnostic : llvm.diagnostics) {
         result.diagnostics.push_back(error(diagnostic, options.package_directory));
     }
-    if (!llvm.valid()) return result;
+    if (!llvm.valid())
+        return result;
 
     if (options.emit == EmitKind::LlvmIr) {
         if (options.output.empty()) {
@@ -352,7 +460,8 @@ CompileResult Driver::compile(const CompileOptions &options) const
         }
         if (!std::filesystem::exists(*runtime_source_path, ec) || ec) {
             result.diagnostics.push_back(error("runtime source does not exist: "
-                + runtime_source_path->string(), *runtime_source_path));
+                    + runtime_source_path->string(),
+                *runtime_source_path));
             return result;
         }
         runtime = target_directory / "runtime.o";
@@ -369,10 +478,16 @@ CompileResult Driver::compile(const CompileOptions &options) const
     }
     std::vector<std::string> runtime_command {
         "--target=" + triple,
-        "-x", "c++", "-std=c++23",
+        "-x",
+        "c++",
+        "-std=c++23",
         "-O" + std::to_string(static_cast<int>(options.opt_level)),
-        "-fno-exceptions", "-fno-rtti", "-c",
-        runtime_source_path->string(), "-o", runtime->string(),
+        "-fno-exceptions",
+        "-fno-rtti",
+        "-c",
+        runtime_source_path->string(),
+        "-o",
+        runtime->string(),
     };
     if (!options.sysroot.empty()) {
         runtime_command.insert(runtime_command.begin() + 1,
@@ -385,7 +500,8 @@ CompileResult Driver::compile(const CompileOptions &options) const
         return result;
     }
     const auto output = options.output.empty()
-        ? default_executable_path(options.package_directory, target_directory) : options.output;
+        ? default_executable_path(options.package_directory, target_directory)
+        : options.output;
     if (!output.parent_path().empty()
         && !std::filesystem::create_directories(output.parent_path(), ec) && ec) {
         result.diagnostics.push_back(error("cannot create executable directory: " + ec.message(),
@@ -393,15 +509,19 @@ CompileResult Driver::compile(const CompileOptions &options) const
         return result;
     }
     std::vector<std::string> link_command {
-        "--target=" + triple, object_path.string(), runtime->string(),
-        "-o", output.string(),
+        "--target=" + triple,
+        object_path.string(),
+        runtime->string(),
+        "-o",
+        output.string(),
     };
     if (!options.sysroot.empty()) {
         link_command.insert(link_command.begin() + 1,
             "--sysroot=" + options.sysroot.string());
     }
     if (const auto diagnostic = run_clang(std::move(link_command),
-            target_directory / "link.stderr", "linker"); diagnostic.has_value()) {
+            target_directory / "link.stderr", "linker");
+        diagnostic.has_value()) {
         result.diagnostics.push_back(error(*diagnostic, output));
         return result;
     }

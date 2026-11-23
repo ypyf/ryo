@@ -45,12 +45,16 @@ type AllocationError enum {
 }
 ```
 
-It is the error type returned by `allocate` when the requested byte count
+It is the error type returned by `alloc` when the requested byte count
 cannot be represented by `usize`.
+
+The core environment declares `checked_mul(a usize, b usize)` as an ordinary
+function returning `Result[usize, ()]`. It returns `Ok(a * b)` when the product
+fits in `usize`, and `Err(())` otherwise.
 
 The core environment declares `Alloc` as a byte-level effect with `alloc` and
 `free` operations, `HeapAlloc` as a predeclared value handling that effect,
-and `allocate` and `deallocate` as generic slice allocation wrappers. Their
+and `alloc` and `free` as generic slice allocation wrappers. Their
 contracts are defined in [Allocation](allocation.md).
 
 The compiler registers the operations of `HeapAlloc` as core handler
@@ -67,6 +71,10 @@ handlers.
 returns `()`. It uses compiler-defined structural printing
 rules rather than an interface constraint. Its evaluation, formatting, and
 failure behavior are defined by [Print](print.md).
+
+`sizeof(T)` and `alignof(T)` are predeclared layout queries. Their single
+argument is a type expression, and each returns `usize`. Results are determined
+by the selected compilation target's type layout.
 
 ## Resolution
 

@@ -17,15 +17,22 @@ an expected pointer type, `nil` has no inferable type and is a compile-time
 error.
 
 A null value is valid when it is a valid `*T` representation and satisfies
-`align_of(T)`. Pointer values may be copied, passed, returned, and compared
+`alignof(T)`. Pointer values may be copied, passed, returned, and compared
 without accessing the pointee. Copying a pointer copies its address, not the
 pointed-to object, and does not extend that object's lifetime.
 
 Equality between pointers of the same type compares addresses and ignores
 provenance. Equal addresses do not make pointers interchangeable for object
-access. Pointer arithmetic, pointer subtraction, and conversions between
-pointers and integers or other pointer types are unsupported and are
-compile-time errors.
+access. Pointer arithmetic and pointer subtraction are unsupported and are
+compile-time errors. Pointer-to-integer conversions are unsupported.
+
+`ptr_cast[*T](pointer)` is a built-in operation that explicitly converts any
+pointer type `*U` to `*T`. It
+preserves the address and provenance, does not access memory, and does not
+change object lifetimes. The conversion does not check alignment or establish
+that a `T` object exists at the address. A later access through the converted
+pointer must satisfy the ordinary alignment, object validity, lifetime, and
+initialization requirements; violating them is undefined behavior.
 
 Reading or writing through `*T` requires a non-null, correctly aligned pointer
 associated with a live object of the required type, with the access within
@@ -86,7 +93,7 @@ The conversion does not allocate, initialize, or release storage.
 
 For a non-zero-sized element type `T` and `length > 0`, the memory region
 beginning at `pointer` must contain `length` adjacent, properly aligned,
-initialized elements of `T`. The required byte size `size_of(T) * length`
+initialized elements of `T`. The required byte size `sizeof(T) * length`
 must be representable, and computing the address of the region's end must not
 overflow. The pointer and the complete region must satisfy the pointer
 validity and lifetime rules.
@@ -99,7 +106,7 @@ length.
 
 When `length` is zero, no backing storage, live allocation, or associated
 objects are required, and `pointer` need not be dereferenceable. It must still
-be a valid `*T` pointer value and satisfy `align_of(T)` when non-null. It may
+be a valid `*T` pointer value and satisfy `alignof(T)` when non-null. It may
 be null when null is a valid, suitably aligned `*T` value. Invalid pointer
 representations and non-null misaligned values are not made valid by zero
 length.
@@ -125,12 +132,12 @@ subject to the applicable pointer-value rules.
 
 ## Zero-Sized Elements
 
-For `size_of(T) == 0`, an in-bounds `items[index]` read or write is valid, and
+For `sizeof(T) == 0`, an in-bounds `items[index]` read or write is valid, and
 the implementation may perform it without memory access. The pointer stored in
 the slice must not be dereferenced or used as storage for a field or element.
 A zero-sized slice may still be copied, passed to functions, and returned.
 
-`deallocate` recognizes both `len == 0` and `size_of(T) == 0` and returns
+`free` recognizes both `len == 0` and `sizeof(T) == 0` and returns
 without invoking `Alloc.free`.
 
 ## Access
@@ -152,10 +159,10 @@ aliasing rules apply to every nonzero-sized slice access.
 
 ```ryo
 func make_bytes(count usize) Result[[]u8, AllocationError] uses [Alloc] {
-    return allocate[u8](count)
+    return alloc[u8](count)
 }
 
 func release_bytes(bytes []u8) uses [Alloc] {
-    deallocate(bytes)
+    free(bytes)
 }
 ```

@@ -537,6 +537,12 @@ private:
         case HIRExpressionKind::SliceConstruct:
             opcode = MirOpcode::SliceConstruct;
             break;
+        case HIRExpressionKind::TypeSize:
+            opcode = MirOpcode::TypeSize;
+            break;
+        case HIRExpressionKind::TypeAlignment:
+            opcode = MirOpcode::TypeAlignment;
+            break;
         case HIRExpressionKind::Call:
             opcode = MirOpcode::Call;
             break;
@@ -591,6 +597,12 @@ private:
                         instruction.static_handler = found->function;
                     break;
                 }
+            }
+            if ((expression.kind == HIRExpressionKind::TypeSize
+                    || expression.kind == HIRExpressionKind::TypeAlignment)
+                && expression.layout_type.has_value()) {
+                mir_.blocks[current_].instructions.back().type_arguments
+                    = { *expression.layout_type };
             }
             if (expression.kind == HIRExpressionKind::Perform
                 && !handle_result_types_.empty())
@@ -740,9 +752,14 @@ private:
             const auto value = lower_expression(*statement.expression, false);
             if (!value.has_value())
                 return;
-            const auto source_slot = scrutinee_slot.has_value()
+            auto source_slot = scrutinee_slot.has_value()
                 ? scrutinee_slot
                 : value->slot;
+            if (!source_slot.has_value()) {
+                source_slot = temporary_slot(value->type);
+                emit(MirOpcode::Initialize, value->type, { }, { value->id },
+                    { }, source_slot, false);
+            }
             const auto merge = new_block();
             std::vector<BlockId> targets;
             targets.reserve(statement.cases.size());
@@ -869,7 +886,7 @@ public:
                 }
             }
         }
-        instantiate_generic_enums();
+        instantiate_generic_types();
         finalize_semantic_operands();
         return std::move(program_);
     }
@@ -1172,7 +1189,7 @@ private:
         return result;
     }
 
-    void instantiate_generic_enums()
+    void instantiate_generic_types()
     {
         for (std::size_t index = 0; index < program_.types.size(); ++index) {
             const auto expression = program_.types[index].expression;
@@ -1189,13 +1206,15 @@ private:
                                 && expression.declaration == nullptr
                                 && candidate.expression.name == expression.name))
                         && candidate.expression.arguments.empty()
-                        && candidate.declaration_kind == TypeDecl::Kind::Enum;
+                        && (candidate.declaration_kind == TypeDecl::Kind::Enum
+                            || candidate.declaration_kind == TypeDecl::Kind::Struct);
                 });
             if (declaration == program_.types.end())
                 continue;
             const auto parameters = declaration->parameters;
             const auto variants = declaration->variants;
             const auto fields = declaration->fields;
+            const auto underlying = declaration->underlying;
             const auto kind = declaration->declaration_kind;
             if (parameters.size() != expression.arguments.size())
                 continue;
@@ -1218,6 +1237,11 @@ private:
                 }
                 program_.types[index].variants.push_back({ variant.declaration, variant.name,
                     payload, variant.is_private, variant.span });
+            }
+            if (underlying.has_value()) {
+                const auto underlying_expression = program_.types[*underlying].expression;
+                program_.types[index].underlying = intern_type(substitute_type(
+                    underlying_expression, parameters, expression.arguments));
             }
         }
     }
@@ -1667,6 +1691,22 @@ private:
                     typed.left = children[1];
                     typed.right = children[2];
                 }
+            } else if (callee.kind == Expr::Kind::Name
+                && (callee.value == "sizeof" || callee.value == "alignof")) {
+                typed.kind = callee.value == "sizeof"
+                    ? HIRExpressionKind::TypeSize
+                    : HIRExpressionKind::TypeAlignment;
+                const auto inferred = expression_type_arguments_.find(&source);
+                const auto &type_arguments = inferred == expression_type_arguments_.end()
+                    ? callee.type_arguments
+                    : inferred->second;
+                if (type_arguments.size() == 1)
+                    typed.layout_type = intern_type(type_arguments.front());
+            } else if (callee.kind == Expr::Kind::Name
+                && callee.value == "ptr_cast") {
+                typed.kind = HIRExpressionKind::Convert;
+                if (children.size() > 1)
+                    typed.operand = children[1];
             }
             if (callee.kind == Expr::Kind::Name && !target_decl.has_value()
                 && (callee.value == "panic" || callee.value == "print")) {
