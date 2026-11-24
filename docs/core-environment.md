@@ -76,6 +76,10 @@ failure behavior are defined by [Print](print.md).
 argument is a type expression, and each returns `usize`. Results are determined
 by the selected compilation target's type layout.
 
+The core library provides `TestError`, `expect`, and `expect_eq`. These are
+ordinary declarations and may be used in any function. Test-block handling of
+standalone `Result` expression statements is defined in [Testing](testing.md).
+
 ## Resolution
 
 Core declarations are fallback declarations. A source declaration with a name

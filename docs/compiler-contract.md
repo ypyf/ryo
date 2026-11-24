@@ -4,12 +4,19 @@ The compiler contract defines compilation-unit formation, compilation phases, ma
 
 ## 1. Compilation Unit
 
-The compiler accepts one package directory. All non-hidden `.ryo` files in that directory form one compilation unit. The source-level structure of the compilation unit is defined by [Syntax](syntax.md). The unit contains exactly one `main` function with no parameters or return value. Declarations in the unit may refer to one another regardless of source order. Name resolution, access control, type checking, HIR construction, generic MIR construction, semantic analysis, monomorphization, and backend lowering operate on that unit.
+The compiler accepts one root module directory. The root module and every
+module in its transitive import closure form one compilation unit. Module
+loading, imports, qualified names, visibility, and the root entry function
+are defined in [Modules](modules.md); source syntax is defined in
+[Syntax](syntax.md). Declarations within each module may refer to one another
+regardless of source order. Name resolution, access control, type checking,
+HIR construction, generic MIR construction, semantic analysis,
+monomorphization, and backend lowering operate on the complete imported
+module graph.
 
-Types, aliases, functions, methods, structure fields, and enum variants are
-public by default. A `private` declaration is visible only within its
-declaring file, including when other files belong to the same compilation
-unit. Inaccessible declarations cannot be named or selected.
+Top-level test declarations are compiled only by `ryo test`; other commands
+exclude them from semantic checking and generated output. Their syntax and
+execution contract are defined in [Testing](testing.md).
 
 ## 2. Compilation Pipeline
 
@@ -67,6 +74,7 @@ ryo build [package-directory] -o output
 ryo compile [package-directory] [-o output.o]
 ryo compile [package-directory] --emit=llvm-ir [-o output.ll]
 ryo run [package-directory] [-- program-arguments]
+ryo test [package-directory]
 ```
 
 `ryo build` compiles and links an executable. `ryo compile` emits a target
@@ -74,6 +82,8 @@ object without compiling the runtime or linking; `--emit=llvm-ir` selects
 verified LLVM IR instead. `--emit` is valid only with `compile`. The `-o`
 option selects the output path. `ryo run` builds an executable and invokes it;
 arguments after `--` are passed to the executable.
+`ryo test` compiles and runs each top-level test block independently, as
+defined in [Testing](testing.md).
 
 `--target=<triple>` selects the LLVM target. Without this option the compiler uses the host target. The accepted target architectures are `aarch64` and `x86_64`; accepted operating systems are macOS, Windows, and Linux. Other target combinations are rejected.
 

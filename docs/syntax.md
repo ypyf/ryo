@@ -4,12 +4,17 @@ This document is the formal syntax definition of Ryo. It uses Extended Backus-Na
 
 ## 1. Compilation Units
 
-A source file begins with `package main`. No import declaration is defined.
+A source file begins with a package declaration, followed by zero or more
+imports. Module and import semantics are defined in [Modules](modules.md).
 
 ```ebnf
-source_file ::= "package" "main" statement_terminator
+source_file ::= "package" identifier statement_terminator
+                { import_decl statement_terminator }
                 { top_decl [ statement_terminator ] }
+import_decl ::= "import" string_lit [ "as" identifier ]
 top_decl   ::= [ "private" ] ( type_decl | function_decl | method_decl | handler_decl )
+             | test_decl
+test_decl  ::= "test" [ identifier | string_lit ] block
 statement_terminator ::= ";"
 ```
 
@@ -46,7 +51,7 @@ use `//` or `/* ... */`; block comments do not nest.
 Reserved keywords are:
 
 ```text
-package private type struct enum interface effect func if else while break continue switch case
+package import as private type struct enum interface effect func if else while break continue switch case test
 return var discard true false nil mut handle handler with resume uses
 ```
 
@@ -62,7 +67,8 @@ An opening `{` that follows a header ending in an insertion-set token appears on
 
 ```ebnf
 type_expr      ::= named_type | pointer_type | slice_type | unit_type | function_type
-named_type     ::= identifier [ "[" type_arg_list "]" ]
+named_type     ::= qualified_name [ "[" type_arg_list "]" ]
+qualified_name ::= identifier [ "." identifier ]
 pointer_type   ::= "*" type_expr
 slice_type     ::= "[" "]" type_expr
 unit_type      ::= "(" ")"
@@ -72,6 +78,8 @@ type_arg_list  ::= type_expr { "," type_expr }
 `*T` is a pointer type. The pointee may itself be a compound type, for
 example `*[]T`. Core type names are listed in
 [Core Environment](core-environment.md).
+An imported declaration may be named with `alias.Name`; import qualification
+is defined in [Modules](modules.md).
 
 ### 3.2 Structures, Variants, and Type Aliases
 
@@ -85,12 +93,12 @@ type_decl       ::= "type" identifier "struct" "{" { field_decl } "}"
                   | "type" identifier type_expr
 type_params     ::= "[" type_parameter { "," type_parameter } "]"
 type_parameter  ::= identifier [ ":" constraint ]
-constraint      ::= identifier [ "[" type_arg_list "]" ]
+constraint      ::= qualified_name [ "[" type_arg_list "]" ]
 interface_spec  ::= method_spec | embedded_interface
 method_spec     ::= identifier "(" [ parameter_list ] ")" [ return_type ] statement_terminator
 effect_operation ::= identifier [ type_params ]
                      "(" [ parameter_list ] ")" [ return_type ] statement_terminator
-embedded_interface ::= identifier [ "[" type_arg_list "]" ] statement_terminator
+embedded_interface ::= qualified_name [ "[" type_arg_list "]" ] statement_terminator
 field_decl      ::= [ "private" ] identifier type_expr statement_terminator
 variant_decl    ::= [ "private" ] identifier [ "(" type_expr ")" ] statement_terminator
 ```
@@ -151,7 +159,7 @@ return_type     ::= type_expr
 effect_name     ::= named_type
 effect_set      ::= "[" [ effect_name { "," effect_name } ] "]"
 function_type   ::= "func" "(" [ type_list ] ")" [ return_type ]
-                    [ "uses" ( effect_set | identifier ) ]
+                    [ "uses" ( effect_set | qualified_name ) ]
 type_list       ::= type_expr { "," type_expr }
 ```
 
@@ -227,6 +235,8 @@ initializer.
 
 ## 5. Expressions
 
+Top-level test declarations are defined in [Testing](testing.md).
+
 ```ebnf
 expression       ::= logical_or
 logical_or       ::= logical_and { "||" logical_and }
@@ -250,13 +260,13 @@ primary          ::= int_lit
                    | string_lit
                    | unit_lit
                    | slice_conversion
-                   | identifier [ "[" type_arg_list "]" ]
+                   | qualified_name [ "[" type_arg_list "]" ]
                    | struct_literal
                    | handler_expr
                    | resume_expr
                    | "(" expression ")"
 argument_list    ::= expression { "," expression }
-struct_literal   ::= identifier "{" [ field_init { "," field_init } ] "}"
+struct_literal   ::= qualified_name "{" [ field_init { "," field_init } ] "}"
 slice_conversion ::= "[" "]" type_expr "(" expression "," expression ")"
 field_init       ::= identifier ":" expression
 handler_expr     ::= "handle" handler_body "with" handler_group
