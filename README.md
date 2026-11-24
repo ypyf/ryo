@@ -52,3 +52,5 @@ SDK remain external toolchain requirements.
 
 For compiler commands and options, see `ryo --help` and the
 [Compiler Contract](docs/compiler-contract.md).
+The standard library modules are described in the
+[Standard Library](docs/standard-library.md) specification.

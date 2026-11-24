@@ -239,9 +239,9 @@ directory layout or separate compiled artifacts. Toolchain implementations
 may use source files, compiler-supported implementations, or runtime support,
 provided imported declarations obey the module's public interface.
 
-Standard library APIs are distinct from language built-ins. Built-ins are
-available without an import and are defined by the language specification;
-standard library declarations are available through explicit module imports.
+Language built-ins are available without an import and are defined by the
+language specification. Standard library declarations are imported explicitly
+through `std/...` and are defined in [Standard Library](standard-library.md).
 The standard library may use compiler or runtime facilities internally.
 
 ## Resolution and Cycles

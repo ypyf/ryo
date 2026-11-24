@@ -158,11 +158,15 @@ aliasing rules apply to every nonzero-sized slice access.
 ## Allocation Example
 
 ```ryo
-func make_bytes(count usize) Result[[]u8, AllocationError] uses [Alloc] {
-    return alloc[u8](count)
+import "std/alloc"
+import "std/result"
+
+func make_bytes(count usize) result.Result[[]u8, alloc.AllocationError]
+    uses [alloc.Alloc] {
+    return alloc.alloc[u8](count)
 }
 
-func release_bytes(bytes []u8) uses [Alloc] {
-    free(bytes)
+func release_bytes(bytes []u8) uses [alloc.Alloc] {
+    alloc.free(bytes)
 }
 ```

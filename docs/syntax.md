@@ -75,8 +75,9 @@ type_arg_list  ::= type_expr { "," type_expr }
 ```
 
 `*T` is a pointer type. The pointee may itself be a compound type, for
-example `*[]T`. Core type names are listed in
-[Core Environment](core-environment.md).
+example `*[]T`. Primitive and built-in names are listed in
+[Core Environment](core-environment.md); standard library types are exported
+by the modules listed in [Standard Library](standard-library.md).
 An imported declaration may be named with `alias.Name`; import qualification
 is defined in [Modules](modules.md).
 

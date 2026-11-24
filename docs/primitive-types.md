@@ -160,7 +160,7 @@ and Byte Storage](string-and-byte-storage.md).
 
 ## 3. Core Declarations and Source Programs
 
-The core environment provides primitive declarations as predeclared library
+The core environment provides primitive declarations as predeclared core
 declarations. A primitive is available without an import and uses the ordinary
 type-name syntax.
 

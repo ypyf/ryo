@@ -28,8 +28,9 @@ valid UTF-8.
 `string` and every `Vec[T]` have different type identities. A `string` is not
 an alias for `Vec[u8]`, and a `Vec[u8]` is not a string value.
 
-Both names are supplied by the implicit [core environment](core-environment.md);
-they do not require a module import.
+`string` is a primitive type. `Vec[T]` is exported by `std/vec` and requires
+an import; source code refers to it through the module qualifier, such as
+`vec.Vec[T]`. Its declaration is summarized in [Standard Library](standard-library.md).
 
 ## 2. Value Semantics
 
