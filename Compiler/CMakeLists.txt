@@ -9,7 +9,6 @@ add_library(compiler
         src/primitives.cpp
         src/core.cpp
         src/semantic.cpp
-        src/borrow_checker.cpp
         src/ir.cpp
         src/mir_monomorphize.cpp
         src/debug_dump.cpp

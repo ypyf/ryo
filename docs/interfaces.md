@@ -8,7 +8,7 @@ Interface declaration grammar is defined in [Syntax](syntax.md).
 
 An interface contains method specifications and embedded interface names. It contains no fields and no method bodies. An interface declaration may declare type parameters; those parameters may occur in method parameter types, result types, and embedded-interface arguments. Each parameter may have an interface constraint. A constraint may refer to the parameter it constrains or to an earlier parameter in the same list. It may not refer to a later parameter. A method name occurs at most once in the complete method set. An embedded interface contributes all of its methods to the containing interface. Embedding an empty interface contributes no methods. `Copy` may be embedded; embedding it adds the compile-time `Copy` requirement and contributes no methods. An empty interface is valid and has an empty method set. Interface methods may declare one variadic parameter, but cannot declare type parameters. A variadic parameter must be the final parameter in its parameter list.
 
-Two specifications with the same method name are one method when their parameter and result types are identical, including variadic status and the element type of a variadic parameter. Parameter names do not participate in method identity. A variadic parameter `...T` and a non-variadic parameter `[]T` are different parameter types and do not form the same signature. `[]T` is not a type expression in the current language. Specifications with the same name and different signatures make the interface declaration invalid. An embedding cycle is a compile-time error.
+Two specifications with the same method name are one method when their parameter and result types are identical, including variadic status and the element type of a variadic parameter. Parameter names do not participate in method identity. A variadic parameter `...T` and a non-variadic parameter `[]T` are different parameter types and do not form the same signature. Specifications with the same name and different signatures make the interface declaration invalid. An embedding cycle is a compile-time error. Slice type and parameter rules are defined in [Pointers and Slices](pointers-and-slices.md).
 
 ```ryo
 type Readable interface {
@@ -51,6 +51,9 @@ type ReadWrite interface {
 
 An interface declaration introduces a named interface constraint. Its identity is determined by its declaration and, for a parameterized interface, its ordered type arguments. Every use of a parameterized interface supplies exactly one value type expression for each declared parameter; an interface name or constraint alias is not a type argument. Type arguments are substituted from left to right. Each argument is checked against its parameter's constraint after all earlier arguments have been substituted. The substituted arguments are then applied recursively to the interface method set and to every embedded interface before method satisfaction is checked.
 
+Effects use the same method-specification syntax but are distinct declarations.
+Their handler matching rules are defined in [Effect System](effect-system.md).
+
 A type parameter in an interface, function, or parameterized alias may refer to itself in a constraint, as in `T: Clone[T]`. Constraint checking records each active `(type, constraint)` obligation. Re-encountering the same active obligation does not recursively expand it; the instantiated interface's method set is still checked. A distinct unresolved constraint cycle is a compile-time error. An interface name is used as a compile-time constraint. An interface name may appear as an embedded interface name or as the target of a type alias. A type alias whose target is an interface declaration, an interface instantiation, or another constraint alias remains a constraint alias and cannot be used as a value type, field type, parameter type, result type, or type argument.
 
 F-bounded constraints are permitted. A self-reference such as `T: Clone[T]` is valid because `Clone` has no parameter constraint that recursively requires `T: Clone[T]`. The compiler resolves constraints with a finite obligation worklist:
@@ -82,8 +85,7 @@ structure; value receivers are available for every named value type. An
 omitted receiver variable name binds as `self`. Methods cannot declare type
 parameters or overload another method of the same named type and name. An alias
 cannot be a method receiver and has its target's methods; a new named type
-inherits no methods. Raw
-pointer types do not inherit their target's methods. Method lookup is separate
+inherits no methods. Pointer types do not inherit their target's methods. Method lookup is separate
 from free-function lookup: `read(x)` and `x.read()` resolve independently.
 
 A type satisfies an interface when its method set contains every method in the instantiated interface method set with an identical name, parameter list, and result type. The type being checked may be a concrete type or an in-scope type parameter. Satisfaction is implicit; no implementation declaration is written at the use site. For example, `T` satisfies `Clone[T]` when its method set contains `Clone() T`; `Wrapper[T]` requires `Clone() T` and `Get() T` after recursive embedding substitution.
@@ -101,7 +103,7 @@ When a method is called on a `&T` value, the selected receiver is `&T`. When it 
 Borrow receivers do not consume their Owner. Method receivers are evaluated
 before explicit arguments, which are then evaluated in source order.
 
-Method visibility is resolved in the file containing the call or constraint check. A private method participates in satisfaction only when the operation that requires satisfaction is in the same file as the private method's declaration. An interface declaration may not contain a method named `Drop`; such a declaration is a compile-time error. For a user-defined type, the compiler-recognized `func (T) Copy() {}` declaration establishes the `Copy` marker after the stored-value checks in Section 3.
+Method visibility is resolved in the file containing the call or constraint check. A private method participates in satisfaction only when the operation that requires satisfaction is in the same file as the private method's declaration. For a user-defined type, the compiler-recognized `func (T) Copy() {}` declaration establishes the `Copy` marker after the stored-value checks in Section 3.
 
 ## 3. The `Copy` Marker Interface
 
@@ -110,10 +112,10 @@ Method visibility is resolved in the file containing the call or constraint chec
 The following types satisfy `Copy` intrinsically:
 
 - all fixed-width integer primitives, `bool`, `string`, and `()`;
-- raw pointers;
+- pointers;
 - shared Borrow values `&T`.
 
-`&mut T` does not satisfy `Copy`. A user-defined structure, enum, or new named type satisfies `Copy` only when it declares the compiler-recognized marker method `func (T) Copy() {}`. The declaration is valid only when every stored value satisfies `Copy` and the type has no `Drop` method. A generic type parameter satisfies `Copy` only under a `T: Copy` constraint. The compiler checks the constraint after substitution. The marker method is not an ordinary interface method and is not callable.
+`&mut T` does not satisfy `Copy`. A user-defined structure, enum, or new named type satisfies `Copy` only when it declares the compiler-recognized marker method `func (T) Copy() {}`. The declaration is valid only when every stored value satisfies `Copy`. A generic type parameter satisfies `Copy` only under a `T: Copy` constraint. The compiler checks the constraint after substitution. The marker method is not an ordinary interface method and is not callable.
 
 ## 4. Static Interface Constraints
 

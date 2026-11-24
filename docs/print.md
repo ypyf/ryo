@@ -8,15 +8,10 @@ generic type parameters after instantiation.
 
 ## 1. Evaluation
 
-`print(value)` evaluates `value` exactly once, then reads it under a shared
-Borrow for the duration of printing. An Owned value is not moved or dropped by
-`print`; it remains usable after the call. A temporary value remains alive
-through the complete print and is then cleaned up in normal expression order.
-An `&mut T` operand is shared-reborrowed during the print, and its exclusive
-Borrow becomes usable again afterward. A moved or uninitialized operand is a
-compile-time error. The unit result contains no Borrow of its operand.
+`print(value)` evaluates `value` exactly once and formats the resulting value.
+The unit result contains no reference to its operand.
 
-`print` is resolved as the predeclared core operation. A package-level source
+`print` is resolved as the predeclared core operation. A module-level source
 declaration cannot replace it, and a local value cannot be called as `print`.
 
 ## 2. Structural Format
@@ -33,7 +28,7 @@ reflection. Values are formatted as follows:
 | `()` | `()` |
 | Top-level `string` | Its bytes without quotes; byte semantics are defined in [String and Byte Storage](string-and-byte-storage.md) |
 | Nested `string` | A quoted deterministic byte representation |
-| Raw pointer `*T` | Its address as `0x` followed by lowercase hexadecimal digits, without dereferencing |
+| Pointer `*T` | Its address as `0x` followed by lowercase hexadecimal digits, without dereferencing |
 | Borrow `&T` or `&mut T` | The referenced value, recursively formatted |
 | `Vec[T]` | `[element, element, ...]`, in index order |
 | Structure `T` | `T{field: value, field: value, ...}`, in field declaration order |
@@ -54,8 +49,8 @@ by [String and Byte Storage](string-and-byte-storage.md); it does not decode
 the value as Unicode. The debug representation is not required to parse as a
 Ryo expression.
 
-A raw pointer is never dereferenced by `print`, even when it points to a valid
-object; printing its address has no raw-pointer proof obligation. A Borrow is
+A pointer is never dereferenced by `print`, even when it points to a valid
+object; printing its address has no pointer proof obligation. A Borrow is
 different: it refers to a statically validated live source and is recursively
 read. The `0x` address is process-specific and is not stable across runs.
 
@@ -65,8 +60,7 @@ read. The `0x` address is process-specific and is not stable across runs.
 A write failure may leave a prefix of the output visible. `print` ignores the
 failure and returns `()`.
 
-Output may block, so calling `print` from a user `Drop` method is rejected by
-the ordinary Drop-effect rules.
+Output may block. Its effect and failure behavior are defined above.
 
 Nested Borrows are recursively dereferenced without cycle detection or a
 depth limit. A cycle or sufficiently deep value may exhaust the process stack.

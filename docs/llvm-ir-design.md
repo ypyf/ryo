@@ -1,47 +1,62 @@
 # Ryo LLVM IR Design
 
 LLVM lowering consumes only concrete MIR instances that have passed generic
-analysis, type substitution, concrete cleanup, Drop-glue, ABI preparation, and
-MIR verification. Generic MIR templates never reach LLVM. LLVM lowering
-preserves MIR control flow and source-language semantics; it does not perform
-monomorphization, infer types, resolve names, or repeat Owner, Borrow, or Drop
-analysis. MIR structure and verification are defined in [MIR Design](mir-design.md).
+analysis, type substitution, ABI preparation, and MIR verification. Generic
+MIR templates never reach LLVM. LLVM lowering preserves MIR control flow and
+source-language semantics; it does not perform monomorphization, infer types,
+resolve names, or repeat semantic analysis. MIR structure and verification are
+defined in [MIR Design](mir-design.md).
 
 ## 1. Target and Type Mapping
 
-One target configuration is selected for a compiler invocation. The default is the host target. `--target=<triple>` selects an explicit target. Supported architectures are `aarch64` (arm64) and `x86_64` (x86-64), each for macOS, Windows, and Linux triples. Other architectures are rejected. LLVM `DataLayout` is obtained from the selected target machine and defines pointer widths, alignments, and aggregate layout. Fixed-width integer primitives use the signedness and width specified by their definitions. `bool` has two logical values. The target layout, LLVM representation, and literal storage rules for `string` are defined in [String and Byte Storage](string-and-byte-storage.md). Every `Vec[T]` is an owned aggregate containing a pointer, length, and capacity. The zero-tuple has no runtime payload. The complete ownership and validation rules are defined in [String and Byte Storage](string-and-byte-storage.md).
+One target configuration is selected for a compiler invocation. The default is the host target. `--target=<triple>` selects an explicit target. Supported architectures are `aarch64` (arm64) and `x86_64` (x86-64), each for macOS, Windows, and Linux triples. Other architectures are rejected. LLVM `DataLayout` is obtained from the selected target machine and defines pointer widths, alignments, and aggregate layout. Fixed-width integer primitives use the signedness and width specified by their definitions. `bool` has two logical values. The target layout, LLVM representation, and literal storage rules for `string` are defined in [String and Byte Storage](string-and-byte-storage.md). `[]T` is a language-level slice type; its semantic model and source operations are defined in [Pointers and Slices](pointers-and-slices.md), while its backend representation is selected by the implementation. Every `Vec[T]` from `std/vec` is an owned aggregate containing a pointer, length, and capacity. The zero-tuple has no runtime payload. The complete ownership and validation rules are defined in [String and Byte Storage](string-and-byte-storage.md).
 
-Raw pointers, Borrow values, and Owned Heap handles use target pointers. Borrow dependency metadata is compile-time-only and is not stored in runtime values.
+Pointer values use target pointers. `[]T` uses the backend-selected
+representation described in [Pointers and Slices](pointers-and-slices.md); it is not required to have a
+fixed LLVM layout.
 
-Nonzero-sized Heap structures have stable addresses. Zero-sized objects do not require storage allocation; their nonzero, correctly aligned address may be shared with other zero-sized objects. An Owner's logical identity is maintained by MIR ownership state and is not derived from a zero-sized object's pointer. The compiler computes structure field offsets and alignments from LLVM storage types. A generated type-specific destruction function invokes user Drop, destroys Owned fields in reverse declaration order, then calls runtime `release(ptr)` only for nonzero storage.
+Nonzero-sized objects have stable addresses while live. Zero-sized objects do
+not require storage allocation; their nonzero, correctly aligned address may
+be shared with other zero-sized objects. The compiler computes structure field
+offsets and alignments from LLVM storage types.
 
 Each concrete enum instance has one logical `EnumLayout` containing variant
 identities, payload types, physical encodings, payload offsets and alignments,
-total size and alignment, and its generated destruction entry. The layout is
-created after generic type arguments are substituted and is not part of the
-generic Owner/Borrow proof. Its physical encoding uses an explicit or packed
+and total size and alignment. The layout is
+created after generic type arguments are substituted. Its physical encoding uses an explicit or packed
 discriminant, a proven niche, or no stored discriminant when every consumer can
 determine the active variant. The baseline encoding uses an explicit
-discriminant. Each layout change preserves construction, copying, Move,
-parameter transfer, return, switch, and destruction semantics.
+discriminant. Each layout change preserves construction, copying, parameter
+transfer, return, switch, and access semantics.
 
 ## 2. Internal Calling Convention
 
 Ryo functions use a private internal calling convention. Calls do not cross a foreign ABI. ABI classification uses the selected target triple and LLVM `DataLayout`; Ryo does not promise ABI stability across targets or compiler versions. Scalar and pointer parameters and results use direct LLVM values when the target convention permits.
 
-Copy aggregates with a target size no greater than two machine words are passed directly by value. Larger Copy parameters use LLVM `byval` storage. Owned parameters use writable pointers and transfer ownership to the callee. `&T` parameters use read-only pointers. `&mut T` parameters use exclusive pointers and may carry LLVM `noalias` when the verified Borrow facts prove exclusivity. Small Copy results use the target's direct LLVM return lowering. Large Copy results and Owned results use a caller-provided `sret` slot. The caller owns an `sret` result only after normal return.
+Small aggregates with a target size no greater than two machine words are
+passed directly by value. Larger aggregates use caller-provided storage. Small
+results use the target's direct LLVM return lowering; large results use a
+caller-provided `sret` slot.
 
-An enum parameter or result is classified using its Copy/Owned property, target size, target LLVM ABI, and `EnumLayout`. Copy enums follow the Copy aggregate rules above. Move-only and Owned enum parameters use writable pointers and transfer ownership. Large and Owned enum results use a hidden `sret` pointer. The compiler computes the classification once for each instantiated enum and target and uses it consistently at function definitions and call sites.
+An enum parameter or result is classified using its target size, target LLVM
+ABI, and `EnumLayout`. The compiler computes the classification once for each
+instantiated enum and target and uses it consistently at function definitions
+and call sites.
 
-Arguments are evaluated from left to right. An Owned argument transfers to the callee at its parameter position. The caller cleans values that were not transferred. The callee establishes the result before caller cleanup. Borrow dependency summaries do not change the LLVM signature.
+Arguments are evaluated from left to right. The callee establishes the result
+before returning to the caller.
 
 ## 3. MIR Lowering
 
 Each MIR block maps to an LLVM basic block, and each MIR edge maps to a branch or exception-handling edge. Address-free MIR values map to LLVM SSA values. MIR Slots map to entry-block allocas, Heap object fields, or enum payload storage according to their roots, projections, address-taking, and target layout. LLVM `mem2reg` and later optimization can promote eligible local storage.
 
-Move lowers to the representation copy or pointer transfer required by the type; the MIR source state is already invalidated by analysis. Drop and cleanup instructions lower to generated destruction calls and release calls in MIR order. Enum construction, tag tests, and destruction use the same `EnumLayout` mapping.
+Value transfer lowers to the representation copy required by the type. Enum
+construction, tag tests, and access use the same `EnumLayout` mapping.
 
-LLVM attributes are emitted only from verified MIR facts. Proven Borrow exclusivity may justify `noalias` attributes. Raw-pointer parameters receive no validity or alias attributes without a proof.
+LLVM attributes are emitted only from verified MIR facts. Pointer
+parameters receive no validity, alignment, dereferenceability, or alias
+attributes without a source-level proof. Pointer equality lowers to an address
+comparison and does not establish that either pointer can access an object.
 
 Signed division and remainder use a checked lowering path. A zero divisor
 transfers control to the language panic path before `sdiv` or `srem`. The
@@ -58,19 +73,22 @@ the remaining bytes. After a failed write, it makes no further output calls.
 The source-level contract is defined in [Print](print.md); the linked runtime
 interface is defined in [Runtime](runtime.md).
 
-The panic terminator lowers to a non-returning runtime abort call and executes
-no pending cleanup.
+The panic terminator lowers to a non-returning runtime abort call.
 
 ## 4. Runtime Calls
 
-Generated code calls the functions defined in [Runtime](runtime.md). LLVM
-lowering supplies only nonzero sizes to `ryo_alloc`; for a zero-sized object it
-uses a nonzero, correctly aligned integer-to-pointer sentinel. Generated
-destruction calls `ryo_release` only for nonzero storage. Allocation failure
-observability follows [Undefined Behavior and Optimization](undefined-behavior-and-optimization.md#23-drop-and-allocation).
+Generated code calls the functions defined in [Runtime](runtime.md). The
+byte-level allocation lowering is specified in [Allocation](allocation.md);
+slice construction and zero-sized element handling are specified in
+[Pointers and Slices](pointers-and-slices.md).
 
 ## 5. LLVM Verification
 
 LLVM verification runs after lowering and after each optimization pipeline. It checks LLVM structural validity; it does not replace MIR verification or source-language analysis. LLVM attributes and metadata cannot make an invalid MIR operation valid.
 
-Optimizations preserve defined values, evaluation order, allocation-failure and runtime-fatal behavior, panic-mode behavior, cleanup execution, user Drop count and order, reverse field destruction, stable object addresses, logical enum values, and valid Borrow and raw-pointer accesses. Enum physical representation changes use one consistent `EnumLayout` transformation. Permitted and forbidden transformations are defined in [Undefined Behavior and Optimization](undefined-behavior-and-optimization.md).
+Optimizations preserve defined values, evaluation order, allocation-failure
+and runtime-fatal behavior, panic-mode behavior, stable object addresses,
+logical enum values, and valid pointer accesses.
+Enum physical representation changes use one consistent `EnumLayout`
+transformation. Permitted and forbidden transformations are defined in
+[Undefined Behavior and Optimization](undefined-behavior-and-optimization.md).

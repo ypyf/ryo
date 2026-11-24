@@ -4,9 +4,8 @@
 
 `panic()` is a built-in function with type `Never`. It accepts no arguments and has no result value. Evaluation terminates normal control flow at the call site. No source-level handler or recovery operation is defined.
 
-`panic()` terminates the process immediately without running pending `Drop`
-methods or other cleanup actions. Normal returns and other non-panic exits
-retain their defined cleanup behavior.
+`panic()` terminates the process immediately. It does not run deferred source
+operations; operations already executed before the call retain their effects.
 
 The following checked failures invoke the same `panic()` behavior:
 

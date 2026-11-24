@@ -1,0 +1,4 @@
+type Option[T] enum {
+    Some(T)
+    None
+}

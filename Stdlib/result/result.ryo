@@ -1,0 +1,4 @@
+type Result[T, E] enum {
+    Ok(T)
+    Err(E)
+}

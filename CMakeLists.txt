@@ -66,3 +66,7 @@ add_subdirectory(vendor)
 add_subdirectory(Runtime)
 add_subdirectory(Compiler)
 add_subdirectory(Main)
+
+file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/"
+    DESTINATION "${CMAKE_BINARY_DIR}/share/std")
+install(DIRECTORY Stdlib/ DESTINATION share/std)

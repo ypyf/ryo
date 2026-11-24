@@ -1,33 +1,66 @@
-file(MAKE_DIRECTORY "${TEST_ROOT}/package")
-file(WRITE "${TEST_ROOT}/package/main.ryo" "package main\nfunc main() {}\n")
+file(MAKE_DIRECTORY "${TEST_ROOT}/project")
+file(MAKE_DIRECTORY "${TEST_ROOT}/project/server")
+file(MAKE_DIRECTORY "${TEST_ROOT}/project/shared")
+file(WRITE "${TEST_ROOT}/project/ryo.toml" "name = \"cli-test\"\n")
+file(WRITE "${TEST_ROOT}/project/main.ryo" "func main() { print(1) }\n")
+file(WRITE "${TEST_ROOT}/project/server/main.ryo"
+    "import \"shared\"\nfunc main() { print(shared.value()) }\n")
+file(WRITE "${TEST_ROOT}/project/shared/shared.ryo"
+    "func value() i64 { return 73 }\n")
 
-execute_process(COMMAND "${RYO}" compile "${TEST_ROOT}/package"
-    -o "${TEST_ROOT}/main.o" RESULT_VARIABLE status ERROR_VARIABLE diagnostic)
+execute_process(COMMAND "${RYO}" help
+    RESULT_VARIABLE status OUTPUT_VARIABLE help_text ERROR_VARIABLE diagnostic)
+if(NOT status EQUAL 0)
+    message(FATAL_ERROR "ryo help failed: ${diagnostic}")
+endif()
+foreach(required_text
+        "[entry-module]"
+        "Compile this directory as the entry module"
+        "path is relative to the current working"
+        "default: ."
+        "End options; pass remaining arguments to")
+    string(FIND "${help_text}" "${required_text}" found)
+    if(found EQUAL -1)
+        message(FATAL_ERROR "ryo help is missing: ${required_text}")
+    endif()
+endforeach()
+
+execute_process(COMMAND "${RYO}" compile -o "${TEST_ROOT}/main.o"
+    WORKING_DIRECTORY "${TEST_ROOT}/project"
+    RESULT_VARIABLE status ERROR_VARIABLE diagnostic)
 if(NOT status EQUAL 0 OR NOT EXISTS "${TEST_ROOT}/main.o")
     message(FATAL_ERROR "ryo compile failed: ${diagnostic}")
 endif()
 
-execute_process(COMMAND "${RYO}" compile "${TEST_ROOT}/package"
+execute_process(COMMAND "${RYO}" compile
     --emit=llvm-ir -o "${TEST_ROOT}/main.ll"
+    WORKING_DIRECTORY "${TEST_ROOT}/project"
     RESULT_VARIABLE status ERROR_VARIABLE diagnostic)
 if(NOT status EQUAL 0 OR NOT EXISTS "${TEST_ROOT}/main.ll")
     message(FATAL_ERROR "ryo compile --emit=llvm-ir failed: ${diagnostic}")
 endif()
 
-execute_process(COMMAND "${RYO}" build "${TEST_ROOT}/package"
-    -o "${TEST_ROOT}/program" RESULT_VARIABLE status ERROR_VARIABLE diagnostic)
+execute_process(COMMAND "${RYO}" build -o "${TEST_ROOT}/program"
+    WORKING_DIRECTORY "${TEST_ROOT}/project"
+    RESULT_VARIABLE status ERROR_VARIABLE diagnostic)
 if(NOT status EQUAL 0 OR NOT EXISTS "${TEST_ROOT}/program")
     message(FATAL_ERROR "ryo build failed: ${diagnostic}")
 endif()
 
-file(MAKE_DIRECTORY "${TEST_ROOT}/invalid")
-file(WRITE "${TEST_ROOT}/invalid/main.ryo"
-    "package main\ntype Item struct { id int }\nfunc main() { first := Item{id: 1}; second := first; print(first) }\n")
-
-execute_process(COMMAND "${RYO}" compile "${TEST_ROOT}/invalid" --dump-on-error
+execute_process(COMMAND "${RYO}" compile ./server
+    -o "${TEST_ROOT}/server.o"
+    WORKING_DIRECTORY "${TEST_ROOT}/project"
     RESULT_VARIABLE status ERROR_VARIABLE diagnostic)
-string(FIND "${diagnostic}" "Ryo MIR stage=" dump_position)
-if(status EQUAL 0 OR dump_position EQUAL -1)
-    message(FATAL_ERROR "--dump-on-error did not emit MIR: ${diagnostic}")
+if(NOT status EQUAL 0 OR NOT EXISTS "${TEST_ROOT}/server.o")
+    message(FATAL_ERROR "ryo compile ./server failed: ${diagnostic}")
+endif()
+
+file(MAKE_DIRECTORY "${TEST_ROOT}/standalone")
+file(WRITE "${TEST_ROOT}/standalone/main.ryo" "func main() { print(7) }\n")
+execute_process(COMMAND "${RYO}" run
+    WORKING_DIRECTORY "${TEST_ROOT}/standalone"
+    RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE diagnostic)
+if(NOT status EQUAL 0 OR NOT output STREQUAL "7\n")
+    message(FATAL_ERROR "standalone ryo run failed: ${diagnostic}; output=${output}")
 endif()
 
