@@ -76,7 +76,7 @@ SDK, headers, libraries, and linker.
 The installed runtime source is located at:
 
 ```text
-<prefix>/share/ryo/runtime/ryo_runtime.cpp
+<prefix>/share/runtime/ryo_runtime.cpp
 ```
 
 The compiler expects this path relative to its installed executable. Runtime

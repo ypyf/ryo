@@ -57,7 +57,7 @@ are defined in [String and Byte Storage](string-and-byte-storage.md). No
 additional source-level structure fields, constructors, or methods are
 defined here beyond the linked library contracts.
 
-## `std/alloc`
+## `std/mem`
 
 This module exports the byte-level `Alloc` effect, the `HeapAlloc` handler
 value, the `AllocationError` enum, and the generic `alloc` and `free`

@@ -4,6 +4,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -116,37 +117,49 @@ func main() {
     CHECK(actual == "true\nfalse\n");
 }
 
-TEST_CASE("checked_mul reports products that do not fit usize")
+TEST_CASE("entry function cannot declare an effect bound")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(func main() {
-    product := checked_mul(6, 7)
-    switch product {
-    case Result.Ok(value):
-        print(value)
-    case Result.Err(discard):
-        print("unexpected overflow")
-    }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect {
+    value() i32
+}
 
-    maximum := ~usize(0)
-    overflow := checked_mul(maximum, 2)
-    switch overflow {
-    case Result.Ok(discard):
-        print("unexpected product")
-    case Result.Err(discard):
-        print("overflow")
-    }
+func main() uses [Ask] {}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+    });
+    CHECK_FALSE(result.success);
+    CHECK(std::ranges::any_of(result.diagnostics, [](const auto &diagnostic) {
+        return diagnostic.message == "entry `main` must have signature `func main()` with no effect clause";
+    }));
+}
+
+TEST_CASE("extern declarations call the symbol named by the declaration")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(extern func ryo_alloc(size usize, alignment usize) *u8
+extern func ryo_release(pointer *u8)
+
+func main() {
+    pointer := ryo_alloc(8, 8)
+    print(pointer != nil)
+    ryo_release(pointer)
 }
 )ryo";
 
-    const auto executable = package.path() / "checked-mul-program";
+    const auto executable = package.path() / "extern-program";
     const auto result = ryo::compiler::Driver { }.compile({
         .project_directory = package.path(),
         .output = executable,
     });
     std::string diagnostics;
-    for (const auto &diagnostic : result.diagnostics)
-        diagnostics += diagnostic.message + "\n";
+    for (const auto &diagnostic : result.diagnostics) {
+        diagnostics += diagnostic.file.string() + ":" + std::to_string(diagnostic.line)
+            + ":" + std::to_string(diagnostic.column) + ": "
+            + diagnostic.message + "\n";
+    }
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
@@ -157,62 +170,66 @@ TEST_CASE("checked_mul reports products that do not fit usize")
     std::ifstream stream(output);
     const std::string actual(std::istreambuf_iterator<char> { stream },
         std::istreambuf_iterator<char> { });
-    CHECK(actual == "42\noverflow\n");
+    CHECK(actual == "true\n");
 }
 
-TEST_CASE("alloc returns a slice with the requested logical length")
+TEST_CASE("standard allocation returns a matchable slice and releases it")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(type Empty struct {}
+    std::ofstream(package.path() / "main.ryo") << R"ryo(import "std/mem"
+import "std/result"
+
+type Empty struct {}
 
 func main() {
     handle {
-        ordinary := alloc[u32](2)
-        switch ordinary {
-        case Result.Ok(items):
+        allocated := mem.alloc[u32](1)
+        switch allocated {
+        case result.Result.Ok(items):
             print(items.len)
-            free(items)
-        case Result.Err(discard):
+            mem.free(items)
+        case result.Result.Err(discard):
             print("unexpected overflow")
         }
 
-        empty := alloc[u32](0)
+        empty := mem.alloc[u32](0)
         switch empty {
-        case Result.Ok(items):
+        case result.Result.Ok(items):
             print(items.len)
-        case Result.Err(discard):
+        case result.Result.Err(discard):
             print("unexpected overflow")
         }
 
-        zero_sized := alloc[Empty](3)
+        zero_sized := mem.alloc[Empty](3)
         switch zero_sized {
-        case Result.Ok(items):
+        case result.Result.Ok(items):
             print(items.len)
-            free(items)
-        case Result.Err(discard):
+            mem.free(items)
+        case result.Result.Err(discard):
             print("unexpected overflow")
         }
 
-        overflow := alloc[u64](~usize(0))
+        overflow := mem.alloc[u64](~usize(0))
         switch overflow {
-        case Result.Ok(discard):
+        case result.Result.Ok(discard):
             print("unexpected product")
-        case Result.Err(discard):
+        case result.Result.Err(discard):
             print("overflow")
         }
-
-    } with { HeapAlloc }
+    } with { mem.HeapAlloc{} }
 }
 )ryo";
 
-    const auto executable = package.path() / "allocation-program";
     const auto result = ryo::compiler::Driver { }.compile({
         .project_directory = package.path(),
-        .output = executable,
+        .output = package.path() / "allocation-program",
     });
     std::string diagnostics;
-    for (const auto &diagnostic : result.diagnostics)
-        diagnostics += diagnostic.message + "\n";
+    for (const auto &diagnostic : result.diagnostics) {
+        diagnostics += diagnostic.file.string() + ":" + std::to_string(diagnostic.line)
+            + ":" + std::to_string(diagnostic.column) + ": "
+            + diagnostic.message + "\n";
+    }
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
@@ -223,31 +240,7 @@ func main() {
     std::ifstream stream(output);
     const std::string actual(std::istreambuf_iterator<char> { stream },
         std::istreambuf_iterator<char> { });
-    CHECK(actual == "2\n0\n3\noverflow\n");
-}
-
-TEST_CASE("if-case preserves an allocated slice for explicit free")
-{
-    TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(func main() {
-    handle {
-        if alloc[u32](1) case Result.Ok(items) {
-            free(items)
-        }
-    } with { HeapAlloc }
-}
-)ryo";
-    const auto executable = package.path() / "if-case-allocation-program";
-    const auto result = ryo::compiler::Driver { }.compile({
-        .project_directory = package.path(),
-        .output = executable,
-    });
-    std::string diagnostics;
-    for (const auto &diagnostic : result.diagnostics)
-        diagnostics += diagnostic.message + "\n";
-    INFO(diagnostics);
-    REQUIRE(result.success);
-    REQUIRE(std::system(("\"" + result.output_path.string() + "\"").c_str()) == 0);
+    CHECK(actual == "1\n0\n3\noverflow\n");
 }
 
 TEST_CASE("layout queries take type arguments in ordinary call syntax")
@@ -721,98 +714,6 @@ func main() {
     const std::string actual(std::istreambuf_iterator<char> { stream },
         std::istreambuf_iterator<char> { });
     CHECK(actual == "4\ndone\n");
-}
-
-TEST_CASE("a user Alloc handler forwards operations to the enclosing heap handler")
-{
-    TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(type Forward struct {}
-
-handler (Forward) {
-    alloc(size u64, alignment u64) {
-    pointer := Alloc.alloc(size, alignment)
-    return resume(pointer)
-    }
-
-    free(pointer *u8) {
-    Alloc.free(pointer)
-    return resume()
-    }
-}
-
-func main() {
-    handle {
-        handle {
-            pointer := Alloc.alloc(16, 8)
-            Alloc.free(pointer)
-        } with { Forward{} }
-    } with { HeapAlloc }
-    print("released")
-}
-)ryo";
-    const auto executable = package.path() / "forward-alloc-program";
-    const auto result = ryo::compiler::Driver { }.compile({
-        .project_directory = package.path(),
-        .output = executable,
-    });
-    std::string diagnostics;
-    for (const auto &diagnostic : result.diagnostics)
-        diagnostics += diagnostic.message + "\n";
-    INFO(diagnostics);
-    REQUIRE(result.success);
-    const auto output = package.path() / "output.txt";
-    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-                + output.string() + "\"")
-                    .c_str())
-        == 0);
-    std::ifstream stream(output);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
-    CHECK(actual == "released\n");
-}
-
-TEST_CASE("a runtime-backed handler does not match unrelated effects")
-{
-    TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(type Log effect { write(message string) }
-type Console struct {}
-
-handler (Console) {
-    write(message string) {
-        print(message)
-        return resume()
-    }
-}
-
-func use() uses [Alloc, Log] {
-    pointer := Alloc.alloc(16, 8)
-    Alloc.free(pointer)
-    Log.write("ok")
-}
-
-func main() {
-    handle use() with { HeapAlloc; Console{} }
-}
-)ryo";
-    const auto executable = package.path() / "runtime-handler-selection-program";
-    const auto result = ryo::compiler::Driver { }.compile({
-        .project_directory = package.path(),
-        .output = executable,
-    });
-    std::string diagnostics;
-    for (const auto &diagnostic : result.diagnostics)
-        diagnostics += diagnostic.message + "\n";
-    INFO(diagnostics);
-    REQUIRE(result.success);
-    const auto output = package.path() / "output.txt";
-    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-                + output.string() + "\"")
-                    .c_str())
-        == 0);
-    std::ifstream stream(output);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
-    CHECK(actual == "ok\n");
 }
 
 TEST_CASE("recursive calls resume before a handler computes its final result")

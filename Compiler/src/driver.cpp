@@ -284,8 +284,17 @@ void set_source_location(Diagnostic &diagnostic)
         reinterpret_cast<void *>(&runtime_source));
     if (executable.empty())
         return std::nullopt;
-    return path(executable).parent_path().parent_path() / "share" / "ryo" / "runtime"
+    return path(executable).parent_path().parent_path() / "share" / "runtime"
         / "ryo_runtime.cpp";
+}
+
+[[nodiscard]] std::optional<path> standard_library_directory()
+{
+    const auto executable = llvm::sys::fs::getMainExecutable("",
+        reinterpret_cast<void *>(&standard_library_directory));
+    if (executable.empty())
+        return std::nullopt;
+    return path(executable).parent_path().parent_path() / "share" / "std";
 }
 
 [[nodiscard]] path default_executable_path(const path &entry_directory,
@@ -408,6 +417,7 @@ CompileResult Driver::compile(const CompileOptions &options) const
     std::map<std::string, path> module_directories { { *entry_key, entry_directory } };
     std::map<std::string, std::vector<std::string>> module_edges;
     std::unordered_set<std::string> scanned_modules;
+    const auto standard_library = standard_library_directory();
     while (true) {
         const auto module = std::find_if(module_directories.begin(), module_directories.end(),
             [&](const auto &entry) { return !scanned_modules.contains(entry.first); });
@@ -460,7 +470,51 @@ CompileResult Driver::compile(const CompileOptions &options) const
             std::unordered_set<std::string> imported_resolved_paths;
             for (auto &import : parsed.source->imports) {
                 if (import.path == "std" || import.path.starts_with("std/")) {
-                    result.diagnostics.push_back(error("standard library module is not provided by this toolchain: `" + import.path + "`", file, 0, 0, source_text, import.span));
+                    const auto normalized = validate_local_module_path(import.path);
+                    if (!standard_library.has_value() || !normalized.has_value()
+                        || *normalized == "std") {
+                        result.diagnostics.push_back(error("standard library module is not provided by this toolchain: `" + import.path + "`", file, 0, 0, source_text, import.span));
+                        continue;
+                    }
+                    if (!imported_paths.insert(*normalized).second) {
+                        result.diagnostics.push_back(error("module imported more than once in this file: `" + *normalized + "`", file, 0, 0, source_text, import.span));
+                        continue;
+                    }
+                    const auto alias = import.alias.value_or(normalized->substr(normalized->find_last_of('/') + 1));
+                    if (!aliases.insert(alias).second)
+                        result.diagnostics.push_back(error("duplicate import alias `" + alias + "`", file, 0, 0, source_text, import.span));
+                    std::error_code standard_ec;
+                    const auto standard_root = std::filesystem::canonical(*standard_library, standard_ec);
+                    auto target = *standard_library / path(normalized->substr(4));
+                    bool invalid_entry = static_cast<bool>(standard_ec);
+                    auto current = *standard_library;
+                    for (const auto &component : path(normalized->substr(4))) {
+                        current /= component;
+                        const auto status = std::filesystem::symlink_status(current, standard_ec);
+                        if (standard_ec || std::filesystem::is_symlink(status)
+                            || !std::filesystem::is_directory(status)) {
+                            invalid_entry = true;
+                            break;
+                        }
+                    }
+                    const auto resolved = invalid_entry ? path { }
+                        : std::filesystem::canonical(target, standard_ec);
+                    if (invalid_entry || standard_ec
+                        || std::mismatch(standard_root.begin(), standard_root.end(),
+                            resolved.begin(), resolved.end()).first != standard_root.end()) {
+                        result.diagnostics.push_back(error("standard library module is not provided by this toolchain: `" + import.path + "`", file, 0, 0, source_text, import.span));
+                        continue;
+                    }
+                    const auto actual_key = *normalized;
+                    import.resolved_module_path = actual_key;
+                    if (!imported_resolved_paths.insert(actual_key).second) {
+                        result.diagnostics.push_back(error("module imported more than once in this file: `" + actual_key + "`", file, 0, 0, source_text, import.span));
+                        continue;
+                    }
+                    module_edges[module_key].push_back(actual_key);
+                    const auto [found, inserted] = module_directories.emplace(actual_key, resolved);
+                    if (!inserted && found->second != resolved)
+                        result.diagnostics.push_back(error("module path resolves inconsistently", file, 0, 0, source_text, import.span));
                     continue;
                 }
                 const auto normalized = validate_local_module_path(import.path);
@@ -607,102 +661,6 @@ CompileResult Driver::compile(const CompileOptions &options) const
     }
     if (!result.diagnostics.empty()) return result;
 
-    static constexpr std::string_view core_source = R"ryo(
-type Result[T, E] enum {
-    Ok(T)
-    Err(E)
-}
-
-type AllocationError enum {
-    Overflow
-}
-
-func checked_mul(a usize, b usize) Result[usize, ()] {
-    if b == 0 {
-        return Result[usize, ()].Ok(0)
-    }
-    if a > (~usize(0) / b) {
-        return Result[usize, ()].Err(())
-    }
-    return Result[usize, ()].Ok(a * b)
-}
-
-func alloc[T](count usize) Result[[]T, AllocationError] uses [Alloc] {
-    if count == 0 {
-        return Result[[]T, AllocationError].Ok([]T(nil, 0))
-    }
-    element_size := sizeof(T)
-    if element_size == 0 {
-        return Result[[]T, AllocationError].Ok([]T(nil, count))
-    }
-    product := checked_mul(element_size, count)
-    switch product {
-    case Result.Ok(byte_count):
-        pointer := Alloc.alloc(byte_count, alignof(T))
-        return Result[[]T, AllocationError].Ok([]T(ptr_cast[*T](pointer), count))
-    case Result.Err(discard):
-        return Result[[]T, AllocationError].Err(AllocationError.Overflow)
-    }
-}
-
-func free[T](items []T) uses [Alloc] {
-    if items.len == 0 {
-        return
-    }
-    if sizeof(T) == 0 {
-        return
-    }
-    Alloc.free(ptr_cast[*u8](items.ptr))
-}
-)ryo";
-    const auto core_lexed = Lexer { }.lex(core_source);
-    auto core_parsed = core_lexed.diagnostics.empty()
-        ? parse(core_lexed.tokens)
-        : ParseResult { };
-    if (!core_lexed.diagnostics.empty() || !core_parsed.source.has_value()) {
-        std::string message = "invalid embedded core library source";
-        if (!core_lexed.diagnostics.empty())
-            message += ": " + core_lexed.diagnostics.front().message;
-        else if (!core_parsed.diagnostics.empty()) {
-            const auto &diagnostic = core_parsed.diagnostics.front();
-            message += " at " + std::to_string(diagnostic.line) + ":"
-                + std::to_string(diagnostic.column) + ": " + diagnostic.message;
-            std::size_t line_begin = 0;
-            for (std::size_t line = 1; line < diagnostic.line; ++line) {
-                line_begin = core_source.find('\n', line_begin) + 1;
-            }
-            const auto line_end = core_source.find('\n', line_begin);
-            message += " near `" + std::string(core_source.substr(line_begin, line_end == std::string_view::npos ? core_source.size() - line_begin : line_end - line_begin)) + "`";
-        }
-        result.diagnostics.push_back(error(std::move(message)));
-        return result;
-    }
-    std::unordered_set<std::string> declared_names;
-    for (const auto &file : parsed_files) {
-        for (const auto &declaration : file.declarations) {
-            if (const auto *type = std::get_if<TypeDecl>(&declaration.value))
-                declared_names.insert(type->name);
-            else if (const auto *effect = std::get_if<EffectDecl>(&declaration.value))
-                declared_names.insert(effect->name);
-            else if (const auto *function = std::get_if<FuncDecl>(&declaration.value);
-                function != nullptr && !function->receiver.has_value())
-                declared_names.insert(function->name);
-        }
-    }
-    std::erase_if(core_parsed.source->declarations, [&](const TopDecl &declaration) {
-        const auto name = std::visit([](const auto &value) { return value.name; },
-            declaration.value);
-        return declared_names.contains(name);
-    });
-    core_parsed.source->file_index = parsed_files.size();
-    parsed_files.push_back(std::move(*core_parsed.source));
-    files.push_back(root / "<core>");
-    source_texts.push_back(std::make_shared<const std::string>(core_source));
-
-    if (!result.diagnostics.empty()) {
-        return result;
-    }
-
     const auto semantic = SemanticAnalyzer { parsed_files }.analyze();
     if (options.emit_hir)
         result.debug_output = dump_hir(semantic.hir_program);
@@ -763,6 +721,19 @@ func free[T](items []T) uses [Alloc] {
     for (const auto &diagnostic : collect_monomorphized_mir(mir)) {
         result.diagnostics.push_back(error(diagnostic, root));
     }
+    if (!result.diagnostics.empty())
+        return result;
+
+    const auto concrete_verification = MirVerifier { }.verify(mir);
+    for (const auto &diagnostic : concrete_verification.diagnostics) {
+        const auto file = diagnostic.span.file_index < files.size()
+            ? files[diagnostic.span.file_index]
+            : root;
+        result.diagnostics.push_back(error(diagnostic.message, file));
+    }
+    const auto concrete_analysis = verify_mir_analysis(mir, true);
+    for (const auto &diagnostic : concrete_analysis.diagnostics)
+        result.diagnostics.push_back(error(diagnostic.message, root));
     if (!result.diagnostics.empty())
         return result;
 

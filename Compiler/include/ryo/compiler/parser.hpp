@@ -139,12 +139,6 @@ struct Parameter {
     SourceSpan span;
 };
 
-struct NativeImplementation {
-    std::string symbol;
-    std::vector<std::size_t> argument_indices;
-    bool returns_value = false;
-};
-
 struct TypeDecl {
     enum class Kind {
         Struct,
@@ -177,7 +171,7 @@ struct FuncDecl {
     std::vector<StmtPtr> body;
     bool is_handler = false;
     std::optional<std::vector<TypeExpr>> uses;
-    std::optional<NativeImplementation> native_implementation;
+    std::optional<std::string> external_symbol;
     SourceSpan span;
 };
 

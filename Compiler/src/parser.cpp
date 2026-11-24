@@ -167,6 +167,14 @@ private:
     bool parse_top_decl(SourceFile &source)
     {
         bool is_private = consume("private");
+        bool external_decl = false;
+        if (consume("extern")) {
+            external_decl = true;
+            if (!at("func")) {
+                report("expected `func` after external symbol");
+                return false;
+            }
+        }
         if (at("type")) {
             std::size_t after_name = position_ + 2;
             if (after_name < tokens_.size() && tokens_[after_name].lexeme == "[") {
@@ -189,8 +197,10 @@ private:
             return true;
         }
         if (at("func")) {
-            auto function = parse_func_decl(is_private);
+            auto function = parse_func_decl(is_private, external_decl);
             if (!function.has_value()) return false;
+            if (external_decl)
+                function->external_symbol = function->name;
             source.declarations.push_back(TopDecl { std::move(*function) });
             return true;
         }
@@ -430,7 +440,7 @@ private:
         return declaration;
     }
 
-    std::optional<FuncDecl> parse_func_decl(bool is_private)
+    std::optional<FuncDecl> parse_func_decl(bool is_private, bool external = false)
     {
         const auto start = current();
         expect("func");
@@ -502,7 +512,7 @@ private:
         if (!expect(")")) {
             return std::nullopt;
         }
-        if (!at("{") && !at("uses")) {
+        if (!at("{") && !at("uses") && !at(";") && !at(TokenKind::Semicolon)) {
             auto return_type = parse_type();
             if (!return_type.has_value()) {
                 return std::nullopt;
@@ -521,11 +531,16 @@ private:
             if (!expect("]")) return std::nullopt;
             declaration.uses = std::move(effects);
         }
-        auto body = parse_block();
-        if (!body.has_value()) {
-            return std::nullopt;
+        if (external) {
+            if (!consume_terminator())
+                return std::nullopt;
+        } else {
+            auto body = parse_block();
+            if (!body.has_value()) {
+                return std::nullopt;
+            }
+            declaration.body = std::move(*body);
         }
-        declaration.body = std::move(*body);
         declaration.span = span_from(start);
         return declaration;
     }
@@ -945,7 +960,7 @@ private:
         if (consume(".")) {
             first_member = take_name();
             if (!first_member.has_value()) return std::nullopt;
-            if (at("[") || lookahead(1).lexeme == ".") {
+            if (at("[") || at(".")) {
                 enum_type.name += "." + *first_member;
                 has_qualified_type_name = true;
             }

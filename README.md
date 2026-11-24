@@ -41,7 +41,7 @@ The install contains:
 
 ```text
 <prefix>/bin/ryo
-<prefix>/share/ryo/runtime/ryo_runtime.cpp
+<prefix>/share/runtime/ryo_runtime.cpp
 ```
 
 Keep this directory layout intact when distributing or moving the compiler.

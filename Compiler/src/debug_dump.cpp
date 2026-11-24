@@ -554,9 +554,6 @@ std::string dump_mir(const MirProgram &program, MirDumpStage stage,
                 if (instruction.opcode == MirOpcode::Perform) {
                     if (instruction.static_handler.has_value())
                         out << " static-handler=#" << *instruction.static_handler;
-                    if (instruction.static_native_implementation.has_value())
-                        out << " native="
-                            << instruction.static_native_implementation->symbol;
                 }
                 if (instruction.opcode == MirOpcode::HandleBegin) {
                     out << " handlers=" << instruction.handler_bindings.size();
@@ -565,8 +562,7 @@ std::string dump_mir(const MirProgram &program, MirDumpStage stage,
                             << ":" << binding.operations.size();
                     for (const auto &binding : instruction.handler_bindings)
                         for (const auto &operation : binding.operations)
-                            out << " " << operation.name
-                                << (operation.native_implementation.has_value() ? "[native]" : "");
+                            out << " " << operation.name;
                 }
                 if (instruction.opcode == MirOpcode::Perform && instruction.effect_type.has_value())
                     out << " effect#" << *instruction.effect_type << "."

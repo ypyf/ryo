@@ -182,7 +182,6 @@ struct HandlerBinding {
     struct Operation {
         std::string name;
         FunctionId function = 0;
-        std::optional<NativeImplementation> native_implementation;
     };
     TypeId effect_type = 0;
     std::size_t entry = 0;
@@ -263,6 +262,7 @@ struct HIRFunction {
     std::vector<NodeId> body;
     bool is_private = false;
     bool is_handler = false;
+    std::optional<std::string> external_symbol;
     SourceSpan span;
 };
 
@@ -419,7 +419,6 @@ struct MirInstruction {
     std::optional<std::string> effect_operation;
     std::optional<TypeId> effect_type;
     std::optional<FunctionId> static_handler;
-    std::optional<NativeImplementation> static_native_implementation;
     std::optional<TypeId> continuation_result_type;
     std::optional<NodeId> handler_scope;
     std::vector<HandlerBinding> handler_bindings;
@@ -504,6 +503,7 @@ struct MirFunction {
     std::string name;
     bool has_receiver = false;
     bool is_handler = false;
+    std::optional<std::string> external_symbol;
     bool has_continuation = false;
     std::vector<std::string> type_parameters;
     std::vector<std::optional<TypeExpr>> type_parameter_constraints;

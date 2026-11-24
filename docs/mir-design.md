@@ -72,6 +72,13 @@ operations, receiver modes, call targets, and source spans are explicit. A
 generic call records the callee declaration and its type-argument expressions;
 it does not require a concrete function body at this stage.
 
+Generic MIR verification checks type consistency of the lowered template:
+operand and result types, storage types, call signatures, symbolic
+substitutions, and predicates required by operations. This verifies that
+lowering preserved HIR's checked meaning; it does not repeat source name
+resolution or infer types from source syntax. A mismatch is a compilation
+error and cannot be deferred to LLVM lowering.
+
 The compiler processes generic MIR in two phases. The first phase analyzes each
 template once:
 
@@ -95,7 +102,9 @@ by the selected entry points and reachable calls:
    its reachable calls.
 5. Resolve concrete type properties, field and enum layouts, and target ABI
    classification for the instance.
-6. Verify the concrete instance, then pass it to LLVM lowering.
+6. Run final verification on the substituted instance, including concrete
+   operation and call types, predicates, layouts, and ABI facts.
+7. Pass the instance to LLVM lowering only if final verification succeeds.
 
 If an instance is requested recursively, the cache entry is created before its
 body is expanded; recursive calls therefore refer to the same instance. A
@@ -103,6 +112,9 @@ completed generic summary is reused as a proven analysis result after
 substitution. Generic effect and pointer analyses are not rerun from scratch
 for every concrete instance; concrete verification checks substituted facts
 and performs the representation-dependent work deferred by the generic phase.
+Concrete verification does not make an otherwise invalid generic definition
+valid: HIR has already checked definition legality, and generic MIR
+verification has already checked symbolic type consistency.
 
 Generic analysis is independent of target layout. Concrete layout and ABI
 classification happen only after type substitution and are part of concrete
@@ -137,6 +149,13 @@ The generic verifier runs after template construction and after generic
 analysis annotation. The concrete verifier runs after substitution and ABI
 preparation, and immediately before LLVM lowering. A verifier failure prevents
 later compilation stages.
+
+These checks have distinct responsibilities. HIR checks whether a generic
+definition is legal under the language rules and its declared constraints;
+generic MIR checks type consistency of its lowered symbolic operations;
+concrete MIR checks each final instance after substitution and target
+preparation. None of these phases may defer a known type inconsistency to the
+LLVM backend.
 
 ## 6. MIR Pipeline
 

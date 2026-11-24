@@ -57,6 +57,13 @@ instances keyed by `(FunctionId, canonical type arguments)`, substitutes the
 generic summaries, and performs representation-dependent layout and ABI work.
 LLVM receives only verified concrete MIR instances.
 
+Generic validation has three separate gates: HIR checks each generic
+definition against its symbolic parameters and declared constraints; generic
+MIR verifies type consistency of the lowered symbolic body; monomorphization
+substitutes concrete arguments and concrete MIR verification performs the
+final instance checks, including target-dependent layout and ABI facts. A
+failure at any gate stops compilation before LLVM lowering.
+
 An error in a phase prevents all subsequent phases for that compilation unit. Optimization preserves source-level value, effect, panic, and evaluation-order semantics.
 
 ## 3. Static Checks
@@ -116,7 +123,7 @@ applies to LLVM IR output, object files, and executables. Level `0` uses
 LLVM's O0 pipeline. For executable builds, Clang compiles the runtime source
 with the selected target triple and the same numeric optimization level, then
 links its object with the Ryo object. The compiler finds the source relative
-to its own executable at `../share/ryo/runtime/ryo_runtime.cpp`; both the CMake
+to its own executable at `../share/runtime/ryo_runtime.cpp`; both the CMake
 build and install layouts provide this path. The runtime object, Ryo object,
 and default executable are written beneath `target/<triple>/O<level>/` in the
 current directory. `ryo compile` does not compile the runtime.

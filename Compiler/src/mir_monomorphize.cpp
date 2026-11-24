@@ -38,9 +38,12 @@ std::vector<std::string> collect_monomorphized_mir(MirProgram &program)
 
     const auto equal_type = [](const TypeExpr &left, const TypeExpr &right,
                                 const auto &self) -> bool {
-        if (left.kind != right.kind || left.name != right.name
-            || left.arguments.size() != right.arguments.size())
+        if (left.kind != right.kind || left.arguments.size() != right.arguments.size())
             return false;
+        if (left.name != right.name || left.declaration != right.declaration
+            || left.effect_declaration != right.effect_declaration) {
+            return false;
+        }
         for (std::size_t index = 0; index < left.arguments.size(); ++index) {
             if (!self(left.arguments[index], right.arguments[index], self))
                 return false;
@@ -87,24 +90,36 @@ std::vector<std::string> collect_monomorphized_mir(MirProgram &program)
                 argument = program.types[mapped].expression;
         }
         const auto result_id = intern(substituted);
+        if (substituted.kind == TypeExpr::Kind::Slice) {
+            if (result_id == id || !building_types.insert(result_id).second)
+                return result_id;
+            program.types[result_id].fields.clear();
+            for (auto field : source.fields) {
+                field.type = substitute_id(field.type, bindings);
+                program.types[result_id].fields.push_back(std::move(field));
+            }
+            building_types.erase(result_id);
+            return result_id;
+        }
         if (substituted.kind != TypeExpr::Kind::Named)
             return result_id;
         if (building_types.contains(result_id))
             return result_id;
-        auto &result = program.types[result_id];
-        if (result.declaration_kind != TypeDecl::Kind::Struct || !result.fields.empty()
-            || !result.variants.empty() || result.underlying.has_value())
-            return result_id;
         const auto definition = std::find_if(program.types.begin(), program.types.end(),
             [&](const MirType &candidate) {
                 return candidate.expression.kind == TypeExpr::Kind::Named
-                    && candidate.expression.name == substituted.name
+                    && ((candidate.expression.declaration != nullptr
+                            && substituted.declaration != nullptr
+                            && candidate.expression.declaration == substituted.declaration)
+                        || ((candidate.expression.declaration == nullptr
+                                || substituted.declaration == nullptr)
+                            && candidate.expression.name == substituted.name))
                     && candidate.expression.arguments.empty()
                     && !candidate.parameters.empty();
             });
         if (definition == program.types.end())
             return result_id;
-        const auto &template_type = *definition;
+        const auto template_type = *definition;
         if (template_type.parameters.size() != substituted.arguments.size())
             return result_id;
         building_types.insert(result_id);
@@ -113,9 +128,13 @@ std::vector<std::string> collect_monomorphized_mir(MirProgram &program)
             members.emplace(template_type.parameters[index], intern(substituted.arguments[index]));
         }
         program.types[result_id].declaration_kind = template_type.declaration_kind;
+        program.types[result_id].declaration = template_type.declaration;
         program.types[result_id].parameters = template_type.parameters;
         program.types[result_id].parameter_constraints = template_type.parameter_constraints;
         program.types[result_id].layout = template_type.layout;
+        program.types[result_id].fields.clear();
+        program.types[result_id].variants.clear();
+        program.types[result_id].underlying.reset();
         for (auto field : template_type.fields) {
             field.type = substitute_id(field.type, members);
             program.types[result_id].fields.push_back(std::move(field));

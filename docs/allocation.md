@@ -6,8 +6,8 @@ The effect is a byte-level protocol. Type-aware allocation is provided by the
 standard library `alloc` and `free` functions, whose slice contract is defined in
 [Pointers and Slices](pointers-and-slices.md).
 
-These declarations are exported by `std/alloc`; source code using them imports
-that module and refers to its declarations through the `alloc` qualifier.
+These declarations are exported by `std/mem`; source code using them imports
+that module and refers to its declarations through the `mem` qualifier.
 
 Ryo does not insert heap allocation or release implicitly.
 
@@ -45,7 +45,7 @@ func alloc[T](count usize) result.Result[[]T, AllocationError] uses [Alloc]
 func free[T](items []T) uses [Alloc]
 ```
 
-The `std/alloc` module imports `std/result` for the return type.
+The `std/mem` module imports `std/result` for the return type.
 
 These are ordinary generic library functions. Their behavior is expressed by
 the source-level slice and `Alloc` operations below; the compiler does not

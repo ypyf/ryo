@@ -62,11 +62,13 @@ in the file that declares that import. There are no implicit imports,
 wildcard imports, or re-exports.
 
 The Entry Module's files are merged for declaration checking. The Entry Module
-must contain exactly one entry function named `main`, declared without a
-receiver, parameters, or an explicit result type. A `main` function in any
-other module is an ordinary function and is referenced through its module
-qualifier. If that module is selected as the Entry Module, its `main` function
-is the entry function for that invocation.
+must contain exactly one entry function with the exact signature `func main()`:
+no receiver, parameters, explicit result type, or `uses` clause. This includes
+an explicit empty clause such as `uses []`. The entry cannot propagate effects;
+effects used by its body must be handled within the entry body. A `main`
+function in any other module is an ordinary function and is referenced through
+its module qualifier. If that module is selected as the Entry Module, its
+`main` function is the entry function for that invocation.
 
 Compilation starts at the Entry Module and checks its transitive import
 closure. The Root Module supplies the import base and path-security boundary;

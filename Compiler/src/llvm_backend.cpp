@@ -4,6 +4,7 @@
 #include <llvm/Support/FileSystem.h>
 
 #include <algorithm>
+#include <cassert>
 #include <functional>
 #include <limits>
 
@@ -292,92 +293,6 @@ Function *LlvmBackend::handler_wrapper(FunctionId handler)
     return wrapper;
 }
 
-Function *LlvmBackend::native_handler_wrapper(const NativeImplementation &implementation,
-    TypeId effect, std::string_view operation)
-{
-    const auto *effect_type = mir_type(effect);
-    if (effect_type == nullptr)
-        return nullptr;
-    const auto method = std::find_if(effect_type->interface_methods.begin(),
-        effect_type->interface_methods.end(),
-        [&](const auto &candidate) { return candidate.name == operation; });
-    if (method == effect_type->interface_methods.end())
-        return nullptr;
-    for (const auto index : implementation.argument_indices) {
-        if (index >= method->parameter_types.size())
-            return nullptr;
-    }
-    const auto key = implementation.symbol + "|" + std::to_string(effect) + "|"
-        + std::string(operation);
-    if (const auto found = native_handler_wrappers_.find(key);
-        found != native_handler_wrappers_.end())
-        return found->second;
-    auto *pointer = PointerType::getUnqual(context_);
-    auto *wrapper_type = FunctionType::get(Type::getVoidTy(context_),
-        { pointer, pointer, pointer, pointer }, false);
-    auto *wrapper = Function::Create(wrapper_type, GlobalValue::InternalLinkage,
-        "ryo_native_effect_" + std::to_string(std::hash<std::string> { }(key)), module_);
-    native_handler_wrappers_.emplace(key, wrapper);
-    auto *entry = BasicBlock::Create(context_, "entry", wrapper);
-    IRBuilder<> builder(entry);
-    auto arguments = wrapper->args();
-    auto argument = arguments.begin();
-    ++argument;
-    Value *argv = &*argument++;
-    Value *invocation = &*argument;
-    auto *invocation_type = ArrayType::get(pointer, 6);
-    auto *result_pointer_field = builder.CreateInBoundsGEP(invocation_type, invocation,
-        { builder.getInt32(0), builder.getInt32(3) });
-    auto *result_pointer = builder.CreateLoad(pointer, result_pointer_field);
-    const auto argv_type = ArrayType::get(pointer,
-        static_cast<unsigned>(std::max<std::size_t>(1, method->parameter_types.size())));
-    const auto load_argument = [&](unsigned index, Type *type) {
-        auto *slot = builder.CreateInBoundsGEP(argv_type, argv,
-            { builder.getInt32(0), builder.getInt32(index) });
-        auto *storage = builder.CreateLoad(pointer, slot);
-        return builder.CreateLoad(type, storage);
-    };
-    std::vector<Type *> native_parameter_types;
-    std::vector<Value *> native_arguments;
-    native_parameter_types.reserve(implementation.argument_indices.size());
-    native_arguments.reserve(implementation.argument_indices.size());
-    for (const auto index : implementation.argument_indices) {
-        const auto type = argument_type(method->parameter_types[index]);
-        native_parameter_types.push_back(type);
-        native_arguments.push_back(load_argument(static_cast<unsigned>(index), type));
-    }
-    Type *native_return_type = Type::getVoidTy(context_);
-    if (implementation.returns_value) {
-        if (!method->return_type.has_value()) {
-            builder.CreateCall(module_.getFunction("ryo_panic_abort"));
-            builder.CreateUnreachable();
-            return wrapper;
-        }
-        native_return_type = argument_type(*method->return_type);
-    }
-    const auto native = module_.getOrInsertFunction(implementation.symbol,
-        FunctionType::get(native_return_type, native_parameter_types, false));
-    auto *call = builder.CreateCall(native, native_arguments);
-    if (implementation.returns_value)
-        builder.CreateStore(call, result_pointer);
-    else if (!call->getType()->isVoidTy()) {
-        builder.CreateCall(module_.getFunction("ryo_panic_abort"));
-        builder.CreateUnreachable();
-        return wrapper;
-    }
-    const auto load_invocation = [&](unsigned index) {
-        auto *field = builder.CreateInBoundsGEP(invocation_type, invocation,
-            { builder.getInt32(0), builder.getInt32(index) });
-        return builder.CreateLoad(pointer, field);
-    };
-    auto *callback_type = FunctionType::get(Type::getVoidTy(context_),
-        { pointer, pointer, pointer, pointer }, false);
-    builder.CreateCall(callback_type, load_invocation(0),
-        { load_invocation(1), result_pointer, load_invocation(4), load_invocation(2) });
-    builder.CreateRetVoid();
-    return wrapper;
-}
-
 std::optional<std::string> LlvmBackend::emit_object(const std::filesystem::path &path)
 {
     if (target_machine_ == nullptr) {
@@ -511,6 +426,7 @@ LlvmBackend::ABIArg LlvmBackend::classify_result(TypeId id)
 LlvmBackend::FunctionABI LlvmBackend::function_abi(const MirFunction &function)
 {
     FunctionABI result;
+    result.external = function.external_symbol.has_value();
     for (const auto slot : function.parameter_slots) {
         if (slot < function.slots.size())
             result.parameters.push_back(
@@ -535,11 +451,6 @@ const MirType *LlvmBackend::semantic_type(TypeId id) const
     return result;
 }
 
-const MirType *LlvmBackend::type_record(TypeId id) const
-{
-    return id < program_.types.size() ? &program_.types[id] : nullptr;
-}
-
 const TypeLayoutFacts *LlvmBackend::layout_input(TypeId id) const
 {
     if (id >= program_.types.size() || !program_.types[id].layout.has_value())
@@ -549,7 +460,7 @@ const TypeLayoutFacts *LlvmBackend::layout_input(TypeId id) const
 
 TypeId LlvmBackend::pointee_type(TypeId id) const
 {
-    const auto *record = type_record(id);
+    const auto *record = mir_type(id);
     if (record == nullptr || record->expression.kind != TypeExpr::Kind::Pointer)
         return id;
     if (record->expression.name.empty() && record->expression.arguments.size() == 1) {
@@ -569,19 +480,10 @@ const MirField *LlvmBackend::field_record(TypeId type, DeclarationId declaration
     const auto *record = semantic_type(type);
     if (record == nullptr)
         return nullptr;
-    auto found = std::find_if(record->fields.begin(), record->fields.end(),
-        [declaration](const MirField &field) { return field.declaration == declaration; });
-    if (found == record->fields.end()) {
-        const auto source = std::find_if(program_.declarations.begin(),
-            program_.declarations.end(),
-            [declaration](const MirDeclaration &candidate) {
-                return candidate.id == declaration;
-            });
-        if (source != program_.declarations.end())
-            found = std::find_if(record->fields.begin(), record->fields.end(),
-                [&](const MirField &field) { return field.name == source->name; });
-    }
-    return found == record->fields.end() ? nullptr : &*found;
+    const auto index = field_index(type, declaration);
+    return index.has_value() && *index < record->fields.size()
+        ? &record->fields[*index]
+        : nullptr;
 }
 
 const MirVariant *LlvmBackend::variant_record(TypeId type, DeclarationId declaration) const
@@ -602,16 +504,6 @@ std::optional<unsigned> LlvmBackend::field_index(TypeId type, DeclarationId decl
     for (unsigned index = 0; index < record->fields.size(); ++index) {
         if (record->fields[index].declaration == declaration)
             return index;
-    }
-    const auto source = std::find_if(program_.declarations.begin(),
-        program_.declarations.end(),
-        [declaration](const MirDeclaration &candidate) {
-            return candidate.id == declaration;
-        });
-    if (source != program_.declarations.end()) {
-        for (unsigned index = 0; index < record->fields.size(); ++index)
-            if (record->fields[index].name == source->name)
-                return index;
     }
     return std::nullopt;
 }
@@ -809,6 +701,7 @@ Value *LlvmBackend::coerce(Value *value, Type *expected)
     if (value->getType()->isPointerTy() && expected->isPointerTy()) {
         return builder_.CreateBitCast(value, expected);
     }
+    result_.diagnostics.emplace_back("MIR type verification missed an LLVM type mismatch");
     return undef(expected);
 }
 
@@ -842,10 +735,6 @@ Type *LlvmBackend::sret_storage_type(const LlvmBackend::ABIArg &result)
 void LlvmBackend::declare_runtime()
 {
     auto *ptr = PointerType::getUnqual(context_);
-    module_.getOrInsertFunction("ryo_alloc",
-        FunctionType::get(ptr, { Type::getInt64Ty(context_), Type::getInt64Ty(context_) }, false));
-    module_.getOrInsertFunction("ryo_release",
-        FunctionType::get(Type::getVoidTy(context_), { ptr }, false));
     auto panic = module_.getOrInsertFunction("ryo_panic_abort",
         FunctionType::get(Type::getVoidTy(context_), { }, false));
     auto *panic_function = dyn_cast<Function>(panic.getCallee());
@@ -887,15 +776,23 @@ Function *LlvmBackend::declare_function(const MirFunction &function)
     std::vector<Type *> parameters;
     if (abi.has_sret)
         parameters.push_back(pointer);
-    parameters.insert(parameters.end(), 5, pointer);
+    if (!abi.external)
+        parameters.insert(parameters.end(), 5, pointer);
     for (const auto &parameter : abi.parameters) {
         parameters.push_back(parameter.llvm_type);
     }
     auto *signature = FunctionType::get(abi.has_sret ? Type::getVoidTy(context_)
                                                      : abi.result.llvm_type,
         parameters, false);
-    auto *llvm_function = Function::Create(signature, GlobalValue::InternalLinkage,
-        "ryo_fn_" + std::to_string(function.id), module_);
+    auto *llvm_function = Function::Create(signature,
+        abi.external ? GlobalValue::ExternalLinkage : GlobalValue::InternalLinkage,
+        abi.external ? *function.external_symbol : "ryo_fn_" + std::to_string(function.id),
+        module_);
+    if (abi.external) {
+        function_abis_.emplace(function.id, std::move(abi));
+        functions_.emplace(function.id, llvm_function);
+        return llvm_function;
+    }
     unsigned parameter_index = 0;
     if (abi.has_sret) {
         llvm_function->addParamAttr(parameter_index, Attribute::StructRet);
@@ -1580,7 +1477,7 @@ Function *LlvmBackend::print_function(TypeId type, bool nested)
 
 void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested)
 {
-    const auto *record = type_record(type);
+    const auto *record = mir_type(type);
     if (record == nullptr)
         return;
     const auto &expression = record->expression;
@@ -1924,6 +1821,25 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         }
         break;
     case MirOpcode::SliceConstruct:
+        assert(instruction.operands.size() == 2);
+        assert(instruction.type < program_.types.size());
+        assert(program_.types[instruction.type].expression.kind == TypeExpr::Kind::Slice);
+        assert(program_.types[instruction.type].expression.arguments.size() == 1);
+        assert(instruction.operands.size() < 2
+            || (value_type_ids_.contains(instruction.operands[0])
+                && value_type_ids_.contains(instruction.operands[1])));
+        if (instruction.operands.size() == 2
+            && value_type_ids_.contains(instruction.operands[0])
+            && value_type_ids_.contains(instruction.operands[1])) {
+            const auto *pointer_type = semantic_type(value_type_ids_.at(instruction.operands[0]));
+            const auto *length_type = semantic_type(value_type_ids_.at(instruction.operands[1]));
+            assert(pointer_type != nullptr
+                && pointer_type->expression.kind == TypeExpr::Kind::Pointer);
+            assert(length_type != nullptr && length_type->layout.has_value()
+                && length_type->layout->pointer_sized);
+            static_cast<void>(pointer_type);
+            static_cast<void>(length_type);
+        }
         if (instruction.operands.size() >= 2
             && value_type_ids_.contains(instruction.operands[0])
             && value_type_ids_.contains(instruction.operands[1])) {
@@ -1947,15 +1863,16 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                 auto *callee = found->second;
                 const auto &abi = function_abis_.at(*instruction.callee);
                 auto *pointer = PointerType::getUnqual(context_);
-                auto *null_pointer = ConstantPointerNull::get(pointer);
-                std::vector<Value *> arguments {
-                    builder_.CreateLoad(pointer, effect_context_slot_), null_pointer,
-                    null_pointer, null_pointer, suspension_status_
-                };
-                if (const auto point = current_points_.find(instruction.id);
-                    point != current_points_.end()) {
-                    arguments[2] = continuation_functions_.at(current_mir_->id);
-                    arguments[3] = continuation_site(*point->second);
+                std::vector<Value *> arguments;
+                if (!abi.external) {
+                    auto *null_pointer = ConstantPointerNull::get(pointer);
+                    arguments = { builder_.CreateLoad(pointer, effect_context_slot_), null_pointer,
+                        null_pointer, null_pointer, suspension_status_ };
+                    if (const auto point = current_points_.find(instruction.id);
+                        point != current_points_.end()) {
+                        arguments[2] = continuation_functions_.at(current_mir_->id);
+                        arguments[3] = continuation_site(*point->second);
+                    }
                 }
                 AllocaInst *sret_slot = nullptr;
                 if (abi.has_sret) {
@@ -1978,7 +1895,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                     }
                 }
                 auto *call = builder_.CreateCall(callee, arguments);
-                unsigned call_parameter_index = abi.has_sret ? 6 : 5;
+                unsigned call_parameter_index = abi.external ? (abi.has_sret ? 1 : 0)
+                                                              : (abi.has_sret ? 6 : 5);
                 if (abi.has_sret) {
                     call->addParamAttr(0, Attribute::StructRet);
                     call->addParamAttr(0, Attribute::getWithStructRetType(context_, sret_storage_type(abi.result)));
@@ -1993,7 +1911,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                     }
                     ++call_parameter_index;
                 }
-                if (current_points_.contains(instruction.id)) {
+                if (!abi.external && current_points_.contains(instruction.id)) {
                     auto *status_type = StructType::get(Type::getInt1Ty(context_), pointer);
                     auto *flag_field = builder_.CreateStructGEP(status_type,
                         suspension_status_, 0);
@@ -2061,10 +1979,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                     storage_type(provider_type)), provider_storage);
                 for (const auto &operation : binding.operations) {
                     const auto slot = dispatch_slot(binding.effect_type, operation.name);
-                    auto *wrapper = operation.native_implementation.has_value()
-                        ? native_handler_wrapper(*operation.native_implementation,
-                            binding.effect_type, operation.name)
-                        : handler_wrapper(operation.function);
+                    auto *wrapper = handler_wrapper(operation.function);
                     if (slot == std::numeric_limits<std::size_t>::max() || wrapper == nullptr)
                         continue;
                     auto *entry_pointer = builder_.CreateInBoundsGEP(effect_dispatch_context_type_,
@@ -2232,10 +2147,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                 result_size_field);
             auto *available = BasicBlock::Create(context_, "effect.available", current_function_);
             Function *static_wrapper = nullptr;
-            if (instruction.static_native_implementation.has_value())
-                static_wrapper = native_handler_wrapper(*instruction.static_native_implementation,
-                    *instruction.effect_type, *instruction.effect_operation);
-            else if (instruction.static_handler.has_value())
+            if (instruction.static_handler.has_value())
                 static_wrapper = handler_wrapper(*instruction.static_handler);
             Value *operation = nullptr;
             if (static_wrapper == nullptr) {
@@ -2477,14 +2389,12 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             }
         } else if (instruction.opcode == MirOpcode::ConstructEnum
             && instruction.type < program_.types.size()) {
-            const auto tag = variant_index(instruction.type,
-                instruction.variant.value_or(0))
-                                 .value_or(0);
+            const auto tag = variant_index(instruction.type, *instruction.variant).value();
             builder_.CreateStore(ConstantInt::get(Type::getInt32Ty(context_), tag),
                 enum_tag_address(instruction.type, object));
             if (!instruction.operands.empty()) {
                 const auto *variant = variant_record(instruction.type,
-                    instruction.variant.value_or(0));
+                    *instruction.variant);
                 if (variant != nullptr && variant->payload.has_value()) {
                     auto *payload_address = enum_payload_address(instruction.type, object);
                     auto *stored = coerce(value(instruction.operands.front(), *variant->payload),
@@ -2538,11 +2448,12 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             if (const auto known = known_enum_variants_.find(object);
                 known != known_enum_variants_.end()) {
                 result = builder_.getInt1(known->second
-                    == variant_index(enum_type, instruction.variant.value_or(0)).value_or(0));
+                    == variant_index(enum_type, *instruction.variant).value());
                 break;
             }
             auto *tag = enum_tag(enum_type, object);
-            result = builder_.CreateICmpEQ(tag, ConstantInt::get(Type::getInt32Ty(context_), variant_index(enum_type, instruction.variant.value_or(0)).value_or(0)));
+            result = builder_.CreateICmpEQ(tag, ConstantInt::get(Type::getInt32Ty(context_),
+                variant_index(enum_type, *instruction.variant).value()));
         }
         break;
     }
@@ -2719,8 +2630,7 @@ void LlvmBackend::lower_terminator(const MirTerminator &terminator)
                 known != known_enum_variants_.end()) {
                 const auto matching = std::find_if(terminator.successors.begin(),
                     terminator.successors.end(), [&](const MirEdge &edge) {
-                        return variant_index(enum_type, edge.variant.value_or(0)).value_or(0)
-                            == known->second;
+                    return variant_index(enum_type, *edge.variant).value() == known->second;
                     });
                 if (matching == terminator.successors.end()) {
                     builder_.CreateUnreachable();
@@ -2734,11 +2644,9 @@ void LlvmBackend::lower_terminator(const MirTerminator &terminator)
                 continuation_edge(terminator.successors.front()),
                 static_cast<unsigned>(terminator.successors.size()));
             for (const auto &edge : terminator.successors) {
-                const auto index = variant_index(enum_type, edge.variant.value_or(0));
-                if (!index.has_value())
-                    continue;
+                const auto index = variant_index(enum_type, *edge.variant).value();
                 auto *target = continuation_edge(edge);
-                switch_inst->addCase(ConstantInt::get(Type::getInt32Ty(context_), *index), target);
+                switch_inst->addCase(ConstantInt::get(Type::getInt32Ty(context_), index), target);
             }
         }
         break;
@@ -2756,6 +2664,8 @@ void LlvmBackend::lower_terminator(const MirTerminator &terminator)
 
 void LlvmBackend::lower_function(const MirFunction &function)
 {
+    if (function.external_symbol.has_value())
+        return;
     current_mir_ = &function;
     current_function_ = functions_.at(function.id);
     const auto hidden_offset = function_abis_.at(function.id).has_sret ? 1U : 0U;

@@ -82,6 +82,7 @@ private:
         std::vector<ABIArg> parameters;
         ABIArg result;
         bool has_sret = false;
+        bool external = false;
     };
 
     std::uint64_t direct_aggregate_limit() const;
@@ -99,8 +100,6 @@ private:
     FunctionABI function_abi(const MirFunction &function);
 
     const MirType *semantic_type(TypeId id) const;
-
-    const MirType *type_record(TypeId id) const;
 
     const TypeLayoutFacts *layout_input(TypeId id) const;
 
@@ -156,9 +155,6 @@ private:
 
     Function *handler_wrapper(FunctionId handler);
 
-
-    Function *native_handler_wrapper(const NativeImplementation &implementation,
-        TypeId effect, std::string_view operation);
 
     Value *constant(TypeId id, std::string_view text);
 
@@ -317,8 +313,6 @@ private:
 
     std::unordered_map<FunctionId, Function *> handler_wrappers_;
 
-
-    std::unordered_map<std::string, Function *> native_handler_wrappers_;
 
     std::unordered_map<NodeId, Value *> saved_effect_contexts_;
 

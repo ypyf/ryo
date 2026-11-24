@@ -18,6 +18,13 @@ HIR has these responsibilities:
 - normalize source syntax into explicit semantic operations;
 - provide the verified semantic program consumed by subsequent compiler stages.
 
+Generic declarations are checked in HIR in their symbolic form. HIR verifies
+that each generic definition is well-formed under its declared type
+parameters and constraints, including its signatures, type uses, operations,
+and interface obligations. A definition cannot rely on a particular future
+instantiation to become valid. Concrete function bodies are not emitted at
+this stage.
+
 ## 2. Representation Boundary
 
 The HIR translation boundary is:
@@ -134,6 +141,8 @@ The receiver is stored separately from ordinary arguments and records its resolv
 ## 4. Syntax Normalization
 
 HIR removes syntax that does not need to survive as a distinct backend concern.
+Equivalent source forms resolve to the same declaration identities and
+semantic operations here.
 
 ### 4.1 Local Declaration Initialization
 
@@ -354,7 +363,10 @@ It verifies:
 - every `Panic` has result type Never and cannot produce a normal value;
 - every statement body and switch case is structurally complete;
 - no HIR node retains an AST node, AST kind, unresolved source name, or unresolved callee;
-- every source construct accepted by the parser has one defined HIR translation.
+- every source construct accepted by the parser has one defined HIR translation;
+- every generic declaration is represented and checked using its declared
+  symbolic parameters and constraints, without depending on a concrete call
+  site;
 
 Verification failure prevents subsequent compilation.
 

@@ -774,6 +774,9 @@ void SemanticAnalyzer::validate_type_decl(const TypeDecl &type, std::size_t file
     if (parameters.size() != type.parameters.size()) {
         report(file_index, "duplicate type parameter");
     }
+    if (type.parameter_constraints.size() != type.parameters.size())
+        report(file_index, "type parameter constraints do not match type parameters",
+            type.span);
     if (type.kind == TypeDecl::Kind::Struct) {
         for (const auto &field : type.fields) {
             if (!names.insert(field.name).second) {
@@ -818,11 +821,26 @@ void SemanticAnalyzer::validate_func_decl(const FuncDecl &function, std::size_t 
 {
     std::unordered_set<std::string> names;
     const auto generic_parameters = function.type_parameters;
+    const std::unordered_set<std::string> unique_type_parameters(
+        function.type_parameters.begin(), function.type_parameters.end());
+    if (unique_type_parameters.size() != function.type_parameters.size())
+        report(file_index, "duplicate function type parameter", function.span);
+    if (function.type_parameter_constraints.size() != function.type_parameters.size())
+        report(file_index, "function type parameter constraints do not match type parameters",
+            function.span);
     if (function.is_handler && (!function.type_parameters.empty() || function.return_type.has_value() || function.uses.has_value()))
         report(file_index, "handler cannot declare type parameters, a result, or uses",
             function.span);
     if (function.is_handler && function.body.empty())
         report(file_index, "handler body cannot be empty", function.span);
+    if (function.external_symbol.has_value()) {
+        if (function.is_handler)
+            report(file_index, "external declarations cannot be handlers", function.span);
+        if (!function.body.empty())
+            report(file_index, "external function cannot have a body", function.span);
+        if (function.external_symbol->empty())
+            report(file_index, "external symbol cannot be empty", function.span);
+    }
     if (function.uses.has_value()) {
         std::unordered_set<std::string> listed;
         for (const auto &effect : *function.uses) {
@@ -878,8 +896,8 @@ void SemanticAnalyzer::validate_func_decl(const FuncDecl &function, std::size_t 
     }
     if (function.name == "main" && files_[file_index].is_entry_module
         && (function.receiver.has_value() || !function.parameters.empty()
-            || function.return_type.has_value())) {
-        report(file_index, "`main` must have no receiver, parameters, or return type");
+            || function.return_type.has_value() || function.uses.has_value())) {
+        report(file_index, "entry `main` must have signature `func main()` with no effect clause");
     }
 }
 
@@ -1008,7 +1026,8 @@ void SemanticAnalyzer::validate_function_bodies()
     for (std::size_t file_index = 0; file_index < files_.size(); ++file_index) {
         for (const auto &top : files_[file_index].declarations) {
             if (const auto *function = std::get_if<FuncDecl>(&top.value);
-                function != nullptr && !function->is_handler) {
+                function != nullptr && !function->is_handler
+                && !function->external_symbol.has_value()) {
                 check_function(*function, file_index);
             }
         }
@@ -1437,6 +1456,32 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_expression(const Expr &expressio
         }
     }
     if (result.has_value()) {
+        const auto normalize = [&](TypeExpr &type, const auto &self) -> void {
+            if (type.kind == TypeExpr::Kind::Named) {
+                const auto *declaration = declaration_for(type);
+                if (declaration != nullptr) {
+                    type.declaration = declaration;
+                    type.name = declaration->name;
+                } else if (type.effect_declaration != nullptr) {
+                    type.name = type.effect_declaration->name;
+                }
+            } else if (type.kind == TypeExpr::Kind::Pointer && !type.name.empty()) {
+                auto pointee = named_type(type.name);
+                pointee.arguments = type.arguments;
+                pointee.span = type.span;
+                const auto *declaration = declaration_for(pointee);
+                if (declaration != nullptr) {
+                    type.name = declaration->name;
+                    pointee.declaration = declaration;
+                }
+                for (auto &argument : type.arguments)
+                    self(argument, self);
+                return;
+            }
+            for (auto &argument : type.arguments)
+                self(argument, self);
+        };
+        normalize(*result, normalize);
         expression_types_.insert_or_assign(&expression, *result);
     }
     return result;
@@ -1484,9 +1529,13 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_handle(const Expr &expression)
                 if (handler.body.empty())
                     continue;
                 auto saved_scopes = std::move(scopes_);
+                const auto saved_file = current_file_;
+                const auto *saved_function = current_function_;
                 const auto saved_result = handler_result_type_;
                 const auto saved_argument = resume_argument_type_;
                 const auto saved_loop_depth = loop_depth_;
+                current_file_ = found->second.file_index;
+                current_function_ = &handler;
                 scopes_.emplace_back();
                 if (handler.receiver.has_value())
                     add_local(handler.receiver->name, handler.receiver->type);
@@ -1524,6 +1573,8 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_handle(const Expr &expression)
                 }
                 disabled_handlers_.pop_back();
                 scopes_ = std::move(saved_scopes);
+                current_file_ = saved_file;
+                current_function_ = saved_function;
                 handler_result_type_ = saved_result;
                 resume_argument_type_ = saved_argument;
                 loop_depth_ = saved_loop_depth;
@@ -2149,9 +2200,14 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
     }
 
     if (callee.kind == Expr::Kind::Name && is_conversion_name(callee.value)) {
-        const auto &type_declaration = types_.at(symbol_key(callee.value, current_file_));
-        callee.resolved_type = type_declaration.declaration;
-        auto target = builtin_type(type_declaration.declaration,
+        const auto *type_declaration = type_ref(named_type(callee.value));
+        if (type_declaration == nullptr) {
+            report(current_file_, "unknown conversion type `" + callee.value + "`",
+                callee.span);
+            return std::nullopt;
+        }
+        callee.resolved_type = type_declaration->declaration;
+        auto target = builtin_type(type_declaration->declaration,
             callee.value);
         if (arguments.size() != 1) {
             report(current_file_, "scalar conversion requires one argument");
@@ -2270,10 +2326,8 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
                 }
                 callee.resolved_function = function->second.declaration;
                 auto type_arguments = callee.type_arguments;
-                if (type_arguments.empty()
-                    && !function->second.declaration->type_parameters.empty()) {
-                    type_arguments.resize(
-                        function->second.declaration->type_parameters.size());
+                if (type_arguments.empty() && !function->second.declaration->type_parameters.empty()) {
+                    type_arguments.resize(function->second.declaration->type_parameters.size());
                     for (std::size_t index = 0; index < std::min(arguments.size(),
                             function->second.declaration->parameters.size()); ++index) {
                         const auto actual = infer_expression(*arguments[index]);
@@ -2283,7 +2337,20 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
                                 function->second.declaration->type_parameters, type_arguments);
                         }
                     }
+                    if (std::ranges::any_of(type_arguments, [](const auto &type) {
+                            return type.kind == TypeExpr::Kind::Named
+                                && type.name.empty() && type.arguments.empty();
+                        })) {
+                        report(current_file_, "cannot infer function type arguments",
+                            expression.span);
+                        type_arguments.clear();
+                    }
                 }
+                for (const auto &type_argument : type_arguments)
+                    validate_type(type_argument, current_file_,
+                        current_function_ == nullptr
+                            ? std::vector<std::string> { }
+                            : current_function_->type_parameters);
                 const auto result = check_function_call(*function->second.declaration,
                     arguments, type_arguments);
                 if (type_arguments.size()
