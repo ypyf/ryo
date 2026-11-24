@@ -4,27 +4,44 @@ namespace ryo::compiler {
 
 const std::vector<TypeDecl> &core_declarations()
 {
-    static const std::vector<TypeDecl> declarations {
-        { .kind = TypeDecl::Kind::NewType, .is_primitive = true, .name = "int" },
-        { .kind = TypeDecl::Kind::NewType, .is_primitive = true, .name = "bool" },
-        { .kind = TypeDecl::Kind::NewType, .is_primitive = true, .name = "string" },
-        { .kind = TypeDecl::Kind::NewType, .is_primitive = true, .name = "u8" },
-        { .kind = TypeDecl::Kind::Interface, .name = "Copy" },
-    };
+    static const std::vector<TypeDecl> declarations = [] {
+        std::vector<TypeDecl> result;
+        for (const auto &primitive : primitive_types())
+            result.push_back({ .kind = TypeDecl::Kind::NewType,
+                .is_primitive = true, .name = std::string(primitive.name) });
+        return result;
+    }();
     return declarations;
+}
+
+const std::vector<EffectDecl> &core_effects()
+{
+    static const std::vector<EffectDecl> effects;
+    return effects;
+}
+
+const std::vector<CoreValue> &core_values()
+{
+    static const std::vector<CoreValue> values;
+    return values;
+}
+
+const std::vector<FuncDecl> &core_handler_declarations()
+{
+    static const std::vector<FuncDecl> handlers;
+    return handlers;
 }
 
 const PrimitiveType *core_primitive(const TypeDecl &declaration)
 {
+    if (!declaration.is_primitive)
+        return nullptr;
     const auto &declarations = core_declarations();
-    if (&declaration == &declarations[0])
-        return &primitive_integer_type();
-    if (&declaration == &declarations[1])
-        return &primitive_boolean_type();
-    if (&declaration == &declarations[2])
-        return &primitive_string_type();
-    if (&declaration == &declarations[3])
-        return &primitive_byte_type();
+    const auto &primitives = primitive_types();
+    for (std::size_t index = 0; index < declarations.size(); ++index) {
+        if (&declaration == &declarations[index])
+            return &primitives[index];
+    }
     return nullptr;
 }
 

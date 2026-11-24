@@ -53,8 +53,6 @@ public:
 private:
     enum class ABIKind { Direct,
         ByVal,
-        OwnedPointer,
-        BorrowPointer,
         SRet };
 
     enum class TargetABI {
@@ -78,23 +76,14 @@ private:
         TypeId type = 0;
         Type *llvm_type = nullptr;
         std::uint64_t alignment = 1;
-        bool verified_readonly = false;
-        bool verified_noalias = false;
     };
 
     struct FunctionABI {
         std::vector<ABIArg> parameters;
         ABIArg result;
         bool has_sret = false;
+        bool external = false;
     };
-
-    bool is_borrow_type(TypeId id) const;
-
-    bool is_mutable_borrow_type(TypeId id) const;
-
-    bool is_owned_type(TypeId id) const;
-
-    bool is_copy_type(TypeId id) const;
 
     std::uint64_t direct_aggregate_limit() const;
 
@@ -104,8 +93,6 @@ private:
 
     bool target_direct_aggregate(TypeId id);
 
-    bool verified_borrow_fact(const MirFunction *function, SlotId slot, bool mutable_) const;
-
     ABIArg classify_argument(TypeId id, const MirFunction *function = nullptr, std::optional<SlotId> slot = std::nullopt);
 
     ABIArg classify_result(TypeId id);
@@ -113,8 +100,6 @@ private:
     FunctionABI function_abi(const MirFunction &function);
 
     const MirType *semantic_type(TypeId id) const;
-
-    const MirType *type_record(TypeId id) const;
 
     const TypeLayoutFacts *layout_input(TypeId id) const;
 
@@ -132,8 +117,6 @@ private:
 
     const MirFunction *mir_function(FunctionId id) const;
 
-    bool is_named_handle(TypeId id) const;
-
     bool is_aggregate_type(TypeId id) const;
 
     Type *slot_value_type(const MirSlot &slot);
@@ -144,23 +127,13 @@ private:
 
     Type *argument_type(TypeId id);
 
+    bool is_zero_sized(TypeId id);
+
     Value *undef(Type *type);
 
     AllocaInst *create_alloca(Type *type, std::uint64_t alignment, const Twine &name);
 
     Value *coerce(Value *value, Type *expected);
-
-    void mark_pointer(Value *value, bool heap);
-
-    bool pointer_is_heap(Value *value) const;
-
-    void mark_field(Value *object, unsigned index, bool heap);
-
-    std::optional<bool> field_is_heap(Value *object, unsigned index) const;
-
-    Value *move_object_to_heap(TypeId type, Value *source);
-
-    Value *ensure_owned_heap(TypeId type, Value *value);
 
     Value *enum_address(TypeId type, Value *value);
 
@@ -174,13 +147,22 @@ private:
 
     Function *declare_function(const MirFunction &function);
 
+    void initialize_effect_dispatch();
+
+    [[nodiscard]] std::string dispatch_key(TypeId effect, std::string_view operation) const;
+
+    [[nodiscard]] std::size_t dispatch_slot(TypeId effect, std::string_view operation) const;
+
+    Function *handler_wrapper(FunctionId handler);
+
+
     Value *constant(TypeId id, std::string_view text);
 
     Value *value(ValueId id, TypeId fallback_type);
 
     Value *typed_value(ValueId id, TypeId fallback_type);
 
-    AllocaInst *slot_pointer(SlotId id);
+    Value *slot_pointer(SlotId id);
 
     std::optional<SlotId> root_slot(SlotId id) const;
 
@@ -198,25 +180,13 @@ private:
 
     Value *object_address(SlotId slot);
 
-    Value *heap_alloc(TypeId type);
-
-    Value *zero_sized_address(std::uint64_t alignment);
-
-    bool zero_sized_type(TypeId type);
-
     Value *enum_payload_address(TypeId type, Value *object);
 
     const EnumLayout *enum_layout(TypeId type);
 
     Value *enum_tag_address(TypeId type, Value *object);
 
-    void emit_destroy_object(TypeId type, Value *object, bool release);
-
-    void emit_cleanup_action(const MirCleanupAction &action);
-
     void store_result(const MirInstruction &instruction, Value *result);
-
-    void emit_cleanup(std::optional<std::uint32_t> id);
 
     void emit_print_bytes(Value *data, Value *length);
 
@@ -240,7 +210,17 @@ private:
 
     void lower_terminator(const MirTerminator &terminator);
 
+    BasicBlock *continuation_edge(const MirEdge &edge);
+
     void lower_function(const MirFunction &function);
+
+    void lower_continuation(const MirFunction &function);
+
+    Function *declare_continuation(const MirFunction &function);
+
+    Value *continuation_site(const MirContinuationPoint &point);
+
+    void propagate_suspension();
 
     void end_alloca_lifetimes();
 
@@ -282,23 +262,16 @@ private:
 
     std::unordered_map<ValueId, Value *> values_;
 
+    std::unordered_map<ValueId, Value *> value_slots_;
+
     std::unordered_map<ValueId, TypeId> value_type_ids_;
 
-    std::unordered_map<SlotId, AllocaInst *> slots_;
-
-    // Pointer provenance is needed because a named structure value is represented
-    // as a pointer while stack and Heap storage have different destruction rules.
-    std::unordered_map<Value *, bool> pointer_heap_;
-
-    std::unordered_map<Value *, bool> address_heap_;
-
-    std::unordered_map<Value *, std::unordered_map<unsigned, bool>> object_fields_heap_;
+    std::unordered_map<SlotId, Value *> slots_;
 
     std::unordered_map<Value *, unsigned> known_enum_variants_;
 
     std::vector<AllocaInst *> lifetimed_allocas_;
 
-    std::unordered_map<SlotId, Value *> slot_objects_;
 
     std::unordered_map<BlockId, BasicBlock *> blocks_;
 
@@ -307,6 +280,45 @@ private:
     const MirFunction *current_mir_ = nullptr;
 
     Value *current_sret_ = nullptr;
+
+    StructType *effect_dispatch_entry_type_ = nullptr;
+
+    ArrayType *effect_dispatch_context_type_ = nullptr;
+
+    Value *effect_context_slot_ = nullptr;
+
+    Value *continuation_frame_ = nullptr;
+
+    Value *suspension_status_ = nullptr;
+
+    bool lowering_continuation_ = false;
+
+    std::unordered_map<FunctionId, Function *> continuation_functions_;
+
+    std::unordered_map<FunctionId, ArrayType *> continuation_frame_types_;
+    std::unordered_map<FunctionId, std::vector<ValueId>> continuation_frame_values_;
+
+    std::unordered_map<NodeId, const MirContinuationPoint *> current_points_;
+
+    std::unordered_map<NodeId, std::size_t> handle_frame_indices_;
+
+    std::unordered_map<NodeId, Value *> handle_results_;
+
+    std::unordered_map<NodeId, Value *> handle_context_slots_;
+
+    std::unordered_map<NodeId, BlockId> handle_end_blocks_;
+
+
+    std::unordered_map<std::string, std::size_t> effect_dispatch_slots_;
+
+    std::unordered_map<FunctionId, Function *> handler_wrappers_;
+
+
+    std::unordered_map<NodeId, Value *> saved_effect_contexts_;
+
+    std::unordered_map<NodeId, Value *> active_effect_contexts_;
+
+
 };
 
 } // namespace ryo::compiler

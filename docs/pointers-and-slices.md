@@ -1,0 +1,172 @@
+# Ryo Pointers and Slices
+
+## Pointers
+
+`*T` is a pointer to a value of type `T`. `&x` obtains a pointer to an
+addressable location, and `*p` accesses the pointed-to value. For field
+selection, `p.field` implicitly dereferences `p` as many times as needed to
+reach the structure containing `field`; for example, with `p: ***User`,
+`p.age`, `(*p).age`, `(**p).age`, and `(***p).age` all access the same
+`User.age` field. Field selection performs any remaining dereferences needed
+to reach the structure.
+
+`nil` is an untyped null pointer literal. An expected pointer type `*T` gives
+it that type, including in initialization, argument, and return contexts. In
+a pointer equality comparison, the other operand supplies the type. Without
+an expected pointer type, `nil` has no inferable type and is a compile-time
+error.
+
+A null value is valid when it is a valid `*T` representation and satisfies
+`alignof(T)`. Pointer values may be copied, passed, returned, and compared
+without accessing the pointee. Copying a pointer copies its address, not the
+pointed-to object, and does not extend that object's lifetime.
+
+Equality between pointers of the same type compares addresses and ignores
+provenance. Equal addresses do not make pointers interchangeable for object
+access. Pointer arithmetic and pointer subtraction are unsupported and are
+compile-time errors. Pointer-to-integer conversions are unsupported.
+
+`ptr_cast[*T](pointer)` is a built-in operation that explicitly converts any
+pointer type `*U` to `*T`. It
+preserves the address and provenance, does not access memory, and does not
+change object lifetimes. The conversion does not check alignment or establish
+that a `T` object exists at the address. A later access through the converted
+pointer must satisfy the ordinary alignment, object validity, lifetime, and
+initialization requirements; violating them is undefined behavior.
+
+Reading or writing through `*T` requires a non-null, correctly aligned pointer
+associated with a live object of the required type, with the access within
+that object. The object must be initialized before a read; a write must
+produce a valid representation for the destination type. An address obtained
+by `&x` can access that object only while it remains alive. Copying, passing,
+and returning a pointer do not extend the object's or allocation's lifetime.
+Violating these requirements is undefined behavior. `&*p` evaluates the
+dereference before taking its address and has the same requirements as `*p`.
+The static checking behavior is defined in
+[Undefined Behavior and Optimization](undefined-behavior-and-optimization.md).
+
+No implicit conversion changes a pointer into a slice or a slice into a
+pointer. The explicit slice construction conversion is defined below.
+
+`[]T` is a non-owning view of a contiguous sequence of `T` values. A slice
+contains a pointer and a logical length. It does not contain an allocator
+identity and does not release its storage automatically. Allocation and
+release of slice storage are defined by [Allocation](allocation.md).
+
+## Syntax And Semantic Representation
+
+The slice type is written `[]T`:
+
+```ryo
+var bytes []u8
+var users []User
+```
+
+The element type is a complete source type. Conceptually, `[]T` is the
+language-level slice type `Slice[T]`, with the following semantic fields:
+
+```ryo
+type Slice[T] struct {
+    ptr *T
+    len usize
+}
+```
+
+`items.ptr` and `items.len` are the source-level projections. This structure
+is a semantic model, not a required ABI or LLVM representation. An
+implementation may use another representation as long as all specified slice
+operations have the same observable behavior.
+
+Slice equality is not defined; comparing slices with `==` or `!=` is a
+compile-time error.
+
+## Slice Construction
+
+A slice value is formed with the explicit conversion `[]T(pointer, length)`.
+The resulting value has type `[]T`, contains `length` elements of `T`, and
+begins at `pointer`.
+
+The pointer operand must have static type `*T`. The length operand must have
+static type `usize`.
+
+The conversion does not allocate, initialize, or release storage.
+
+For a non-zero-sized element type `T` and `length > 0`, the memory region
+beginning at `pointer` must contain `length` adjacent, properly aligned,
+initialized elements of `T`. The required byte size `sizeof(T) * length`
+must be representable, and computing the address of the region's end must not
+overflow. The pointer and the complete region must satisfy the pointer
+validity and lifetime rules.
+
+For a zero-sized element type `T`, no backing storage is required. The pointer
+argument is not dereferenced and may be null. If non-null, it must satisfy the
+alignment requirement of `*T`, but it need not point to valid storage and does
+not represent a `T` object. The resulting slice retains the specified logical
+length.
+
+When `length` is zero, no backing storage, live allocation, or associated
+objects are required, and `pointer` need not be dereferenceable. It must still
+be a valid `*T` pointer value and satisfy `alignof(T)` when non-null. It may
+be null when null is a valid, suitably aligned `*T` value. Invalid pointer
+representations and non-null misaligned values are not made valid by zero
+length.
+
+The conversion does not extend the lifetime of referenced storage. For a
+non-zero-sized element type with nonzero length, violating pointer validity,
+alignment, initialization, region-size, or address-calculation requirements
+is undefined behavior. For a zero-sized element type, only the non-null
+pointer alignment requirement applies. For zero length, the pointer-value
+validity and alignment requirements above apply, but no object or allocation
+association is required.
+
+Other valid implicit conversions must preserve the value's pointer or slice
+category.
+
+`*[]T` is also distinct from `[]T` and is not implicitly converted. Accessing
+`items.ptr` explicitly produces `*T`; taking the address of `items[index]`
+explicitly produces `*T`. Neither operation constructs or updates a slice.
+
+Reading `items.ptr` or `items.len` reads only the slice value; it does not
+access the referenced memory. The pointer may be null or non-dereferenceable,
+subject to the applicable pointer-value rules.
+
+## Zero-Sized Elements
+
+For `sizeof(T) == 0`, an in-bounds `items[index]` read or write is valid, and
+the implementation may perform it without memory access. The pointer stored in
+the slice must not be dereferenced or used as storage for a field or element.
+A zero-sized slice may still be copied, passed to functions, and returned.
+
+`free` recognizes both `len == 0` and `sizeof(T) == 0` and returns
+without invoking `Alloc.free`.
+
+## Access
+
+Indexing a nonempty slice requires `index < items.len`. An in-bounds access to
+a nonzero-sized slice accesses the corresponding initialized `T` object. An
+out-of-bounds access is a checked runtime failure.
+
+Taking the address of an in-bounds element is separate from accessing it. For
+a nonzero-sized element type, `&items[index]` produces a `*T` to the
+corresponding initialized object. For a zero-sized element type, it produces a
+`*T` that may be null. If non-null, it satisfies the alignment requirement,
+but designates no object and must not be dereferenced or used as storage.
+
+Range slicing is not a language construct. The pointer validity and
+aliasing rules apply to every nonzero-sized slice access.
+
+## Allocation Example
+
+```ryo
+import "std/mem"
+import "std/result"
+
+func make_bytes(count usize) result.Result[[]u8, mem.AllocationError]
+    uses [mem.Alloc] {
+    return mem.alloc[u8](count)
+}
+
+func release_bytes(bytes []u8) uses [mem.Alloc] {
+    mem.free(bytes)
+}
+```

@@ -28,23 +28,19 @@ valid UTF-8.
 `string` and every `Vec[T]` have different type identities. A `string` is not
 an alias for `Vec[u8]`, and a `Vec[u8]` is not a string value.
 
-Both names are supplied by the implicit [core environment](core-environment.md);
-they do not require a module import.
+`string` is a primitive type. `Vec[T]` is exported by `std/vec` and requires
+an import; source code refers to it through the module qualifier, such as
+`vec.Vec[T]`. Its declaration is summarized in [Standard Library](standard-library.md).
 
-## 2. Ownership and Copy Classification
+## 2. Value Semantics
 
 `string` is intrinsically `Copy`. Copying a `string` copies its pointer and
-length and duplicates its shared borrow dependency. Both copies keep the source
-storage live for their respective use intervals. `string` has no Drop operation
-and never releases the storage referenced by its pointer.
+length. It never releases the storage referenced by its pointer.
 
-Every `Vec[T]` is Move-only. Moving a `Vec[T]` transfers its storage ownership
-and invalidates the source value. A `Vec[T]` is dropped exactly once. Drop
-destroys its initialized elements and releases its storage after those elements
-have become inaccessible.
-
-`Vec[T]` cannot implement `Copy`. A user-defined type containing a `Vec[T]`
-cannot implement `Copy` because the field is not Copy.
+Every `Vec[T]` value contains a storage pointer, length, and capacity. Copying
+the value copies those fields and does not copy the referenced storage. The
+copies therefore refer to the same storage. Storage is released only through
+an explicit allocation API call.
 
 An empty `Vec[T]` has length and capacity zero. Its storage pointer is not
 dereferenced. An empty `string` has length zero and has no readable byte.
@@ -84,19 +80,16 @@ from a literal requires an explicit byte copy into a `Vec[u8]`.
 Creating a `string` view from a `Vec[u8]` does not validate the bytes. Any
 selected byte range produces a valid `string` view.
 
-The resulting `string` carries a shared Borrow dependency on the source
-`Vec[u8]`. Copying the resulting `string` duplicates that shared dependency;
-both copies keep the source vector valid and immutable for their respective use
-intervals.
+The resulting `string` is a view over the source `Vec[u8]` bytes. Copying the
+resulting `string` copies its pointer and length. The view does not keep the
+source storage alive; every use requires the bytes to remain valid.
 
 Creating a `string` view does not allocate or copy bytes. Creating an owned
 `Vec[u8]` from a `string` performs an explicit byte copy and produces an
 independent Owner.
 
-The compiler rejects a string view that would outlive its source vector. A
-string view may be returned, stored in a field, or passed to another function
-when the inferred Borrow dependency proves that the source vector remains
-valid for the complete use interval.
+The source storage must remain valid and unchanged for every use of the
+resulting view.
 
 ## 5. Access and Mutation
 
@@ -105,57 +98,41 @@ mutates its bytes. Byte indexing, slicing, comparison, and concatenation use
 byte offsets and byte values. Unicode-aware operations, including UTF-8
 validation and decoding, are separate library operations.
 
-Operations that read or write `Vec[T]` use the ordinary Borrow rules:
-
-- shared access uses `&Vec[T]`;
-- mutation, append, truncation, and capacity changes use `&mut Vec[T]`;
-- an active `string` view prevents an overlapping mutable Borrow of its source
-  vector;
-- an operation that may reallocate the vector is also prohibited while an
-  active `string` view depends on that vector.
-
-The compiler tracks the dependency through field projections, function
-arguments, return values, and stored values. No lifetime annotation is written
-in source code.
-
-Moving a `Vec[T]` transfers the Owner and its storage pointer. The move does
-not invalidate dependent `string` views when the dependency is transferred to
-the destination Owner. Dropping the vector or mutating it while a dependent
-view remains live is a compile-time error.
+Operations that read or write `Vec[T]` must satisfy the pointer validity
+rules for every accessed element. An operation that may reallocate the vector
+invalidates existing views into its old storage.
 
 ## 6. Representation and ABI
 
 The LLVM representation of `string` is the target layout of the aggregate
 `{ pointer, target-sized unsigned byte length }`, in that order. Its size is
 the aggregate size after alignment and padding, and its alignment is the
-greater alignment of the two fields. It has no Drop glue.
+greater alignment of the two fields.
 
 The LLVM representation of `Vec[T]` is an aggregate containing a storage
 pointer, a target-sized length, and a target-sized capacity. Its function
-parameters and results follow the ordinary Move-only aggregate ABI. A moved
-vector is represented by transferring this aggregate; the source is not used
-after the transfer. Element layout and destruction are determined by `T`.
+parameters and results follow the ordinary aggregate ABI. Element layout is
+determined by `T`.
 
-The runtime releases `Vec[T]` storage only after compiler-generated Drop
-logic has established that no dependent `string` view remains live. Runtime
-release never invokes language-level Drop.
+The runtime releases `Vec[T]` storage only when an explicit release operation
+passes the matching allocation base pointer. Runtime release does not invoke
+language-level code.
 
 ## 7. Conversion Boundaries
 
 The following operations are distinct:
 
-| Operation | Allocation | Ownership result |
+| Operation | Allocation | Result |
 | --- | --- | --- |
 | string literal to `string` | none | static storage view |
-| `Vec[u8]` to `string` view | none | Borrowed view without encoding validation |
-| `string` to `Vec[u8]` | byte copy | new `Vec[u8]` Owner |
-| `Vec[T]` move | none | Owner transfer |
-| `Vec[T]` append or growth | may reallocate | same Owner, existing views must be absent |
+| `Vec[u8]` to `string` view | none | non-owning view without encoding validation |
+| `string` to `Vec[u8]` | byte copy | new independently allocated storage |
+| `Vec[T]` assignment | none | field copy; storage is shared |
+| `Vec[T]` append or growth | may reallocate | updated storage; old views are invalid |
 
 No implicit conversion changes a `string` view into an owning vector. No
-implicit conversion changes a `Vec[u8]` Owner into a shared string view; the
-conversion must be explicit so that the Borrow dependency is visible to type
-and ownership analysis.
+implicit conversion changes a `Vec[u8]` value into a string view; the
+conversion must be explicit.
 
 ## 8. Deferred Facilities
 

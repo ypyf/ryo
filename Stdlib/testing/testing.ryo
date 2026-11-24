@@ -1,0 +1,19 @@
+import "std/result"
+
+type TestError enum {
+    UnexpectedResult
+}
+
+func expect(condition bool) result.Result[(), TestError] {
+    if condition == false {
+        return result.Result[(), TestError].Err(TestError.UnexpectedResult)
+    }
+    return result.Result[(), TestError].Ok(())
+}
+
+func expect_eq[T](left T, right T) result.Result[(), TestError] {
+    if left != right {
+        return result.Result[(), TestError].Err(TestError.UnexpectedResult)
+    }
+    return result.Result[(), TestError].Ok(())
+}

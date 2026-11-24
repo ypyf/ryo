@@ -41,7 +41,7 @@ The install contains:
 
 ```text
 <prefix>/bin/ryo
-<prefix>/share/ryo/runtime/ryo_runtime.cpp
+<prefix>/share/runtime/ryo_runtime.cpp
 ```
 
 Keep this directory layout intact when distributing or moving the compiler.
@@ -52,3 +52,5 @@ SDK remain external toolchain requirements.
 
 For compiler commands and options, see `ryo --help` and the
 [Compiler Contract](docs/compiler-contract.md).
+The standard library modules are described in the
+[Standard Library](docs/standard-library.md) specification.

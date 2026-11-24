@@ -1,40 +1,21 @@
 # Ryo Core Environment
 
-Every compilation unit receives an implicit core environment containing
-predeclared library types and operations. These declarations are available
-without an import and share the source declaration namespace. They are
-provided before source declarations are resolved and are not parser keywords
-or a separate syntax category.
+Every compilation unit receives a core environment containing primitive type
+names and compiler-provided operations. These names are available without
+imports; they are not parser keywords or a separate syntax category. Standard
+library declarations are provided by the modules described in
+[Standard Library](standard-library.md).
 
 ## Built-in Types
 
-`bool`, `string`, `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, and `u64` are
-predeclared value types. Their value and Copy semantics are defined by
-[Semantic Specification](semantic.md) and [String and Byte
+`bool`, `string`, `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `isize`,
+and `usize` are predeclared value types. Their value semantics are defined by
+[Primitive Types](primitive-types.md) and [String and Byte
 Storage](string-and-byte-storage.md). The integer names are distinct fixed
 width types; there is no predeclared `int` type.
 
-`Vec[T]` is the core generic owned, mutable, dynamically sized sequence type.
-It accepts exactly one type argument and follows ordinary generic type
-checking. Every instantiation is Move-only and has the pointer, length, and
-capacity representation defined by [String and Byte Storage](string-and-byte-storage.md);
-the element type determines the element layout and drop behavior.
-
-The core environment declares no source-level structure fields, methods, or
-constructors for `Vec[T]`. The type is resolved through the ordinary type
-lookup path and can be used in fields, parameters, return types, and generic
-arguments.
-
-`Copy` is the predeclared marker constraint. Its declaration and satisfaction
-rules are defined by [Interfaces](interfaces.md).
-
-## Core Library Declarations
-
-The implicit core library declares `Result[T, E]` as an ordinary generic enum
-with variants `Ok(T)` and `Err(E)`. It accepts two value-type arguments.
-The declaration uses the same type checking,
-ownership, Drop, layout, and variant construction rules as user-defined enums.
-`Result` has no dedicated syntax or compiler-specific enum representation.
+`[]T` is the core non-owning slice type. Its representation and access rules
+are defined in [Pointers and Slices](pointers-and-slices.md).
 
 ## Built-in Operations
 
@@ -43,25 +24,24 @@ returns `()`. It uses compiler-defined structural printing
 rules rather than an interface constraint. Its evaluation, formatting, and
 failure behavior are defined by [Print](print.md).
 
+`sizeof(T)` and `alignof(T)` are predeclared layout queries. Their single
+argument is a type expression, and each returns `usize`. Results are determined
+by the selected compilation target's type layout.
+
 ## Resolution
 
 Core declarations are fallback declarations. A source declaration with a name
 provided by core takes precedence for that compilation unit; references to that
 name then resolve to the source declaration and follow its ordinary declaration
 kind, arity, and type-checking rules. A second source declaration with the same
-top-level name remains a duplicate declaration. This rule applies equally to
-core types and to function-like operations such as `print` and `panic`: a user
-declaration occupies the name, and the built-in operation participates only when
+top-level name remains a duplicate declaration. This rule applies to primitive
+types and function-like operations such as `print` and `panic`: a user
+declaration occupies the name, and the core declaration participates only when
 no source declaration occupies it.
-
-When no source declaration shadows a core name, core library types use ordinary
-generic arity, constraint, and variant resolution. `Vec[i32]`, `Vec[u8]`, and
-user-defined element instantiations are all checked through the same generic
-path.
 
 The source syntax currently has no qualified path for a shadowed core
 declaration. A shadowed declaration is therefore inaccessible by that name in
 the shadowing scope; no compiler-only escape syntax is provided.
 
 The core environment is part of every compilation unit and requires no import
-declaration.
+declaration. Standard library modules require explicit imports.
