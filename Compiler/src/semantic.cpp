@@ -2611,9 +2611,13 @@ std::optional<TypeExpr> SemanticAnalyzer::check_variant_call(const VariantRef &r
     const auto &declaration = *reference.enum_declaration;
     std::vector<TypeExpr> resolved_arguments = type_arguments;
     const auto normalized_expected = expected == nullptr ? TypeExpr { } : resolve_alias(*expected);
+    const auto *expected_reference = expected == nullptr
+        ? nullptr : type_ref(normalized_expected);
+    const auto *expected_declaration = expected_reference == nullptr
+        ? nullptr : expected_reference->declaration;
     if (resolved_arguments.empty() && expected != nullptr
         && normalized_expected.kind == TypeExpr::Kind::Named
-        && normalized_expected.name == declaration.name
+        && expected_declaration == &declaration
         && normalized_expected.arguments.size() == declaration.parameters.size()) {
         resolved_arguments = normalized_expected.arguments;
     }

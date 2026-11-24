@@ -1781,6 +1781,36 @@ func add(a i64, b i64) i64 { return a + b }
     CHECK(actual == "42\n20\n");
 }
 
+TEST_CASE("qualified generic enum payloadless variants use contextual type arguments")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(import "std/option"
+
+func value() option.Option[i32] {
+    return option.Option.None
+}
+
+func main() {
+    item := value()
+    if item case option.Option.Some(value) {
+        print(value)
+    } else if item case option.Option.None {
+        print("none")
+    }
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = package.path() / "option-context-program",
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+}
+
 TEST_CASE("entry modules compile independently and resolve imports from the project root")
 {
     TemporaryPackage package;
