@@ -21,6 +21,7 @@ public:
         path_ = std::filesystem::temp_directory_path()
             / ("ryo-semantic-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         std::filesystem::create_directories(path_);
+        std::ofstream(path_ / "ryo.toml") << "name = \"semantic-test\"\n";
     }
 
     ~TemporaryPackage()
@@ -53,28 +54,26 @@ TEST_CASE("unknown type diagnostics point to the type name")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
-        << "package main\n"
-        << "type User struct {\n"
+                << "type User struct {\n"
         << "\tid int\n"
         << "\tname string\n"
         << "}\n"
         << "func main() {}\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
     });
 
     REQUIRE_FALSE(result.diagnostics.empty());
     const auto &diagnostic = result.diagnostics.front();
     CHECK(diagnostic.message == "unknown type `int`");
-    CHECK(diagnostic.line == 3);
+    CHECK(diagnostic.line == 2);
     CHECK(diagnostic.column == 5);
 }
 
 TEST_CASE("explicit generic function arguments must name valid types")
 {
     const auto diagnostics = effect_diagnostics(R"(
-package main
 func identity[T](value T) T { return value }
 func main() { value := identity[Missing](1) }
 )");
@@ -87,7 +86,6 @@ func main() { value := identity[Missing](1) }
 TEST_CASE("nil receives its pointer type from an expected type")
 {
     const auto diagnostics = effect_diagnostics(R"(
-package main
 type Item struct {}
 func accept(value *Item) *Item { return value }
 func main() {
@@ -106,7 +104,6 @@ func main() {
 TEST_CASE("nil without a pointer type context is rejected")
 {
     const auto diagnostics = effect_diagnostics(R"(
-package main
 func main() { value := nil }
 )");
     REQUIRE(diagnostics.has_value());
@@ -118,7 +115,6 @@ func main() { value := nil }
 TEST_CASE("an omitted uses clause has an empty algebraic effect bound")
 {
     const auto diagnostics = effect_diagnostics(R"(
-package main
 type Ask effect { value() i64 }
 func read() i64 { return Ask.value() }
 func main() {}
@@ -132,7 +128,6 @@ func main() {}
 TEST_CASE("a lexical handler discharges the effect of a call")
 {
     const auto diagnostics = effect_diagnostics(R"(
-package main
 type Ask effect { value() i64 }
 type Answer struct { number i64 }
 handler (h Answer) { value() { return resume(h.number) } }
@@ -149,7 +144,6 @@ func main() {
 TEST_CASE("effect contracts and lexical handler selection reach MIR")
 {
     const auto lexed = ryo::compiler::Lexer { }.lex(R"(
-package main
 type Ask effect { value() i64 }
 type Answer struct { number i64 }
 handler (h Answer) { value() { return resume(h.number) } }
@@ -209,7 +203,6 @@ func main() { handle read() with { Answer{number: 41} } }
 TEST_CASE("resume uses the operation result type and is one shot")
 {
     const auto diagnostics = effect_diagnostics(R"(
-package main
 type Ask effect { value() i64 }
 type Answer struct { number i64 }
 handler (h Answer) {
@@ -233,7 +226,6 @@ func main() { print(handle read() with { Answer{number: 41} }) }
 TEST_CASE("one-shot analysis joins branches and detects repeated loop resumes")
 {
     const auto branches = effect_diagnostics(R"(
-package main
 type Ask effect { value() i64 }
 type Answer struct { number i64 }
 handler (h Answer) {
@@ -248,7 +240,6 @@ func main() { print(handle read() with { Answer{number: 1} }) }
     CHECK(branches->empty());
 
     const auto loop = effect_diagnostics(R"(
-package main
 type Ask effect { value() i64 }
 type Answer struct { number i64 }
 handler (h Answer) {
@@ -269,7 +260,6 @@ func main() { print(handle read() with { Answer{number: 1} }) }
 TEST_CASE("a normally completing handler must resume its continuation")
 {
     const auto missing = effect_diagnostics(R"(
-package main
 type Ask effect { value() i64 }
 type Answer struct {}
 handler (Answer) { value() { return 41 } }
@@ -282,7 +272,6 @@ func main() { print(handle read() with { Answer{} }) }
     }));
 
     const auto terminating = effect_diagnostics(R"(
-package main
 type Ask effect { value() i64 }
 type Answer struct {}
 handler (Answer) { value() { panic() } }
@@ -297,12 +286,11 @@ TEST_CASE("generic payloadless variants need an expected type or type arguments"
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
-        << "package main\n"
-        << "type Maybe[T] enum { None; Some(T) }\n"
+                << "type Maybe[T] enum { None; Some(T) }\n"
         << "func main() { value := Maybe.None }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
     });
 
     REQUIRE_FALSE(result.diagnostics.empty());
@@ -313,12 +301,11 @@ TEST_CASE("an enum variant is a value rather than an assignment location")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
-        << "package main\n"
-        << "type Choice enum { Empty }\n"
+                << "type Choice enum { Empty }\n"
         << "func main() { Choice.Empty = Choice.Empty }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
     });
 
     REQUIRE_FALSE(result.diagnostics.empty());
@@ -329,12 +316,11 @@ TEST_CASE("an invalid switch pattern reports an error without crashing")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
-        << "package main\n"
-        << "type Choice enum { Empty }\n"
+                << "type Choice enum { Empty }\n"
         << "func main() { switch Choice.Empty { case Choice.Empty(value): return } }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
     });
 
     REQUIRE_FALSE(result.diagnostics.empty());
@@ -345,12 +331,11 @@ TEST_CASE("a payload variant cannot be matched without binding or discard")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
-        << "package main\n"
-        << "type Choice enum { Value(i64); Empty }\n"
+                << "type Choice enum { Value(i64); Empty }\n"
         << "func main() { switch Choice.Value(1) { case Choice.Value: return; case Choice.Empty: return } }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
     });
 
     REQUIRE_FALSE(result.diagnostics.empty());
@@ -361,15 +346,14 @@ TEST_CASE("interfaces are satisfied by the implicit method set")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
-        << "package main\n"
-        << "type Readable interface { Read() string }\n"
+                << "type Readable interface { Read() string }\n"
         << "type Item struct { value i64 }\n"
         << "func (Item) Read() string { return \"x\" }\n"
         << "func use[T: Readable](value T) {}\n"
         << "func main() { item := Item{value: 1}; use[Item](item) }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
     });
 
     CHECK(result.diagnostics.empty());
@@ -378,7 +362,6 @@ TEST_CASE("interfaces are satisfied by the implicit method set")
 TEST_CASE("slice types support nested elements, fields, indexing, and assignment")
 {
     const auto diagnostics = effect_diagnostics(R"(
-package main
 type Box struct { values [][]i32 }
 func first[T](values []T) T { return values[0] }
 func inspect(box Box, values []i32, index usize) i32 {
@@ -394,7 +377,6 @@ func main() {}
 TEST_CASE("slice indexing requires an integer index")
 {
     const auto diagnostics = effect_diagnostics(R"(
-package main
 func read(values []i32, index bool) i32 { return values[index] }
 func main() {}
 )");
@@ -407,7 +389,6 @@ func main() {}
 TEST_CASE("slice-only fields are checked by semantic analysis")
 {
     const auto length = effect_diagnostics(R"(
-package main
 func length(values []i32) usize { return values.len }
 func pointer(values []i32) *i32 { return values.ptr }
 func main() {}
@@ -416,7 +397,6 @@ func main() {}
     CHECK(length->empty());
 
     const auto invalid = effect_diagnostics(R"(
-package main
 func invalid(values []i32) i32 { return values.capacity }
 func main() {}
 )");
@@ -429,7 +409,6 @@ func main() {}
 TEST_CASE("indexing a non-slice is rejected")
 {
     const auto diagnostics = effect_diagnostics(R"(
-package main
 func invalid(value i32) i32 { return value[0] }
 func main() {}
 )");
@@ -442,7 +421,6 @@ func main() {}
 TEST_CASE("slice fields and nested indexing preserve their exact types")
 {
     const auto diagnostics = effect_diagnostics(R"(
-package main
 func view(values [][]i32, index usize) *[]i32 {
     row := values[index]
     return &row
@@ -463,7 +441,6 @@ func main() {}
 TEST_CASE("generic pointer parameters preserve slice pointees")
 {
     const auto diagnostics = effect_diagnostics(R"(
-package main
 func identity[T](value *T) *T { return value }
 func main() {}
 )");
@@ -474,7 +451,6 @@ func main() {}
 TEST_CASE("slice construction requires an element pointer and usize length")
 {
     const auto valid = effect_diagnostics(R"(
-package main
 func read(value *i32, count usize) i32 {
     items := []i32(value, count)
     return items[0]
@@ -485,7 +461,6 @@ func main() {}
     CHECK(valid->empty());
 
     const auto invalid = effect_diagnostics(R"(
-package main
 func invalid(value i32) []i32 {
     return []i32(value, 1)
 }
@@ -501,7 +476,6 @@ func main() {}
 TEST_CASE("pointer equality is accepted but pointer offsets and slice equality are rejected")
 {
     const auto pointer_equality = effect_diagnostics(R"(
-package main
 func equal(left *i32, right *i32) bool { return left == right }
 func main() {}
 )");
@@ -509,7 +483,6 @@ func main() {}
     CHECK(pointer_equality->empty());
 
     const auto pointer_offset = effect_diagnostics(R"(
-package main
 func offset(pointer *i32) *i32 { return pointer + 1 }
 func main() {}
 )");
@@ -519,7 +492,6 @@ func main() {}
     }));
 
     const auto slice_equality = effect_diagnostics(R"(
-package main
 func equal(left []i32, right []i32) bool { return left == right }
 func main() {}
 )");
@@ -533,15 +505,14 @@ TEST_CASE("source declarations shadow core type and operation names")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
-        << "package main\n"
-        << "type i64 struct { value bool }\n"
+                << "type i64 struct { value bool }\n"
         << "type Marker struct { value bool }\n"
         << "func print(value i64) {}\n"
         << "func panic(value i64) {}\n"
         << "func main() { value := i64{value: true}; marker := Marker{value: false}; print(value); panic(i64{value: false}) }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
     });
 
     CHECK(result.diagnostics.empty());
@@ -551,13 +522,12 @@ TEST_CASE("a shadowed type remains distinct from the literal type")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
-        << "package main\n"
-        << "type i64 struct { value bool }\n"
+                << "type i64 struct { value bool }\n"
         << "func consume(value i64) {}\n"
         << "func main() { consume(1) }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
     });
 
     REQUIRE_FALSE(result.diagnostics.empty());
@@ -569,13 +539,12 @@ TEST_CASE("interface constraints reject a pure recursive cycle")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
-        << "package main\n"
-        << "type A[T: B[T]] interface {}\n"
+                << "type A[T: B[T]] interface {}\n"
         << "type B[T: A[T]] interface {}\n"
         << "func main() {}\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
     });
 
     REQUIRE_FALSE(result.diagnostics.empty());
@@ -587,13 +556,12 @@ TEST_CASE("interface constraints retain a recursive cycle with method requiremen
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
-        << "package main\n"
-        << "type A[T: B[T]] interface { foo() }\n"
+                << "type A[T: B[T]] interface { foo() }\n"
         << "type B[T: A[T]] interface { bar() }\n"
         << "func main() {}\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
     });
 
     CHECK(std::none_of(result.diagnostics.begin(), result.diagnostics.end(),

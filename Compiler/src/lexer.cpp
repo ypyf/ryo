@@ -23,7 +23,8 @@ namespace {
 [[nodiscard]] bool is_keyword(std::string_view value)
 {
     constexpr std::array keywords {
-        "package",
+        "import",
+        "as",
         "private",
         "type",
         "struct",

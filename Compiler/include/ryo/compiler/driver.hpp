@@ -25,7 +25,11 @@ enum class OptLevel {
 };
 
 struct CompileOptions {
-    std::filesystem::path package_directory;
+    // Project root directory containing ryo.toml.
+    std::filesystem::path project_directory;
+    // Module directory relative to the project root. Empty selects
+    // the project root as the entry module.
+    std::filesystem::path entry_module;
     std::filesystem::path output;
     EmitKind emit = EmitKind::Executable;
     bool check_unsafe = false;

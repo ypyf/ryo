@@ -11,7 +11,7 @@ generic type parameters after instantiation.
 `print(value)` evaluates `value` exactly once and formats the resulting value.
 The unit result contains no reference to its operand.
 
-`print` is resolved as the predeclared core operation. A package-level source
+`print` is resolved as the predeclared core operation. A module-level source
 declaration cannot replace it, and a local value cannot be called as `print`.
 
 ## 2. Structural Format

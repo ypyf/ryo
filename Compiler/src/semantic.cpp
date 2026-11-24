@@ -348,7 +348,7 @@ SemanticResult SemanticAnalyzer::analyze()
             binding.entry = selection.entry;
             for (const auto &operation : selection.declaration->operations) {
                 const auto handler = handlers_.find(
-                    receiver_base_name(provider->second) + "." + operation.name);
+                    method_key(provider->second, operation.name));
                 if (handler == handlers_.end())
                     continue;
                 binding.operations.push_back({ operation.name, handler->second.declaration });
@@ -432,7 +432,8 @@ HIRValueCategory SemanticAnalyzer::classify_expression_category(const Expr &expr
 {
     const bool enum_variant = enum_variant_expressions_.contains(&expression);
     const bool is_location = (expression.kind == Expr::Kind::Name
-                                 && !types_.contains(expression.value) && !functions_.contains(expression.value))
+                                 && !types_.contains(symbol_key(expression.value, current_file_))
+                                 && !functions_.contains(symbol_key(expression.value, current_file_)))
         || (expression.kind == Expr::Kind::Selector && !enum_variant)
         || expression.kind == Expr::Kind::Index
         || (expression.kind == Expr::Kind::Unary && expression.value == "*");
@@ -450,31 +451,99 @@ void SemanticAnalyzer::report(std::size_t file_index, std::string message, Sourc
     diagnostics_.push_back({ file_index, span, std::move(message) });
 }
 
+std::string SemanticAnalyzer::module_key(std::size_t file_index) const
+{
+    return file_index < files_.size() ? files_[file_index].module_path : std::string { };
+}
+
+std::string SemanticAnalyzer::symbol_key(std::string_view name, std::size_t file_index) const
+{
+    std::string owner = module_key(file_index);
+    const auto separator = name.find('.');
+    if (separator != std::string_view::npos && file_index < files_.size()) {
+        const auto alias = name.substr(0, separator);
+        const auto imported = std::find_if(files_[file_index].imports.begin(),
+            files_[file_index].imports.end(), [&](const ImportDecl &item) {
+                const auto path = item.path;
+                const auto default_alias = path.substr(path.find_last_of('/') == std::string::npos
+                        ? 0 : path.find_last_of('/') + 1);
+                return item.alias.value_or(default_alias) == alias;
+            });
+        if (imported != files_[file_index].imports.end()) {
+            owner = imported->resolved_module_path.empty()
+                ? imported->path : imported->resolved_module_path;
+            return "@" + owner + "::" + std::string(name.substr(separator + 1));
+        }
+    }
+    return owner.empty() ? std::string(name) : "@" + owner + "::" + std::string(name);
+}
+
+std::string SemanticAnalyzer::type_declaration_key(const TypeDecl *declaration) const
+{
+    for (const auto &[key, reference] : types_)
+        if (reference.declaration == declaration)
+            return key;
+    return { };
+}
+
+const SemanticAnalyzer::TypeRef *SemanticAnalyzer::type_ref(const TypeExpr &type) const
+{
+    if (type.declaration != nullptr) {
+        for (const auto &[key, reference] : types_) {
+            static_cast<void>(key);
+            if (reference.declaration == type.declaration)
+                return &reference;
+        }
+    }
+    const auto key = symbol_key(type.name, current_file_);
+    if (const auto found = types_.find(key); found != types_.end())
+        return &found->second;
+    if (type.name.find('.') == std::string::npos) {
+        if (const auto found = types_.find(type.name); found != types_.end()
+            && std::ranges::any_of(core_declarations(), [&](const TypeDecl &core) {
+                return &core == found->second.declaration;
+            }))
+            return &found->second;
+    }
+    return nullptr;
+}
+
+std::string SemanticAnalyzer::method_key(const TypeExpr &receiver,
+    std::string_view name) const
+{
+    const auto *declaration = declaration_for(receiver);
+    auto owner = declaration == nullptr ? symbol_key(receiver_base_name(receiver),
+                                                    current_file_)
+                                        : type_declaration_key(declaration);
+    return owner + "." + std::string(name);
+}
+
 void SemanticAnalyzer::collect_declarations()
 {
     for (std::size_t file_index = 0; file_index < files_.size(); ++file_index) {
         for (const auto &top : files_[file_index].declarations) {
             if (const auto *type = std::get_if<TypeDecl>(&top.value)) {
-                if (user_type_names_.contains(type->name)
-                    || functions_.contains(type->name) || effects_.contains(type->name)
-                    || values_.contains(type->name)) {
+                const auto key = symbol_key(type->name, file_index);
+                if (user_type_names_.contains(key) || user_function_names_.contains(key)
+                    || user_effect_names_.contains(key)) {
                     report(file_index, "duplicate top-level declaration `" + type->name + "`");
                 } else {
-                    types_.insert_or_assign(type->name, TypeRef { type, file_index });
-                    type_parameter_counts_.insert_or_assign(type->name, type->parameters.size());
-                    user_type_names_.insert(type->name);
+                    types_.insert_or_assign(key, TypeRef { type, file_index });
+                    type_parameter_counts_.insert_or_assign(key, type->parameters.size());
+                    user_type_names_.insert(key);
                 }
                 continue;
             }
 
             if (const auto *effect = std::get_if<EffectDecl>(&top.value)) {
-                if (user_type_names_.contains(effect->name)
-                    || user_function_names_.contains(effect->name)
-                    || effects_.contains(effect->name) || values_.contains(effect->name)) {
+                const auto key = symbol_key(effect->name, file_index);
+                if (user_type_names_.contains(key) || user_function_names_.contains(key)
+                    || user_effect_names_.contains(key)) {
                     report(file_index, "duplicate top-level declaration `" + effect->name + "`",
                         effect->span);
                 } else {
-                    effects_.emplace(effect->name, EffectRef { effect, file_index });
+                    effects_.emplace(key, EffectRef { effect, file_index });
+                    user_effect_names_.insert(key);
                 }
                 continue;
             }
@@ -485,7 +554,7 @@ void SemanticAnalyzer::collect_declarations()
             if (function->receiver.has_value()) {
                 const auto receiver_name = receiver_base_name(function->receiver->type);
                 if (!receiver_name.empty()) {
-                    const auto key = receiver_name + "." + function->name;
+                    const auto key = symbol_key(receiver_name, file_index) + "." + function->name;
                     auto &declarations = function->is_handler ? handlers_ : methods_;
                     if (!declarations.emplace(key, FunctionRef { function, file_index }).second) {
                         report(file_index, "duplicate " + std::string(function->is_handler ? "handler" : "method") + " `" + function->name + "`");
@@ -496,16 +565,15 @@ void SemanticAnalyzer::collect_declarations()
                     report(file_index, "handler requires a receiver", function->span);
                     continue;
                 }
-                if (user_function_names_.contains(function->name)
-                    || types_.contains(function->name)
-                    || functions_.contains(function->name)
-                    || effects_.contains(function->name) || values_.contains(function->name)) {
+                const auto key = symbol_key(function->name, file_index);
+                if (user_function_names_.contains(key) || user_type_names_.contains(key)
+                    || user_effect_names_.contains(key)) {
                     report(file_index, "duplicate top-level declaration `" + function->name + "`");
                 } else {
-                    functions_.emplace(function->name, FunctionRef { function, file_index });
-                    user_function_names_.insert(function->name);
+                    functions_.emplace(key, FunctionRef { function, file_index });
+                    user_function_names_.insert(key);
                 }
-                if (function->name == "main") {
+                if (function->name == "main" && files_[file_index].is_entry_module) {
                     if (main_count_ == 0) {
                         main_file_ = file_index;
                     }
@@ -579,10 +647,10 @@ void SemanticAnalyzer::validate_type_cycles()
         auto &edges = graph[name];
         const auto add_references = [&](const TypeExpr &type, const auto &self) -> void {
             if (type.kind == TypeExpr::Kind::Named) {
-                const auto target = types_.find(type.name);
+                const auto target = types_.find(symbol_key(type.name, reference.file_index));
                 if (target != types_.end()
                     && target->second.declaration->kind == TypeDecl::Kind::Interface) {
-                    edges.push_back(type.name);
+                    edges.push_back(target->first);
                 }
             }
             for (const auto &argument : type.arguments)
@@ -675,9 +743,9 @@ void SemanticAnalyzer::visit_type_declaration(const std::string &name, std::unor
                 return;
             }
             if (type.kind == TypeExpr::Kind::Named) {
-                const auto target = types_.find(type.name);
+                const auto target = types_.find(symbol_key(type.name, found->second.file_index));
                 if (target != types_.end()) {
-                    visit_type_declaration(type.name, colors, reported);
+                    visit_type_declaration(target->first, colors, reported);
                 }
             }
             for (const auto &argument : type.arguments) {
@@ -758,11 +826,16 @@ void SemanticAnalyzer::validate_func_decl(const FuncDecl &function, std::size_t 
     if (function.uses.has_value()) {
         std::unordered_set<std::string> listed;
         for (const auto &effect : *function.uses) {
-            const auto found = effects_.find(effect.name);
+            const auto found = effects_.find(symbol_key(effect.name, file_index));
             if (effect.kind != TypeExpr::Kind::Named || found == effects_.end()) {
                 report(file_index, "unknown effect `" + effect.name + "`", effect.span);
                 continue;
             }
+            if (found->second.declaration->is_private
+                && found->second.file_index != file_index)
+                report(file_index, "private effect cannot be referenced from another file",
+                    effect.span);
+            effect.effect_declaration = found->second.declaration;
             if (found->second.declaration->parameters.size() != effect.arguments.size())
                 report(file_index, "wrong number of effect type arguments", effect.span);
             if (!listed.insert(type_key(effect)).second)
@@ -793,7 +866,7 @@ void SemanticAnalyzer::validate_func_decl(const FuncDecl &function, std::size_t 
         const auto receiver = function.receiver->type;
         if (receiver.kind == TypeExpr::Kind::Unit)
             report(file_index, "method receiver must be a named or pointer type");
-        const auto found = types_.find(receiver_base_name(receiver));
+        const auto found = types_.find(symbol_key(receiver_base_name(receiver), file_index));
         if (found != types_.end()) {
             if (found->second.declaration->kind == TypeDecl::Kind::Alias) {
                 report(file_index, "a type alias cannot be a method receiver");
@@ -803,7 +876,7 @@ void SemanticAnalyzer::validate_func_decl(const FuncDecl &function, std::size_t 
             }
         }
     }
-    if (function.name == "main"
+    if (function.name == "main" && files_[file_index].is_entry_module
         && (function.receiver.has_value() || !function.parameters.empty()
             || function.return_type.has_value())) {
         report(file_index, "`main` must have no receiver, parameters, or return type");
@@ -841,7 +914,16 @@ void SemanticAnalyzer::validate_type(const TypeExpr &type, std::size_t file_inde
     }
     const bool is_parameter = std::find(parameters.begin(), parameters.end(), type.name)
         != parameters.end();
-    const auto declaration = types_.find(type.name);
+    const auto key = symbol_key(type.name, file_index);
+    auto declaration = types_.find(key);
+    if (declaration == types_.end() && type.name.find('.') == std::string::npos) {
+        const auto core = types_.find(type.name);
+        if (core != types_.end()
+            && std::ranges::any_of(core_declarations(), [&](const TypeDecl &candidate) {
+                return &candidate == core->second.declaration;
+            }))
+            declaration = core;
+    }
     if (!is_parameter && declaration == types_.end()) {
         report(file_index, "unknown type `" + type.name + "`", type.span);
         if (type.kind == TypeExpr::Kind::Pointer)
@@ -856,15 +938,17 @@ void SemanticAnalyzer::validate_type(const TypeExpr &type, std::size_t file_inde
         && declaration->second.file_index != file_index) {
         report(file_index, "private type cannot be referenced from another file", type.span);
     }
+    if (declaration != types_.end())
+        type.declaration = declaration->second.declaration;
     if ((type.kind == TypeExpr::Kind::Named || type.kind == TypeExpr::Kind::Pointer)
         && !type.arguments.empty()) {
-        const auto count = type_parameter_counts_.find(type.name);
+        auto count = type_parameter_counts_.find(key);
         if (count == type_parameter_counts_.end()) {
             report(file_index, "type `" + type.name + "` is not parameterized", type.span);
         } else if (count->second != type.arguments.size()) {
             report(file_index, "wrong number of type arguments for `" + type.name + "`",
                 type.span);
-        } else if (const auto type_decl = types_.find(type.name); type_decl != types_.end()) {
+        } else if (const auto type_decl = declaration; type_decl != types_.end()) {
             for (std::size_t constraint_index = 0; constraint_index < type_decl->second.declaration->parameter_constraints.size(); ++constraint_index) {
                 const auto &constraint = type_decl->second.declaration->parameter_constraints[constraint_index];
                 if (!constraint.has_value() || constraint_index >= type.arguments.size())
@@ -897,7 +981,8 @@ void SemanticAnalyzer::validate_type(const TypeExpr &type, std::size_t file_inde
         if (!seen.insert(current).second) {
             break;
         }
-        const auto found = types_.find(current->underlying->name);
+        const auto found = types_.find(symbol_key(current->underlying->name,
+            type_decl_file(type)));
         if (found == types_.end() || found->second.declaration == current) {
             break;
         }
@@ -943,8 +1028,10 @@ void SemanticAnalyzer::validate_effect_contracts()
                     allowed.insert(type_key(effect));
             for (const auto &effect : direct_effects_[function]) {
                 if (!allowed.contains(effect))
-                    report(file_index, "effect `" + effect + "` exceeds uses bound",
-                        function->span);
+                    report(file_index, "effect `"
+                            + (effect_types_.contains(effect)
+                                    ? effect_types_.at(effect).name : effect)
+                            + "` exceeds uses bound", function->span);
             }
         }
     }
@@ -1163,6 +1250,7 @@ std::optional<SemanticAnalyzer::EnumPatternInfo> SemanticAnalyzer::check_enum_pa
             pattern.variant_span);
         return std::nullopt;
     }
+    pattern.resolved_variant = variant;
     if (variant->payload.has_value()
             ? (!pattern.binding.has_value() && !pattern.discard)
             : (pattern.binding.has_value() || pattern.discard)) {
@@ -1389,8 +1477,7 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_handle(const Expr &expression)
                 continue;
             const auto &provider = handler_scopes_.back().entries[selected.entry].type;
             for (const auto &operation : selected.declaration->operations) {
-                const auto found = handlers_.find(receiver_base_name(provider) + "."
-                    + operation.name);
+                const auto found = handlers_.find(method_key(provider, operation.name));
                 if (found == handlers_.end())
                     continue;
                 const auto &handler = *found->second.declaration;
@@ -1476,7 +1563,7 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_name(const std::string &name)
         }
     }
     if (const auto found = values_.find(name); found != values_.end()) {
-        const auto type = types_.find(name);
+        const auto type = types_.find(symbol_key(name, current_file_));
         if (type != types_.end() && type->second.declaration == found->second.declaration)
             return builtin_type(found->second.declaration, name);
     }
@@ -1502,11 +1589,11 @@ bool SemanticAnalyzer::is_local_name(const std::string &name) const
 
 [[nodiscard]] bool SemanticAnalyzer::is_conversion_name(const std::string &name) const
 {
-    const auto found = types_.find(name);
-    if (found == types_.end()) {
+    const auto *reference = type_ref(named_type(name));
+    if (reference == nullptr) {
         return false;
     }
-    const auto kind = found->second.declaration->kind;
+    const auto kind = reference->declaration->kind;
     return kind == TypeDecl::Kind::Alias || kind == TypeDecl::Kind::NewType;
 }
 
@@ -1516,8 +1603,8 @@ bool SemanticAnalyzer::is_local_name(const std::string &name) const
         return nullptr;
     if (type.declaration != nullptr)
         return type.declaration;
-    const auto found = types_.find(type.name);
-    return found == types_.end() ? nullptr : found->second.declaration;
+    const auto *reference = type_ref(type);
+    return reference == nullptr ? nullptr : reference->declaration;
 }
 
 [[nodiscard]] const TypeDecl *SemanticAnalyzer::scalar_family(const TypeExpr &type) const
@@ -1548,7 +1635,7 @@ bool SemanticAnalyzer::is_local_name(const std::string &name) const
 {
     static_cast<void>(interface_type);
     static_cast<void>(active);
-    const auto found = methods_.find(receiver_base_name(type) + "." + method.name);
+    const auto found = methods_.find(method_key(type, method.name));
     if (found == methods_.end())
         return false;
     const auto &candidate = *found->second.declaration;
@@ -1572,7 +1659,7 @@ bool SemanticAnalyzer::is_local_name(const std::string &name) const
 {
     if (constraint.kind != TypeExpr::Kind::Named)
         return false;
-    const auto found = types_.find(constraint.name);
+    const auto found = types_.find(symbol_key(constraint.name, current_file_));
     if (found == types_.end() || found->second.declaration->kind != TypeDecl::Kind::Interface) {
         return false;
     }
@@ -1635,21 +1722,34 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_selector(const Expr &expression,
         return std::nullopt;
     }
     const auto &base = *expression.children.front();
-    if (base.kind == Expr::Kind::Name && !is_local_name(base.value)
-        && types_.contains(base.value)
-        && find_enum(named_type(base.value)) != nullptr) {
-        const auto type_ref = types_.find(base.value);
+    std::string enum_name;
+    std::vector<TypeExpr> enum_arguments;
+    if (base.kind == Expr::Kind::Name && !is_local_name(base.value)) {
+        enum_name = base.value;
+        enum_arguments = base.type_arguments;
+    } else if (base.kind == Expr::Kind::Selector && base.children.size() == 1
+        && base.children.front()->kind == Expr::Kind::Name
+        && !is_local_name(base.children.front()->value)) {
+        enum_name = base.children.front()->value + "." + base.value;
+        enum_arguments = base.type_arguments;
+    }
+    if (!enum_name.empty()
+        && types_.contains(symbol_key(enum_name, current_file_))
+        && find_enum(named_type_with_arguments(enum_name, enum_arguments)) != nullptr) {
+        const auto type_ref = types_.find(symbol_key(enum_name, current_file_));
         if (type_ref != types_.end() && type_ref->second.declaration->is_private
             && type_ref->second.file_index != current_file_) {
             report(current_file_, "private type cannot be referenced from another file");
             return std::nullopt;
         }
-        const auto *enum_type = find_enum(named_type(base.value));
+        const auto *enum_type = find_enum(named_type_with_arguments(enum_name,
+            enum_arguments));
         const auto *variant = enum_type == nullptr
             ? nullptr
             : find_variant(*enum_type, expression.value);
         if (enum_type != nullptr && variant != nullptr
             && variant_is_visible(*variant, *enum_type)) {
+            expression.resolved_variant = variant;
             enum_variant_expressions_.insert(&expression);
             if (variant->payload.has_value()) {
                 report(current_file_, "variant constructor requires one payload",
@@ -1657,7 +1757,7 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_selector(const Expr &expression,
                 return std::nullopt;
             }
             const auto qualified_type = resolve_alias(
-                named_type_with_arguments(base.value, base.type_arguments));
+                named_type_with_arguments(enum_name, enum_arguments));
             return check_variant_call({ enum_type, variant },
                 qualified_type.arguments, { }, expected);
         }
@@ -1669,12 +1769,13 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_selector(const Expr &expression,
 
 std::optional<TypeExpr> SemanticAnalyzer::infer_struct_literal(const Expr &expression)
 {
-    const auto type_ref = types_.find(expression.value);
+    const auto type_ref = types_.find(symbol_key(expression.value, current_file_));
     if (type_ref == types_.end()
         || representation_kind(*type_ref->second.declaration) != TypeDecl::Kind::Struct) {
         report(current_file_, "structure type not found: `" + expression.value + "`", expression.span);
         return std::nullopt;
     }
+    expression.resolved_type = type_ref->second.declaration;
     const auto &fields = representation_decl(*type_ref->second.declaration).fields;
     if (type_ref->second.declaration->is_private && type_ref->second.file_index != current_file_) {
         report(current_file_, "private type cannot be constructed from another file", expression.span);
@@ -1970,13 +2071,14 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
     // A built-in operation participates only when no source declaration
     // occupies the same name in the source namespace.
     if (callee.kind == Expr::Kind::Name) {
-        const auto function = functions_.find(callee.value);
+        const auto function = functions_.find(symbol_key(callee.value, current_file_));
         if (function != functions_.end()) {
             if (function->second.declaration->is_private
                 && function->second.file_index != current_file_) {
                 report(current_file_, "private function cannot be called from another file");
                 return std::nullopt;
             }
+            callee.resolved_function = function->second.declaration;
             auto type_arguments = callee.type_arguments;
             if (type_arguments.empty() && !function->second.declaration->type_parameters.empty()) {
                 type_arguments.resize(function->second.declaration->type_parameters.size());
@@ -2047,7 +2149,9 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
     }
 
     if (callee.kind == Expr::Kind::Name && is_conversion_name(callee.value)) {
-        auto target = builtin_type(types_.at(callee.value).declaration,
+        const auto &type_declaration = types_.at(symbol_key(callee.value, current_file_));
+        callee.resolved_type = type_declaration.declaration;
+        auto target = builtin_type(type_declaration.declaration,
             callee.value);
         if (arguments.size() != 1) {
             report(current_file_, "scalar conversion requires one argument");
@@ -2066,11 +2170,19 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
     }
     if (callee.kind == Expr::Kind::Selector) {
         const auto &base = *callee.children.front();
-        if (base.kind == Expr::Kind::Name && !is_local_name(base.value)) {
-            const auto effect = effects_.find(base.value);
+        const bool qualified_effect = base.kind == Expr::Kind::Name
+            || (base.kind == Expr::Kind::Selector && base.children.size() == 1
+                && base.children.front()->kind == Expr::Kind::Name);
+        const auto effect_name = base.kind == Expr::Kind::Name ? base.value
+            : qualified_effect ? base.children.front()->value + "." + base.value
+                               : std::string { };
+        if (qualified_effect
+            && !(base.kind == Expr::Kind::Name && is_local_name(base.value))) {
+            const auto effect = effects_.find(symbol_key(effect_name, current_file_));
             if (effect != effects_.end()) {
                 const auto &declaration = *effect->second.declaration;
-                if (declaration.is_private && effect->second.file_index != current_file_)
+                callee.resolved_effect = effect->second.declaration;
+            if (declaration.is_private && effect->second.file_index != current_file_)
                     report(current_file_, "private effect cannot be called from another file",
                         expression.span);
                 if (base.type_arguments.size() != declaration.parameters.size()) {
@@ -2087,8 +2199,9 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
                         callee.span);
                     return std::nullopt;
                 }
-                const auto instantiated = named_type_with_arguments(declaration.name,
+                auto instantiated = named_type_with_arguments(declaration.name,
                     base.type_arguments);
+                instantiated.effect_declaration = &declaration;
                 effect_calls_[&expression] = instantiated;
                 check_argument_count(arguments, operation->parameters.size());
                 for (std::size_t index = 0;
@@ -2107,16 +2220,27 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
                     : unit_type();
             }
         }
-        if (base.kind == Expr::Kind::Name && !is_local_name(base.value)
-            && types_.contains(base.value)
-            && find_enum(named_type(base.value)) != nullptr) {
-            const auto type_ref = types_.find(base.value);
+        std::string enum_name;
+        std::vector<TypeExpr> enum_arguments;
+        if (base.kind == Expr::Kind::Name && !is_local_name(base.value)) {
+            enum_name = base.value;
+            enum_arguments = base.type_arguments;
+        } else if (base.kind == Expr::Kind::Selector && base.children.size() == 1
+            && base.children.front()->kind == Expr::Kind::Name
+            && !is_local_name(base.children.front()->value)) {
+            enum_name = base.children.front()->value + "." + base.value;
+            enum_arguments = base.type_arguments;
+        }
+        if (!enum_name.empty()
+            && types_.contains(symbol_key(enum_name, current_file_))
+            && find_enum(named_type_with_arguments(enum_name, enum_arguments)) != nullptr) {
+            const auto type_ref = types_.find(symbol_key(enum_name, current_file_));
             if (type_ref != types_.end() && type_ref->second.declaration->is_private
                 && type_ref->second.file_index != current_file_) {
                 report(current_file_, "private type cannot be referenced from another file");
                 return std::nullopt;
             }
-            const auto type = named_type_with_arguments(base.value, base.type_arguments);
+            const auto type = named_type_with_arguments(enum_name, enum_arguments);
             const auto *enum_type = find_enum(type);
             if (enum_type != nullptr) {
                 const auto *variant = find_variant(*enum_type, callee.value);
@@ -2127,19 +2251,63 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
                         return std::nullopt;
                     }
                     const auto qualified_type = resolve_alias(
-                        named_type_with_arguments(base.value, base.type_arguments));
+                        named_type_with_arguments(enum_name, enum_arguments));
+                    callee.resolved_variant = variant;
                     return check_variant_call({ enum_type, variant },
                         qualified_type.arguments, arguments, expected);
                 }
+            }
+        }
+        if (base.kind == Expr::Kind::Name && !is_local_name(base.value)) {
+            const auto function = functions_.find(symbol_key(
+                base.value + "." + callee.value, current_file_));
+            if (function != functions_.end()) {
+                if (function->second.declaration->is_private
+                    && function->second.file_index != current_file_) {
+                    report(current_file_, "private function cannot be called from another module",
+                        expression.span);
+                    return std::nullopt;
+                }
+                callee.resolved_function = function->second.declaration;
+                auto type_arguments = callee.type_arguments;
+                if (type_arguments.empty()
+                    && !function->second.declaration->type_parameters.empty()) {
+                    type_arguments.resize(
+                        function->second.declaration->type_parameters.size());
+                    for (std::size_t index = 0; index < std::min(arguments.size(),
+                            function->second.declaration->parameters.size()); ++index) {
+                        const auto actual = infer_expression(*arguments[index]);
+                        if (actual.has_value()) {
+                            auto pattern = function->second.declaration->parameters[index].type;
+                            infer_type_arguments(pattern, *actual,
+                                function->second.declaration->type_parameters, type_arguments);
+                        }
+                    }
+                }
+                const auto result = check_function_call(*function->second.declaration,
+                    arguments, type_arguments);
+                if (type_arguments.size()
+                    == function->second.declaration->type_parameters.size())
+                    expression_type_arguments_[&expression] = type_arguments;
+                if (function->second.declaration->uses.has_value()
+                    && type_arguments.size()
+                        == function->second.declaration->type_parameters.size()) {
+                    for (const auto &effect : *function->second.declaration->uses)
+                        require_effect(substitute(effect,
+                                function->second.declaration->type_parameters,
+                                type_arguments), expression.span);
+                }
+                return result;
             }
         }
     }
     if (callee.kind == Expr::Kind::Selector && !callee.children.empty()) {
         const auto receiver = infer_expression(*callee.children.front());
         if (receiver.has_value()) {
-            const auto key = receiver_base_name(*receiver) + "." + callee.value;
+            const auto key = method_key(*receiver, callee.value);
             const auto method = methods_.find(key);
             if (method != methods_.end()) {
+                callee.resolved_function = method->second.declaration;
                 if (method->second.declaration->is_private
                     && method->second.file_index != current_file_) {
                     report(current_file_, "private method cannot be called from another file");
@@ -2160,7 +2328,7 @@ bool SemanticAnalyzer::implements_effect(const TypeExpr &provider,
     const EffectDecl &effect, const std::vector<TypeExpr> &arguments) const
 {
     for (const auto &operation : effect.operations) {
-        const auto found = handlers_.find(receiver_base_name(provider) + "." + operation.name);
+        const auto found = handlers_.find(method_key(provider, operation.name));
         if (found == handlers_.end())
             return false;
         const auto &method = *found->second.declaration;
@@ -2181,8 +2349,11 @@ bool SemanticAnalyzer::implements_effect(const TypeExpr &provider,
 std::optional<SemanticAnalyzer::HandlerSelection> SemanticAnalyzer::select_handler(
     const TypeExpr &effect, SourceSpan span)
 {
-    const auto found = effects_.find(effect.name);
-    if (found == effects_.end())
+    const auto found = effects_.find(symbol_key(effect.name, current_file_));
+    const auto *declaration = effect.effect_declaration != nullptr
+        ? effect.effect_declaration
+        : (found == effects_.end() ? nullptr : found->second.declaration);
+    if (declaration == nullptr)
         return std::nullopt;
     for (auto scope = handler_scopes_.rbegin(); scope != handler_scopes_.rend(); ++scope) {
         std::optional<HandlerSelection> selected;
@@ -2193,14 +2364,14 @@ std::optional<SemanticAnalyzer::HandlerSelection> SemanticAnalyzer::select_handl
                 }))
                 continue;
             if (!implements_effect(scope->entries[index].type,
-                    *found->second.declaration, effect.arguments))
+                    *declaration, effect.arguments))
                 continue;
             if (selected.has_value()) {
                 report(current_file_, "ambiguous handler for effect `" + effect.name + "`", span);
                 return HandlerSelection { };
             }
             selected = HandlerSelection { scope->expression, effect,
-                found->second.declaration, index };
+                declaration, index };
         }
         if (selected.has_value())
             return selected;
@@ -2401,7 +2572,8 @@ std::optional<TypeExpr> SemanticAnalyzer::check_variant_call(const VariantRef &r
             return std::nullopt;
         }
     }
-    auto enum_type = named_type_with_arguments(declaration.name, resolved_arguments);
+    auto enum_type = builtin_type(&declaration, declaration.name);
+    enum_type.arguments = resolved_arguments;
     if (variant.payload.has_value()) {
         if (arguments.size() != 1) {
             report(current_file_, "variant constructor requires one payload");
@@ -2418,20 +2590,25 @@ std::optional<TypeExpr> SemanticAnalyzer::check_variant_call(const VariantRef &r
     return enum_type;
 }
 
-bool SemanticAnalyzer::same_receiver(const TypeExpr &receiver, const TypeExpr &value)
+bool SemanticAnalyzer::same_receiver(const TypeExpr &receiver, const TypeExpr &value) const
 {
-    return receiver.kind == value.kind
-        && receiver_base_name(receiver) == receiver_base_name(value);
+    if (receiver.kind != value.kind)
+        return false;
+    const auto *left = declaration_for(receiver);
+    const auto *right = declaration_for(value);
+    if (left != nullptr || right != nullptr)
+        return left == right;
+    return receiver_base_name(receiver) == receiver_base_name(value);
 }
 
 [[nodiscard]] const TypeDecl *SemanticAnalyzer::find_structure(const TypeExpr &type) const
 {
-    const auto found = types_.find(receiver_base_name(type));
-    if (found == types_.end()
-        || representation_kind(*found->second.declaration) != TypeDecl::Kind::Struct) {
+    const auto *reference = type_ref(type);
+    if (reference == nullptr
+        || representation_kind(*reference->declaration) != TypeDecl::Kind::Struct) {
         return nullptr;
     }
-    return &representation_decl(*found->second.declaration);
+    return &representation_decl(*reference->declaration);
 }
 
 [[nodiscard]] const TypeDecl *SemanticAnalyzer::find_enum(const TypeExpr &type) const
@@ -2440,12 +2617,12 @@ bool SemanticAnalyzer::same_receiver(const TypeExpr &receiver, const TypeExpr &v
     if (normalized.kind != TypeExpr::Kind::Named) {
         return nullptr;
     }
-    const auto found = types_.find(normalized.name);
-    if (found == types_.end()
-        || representation_kind(*found->second.declaration) != TypeDecl::Kind::Enum) {
+    const auto *reference = type_ref(normalized);
+    if (reference == nullptr
+        || representation_kind(*reference->declaration) != TypeDecl::Kind::Enum) {
         return nullptr;
     }
-    return &representation_decl(*found->second.declaration);
+    return &representation_decl(*reference->declaration);
 }
 
 [[nodiscard]] const VariantDecl *SemanticAnalyzer::find_variant(const TypeDecl &enum_type, std::string_view name) const
@@ -2457,9 +2634,9 @@ bool SemanticAnalyzer::same_receiver(const TypeExpr &receiver, const TypeExpr &v
 
 [[nodiscard]] TypeExpr SemanticAnalyzer::named_type_with_arguments(const std::string &name, const std::vector<TypeExpr> &arguments) const
 {
-    const auto found = types_.find(name);
-    TypeExpr type = found == types_.end() ? named_type(name)
-                                          : builtin_type(found->second.declaration, name);
+    const auto *reference = type_ref(named_type(name));
+    TypeExpr type = reference == nullptr ? named_type(name)
+                                         : builtin_type(reference->declaration, name);
     type.arguments = arguments;
     return type;
 }
@@ -2467,11 +2644,11 @@ bool SemanticAnalyzer::same_receiver(const TypeExpr &receiver, const TypeExpr &v
 [[nodiscard]] TypeExpr SemanticAnalyzer::substitute_payload(const TypeExpr &enum_type, const TypeExpr &payload) const
 {
     const auto normalized = resolve_alias(enum_type);
-    const auto found = types_.find(receiver_base_name(normalized));
-    if (found == types_.end()) {
+    const auto *reference = type_ref(normalized);
+    if (reference == nullptr) {
         return payload;
     }
-    const auto &declaration = representation_decl(*found->second.declaration);
+    const auto &declaration = representation_decl(*reference->declaration);
     const auto &parameters = declaration.parameters;
     if (normalized.arguments.size() != parameters.size()) {
         return payload;
@@ -2624,7 +2801,7 @@ bool SemanticAnalyzer::infer_type_arguments(const TypeExpr &pattern, const TypeE
     return compare(resolve_alias(left), resolve_alias(right), compare);
 }
 
-[[nodiscard]] std::string SemanticAnalyzer::type_key(const TypeExpr &type)
+[[nodiscard]] std::string SemanticAnalyzer::type_key(const TypeExpr &type) const
 {
     std::string key;
     switch (type.kind) {
@@ -2633,7 +2810,10 @@ bool SemanticAnalyzer::infer_type_arguments(const TypeExpr &pattern, const TypeE
     case TypeExpr::Kind::Never:
         return "!";
     case TypeExpr::Kind::Named:
-        key = type.name;
+        key = type.declaration != nullptr ? type_declaration_key(type.declaration)
+            : type.effect_declaration != nullptr
+                ? "effect:" + type.effect_declaration->name
+                : type.name;
         break;
     case TypeExpr::Kind::Pointer:
         key = "*" + type.name;

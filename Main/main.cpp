@@ -36,14 +36,20 @@ struct ParseResult {
 
 void print_help(std::ostream &output)
 {
-    output << "Usage: ryo <command> [arguments]\n\n"
+    output << "Usage: ryo <command> [entry-module] [options]\n\n"
               "Commands:\n"
               "  build                  Build an executable\n"
-              "  compile                Compile to an object file without linking\n"
-              "  run                    Build and run the package\n"
+              "  compile                Compile to an object file\n"
+              "  run                    Build and run\n"
               "  help                   Show this help\n"
               "  version                Show the compiler version\n\n"
-              "Compilation flags:\n"
+              "Arguments:\n"
+              "  [entry-module]         Compile this directory as the entry module;\n"
+              "                         path is relative to the current working\n"
+              "                         directory (default: .)\n"
+              "  --                     End options; pass remaining arguments to\n"
+              "                         the program (run only)\n\n"
+              "Options:\n"
               "  -o <path>              Write the output to path\n"
               "  --emit=llvm-ir         Emit LLVM IR with `compile`\n"
               "  --target=<triple>      Select the LLVM target (default host)\n"
@@ -89,12 +95,12 @@ ParseResult parse_command_line(int argc, char **argv)
         result.command.compile.emit = EmitKind::Object;
     }
     std::error_code current_path_error;
-    result.command.compile.package_directory = std::filesystem::current_path(current_path_error);
+    result.command.compile.project_directory = std::filesystem::current_path(current_path_error);
     if (current_path_error) {
         result.error = "cannot determine current directory: " + current_path_error.message();
         return result;
     }
-    bool package_seen = false;
+    bool entry_seen = false;
 
     for (int index = 2; index < argc; ++index) {
         const std::string_view argument(argv[index]);
@@ -242,12 +248,12 @@ ParseResult parse_command_line(int argc, char **argv)
             result.error = "unknown option: " + std::string(argument);
             return result;
         }
-        if (package_seen) {
-            result.error = "multiple package arguments were provided";
+        if (entry_seen) {
+            result.error = "multiple entry module arguments were provided";
             return result;
         }
-        result.command.compile.package_directory = argument;
-        package_seen = true;
+        result.command.compile.entry_module = argument;
+        entry_seen = true;
     }
 
     result.success = true;

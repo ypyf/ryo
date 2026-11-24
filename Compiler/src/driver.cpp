@@ -16,6 +16,7 @@
 #include <sstream>
 #include <string_view>
 #include <system_error>
+#include <map>
 #include <unordered_set>
 #include <utility>
 
@@ -23,6 +24,110 @@ namespace ryo::compiler {
 namespace {
 
 using std::filesystem::path;
+
+[[nodiscard]] std::string path_text(const path &value)
+{
+    const auto text = value.generic_u8string();
+    return { reinterpret_cast<const char *>(text.data()), text.size() };
+}
+
+[[nodiscard]] bool valid_utf8(std::string_view text)
+{
+    for (std::size_t index = 0; index < text.size();) {
+        const auto first = static_cast<unsigned char>(text[index]);
+        if (first <= 0x7f) {
+            ++index;
+            continue;
+        }
+        const std::size_t length = first >= 0xc2 && first <= 0xdf ? 2
+            : first >= 0xe0 && first <= 0xef ? 3
+            : first >= 0xf0 && first <= 0xf4 ? 4
+            : 0;
+        if (length == 0 || index + length > text.size())
+            return false;
+        for (std::size_t offset = 1; offset < length; ++offset) {
+            const auto continuation = static_cast<unsigned char>(text[index + offset]);
+            if (continuation < 0x80 || continuation > 0xbf)
+                return false;
+            if (offset == 1 && ((first == 0xe0 && continuation < 0xa0)
+                    || (first == 0xed && continuation > 0x9f)
+                    || (first == 0xf0 && continuation < 0x90)
+                    || (first == 0xf4 && continuation > 0x8f)))
+                return false;
+        }
+        index += length;
+    }
+    return true;
+}
+
+[[nodiscard]] std::string_view trim(std::string_view text)
+{
+    const auto whitespace = [](unsigned char character) {
+        return character == ' ' || character == '\t' || character == '\r';
+    };
+    while (!text.empty() && whitespace(static_cast<unsigned char>(text.front())))
+        text.remove_prefix(1);
+    while (!text.empty() && whitespace(static_cast<unsigned char>(text.back())))
+        text.remove_suffix(1);
+    return text;
+}
+
+struct ProjectMetadata {
+    std::string name;
+    std::optional<std::string> version;
+};
+
+[[nodiscard]] std::optional<ProjectMetadata> parse_project_metadata(
+    std::string_view contents, std::string &message)
+{
+    ProjectMetadata metadata;
+    bool name_seen = false;
+    bool version_seen = false;
+    std::size_t offset = 0;
+    while (offset <= contents.size()) {
+        const auto end = contents.find('\n', offset);
+        auto line = trim(contents.substr(offset,
+            end == std::string_view::npos ? contents.size() - offset : end - offset));
+        if (const auto comment = line.find('#'); comment != std::string_view::npos)
+            line = trim(line.substr(0, comment));
+        if (!line.empty()) {
+            const auto equals = line.find('=');
+            if (equals != std::string_view::npos) {
+                const auto key = trim(line.substr(0, equals));
+                if (key == "name" || key == "version") {
+                    const bool is_name = key == "name";
+                    auto &seen = is_name ? name_seen : version_seen;
+                    if (seen) {
+                        message = "duplicate `" + std::string(key)
+                            + "` assignment in ryo.toml";
+                        return std::nullopt;
+                    }
+                    seen = true;
+                    auto value = trim(line.substr(equals + 1));
+                    if (value.size() < 2 || value.front() != '"'
+                        || value.back() != '"' || value.find('\\') != std::string_view::npos) {
+                        message = "`" + std::string(key)
+                            + "` in ryo.toml must be a simple double-quoted string";
+                        return std::nullopt;
+                    }
+                    auto parsed = std::string(value.substr(1, value.size() - 2));
+                    if (is_name)
+                        metadata.name = std::move(parsed);
+                    else
+                        metadata.version = std::move(parsed);
+                }
+            }
+        }
+        if (end == std::string_view::npos)
+            break;
+        offset = end + 1;
+    }
+    if (!name_seen || metadata.name.empty()) {
+        message = "ryo.toml must define a non-empty `name` string";
+        return std::nullopt;
+    }
+    return metadata;
+}
 
 [[nodiscard]] Diagnostic error(std::string message, path file = { }, std::size_t line = 0,
     std::size_t column = 0, std::shared_ptr<const std::string> source = nullptr,
@@ -58,19 +163,9 @@ void set_source_location(Diagnostic &diagnostic)
 
 [[nodiscard]] bool is_source_file(const path &file)
 {
-    const auto name = file.filename().string();
-    return !name.empty() && name.front() != '.' && file.extension() == ".ryo";
-}
-
-[[nodiscard]] bool has_package_main_header(const std::string &source)
-{
-    const auto end = source.find('\n');
-    const auto line_end = end == std::string::npos ? source.size() : end;
-    const auto line = source.substr(0, line_end);
-    const auto content_end = !line.empty() && line.back() == '\r' ? line.size() - 1 : line.size();
-    const auto header = line.substr(0, content_end);
-    return header.starts_with("package main")
-        && (header.size() == 12 || header[12] == ';' || header[12] == ' ' || header[12] == '\t');
+    const auto name = path_text(file.filename());
+    return !name.empty() && name.front() != '.'
+        && path_text(file.extension()) == ".ryo";
 }
 
 [[nodiscard]] std::vector<path> source_files(const path &directory, std::error_code &ec)
@@ -81,12 +176,90 @@ void set_source_location(Diagnostic &diagnostic)
             return { };
         }
         std::error_code status_error;
-        if (entry.is_regular_file(status_error) && !status_error && is_source_file(entry.path())) {
+        const auto status = entry.symlink_status(status_error);
+        if (!status_error && std::filesystem::is_regular_file(status)
+            && is_source_file(entry.path())) {
             files.push_back(entry.path());
         }
     }
-    std::ranges::sort(files);
+    std::ranges::sort(files, [](const path &left, const path &right) {
+        return path_text(left.filename()) < path_text(right.filename());
+    });
     return files;
+}
+
+[[nodiscard]] bool valid_module_component(std::string_view component)
+{
+    const auto is_ascii_letter = [](unsigned char character) {
+        return (character >= 'A' && character <= 'Z')
+            || (character >= 'a' && character <= 'z');
+    };
+    if (component.empty() || !(is_ascii_letter(component.front())
+            || component.front() == '_'))
+        return false;
+    if (!std::ranges::all_of(component, [&](unsigned char character) {
+        return is_ascii_letter(character) || (character >= '0' && character <= '9')
+            || character == '_';
+    }))
+        return false;
+    const auto lexed = Lexer { }.lex(component);
+    return lexed.diagnostics.empty() && lexed.tokens.size() >= 2
+        && lexed.tokens.front().kind == TokenKind::Identifier
+        && lexed.tokens.front().lexeme == component
+        && std::ranges::all_of(lexed.tokens.begin() + 1, lexed.tokens.end(),
+            [](const Token &token) {
+                return token.kind == TokenKind::EndOfFile
+                    || token.kind == TokenKind::Semicolon;
+            });
+}
+
+[[nodiscard]] std::optional<std::string> validate_local_module_path(std::string_view value)
+{
+    if (value.empty() || value.front() == '/' || value.back() == '/' || value.find('\\') != std::string_view::npos
+        || value.find(':') != std::string_view::npos)
+        return std::nullopt;
+    std::string normalized;
+    std::size_t start = 0;
+    while (start < value.size()) {
+        const auto end = value.find('/', start);
+        const auto component = value.substr(start,
+            end == std::string_view::npos ? value.size() - start : end - start);
+        if (!valid_module_component(component))
+            return std::nullopt;
+#ifdef _WIN32
+        const auto upper = [&] {
+            std::string value(component);
+            std::ranges::transform(value, value.begin(), [](unsigned char character) {
+                return static_cast<char>(std::toupper(character));
+            });
+            return value;
+        }();
+        if (upper == "CON" || upper == "PRN" || upper == "AUX" || upper == "NUL"
+            || (upper.size() == 4 && (upper.starts_with("COM") || upper.starts_with("LPT"))
+                && upper.back() >= '1' && upper.back() <= '9'))
+            return std::nullopt;
+#endif
+        if (!normalized.empty()) normalized += '/';
+        normalized += component;
+        if (end == std::string_view::npos) break;
+        start = end + 1;
+    }
+    return normalized;
+}
+
+[[nodiscard]] std::optional<std::string> normalize_entry_module_path(const path &value)
+{
+    auto text = path_text(value);
+    if (text.empty()) return std::string { };
+    if (value.is_absolute() || text.find('\\') != std::string::npos
+        || text.find(':') != std::string::npos)
+        return std::nullopt;
+    if (text == ".") return std::string { };
+    if (text.starts_with("./")) text.erase(0, 2);
+    if (text.empty()) return std::string { };
+    const auto normalized = validate_local_module_path(text);
+    if (!normalized.has_value()) return std::nullopt;
+    return normalized;
 }
 
 [[nodiscard]] std::string selected_target(const CompileOptions &options)
@@ -115,11 +288,11 @@ void set_source_location(Diagnostic &diagnostic)
         / "ryo_runtime.cpp";
 }
 
-[[nodiscard]] path default_executable_path(const path &package_directory,
+[[nodiscard]] path default_executable_path(const path &entry_directory,
     const path &target_directory)
 {
     std::error_code error;
-    const auto absolute = std::filesystem::absolute(package_directory, error);
+    const auto absolute = std::filesystem::absolute(entry_directory, error);
     const auto name = !error && !absolute.filename().empty() && absolute.filename() != "."
         ? absolute.filename()
         : std::filesystem::current_path(error).filename();
@@ -165,72 +338,276 @@ CompileResult Driver::compile(const CompileOptions &options) const
 {
     CompileResult result;
     std::error_code ec;
+    std::vector<path> files;
     std::vector<SourceFile> parsed_files;
     std::vector<std::shared_ptr<const std::string>> source_texts;
 
-    if (options.package_directory.empty()) {
-        result.diagnostics.push_back(error("package directory is required"));
+    if (options.project_directory.empty()) {
+        result.diagnostics.push_back(error("cannot determine project directory"));
         return result;
     }
 
-    if (!std::filesystem::exists(options.package_directory, ec) || ec) {
-        result.diagnostics.push_back(error("package directory does not exist", options.package_directory));
-        return result;
-    }
-    if (!std::filesystem::is_directory(options.package_directory, ec) || ec) {
-        result.diagnostics.push_back(error("package path is not a directory", options.package_directory));
-        return result;
-    }
-
-    auto files = source_files(options.package_directory, ec);
+    const auto root = std::filesystem::canonical(options.project_directory, ec);
     if (ec) {
-        result.diagnostics.push_back(error("cannot enumerate package directory: " + ec.message(),
-            options.package_directory));
+        result.diagnostics.push_back(error("project directory does not exist", options.project_directory));
         return result;
     }
-    if (files.empty()) {
-        result.diagnostics.push_back(error("package contains no non-hidden .ryo source files",
-            options.package_directory));
+    if (!std::filesystem::is_directory(root, ec) || ec) {
+        result.diagnostics.push_back(error("project path is not a directory", options.project_directory));
         return result;
     }
-
-    for (const auto &file : files) {
-        std::ifstream input(file);
-        if (!input) {
-            result.diagnostics.push_back(error("cannot read source file", file));
-            continue;
+    const auto metadata_path = root / "ryo.toml";
+    const auto has_metadata = std::filesystem::exists(metadata_path, ec);
+    if (ec) {
+        result.diagnostics.push_back(error("cannot inspect project metadata: " + ec.message(),
+            metadata_path));
+        return result;
+    }
+    if (has_metadata) {
+        std::ifstream metadata_input(metadata_path, std::ios::binary);
+        if (!metadata_input) {
+            result.diagnostics.push_back(error("cannot read project metadata", metadata_path));
+            return result;
         }
-
-        std::ostringstream contents;
-        contents << input.rdbuf();
-        auto source_text = std::make_shared<const std::string>(contents.str());
-        if (!has_package_main_header(contents.str())) {
-            result.diagnostics.push_back(error("source file must begin with `package main`", file, 1, 1));
-            continue;
-        }
-
-        const auto lexed = Lexer { }.lex(contents.str());
-        for (const auto &diagnostic : lexed.diagnostics) {
-            result.diagnostics.push_back(error(diagnostic.message, file, diagnostic.line,
-                diagnostic.column));
-        }
-        if (!lexed.diagnostics.empty()) {
-            continue;
-        }
-
-        auto parsed = parse(lexed.tokens);
-        for (const auto &diagnostic : parsed.diagnostics) {
-            result.diagnostics.push_back(error(diagnostic.message, file, diagnostic.line,
-                diagnostic.column));
-        }
-        if (parsed.source.has_value()) {
-            parsed.source->file_index = parsed_files.size();
-            parsed_files.push_back(std::move(*parsed.source));
-            source_texts.push_back(std::move(source_text));
+        std::ostringstream metadata_contents;
+        metadata_contents << metadata_input.rdbuf();
+        std::string metadata_message;
+        if (!parse_project_metadata(metadata_contents.str(), metadata_message).has_value()) {
+            result.diagnostics.push_back(error(std::move(metadata_message), metadata_path));
+            return result;
         }
     }
+    const auto entry_key = normalize_entry_module_path(options.entry_module);
+    if (!entry_key.has_value()) {
+        result.diagnostics.push_back(error("invalid entry module path", options.entry_module));
+        return result;
+    }
+    auto entry_directory = root;
+    if (!entry_key->empty()) {
+        entry_directory /= path(*entry_key);
+        auto current = root;
+        for (const auto &component : path(*entry_key)) {
+            current /= component;
+            const auto status = std::filesystem::symlink_status(current, ec);
+            if (ec || std::filesystem::is_symlink(status)
+                || !std::filesystem::is_directory(status)) {
+                result.diagnostics.push_back(error("entry module path is not a safe directory beneath the root",
+                    options.entry_module));
+                return result;
+            }
+        }
+        const auto resolved = std::filesystem::canonical(entry_directory, ec);
+        if (ec || std::mismatch(root.begin(), root.end(), resolved.begin(), resolved.end()).first != root.end()) {
+            result.diagnostics.push_back(error("entry module path escapes the project root",
+                options.entry_module));
+            return result;
+        }
+        entry_directory = resolved;
+    }
 
-    static constexpr std::string_view core_source = R"ryo(package main
+    std::map<std::string, path> module_directories { { *entry_key, entry_directory } };
+    std::map<std::string, std::vector<std::string>> module_edges;
+    std::unordered_set<std::string> scanned_modules;
+    while (true) {
+        const auto module = std::find_if(module_directories.begin(), module_directories.end(),
+            [&](const auto &entry) { return !scanned_modules.contains(entry.first); });
+        if (module == module_directories.end()) break;
+        const auto module_key = module->first;
+        scanned_modules.insert(module_key);
+        auto module_files = source_files(module->second, ec);
+        if (ec) {
+            result.diagnostics.push_back(error("cannot enumerate module directory: " + ec.message(),
+                module->second));
+            continue;
+        }
+        if (module_files.empty()) {
+            result.diagnostics.push_back(error(module_key == *entry_key
+                    ? "entry module contains no non-hidden .ryo source files"
+                    : "imported module contains no non-hidden .ryo source files",
+                module->second));
+            continue;
+        }
+        std::vector<std::pair<SourceFile, std::shared_ptr<const std::string>>> parsed_module_files;
+        for (const auto &file : module_files) {
+            if (!valid_utf8(path_text(file.filename()))) {
+                result.diagnostics.push_back(error("source filename is not valid UTF-8", file));
+                continue;
+            }
+            std::ifstream input(file, std::ios::binary);
+            if (!input) {
+                result.diagnostics.push_back(error("cannot read source file", file));
+                continue;
+            }
+            std::ostringstream contents;
+            contents << input.rdbuf();
+            auto source_text = std::make_shared<const std::string>(contents.str());
+            const auto lexed = Lexer { }.lex(contents.str());
+            for (const auto &diagnostic : lexed.diagnostics)
+                result.diagnostics.push_back(error(diagnostic.message, file, diagnostic.line,
+                    diagnostic.column));
+            if (!lexed.diagnostics.empty()) continue;
+            auto parsed = parse(lexed.tokens);
+            for (const auto &diagnostic : parsed.diagnostics)
+                result.diagnostics.push_back(error(diagnostic.message, file, diagnostic.line,
+                    diagnostic.column));
+            if (!parsed.source.has_value()) continue;
+            parsed.source->module_path = module_key;
+            parsed.source->is_entry_module = module_key == *entry_key;
+            files.push_back(file);
+
+            std::unordered_set<std::string> aliases;
+            std::unordered_set<std::string> imported_paths;
+            std::unordered_set<std::string> imported_resolved_paths;
+            for (auto &import : parsed.source->imports) {
+                if (import.path == "std" || import.path.starts_with("std/")) {
+                    result.diagnostics.push_back(error("standard library module is not provided by this toolchain: `" + import.path + "`", file, 0, 0, source_text, import.span));
+                    continue;
+                }
+                const auto normalized = validate_local_module_path(import.path);
+                if (!normalized.has_value()) {
+                    result.diagnostics.push_back(error("invalid module import path `" + import.path + "`", file, 0, 0, source_text, import.span));
+                    continue;
+                }
+                if (!imported_paths.insert(*normalized).second) {
+                    result.diagnostics.push_back(error("module imported more than once in this file: `" + *normalized + "`", file, 0, 0, source_text, import.span));
+                    continue;
+                }
+                const auto alias = import.alias.value_or(normalized->substr(normalized->find_last_of('/') == std::string::npos
+                        ? 0 : normalized->find_last_of('/') + 1));
+                if (!aliases.insert(alias).second)
+                    result.diagnostics.push_back(error("duplicate import alias `" + alias + "`", file, 0, 0, source_text, import.span));
+                const auto target_key = *normalized;
+                auto target = root / path(target_key);
+                auto current = root;
+                bool invalid_entry = false;
+                for (const auto &component : path(target_key)) {
+                    current /= component;
+                    const auto status = std::filesystem::symlink_status(current, ec);
+                    if (ec || std::filesystem::is_symlink(status)
+                        || !std::filesystem::is_directory(status)) {
+                        invalid_entry = true;
+                        break;
+                    }
+                }
+                if (invalid_entry || !std::filesystem::is_directory(target, ec) || ec) {
+                    result.diagnostics.push_back(error("module path is not a safe directory beneath the root: `" + target_key + "`", file, 0, 0, source_text, import.span));
+                    ec.clear();
+                    continue;
+                }
+                const auto resolved = std::filesystem::canonical(target, ec);
+                if (ec || std::mismatch(root.begin(), root.end(), resolved.begin(), resolved.end()).first != root.end()) {
+                    result.diagnostics.push_back(error("module path escapes the root module directory", file, 0, 0, source_text, import.span));
+                    ec.clear();
+                    continue;
+                }
+                const auto actual_key = resolved.lexically_relative(root).generic_string();
+                import.resolved_module_path = actual_key;
+                if (!imported_resolved_paths.insert(actual_key).second) {
+                    result.diagnostics.push_back(error("module imported more than once in this file: `" + actual_key + "`", file, 0, 0, source_text, import.span));
+                    continue;
+                }
+                module_edges[module_key].push_back(actual_key);
+                const auto [found, inserted] = module_directories.emplace(actual_key, resolved);
+                if (!inserted && found->second != resolved) {
+                    result.diagnostics.push_back(error("module path resolves inconsistently", file, 0, 0, source_text, import.span));
+                }
+            }
+            parsed_module_files.emplace_back(std::move(*parsed.source), std::move(source_text));
+        }
+        for (auto &[source, text] : parsed_module_files) {
+            source.file_index = parsed_files.size();
+            parsed_files.push_back(std::move(source));
+            source_texts.push_back(std::move(text));
+        }
+    }
+    if (!result.diagnostics.empty()) return result;
+
+    for (auto &[module, edges] : module_edges) {
+        static_cast<void>(module);
+        std::ranges::sort(edges);
+        edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+    }
+    std::unordered_map<std::string, int> indices;
+    std::unordered_map<std::string, int> lowlinks;
+    std::unordered_set<std::string> on_stack;
+    std::vector<std::string> stack;
+    std::vector<std::vector<std::string>> components;
+    int next_index = 0;
+    const auto visit = [&](const std::string &node, const auto &self) -> void {
+        indices[node] = next_index;
+        lowlinks[node] = next_index++;
+        stack.push_back(node);
+        on_stack.insert(node);
+        for (const auto &target : module_edges[node]) {
+            if (!indices.contains(target)) {
+                self(target, self);
+                lowlinks[node] = std::min(lowlinks[node], lowlinks[target]);
+            } else if (on_stack.contains(target)) {
+                lowlinks[node] = std::min(lowlinks[node], indices[target]);
+            }
+        }
+        if (lowlinks[node] != indices[node]) return;
+        std::vector<std::string> component;
+        while (!stack.empty()) {
+            auto member = std::move(stack.back());
+            stack.pop_back();
+            on_stack.erase(member);
+            component.push_back(member);
+            if (member == node) break;
+        }
+        std::ranges::sort(component);
+        components.push_back(std::move(component));
+    };
+    for (const auto &[module, directory] : module_directories) {
+        static_cast<void>(directory);
+        if (!indices.contains(module)) visit(module, visit);
+    }
+    std::ranges::sort(components, [](const auto &left, const auto &right) {
+        return left.front() < right.front();
+    });
+    for (const auto &component : components) {
+        const std::unordered_set<std::string> members(component.begin(), component.end());
+        const auto &start = component.front();
+        const bool cyclic = component.size() > 1
+            || std::ranges::find(module_edges[start], start) != module_edges[start].end();
+        if (!cyclic) continue;
+        std::vector<std::string> best;
+        for (const auto &first : module_edges[start]) {
+            if (!members.contains(first)) continue;
+            std::vector<std::vector<std::string>> pending { { start, first } };
+            std::unordered_set<std::string> seen { start, first };
+            bool found_cycle = false;
+            while (!pending.empty() && !found_cycle) {
+                auto path = std::move(pending.front());
+                pending.erase(pending.begin());
+                const auto &last = path.back();
+                if (last == start) {
+                    if (best.empty() || path.size() < best.size()
+                        || (path.size() == best.size() && path < best))
+                        best = std::move(path);
+                    found_cycle = true;
+                    break;
+                }
+                for (const auto &next : module_edges[last]) {
+                    if (!members.contains(next)) continue;
+                    if (next != start && !seen.insert(next).second)
+                        continue;
+                    auto extended = path;
+                    extended.push_back(next);
+                    pending.push_back(std::move(extended));
+                }
+            }
+        }
+        std::string chain;
+        for (const auto &module : best) {
+            if (!chain.empty()) chain += " -> ";
+            chain += module.empty() ? "main" : module;
+        }
+        result.diagnostics.push_back(error("module import cycle: " + chain));
+    }
+    if (!result.diagnostics.empty()) return result;
+
+    static constexpr std::string_view core_source = R"ryo(
 type Result[T, E] enum {
     Ok(T)
     Err(E)
@@ -319,7 +696,7 @@ func free[T](items []T) uses [Alloc] {
     });
     core_parsed.source->file_index = parsed_files.size();
     parsed_files.push_back(std::move(*core_parsed.source));
-    files.push_back(options.package_directory / "<core>");
+    files.push_back(root / "<core>");
     source_texts.push_back(std::make_shared<const std::string>(core_source));
 
     if (!result.diagnostics.empty()) {
@@ -332,7 +709,7 @@ func free[T](items []T) uses [Alloc] {
     for (const auto &diagnostic : semantic.diagnostics) {
         const auto file = diagnostic.file_index < files.size()
             ? files[diagnostic.file_index]
-            : options.package_directory;
+            : root;
         auto span = diagnostic.span;
         span.file_index = diagnostic.file_index;
         auto entry = error(diagnostic.message, file, 0, 0,
@@ -348,7 +725,7 @@ func free[T](items []T) uses [Alloc] {
     const auto hir_verification = verify_hir(semantic.hir_program);
     for (const auto &message : hir_verification.diagnostics) {
         result.diagnostics.push_back(error("HIR verification: " + message,
-            options.package_directory));
+            root));
     }
     if (!result.diagnostics.empty() || hir_verification.verified == nullptr)
         return result;
@@ -375,7 +752,7 @@ func free[T](items []T) uses [Alloc] {
     for (const auto &diagnostic : mir_verification.diagnostics) {
         const auto file = diagnostic.span.file_index < files.size()
             ? files[diagnostic.span.file_index]
-            : options.package_directory;
+            : root;
         result.diagnostics.push_back(error(diagnostic.message, file));
     }
     if (!result.diagnostics.empty()) {
@@ -384,7 +761,7 @@ func free[T](items []T) uses [Alloc] {
     }
 
     for (const auto &diagnostic : collect_monomorphized_mir(mir)) {
-        result.diagnostics.push_back(error(diagnostic, options.package_directory));
+        result.diagnostics.push_back(error(diagnostic, root));
     }
     if (!result.diagnostics.empty())
         return result;
@@ -395,7 +772,7 @@ func free[T](items []T) uses [Alloc] {
     for (const auto &diagnostic : analyzed_verification.diagnostics) {
         const auto file = diagnostic.span.file_index < files.size()
             ? files[diagnostic.span.file_index]
-            : options.package_directory;
+            : root;
         result.diagnostics.push_back(error(diagnostic.message, file));
     }
     if (!result.diagnostics.empty()) {
@@ -408,7 +785,7 @@ func free[T](items []T) uses [Alloc] {
     auto backend = LlvmBackend { mir, options.target_triple, options.opt_level };
     const auto llvm = backend.lower();
     for (const auto &diagnostic : llvm.diagnostics) {
-        result.diagnostics.push_back(error(diagnostic, options.package_directory));
+        result.diagnostics.push_back(error(diagnostic, root));
     }
     if (!llvm.valid())
         return result;
@@ -500,7 +877,7 @@ func free[T](items []T) uses [Alloc] {
         return result;
     }
     const auto output = options.output.empty()
-        ? default_executable_path(options.package_directory, target_directory)
+        ? default_executable_path(entry_directory, target_directory)
         : options.output;
     if (!output.parent_path().empty()
         && !std::filesystem::create_directories(output.parent_path(), ec) && ec) {

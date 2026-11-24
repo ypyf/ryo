@@ -80,6 +80,12 @@ private:
     };
 
     void report(std::size_t file_index, std::string message, SourceSpan span = {});
+    [[nodiscard]] std::string symbol_key(std::string_view name, std::size_t file_index) const;
+    [[nodiscard]] std::string module_key(std::size_t file_index) const;
+    [[nodiscard]] std::string type_declaration_key(const TypeDecl *declaration) const;
+    [[nodiscard]] std::string method_key(const TypeExpr &receiver,
+        std::string_view name) const;
+    [[nodiscard]] const TypeRef *type_ref(const TypeExpr &type) const;
     void collect_declarations();
     static std::string receiver_base_name(const TypeExpr &type);
     void validate_declarations();
@@ -155,7 +161,7 @@ private:
     std::optional<TypeExpr> check_variant_call(const VariantRef &reference,
         const std::vector<TypeExpr> &type_arguments,
         const std::vector<const Expr *> &arguments, const TypeExpr *expected);
-    static bool same_receiver(const TypeExpr &receiver, const TypeExpr &value);
+    bool same_receiver(const TypeExpr &receiver, const TypeExpr &value) const;
     [[nodiscard]] bool implements_effect(const TypeExpr &provider,
         const EffectDecl &effect, const std::vector<TypeExpr> &arguments) const;
     [[nodiscard]] std::optional<HandlerSelection> select_handler(
@@ -177,7 +183,7 @@ private:
         const std::vector<TypeExpr> &arguments) const;
     [[nodiscard]] TypeExpr resolve_alias(const TypeExpr &type) const;
     [[nodiscard]] bool same_type(const TypeExpr &left, const TypeExpr &right) const;
-    [[nodiscard]] static std::string type_key(const TypeExpr &type);
+    [[nodiscard]] std::string type_key(const TypeExpr &type) const;
 
     const std::vector<SourceFile> &files_;
     // Core declarations are compiler-owned and are available without a module
@@ -190,6 +196,7 @@ private:
     std::unordered_map<std::string, FunctionRef> functions_;
     std::unordered_set<std::string> user_type_names_;
     std::unordered_set<std::string> user_function_names_;
+    std::unordered_set<std::string> user_effect_names_;
     std::unordered_map<std::string, FunctionRef> methods_;
     std::unordered_map<std::string, FunctionRef> handlers_;
     const TypeDecl *default_integer_type_ = nullptr;

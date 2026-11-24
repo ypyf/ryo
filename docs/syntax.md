@@ -4,12 +4,11 @@ This document is the formal syntax definition of Ryo. It uses Extended Backus-Na
 
 ## 1. Compilation Units
 
-A source file begins with a package declaration, followed by zero or more
-imports. Module and import semantics are defined in [Modules](modules.md).
+A source file contains zero or more imports followed by top-level declarations.
+Module and import semantics are defined in [Modules](modules.md).
 
 ```ebnf
-source_file ::= "package" identifier statement_terminator
-                { import_decl statement_terminator }
+source_file ::= { import_decl statement_terminator }
                 { top_decl [ statement_terminator ] }
 import_decl ::= "import" string_lit [ "as" identifier ]
 top_decl   ::= [ "private" ] ( type_decl | function_decl | method_decl | handler_decl )
@@ -51,7 +50,7 @@ use `//` or `/* ... */`; block comments do not nest.
 Reserved keywords are:
 
 ```text
-package import as private type struct enum interface effect func if else while break continue switch case test
+import as private type struct enum interface effect func if else while break continue switch case test
 return var discard true false nil mut handle handler with resume uses
 ```
 
@@ -392,8 +391,6 @@ func compute(raw i32) i32 {
 ## 6. Complete Program Example
 
 ```ryo
-package main
-
 type Item struct {
     id i32
 }

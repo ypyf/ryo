@@ -18,6 +18,9 @@ struct SourceSpan {
 };
 
 struct TypeDecl;
+struct EffectDecl;
+struct FuncDecl;
+struct VariantDecl;
 struct Stmt;
 
 struct TypeExpr {
@@ -31,7 +34,8 @@ struct TypeExpr {
     std::string name;
     std::vector<TypeExpr> arguments;
     SourceSpan span;
-    const TypeDecl *declaration = nullptr;
+    mutable const TypeDecl *declaration = nullptr;
+    mutable const EffectDecl *effect_declaration = nullptr;
 };
 
 struct Expr {
@@ -55,6 +59,10 @@ struct Expr {
     std::vector<std::string> names;
     std::vector<TypeExpr> type_arguments;
     std::optional<TypeExpr> constructed_type;
+    mutable const FuncDecl *resolved_function = nullptr;
+    mutable const VariantDecl *resolved_variant = nullptr;
+    mutable const TypeDecl *resolved_type = nullptr;
+    mutable const EffectDecl *resolved_effect = nullptr;
     std::vector<std::unique_ptr<Expr>> children;
     std::vector<std::unique_ptr<Stmt>> body;
     std::vector<std::unique_ptr<Expr>> handlers;
@@ -71,6 +79,7 @@ struct EnumPattern {
     bool discard = false;
     SourceSpan span;
     SourceSpan variant_span;
+    mutable const VariantDecl *resolved_variant = nullptr;
 };
 
 struct SwitchCase {
@@ -180,12 +189,22 @@ struct EffectDecl {
     SourceSpan span;
 };
 
+struct ImportDecl {
+    std::string path;
+    std::optional<std::string> alias;
+    SourceSpan span;
+    std::string resolved_module_path;
+};
+
 struct TopDecl {
     std::variant<TypeDecl, FuncDecl, EffectDecl> value;
 };
 
 struct SourceFile {
     std::size_t file_index = 0;
+    std::string module_path;
+    bool is_entry_module = true;
+    std::vector<ImportDecl> imports;
     std::vector<TopDecl> declarations;
 };
 

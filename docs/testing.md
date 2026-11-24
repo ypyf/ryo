@@ -13,7 +13,7 @@ test_name ::= identifier | string_lit
 ```
 
 The name is optional. A string name is used as written. An identifier name
-uses its identifier spelling. Names need not be unique within a package. A
+uses its identifier spelling. Names need not be unique within a module. A
 test report may identify an unnamed test by its source file and location; for
 example, `PASS main.ryo:3`.
 
@@ -86,10 +86,10 @@ constant-expression rules of the language.
 The command form is:
 
 ```text
-ryo test [package-directory]
+ryo test [entry-module]
 ```
 
-The command compiles the package's ordinary declarations together with its
+The command compiles the selected module's ordinary declarations together with its
 test blocks, creates an independent entry for each test block, and runs the
 test entries. Each test starts with a fresh invocation of its block; local
 state is not shared between tests. Global state is not defined by the current
@@ -97,7 +97,7 @@ language.
 
 The command reports each test as passed or failed, continues after a test
 failure when execution can continue, and exits successfully only if every
-test passes. A package with no test blocks is a successful test run with zero
+test passes. An Entry Module with no test blocks is a successful test run with zero
 tests executed.
 
 The compiler may use any internal representation for test entries. It may
@@ -108,8 +108,6 @@ generated entries and test-only support are absent from output produced by
 ## Example
 
 ```ryo
-package main
-
 func add(a i32, b i32) i32 {
     return a + b
 }

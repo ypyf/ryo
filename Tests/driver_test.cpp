@@ -20,6 +20,7 @@ public:
         const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
         path_ = std::filesystem::temp_directory_path() / ("ryo-driver-test-" + std::to_string(stamp));
         std::filesystem::create_directories(path_);
+        std::ofstream(path_ / "ryo.toml") << "name = \"driver-test\"\n";
     }
 
     ~TemporaryPackage()
@@ -42,8 +43,7 @@ private:
 TEST_CASE("print emits structural output without moving its operand")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Inner struct { value i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Inner struct { value i64 }
 type Outer struct { child Inner; label string }
 type Choice enum { Empty; Item(Inner) }
 func show[T](value T) { print(value) }
@@ -69,7 +69,7 @@ func main() {
 
     const auto executable = package.path() / "print-program";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = executable,
     });
     REQUIRE(result.success);
@@ -91,8 +91,7 @@ func main() {
 TEST_CASE("nil pointer constants lower and compare by address")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-func identity(value *i32) *i32 { return value }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(func identity(value *i32) *i32 { return value }
 func main() {
     first := identity(nil)
     print(first == nil)
@@ -103,7 +102,7 @@ func main() {
 
     const auto executable = package.path() / "nil-program";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = executable,
     });
     REQUIRE(result.success);
@@ -120,8 +119,7 @@ func main() {
 TEST_CASE("checked_mul reports products that do not fit usize")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-func main() {
+    std::ofstream(package.path() / "main.ryo") << R"ryo(func main() {
     product := checked_mul(6, 7)
     switch product {
     case Result.Ok(value):
@@ -143,7 +141,7 @@ func main() {
 
     const auto executable = package.path() / "checked-mul-program";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = executable,
     });
     std::string diagnostics;
@@ -165,8 +163,7 @@ func main() {
 TEST_CASE("alloc returns a slice with the requested logical length")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Empty struct {}
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Empty struct {}
 
 func main() {
     handle {
@@ -210,7 +207,7 @@ func main() {
 
     const auto executable = package.path() / "allocation-program";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = executable,
     });
     std::string diagnostics;
@@ -232,8 +229,7 @@ func main() {
 TEST_CASE("if-case preserves an allocated slice for explicit free")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-func main() {
+    std::ofstream(package.path() / "main.ryo") << R"ryo(func main() {
     handle {
         if alloc[u32](1) case Result.Ok(items) {
             free(items)
@@ -243,7 +239,7 @@ func main() {
 )ryo";
     const auto executable = package.path() / "if-case-allocation-program";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = executable,
     });
     std::string diagnostics;
@@ -257,8 +253,7 @@ func main() {
 TEST_CASE("layout queries take type arguments in ordinary call syntax")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Empty struct {}
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Empty struct {}
 type Box[T] struct { value T }
 func size[T]() usize { return sizeof(T) }
 func main() {
@@ -272,7 +267,7 @@ func main() {
 
     const auto executable = package.path() / "layout-queries";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = executable,
     });
     std::string diagnostics;
@@ -295,8 +290,7 @@ func main() {
 TEST_CASE("pointer casts preserve the address across pointee types")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-func main() {
+    std::ofstream(package.path() / "main.ryo") << R"ryo(func main() {
     value := 7
     original := &value
     bytes := ptr_cast[*u8](original)
@@ -307,7 +301,7 @@ func main() {
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = package.path() / "pointer-cast-program",
     });
     std::string diagnostics;
@@ -329,8 +323,7 @@ func main() {
 TEST_CASE("a non-suspending handle preserves its body result")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Handler struct {}
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Handler struct {}
 func main() {
     value := handle 42 with { Handler{} }
     print(value)
@@ -340,7 +333,7 @@ func main() {
 
     const auto executable = package.path() / "handle-program";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = executable,
     });
     REQUIRE(result.success);
@@ -357,8 +350,7 @@ func main() {
 TEST_CASE("slice indexing and fields lower through the backend")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-func read(values []i32, index usize) i32 {
+    std::ofstream(package.path() / "main.ryo") << R"ryo(func read(values []i32, index usize) i32 {
     values[index] = 7
     return values[index]
 }
@@ -368,7 +360,7 @@ func main() {}
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
     });
     std::string diagnostics;
     for (const auto &diagnostic : result.diagnostics)
@@ -380,8 +372,7 @@ func main() {}
 TEST_CASE("explicit slice construction reads and writes the referenced region")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-func main() {
+    std::ofstream(package.path() / "main.ryo") << R"ryo(func main() {
     value := i32(7)
     items := []i32(&value, usize(1))
     items[0] = 9
@@ -390,7 +381,7 @@ func main() {
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
     });
     std::string diagnostics;
     for (const auto &diagnostic : result.diagnostics)
@@ -409,8 +400,7 @@ func main() {
 TEST_CASE("zero-sized slice indexing preserves length without object access")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Empty struct {}
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Empty struct {}
 func main() {
     value := Empty{}
     items := []Empty(&value, usize(2))
@@ -421,7 +411,7 @@ func main() {
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
     });
     std::string diagnostics;
     for (const auto &diagnostic : result.diagnostics)
@@ -441,8 +431,7 @@ func main() {
 TEST_CASE("one-shot effect dispatch works through a pointer and generic enum")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type User struct {
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type User struct {
     id i32
     name string
 }
@@ -491,7 +480,7 @@ func printName(user *User) uses [Log] {
 
     const auto executable = package.path() / "effect-program";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = executable,
     });
     std::string diagnostics;
@@ -512,8 +501,7 @@ func printName(user *User) uses [Log] {
 TEST_CASE("effect return values resume into the suspended computation")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Ask effect { value() i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64 }
 type Answer struct { number i64 }
 handler (h Answer) {
     value() {
@@ -526,7 +514,7 @@ func main() { print(handle read() with { Answer{number: 41} }) }
 )ryo";
     const auto executable = package.path() / "answer-program";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = executable,
     });
     REQUIRE(result.success);
@@ -544,8 +532,7 @@ func main() { print(handle read() with { Answer{number: 41} }) }
 TEST_CASE("an effect performed by its handler reaches the outer handler")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Ask effect { value() i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64 }
 type Outer struct {}
 type Inner struct {}
 handler (Outer) { value() { return resume(40) } }
@@ -564,7 +551,7 @@ func main() {
 )ryo";
     const auto executable = package.path() / "nested-effect-program";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = executable,
     });
     REQUIRE(result.success);
@@ -582,8 +569,7 @@ func main() {
 TEST_CASE("a tail resume preserves an operation result distinct from the handle result")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Ask effect { value() i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64 }
 type Answer struct {}
 handler (Answer) { value() { return resume(41) } }
 func compute() string uses [Ask] {
@@ -595,7 +581,7 @@ func main() { print(handle compute() with { Answer{} }) }
 )ryo";
     const auto executable = package.path() / "distinct-effect-results";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = executable,
     });
     REQUIRE(result.success);
@@ -613,8 +599,7 @@ func main() { print(handle compute() with { Answer{} }) }
 TEST_CASE("continuations preserve sequential effects and branch state")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Ask effect { value() i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64 }
 type Answer struct { number i64 }
 handler (a Answer) { value() { return resume(a.number) } }
 func calculate(flag bool) i64 uses [Ask] {
@@ -631,7 +616,7 @@ func main() {
 )ryo";
     const auto executable = package.path() / "control-flow-effects";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = executable,
     });
     std::string diagnostics;
@@ -653,8 +638,7 @@ func main() {
 TEST_CASE("continuations handle repeated suspension and nested invocations")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Ask effect { value() i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64 }
 type Answer struct { number i64 }
 handler (a Answer) {
     value() {
@@ -679,7 +663,7 @@ func main() {
 )ryo";
     const auto executable = package.path() / "repeated-effects";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = executable,
     });
     std::string diagnostics;
@@ -701,8 +685,7 @@ func main() {
 TEST_CASE("nested effect results use the enclosing handle type")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Ask effect { value() i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64 }
 type Answer struct {}
 handler (Answer) {
     value() {
@@ -721,7 +704,7 @@ func main() {
 )ryo";
     const auto executable = package.path() / "different-result-types";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = executable,
     });
     std::string diagnostics;
@@ -743,8 +726,7 @@ func main() {
 TEST_CASE("a user Alloc handler forwards operations to the enclosing heap handler")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Forward struct {}
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Forward struct {}
 
 handler (Forward) {
     alloc(size u64, alignment u64) {
@@ -770,7 +752,7 @@ func main() {
 )ryo";
     const auto executable = package.path() / "forward-alloc-program";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = executable,
     });
     std::string diagnostics;
@@ -792,8 +774,7 @@ func main() {
 TEST_CASE("a runtime-backed handler does not match unrelated effects")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Log effect { write(message string) }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Log effect { write(message string) }
 type Console struct {}
 
 handler (Console) {
@@ -815,7 +796,7 @@ func main() {
 )ryo";
     const auto executable = package.path() / "runtime-handler-selection-program";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = executable,
     });
     std::string diagnostics;
@@ -837,8 +818,7 @@ func main() {
 TEST_CASE("recursive calls resume before a handler computes its final result")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Ask effect { value() i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64 }
 type Answer struct { number i64 }
 
 handler (a Answer) {
@@ -863,7 +843,7 @@ func main() {
 )ryo";
     const auto executable = package.path() / "recursive-effect-program";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = executable,
     });
     std::string diagnostics;
@@ -885,8 +865,7 @@ func main() {
 TEST_CASE("a resumed effect preserves if-case payload bindings")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Choice[T] enum { Some(T); None }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Choice[T] enum { Some(T); None }
 type Ask effect { value() i64 }
 type Answer struct {}
 
@@ -916,7 +895,7 @@ func main() {
 )ryo";
     const auto executable = package.path() / "resumed-enum-program";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = executable,
     });
     std::string diagnostics;
@@ -940,8 +919,7 @@ TEST_CASE("print preserves empty and long formatted strings")
     TemporaryPackage package;
     const std::string long_text(10000, 'x');
     std::ofstream(package.path() / "main.ryo")
-        << "package main\n"
-           "type Box struct { value string }\n"
+        << "type Box struct { value string }\n"
            "func main() {\n"
            "    print(\"\")\n"
            "    value := \""
@@ -953,7 +931,7 @@ TEST_CASE("print preserves empty and long formatted strings")
 
     const auto executable = package.path() / "print-long-string";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = executable,
     });
     REQUIRE(result.success);
@@ -965,24 +943,23 @@ TEST_CASE("print preserves empty and long formatted strings")
     std::ifstream stream(output, std::ios::binary);
     const std::string actual(std::istreambuf_iterator<char> { stream },
         std::istreambuf_iterator<char> { });
-    std::string expected = "*\n*";
+    std::string expected = "\n";
     expected += long_text;
-    expected += "*\n*Box{value: *\\\"*";
+    expected += "\nBox{value: \"";
     expected += long_text;
-    expected += "*\\\"*}*\n*";
+    expected += "\"}\n";
     CHECK(actual == expected);
 }
 
 TEST_CASE("monomorphization emits only functions reachable from main")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-func main() {}
+    std::ofstream(package.path() / "main.ryo") << R"ryo(func main() {}
 func unreachable(value i64) i64 { return value }
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .emit = ryo::compiler::EmitKind::LlvmIr,
         .opt_level = ryo::compiler::OptLevel::O0,
     });
@@ -994,8 +971,7 @@ func unreachable(value i64) i64 { return value }
 TEST_CASE("qualified enum variants use inferred arguments and type aliases")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Maybe[T] enum { None; Some(T) }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Maybe[T] enum { None; Some(T) }
 type IntMaybe = Maybe[i64]
 type GenericMaybe[T] = Maybe[T]
 func some(value i64) Maybe[i64] { return Maybe.Some(value) }
@@ -1014,7 +990,7 @@ func main() {
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = package.path() / "enum-program",
     });
     std::string diagnostics;
@@ -1037,8 +1013,7 @@ func main() {
 TEST_CASE("a local name takes precedence over an enum type in a selector")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Choice enum { Value }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Choice enum { Value }
 type Box struct { Value i64 }
 func main() {
     Choice := Box{Value: 4}
@@ -1046,7 +1021,7 @@ func main() {
 }
 )ryo";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = package.path() / "selector-program",
     });
     std::string diagnostics;
@@ -1068,8 +1043,7 @@ func main() {
 TEST_CASE("switch payload binding preserves the scrutinee after matching")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Option[T] enum { Some(T); None }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Option[T] enum { Some(T); None }
 type User struct { id i64; name string }
 func getUser(id i64) Option[User] {
     if id > 0 {
@@ -1093,7 +1067,7 @@ func main() {
 }
 )ryo";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = package.path() / "switch-program",
     });
     std::string diagnostics;
@@ -1115,8 +1089,7 @@ func main() {
 TEST_CASE("if case binds payloads and continues matching the enum")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type User struct { id i64; name string }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type User struct { id i64; name string }
 type Option[T] enum { Some(T); None }
 
 func getUser(id i64) Option[User] {
@@ -1146,7 +1119,7 @@ func main() {
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = package.path() / "if-case-program",
     });
     std::string diagnostics;
@@ -1168,8 +1141,7 @@ func main() {
 TEST_CASE("if case and switch can inspect the same enum")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Item struct { id i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Item struct { id i64 }
 type Choice enum { Number(i64); Object(Item) }
 
 func inspect(choice Choice) {
@@ -1191,7 +1163,7 @@ func main() {
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = package.path() / "if-case-copy-program",
     });
     std::string diagnostics;
@@ -1213,8 +1185,7 @@ func main() {
 TEST_CASE("switch accepts an explicit payload discard")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Item struct { id i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Item struct { id i64 }
 type Option[T] enum { Some(T); None }
 
 func main() {
@@ -1229,7 +1200,7 @@ func main() {
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = package.path() / "discard-program",
     });
     REQUIRE(result.success);
@@ -1243,58 +1214,93 @@ func main() {
     CHECK(actual == "discarded\n");
 }
 
-TEST_CASE("driver rejects a missing package directory")
+TEST_CASE("driver rejects a missing project directory")
 {
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = "/tmp/ryo-package-that-does-not-exist",
+        .project_directory = "/tmp/ryo-package-that-does-not-exist",
         .output = "/tmp/ryo-output",
     });
 
     CHECK_FALSE(result.success);
     REQUIRE(result.diagnostics.size() == 1);
-    CHECK(result.diagnostics.front().message == "package directory does not exist");
+    CHECK(result.diagnostics.front().message == "project directory does not exist");
 }
 
-TEST_CASE("driver rejects a package without source files")
+TEST_CASE("driver rejects an entry module without source files")
 {
     TemporaryPackage package;
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = package.path() / "out",
     });
 
     CHECK_FALSE(result.success);
     REQUIRE(result.diagnostics.size() == 1);
-    CHECK(result.diagnostics.front().message == "package contains no non-hidden .ryo source files");
+    CHECK(result.diagnostics.front().message == "entry module contains no non-hidden .ryo source files");
 }
 
-TEST_CASE("driver validates the package header before compilation")
+TEST_CASE("driver requires a project name in ryo.toml")
 {
     TemporaryPackage package;
+    std::ofstream(package.path() / "ryo.toml") << "version = \"0.1.0\"\n";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = package.path() / "out",
+    });
+
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message == "ryo.toml must define a non-empty `name` string");
+}
+
+TEST_CASE("standalone mode treats the selected directory as root and import root")
+{
+    TemporaryPackage package;
+    std::filesystem::create_directories(package.path() / "nested");
+    std::filesystem::create_directories(package.path() / "nested" / "math");
+    std::ofstream(package.path() / "nested" / "main.ryo") << R"ryo(import "math"
+func main() { print(math.value()) }
+)ryo";
+    std::ofstream(package.path() / "nested" / "math" / "math.ryo")
+        << "func value() i64 { return 73 }\n";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path() / "nested",
+        .output = package.path() / "standalone-program",
+    });
+
+    REQUIRE(result.success);
+    const auto output = package.path() / "standalone-output.txt";
+    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
+        + output.string() + "\"").c_str()) == 0);
+    std::ifstream stream(output, std::ios::binary);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "73\n");
+}
+
+TEST_CASE("driver builds a project without ryo.toml")
+{
+    TemporaryPackage package;
+    std::filesystem::remove(package.path() / "ryo.toml");
     std::ofstream(package.path() / "main.ryo") << "func main() {}\n";
-
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
-        .output = package.path() / "out",
+        .project_directory = package.path(),
+        .output = package.path() / "standalone-program",
     });
 
-    CHECK_FALSE(result.success);
-    REQUIRE(result.diagnostics.size() == 1);
-    CHECK(result.diagnostics.front().line == 1);
-    CHECK(result.diagnostics.front().column == 1);
-    CHECK(result.diagnostics.front().message == "source file must begin with `package main`");
+    CHECK(result.success);
 }
 
 TEST_CASE("driver reports declaration errors after parsing")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
-        << "package main\n"
-           "type Item struct { id i64; id bool }\n"
+        << "type Item struct { id i64; id bool }\n"
            "func main() {}\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
     });
 
     CHECK_FALSE(result.success);
@@ -1305,8 +1311,7 @@ TEST_CASE("driver reports declaration errors after parsing")
 TEST_CASE("HIR dump shows resolved semantic operations")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Item struct { id i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Item struct { id i64 }
 func main() {
     item := Item{id: 1}
     print(item)
@@ -1314,7 +1319,7 @@ func main() {
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .emit_hir = true,
     });
 
@@ -1327,12 +1332,11 @@ TEST_CASE("driver rejects recursive value types")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
-        << "package main\n"
-           "type Node struct { next Node }\n"
+        << "type Node struct { next Node }\n"
            "func main() {}\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
     });
 
     CHECK_FALSE(result.success);
@@ -1344,11 +1348,10 @@ TEST_CASE("driver requires exactly one valid main function")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
-        << "package main\n"
-           "func helper() {}\n";
+        << "func helper() {}\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
     });
 
     CHECK_FALSE(result.success);
@@ -1360,14 +1363,13 @@ TEST_CASE("driver requires exactly one valid main function")
 TEST_CASE("driver rejects an expression with incompatible operand types")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-func main() {
+    std::ofstream(package.path() / "main.ryo") << R"ryo(func main() {
     value := true + 1
 }
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
     });
 
     CHECK_FALSE(result.success);
@@ -1378,14 +1380,13 @@ func main() {
 TEST_CASE("driver rejects non-location assignment targets")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-func main() {
+    std::ofstream(package.path() / "main.ryo") << R"ryo(func main() {
     1 = 2
 }
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
     });
 
     CHECK_FALSE(result.success);
@@ -1396,8 +1397,7 @@ func main() {
 TEST_CASE("semantic diagnostics retain the source span")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Item struct {
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Item struct {
     id i64
 }
 
@@ -1407,13 +1407,13 @@ func main() {
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
     });
 
     CHECK_FALSE(result.success);
     REQUIRE(result.diagnostics.size() >= 1);
     CHECK(result.diagnostics.front().message == "unknown structure field `missing`");
-    CHECK(result.diagnostics.front().line == 7);
+    CHECK(result.diagnostics.front().line == 6);
     CHECK(result.diagnostics.front().column > 1);
     CHECK(result.diagnostics.front().source != nullptr);
     CHECK(result.diagnostics.front().span.has_value());
@@ -1422,8 +1422,7 @@ func main() {
 TEST_CASE("address-of returns a pointer to a structure location")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Item struct { id i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Item struct { id i64 }
 func main() {
     value := 7
     pointer := &value
@@ -1432,7 +1431,7 @@ func main() {
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = package.path() / "address-program",
         .check_unsafe = true,
     });
@@ -1455,8 +1454,7 @@ func main() {
 TEST_CASE("pointer dereference field access preserves neighboring fields")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type User struct { id i64; name i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type User struct { id i64; name i64 }
 func main() {
     user := User{id: 7, name: 9}
     pointer := &user
@@ -1467,7 +1465,7 @@ func main() {
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = package.path() / "pointer-field-program",
     });
     REQUIRE(result.success);
@@ -1484,8 +1482,7 @@ func main() {
 TEST_CASE("pointer field selection automatically dereferences nested pointers")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type User struct { age i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type User struct { age i64 }
 func main() {
     user := User{age: 7}
     first := &user
@@ -1498,7 +1495,7 @@ func main() {
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = package.path() / "nested-pointer-field-program",
     });
     REQUIRE(result.success);
@@ -1515,8 +1512,7 @@ func main() {
 TEST_CASE("pointer equality compares the pointed-to addresses")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-func main() {
+    std::ofstream(package.path() / "main.ryo") << R"ryo(func main() {
     value := 7
     first := &value
     second := &value
@@ -1525,7 +1521,7 @@ func main() {
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = package.path() / "pointer-equality-program",
     });
     std::string diagnostics;
@@ -1546,16 +1542,16 @@ func main() {
 TEST_CASE("driver reports lexical errors before the frontend boundary")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << "package main\nfunc main() { @ }\n";
+    std::ofstream(package.path() / "main.ryo") << "func main() { @ }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = package.path() / "out",
     });
 
     CHECK_FALSE(result.success);
     REQUIRE(result.diagnostics.size() == 1);
-    CHECK(result.diagnostics.front().line == 2);
+    CHECK(result.diagnostics.front().line == 1);
     CHECK(result.diagnostics.front().column == 15);
     CHECK(result.diagnostics.front().message == "invalid character in source");
 }
@@ -1563,7 +1559,7 @@ TEST_CASE("driver reports lexical errors before the frontend boundary")
 TEST_CASE("parser reports a missing block delimiter")
 {
     const auto lexed = ryo::compiler::Lexer { }.lex(
-        "package main\nfunc main() { return\n");
+        "func main() { return\n");
 
     REQUIRE(lexed.diagnostics.empty());
     const auto parsed = ryo::compiler::parse(lexed.tokens);
@@ -1574,8 +1570,7 @@ TEST_CASE("parser reports a missing block delimiter")
 TEST_CASE("MIR lowering classifies value parameters and returns")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Big struct { a i64; b i64; c i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Big struct { a i64; b i64; c i64 }
 func consume(value Big) i64 { return value.a }
 func make() Big { return Big{a: 1, b: 2, c: 3} }
 func transform(value Big) Big { return value }
@@ -1590,7 +1585,7 @@ func main() {
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .emit = ryo::compiler::EmitKind::LlvmIr,
         .opt_level = ryo::compiler::OptLevel::O0,
     });
@@ -1603,8 +1598,7 @@ func main() {
 TEST_CASE("LLVM lowering preserves enum layout and switch semantics")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Choice enum { Number(i64); Empty }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Choice enum { Number(i64); Empty }
 func inspect(value Choice) i64 {
     switch value {
     case Choice.Number(number):
@@ -1621,7 +1615,7 @@ func main() {
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .emit = ryo::compiler::EmitKind::LlvmIr,
         .opt_level = ryo::compiler::OptLevel::O0,
     });
@@ -1638,8 +1632,7 @@ func main() {
 TEST_CASE("LLVM lowering lowers aggregate values at ABI boundaries")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Item struct { value i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Item struct { value i64 }
 
 func make() Item {
     return Item{value: 7}
@@ -1658,7 +1651,7 @@ func main() {
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .emit = ryo::compiler::EmitKind::LlvmIr,
         .opt_level = ryo::compiler::OptLevel::O0,
     });
@@ -1672,8 +1665,7 @@ func main() {
 TEST_CASE("LLVM ABI classification follows the selected target ABI")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Pair struct { left i64; right i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Pair struct { left i64; right i64 }
 func take(value Pair) i64 { return value.left }
 func main() {
     pair := Pair{left: 1, right: 2}
@@ -1682,7 +1674,7 @@ func main() {
 )ryo";
 
     const auto arm64 = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .emit = ryo::compiler::EmitKind::LlvmIr,
         .opt_level = ryo::compiler::OptLevel::O0,
         .target_triple = "aarch64-apple-macosx",
@@ -1692,7 +1684,7 @@ func main() {
         != std::string::npos);
 
     const auto windows = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .emit = ryo::compiler::EmitKind::LlvmIr,
         .opt_level = ryo::compiler::OptLevel::O0,
         .target_triple = "x86_64-pc-windows-msvc",
@@ -1702,7 +1694,7 @@ func main() {
         != std::string::npos);
 
     const auto sysv = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .emit = ryo::compiler::EmitKind::LlvmIr,
         .opt_level = ryo::compiler::OptLevel::O0,
         .target_triple = "x86_64-unknown-linux-gnu",
@@ -1715,18 +1707,17 @@ func main() {
 TEST_CASE("LLVM optimization defaults to O3")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-func increment(value i64) i64 { return value + 0 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(func increment(value i64) i64 { return value + 0 }
 func main() { print(increment(41)) }
 )ryo";
 
     const auto unoptimized = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .emit = ryo::compiler::EmitKind::LlvmIr,
         .opt_level = ryo::compiler::OptLevel::O0,
     });
     const auto optimized = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .emit = ryo::compiler::EmitKind::LlvmIr,
     });
     REQUIRE(unoptimized.success);
@@ -1739,8 +1730,7 @@ func main() { print(increment(41)) }
 TEST_CASE("statically selected effect handlers lower without dispatch indirection")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Ask effect { value() i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64 }
 type Answer struct { number i64 }
 
 handler (h Answer) {
@@ -1754,7 +1744,7 @@ func main() {
 }
 )ryo";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .emit = ryo::compiler::EmitKind::LlvmIr,
     });
     REQUIRE(result.success);
@@ -1762,7 +1752,7 @@ func main() {
 
     const auto executable = package.path() / "static-effect-program";
     const auto linked = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = executable,
     });
     REQUIRE(linked.success);
@@ -1780,8 +1770,7 @@ func main() {
 TEST_CASE("each optimization level compiles and links its runtime")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Item struct { value i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Item struct { value i64 }
 func main() {
     item := Item{value: 7}
     print(item)
@@ -1794,7 +1783,7 @@ func main() {
         const auto number = static_cast<int>(level);
         const auto output = package.path() / ("program-O" + std::to_string(number));
         const auto result = ryo::compiler::Driver { }.compile({
-            .package_directory = package.path(),
+            .project_directory = package.path(),
             .output = output,
             .opt_level = level,
         });
@@ -1813,8 +1802,7 @@ func main() {
 TEST_CASE("zero-sized values lower without runtime allocation")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(package main
-type Empty struct {}
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Empty struct {}
 func main() {
     first := Empty{}
     second := first
@@ -1824,7 +1812,7 @@ func main() {
 )ryo";
 
     const auto ir = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .emit = ryo::compiler::EmitKind::LlvmIr,
         .opt_level = ryo::compiler::OptLevel::O0,
     });
@@ -1835,7 +1823,7 @@ func main() {
 
     const auto executable = package.path() / "zst-program";
     const auto result = ryo::compiler::Driver { }.compile({
-        .package_directory = package.path(),
+        .project_directory = package.path(),
         .output = executable,
     });
     REQUIRE(result.success);
@@ -1851,4 +1839,195 @@ func main() {
     const auto second_end = actual.find('\n', first_end + 1);
     REQUIRE(second_end != std::string::npos);
     CHECK(actual == "Empty{}\nEmpty{}\n");
+}
+
+TEST_CASE("module imports resolve qualified types and functions")
+{
+    TemporaryPackage package;
+    std::filesystem::create_directories(package.path() / "math");
+    std::ofstream(package.path() / "main.ryo") << R"ryo(import "math" as m
+func main() {
+    point := m.Point{x: 20}
+    print(m.add(point.x, 22))
+    choice := m.Option[i64].Some(point.x)
+    switch choice {
+    case m.Option[i64].Some(value): print(value)
+    case m.Option[i64].None: print(0)
+    }
+}
+
+)ryo";
+    std::ofstream(package.path() / "math" / "point.ryo") << R"ryo(type Point struct { x i64 }
+type Option[T] enum { Some(T); None }
+func add(a i64, b i64) i64 { return a + b }
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = package.path() / "module-program",
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
+        + output.string() + "\"").c_str()) == 0);
+    std::ifstream stream(output, std::ios::binary);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "42\n20\n");
+}
+
+TEST_CASE("entry modules compile independently and resolve imports from the project root")
+{
+    TemporaryPackage package;
+    std::filesystem::create_directories(package.path() / "server");
+    std::filesystem::create_directories(package.path() / "shared");
+    std::ofstream(package.path() / "main.ryo") << "func main() {}\n";
+    std::ofstream(package.path() / "server" / "main.ryo") << R"ryo(import "shared"
+func main() { print(shared.value()) }
+)ryo";
+    std::ofstream(package.path() / "shared" / "shared.ryo")
+        << "func value() i64 { return 73 }\n";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .entry_module = "server",
+        .output = package.path() / "server-program",
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "server-output.txt";
+    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
+        + output.string() + "\"").c_str()) == 0);
+    std::ifstream stream(output, std::ios::binary);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "73\n");
+}
+
+TEST_CASE("same-named declarations remain distinct across imported modules")
+{
+    TemporaryPackage package;
+    std::filesystem::create_directories(package.path() / "left");
+    std::filesystem::create_directories(package.path() / "right");
+    std::ofstream(package.path() / "main.ryo") << R"ryo(import "left" as l
+import "right" as r
+func main() {
+    left := l.Item{value: 20}
+    right := r.Item{value: 22}
+    print(l.read(left) + r.read(right))
+}
+)ryo";
+    std::ofstream(package.path() / "left" / "item.ryo") << R"ryo(type Item struct { value i64 }
+func read(item Item) i64 { return item.value }
+)ryo";
+    std::ofstream(package.path() / "right" / "item.ryo") << R"ryo(type Item struct { value i64 }
+func read(item Item) i64 { return item.value }
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = package.path() / "same-name-program",
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "same-name-output.txt";
+    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
+        + output.string() + "\"").c_str()) == 0);
+    std::ifstream stream(output, std::ios::binary);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "42\n");
+}
+
+TEST_CASE("an imported module may define an ordinary main function")
+{
+    TemporaryPackage package;
+    std::filesystem::create_directories(package.path() / "worker");
+    std::ofstream(package.path() / "main.ryo") << R"ryo(import "worker"
+func main() { worker.main(42) }
+)ryo";
+    std::ofstream(package.path() / "worker" / "worker.ryo") << R"ryo(func main(value i64) { print(value) }
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = package.path() / "module-main-program",
+    });
+    REQUIRE(result.success);
+    const auto output = package.path() / "module-main-output.txt";
+    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
+        + output.string() + "\"").c_str()) == 0);
+    std::ifstream stream(output, std::ios::binary);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "42\n");
+}
+
+TEST_CASE("private declarations are visible only in their source file")
+{
+    TemporaryPackage package;
+    std::filesystem::create_directories(package.path() / "data");
+    std::ofstream(package.path() / "main.ryo") << R"ryo(import "data" as d
+func main() { d.Secret{} }
+)ryo";
+    std::ofstream(package.path() / "data" / "secret.ryo") << R"ryo(private type Secret struct {}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+    });
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message
+        == "private type cannot be constructed from another file");
+}
+
+TEST_CASE("module import cycles are rejected")
+{
+    TemporaryPackage package;
+    std::filesystem::create_directories(package.path() / "alpha" / "beta");
+    std::ofstream(package.path() / "main.ryo") << R"ryo(import "alpha"
+func main() {}
+)ryo";
+    std::ofstream(package.path() / "alpha" / "alpha.ryo") << R"ryo(import "alpha/beta"
+)ryo";
+    std::ofstream(package.path() / "alpha" / "beta" / "beta.ryo") << R"ryo(import "alpha"
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+    });
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message
+        == "module import cycle: alpha -> alpha/beta -> alpha");
+}
+
+TEST_CASE("a source file cannot import the same module more than once")
+{
+    TemporaryPackage package;
+    std::filesystem::create_directories(package.path() / "data");
+    std::ofstream(package.path() / "main.ryo") << R"ryo(import "data" as first
+import "data" as second
+func main() {}
+)ryo";
+    std::ofstream(package.path() / "data" / "data.ryo") << "";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+    });
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    CHECK(result.diagnostics.front().message
+        == "module imported more than once in this file: `data`");
 }

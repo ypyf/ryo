@@ -4,10 +4,13 @@ The compiler contract defines compilation-unit formation, compilation phases, ma
 
 ## 1. Compilation Unit
 
-The compiler accepts one root module directory. The root module and every
-module in its transitive import closure form one compilation unit. Module
-loading, imports, qualified names, visibility, and the root entry function
-are defined in [Modules](modules.md); source syntax is defined in
+The compiler accepts one Entry Module within a project Root Module. The Entry
+Module and every module in its transitive import closure form one program
+compilation unit. Each module in it is a separate source-level compilation
+unit containing all `.ryo` files directly in that module directory; the Root
+Module defines import resolution and path boundaries. Module
+loading, imports, qualified names, visibility, and the entry function are
+defined in [Modules](modules.md); source syntax is defined in
 [Syntax](syntax.md). Declarations within each module may refer to one another
 regardless of source order. Name resolution, access control, type checking,
 HIR construction, generic MIR construction, semantic analysis,
@@ -69,12 +72,11 @@ validation.
 The command-line forms are:
 
 ```text
-ryo build [package-directory]
-ryo build [package-directory] -o output
-ryo compile [package-directory] [-o output.o]
-ryo compile [package-directory] --emit=llvm-ir [-o output.ll]
-ryo run [package-directory] [-- program-arguments]
-ryo test [package-directory]
+ryo build [entry-module] [-o output]
+ryo compile [entry-module] [-o output.o]
+ryo compile [entry-module] --emit=llvm-ir [-o output.ll]
+ryo run [entry-module] [-- program-arguments]
+ryo test [entry-module]
 ```
 
 `ryo build` compiles and links an executable. `ryo compile` emits a target
@@ -84,6 +86,15 @@ option selects the output path. `ryo run` builds an executable and invokes it;
 arguments after `--` are passed to the executable.
 `ryo test` compiles and runs each top-level test block independently, as
 defined in [Testing](testing.md).
+
+The compiler uses the current working directory as the Root Module and import
+root. `ryo.toml` is optional; when absent, the compiler runs in standalone
+mode without project metadata or project-level configuration. The compiler
+does not search parent directories. The optional positional directory selects
+the Entry Module relative to the Root Module; when omitted, the Entry Module
+is the Root Module. Imports are always resolved relative to the Root Module.
+Compilation begins at the Entry Module and includes its transitive import
+closure.
 
 `--target=<triple>` selects the LLVM target. Without this option the compiler uses the host target. The accepted target architectures are `aarch64` and `x86_64`; accepted operating systems are macOS, Windows, and Linux. Other target combinations are rejected.
 

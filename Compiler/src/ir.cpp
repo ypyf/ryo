@@ -899,10 +899,7 @@ private:
             found != resolved_type_references_.end()) {
             type.declaration = found->second;
         } else if (type.declaration == nullptr && type.kind == TypeExpr::Kind::Named) {
-            if (const auto found = source_declarations_by_name_.find(type.name);
-                found != source_declarations_by_name_.end()) {
-                type.declaration = found->second;
-            } else if (const auto core = core_declarations_by_name_.find(type.name);
+            if (const auto core = core_declarations_by_name_.find(type.name);
                 core != core_declarations_by_name_.end()) {
                 type.declaration = core->second;
             }
@@ -971,7 +968,7 @@ private:
     {
         if (effect_type.kind != TypeExpr::Kind::Named)
             return;
-        const auto found = effect_declarations_by_name_.find(effect_type.name);
+        const auto found = effect_declarations_by_name_.find(effect_type.effect_declaration);
         if (found == effect_declarations_by_name_.end())
             return;
         auto &type = program_.types[id];
@@ -1024,7 +1021,7 @@ private:
             types_by_name_.insert_or_assign(source_declaration.name, declaration_id);
         }
         for (const auto &effect : core_effects())
-            effect_declarations_by_name_.emplace(effect.name, &effect);
+            effect_declarations_by_name_.emplace(&effect, &effect);
         for (const auto &value : core_values()) {
             const auto type = types_by_name_.find(value.type);
             if (type == types_by_name_.end())
@@ -1046,8 +1043,7 @@ private:
     const std::unordered_map<const Expr *, std::vector<ResolvedHandlerSelection>>
         &handler_selections_;
     std::unordered_map<std::string, const TypeDecl *> core_declarations_by_name_;
-    std::unordered_map<std::string, const TypeDecl *> source_declarations_by_name_;
-    std::unordered_map<std::string, const EffectDecl *> effect_declarations_by_name_;
+    std::unordered_map<const EffectDecl *, const EffectDecl *> effect_declarations_by_name_;
     HIRProgram program_;
     DeclarationId next_declaration_ = 0;
     FunctionId next_function_ = 0;
@@ -1055,6 +1051,7 @@ private:
     std::unordered_map<const FuncDecl *, FunctionId> function_ids_;
     std::unordered_map<FunctionId, const FuncDecl *> function_sources_;
     std::unordered_map<const TypeDecl *, DeclarationId> type_declarations_;
+    std::unordered_map<const VariantDecl *, DeclarationId> variant_declarations_;
     std::unordered_map<std::string, DeclarationId> functions_by_name_;
     std::unordered_map<std::string, DeclarationId> types_by_name_;
     std::unordered_map<std::string, DeclarationId> values_by_name_;
@@ -1250,10 +1247,8 @@ private:
     {
         for (const auto &file : files_) {
             for (const auto &top : file.declarations) {
-                if (const auto *type = std::get_if<TypeDecl>(&top.value)) {
-                    source_declarations_by_name_.insert_or_assign(type->name, type);
-                } else if (const auto *effect = std::get_if<EffectDecl>(&top.value)) {
-                    effect_declarations_by_name_.insert_or_assign(effect->name, effect);
+                if (const auto *effect = std::get_if<EffectDecl>(&top.value)) {
+                    effect_declarations_by_name_.insert_or_assign(effect, effect);
                 }
             }
         }
@@ -1301,6 +1296,7 @@ private:
                             : std::nullopt;
                         const auto variant_id = add_declaration(HIRDeclarationKind::Variant,
                             variant.name, payload.value_or(type_id), declaration, variant_span);
+                        variant_declarations_.insert_or_assign(&variant, variant_id);
                         program_.types[type_id].variants.push_back({ variant_id, variant.name, payload,
                             variant.is_private, variant_span });
                     }
@@ -1456,7 +1452,9 @@ private:
                 for (std::size_t case_index = 0; case_index < patterns.size(); ++case_index) {
                     HIRSwitchCase clause;
                     const auto &pattern = *patterns[case_index];
-                    clause.variant = resolve_variant(switch_type, pattern.variant);
+                    clause.variant = pattern.resolved_variant != nullptr
+                        ? variant_declarations_.at(pattern.resolved_variant)
+                        : resolve_variant(switch_type, pattern.variant);
                     clause.discard_payload = pattern.discard;
                     scopes_.emplace_back();
                     if (pattern.binding.has_value()) {
@@ -1478,7 +1476,10 @@ private:
                     const auto type = std::find_if(program_.types.begin(), program_.types.end(),
                         [&](const HIRType &candidate) {
                             return candidate.expression.kind == TypeExpr::Kind::Named
-                                && candidate.expression.name == switch_type.name;
+                                && (switch_type.declaration != nullptr
+                                        ? candidate.expression.declaration
+                                            == switch_type.declaration
+                                        : candidate.expression.name == switch_type.name);
                         });
                     if (type != program_.types.end()) {
                         const auto matched = typed.cases.front().variant;
@@ -1529,6 +1530,11 @@ private:
         if (source.constructed_type.has_value()) {
             typed.kind = HIRExpressionKind::SliceConstruct;
             typed.type = intern_type(*source.constructed_type);
+        }
+        if (source.resolved_type != nullptr) {
+            const auto found = type_declarations_.find(source.resolved_type);
+            if (found != type_declarations_.end())
+                typed.declaration = found->second;
         }
         typed.literal = source.value;
         typed.operation = source.value;
@@ -1625,6 +1631,10 @@ private:
             }
         }
         for (std::size_t index = 0; index < source.children.size(); ++index) {
+            if ((source.kind == Expr::Kind::Selector
+                    && (source.resolved_function != nullptr
+                        || source.resolved_variant != nullptr)))
+                break;
             if (variant_declaration.has_value())
                 break;
             if (source.kind == Expr::Kind::Call && index == 0
@@ -1635,14 +1645,30 @@ private:
             }
         }
         if (source.kind == Expr::Kind::Name) {
-            typed.declaration = resolve_name(source.value);
+            if (source.resolved_function != nullptr) {
+                const auto found = function_declarations_.find(source.resolved_function);
+                if (found != function_declarations_.end())
+                    typed.declaration = found->second;
+            }
+            if (!typed.declaration.has_value())
+                typed.declaration = resolve_name(source.value);
             if (typed.declaration.has_value()) {
                 const auto *declaration = find_declaration(*typed.declaration);
                 if (declaration != nullptr && declaration->kind == HIRDeclarationKind::Value)
                     typed.kind = HIRExpressionKind::ConstructStruct;
             }
         } else if (source.kind == Expr::Kind::Selector) {
-            if (variant_declaration.has_value()) {
+            if (source.resolved_function != nullptr) {
+                const auto found = function_declarations_.find(source.resolved_function);
+                if (found != function_declarations_.end())
+                    typed.declaration = found->second;
+            } else if (source.resolved_variant != nullptr) {
+                const auto found = variant_declarations_.find(source.resolved_variant);
+                if (found != variant_declarations_.end())
+                    typed.declaration = found->second;
+                typed.kind = HIRExpressionKind::ConstructEnum;
+                typed.variant = typed.declaration;
+            } else if (variant_declaration.has_value()) {
                 typed.declaration = variant_declaration;
                 typed.kind = HIRExpressionKind::ConstructEnum;
                 typed.variant = typed.declaration;
@@ -1680,7 +1706,22 @@ private:
         if (source.kind == Expr::Kind::Call && !source.children.empty()) {
             const auto &callee = *source.children.front();
             const auto callee_id = children.front();
-            const auto target_decl = program_.expressions[callee_id].declaration;
+            auto target_decl = program_.expressions[callee_id].declaration;
+            if (callee.resolved_function != nullptr) {
+                const auto found = function_declarations_.find(callee.resolved_function);
+                if (found != function_declarations_.end())
+                    target_decl = found->second;
+            }
+            if (callee.resolved_variant != nullptr) {
+                const auto found = variant_declarations_.find(callee.resolved_variant);
+                if (found != variant_declarations_.end())
+                    target_decl = found->second;
+            }
+            if (callee.resolved_type != nullptr) {
+                const auto found = type_declarations_.find(callee.resolved_type);
+                if (found != type_declarations_.end())
+                    target_decl = found->second;
+            }
             const auto target = target_decl.has_value()
                 ? find_declaration(*target_decl)
                 : nullptr;
@@ -1731,9 +1772,15 @@ private:
                     typed.operand = children[1];
             } else {
                 if (callee.kind == Expr::Kind::Selector
-                    && !children.empty()) {
+                    && !children.empty() && callee.resolved_function != nullptr) {
                     const auto &selector = program_.expressions[children.front()];
-                    typed.receiver = selector.operand;
+                    const auto target = std::find_if(function_sources_.begin(),
+                        function_sources_.end(), [&](const auto &entry) {
+                            return entry.second == callee.resolved_function;
+                        });
+                    if (target != function_sources_.end()
+                        && target->second->receiver.has_value())
+                        typed.receiver = selector.operand;
                 }
                 if (target != nullptr
                     && target->kind == HIRDeclarationKind::Type) {
@@ -1848,7 +1895,9 @@ private:
         const auto typed_type = std::find_if(program_.types.begin(), program_.types.end(),
             [&](const HIRType &candidate) {
                 return candidate.expression.kind == TypeExpr::Kind::Named
-                    && candidate.expression.name == type.name;
+                    && (type.declaration != nullptr
+                            ? candidate.expression.declaration == type.declaration
+                            : candidate.expression.name == type.name);
             });
         if (typed_type != program_.types.end()) {
             const auto field = std::find_if(typed_type->fields.begin(), typed_type->fields.end(),
@@ -1875,7 +1924,9 @@ private:
         const auto found = std::find_if(program_.types.begin(), program_.types.end(),
             [&](const HIRType &candidate) {
                 return candidate.expression.kind == TypeExpr::Kind::Named
-                    && candidate.expression.name == type.name;
+                    && (type.declaration != nullptr
+                            ? candidate.expression.declaration == type.declaration
+                            : candidate.expression.name == type.name);
             });
         if (found == program_.types.end()) {
             return std::nullopt;
@@ -1899,7 +1950,9 @@ private:
         const auto found = std::find_if(program_.types.begin(), program_.types.end(),
             [&](const HIRType &candidate) {
                 return candidate.expression.kind == TypeExpr::Kind::Named
-                    && candidate.expression.name == type.name;
+                    && (type.declaration != nullptr
+                            ? candidate.expression.declaration == type.declaration
+                            : candidate.expression.name == type.name);
             });
         if (found != program_.types.end()) {
             const auto variant = std::find_if(found->variants.begin(), found->variants.end(),
@@ -2098,8 +2151,11 @@ TypeId intern_type(HIRProgram &program, const TypeExpr &type)
         if (left.kind != right.kind || left.arguments.size() != right.arguments.size()) {
             return false;
         }
-        if (left.declaration != nullptr || right.declaration != nullptr) {
+        if (left.declaration != nullptr || right.declaration != nullptr
+            || left.effect_declaration != nullptr || right.effect_declaration != nullptr) {
             if (left.declaration != right.declaration)
+                return false;
+            if (left.effect_declaration != right.effect_declaration)
                 return false;
         } else if (left.name != right.name) {
             return false;
