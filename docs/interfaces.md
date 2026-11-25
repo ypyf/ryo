@@ -24,7 +24,7 @@ type Formattable interface {
 }
 
 type Clone[T] interface {
-    Clone() T;
+    Clone(value T) T;
 }
 
 type CloneConstraint[T] = Clone[T];
@@ -79,31 +79,49 @@ type D[T: C[T]] interface { Bar(); }
 
 ## 2. Method Satisfaction
 
-Regular methods have a named receiver type declared in the same compilation
-unit, or its `&T` or `&mut T` form. Borrow receivers require an underlying Heap
-structure; value receivers are available for every named value type. An
-omitted receiver variable name binds as `self`. Methods cannot declare type
-parameters or overload another method of the same named type and name. An alias
-cannot be a method receiver and has its target's methods; a new named type
-inherits no methods. Pointer types do not inherit their target's methods. Method lookup is separate
-from free-function lookup: `read(x)` and `x.read()` resolve independently.
+Methods are declared as `func Type.method(...) { ... }`. A named type and its
+methods may be declared in different source files of the same module. Those
+declarations contribute to the same method set. Methods are ordinary functions
+with explicit parameters; `self` is only a conventional parameter name.
+Methods cannot declare their own type parameters or overload another method
+with the same name for the same named type, including across files. An alias
+cannot own a method declaration or create a separate method namespace.
+Pointer types do not acquire their pointee type's method set. A method cannot
+share a name with a field or enum variant of its owning type. Method lookup is
+separate from free-function lookup.
 
-A type satisfies an interface when its method set contains every method in the instantiated interface method set with an identical name, parameter list, and result type. The type being checked may be a concrete type or an in-scope type parameter. Satisfaction is implicit; no implementation declaration is written at the use site. For example, `T` satisfies `Clone[T]` when its method set contains `Clone() T`; `Wrapper[T]` requires `Clone() T` and `Get() T` after recursive embedding substitution.
+For a parameterized owner `Box[T]`, a declaration such as
+`func Box[U].get(self Box[U]) U` binds `U` to the owner's type parameter by
+position. The binding list must have the same length as the owner's type
+parameter list. The method has no additional type parameters. A call to
+`Box[i64].get(...)` substitutes `i64` for `U`; a value call obtains the same
+substitution from the base type. The concrete owner type arguments must satisfy
+the owner's constraints.
 
-The receiver determines the method set that can satisfy an interface:
+A type satisfies an interface when its method set contains every method in the
+instantiated interface method set with an identical name, explicit parameter
+list, and result type. Parameter names do not participate. Every parameter,
+including the first, participates in matching. Satisfaction is implicit; no
+implementation declaration is written at the use site. For example, `T`
+satisfies `Clone[T]` when its method set contains `Clone(value T) T`.
 
-- `T` contains methods declared with a `T` value receiver.
-- `&T` contains methods declared with an `&T` shared Borrow receiver, and value-receiver methods only when `T` satisfies `Copy`.
-- `&mut T` contains methods declared with an `&T` shared Borrow receiver and an `&mut T` exclusive Borrow receiver, and value-receiver methods only when `T` satisfies `Copy`.
+`Type.method(args)` selects an associated method and checks its written
+arguments without hidden adjustments. `value.method(args)` supplies `value`
+as the first argument; when the first parameter is `*T` and `value` is an
+addressable `T`, it supplies `&value` instead. A pointer base is not
+implicitly dereferenced when the first parameter is a value type. Both forms
+resolve to the same method and use its explicit-parameter signature. The base
+expression is evaluated once before the remaining arguments, which are
+evaluated in source order. The value form requires a first parameter. A pointer
+value can use this call form when its type matches that parameter, even though
+the pointer type does not thereby gain the pointee type's method set for
+interface satisfaction.
 
-An interface method has no receiver in its declaration. A value-receiver method satisfies the method for `T`; it also satisfies the method for `&T` and `&mut T` only when `T` satisfies `Copy`, because a value receiver copies a Copy receiver and Moves a non-Copy Owned receiver. A shared Borrow receiver satisfies the method for `&T` and `&mut T`. An exclusive Borrow receiver satisfies the method only for `&mut T`. A Borrow cannot call a value receiver that requires moving a non-Copy Owned value.
-
-When a method is called on a `&T` value, the selected receiver is `&T`. When it is called on a `&mut T` value, the selected receiver is `&T` through a shared reborrow or `&mut T` through an exclusive reborrow. A `Location`-category receiver with static type `T` may call an `&T` or `&mut T` receiver; the compiler inserts the corresponding Borrow for the call. These adjustments preserve the source Borrow dependency and do not extend its valid interval.
-
-Borrow receivers do not consume their Owner. Method receivers are evaluated
-before explicit arguments, which are then evaluated in source order.
-
-Method visibility is resolved in the file containing the call or constraint check. A private method participates in satisfaction only when the operation that requires satisfaction is in the same file as the private method's declaration. For a user-defined type, the compiler-recognized `func (T) Copy() {}` declaration establishes the `Copy` marker after the stored-value checks in Section 3.
+Method visibility follows the visibility rules for named type members. A
+private method participates in satisfaction only within the module that
+declares it. For a user-defined type, the compiler-recognized marker method
+`func T.Copy(value T) {}` establishes the `Copy` marker
+after the stored-value checks in Section 3.
 
 ## 3. The `Copy` Marker Interface
 
@@ -115,7 +133,13 @@ The following types satisfy `Copy` intrinsically:
 - pointers;
 - shared Borrow values `&T`.
 
-`&mut T` does not satisfy `Copy`. A user-defined structure, enum, or new named type satisfies `Copy` only when it declares the compiler-recognized marker method `func (T) Copy() {}`. The declaration is valid only when every stored value satisfies `Copy`. A generic type parameter satisfies `Copy` only under a `T: Copy` constraint. The compiler checks the constraint after substitution. The marker method is not an ordinary interface method and is not callable.
+`&mut T` does not satisfy `Copy`. A user-defined structure, enum, or new named type satisfies
+`Copy` only when it declares the compiler-recognized marker method
+`func T.Copy(value T) {}`. The declaration is valid only
+when every stored value satisfies `Copy`. A generic type parameter satisfies
+`Copy` only under a `T: Copy` constraint. The compiler checks the constraint
+after substitution. The marker method is not an ordinary interface method and
+is not callable.
 
 ## 4. Static Interface Constraints
 
@@ -123,7 +147,10 @@ An interface type in a generic constraint requires method-set satisfaction:
 
 A type parameter written as `T: I` requires the argument type to satisfy interface `I`. A parameterized constraint is written as `T: I[A, B]`; its interface arguments are resolved and checked before satisfaction is tested. When an argument is another type parameter, the enclosing declaration's substitutions are applied first and that argument's own constraint must be satisfied at the declaration or use site where `I[A, B]` is instantiated. Instantiating `I[A, B]` also checks `A` and `B` against all constraints declared by `I`, after substituting earlier arguments. Interface satisfaction is checked while the generic declaration and its obligations are analyzed. When a concrete MIR instance is collected, the compiler substitutes the canonical type arguments and materializes the statically selected method call in that instance. The generated code contains no interface value, method table, or interface lookup for this call.
 
-The compiler rejects a type argument whose method set does not satisfy the constraint. After substitution, the compiler checks the receiver rules in Section 2, including the `Copy` requirement for using a value-receiver method through `&T` or `&mut T`, together with the Borrow dependency and lifetime rules defined in [Semantic Specification](semantic.md). A constraint does not change the ownership or Borrow category of the substituted type.
+The compiler rejects a type argument whose method set does not satisfy the
+constraint. After substitution, it compares every explicit parameter and
+result type. A constraint does not change the ownership or Borrow category of
+the substituted type.
 
 ## 5. Required Properties
 
@@ -138,4 +165,5 @@ The compiler rejects a type argument whose method set does not satisfy the const
 - Parameterized interfaces are instantiated before method-set satisfaction is tested.
 - Parameterized interface names and parameterized constraint aliases are not value types or type arguments.
 - F-bounded constraints use the same finite obligation algorithm as all other interface constraints.
-- Call resolution may insert a shared Borrow for an `&T` receiver on a `Location`-category value, but never inserts an exclusive Borrow for an `&mut T` receiver.
+- Selector-call syntax may take the address of an addressable base expression
+  when the first explicit parameter is a pointer to that expression's type.

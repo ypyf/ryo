@@ -15,9 +15,10 @@ top_decl   ::= [ "private" ] ( type_decl | function_decl | extern_func_decl | me
 test_decl  ::= "test" [ identifier | string_lit ] block
 ```
 
-`private` may precede a type, type alias, function, method, handler, structure
-field, or variant declaration. Its visibility is defined in
-[Compiler Contract](compiler-contract.md).
+`private` may precede a type (including an enum), type alias, function,
+method, handler, or structure field declaration. It cannot precede an enum
+variant. Its visibility is defined in
+[Modules](modules.md).
 
 ## 2. Lexical Forms
 
@@ -111,7 +112,7 @@ effect_operation ::= identifier [ type_params ]
                      "(" [ parameter_list ] ")" [ return_type ] ";"
 embedded_interface ::= qualified_name [ "[" type_arg_list "]" ] ";"
 field_decl      ::= [ "private" ] identifier type_expr
-variant_decl    ::= [ "private" ] identifier [ "(" type_expr ")" ]
+variant_decl    ::= identifier [ "(" type_expr ")" ]
 ```
 
 The declaration forms include a new named type (`type Name Existing`), an
@@ -158,8 +159,10 @@ extern_func_decl ::= "extern" function_signature ";"
 function_signature ::= "func" identifier [ type_params ]
                        "(" [ parameter_list ] ")"
                        [ return_type ] [ "uses" effect_set ]
-method_decl     ::= "func" receiver identifier "(" [ parameter_list ] ")"
-                    [ return_type ] [ "uses" effect_set ] block
+method_decl     ::= "func" method_owner "." identifier
+                    "(" [ parameter_list ] ")" [ return_type ]
+                    [ "uses" effect_set ] block
+method_owner    ::= identifier [ "[" identifier { "," identifier } [ "," ] "]" ]
 handler_decl    ::= "handler" receiver "{"
                     handler_operation { handler_operation } "}"
 handler_operation ::= identifier [ type_params ]
@@ -180,38 +183,81 @@ function_type   ::= "func" "(" [ type_list ] ")" [ return_type ]
 type_list       ::= type_expr { "," type_expr }
 ```
 
-A receiver may be written with or without a variable name. It is passed by
-value. The `...` parameter form is restricted to the final position by the
-grammar. A parameter list may contain one optional trailing comma, including
-after a variadic parameter. The receiver and method rules are defined in
+A method is a top-level declaration written `func Type.method(...) { ... }`.
+The named type before the dot owns the method and must be declared in the same
+module. A method on a parameterized type binds one identifier per owner type
+parameter, in order, as in `func Box[T].get(...)`. Those identifiers are
+available in the method signature and body; they are the owner's type
+parameters, not a second list of method type parameters. A method cannot
+declare type parameters after its name. The method has ordinary explicit
+parameters. The identifier `self` is an ordinary parameter name. Associated
+methods are called as `Type.method(args)`. An instance method may also be
+called as `value.method(args)`. Semantic analysis resolves the leftmost
+expression: a type name selects an associated method, while a value expression
+supplies itself as the first argument. The type-qualified form
+`Type.method(args)` checks only its explicitly written arguments and never
+inserts an address-of or dereference operation. The value form is syntax sugar
+for `Type.method(value, args)`, except that if the first parameter is `*T` and
+`value` is an addressable `T`, it becomes `Type.method(&value, args)`. The base
+is evaluated once before the remaining arguments. If the first parameter is a
+value type and the base is a pointer, the compiler does not implicitly
+dereference it. After this normalization, ordinary argument checking applies,
+including to the first parameter. Interface matching compares every declared
+parameter. A method without parameters can only use the type-qualified call
+form. A method named `init` has no special constructor semantics.
+
+The `...` parameter form is restricted to the final position by the grammar.
+A parameter list may contain one optional trailing comma, including after a
+variadic parameter. Method and method-set rules are defined in
 [Interfaces](interfaces.md).
 Handler declarations contain one or more operation implementations. Each
 operation uses the same parameter syntax; its result type is determined by the
-enclosing `with` expression. See
+enclosing `with` expression. A handler receiver may be written with or without
+a variable name and is passed by value. See
 [Effect System](effect-system.md).
 Omitting `uses` on a function, method, or function type and writing `uses []`
 are equivalent: both declare an empty effect bound.
 
 ```ryo
-type Item struct {
-    id i32,
-}
-
-type Point struct {
+type Vec3 struct {
     x i32,
     y i32,
+    z i32,
 }
 
-func (item Item) ID() i32 {
-    return item.id;
+func Vec3.init(x i32, y i32, z i32) Vec3 {
+    return Vec3{
+        x: x,
+        y: y,
+        z: z,
+    };
 }
 
-func (item Item) SetID(id i32) {
-    item.id = id;
+func Vec3.dot(self *Vec3, other *Vec3) i32 {
+    return self.x * other.x + self.y * other.y + self.z * other.z;
 }
 
-func (item Item) Consume() i32 {
-    return item.id;
+func example() i32 {
+    v1 := Vec3.init(1, 2, 3);
+    v2 := Vec3.init(1, 2, 3);
+    direct := Vec3.dot(&v1, &v2);
+    sugar := v1.dot(&v2);
+    return direct + sugar;
+}
+```
+
+For a parameterized owner, the type-qualified call supplies its concrete type
+arguments on the owner, while a value call obtains them from the base type:
+
+```ryo
+type Marker[T] struct {}
+
+func Marker[U].identity(value U) U {
+    return value;
+}
+
+func example() i64 {
+    return Marker[i64].identity(9);
 }
 ```
 
@@ -337,8 +383,9 @@ example `sizeof(u32)`, `alignof(*Item)`, or `sizeof([]u8)`. Their argument
 denotes a type rather than a runtime value. Generic functions may pass a type
 parameter in the same position, as in `sizeof(T)`.
 
-The same selector form spells field access, method selection, and qualified enum
-variant selection.
+The dot selector spells field access, method selection, and qualified enum
+variant selection. Semantic analysis resolves the leftmost expression to
+determine which form applies.
 
 ### 5.1 Pointers
 
@@ -450,11 +497,11 @@ type Option[T] enum {
     Some(T),
 }
 
-func (item Item) ID() i32 {
+func Item.ID(item Item) i32 {
     return item.id;
 }
 
-func (item Item) SetID(id i32) {
+func Item.SetID(item *Item, id i32) {
     item.id = id;
 }
 

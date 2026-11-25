@@ -47,7 +47,7 @@ generic functions and methods. The operation's concrete type arguments are
 part of its statically resolved signature and are available to its handler.
 
 The following productions extend the Ryo grammar. `type_params`,
-`type_arg_list`, `parameter_list`, `return_type`, `expression`, and `block`
+`type_arg_list`, `method_owner`, `parameter_list`, `return_type`, `expression`, and `block`
 have their usual meanings. Handler-group entries are comma-separated with an
 optional trailing comma. Function-call arguments and effect-operation
 parameters use the same optional trailing comma rule. Effect operations end
@@ -66,7 +66,7 @@ effect_call       ::= effect_name "." identifier [ "[" type_arg_list "]" ]
 function_decl     ::= "func" identifier [ type_params ]
                       "(" [ parameter_list ] ")" [ return_type ]
                       [ "uses" effect_set ] block
-method_decl       ::= "func" receiver identifier
+method_decl       ::= "func" method_owner "." identifier
                       "(" [ parameter_list ] ")" [ return_type ]
                       [ "uses" effect_set ] block
 handler_decl      ::= "handler" receiver "{"

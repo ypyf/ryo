@@ -1904,7 +1904,7 @@ func main() { worker.main(42); }
     CHECK(actual == "42\n");
 }
 
-TEST_CASE("private declarations are visible only in their source file")
+TEST_CASE("private declarations are inaccessible from another module")
 {
     TemporaryPackage package;
     std::filesystem::create_directories(package.path() / "data");
@@ -1920,7 +1920,125 @@ func main() { d.Secret{}; }
     CHECK_FALSE(result.success);
     REQUIRE(result.diagnostics.size() == 1);
     CHECK(result.diagnostics.front().message
-        == "private type cannot be constructed from another file");
+        == "private type cannot be constructed from another module");
+}
+
+TEST_CASE("methods normalize value calls and permit cross-file private access")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(private type Counter struct { private value i64 }
+func main() {
+    counter := Counter{value: 3};
+    print(Counter.read(&counter));
+    print(counter.read());
+    print(Counter.constant());
+}
+)ryo";
+    std::ofstream(package.path() / "methods.ryo") << R"ryo(private func Counter.read(self *Counter) i64 {
+    return self.value;
+}
+func Counter.constant() i64 { return 7; }
+)ryo";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = package.path() / "method-program",
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "method-output.txt";
+    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
+        + output.string() + "\"").c_str()) == 0);
+    std::ifstream stream(output, std::ios::binary);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "3\n3\n7\n");
+}
+
+TEST_CASE("imported methods resolve through their defining module")
+{
+    TemporaryPackage package;
+    std::filesystem::create_directories(package.path() / "model");
+    std::ofstream(package.path() / "main.ryo") << R"ryo(import "model";
+func main() {
+    box := model.Box{value: 6};
+    print(model.Box.read(&box));
+    print(box.read());
+    pointer := &box;
+    print(pointer.read());
+}
+)ryo";
+    std::ofstream(package.path() / "model" / "box.ryo") << R"ryo(type Box struct { value i64 }
+func Box.read(self *Box) i64 { return self.value; }
+)ryo";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = package.path() / "imported-method-program",
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "imported-method-output.txt";
+    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
+        + output.string() + "\"").c_str()) == 0);
+    std::ifstream stream(output, std::ios::binary);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "6\n6\n6\n");
+}
+
+TEST_CASE("private methods cannot be called from an importing module")
+{
+    TemporaryPackage package;
+    std::filesystem::create_directories(package.path() / "model");
+    std::ofstream(package.path() / "main.ryo") << R"ryo(import "model";
+func main() { model.Box.hidden(); }
+)ryo";
+    std::ofstream(package.path() / "model" / "box.ryo") << R"ryo(type Box struct {}
+private func Box.hidden() {}
+)ryo";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+    });
+    CHECK_FALSE(result.success);
+    CHECK(std::ranges::any_of(result.diagnostics, [](const auto &diagnostic) {
+        return diagnostic.message == "private method cannot be called from another module";
+    }));
+}
+
+TEST_CASE("methods on parameterized named types use the owner's type arguments")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Marker[T] struct {}
+func Marker[T].identity(value T) T { return value; }
+type Choice[T] enum { Some(T) }
+func Choice[T].tag(self Choice[T]) i64 { return 3; }
+func main() {
+    print(Marker[i64].identity(9));
+    choice := Choice.Some(8);
+    print(choice.tag());
+}
+)ryo";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = package.path() / "generic-method-program",
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "generic-method-output.txt";
+    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
+        + output.string() + "\"").c_str()) == 0);
+    std::ifstream stream(output, std::ios::binary);
+    const std::string actual(std::istreambuf_iterator<char> { stream },
+        std::istreambuf_iterator<char> { });
+    CHECK(actual == "9\n3\n");
 }
 
 TEST_CASE("module import cycles are rejected")
