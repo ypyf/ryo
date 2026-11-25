@@ -19,7 +19,8 @@ public:
     TemporaryPackage()
     {
         const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        path_ = std::filesystem::temp_directory_path() / ("ryo-driver-test-" + std::to_string(stamp));
+        path_
+            = std::filesystem::temp_directory_path() / ("ryo-driver-test-" + std::to_string(stamp));
         std::filesystem::create_directories(path_);
         std::ofstream(path_ / "ryo.toml") << "name = \"driver-test\"\n";
     }
@@ -30,21 +31,18 @@ public:
         std::filesystem::remove_all(path_, error);
     }
 
-    [[nodiscard]] const std::filesystem::path &path() const
-    {
-        return path_;
-    }
+    [[nodiscard]] const std::filesystem::path &path() const { return path_; }
 
 private:
     std::filesystem::path path_;
-        };
+};
 
 } // namespace
 
 TEST_CASE("print emits structural output without moving its operand")
 {
     TemporaryPackage package;
-std::ofstream(package.path() / "main.ryo") << R"ryo(type Inner struct { value i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Inner struct { value i64 }
 type Outer struct { child Inner, label string }
 type Choice enum { Empty, Item(Inner) }
 func show[T](value T) { print(value); }
@@ -76,23 +74,24 @@ func main() {
     REQUIRE(result.success);
 
     const auto output = package.path() / "output.txt";
-    const auto command = "\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"";
+    const auto command = "\"" + result.output_path.string() + "\" > \"" + output.string() + "\"";
     REQUIRE(std::system(command.c_str()) == 0);
     std::ifstream stream(output, std::ios::binary);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
-    CHECK(actual == "true\n-42\nplain\n"
-                    "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n"
-                    "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n"
-                    "Choice.Item(Inner{value: 9})\nChoice.Empty\n1\n()\n"
-                    "123\ntrue\nnested\nChoice.Item(Inner{value: 8})\n");
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
+    CHECK(actual
+        == "true\n-42\nplain\n"
+           "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n"
+           "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n"
+           "Choice.Item(Inner{value: 9})\nChoice.Empty\n1\n()\n"
+           "123\ntrue\nnested\nChoice.Item(Inner{value: 8})\n");
 }
 
 TEST_CASE("nil pointer constants lower and compare by address")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(func identity(value *i32) *i32 { return value ;}
+    std::ofstream(package.path() / "main.ryo")
+        << R"ryo(func identity(value *i32) *i32 { return value ;}
 func main() {
     first := identity(nil);
     print(first == nil);
@@ -108,12 +107,11 @@ func main() {
     });
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    const auto command = "\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"";
+    const auto command = "\"" + result.output_path.string() + "\" > \"" + output.string() + "\"";
     REQUIRE(std::system(command.c_str()) == 0);
     std::ifstream stream(output);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "true\nfalse\n");
 }
 
@@ -132,14 +130,16 @@ func main() uses [Ask] {}
     });
     CHECK_FALSE(result.success);
     CHECK(std::ranges::any_of(result.diagnostics, [](const auto &diagnostic) {
-        return diagnostic.message == "entry `main` must have signature `func main()` with no effect clause";
+        return diagnostic.message
+            == "entry `main` must have signature `func main()` with no effect clause";
     }));
 }
 
 TEST_CASE("extern declarations call the symbol named by the declaration")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(extern func ryo_alloc(size usize, alignment usize) *u8;
+    std::ofstream(package.path() / "main.ryo")
+        << R"ryo(extern func ryo_alloc(size usize, alignment usize) *u8;
 extern func ryo_release(pointer *u8);
 
 func main() {
@@ -156,20 +156,18 @@ func main() {
     });
     std::string diagnostics;
     for (const auto &diagnostic : result.diagnostics) {
-        diagnostics += diagnostic.file.string() + ":" + std::to_string(diagnostic.line)
-            + ":" + std::to_string(diagnostic.column) + ": "
-            + diagnostic.message + "\n";
+        diagnostics += diagnostic.file.string() + ":" + std::to_string(diagnostic.line) + ":"
+            + std::to_string(diagnostic.column) + ": " + diagnostic.message + "\n";
     }
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-                + output.string() + "\"")
-                    .c_str())
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
         == 0);
     std::ifstream stream(output);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "true\n");
 }
 
@@ -226,20 +224,18 @@ func main() {
     });
     std::string diagnostics;
     for (const auto &diagnostic : result.diagnostics) {
-        diagnostics += diagnostic.file.string() + ":" + std::to_string(diagnostic.line)
-            + ":" + std::to_string(diagnostic.column) + ": "
-            + diagnostic.message + "\n";
+        diagnostics += diagnostic.file.string() + ":" + std::to_string(diagnostic.line) + ":"
+            + std::to_string(diagnostic.column) + ": " + diagnostic.message + "\n";
     }
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-                + output.string() + "\"")
-                    .c_str())
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
         == 0);
     std::ifstream stream(output);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "1\n0\n3\noverflow\n");
 }
 
@@ -270,13 +266,12 @@ func main() {
     REQUIRE(result.success);
 
     const auto output = package.path() / "output.txt";
-    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-                + output.string() + "\"")
-                    .c_str())
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
         == 0);
     std::ifstream stream(output);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "true\ntrue\ntrue\ntrue\ntrue\n");
 }
 
@@ -303,13 +298,12 @@ TEST_CASE("pointer casts preserve the address across pointee types")
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-                + output.string() + "\"")
-                    .c_str())
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
         == 0);
     std::ifstream stream(output);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "42\n");
 }
 
@@ -331,12 +325,11 @@ func main() {
     });
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    const auto command = "\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"";
+    const auto command = "\"" + result.output_path.string() + "\" > \"" + output.string() + "\"";
     REQUIRE(std::system(command.c_str()) == 0);
     std::ifstream stream(output);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "42\n");
 }
 
@@ -385,8 +378,8 @@ TEST_CASE("explicit slice construction reads and writes the referenced region")
         + (package.path() / "output.txt").string() + "\"";
     REQUIRE(std::system(command.c_str()) == 0);
     std::ifstream output(package.path() / "output.txt");
-    const std::string actual(std::istreambuf_iterator<char> { output },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { output }, std::istreambuf_iterator<char> { });
     CHECK(actual == "9\n");
 }
 
@@ -412,12 +405,11 @@ func main() {
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    const auto command = "\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"";
+    const auto command = "\"" + result.output_path.string() + "\" > \"" + output.string() + "\"";
     REQUIRE(std::system(command.c_str()) == 0);
     std::ifstream stream(output);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "2\n");
 }
 
@@ -482,19 +474,18 @@ func printName(user *User) uses [Log] {
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    const auto command = "\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"";
+    const auto command = "\"" + result.output_path.string() + "\" > \"" + output.string() + "\"";
     REQUIRE(std::system(command.c_str()) == 0);
     std::ifstream stream(output);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "Mark Wang\n");
 }
 
 TEST_CASE("effect return values resume into the suspended computation")
 {
     TemporaryPackage package;
-std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64; }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64; }
 type Answer struct { number i64 }
 handler (h Answer) {
     value() {
@@ -512,13 +503,12 @@ func main() { print(read() with { Answer{number: 41} }); }
     });
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-                + output.string() + "\"")
-                    .c_str())
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
         == 0);
     std::ifstream stream(output);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "411\n");
 }
 
@@ -549,13 +539,12 @@ func main() {
     });
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-                + output.string() + "\"")
-                    .c_str())
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
         == 0);
     std::ifstream stream(output);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "42\n");
 }
 
@@ -579,13 +568,12 @@ func main() { print(compute() with Answer{}); }
     });
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-                + output.string() + "\"")
-                    .c_str())
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
         == 0);
     std::ifstream stream(output);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "41\ndone\n");
 }
 
@@ -618,13 +606,12 @@ func main() {
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-                + output.string() + "\"")
-                    .c_str())
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
         == 0);
     std::ifstream stream(output);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "28\n0\n");
 }
 
@@ -665,13 +652,12 @@ func main() {
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-                + output.string() + "\"")
-                    .c_str())
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
         == 0);
     std::ifstream stream(output);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "9\n8\n");
 }
 
@@ -706,13 +692,12 @@ func main() {
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-                + output.string() + "\"")
-                    .c_str())
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
         == 0);
     std::ifstream stream(output);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "4\ndone\n");
 }
 
@@ -753,13 +738,12 @@ func main() {
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-                + output.string() + "\"")
-                    .c_str())
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
         == 0);
     std::ifstream stream(output);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "resumed\n44\n");
 }
 
@@ -805,13 +789,12 @@ func main() {
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-                + output.string() + "\"")
-                    .c_str())
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
         == 0);
     std::ifstream stream(output);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "1\n7\n");
 }
 
@@ -819,16 +802,15 @@ TEST_CASE("print preserves empty and long formatted strings")
 {
     TemporaryPackage package;
     const std::string long_text(10000, 'x');
-    std::ofstream(package.path() / "main.ryo")
-        << "type Box struct { value string }\n"
-           "func main() {\n"
-           "    print(\"\");\n"
-           "    value := \""
-        << long_text
-        << "\";\n"
-           "    print(value);\n"
-           "    print(Box{value: value});\n"
-           "}\n";
+    std::ofstream(package.path() / "main.ryo") << "type Box struct { value string }\n"
+                                                  "func main() {\n"
+                                                  "    print(\"\");\n"
+                                                  "    value := \""
+                                               << long_text
+                                               << "\";\n"
+                                                  "    print(value);\n"
+                                                  "    print(Box{value: value});\n"
+                                                  "}\n";
 
     const auto executable = package.path() / "print-long-string";
     const auto result = ryo::compiler::Driver { }.compile({
@@ -838,12 +820,11 @@ TEST_CASE("print preserves empty and long formatted strings")
     REQUIRE(result.success);
 
     const auto output = package.path() / "output.txt";
-    const auto command = "\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"";
+    const auto command = "\"" + result.output_path.string() + "\" > \"" + output.string() + "\"";
     REQUIRE(std::system(command.c_str()) == 0);
     std::ifstream stream(output, std::ios::binary);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     std::string expected = "\n";
     expected += long_text;
     expected += "\nBox{value: \"";
@@ -896,19 +877,19 @@ func main() {
     });
     std::string diagnostics;
     for (const auto &diagnostic : result.diagnostics)
-        diagnostics += std::to_string(diagnostic.line) + ":"
-            + std::to_string(diagnostic.column) + " " + diagnostic.message + "\n";
+        diagnostics += std::to_string(diagnostic.line) + ":" + std::to_string(diagnostic.column)
+            + " " + diagnostic.message + "\n";
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    const auto command = "\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"";
+    const auto command = "\"" + result.output_path.string() + "\" > \"" + output.string() + "\"";
     REQUIRE(std::system(command.c_str()) == 0);
     std::ifstream stream(output, std::ios::binary);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
-    CHECK(actual == "Maybe.Some(7)\nMaybe.Some(11)\nMaybe.Some(9)\n"
-                    "Maybe.None\nMaybe.None\nMaybe.None\nMaybe.None\n");
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
+    CHECK(actual
+        == "Maybe.Some(7)\nMaybe.Some(11)\nMaybe.Some(9)\n"
+           "Maybe.None\nMaybe.None\nMaybe.None\nMaybe.None\n");
 }
 
 TEST_CASE("a local name takes precedence over an enum type in a selector")
@@ -927,17 +908,16 @@ func main() {
     });
     std::string diagnostics;
     for (const auto &diagnostic : result.diagnostics)
-        diagnostics += std::to_string(diagnostic.line) + ":"
-            + std::to_string(diagnostic.column) + " " + diagnostic.message + "\n";
+        diagnostics += std::to_string(diagnostic.line) + ":" + std::to_string(diagnostic.column)
+            + " " + diagnostic.message + "\n";
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    const auto command = "\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"";
+    const auto command = "\"" + result.output_path.string() + "\" > \"" + output.string() + "\"";
     REQUIRE(std::system(command.c_str()) == 0);
     std::ifstream stream(output, std::ios::binary);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "4\n");
 }
 
@@ -973,17 +953,16 @@ func main() {
     });
     std::string diagnostics;
     for (const auto &diagnostic : result.diagnostics)
-        diagnostics += std::to_string(diagnostic.line) + ":"
-            + std::to_string(diagnostic.column) + " " + diagnostic.message + "\n";
+        diagnostics += std::to_string(diagnostic.line) + ":" + std::to_string(diagnostic.column)
+            + " " + diagnostic.message + "\n";
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    const auto command = "\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"";
+    const auto command = "\"" + result.output_path.string() + "\" > \"" + output.string() + "\"";
     REQUIRE(std::system(command.c_str()) == 0);
     std::ifstream stream(output, std::ios::binary);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "Alice\nOption.None\nmissing\n");
 }
 
@@ -1025,17 +1004,16 @@ func main() {
     });
     std::string diagnostics;
     for (const auto &diagnostic : result.diagnostics)
-        diagnostics += std::to_string(diagnostic.line) + ":"
-            + std::to_string(diagnostic.column) + " " + diagnostic.message + "\n";
+        diagnostics += std::to_string(diagnostic.line) + ":" + std::to_string(diagnostic.column)
+            + " " + diagnostic.message + "\n";
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    const auto command = "\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"";
+    const auto command = "\"" + result.output_path.string() + "\" > \"" + output.string() + "\"";
     REQUIRE(std::system(command.c_str()) == 0);
     std::ifstream stream(output, std::ios::binary);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "Mark Wang\nmissing\n");
 }
 
@@ -1069,17 +1047,16 @@ func main() {
     });
     std::string diagnostics;
     for (const auto &diagnostic : result.diagnostics)
-        diagnostics += std::to_string(diagnostic.line) + ":"
-            + std::to_string(diagnostic.column) + " " + diagnostic.message + "\n";
+        diagnostics += std::to_string(diagnostic.line) + ":" + std::to_string(diagnostic.column)
+            + " " + diagnostic.message + "\n";
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    const auto command = "\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"";
+    const auto command = "\"" + result.output_path.string() + "\" > \"" + output.string() + "\"";
     REQUIRE(std::system(command.c_str()) == 0);
     std::ifstream stream(output, std::ios::binary);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "3\n3\n9\n");
 }
 
@@ -1106,12 +1083,11 @@ func main() {
     });
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    const auto command = "\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"";
+    const auto command = "\"" + result.output_path.string() + "\" > \"" + output.string() + "\"";
     REQUIRE(std::system(command.c_str()) == 0);
     std::ifstream stream(output, std::ios::binary);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "discarded\n");
 }
 
@@ -1137,7 +1113,8 @@ TEST_CASE("driver rejects an entry module without source files")
 
     CHECK_FALSE(result.success);
     REQUIRE(result.diagnostics.size() == 1);
-    CHECK(result.diagnostics.front().message == "entry module contains no non-hidden .ryo source files");
+    CHECK(result.diagnostics.front().message
+        == "entry module contains no non-hidden .ryo source files");
 }
 
 TEST_CASE("driver requires a project name in ryo.toml")
@@ -1172,11 +1149,12 @@ func main() { print(math.value()); }
 
     REQUIRE(result.success);
     const auto output = package.path() / "standalone-output.txt";
-    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"").c_str()) == 0);
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
+        == 0);
     std::ifstream stream(output, std::ios::binary);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "73\n");
 }
 
@@ -1196,9 +1174,8 @@ TEST_CASE("driver builds a project without ryo.toml")
 TEST_CASE("driver reports declaration errors after parsing")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo")
-        << "type Item struct { id i64, id bool }\n"
-           "func main() {}\n";
+    std::ofstream(package.path() / "main.ryo") << "type Item struct { id i64, id bool }\n"
+                                                  "func main() {}\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
         .project_directory = package.path(),
@@ -1232,9 +1209,8 @@ func main() {
 TEST_CASE("driver rejects recursive value types")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo")
-        << "type Node struct { next Node }\n"
-           "func main() {}\n";
+    std::ofstream(package.path() / "main.ryo") << "type Node struct { next Node }\n"
+                                                  "func main() {}\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
         .project_directory = package.path(),
@@ -1248,8 +1224,7 @@ TEST_CASE("driver rejects recursive value types")
 TEST_CASE("driver requires exactly one valid main function")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo")
-        << "func helper() {}\n";
+    std::ofstream(package.path() / "main.ryo") << "func helper() {}\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
         .project_directory = package.path(),
@@ -1275,7 +1250,8 @@ TEST_CASE("driver rejects an expression with incompatible operand types")
 
     CHECK_FALSE(result.success);
     REQUIRE(result.diagnostics.size() == 1);
-    CHECK(result.diagnostics.front().message == "arithmetic operands must have the same integer type");
+    CHECK(result.diagnostics.front().message
+        == "arithmetic operands must have the same integer type");
 }
 
 TEST_CASE("driver rejects non-location assignment targets")
@@ -1338,18 +1314,62 @@ func main() {
     });
     std::string diagnostics;
     for (const auto &diagnostic : result.diagnostics)
-        diagnostics += std::to_string(diagnostic.line) + ":"
-            + std::to_string(diagnostic.column) + " " + diagnostic.message + "\n";
+        diagnostics += std::to_string(diagnostic.line) + ":" + std::to_string(diagnostic.column)
+            + " " + diagnostic.message + "\n";
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    const auto command = "\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"";
+    const auto command = "\"" + result.output_path.string() + "\" > \"" + output.string() + "\"";
     REQUIRE(std::system(command.c_str()) == 0);
     std::ifstream stream(output, std::ios::binary);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "7\n");
+}
+
+TEST_CASE("address-of structure literals creates writable temporaries")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Cell struct { value i64 }
+type Empty struct {}
+func next(counter *i64) i64 {
+    *counter = *counter + 1;
+    return *counter;
+}
+func Cell.read(self *Cell) i64 { return self.value; }
+func main() {
+    counter := i64(0);
+    i := 0;
+    while i < 2 {
+        cell := &Cell{value: next(&counter)};
+        cell.value = cell.value + 10;
+        print(cell.read());
+        i = i + 1;
+    }
+    print(counter);
+    print((&Cell{value: 7}).read());
+    empty := &Empty{};
+    print(empty == nil);
+}
+)ryo";
+
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = package.path() / "temporary-program",
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += std::to_string(diagnostic.line) + ":" + std::to_string(diagnostic.column)
+            + " " + diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    const auto command = "\"" + result.output_path.string() + "\" > \"" + output.string() + "\"";
+    REQUIRE(std::system(command.c_str()) == 0);
+    std::ifstream stream(output);
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
+    CHECK(actual == "11\n12\n2\n7\nfalse\n");
 }
 
 TEST_CASE("pointer dereference field access preserves neighboring fields")
@@ -1371,12 +1391,11 @@ func main() {
     });
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    const auto command = "\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"";
+    const auto command = "\"" + result.output_path.string() + "\" > \"" + output.string() + "\"";
     REQUIRE(std::system(command.c_str()) == 0);
     std::ifstream stream(output);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "7\n42\n");
 }
 
@@ -1401,12 +1420,11 @@ func main() {
     });
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    const auto command = "\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"";
+    const auto command = "\"" + result.output_path.string() + "\" > \"" + output.string() + "\"";
     REQUIRE(std::system(command.c_str()) == 0);
     std::ifstream stream(output);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "42\n42\n");
 }
 
@@ -1431,12 +1449,11 @@ TEST_CASE("pointer equality compares the pointed-to addresses")
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    const auto command = "\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"";
+    const auto command = "\"" + result.output_path.string() + "\" > \"" + output.string() + "\"";
     REQUIRE(std::system(command.c_str()) == 0);
     std::ifstream stream(output, std::ios::binary);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "true\n");
 }
 
@@ -1459,8 +1476,7 @@ TEST_CASE("driver reports lexical errors before the frontend boundary")
 
 TEST_CASE("parser reports a missing block delimiter")
 {
-    const auto lexed = ryo::compiler::Lexer { }.lex(
-        "func main() { return;\n");
+    const auto lexed = ryo::compiler::Lexer { }.lex("func main() { return;\n");
 
     REQUIRE(lexed.diagnostics.empty());
     const auto parsed = ryo::compiler::parse(lexed.tokens);
@@ -1581,8 +1597,7 @@ func main() {
         .target_triple = "aarch64-apple-macosx",
     });
     REQUIRE(arm64.success);
-    CHECK(arm64.debug_output.find("define internal i64 @ryo_fn_")
-        != std::string::npos);
+    CHECK(arm64.debug_output.find("define internal i64 @ryo_fn_") != std::string::npos);
 
     const auto windows = ryo::compiler::Driver { }.compile({
         .project_directory = package.path(),
@@ -1591,8 +1606,7 @@ func main() {
         .target_triple = "x86_64-pc-windows-msvc",
     });
     REQUIRE(windows.success);
-    CHECK(windows.debug_output.find("define internal i64 @ryo_fn_")
-        != std::string::npos);
+    CHECK(windows.debug_output.find("define internal i64 @ryo_fn_") != std::string::npos);
 
     const auto sysv = ryo::compiler::Driver { }.compile({
         .project_directory = package.path(),
@@ -1601,14 +1615,14 @@ func main() {
         .target_triple = "x86_64-unknown-linux-gnu",
     });
     REQUIRE(sysv.success);
-    CHECK(sysv.debug_output.find("define internal i64 @ryo_fn_")
-        != std::string::npos);
+    CHECK(sysv.debug_output.find("define internal i64 @ryo_fn_") != std::string::npos);
 }
 
 TEST_CASE("LLVM optimization defaults to O3")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(func increment(value i64) i64 { return value + 0 ;}
+    std::ofstream(package.path() / "main.ryo")
+        << R"ryo(func increment(value i64) i64 { return value + 0 ;}
 func main() { print(increment(41)); }
 )ryo";
 
@@ -1624,8 +1638,7 @@ func main() { print(increment(41)); }
     REQUIRE(unoptimized.success);
     REQUIRE(optimized.success);
     CHECK(unoptimized.debug_output.find("add i64") != std::string::npos);
-    CHECK(optimized.debug_output.find("define internal i64 @ryo_fn_1")
-        == std::string::npos);
+    CHECK(optimized.debug_output.find("define internal i64 @ryo_fn_1") == std::string::npos);
 }
 
 TEST_CASE("statically selected effect handlers lower without dispatch indirection")
@@ -1658,13 +1671,12 @@ func main() {
     });
     REQUIRE(linked.success);
     const auto output = package.path() / "output.txt";
-    REQUIRE(std::system(("\"" + linked.output_path.string() + "\" > \""
-                + output.string() + "\"")
-                    .c_str())
+    REQUIRE(std::system(
+                ("\"" + linked.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
         == 0);
     std::ifstream stream(output);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "7\n");
 }
 
@@ -1678,9 +1690,8 @@ func main() {
 }
 )ryo";
 
-    for (const auto level : { ryo::compiler::OptLevel::O0,
-             ryo::compiler::OptLevel::O1, ryo::compiler::OptLevel::O2,
-             ryo::compiler::OptLevel::O3 }) {
+    for (const auto level : { ryo::compiler::OptLevel::O0, ryo::compiler::OptLevel::O1,
+             ryo::compiler::OptLevel::O2, ryo::compiler::OptLevel::O3 }) {
         const auto number = static_cast<int>(level);
         const auto output = package.path() / ("program-O" + std::to_string(number));
         const auto result = ryo::compiler::Driver { }.compile({
@@ -1690,12 +1701,11 @@ func main() {
         });
         REQUIRE(result.success);
         const auto captured = package.path() / ("output-O" + std::to_string(number));
-        const auto command = "\"" + output.string() + "\" > \""
-            + captured.string() + "\"";
+        const auto command = "\"" + output.string() + "\" > \"" + captured.string() + "\"";
         REQUIRE(std::system(command.c_str()) == 0);
         std::ifstream stream(captured);
-        const std::string actual(std::istreambuf_iterator<char> { stream },
-            std::istreambuf_iterator<char> { });
+        const std::string actual(
+            std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
         CHECK(actual == "Item{value: 7}\n");
     }
 }
@@ -1729,12 +1739,11 @@ func main() {
     });
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    const auto command = "\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"";
+    const auto command = "\"" + result.output_path.string() + "\" > \"" + output.string() + "\"";
     REQUIRE(std::system(command.c_str()) == 0);
     std::ifstream stream(output);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     const auto first_end = actual.find('\n');
     REQUIRE(first_end != std::string::npos);
     const auto second_end = actual.find('\n', first_end + 1);
@@ -1773,11 +1782,12 @@ func add(a i64, b i64) i64 { return a + b ;}
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "output.txt";
-    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"").c_str()) == 0);
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
+        == 0);
     std::ifstream stream(output, std::ios::binary);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "42\n20\n");
 }
 
@@ -1820,8 +1830,7 @@ TEST_CASE("entry modules compile independently and resolve imports from the proj
     std::ofstream(package.path() / "server" / "main.ryo") << R"ryo(import "shared";
 func main() { print(shared.value()); }
 )ryo";
-    std::ofstream(package.path() / "shared" / "shared.ryo")
-        << "func value() i64 { return 73; }\n";
+    std::ofstream(package.path() / "shared" / "shared.ryo") << "func value() i64 { return 73; }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
         .project_directory = package.path(),
@@ -1834,11 +1843,12 @@ func main() { print(shared.value()); }
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "server-output.txt";
-    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"").c_str()) == 0);
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
+        == 0);
     std::ifstream stream(output, std::ios::binary);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "73\n");
 }
 
@@ -1872,11 +1882,12 @@ func read(item Item) i64 { return item.value; }
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "same-name-output.txt";
-    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"").c_str()) == 0);
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
+        == 0);
     std::ifstream stream(output, std::ios::binary);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "42\n");
 }
 
@@ -1887,7 +1898,8 @@ TEST_CASE("an imported module may define an ordinary main function")
     std::ofstream(package.path() / "main.ryo") << R"ryo(import "worker";
 func main() { worker.main(42); }
 )ryo";
-    std::ofstream(package.path() / "worker" / "worker.ryo") << R"ryo(func main(value i64) { print(value); }
+    std::ofstream(package.path() / "worker" / "worker.ryo")
+        << R"ryo(func main(value i64) { print(value); }
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
@@ -1896,11 +1908,12 @@ func main() { worker.main(42); }
     });
     REQUIRE(result.success);
     const auto output = package.path() / "module-main-output.txt";
-    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"").c_str()) == 0);
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
+        == 0);
     std::ifstream stream(output, std::ios::binary);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "42\n");
 }
 
@@ -1926,7 +1939,8 @@ func main() { d.Secret{}; }
 TEST_CASE("methods normalize value calls and permit cross-file private access")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(private type Counter struct { private value i64 }
+    std::ofstream(package.path() / "main.ryo")
+        << R"ryo(private type Counter struct { private value i64 }
 func main() {
     counter := Counter{value: 3};
     print(Counter.read(&counter));
@@ -1934,7 +1948,8 @@ func main() {
     print(Counter.constant());
 }
 )ryo";
-    std::ofstream(package.path() / "methods.ryo") << R"ryo(private func Counter.read(self *Counter) i64 {
+    std::ofstream(package.path() / "methods.ryo")
+        << R"ryo(private func Counter.read(self *Counter) i64 {
     return self.value;
 }
 func Counter.constant() i64 { return 7; }
@@ -1949,11 +1964,12 @@ func Counter.constant() i64 { return 7; }
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "method-output.txt";
-    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"").c_str()) == 0);
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
+        == 0);
     std::ifstream stream(output, std::ios::binary);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "3\n3\n7\n");
 }
 
@@ -1983,11 +1999,12 @@ func Box.read(self *Box) i64 { return self.value; }
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "imported-method-output.txt";
-    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"").c_str()) == 0);
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
+        == 0);
     std::ifstream stream(output, std::ios::binary);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "6\n6\n6\n");
 }
 
@@ -2033,11 +2050,12 @@ func main() {
     INFO(diagnostics);
     REQUIRE(result.success);
     const auto output = package.path() / "generic-method-output.txt";
-    REQUIRE(std::system(("\"" + result.output_path.string() + "\" > \""
-        + output.string() + "\"").c_str()) == 0);
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
+        == 0);
     std::ifstream stream(output, std::ios::binary);
-    const std::string actual(std::istreambuf_iterator<char> { stream },
-        std::istreambuf_iterator<char> { });
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "9\n3\n");
 }
 
@@ -2058,8 +2076,8 @@ func main() {}
     });
     CHECK_FALSE(result.success);
     REQUIRE(result.diagnostics.size() == 1);
-    CHECK(result.diagnostics.front().message
-        == "module import cycle: alpha -> alpha/beta -> alpha");
+    CHECK(
+        result.diagnostics.front().message == "module import cycle: alpha -> alpha/beta -> alpha");
 }
 
 TEST_CASE("a source file cannot import the same module more than once")
