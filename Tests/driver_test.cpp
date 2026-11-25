@@ -182,7 +182,7 @@ import "std/result";
 type Empty struct {}
 
 func main() {
-    handle {
+    {
         allocated := mem.alloc[u32](1);
         switch allocated {
         case result.Result.Ok(items):
@@ -216,7 +216,7 @@ func main() {
         case result.Result.Err(discard):
             print("overflow");
         }
-    } with { mem.HeapAlloc{} };
+    } with mem.HeapAlloc{};
 }
 )ryo";
 
@@ -313,18 +313,18 @@ TEST_CASE("pointer casts preserve the address across pointee types")
     CHECK(actual == "42\n");
 }
 
-TEST_CASE("a non-suspending handle preserves its body result")
+TEST_CASE("a non-suspending with clause preserves its body result")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo") << R"ryo(type Handler struct {}
 func main() {
-    value := handle 42 with { Handler{} };
+    value := 42 with Handler{};
     print(value);
 }
 
 )ryo";
 
-    const auto executable = package.path() / "handle-program";
+    const auto executable = package.path() / "with-program";
     const auto result = ryo::compiler::Driver { }.compile({
         .project_directory = package.path(),
         .output = executable,
@@ -458,7 +458,7 @@ func getUser(id i32) Option[User] {
 func main() {
     user := getUser(42);
     if user case Option.Some(user) {
-        handle printName(&user) with {
+        printName(&user) with {
             Console{}
         };
     } else if user case Option.None {
@@ -503,7 +503,7 @@ handler (h Answer) {
     }
 }
 func read() i64 uses [Ask] { return Ask.value() * 10 ;}
-func main() { print(handle read() with { Answer{number: 41} }); }
+func main() { print(read() with { Answer{number: 41} }); }
 )ryo";
     const auto executable = package.path() / "answer-program";
     const auto result = ryo::compiler::Driver { }.compile({
@@ -537,9 +537,9 @@ handler (Inner) {
 }
 func read() i64 uses [Ask] { return Ask.value() ;}
 func main() {
-    print(handle {
-        handle read() with { Inner{} };
-    } with { Outer{} });
+    print({
+        read() with Inner{};
+    } with Outer{});
 }
 )ryo";
     const auto executable = package.path() / "nested-effect-program";
@@ -570,7 +570,7 @@ func compute() string uses [Ask] {
     print(number);
     return "done";
 }
-func main() { print(handle compute() with { Answer{} }); }
+func main() { print(compute() with Answer{}); }
 )ryo";
     const auto executable = package.path() / "distinct-effect-results";
     const auto result = ryo::compiler::Driver { }.compile({
@@ -603,8 +603,8 @@ func calculate(flag bool) i64 uses [Ask] {
 }
 func relay(flag bool) i64 uses [Ask] { return calculate(flag) * 2; }
 func main() {
-    print(handle relay(true) with { Answer{number: 7} });
-    print(handle relay(false) with { Answer{number: 7} });
+    print(relay(true) with Answer{number: 7});
+    print(relay(false) with Answer{number: 7});
 }
 )ryo";
     const auto executable = package.path() / "control-flow-effects";
@@ -650,8 +650,8 @@ func repeated() i64 uses [Ask] {
 }
 func nested() i64 uses [Ask] { return Ask.value() + Ask.value(); }
 func main() {
-    print(handle repeated() with { Answer{number: 2} });
-    print(handle nested() with { Answer{number: 3} });
+    print(repeated() with Answer{number: 2});
+    print(nested() with Answer{number: 3});
 }
 )ryo";
     const auto executable = package.path() / "repeated-effects";
@@ -688,10 +688,10 @@ handler (Answer) {
 }
 func calculate() i64 uses [Ask] { return Ask.value() + Ask.value(); }
 func main() {
-    result := handle {
+    result := {
         print(calculate());
         "done";
-    } with { Answer{} };
+    } with Answer{};
     print(result);
 }
 )ryo";
@@ -738,7 +738,7 @@ func descend(depth i64) i64 uses [Ask] {
 }
 
 func main() {
-    result := handle descend(3) with { Answer{number: 40} };
+    result := descend(3) with Answer{number: 40};
     print(result);
 }
 )ryo";
@@ -785,7 +785,7 @@ func makeChoice() Choice[i64] {
 }
 
 func main() {
-    print(handle read() with { Answer{} });
+    print(read() with Answer{});
     choice := makeChoice();
     if choice case Choice.Some(value) {
         print(value);
@@ -1641,7 +1641,7 @@ handler (h Answer) {
 }
 
 func main() {
-    print(handle Ask.value() with { Answer{number: 7} });
+    print(Ask.value() with Answer{number: 7});
 }
 )ryo";
     const auto result = ryo::compiler::Driver { }.compile({

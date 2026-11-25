@@ -53,7 +53,7 @@ func compute() i64 uses [Ask] {
     return Ask.value() + 1;
 }
 func main() {
-    result := handle compute() with {
+    result := compute() with {
         Answer{number: 41},
         Answer{number: 42},
     };

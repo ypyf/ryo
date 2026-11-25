@@ -35,7 +35,7 @@ matched payload.
 
 An effect declaration names algebraic operations. Omitting `uses` or writing
 `uses []` gives a function an empty effect bound; a nonempty clause allows the
-listed unhandled operations. `handle` installs ordinary values whose `handler`
+listed unhandled operations. `with` installs ordinary values whose `handler`
 declarations implement those operations. An empty effect bound carries no
 promise about unrelated side effects. See
 [effect-system.md](effect-system.md) for the complete rules.

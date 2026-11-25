@@ -49,7 +49,7 @@ Reserved keywords are:
 
 ```text
 import as private type struct enum interface effect func if else while break continue switch case test
-return var discard true false nil mut handle handler with resume uses
+return var discard true false nil mut handler with resume uses
 ```
 
 `&`, `*`, `:=`, `=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `+`, `-`, `/`, `%`, `<<`, `>>`, `|`, `^`, `:`, `.`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
@@ -187,7 +187,7 @@ after a variadic parameter. The receiver and method rules are defined in
 [Interfaces](interfaces.md).
 Handler declarations contain one or more operation implementations. Each
 operation uses the same parameter syntax; its result type is determined by the
-enclosing `handle` expression. See
+enclosing `with` expression. See
 [Effect System](effect-system.md).
 Omitting `uses` on a function, method, or function type and writing `uses []`
 are equivalent: both declare an empty effect bound.
@@ -257,7 +257,9 @@ initializer.
 Top-level test declarations are defined in [Testing](testing.md).
 
 ```ebnf
-expression       ::= logical_or
+expression       ::= with_expr
+with_expr        ::= logical_or [ "with" ( logical_or | handler_group ) ]
+                   | block "with" ( logical_or | handler_group )
 logical_or       ::= logical_and { "||" logical_and }
 logical_and      ::= bitwise_or { "&&" bitwise_or }
 bitwise_or       ::= bitwise_xor { "|" bitwise_xor }
@@ -281,18 +283,21 @@ primary          ::= int_lit
                    | slice_conversion
                    | qualified_name [ "[" type_arg_list "]" ]
                    | struct_literal
-                   | handler_expr
                    | resume_expr
                    | "(" expression ")"
 argument_list    ::= expression { "," expression } [ "," ]
 struct_literal   ::= qualified_name "{" [ field_init { "," field_init } [ "," ] ] "}"
 slice_conversion ::= "[" "]" type_expr "(" expression "," expression ")"
 field_init       ::= identifier ":" expression
-handler_expr     ::= "handle" handler_body "with" handler_group
-handler_group    ::= "{" [ expression { "," expression } [ "," ] ] "}"
-handler_body     ::= expression | block
+handler_group    ::= "{" expression { "," expression } [ "," ] "}"
 resume_expr      ::= "resume" "(" [ expression ] ")"
 ```
+
+`with` applies to the complete expression immediately before it. A single
+handler value may follow `with` directly or appear inside a handler group.
+Multiple handler values require a group. A group uses commas and may have an
+optional trailing comma. A block may also be followed by `with` and a handler
+value or group.
 
 The fields in a structure declaration and the variants in an enum declaration
 are separated by commas. Their final comma is optional. Structure literal
