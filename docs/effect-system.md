@@ -17,12 +17,12 @@ for that effect instantiation.
 
 ```ryo
 type State[T] effect {
-    get() T
-    put(value T)
+    get() T;
+    put(value T);
 }
 
 func read() i32 uses [State[i32]] {
-    return State[i32].get()
+    return State[i32].get();
 }
 ```
 
@@ -47,15 +47,18 @@ generic functions and methods. The operation's concrete type arguments are
 part of its statically resolved signature and are available to its handler.
 
 The following productions extend the Ryo grammar. `type_params`,
-`type_arg_list`, `parameter_list`, `return_type`, `expression`, `block`, and
-`statement_terminator` have their usual meanings.
+`type_arg_list`, `parameter_list`, `return_type`, `expression`, and `block`
+have their usual meanings. Handler-group entries are comma-separated with an
+optional trailing comma. Function-call arguments and effect-operation
+parameters use the same optional trailing comma rule. Effect operations end
+with an explicit semicolon.
 
 ```ebnf
 effect_decl       ::= "type" identifier [ type_params ] "effect"
                       "{" effect_operation { effect_operation } "}"
 effect_operation  ::= identifier [ type_params ]
                       "(" [ parameter_list ] ")"
-                      [ return_type ] statement_terminator
+                      [ return_type ] ";"
 effect_name       ::= identifier [ "[" type_arg_list "]" ]
 effect_set        ::= "[" [ effect_name { "," effect_name } ] "]"
 effect_call       ::= effect_name "." identifier [ "[" type_arg_list "]" ]
@@ -73,9 +76,10 @@ handler_operation ::= identifier [ type_params ]
 function_type     ::= "func" "(" [ type_list ] ")"
                       [ return_type ] [ "uses" ( effect_set | identifier ) ]
 type_list         ::= type_expr { "," type_expr }
+argument_list     ::= expression { "," expression } [ "," ]
 handler_expr      ::= "handle" handler_body "with" handler_group
-handler_group     ::= "{" handler_entry { handler_entry } "}"
-handler_entry     ::= expression statement_terminator
+handler_group     ::= "{" [ handler_entry { "," handler_entry } [ "," ] ] "}"
+handler_entry     ::= expression
 handler_body      ::= expression | result_block
 result_block      ::= "{" { statement } "}"
 resume_expr       ::= "resume" "(" [ expression ] ")"
@@ -103,9 +107,8 @@ names and parameter types match; its body is checked separately for each selecte
 operation result type.
 Operations executed while evaluating an entry are handled by the outer
 environment and are not intercepted by the group being constructed.
-The result of a `result_block` is its last expression, including when a
-semicolon was inserted after it; a block with no final expression has type
-`()`. The same result rule applies to handler bodies.
+The result of a `result_block` is its last expression; a block with no final
+expression has type `()`. The same result rule applies to handler bodies.
 
 A `handler` declaration belongs to an ordinary named receiver type but is not
 an ordinary method. Its block contains one or more operation implementations:
@@ -113,8 +116,8 @@ an ordinary method. Its block contains one or more operation implementations:
 ```ryo
 handler (h Console) {
     write(message string) {
-        print(message)
-        return resume()
+        print(message);
+        return resume();
     }
 }
 ```
@@ -128,7 +131,7 @@ value.
 
 ## Handler execution
 
-`handle body with { a; b }` installs the handler values `a` and `b` while
+`handle body with { a, b }` installs the handler values `a` and `b` while
 `body` runs. Entry order affects evaluation, but not handler precedence.
 The nearest matching handler for an effect instantiation receives its operations.
 A handler for another instantiation does not intercept them. The handler
@@ -139,15 +142,15 @@ declaration and the result type of a handler therefore have different roles:
 
 ```ryo
 type Ask effect {
-    value() i64
+    value() i64;
 }
 
 type Answer struct {}
 
 handler (h Answer) {
     value() {
-        x := resume(41) // 41 is the i64 result supplied to Ask.value
-        return x + 1    // x has the enclosing handle's result type R
+        x := resume(41); // 41 is the i64 result supplied to Ask.value
+        return x + 1;    // x has the enclosing handle's result type R
     }
 }
 ```
@@ -196,21 +199,21 @@ expression completes.
 
 ```ryo
 type Ask effect {
-    value() i64
+    value() i64;
 }
 
 type Log effect {
-    write(message string)
+    write(message string);
 }
 
 type Answer struct {
-    number i64
+    number i64,
 }
 
 handler (h Answer) {
     value() {
-        Log.write("answering")
-        return resume(h.number)
+        Log.write("answering");
+        return resume(h.number);
     }
 }
 
@@ -218,22 +221,22 @@ type Console struct {}
 
 handler (Console) {
     write(message string) {
-        print(message)
-        return resume()
+        print(message);
+        return resume();
     }
 }
 
 func compute() i64 uses [Ask, Log] {
-    Log.write("computing")
-    return Ask.value() + 1
+    Log.write("computing");
+    return Ask.value() + 1;
 }
 
 func main() {
     result := handle compute() with {
-        Answer{number: 41}
+        Answer{number: 41},
         Console{}
-    }
-    print(result)
+    };
+    print(result);
 }
 ```
 
@@ -282,7 +285,7 @@ without `uses` or with `uses []` has the empty bound.
 
 ```ryo
 func invoke[T, U, E](value T, callback func(T) U uses E) U uses [E] {
-    return callback(value)
+    return callback(value);
 }
 ```
 

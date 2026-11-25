@@ -12,40 +12,40 @@ Two specifications with the same method name are one method when their parameter
 
 ```ryo
 type Readable interface {
-    Read() string
+    Read() string;
 }
 
 type Writable interface {
-    Write(value string) ()
+    Write(value string) ();
 }
 
 type Formattable interface {
-    Format(parts ...string) string
+    Format(parts ...string) string;
 }
 
 type Clone[T] interface {
-    Clone() T
+    Clone() T;
 }
 
-type CloneConstraint[T] = Clone[T]
+type CloneConstraint[T] = Clone[T];
 // Normalize CloneConstraint[T] to Clone[T] before checking the obligation.
 
 type Wrapper[T] interface {
-    Clone[T]
-    Get() T
+    Clone[T];
+    Get() T;
 }
 
 func clone[T: Clone[T]](value T) T {
-    return value.Clone()
+    return value.Clone();
 }
 
 func clone_alias[T: CloneConstraint[T]](value T) T {
-    return value.Clone()
+    return value.Clone();
 }
 
 type ReadWrite interface {
-    Readable
-    Writable
+    Readable;
+    Writable;
 }
 ```
 
@@ -72,8 +72,8 @@ type B[T: A[T]] interface {}
 // Invalid: every participating constraint is in the same cycle, and it
 // contributes no method requirement.
 
-type C[T: D[T]] interface { Foo() }
-type D[T: C[T]] interface { Bar() }
+type C[T: D[T]] interface { Foo(); }
+type D[T: C[T]] interface { Bar(); }
 // Valid: the cycle contributes the Foo and Bar method requirements.
 ```
 

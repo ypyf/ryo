@@ -56,23 +56,6 @@ namespace {
     return std::ranges::find(keywords, value) != keywords.end();
 }
 
-[[nodiscard]] bool inserts_semicolon(const Token &token)
-{
-    if (token.kind == TokenKind::Identifier || token.kind == TokenKind::Integer
-        || token.kind == TokenKind::String || token.kind == TokenKind::Semicolon) {
-        return true;
-    }
-    if (token.kind == TokenKind::Keyword
-        && (token.lexeme == "true" || token.lexeme == "false" || token.lexeme == "nil"
-            || token.lexeme == "return"
-            || token.lexeme == "break" || token.lexeme == "continue"
-            )) {
-        return true;
-    }
-    return token.kind == TokenKind::Delimiter
-        && (token.lexeme == ")" || token.lexeme == "]" || token.lexeme == "}");
-}
-
 } // namespace
 
 LexResult Lexer::lex(std::string_view source) const
@@ -81,7 +64,6 @@ LexResult Lexer::lex(std::string_view source) const
     std::size_t position = 0;
     std::size_t line = 1;
     std::size_t column = 1;
-    std::optional<Token> previous;
 
     const auto advance = [&](char character) {
         if (character == '\n') {
@@ -97,12 +79,6 @@ LexResult Lexer::lex(std::string_view source) const
                           std::size_t token_column) {
         result.tokens.push_back(Token { kind, std::string(source.substr(start, position - start)),
             token_line, token_column, start, position });
-        previous = result.tokens.back();
-    };
-
-    const auto add_semicolon = [&] {
-        result.tokens.push_back(Token { TokenKind::Semicolon, ";", line, column, position, position });
-        previous = result.tokens.back();
     };
 
     while (position < source.size()) {
@@ -112,10 +88,6 @@ LexResult Lexer::lex(std::string_view source) const
             continue;
         }
         if (character == '\n') {
-            if (previous.has_value() && inserts_semicolon(*previous)
-                && (result.tokens.empty() || result.tokens.back().kind != TokenKind::Semicolon)) {
-                add_semicolon();
-            }
             advance(character);
             continue;
         }
@@ -262,10 +234,6 @@ LexResult Lexer::lex(std::string_view source) const
         advance(character);
     }
 
-    if (previous.has_value() && inserts_semicolon(*previous)
-        && (result.tokens.empty() || result.tokens.back().kind != TokenKind::Semicolon)) {
-        add_semicolon();
-    }
     result.tokens.push_back(Token { TokenKind::EndOfFile, { }, line, column, position, position });
     return result;
 }

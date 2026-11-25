@@ -45,8 +45,8 @@ access an inactive payload.
 
 Allocation-specific validity, release, zero-allocation, and failure rules are
 defined in [Allocation](allocation.md). Those rules are observable
-when applying the optimization constraints below; allocation and release are
-explicit effect operations and are never inserted implicitly.
+when applying the optimization constraints below; allocation and release
+occur only when the source-level APIs are explicitly invoked.
 
 `panic()` is defined non-returning termination. It terminates immediately.
 Optimization preserves this behavior.

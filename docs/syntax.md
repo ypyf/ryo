@@ -1,6 +1,6 @@
 # Ryo Syntax
 
-This document is the formal syntax definition of Ryo. It uses Extended Backus-Naur Form: `::=` defines a production, `|` separates alternatives, `[...]` denotes an optional item, `{...}` denotes zero or more repetitions, and `(...)` groups items. Whitespace may occur between tokens. Newline handling is defined by the semicolon-insertion rules below.
+This document is the formal syntax definition of Ryo. It uses Extended Backus-Naur Form: `::=` defines a production, `|` separates alternatives, `[...]` denotes an optional item, `{...}` denotes zero or more repetitions, and `(...)` groups items. Whitespace, including line breaks, may occur between tokens. Statement termination is defined by the explicit semicolon rules below.
 
 ## 1. Compilation Units
 
@@ -8,13 +8,11 @@ A source file contains zero or more imports followed by top-level declarations.
 Module and import semantics are defined in [Modules](modules.md).
 
 ```ebnf
-source_file ::= { import_decl statement_terminator }
-                { top_decl [ statement_terminator ] }
+source_file ::= { import_decl ";" } { top_decl }
 import_decl ::= "import" string_lit [ "as" identifier ]
-top_decl   ::= [ "private" ] ( type_decl | function_decl | method_decl | handler_decl )
+top_decl   ::= [ "private" ] ( type_decl | function_decl | extern_func_decl | method_decl | handler_decl )
              | test_decl
 test_decl  ::= "test" [ identifier | string_lit ] block
-statement_terminator ::= ";"
 ```
 
 `private` may precede a type, type alias, function, method, handler, structure
@@ -56,9 +54,22 @@ return var discard true false nil mut handle handler with resume uses
 
 `&`, `*`, `:=`, `=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `+`, `-`, `/`, `%`, `<<`, `>>`, `|`, `^`, `:`, `.`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
 
-At the end of a line, the lexer inserts a semicolon when the last token on that line is an identifier, an integer literal, a string literal, `true`, `false`, `nil`, `break`, `continue`, `return`, `)`, `]`, or `}`. An explicit `;` produces the same statement terminator. The final semicolon before a block's `}` may be omitted by the source. Lexing performs semicolon insertion first; the parser then sees both explicit and inserted semicolons as `statement_terminator` tokens.
+The lexer recognizes `;` as an explicit semicolon token. Line breaks are
+whitespace and never create tokens or terminate productions. The lexer never
+generates a semicolon token implicitly, including at end of file.
 
-An opening `{` that follows a header ending in an insertion-set token appears on the same line as that header. A line break before that `{` inserts a semicolon and the resulting token sequence is rejected by the grammar. The `struct`, `enum`, and `effect` keywords do not trigger insertion, so their declaration brace may be on the following line. A closing `}` followed by a line break is an insertion point in every context, including a structure declaration and a structure literal. `else` follows the preceding `}` on the same line.
+The parser requires an explicit `;` wherever a production below contains one.
+Simple statements, imports, interface method specifications, effect
+operations, and declarations without bodies have an explicit terminator.
+Structure fields and enum variants are comma-separated list elements instead;
+their final comma is optional. A block statement and a declaration with a body
+end at their closing `}` and do not require an additional semicolon. No general
+rule is inferred from the token before or after a line break.
+
+Commas retain their ordinary list and composite-literal meaning. Structure
+fields and enum variants may have one optional trailing comma. A trailing comma
+is allowed only where the corresponding list production permits it and is
+independent of line breaks.
 
 ## 3. Declarations
 
@@ -84,23 +95,23 @@ is defined in [Modules](modules.md).
 ### 3.2 Structures, Variants, and Type Aliases
 
 ```ebnf
-type_decl       ::= "type" identifier "struct" "{" { field_decl } "}"
-                  | "type" identifier [ type_params ] "enum" "{" { variant_decl } "}"
+type_decl       ::= "type" identifier "struct" "{" [ field_decl { "," field_decl } [ "," ] ] "}"
+                  | "type" identifier [ type_params ] "enum" "{" [ variant_decl { "," variant_decl } [ "," ] ] "}"
                   | "type" identifier [ type_params ] "interface" "{" { interface_spec } "}"
                   | "type" identifier [ type_params ] "effect"
                     "{" effect_operation { effect_operation } "}"
-                  | "type" identifier [ type_params ] "=" type_expr
-                  | "type" identifier type_expr
+                  | "type" identifier [ type_params ] "=" type_expr ";"
+                  | "type" identifier type_expr ";"
 type_params     ::= "[" type_parameter { "," type_parameter } "]"
 type_parameter  ::= identifier [ ":" constraint ]
 constraint      ::= qualified_name [ "[" type_arg_list "]" ]
 interface_spec  ::= method_spec | embedded_interface
-method_spec     ::= identifier "(" [ parameter_list ] ")" [ return_type ] statement_terminator
+method_spec     ::= identifier "(" [ parameter_list ] ")" [ return_type ] ";"
 effect_operation ::= identifier [ type_params ]
-                     "(" [ parameter_list ] ")" [ return_type ] statement_terminator
-embedded_interface ::= qualified_name [ "[" type_arg_list "]" ] statement_terminator
-field_decl      ::= [ "private" ] identifier type_expr statement_terminator
-variant_decl    ::= [ "private" ] identifier [ "(" type_expr ")" ] statement_terminator
+                     "(" [ parameter_list ] ")" [ return_type ] ";"
+embedded_interface ::= qualified_name [ "[" type_arg_list "]" ] ";"
+field_decl      ::= [ "private" ] identifier type_expr
+variant_decl    ::= [ "private" ] identifier [ "(" type_expr ")" ]
 ```
 
 The declaration forms include a new named type (`type Name Existing`), an
@@ -109,32 +120,32 @@ an interface, and an effect:
 
 ```ryo
 type Item struct {
-    id i32
+    id i32,
 }
 
 type Point struct {
-    x i32
-    y i32
+    x i32,
+    y i32,
 }
 
-type UserID i32
-type SameItem = Item
+type UserID i32;
+type SameItem = Item;
 
 type Option[T] enum {
-    None
-    Some(T)
+    None,
+    Some(T),
 }
 
-type ItemOption = Option[Item]
+type ItemOption = Option[Item];
 
-type CloneAlias[T] = Clone[T]
+type CloneAlias[T] = Clone[T];
 
 type Clone[T] interface {
-    Clone() T
+    Clone() T;
 }
 
 type Ask effect {
-    value() i64
+    value() i64;
 }
 ```
 
@@ -143,6 +154,10 @@ type Ask effect {
 ```ebnf
 function_decl   ::= "func" identifier [ type_params ] "(" [ parameter_list ] ")"
                     [ return_type ] [ "uses" effect_set ] block
+extern_func_decl ::= "extern" function_signature ";"
+function_signature ::= "func" identifier [ type_params ]
+                       "(" [ parameter_list ] ")"
+                       [ return_type ] [ "uses" effect_set ]
 method_decl     ::= "func" receiver identifier "(" [ parameter_list ] ")"
                     [ return_type ] [ "uses" effect_set ] block
 handler_decl    ::= "handler" receiver "{"
@@ -151,8 +166,10 @@ handler_operation ::= identifier [ type_params ]
                       "(" [ parameter_list ] ")" block
 receiver        ::= "(" identifier type_expr ")"
                   | "(" type_expr ")"
-parameter_list  ::= parameter { "," parameter } [ "," variadic_parameter ]
-                  | variadic_parameter
+parameter_list  ::= parameter_list_fixed | parameter_list_variadic
+parameter_list_fixed ::= parameter { "," parameter } [ "," ]
+parameter_list_variadic ::= [ parameter { "," parameter } "," ]
+                            variadic_parameter [ "," ]
 parameter       ::= identifier type_expr
 variadic_parameter ::= identifier "..." type_expr
 return_type     ::= type_expr
@@ -165,7 +182,9 @@ type_list       ::= type_expr { "," type_expr }
 
 A receiver may be written with or without a variable name. It is passed by
 value. The `...` parameter form is restricted to the final position by the
-grammar. The receiver and method rules are defined in [Interfaces](interfaces.md).
+grammar. A parameter list may contain one optional trailing comma, including
+after a variadic parameter. The receiver and method rules are defined in
+[Interfaces](interfaces.md).
 Handler declarations contain one or more operation implementations. Each
 operation uses the same parameter syntax; its result type is determined by the
 enclosing `handle` expression. See
@@ -175,24 +194,24 @@ are equivalent: both declare an empty effect bound.
 
 ```ryo
 type Item struct {
-    id i32
+    id i32,
 }
 
 type Point struct {
-    x i32
-    y i32
+    x i32,
+    y i32,
 }
 
 func (item Item) ID() i32 {
-    return item.id
+    return item.id;
 }
 
 func (item Item) SetID(id i32) {
-    item.id = id
+    item.id = id;
 }
 
 func (item Item) Consume() i32 {
-    return item.id
+    return item.id;
 }
 ```
 
@@ -200,24 +219,24 @@ func (item Item) Consume() i32 {
 
 ```ebnf
 block              ::= "{" { statement } "}"
-statement          ::= local_decl statement_terminator
-                     | var_decl statement_terminator
-                     | assignment statement_terminator
-                     | expression statement_terminator
+statement          ::= local_decl ";"
+                     | var_decl ";"
+                     | assignment ";"
+                     | expression ";"
                      | if_stmt
                      | while_stmt
                      | switch_stmt
-                     | "break" statement_terminator
-                     | "continue" statement_terminator
-                     | return_stmt statement_terminator
+                     | "break" ";"
+                     | "continue" ";"
+                     | return_stmt ";"
 local_decl         ::= identifier ":=" expression
 var_decl           ::= "var" identifier type_expr "=" expression
 assignment         ::= location "=" expression
 if_stmt            ::= "if" expression [ "case" enum_pattern ] block
-                       [ "else" ( if_stmt | block ) ] [ statement_terminator ]
-while_stmt         ::= "while" expression block [ statement_terminator ]
+                       [ "else" ( if_stmt | block ) ]
+while_stmt         ::= "while" expression block
 return_stmt        ::= "return" [ expression ]
-switch_stmt        ::= "switch" expression "{" { case_clause } "}" [ statement_terminator ]
+switch_stmt        ::= "switch" expression "{" { case_clause } "}"
 case_clause        ::= "case" enum_pattern ":" { statement }
 enum_pattern       ::= named_type "." identifier
                         [ "(" ( identifier | "discard" ) ")" ]
@@ -265,16 +284,39 @@ primary          ::= int_lit
                    | handler_expr
                    | resume_expr
                    | "(" expression ")"
-argument_list    ::= expression { "," expression }
-struct_literal   ::= qualified_name "{" [ field_init { "," field_init } ] "}"
+argument_list    ::= expression { "," expression } [ "," ]
+struct_literal   ::= qualified_name "{" [ field_init { "," field_init } [ "," ] ] "}"
 slice_conversion ::= "[" "]" type_expr "(" expression "," expression ")"
 field_init       ::= identifier ":" expression
 handler_expr     ::= "handle" handler_body "with" handler_group
-handler_group    ::= "{" expression statement_terminator
-                    { expression statement_terminator } "}"
+handler_group    ::= "{" [ expression { "," expression } [ "," ] ] "}"
 handler_body     ::= expression | block
 resume_expr      ::= "resume" "(" [ expression ] ")"
 ```
+
+The fields in a structure declaration and the variants in an enum declaration
+are separated by commas. Their final comma is optional. Structure literal
+fields, handler-group entries, function-call argument lists, and function,
+method, interface, handler, and effect-operation parameter lists use the same
+optional-final-comma rule. A comma may not replace the explicit
+semicolon required by a statement, import, interface specification, effect
+operation declaration, or declaration without a body.
+
+### Style Note
+
+For a single-line declaration or expression, the trailing comma is normally
+omitted. This applies to structures, structure literals, enums, and function
+parameter lists. For example:
+
+```ryo
+type A struct { x i32 }
+value := A{x: 1};
+type One enum { Value }
+func f(value i32) i32 { return value; }
+```
+
+Multiline forms commonly retain a trailing comma for consistency when adding
+another field, variant, or parameter later.
 
 Field selection and calls have the highest precedence, followed by unary
 operators, multiplication and division, addition and subtraction, shifts,
@@ -296,11 +338,11 @@ variant selection.
 ### 5.1 Pointers
 
 ```ryo
-item := Item{id: 1}
-p := &item
-value := (*p).id
-(*p).id = 4
-var absent *Item = nil
+item := Item{id: 1};
+p := &item;
+value := (*p).id;
+(*p).id = 4;
+var absent *Item = nil;
 ```
 
 Pointer expressions use `&` for address-of and `*` for dereference. Pointer
@@ -313,8 +355,8 @@ and slice behavior, including field-selection auto-dereference, is defined in
 
 ```ryo
 func find(id i32) Option[Item] {
-    if id < 0 { return Option.None }
-    return Option.Some(Item{id: id})
+    if id < 0 { return Option.None; }
+    return Option.Some(Item{id: id});
 }
 ```
 
@@ -333,9 +375,9 @@ scrutinee has another variant.
 func main() {
     switch find(1) {
     case Option.Some(item):
-        if item.id > 0 { return }
+        if item.id > 0 { return; }
     case Option.None:
-        return
+        return;
     }
 }
 ```
@@ -345,9 +387,9 @@ The single-variant form is:
 ```ryo
 func show(result Option[Item]) {
     if result case Option.Some(item) {
-        print(item)
+        print(item);
     } else {
-        print("missing")
+        print("missing");
     }
 }
 ```
@@ -356,34 +398,34 @@ func show(result Option[Item]) {
 
 ```ryo
 func count(limit i32) i32 {
-    i := 0
-    running := true
+    i := 0;
+    running := true;
     while running {
         if i >= limit {
-            break
+            break;
         }
-        i = i + 1
+        i = i + 1;
         if i == 2 {
-            continue
+            continue;
         }
     }
-    return i
+    return i;
 }
 ```
 
 ### 5.4 Scalar Operations and Conversions
 
 ```ryo
-type UserID i32
+type UserID i32;
 
 func compute(raw i32) i32 {
-    id := UserID(raw)
-    value := i32(id) + 2 * 3
-    valid := value >= 0 && value != 9
+    id := UserID(raw);
+    value := i32(id) + 2 * 3;
+    valid := value >= 0 && value != 9;
     if !valid || value < 0 {
-        return 0
+        return 0;
     } else {
-        return value
+        return value;
     }
 }
 
@@ -393,40 +435,40 @@ func compute(raw i32) i32 {
 
 ```ryo
 type Item struct {
-    id i32
+    id i32,
 }
 
-type SameItem = Item
+type SameItem = Item;
 
 type Option[T] enum {
-    None
-    Some(T)
+    None,
+    Some(T),
 }
 
 func (item Item) ID() i32 {
-    return item.id
+    return item.id;
 }
 
 func (item Item) SetID(id i32) {
-    item.id = id
+    item.id = id;
 }
 
 func load(id i32) Option[Item] {
     if id < 0 {
-        return Option.None
+        return Option.None;
     }
-    return Option.Some(Item{id: id})
+    return Option.Some(Item{id: id});
 }
 
 func main() {
-    value := load(7)
+    value := load(7);
     switch value {
     case Option.Some(item):
         if item.id > 0 {
-            return
+            return;
         }
     case Option.None:
-        return
+        return;
     }
 }
 ```

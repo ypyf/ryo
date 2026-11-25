@@ -58,8 +58,8 @@ release of slice storage are defined by [Allocation](allocation.md).
 The slice type is written `[]T`:
 
 ```ryo
-var bytes []u8
-var users []User
+var bytes []u8;
+var users []User;
 ```
 
 The element type is a complete source type. Conceptually, `[]T` is the
@@ -67,8 +67,8 @@ language-level slice type `Slice[T]`, with the following semantic fields:
 
 ```ryo
 type Slice[T] struct {
-    ptr *T
-    len usize
+    ptr *T,
+    len usize,
 }
 ```
 
@@ -158,15 +158,15 @@ aliasing rules apply to every nonzero-sized slice access.
 ## Allocation Example
 
 ```ryo
-import "std/mem"
-import "std/result"
+import "std/mem";
+import "std/result";
 
 func make_bytes(count usize) result.Result[[]u8, mem.AllocationError]
     uses [mem.Alloc] {
-    return mem.alloc[u8](count)
+    return mem.alloc[u8](count);
 }
 
 func release_bytes(bytes []u8) uses [mem.Alloc] {
-    mem.free(bytes)
+    mem.free(bytes);
 }
 ```

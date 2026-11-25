@@ -55,8 +55,8 @@ TEST_CASE("unknown type diagnostics point to the type name")
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
                 << "type User struct {\n"
-        << "\tid int\n"
-        << "\tname string\n"
+        << "\tid int,\n"
+        << "\tname string,\n"
         << "}\n"
         << "func main() {}\n";
 
@@ -74,8 +74,8 @@ TEST_CASE("unknown type diagnostics point to the type name")
 TEST_CASE("explicit generic function arguments must name valid types")
 {
     const auto diagnostics = effect_diagnostics(R"(
-func identity[T](value T) T { return value }
-func main() { value := identity[Missing](1) }
+func identity[T](value T) T { return value ;}
+func main() { value := identity[Missing](1) ;}
 )");
     REQUIRE(diagnostics.has_value());
     CHECK(std::ranges::any_of(*diagnostics, [](const auto &diagnostic) {
@@ -87,14 +87,14 @@ TEST_CASE("nil receives its pointer type from an expected type")
 {
     const auto diagnostics = effect_diagnostics(R"(
 type Item struct {}
-func accept(value *Item) *Item { return value }
+func accept(value *Item) *Item { return value ;}
 func main() {
-    var first *Item = nil
-    second := accept(nil)
-    items := []Item(nil, usize(0))
-    print(first == nil)
-    print(nil != second)
-    print(items.len)
+    var first *Item = nil;
+    second := accept(nil);
+    items := []Item(nil, usize(0));
+    print(first == nil);
+    print(nil != second);
+    print(items.len);
 }
 )");
     REQUIRE(diagnostics.has_value());
@@ -104,7 +104,7 @@ func main() {
 TEST_CASE("nil without a pointer type context is rejected")
 {
     const auto diagnostics = effect_diagnostics(R"(
-func main() { value := nil }
+func main() { value := nil ;}
 )");
     REQUIRE(diagnostics.has_value());
     CHECK(std::ranges::any_of(*diagnostics, [](const auto &diagnostic) {
@@ -115,8 +115,8 @@ func main() { value := nil }
 TEST_CASE("an omitted uses clause has an empty algebraic effect bound")
 {
     const auto diagnostics = effect_diagnostics(R"(
-type Ask effect { value() i64 }
-func read() i64 { return Ask.value() }
+type Ask effect { value() i64; }
+func read() i64 { return Ask.value() ;}
 func main() {}
 )");
     REQUIRE(diagnostics.has_value());
@@ -128,13 +128,13 @@ func main() {}
 TEST_CASE("a lexical handler discharges the effect of a call")
 {
     const auto diagnostics = effect_diagnostics(R"(
-type Ask effect { value() i64 }
+type Ask effect { value() i64; }
 type Answer struct { number i64 }
-handler (h Answer) { value() { return resume(h.number) } }
-func read() i64 uses [Ask] { return Ask.value() }
+handler (h Answer) { value() { return resume(h.number) ;} }
+func read() i64 uses [Ask] { return Ask.value() ;}
 func main() {
-    result := handle read() with { Answer{number: 41} }
-    print(result)
+    result := handle read() with { Answer{number: 41} };
+    print(result);
 }
 )");
     REQUIRE(diagnostics.has_value());
@@ -144,11 +144,11 @@ func main() {
 TEST_CASE("effect contracts and lexical handler selection reach MIR")
 {
     const auto lexed = ryo::compiler::Lexer { }.lex(R"(
-type Ask effect { value() i64 }
+type Ask effect { value() i64; }
 type Answer struct { number i64 }
-handler (h Answer) { value() { return resume(h.number) } }
-func read() i64 uses [Ask] { return Ask.value() }
-func main() { handle read() with { Answer{number: 41} } }
+handler (h Answer) { value() { return resume(h.number) ;} }
+func read() i64 uses [Ask] { return Ask.value() ;}
+func main() { handle read() with { Answer{number: 41} }; }
 )");
     REQUIRE(lexed.diagnostics.empty());
     auto parsed = ryo::compiler::parse(lexed.tokens);
@@ -203,16 +203,16 @@ func main() { handle read() with { Answer{number: 41} } }
 TEST_CASE("resume uses the operation result type and is one shot")
 {
     const auto diagnostics = effect_diagnostics(R"(
-type Ask effect { value() i64 }
+type Ask effect { value() i64; }
 type Answer struct { number i64 }
 handler (h Answer) {
     value() {
-    first := resume("wrong")
-    return resume(h.number)
+    first := resume("wrong");
+    return resume(h.number);
     }
 }
-func read() i64 uses [Ask] { return Ask.value() }
-func main() { print(handle read() with { Answer{number: 41} }) }
+func read() i64 uses [Ask] { return Ask.value() ;}
+func main() { print(handle read() with { Answer{number: 41} }); }
 )");
     REQUIRE(diagnostics.has_value());
     CHECK(std::ranges::any_of(*diagnostics, [](const auto &diagnostic) {
@@ -226,30 +226,30 @@ func main() { print(handle read() with { Answer{number: 41} }) }
 TEST_CASE("one-shot analysis joins branches and detects repeated loop resumes")
 {
     const auto branches = effect_diagnostics(R"(
-type Ask effect { value() i64 }
+type Ask effect { value() i64; }
 type Answer struct { number i64 }
 handler (h Answer) {
     value() {
-    if h.number > 0 { return resume(h.number) } else { return resume(0) }
+    if h.number > 0 { return resume(h.number) ;} else { return resume(0); }
     }
 }
-func read() i64 uses [Ask] { return Ask.value() }
-func main() { print(handle read() with { Answer{number: 1} }) }
+func read() i64 uses [Ask] { return Ask.value() ;}
+func main() { print(handle read() with { Answer{number: 1} }); }
 )");
     REQUIRE(branches.has_value());
     CHECK(branches->empty());
 
     const auto loop = effect_diagnostics(R"(
-type Ask effect { value() i64 }
+type Ask effect { value() i64; }
 type Answer struct { number i64 }
 handler (h Answer) {
     value() {
-    while h.number > 0 { resume(h.number) }
-    return 0
+    while h.number > 0 { resume(h.number); }
+    return 0;
     }
 }
-func read() i64 uses [Ask] { return Ask.value() }
-func main() { print(handle read() with { Answer{number: 1} }) }
+func read() i64 uses [Ask] { return Ask.value() ;}
+func main() { print(handle read() with { Answer{number: 1} }); }
 )");
     REQUIRE(loop.has_value());
     CHECK(std::ranges::any_of(*loop, [](const auto &diagnostic) {
@@ -260,11 +260,11 @@ func main() { print(handle read() with { Answer{number: 1} }) }
 TEST_CASE("a normally completing handler must resume its continuation")
 {
     const auto missing = effect_diagnostics(R"(
-type Ask effect { value() i64 }
+type Ask effect { value() i64; }
 type Answer struct {}
-handler (Answer) { value() { return 41 } }
-func read() i64 uses [Ask] { return Ask.value() }
-func main() { print(handle read() with { Answer{} }) }
+handler (Answer) { value() { return 41 ;} }
+func read() i64 uses [Ask] { return Ask.value() ;}
+func main() { print(handle read() with { Answer{} }); }
 )");
     REQUIRE(missing.has_value());
     CHECK(std::ranges::any_of(*missing, [](const auto &diagnostic) {
@@ -272,11 +272,11 @@ func main() { print(handle read() with { Answer{} }) }
     }));
 
     const auto terminating = effect_diagnostics(R"(
-type Ask effect { value() i64 }
+type Ask effect { value() i64; }
 type Answer struct {}
-handler (Answer) { value() { panic() } }
-func read() i64 uses [Ask] { return Ask.value() }
-func main() { print(handle read() with { Answer{} }) }
+handler (Answer) { value() { panic(); } }
+func read() i64 uses [Ask] { return Ask.value() ;}
+func main() { print(handle read() with { Answer{} }); }
 )");
     REQUIRE(terminating.has_value());
     CHECK(terminating->empty());
@@ -286,8 +286,8 @@ TEST_CASE("generic payloadless variants need an expected type or type arguments"
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
-                << "type Maybe[T] enum { None; Some(T) }\n"
-        << "func main() { value := Maybe.None }\n";
+                << "type Maybe[T] enum { None, Some(T) }\n"
+        << "func main() { value := Maybe.None; }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
         .project_directory = package.path(),
@@ -302,7 +302,7 @@ TEST_CASE("an enum variant is a value rather than an assignment location")
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
                 << "type Choice enum { Empty }\n"
-        << "func main() { Choice.Empty = Choice.Empty }\n";
+        << "func main() { Choice.Empty = Choice.Empty; }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
         .project_directory = package.path(),
@@ -317,7 +317,7 @@ TEST_CASE("an invalid switch pattern reports an error without crashing")
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
                 << "type Choice enum { Empty }\n"
-        << "func main() { switch Choice.Empty { case Choice.Empty(value): return } }\n";
+        << "func main() { switch Choice.Empty { case Choice.Empty(value): return; } }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
         .project_directory = package.path(),
@@ -331,8 +331,8 @@ TEST_CASE("a payload variant cannot be matched without binding or discard")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
-                << "type Choice enum { Value(i64); Empty }\n"
-        << "func main() { switch Choice.Value(1) { case Choice.Value: return; case Choice.Empty: return } }\n";
+                << "type Choice enum { Value(i64), Empty }\n"
+        << "func main() { switch Choice.Value(1) { case Choice.Value: return; case Choice.Empty: return; } }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
         .project_directory = package.path(),
@@ -346,11 +346,11 @@ TEST_CASE("interfaces are satisfied by the implicit method set")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
-                << "type Readable interface { Read() string }\n"
+                << "type Readable interface { Read() string; }\n"
         << "type Item struct { value i64 }\n"
-        << "func (Item) Read() string { return \"x\" }\n"
+        << "func (Item) Read() string { return \"x\"; }\n"
         << "func use[T: Readable](value T) {}\n"
-        << "func main() { item := Item{value: 1}; use[Item](item) }\n";
+        << "func main() { item := Item{value: 1}; use[Item](item); }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
         .project_directory = package.path(),
@@ -363,10 +363,10 @@ TEST_CASE("slice types support nested elements, fields, indexing, and assignment
 {
     const auto diagnostics = effect_diagnostics(R"(
 type Box struct { values [][]i32 }
-func first[T](values []T) T { return values[0] }
+func first[T](values []T) T { return values[0] ;}
 func inspect(box Box, values []i32, index usize) i32 {
-    values[index] = box.values[0][index]
-    return values[index]
+    values[index] = box.values[0][index];
+    return values[index];
 }
 func main() {}
 )");
@@ -377,7 +377,7 @@ func main() {}
 TEST_CASE("slice indexing requires an integer index")
 {
     const auto diagnostics = effect_diagnostics(R"(
-func read(values []i32, index bool) i32 { return values[index] }
+func read(values []i32, index bool) i32 { return values[index] ;}
 func main() {}
 )");
     REQUIRE(diagnostics.has_value());
@@ -389,15 +389,15 @@ func main() {}
 TEST_CASE("slice-only fields are checked by semantic analysis")
 {
     const auto length = effect_diagnostics(R"(
-func length(values []i32) usize { return values.len }
-func pointer(values []i32) *i32 { return values.ptr }
+func length(values []i32) usize { return values.len ;}
+func pointer(values []i32) *i32 { return values.ptr ;}
 func main() {}
 )");
     REQUIRE(length.has_value());
     CHECK(length->empty());
 
     const auto invalid = effect_diagnostics(R"(
-func invalid(values []i32) i32 { return values.capacity }
+func invalid(values []i32) i32 { return values.capacity ;}
 func main() {}
 )");
     REQUIRE(invalid.has_value());
@@ -409,7 +409,7 @@ func main() {}
 TEST_CASE("indexing a non-slice is rejected")
 {
     const auto diagnostics = effect_diagnostics(R"(
-func invalid(value i32) i32 { return value[0] }
+func invalid(value i32) i32 { return value[0] ;}
 func main() {}
 )");
     REQUIRE(diagnostics.has_value());
@@ -422,15 +422,15 @@ TEST_CASE("slice fields and nested indexing preserve their exact types")
 {
     const auto diagnostics = effect_diagnostics(R"(
 func view(values [][]i32, index usize) *[]i32 {
-    row := values[index]
-    return &row
+    row := values[index];
+    return &row;
 }
 func read(values [][][]i32, i usize, j usize, k usize) i32 {
-    return values[i][j][k]
+    return values[i][j][k];
 }
 func lengths(values []i32) usize {
-    pointer := values.ptr
-    return values.len
+    pointer := values.ptr;
+    return values.len;
 }
 func main() {}
 )");
@@ -441,7 +441,7 @@ func main() {}
 TEST_CASE("generic pointer parameters preserve slice pointees")
 {
     const auto diagnostics = effect_diagnostics(R"(
-func identity[T](value *T) *T { return value }
+func identity[T](value *T) *T { return value ;}
 func main() {}
 )");
     REQUIRE(diagnostics.has_value());
@@ -452,8 +452,8 @@ TEST_CASE("slice construction requires an element pointer and usize length")
 {
     const auto valid = effect_diagnostics(R"(
 func read(value *i32, count usize) i32 {
-    items := []i32(value, count)
-    return items[0]
+    items := []i32(value, count);
+    return items[0];
 }
 func main() {}
 )");
@@ -462,7 +462,7 @@ func main() {}
 
     const auto invalid = effect_diagnostics(R"(
 func invalid(value i32) []i32 {
-    return []i32(value, 1)
+    return []i32(value, 1);
 }
 func main() {}
 )");
@@ -476,14 +476,14 @@ func main() {}
 TEST_CASE("pointer equality is accepted but pointer offsets and slice equality are rejected")
 {
     const auto pointer_equality = effect_diagnostics(R"(
-func equal(left *i32, right *i32) bool { return left == right }
+func equal(left *i32, right *i32) bool { return left == right ;}
 func main() {}
 )");
     REQUIRE(pointer_equality.has_value());
     CHECK(pointer_equality->empty());
 
     const auto pointer_offset = effect_diagnostics(R"(
-func offset(pointer *i32) *i32 { return pointer + 1 }
+func offset(pointer *i32) *i32 { return pointer + 1 ;}
 func main() {}
 )");
     REQUIRE(pointer_offset.has_value());
@@ -492,7 +492,7 @@ func main() {}
     }));
 
     const auto slice_equality = effect_diagnostics(R"(
-func equal(left []i32, right []i32) bool { return left == right }
+func equal(left []i32, right []i32) bool { return left == right ;}
 func main() {}
 )");
     REQUIRE(slice_equality.has_value());
@@ -509,7 +509,7 @@ TEST_CASE("source declarations shadow core type and operation names")
         << "type Marker struct { value bool }\n"
         << "func print(value i64) {}\n"
         << "func panic(value i64) {}\n"
-        << "func main() { value := i64{value: true}; marker := Marker{value: false}; print(value); panic(i64{value: false}) }\n";
+        << "func main() { value := i64{value: true}; marker := Marker{value: false}; print(value); panic(i64{value: false}); }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
         .project_directory = package.path(),
@@ -524,7 +524,7 @@ TEST_CASE("a shadowed type remains distinct from the literal type")
     std::ofstream(package.path() / "main.ryo")
                 << "type i64 struct { value bool }\n"
         << "func consume(value i64) {}\n"
-        << "func main() { consume(1) }\n";
+        << "func main() { consume(1); }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
         .project_directory = package.path(),

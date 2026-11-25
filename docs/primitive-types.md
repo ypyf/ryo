@@ -10,20 +10,20 @@ they are currently keywords that form Boolean literals, not user-definable
 primitive names.
 
 ```ryo
-var count i32
-var enabled bool
-var byte u8
-var text string
+var count i32;
+var enabled bool;
+var byte u8;
+var text string;
 ```
 
 Primitive type names use the ordinary named-type syntax. Primitive literals use
 the ordinary literal productions:
 
 ```ryo
-true
-false
-42
-"hello"
+true;
+false;
+42;
+"hello";
 ```
 
 The literal's type and validity are determined after name resolution and

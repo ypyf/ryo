@@ -15,8 +15,8 @@ successful value or an error:
 
 ```ryo
 type Result[T, E] enum {
-    Ok(T)
-    Err(E)
+    Ok(T),
+    Err(E),
 }
 ```
 
@@ -33,8 +33,8 @@ absent:
 
 ```ryo
 type Option[T] enum {
-    Some(T)
-    None
+    Some(T),
+    None,
 }
 ```
 
@@ -47,9 +47,9 @@ separate type with another name, but that type is not the standard `Option`.
 This module exports `Vec[T]`, a generic mutable, dynamically sized sequence:
 
 ```ryo
-import "std/vec"
+import "std/vec";
 
-var bytes vec.Vec[u8]
+var bytes vec.Vec[u8];
 ```
 
 Its value semantics, element access, representation, and string conversions
@@ -64,19 +64,19 @@ value, the `AllocationError` enum, and the generic `alloc` and `free`
 functions:
 
 ```ryo
-import "std/result"
+import "std/result";
 
 type Alloc effect {
-    alloc(size usize, alignment usize) *u8
-    free(pointer *u8)
+    alloc(size usize, alignment usize) *u8;
+    free(pointer *u8);
 }
 
 type AllocationError enum {
-    Overflow
+    Overflow,
 }
 
-func alloc[T](count usize) result.Result[[]T, AllocationError] uses [Alloc]
-func free[T](items []T) uses [Alloc]
+func alloc[T](count usize) result.Result[[]T, AllocationError] uses [Alloc];
+func free[T](items []T) uses [Alloc];
 ```
 
 `AllocationError` has the variant `Overflow`. `alloc` reports multiplication
@@ -96,14 +96,14 @@ This module exports `TestError`, `expect`, and `expect_eq`. They are ordinary
 functions and may be called from any function:
 
 ```ryo
-import "std/result"
+import "std/result";
 
 type TestError enum {
-    UnexpectedResult
+    UnexpectedResult,
 }
 
-func expect(condition bool) result.Result[(), TestError]
-func expect_eq[T](left T, right T) result.Result[(), TestError]
+func expect(condition bool) result.Result[(), TestError];
+func expect_eq[T](left T, right T) result.Result[(), TestError];
 ```
 
 Their result values follow ordinary `Result` semantics in program code. Test
