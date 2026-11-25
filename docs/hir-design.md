@@ -4,17 +4,16 @@
 
 HIR is the compiler representation produced by semantic analysis. Its primary purpose is to perform and record type checking. HIR is also the normalization boundary at which source syntax is resolved into typed language operations and the supported syntactic sugar is removed.
 
-HIR is not a second copy of the AST. The AST represents source spelling and grammar. HIR represents the meaning accepted by the type checker. After HIR construction, later phases do not inspect AST nodes, source names, or source syntax to determine type, declaration, call target, conversion, receiver mode, or intrinsic operation.
+HIR is not a second copy of the AST. The AST represents source spelling and grammar. HIR represents the meaning accepted by the type checker. After HIR construction, later phases do not inspect AST nodes, source names, or source syntax to determine type, declaration, call target, conversion, or intrinsic operation.
 
 HIR has these responsibilities:
 
 - resolve every value, type, field, method, constructor, and conversion reference;
-- enforce file visibility and declaration rules;
+- enforce declaration visibility and declaration rules;
 - resolve canonical types and instantiate the generic type identities required by type checking;
 - check expression, statement, function, method, field, and variant types;
 - determine Copy, Owned, shared Borrow, mutable Borrow, Location, and Never categories;
 - determine the transfer mode of every function argument and result;
-- resolve the receiver mode for every call;
 - normalize source syntax into explicit semantic operations;
 - provide the verified semantic program consumed by subsequent compiler stages.
 
@@ -51,7 +50,7 @@ HIR construction consumes AST and produces a representation independent of AST n
 - canonical `TypeId` records;
 - type declarations, fields, variants, aliases, and new types;
 - resolved declarations and their visibility;
-- resolved function and method signatures;
+- resolved function signatures and method ownership for lookup and interface checks;
 - verified function bodies;
 - source spans for diagnostics;
 
@@ -86,6 +85,8 @@ and typed bodies in HIR. HIR type checking substitutes type arguments when it
 needs to validate a use, construct a type identity, or discharge an interface
 obligation. The resulting checked declaration remains one generic declaration;
 the concrete code instances are selected after generic MIR analysis.
+For a method on a parameterized named type, its generic parameters come from
+the owner binding list, in owner declaration order.
 
 ### 3.3 Value Categories
 
@@ -107,7 +108,7 @@ Read(location, type, category)
 ConstructStruct(type, fields)
 ConstructEnum(enum_type, variant, payload)
 Allocate(type, value)
-Call(target, receiver, arguments, result_type)
+Call(target, arguments, result_type)
 Convert(target_type, value)
 AddressOf(location, pointer_type)
 Unary(operator, operand, result_type)
@@ -119,9 +120,7 @@ Panic
 Each operation stores explicit typed operands. A call does not contain a callee expression. It stores a resolved call target:
 
 ```text
-CallTarget =
-    Function(FunctionId)
-  | Method(FunctionId, receiver_mode)
+CallTarget = Function(FunctionId)
 ```
 
 Enum variant construction and language intrinsics have dedicated HIR operations and are not call targets.
@@ -136,7 +135,11 @@ HIRArgument {
 }
 ```
 
-The receiver is stored separately from ordinary arguments and records its resolved parameter type.
+Method calls use the same target and argument representation as ordinary
+function calls. Method ownership is a declaration fact used for lookup and
+interface checks, not a distinct call target. Implicit address-taking occurs
+only for the value-form selector call and is explicit as an `AddressOf`
+argument before verification.
 
 ## 4. Syntax Normalization
 
@@ -160,25 +163,36 @@ Local(name=x, type=T, initializer=expression)
 
 The type `T` and the initialization transfer mode are fixed during HIR construction.
 
-### 4.2 Method Receiver Normalization
+### 4.2 Method Call Normalization
 
 The source form:
 
 ```text
+Type.method(arguments)
 receiver.method(arguments)
 ```
 
-becomes a method call whose receiver contains the required semantic operation:
+resolve to the same method declaration. The type-qualified form uses precisely
+its written arguments; it has no implicit address-taking or dereference. The
+instance-call form supplies the base as its first argument:
 
 ```text
 Call(
-    target=Method(method_id, receiver_mode),
-    receiver=receiver,
-    arguments=...
+    target=Function(method_id),
+    arguments=[receiver, ...]
 )
 ```
 
-The receiver expression is checked before method selection. Receivers use ordinary value semantics. Function arguments are checked against their parameter types. The source expression `&x` creates a pointer to an addressable location.
+The base expression is evaluated once before remaining arguments. Only in the
+instance-call form, if the first parameter is `*T` and the base is an
+addressable `T`, HIR places `AddressOf(base)` in the first argument position.
+Otherwise it places the base there without adjustment. In particular, a
+pointer base is not implicitly dereferenced for a value parameter. After
+normalization, every argument is checked against the corresponding parameter.
+Method calls contain no separate receiver operand or receiver mode.
+The type-qualified form obtains generic method arguments from the owner type;
+the instance form obtains them from the base type. Both record the substituted
+argument and result types on the same resolved function call.
 
 ### 4.3 Enum Pattern Normalization
 
@@ -243,7 +257,6 @@ LocationPath {
 
 LocationRoot = local(declaration)
              | parameter(declaration)
-             | receiver(declaration)
              | temporary(initializer)
              | indirect(pointer_value)
 
@@ -297,11 +310,11 @@ HIR construction is a semantic construction algorithm. It does not perform a str
 
 ### 6.1 Declaration Collection
 
-1. Collect all type, field, variant, function, method, parameter, and local declarations.
+1. Collect all type, field, variant, function, method, parameter, and local declarations across every source file in each module.
 2. Assign declaration identities and source spans.
 3. Build the type graph, resolve aliases and new types, and reject invalid recursive value representations.
 4. Build method sets, interface constraint records, and constructor indexes.
-5. Apply file-level visibility rules.
+5. Apply module-level declaration visibility rules while preserving file-level import aliases.
 
 No expression HIR is emitted before declaration collection completes.
 
@@ -310,8 +323,8 @@ No expression HIR is emitted before declaration collection completes.
 1. Resolve every type expression to a canonical `TypeId`.
 2. Substitute type arguments into every instantiated enum payload.
 3. Resolve field and variant types.
-4. Resolve parameter, receiver, and result transfer types.
-5. Record function parameter, receiver, and result types. An omitted source result type resolves to `()`. Resolve interface constraints, including parameter substitutions and F-bounded obligations, with the finite constraint algorithm defined by the interface contract.
+4. Resolve parameter and result transfer types.
+5. Record function parameter and result types. An omitted source result type resolves to `()`. Resolve interface constraints, including parameter substitutions and F-bounded obligations, with the finite constraint algorithm defined by the interface contract.
 
 ### 6.3 Expression Construction
 
@@ -321,7 +334,7 @@ For each source expression, the builder performs these steps:
 2. Resolve the expression's declaration, field, method, constructor, conversion, or intrinsic form.
 3. Recursively build semantic operand HIR nodes.
 4. Check operand types, value categories, Location requirements, visibility, and transfer rules.
-5. Apply method receiver adjustment and record the resulting receiver operation.
+5. Normalize selector-method calls to their explicit method target and argument list, including required address-taking.
 6. Select the semantic HIR operation from the resolved meaning.
 7. Assign the canonical result type and value category.
 8. Record the source span for diagnostics.
@@ -356,7 +369,6 @@ It verifies:
 - every Enum construction references a variant of the result enum type;
 - every call target has the exact signature stored at the call site;
 - every argument transfer mode matches the parameter type and category;
-- every method receiver mode matches the selected receiver parameter;
 - every intrinsic has its required semantic operands and result type;
 - every `Print` has one typed operand, a shared-read transfer, and the result
   type defined by [Print](print.md);
@@ -404,8 +416,7 @@ The owner of each compiler fact is fixed:
 | declaration resolution | yes |
 | canonical type | yes |
 | conversion selection | yes |
-| method and receiver selection | yes |
-| required receiver Borrow | yes |
+| method selection and selector-call normalization | yes |
 | intrinsic selection | yes |
 | argument transfer mode | yes |
 | expression value category | yes |

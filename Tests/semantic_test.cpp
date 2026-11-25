@@ -342,13 +342,13 @@ TEST_CASE("a payload variant cannot be matched without binding or discard")
     CHECK(result.diagnostics.front().message == "switch case must bind or discard its payload");
 }
 
-TEST_CASE("interfaces are satisfied by the implicit method set")
+TEST_CASE("interfaces compare all explicit method parameters")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
-                << "type Readable interface { Read() string; }\n"
+                << "type Readable interface { Read(value Item) string; }\n"
         << "type Item struct { value i64 }\n"
-        << "func (Item) Read() string { return \"x\"; }\n"
+        << "func Item.Read(value Item) string { return \"x\"; }\n"
         << "func use[T: Readable](value T) {}\n"
         << "func main() { item := Item{value: 1}; use[Item](item); }\n";
 
@@ -357,6 +357,26 @@ TEST_CASE("interfaces are satisfied by the implicit method set")
     });
 
     CHECK(result.diagnostics.empty());
+}
+
+TEST_CASE("value method calls only take the address of addressable values")
+{
+    const auto diagnostics = effect_diagnostics(R"(
+type Box struct {}
+func Box.pointer(self *Box) {}
+func Box.value(self Box) {}
+func make() Box { return Box{}; }
+func main() {
+    make().pointer();
+    box := Box{};
+    pointer := &box;
+    pointer.value();
+}
+)");
+    REQUIRE(diagnostics.has_value());
+    CHECK(std::ranges::count_if(*diagnostics, [](const auto &diagnostic) {
+        return diagnostic.message == "method first argument type does not match";
+    }) == 2);
 }
 
 TEST_CASE("slice types support nested elements, fields, indexing, and assignment")

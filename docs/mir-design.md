@@ -49,13 +49,13 @@ generic HIR function or method and one ordinary MIR function for each
 non-generic declaration. A generic template retains symbolic type parameters,
 their constraints, and the checked body. The HIR-to-MIR transformation
 preserves checked types, declaration identities, argument transfer modes,
-receiver modes, selected call targets, variant identities, and source spans.
+selected call targets, variant identities, and source spans.
 It does not inspect AST nodes or repeat name resolution, method selection,
 intrinsic recognition, or type checking.
 
 The lowering algorithm processes each HIR function in source evaluation order:
 
-1. Create parameter, receiver, return, local, and temporary Slots with their resolved types and lexical scope depths.
+1. Create parameter, return, local, and temporary Slots with their resolved types and lexical scope depths.
 2. Lower each expression's operands from left to right, emitting a typed MIR instruction for each semantic operation.
 3. Lower each `LocationPath` to a MIR Slot root and projection sequence. A value read from that location emits a read or Move instruction according to the HIR transfer mode.
 4. Lower structured statements to basic blocks, branches, switches, loop edges, and terminators.
@@ -68,7 +68,7 @@ Every HIR operation has one defined MIR lowering. A HIR construct without a MIR 
 Generic MIR is the reusable analysis form. A template contains symbolic type
 parameters and symbolic type properties wherever the checked operation depends
 on a constraint. It is still a complete CFG: all blocks, edges, transfer
-operations, receiver modes, call targets, and source spans are explicit. A
+operations, call targets, and source spans are explicit. A
 generic call records the callee declaration and its type-argument expressions;
 it does not require a concrete function body at this stage.
 

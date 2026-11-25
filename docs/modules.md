@@ -19,6 +19,13 @@ namespace. A subdirectory is a separate module and compilation unit. A compile
 command includes the Entry Module and each module in its transitive import
 closure as separate module units; unimported modules are not compiled.
 
+A named type and its `func Type.method(...)` declarations belong to the same
+module, but may be in different source files. A method cannot be declared for
+a type imported from another module. Methods declared across those files are
+collected for the type before method lookup and interface satisfaction. A
+duplicate method name for the same type is a compile-time error even when the
+declarations are in different files.
+
 The Root Module is the current working directory and is also the import root.
 The compiler does not search parent directories for project configuration. If
 the Root Module contains `ryo.toml`, that file supplies project metadata and
@@ -204,14 +211,14 @@ does not define type members.
 
 Top-level declarations are public by default. A public declaration may be
 referenced from another file in the same module or from an importing module.
-A `private` top-level declaration is visible only in its declaring source
-file. Other files in the same module do not share private visibility.
-Field, method, and variant visibility rules are defined by the corresponding
-type-system specifications and apply after the containing type is resolved.
-Method receiver eligibility follows [Interfaces](interfaces.md). The
-transitive import graph is compiled together, so that rule applies across
-modules in the graph; this specification adds no module-ownership restriction
-for method declarations.
+A `private` top-level declaration is visible throughout its declaring module,
+including from other source files in that module, but not from other modules.
+A `private` field or method is likewise visible throughout its declaring
+module and inaccessible from other modules. Enum variants cannot be declared
+`private`; the visibility of an enum declaration governs access to its
+variants. Visibility of a member is checked after its containing type is
+resolved.
+Method ownership and signatures follow [Interfaces](interfaces.md).
 
 Importing a module does not expose that module's own imports. A declaration
 must be referenced through the module in which it is declared; each source

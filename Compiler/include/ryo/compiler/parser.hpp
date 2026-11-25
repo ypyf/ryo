@@ -59,10 +59,6 @@ struct Expr {
     std::vector<std::string> names;
     std::vector<TypeExpr> type_arguments;
     std::optional<TypeExpr> constructed_type;
-    mutable const FuncDecl *resolved_function = nullptr;
-    mutable const VariantDecl *resolved_variant = nullptr;
-    mutable const TypeDecl *resolved_type = nullptr;
-    mutable const EffectDecl *resolved_effect = nullptr;
     std::vector<std::unique_ptr<Expr>> children;
     std::vector<std::unique_ptr<Stmt>> body;
     std::vector<std::unique_ptr<Expr>> handlers;
@@ -79,7 +75,6 @@ struct EnumPattern {
     bool discard = false;
     SourceSpan span;
     SourceSpan variant_span;
-    mutable const VariantDecl *resolved_variant = nullptr;
 };
 
 struct SwitchCase {
@@ -126,7 +121,6 @@ struct InterfaceMethod {
 };
 
 struct VariantDecl {
-    bool is_private = false;
     std::string name;
     std::optional<TypeExpr> payload;
     SourceSpan span;
@@ -162,6 +156,7 @@ struct TypeDecl {
 
 struct FuncDecl {
     bool is_private = false;
+    std::optional<TypeExpr> method_owner;
     std::optional<Parameter> receiver;
     std::string name;
     std::vector<std::string> type_parameters;

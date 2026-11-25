@@ -325,7 +325,6 @@ private:
             while (!at("}") && !at_end()) {
                 const auto variant_start = current();
                 VariantDecl variant;
-                variant.is_private = consume("private");
                 auto variant_name = take_name(true);
                 if (!variant_name.has_value()) {
                     return std::nullopt;
@@ -436,34 +435,57 @@ private:
         expect("func");
         FuncDecl declaration;
         declaration.is_private = is_private;
-        if (consume("(")) {
-            const auto receiver_start = current();
-            if (at("*")) {
-                auto type = parse_type();
-                if (!type.has_value() || !expect(")")) return std::nullopt;
-                declaration.receiver = Parameter { "self", std::move(*type), false, span_from(receiver_start) };
-            } else {
-                auto first = take_name(true);
-                if (!first.has_value()) return std::nullopt;
-                if (consume(")")) {
-                    TypeExpr type;
-                    type.kind = TypeExpr::Kind::Named;
-                    type.name = std::move(*first);
-                    type.span = span_from(receiver_start);
-                    declaration.receiver = Parameter { "self", std::move(type), false, span_from(receiver_start) };
-                } else {
-                    auto type = parse_type();
-                    if (!type.has_value() || !expect(")")) return std::nullopt;
-                    declaration.receiver = Parameter { std::move(*first), std::move(*type), false,
-                        span_from(receiver_start) };
-                }
-            }
-        }
         auto name = take_name(true);
         if (!name.has_value()) {
             return std::nullopt;
         }
+        std::vector<TypeExpr> owner_arguments;
+        if (at("[")) {
+            std::size_t depth = 0;
+            std::size_t close = position_;
+            for (; close < tokens_.size(); ++close) {
+                if (tokens_[close].lexeme == "[") ++depth;
+                else if (tokens_[close].lexeme == "]" && --depth == 0) break;
+            }
+            if (close + 1 < tokens_.size() && tokens_[close + 1].lexeme == ".") {
+                consume("[");
+                if (at("]")) {
+                    report("method owner type parameters cannot be empty");
+                    return std::nullopt;
+                }
+                while (!at("]") && !at_end()) {
+                    auto argument = parse_type();
+                    if (!argument.has_value()) return std::nullopt;
+                    owner_arguments.push_back(std::move(*argument));
+                    if (!consume(",")) break;
+                }
+                if (!expect("]")) return std::nullopt;
+            }
+        }
+        if (consume(".")) {
+            TypeExpr owner;
+            owner.kind = TypeExpr::Kind::Named;
+            owner.name = std::move(*name);
+            owner.arguments = std::move(owner_arguments);
+            owner.span = span_from(start);
+            for (const auto &argument : owner.arguments) {
+                if (argument.kind != TypeExpr::Kind::Named || !argument.arguments.empty()
+                    || argument.name.find('.') != std::string::npos) {
+                    report("method owner type arguments must be parameter names");
+                    return std::nullopt;
+                }
+                declaration.type_parameters.push_back(argument.name);
+                declaration.type_parameter_constraints.push_back(std::nullopt);
+            }
+            declaration.method_owner = std::move(owner);
+            name = take_name(true);
+            if (!name.has_value()) return std::nullopt;
+        }
         declaration.name = std::move(*name);
+        if (declaration.method_owner.has_value() && at("[")) {
+            report("methods cannot declare type parameters");
+            return std::nullopt;
+        }
         if (consume("[")) {
             while (!at("]") && !at_end()) {
                 auto parameter_name = take_name(true);

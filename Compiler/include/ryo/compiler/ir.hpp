@@ -123,7 +123,6 @@ struct HIRVariant {
     DeclarationId declaration = 0;
     std::string name;
     std::optional<TypeId> payload;
-    bool is_private = false;
     SourceSpan span;
 };
 
@@ -305,7 +304,6 @@ struct MirVariant {
     DeclarationId declaration = 0;
     std::string name;
     std::optional<TypeId> payload;
-    bool is_private = false;
     SourceSpan span;
 };
 
@@ -550,12 +548,25 @@ struct MirVerificationResult {
     }
 };
 
+struct ResolvedExpression {
+    enum class MethodBase {
+        None,
+        Value,
+        Address,
+    } method_base = MethodBase::None;
+    const FuncDecl *function = nullptr;
+    const VariantDecl *variant = nullptr;
+    const TypeDecl *type = nullptr;
+};
+
 [[nodiscard]] HIRProgram make_hir_program(const std::vector<SourceFile> &files,
     const std::unordered_map<const Expr *, TypeExpr> &expression_types,
     const std::unordered_map<const Expr *, std::string> &integer_constants,
     const std::unordered_map<const Expr *, bool> &boolean_constants,
     const std::unordered_map<const Expr *, HIRValueCategory> &expression_categories,
     const std::unordered_map<const Expr *, std::vector<TypeExpr>> &expression_type_arguments,
+    const std::unordered_map<const Expr *, ResolvedExpression> &resolved_expressions,
+    const std::unordered_map<const EnumPattern *, const VariantDecl *> &resolved_patterns,
     const std::unordered_map<const TypeExpr *, const TypeDecl *> &resolved_type_references,
     const std::unordered_map<const Expr *, TypeExpr> &effect_calls,
     const std::unordered_map<const Expr *, std::vector<ResolvedHandlerSelection>>

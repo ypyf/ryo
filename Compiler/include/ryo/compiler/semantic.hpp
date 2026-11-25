@@ -140,8 +140,6 @@ private:
         const TypeExpr &interface_type,
         std::unordered_set<std::string> &active) const;
     [[nodiscard]] std::size_t type_decl_file(const TypeDecl &declaration) const;
-    [[nodiscard]] bool variant_is_visible(const VariantDecl &variant,
-        const TypeDecl &enum_declaration) const;
     std::optional<TypeExpr> infer_selector(const Expr &expression, const TypeExpr *expected);
     std::optional<TypeExpr> infer_index(const Expr &expression);
     std::optional<TypeExpr> infer_struct_literal(const Expr &expression);
@@ -156,8 +154,6 @@ private:
         const std::vector<const Expr *> &arguments,
         const std::vector<TypeExpr> &type_arguments = {});
     bool check_argument_count(const std::vector<const Expr *> &arguments, std::size_t expected);
-    std::optional<TypeExpr> check_method_call(const FuncDecl &function,
-        const TypeExpr &receiver, const std::vector<const Expr *> &arguments);
     std::optional<TypeExpr> check_variant_call(const VariantRef &reference,
         const std::vector<TypeExpr> &type_arguments,
         const std::vector<const Expr *> &arguments, const TypeExpr *expected);
@@ -219,6 +215,8 @@ private:
     std::unordered_map<const Expr *, std::string> integer_constants_;
     std::unordered_map<const Expr *, bool> boolean_constants_;
     std::unordered_map<const Expr *, std::vector<TypeExpr>> expression_type_arguments_;
+    std::unordered_map<const Expr *, ResolvedExpression> resolved_expressions_;
+    std::unordered_map<const EnumPattern *, const VariantDecl *> resolved_patterns_;
     std::unordered_map<const FuncDecl *, std::unordered_set<std::string>> direct_effects_;
     std::unordered_map<std::string, TypeExpr> effect_types_;
     std::unordered_map<const Expr *, TypeExpr> effect_calls_;
