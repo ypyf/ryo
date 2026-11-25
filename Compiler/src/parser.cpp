@@ -1088,6 +1088,15 @@ private:
             expression->children.push_back(std::move(right));
             left = std::move(expression);
         }
+        if (minimum_precedence == 0 && consume("with")) {
+            auto handled = std::make_unique<Expr>();
+            handled->kind = Expr::Kind::Handle;
+            handled->span.begin_offset = left->span.begin_offset;
+            handled->children.push_back(std::move(left));
+            if (!parse_handler_values(*handled)) return nullptr;
+            handled->span.end_offset = position_ == 0 ? 0 : tokens_[position_ - 1].end_offset;
+            left = std::move(handled);
+        }
         return left;
     }
 
@@ -1202,6 +1211,17 @@ private:
 
     ExprPtr parse_primary()
     {
+        if (at("{")) {
+            const auto start = current();
+            auto body = parse_block();
+            if (!body.has_value() || !expect("with")) return nullptr;
+            auto expression = std::make_unique<Expr>();
+            expression->kind = Expr::Kind::Handle;
+            expression->body = std::move(*body);
+            if (!parse_handler_values(*expression)) return nullptr;
+            expression->span = span_from(start);
+            return expression;
+        }
         if (at("resume")) {
             const auto start = current();
             consume("resume");
@@ -1214,38 +1234,6 @@ private:
                 expression->children.push_back(std::move(argument));
             }
             if (!expect(")")) return nullptr;
-            expression->span = span_from(start);
-            return expression;
-        }
-        if (at("handle")) {
-            const auto start = current();
-            consume("handle");
-            auto expression = std::make_unique<Expr>();
-            expression->kind = Expr::Kind::Handle;
-            if (at("{")) {
-                auto body = parse_block();
-                if (!body.has_value()) return nullptr;
-                expression->body = std::move(*body);
-            } else {
-                auto body = parse_expression();
-                if (!body) return nullptr;
-                expression->children.push_back(std::move(body));
-            }
-            if (!expect("with") || !expect("{")) return nullptr;
-            while (!at("}") && !at_end()) {
-                auto entry = parse_expression();
-                if (!entry) return nullptr;
-                expression->handlers.push_back(std::move(entry));
-                if (!consume(",") && !at("}")) {
-                    report("expected `,` or `}`");
-                    return nullptr;
-                }
-            }
-            if (expression->handlers.empty()) {
-                report("handler group requires at least one value");
-                return nullptr;
-            }
-            if (!expect("}")) return nullptr;
             expression->span = span_from(start);
             return expression;
         }
@@ -1411,6 +1399,31 @@ private:
         }
         expression->span = span_from(start);
         return expression;
+    }
+
+    bool parse_handler_values(Expr &expression)
+    {
+        if (consume("{")) {
+            while (!at("}") && !at_end()) {
+                auto entry = parse_expression();
+                if (!entry) return false;
+                expression.handlers.push_back(std::move(entry));
+                if (!consume(",") && !at("}")) {
+                    report("expected `,` or `}`");
+                    return false;
+                }
+            }
+            if (!expect("}")) return false;
+        } else {
+            auto entry = parse_expression(1);
+            if (!entry) return false;
+            expression.handlers.push_back(std::move(entry));
+        }
+        if (expression.handlers.empty()) {
+            report("handler group requires at least one value");
+            return false;
+        }
+        return true;
     }
 
 };

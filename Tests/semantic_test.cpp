@@ -133,7 +133,7 @@ type Answer struct { number i64 }
 handler (h Answer) { value() { return resume(h.number) ;} }
 func read() i64 uses [Ask] { return Ask.value() ;}
 func main() {
-    result := handle read() with { Answer{number: 41} };
+    result := read() with { Answer{number: 41} };
     print(result);
 }
 )");
@@ -148,7 +148,7 @@ type Ask effect { value() i64; }
 type Answer struct { number i64 }
 handler (h Answer) { value() { return resume(h.number) ;} }
 func read() i64 uses [Ask] { return Ask.value() ;}
-func main() { handle read() with { Answer{number: 41} }; }
+func main() { read() with { Answer{number: 41} }; }
 )");
     REQUIRE(lexed.diagnostics.empty());
     auto parsed = ryo::compiler::parse(lexed.tokens);
@@ -212,7 +212,7 @@ handler (h Answer) {
     }
 }
 func read() i64 uses [Ask] { return Ask.value() ;}
-func main() { print(handle read() with { Answer{number: 41} }); }
+func main() { print(read() with { Answer{number: 41} }); }
 )");
     REQUIRE(diagnostics.has_value());
     CHECK(std::ranges::any_of(*diagnostics, [](const auto &diagnostic) {
@@ -234,7 +234,7 @@ handler (h Answer) {
     }
 }
 func read() i64 uses [Ask] { return Ask.value() ;}
-func main() { print(handle read() with { Answer{number: 1} }); }
+func main() { print(read() with { Answer{number: 1} }); }
 )");
     REQUIRE(branches.has_value());
     CHECK(branches->empty());
@@ -249,7 +249,7 @@ handler (h Answer) {
     }
 }
 func read() i64 uses [Ask] { return Ask.value() ;}
-func main() { print(handle read() with { Answer{number: 1} }); }
+func main() { print(read() with { Answer{number: 1} }); }
 )");
     REQUIRE(loop.has_value());
     CHECK(std::ranges::any_of(*loop, [](const auto &diagnostic) {
@@ -264,7 +264,7 @@ type Ask effect { value() i64; }
 type Answer struct {}
 handler (Answer) { value() { return 41 ;} }
 func read() i64 uses [Ask] { return Ask.value() ;}
-func main() { print(handle read() with { Answer{} }); }
+func main() { print(read() with { Answer{} }); }
 )");
     REQUIRE(missing.has_value());
     CHECK(std::ranges::any_of(*missing, [](const auto &diagnostic) {
@@ -276,7 +276,7 @@ type Ask effect { value() i64; }
 type Answer struct {}
 handler (Answer) { value() { panic(); } }
 func read() i64 uses [Ask] { return Ask.value() ;}
-func main() { print(handle read() with { Answer{} }); }
+func main() { print(read() with { Answer{} }); }
 )");
     REQUIRE(terminating.has_value());
     CHECK(terminating->empty());

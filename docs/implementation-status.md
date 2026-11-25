@@ -8,7 +8,7 @@ This document records the current compiler implementation status. It is not a la
 - Lexing, parsing, source spans, package discovery, visibility, aliases, new named types, methods, generic enum construction, and type checking.
 - Typed HIR construction and HIR verification.
 - MIR construction with CFG blocks, Slots, typed instructions, terminators, loop edges, switch edges, and source spans.
-- Effect declarations, effect inference and bounds, lexical `handle` provider
+- Effect declarations, effect inference and bounds, lexical `with` provider
   resolution, one-shot `resume` checking, continuation lowering, and static
   handler-wrapper calls when the provider is known at the operation site.
 - MIR construction with CFG blocks, Slots, typed instructions, terminators, loop edges, switch edges, and source spans.

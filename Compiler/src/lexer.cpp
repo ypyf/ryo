@@ -34,7 +34,6 @@ namespace {
         "effect",
         "uses",
         "with",
-        "handle",
         "handler",
         "resume",
         "extern",

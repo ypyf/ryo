@@ -77,16 +77,16 @@ function_type     ::= "func" "(" [ type_list ] ")"
                       [ return_type ] [ "uses" ( effect_set | identifier ) ]
 type_list         ::= type_expr { "," type_expr }
 argument_list     ::= expression { "," expression } [ "," ]
-handler_expr      ::= "handle" handler_body "with" handler_group
-handler_group     ::= "{" [ handler_entry { "," handler_entry } [ "," ] ] "}"
-handler_entry     ::= expression
-handler_body      ::= expression | result_block
+with_expr         ::= logical_or [ "with" ( logical_or | handler_group ) ]
+                    | result_block "with" ( logical_or | handler_group )
+handler_group     ::= "{" expression { "," expression } [ "," ] "}"
 result_block      ::= "{" { statement } "}"
 resume_expr       ::= "resume" "(" [ expression ] ")"
 ```
 
-`handler_expr` and `resume_expr` are primary expressions. `effect`, `handle`,
-`handler`, `with`, `resume`, and `uses` are reserved words. A handler group contains at
+`with_expr` is a low-precedence expression form. `resume_expr` is a primary
+expression. `effect`, `handler`, `with`, `resume`, and `uses` are reserved words.
+A handler group contains at
 least one value expression. Entries are evaluated once, left to right, under the outer
 handler environment; all entries become active together before the body runs.
 Each evaluated value remains available throughout the handler expression, and
@@ -99,7 +99,7 @@ implements. One receiver can therefore match several nominally distinct
 effects when their required handler operation sets are compatible. This
 structural match does not make those effects interchangeable in effect bounds
 or operation calls. The effect declaration supplies the type of the value
-passed to `resume`; the enclosing `handle` supplies the handler body's result
+passed to `resume`; the enclosing `with` supplies the handler body's result
 type. If two entries in one group match the same `E`, compilation fails.
 If none match, resolution continues at the next enclosing handler group. One
 handler declaration may handle operations from multiple effects when their
@@ -126,17 +126,17 @@ Each operation implementation is selected by effect matching and cannot be
 called through ordinary value selection. Operation names are unique per
 receiver type, separately from ordinary method names. When selected for `E`,
 its body is checked in the context of that operation and the enclosing
-`handle` result type. `return` always exits the handler with its expression's
+`with` result type. `return` always exits the handler with its expression's
 value.
 
 ## Handler execution
 
-`handle body with { a, b }` installs the handler values `a` and `b` while
+`body with { a, b }` installs the handler values `a` and `b` while
 `body` runs. Entry order affects evaluation, but not handler precedence.
 The nearest matching handler for an effect instantiation receives its operations.
 A handler for another instantiation does not intercept them. The handler
 expression has the result type of `body`. Each selected handler declaration is
-checked with that result type, called `R` below; it is inferred at the `handle`
+checked with that result type, called `R` below; it is inferred at the `with`
 site and is not written in the declaration. The result type in the effect
 declaration and the result type of a handler therefore have different roles:
 
@@ -150,14 +150,14 @@ type Answer struct {}
 handler (h Answer) {
     value() {
         x := resume(41); // 41 is the i64 result supplied to Ask.value
-        return x + 1;    // x has the enclosing handle's result type R
+        return x + 1;    // x has the enclosing with expression's result type R
     }
 }
 ```
 
 Here `i64` is the operation result type. `resume(41)` has type `R`, the result
-type of the surrounding `handle` expression. The handler can be used only at a
-handle site where its body type-checks for that `R`; adding a return type to the
+type of the surrounding `with` expression. The handler can be used only at a
+with site where its body type-checks for that `R`; adding a return type to the
 handler declaration would conflate these two types.
 
 When `E.op(arguments)` executes, its arguments are evaluated before the call
@@ -174,7 +174,7 @@ resumes. It is valid only after the continuation has been resumed. Thus
 `return resume(x)` explicitly resumes and returns the resulting `R`. A handler
 may also store the result of `resume(x)`, perform additional work, and return
 an `R` afterward. It cannot return a replacement result without resuming.
-The compiler checks a handler body for each concrete `R` at its `handle`
+The compiler checks a handler body for each concrete `R` at its `with`
 use; an incompatible body makes that use a compile-time error.
 
 `resume` is available only inside a handler declaration. It is not a
@@ -232,7 +232,7 @@ func compute() i64 uses [Ask, Log] {
 }
 
 func main() {
-    result := handle compute() with {
+    result := compute() with {
         Answer{number: 41},
         Console{}
     };
@@ -296,7 +296,7 @@ serve as both a type and an effect set. An effect-set parameter may instantiate
 to the empty set.
 
 Native work performed by an external function is not a resumable Ryo effect
-operation and is not intercepted by `handle`. An external call's native side
+operation and is not intercepted by `with`. An external call's native side
 effects do not contribute to its algebraic effect set. The effect set tracks
 declared Ryo operations, including operations invoked through Ryo callbacks.
 
@@ -321,7 +321,7 @@ for the function's slots and SSA values that may participate in any
 continuation point, so it may retain more state than a minimal per-point frame.
 
 The compiler performs a static handler selection pass while lowering a
-`handle` expression. When the operation and the nearest matching handler are
+`with` expression. When the operation and the nearest matching handler are
 known in the same lowered function, the operation calls a statically generated
 handler wrapper directly. The wrapper then calls the selected user handler or
 core handler. This removes the operation-function-pointer lookup and indirect
