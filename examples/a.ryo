@@ -5,6 +5,6 @@ type Child struct{ value i32 }
 type Parent struct{ child Child }
 
 func main() {
-	parent := Parent{child: Child{value: 1}}
-	print(parent.child.value)
+	parent := Parent{child: Child{value: 1}};
+	print(parent.child.value);
 }

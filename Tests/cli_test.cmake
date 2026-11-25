@@ -2,11 +2,11 @@ file(MAKE_DIRECTORY "${TEST_ROOT}/project")
 file(MAKE_DIRECTORY "${TEST_ROOT}/project/server")
 file(MAKE_DIRECTORY "${TEST_ROOT}/project/shared")
 file(WRITE "${TEST_ROOT}/project/ryo.toml" "name = \"cli-test\"\n")
-file(WRITE "${TEST_ROOT}/project/main.ryo" "func main() { print(1) }\n")
+file(WRITE "${TEST_ROOT}/project/main.ryo" "func main() { print(1); }\n")
 file(WRITE "${TEST_ROOT}/project/server/main.ryo"
-    "import \"shared\"\nfunc main() { print(shared.value()) }\n")
+    "import \"shared\";\nfunc main() { print(shared.value()); }\n")
 file(WRITE "${TEST_ROOT}/project/shared/shared.ryo"
-    "func value() i64 { return 73 }\n")
+    "func value() i64 { return 73; }\n")
 
 execute_process(COMMAND "${RYO}" help
     RESULT_VARIABLE status OUTPUT_VARIABLE help_text ERROR_VARIABLE diagnostic)
@@ -56,11 +56,10 @@ if(NOT status EQUAL 0 OR NOT EXISTS "${TEST_ROOT}/server.o")
 endif()
 
 file(MAKE_DIRECTORY "${TEST_ROOT}/standalone")
-file(WRITE "${TEST_ROOT}/standalone/main.ryo" "func main() { print(7) }\n")
+file(WRITE "${TEST_ROOT}/standalone/main.ryo" "func main() { print(7); }\n")
 execute_process(COMMAND "${RYO}" run
     WORKING_DIRECTORY "${TEST_ROOT}/standalone"
     RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE diagnostic)
 if(NOT status EQUAL 0 OR NOT output STREQUAL "7\n")
     message(FATAL_ERROR "standalone ryo run failed: ${diagnostic}; output=${output}")
 endif()
-

@@ -117,18 +117,6 @@ private:
         return name;
     }
 
-    bool consume_terminator()
-    {
-        if (consume(";")) {
-            return true;
-        }
-        if (at("}") || at_end()) {
-            return true;
-        }
-        report("expected statement terminator");
-        return false;
-    }
-
     std::optional<SourceFile> parse_source_file()
     {
         SourceFile source;
@@ -149,14 +137,11 @@ private:
                 if (!alias.has_value()) return std::nullopt;
                 import.alias = std::move(*alias);
             }
-            if (!consume_terminator()) return std::nullopt;
+            if (!expect(";")) return std::nullopt;
             source.imports.push_back(std::move(import));
         }
 
         while (!at_end()) {
-            if (consume(";")) {
-                continue;
-            }
             if (!parse_top_decl(source)) {
                 return std::nullopt;
             }
@@ -244,14 +229,16 @@ private:
                     auto parameter = parse_parameter();
                     if (!parameter.has_value()) return std::nullopt;
                     operation.parameters.push_back(std::move(*parameter));
-                } while (consume(","));
+                    if (!consume(",")) break;
+                    if (at(")")) break;
+                } while (true);
             }
             if (!expect(")")) return std::nullopt;
             if (!at(";") && !at("}")) {
                 operation.return_type = parse_type();
                 if (!operation.return_type.has_value()) return std::nullopt;
             }
-            if (!consume_terminator()) return std::nullopt;
+            if (!expect(";")) return std::nullopt;
             operation.span = span_from(member_start);
             effect.operations.push_back(std::move(operation));
         }
@@ -316,7 +303,8 @@ private:
                     return std::nullopt;
                 }
                 field.type = std::move(*type);
-                if (!consume_terminator()) {
+                if (!consume(",") && !at("}")) {
+                    report("expected `,` or `}`");
                     return std::nullopt;
                 }
                 field.span = span_from(field_start);
@@ -350,7 +338,8 @@ private:
                     }
                     variant.payload = std::move(*payload);
                 }
-                if (!consume_terminator()) {
+                if (!consume(",") && !at("}")) {
+                    report("expected `,` or `}`");
                     return std::nullopt;
                 }
                 variant.span = span_from(variant_start);
@@ -388,6 +377,7 @@ private:
                             }
                             method.parameters.push_back(std::move(*parameter));
                             if (!consume(",")) break;
+                            if (at(")")) break;
                             if (method.parameters.back().variadic) {
                                 report("variadic parameter must be last");
                                 return std::nullopt;
@@ -400,7 +390,7 @@ private:
                         if (!return_type.has_value()) return std::nullopt;
                         method.return_type = std::move(*return_type);
                     }
-                    if (!consume_terminator()) return std::nullopt;
+                    if (!expect(";")) return std::nullopt;
                     method.span = span_from(member_start);
                     declaration.interface_methods.push_back(std::move(method));
                 } else {
@@ -418,7 +408,7 @@ private:
                     }
                     embedded.span = span_from(member_start);
                     declaration.embedded_interfaces.push_back(std::move(embedded));
-                    if (!consume_terminator()) return std::nullopt;
+                    if (!expect(";")) return std::nullopt;
                 }
             }
             if (!expect("}")) return std::nullopt;
@@ -432,7 +422,7 @@ private:
             declaration.kind = TypeDecl::Kind::NewType;
         }
         auto underlying = parse_type();
-        if (!underlying.has_value() || !consume_terminator()) {
+        if (!underlying.has_value() || !expect(";")) {
             return std::nullopt;
         }
         declaration.underlying = std::move(*underlying);
@@ -503,6 +493,7 @@ private:
                 if (!consume(",")) {
                     break;
                 }
+                if (at(")")) break;
                 if (declaration.parameters.back().variadic) {
                     report("variadic parameter must be last");
                     return std::nullopt;
@@ -532,7 +523,7 @@ private:
             declaration.uses = std::move(effects);
         }
         if (external) {
-            if (!consume_terminator())
+            if (!expect(";"))
                 return std::nullopt;
         } else {
             auto body = parse_block();
@@ -576,7 +567,6 @@ private:
         if (!receiver.has_value() || !expect("{")) return std::nullopt;
         std::vector<FuncDecl> functions;
         while (!at("}") && !at_end()) {
-            if (consume(";")) continue;
             auto operation_start = current();
             auto name = take_name(true);
             if (!name.has_value() || !expect("(")) return std::nullopt;
@@ -591,6 +581,7 @@ private:
                     if (!parameter.has_value()) return std::nullopt;
                     declaration.parameters.push_back(std::move(*parameter));
                     if (!consume(",")) break;
+                    if (at(")")) break;
                     if (declaration.parameters.back().variadic) {
                         report("variadic parameter must be last");
                         return std::nullopt;
@@ -603,7 +594,6 @@ private:
             declaration.body = std::move(*body);
             declaration.span = span_from(operation_start);
             functions.push_back(std::move(declaration));
-            if (!consume_terminator()) return std::nullopt;
         }
         if (!expect("}")) return std::nullopt;
         if (functions.empty()) {
@@ -715,9 +705,6 @@ private:
         }
         std::vector<StmtPtr> statements;
         while (!at("}") && !at_end()) {
-            if (consume(";")) {
-                continue;
-            }
             auto statement = parse_statement();
             if (!statement.has_value()) {
                 return std::nullopt;
@@ -734,23 +721,23 @@ private:
     {
         if (at("if")) {
             auto statement = parse_if_statement();
-            if (!statement.has_value() || !consume_terminator()) return std::nullopt;
+            if (!statement.has_value()) return std::nullopt;
             return statement;
         }
         if (at("while")) {
             auto statement = parse_while_statement();
-            if (!statement.has_value() || !consume_terminator()) return std::nullopt;
+            if (!statement.has_value()) return std::nullopt;
             return statement;
         }
         if (at("switch")) {
             auto statement = parse_switch_statement();
-            if (!statement.has_value() || !consume_terminator()) return std::nullopt;
+            if (!statement.has_value()) return std::nullopt;
             return statement;
         }
         if (at("break")) {
             const auto start = current();
             consume("break");
-            if (!consume_terminator()) {
+            if (!expect(";")) {
                 return std::nullopt;
             }
             auto statement = std::make_unique<Stmt>();
@@ -761,7 +748,7 @@ private:
         if (at("continue")) {
             const auto start = current();
             consume("continue");
-            if (!consume_terminator()) {
+            if (!expect(";")) {
                 return std::nullopt;
             }
             auto statement = std::make_unique<Stmt>();
@@ -780,7 +767,7 @@ private:
                     return std::nullopt;
                 }
             }
-            if (!consume_terminator()) {
+            if (!expect(";")) {
                 return std::nullopt;
             }
             statement->span = span_from(start);
@@ -799,7 +786,7 @@ private:
             statement->name = std::move(*name);
             statement->declared_type = std::move(*type);
             statement->expression = parse_expression();
-            if (!statement->expression || !consume_terminator()) {
+            if (!statement->expression || !expect(";")) {
                 return std::nullopt;
             }
             statement->span = span_from(start);
@@ -813,7 +800,7 @@ private:
             statement->kind = Stmt::Kind::Local;
             statement->name = std::move(*name);
             statement->expression = parse_expression();
-            if (!statement->expression || !consume_terminator()) {
+            if (!statement->expression || !expect(";")) {
                 return std::nullopt;
             }
             statement->span = span_from(start);
@@ -830,7 +817,7 @@ private:
             const auto begin = expression->span.begin_offset;
             statement->expression = std::move(expression);
             statement->second_expression = parse_expression();
-            if (!statement->second_expression || !consume_terminator()) {
+            if (!statement->second_expression || !expect(";")) {
                 return std::nullopt;
             }
             statement->span = { 0, begin,
@@ -840,7 +827,7 @@ private:
         auto statement = std::make_unique<Stmt>();
         statement->kind = Stmt::Kind::Expression;
         statement->expression = std::move(expression);
-        if (!consume_terminator()) {
+        if (!expect(";")) {
             return std::nullopt;
         }
         statement->span = statement->expression->span;
@@ -915,7 +902,6 @@ private:
             return std::nullopt;
         }
         while (!at("}") && !at_end()) {
-            consume(";");
             if (!expect("case")) {
                 return std::nullopt;
             }
@@ -927,9 +913,6 @@ private:
                 return std::nullopt;
             }
             while (!at("case") && !at("}") && !at_end()) {
-                if (consume(";")) {
-                    continue;
-                }
                 auto body_statement = parse_statement();
                 if (!body_statement.has_value()) {
                     return std::nullopt;
@@ -1202,6 +1185,7 @@ private:
                         if (!consume(",")) {
                             break;
                         }
+                        if (at(")")) break;
                     }
                 }
                 if (!expect(")")) {
@@ -1249,10 +1233,13 @@ private:
             }
             if (!expect("with") || !expect("{")) return nullptr;
             while (!at("}") && !at_end()) {
-                if (consume(";")) continue;
                 auto entry = parse_expression();
-                if (!entry || !consume_terminator()) return nullptr;
+                if (!entry) return nullptr;
                 expression->handlers.push_back(std::move(entry));
+                if (!consume(",") && !at("}")) {
+                    report("expected `,` or `}`");
+                    return nullptr;
+                }
             }
             if (expression->handlers.empty()) {
                 report("handler group requires at least one value");

@@ -34,14 +34,14 @@ The `std/testing` module provides `expect` and `expect_eq` as ordinary
 functions. It imports `std/result` for their result type:
 
 ```ryo
-import "std/result"
+import "std/result";
 
 type TestError enum {
-    UnexpectedResult
+    UnexpectedResult,
 }
 
-func expect(condition bool) result.Result[(), TestError]
-func expect_eq[T](left T, right T) result.Result[(), TestError]
+func expect(condition bool) result.Result[(), TestError];
+func expect_eq[T](left T, right T) result.Result[(), TestError];
 ```
 
 `expect` returns `Ok(())` when `condition` is true and
@@ -111,19 +111,19 @@ generated entries and test-only support are absent from output produced by
 ## Example
 
 ```ryo
-import "std/testing"
+import "std/testing";
 
 func add(a i32, b i32) i32 {
-    return a + b
+    return a + b;
 }
 
 test addition {
-    testing.expect(add(1, 2) == 3)
-    testing.expect_eq(add(10, 20), 30)
+    testing.expect(add(1, 2) == 3);
+    testing.expect_eq(add(10, 20), 30);
 }
 
 test "layout queries" {
-    testing.expect_eq(sizeof(u32), 4)
-    testing.expect(sizeof(u64) != sizeof(u32))
+    testing.expect_eq(sizeof(u32), 4);
+    testing.expect(sizeof(u64) != sizeof(u32));
 }
 ```

@@ -83,10 +83,10 @@ one following component. Every other valid path names a local module
 directory relative to the root module directory.
 
 ```ryo
-import "math"
-import "collections/vector" as vector
-import "std/io"
-import "std/collections/vector"
+import "math";
+import "collections/vector" as vector;
+import "std/io";
+import "std/collections/vector";
 ```
 
 An ordinary local import path is a slash-separated sequence of identifier
@@ -177,12 +177,12 @@ An import qualifier is a namespace, not a runtime value. A module's public
 declarations are referenced through that qualifier:
 
 ```ryo
-import "math"
+import "math";
 
 func main() {
-    result := math.add(1, 2)
-    point := math.Point{x: 3, y: 4}
-    print(point.x + result)
+    result := math.add(1, 2);
+    point := math.Point{x: 3, y: 4};
+    print(point.x + result);
 }
 ```
 

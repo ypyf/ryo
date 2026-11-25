@@ -1,64 +1,64 @@
-import "std/result"
+import "std/result";
 
 type Alloc effect {
-    alloc(size usize, alignment usize) *u8
-    free(pointer *u8)
+    alloc(size usize, alignment usize) *u8;
+    free(pointer *u8);
 }
 
 type AllocationError enum {
-    Overflow
+    Overflow,
 }
 
 type HeapAlloc struct {}
 
-private extern func ryo_alloc(size usize, alignment usize) *u8
-private extern func ryo_release(pointer *u8)
+private extern func ryo_alloc(size usize, alignment usize) *u8;
+private extern func ryo_release(pointer *u8);
 
 handler (HeapAlloc) {
     alloc(size usize, alignment usize) {
-        return resume(ryo_alloc(size, alignment))
+        return resume(ryo_alloc(size, alignment));
     }
 
     free(pointer *u8) {
-        ryo_release(pointer)
-        return resume()
+        ryo_release(pointer);
+        return resume();
     }
 }
 
 private func checked_mul(a usize, b usize) result.Result[usize, ()] {
     if b == 0 {
-        return result.Result[usize, ()].Ok(0)
+        return result.Result[usize, ()].Ok(0);
     }
     if a > (~usize(0) / b) {
-        return result.Result[usize, ()].Err(())
+        return result.Result[usize, ()].Err(());
     }
-    return result.Result[usize, ()].Ok(a * b)
+    return result.Result[usize, ()].Ok(a * b);
 }
 
 func alloc[T](count usize) result.Result[[]T, AllocationError] uses [Alloc] {
     if count == 0 {
-        return result.Result[[]T, AllocationError].Ok([]T(nil, 0))
+        return result.Result[[]T, AllocationError].Ok([]T(nil, 0));
     }
-    element_size := sizeof(T)
+    element_size := sizeof(T);
     if element_size == 0 {
-        return result.Result[[]T, AllocationError].Ok([]T(nil, count))
+        return result.Result[[]T, AllocationError].Ok([]T(nil, count));
     }
-    product := checked_mul(element_size, count)
+    product := checked_mul(element_size, count);
     switch product {
     case result.Result[usize, ()].Ok(byte_count):
-        pointer := Alloc.alloc(byte_count, alignof(T))
-        return result.Result[[]T, AllocationError].Ok([]T(ptr_cast[*T](pointer), count))
+        pointer := Alloc.alloc(byte_count, alignof(T));
+        return result.Result[[]T, AllocationError].Ok([]T(ptr_cast[*T](pointer), count));
     case result.Result[usize, ()].Err(discard):
-        return result.Result[[]T, AllocationError].Err(AllocationError.Overflow)
+        return result.Result[[]T, AllocationError].Err(AllocationError.Overflow);
     }
 }
 
 func free[T](items []T) uses [Alloc] {
     if items.len == 0 {
-        return
+        return;
     }
     if sizeof(T) == 0 {
-        return
+        return;
     }
-    Alloc.free(ptr_cast[*u8](items.ptr))
+    Alloc.free(ptr_cast[*u8](items.ptr));
 }

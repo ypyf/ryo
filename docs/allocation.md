@@ -15,8 +15,8 @@ Ryo does not insert heap allocation or release implicitly.
 
 ```ryo
 type Alloc effect {
-    alloc(size usize, alignment usize) *u8
-    free(pointer *u8)
+    alloc(size usize, alignment usize) *u8;
+    free(pointer *u8);
 }
 ```
 
@@ -41,8 +41,8 @@ wrappers.
 The standard library provides these generic functions:
 
 ```ryo
-func alloc[T](count usize) result.Result[[]T, AllocationError] uses [Alloc]
-func free[T](items []T) uses [Alloc]
+func alloc[T](count usize) result.Result[[]T, AllocationError] uses [Alloc];
+func free[T](items []T) uses [Alloc];
 ```
 
 The `std/mem` module imports `std/result` for the return type.
@@ -92,13 +92,13 @@ type Forward struct {}
 
 handler (Forward) {
     alloc(size usize, alignment usize) {
-        ptr := Alloc.alloc(size, alignment)
-        return resume(ptr)
+        ptr := Alloc.alloc(size, alignment);
+        return resume(ptr);
     }
 
     free(pointer *u8) {
-        Alloc.free(pointer)
-        return resume()
+        Alloc.free(pointer);
+        return resume();
     }
 }
 ```

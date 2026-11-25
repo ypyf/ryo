@@ -37,33 +37,33 @@ public:
 
 private:
     std::filesystem::path path_;
-};
+        };
 
 } // namespace
 
 TEST_CASE("print emits structural output without moving its operand")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(type Inner struct { value i64 }
-type Outer struct { child Inner; label string }
-type Choice enum { Empty; Item(Inner) }
-func show[T](value T) { print(value) }
-func relay[T](value T) { show[T](value) }
+std::ofstream(package.path() / "main.ryo") << R"ryo(type Inner struct { value i64 }
+type Outer struct { child Inner, label string }
+type Choice enum { Empty, Item(Inner) }
+func show[T](value T) { print(value); }
+func relay[T](value T) { show[T](value); }
 func main() {
-    outer := Outer{child: Inner{value: 7}, label: "a\nb"}
-    print(true)
-    print(-42)
-    print("plain")
-    print(outer)
-    print(outer)
-    print(Choice.Item(Inner{value: 9}))
-    print(Choice.Empty)
-    result := print(1)
-    print(result)
-    show(123)
-    show(true)
-    relay[string]("nested")
-    show(Choice.Item(Inner{value: 8}))
+    outer := Outer{child: Inner{value: 7}, label: "a\nb"};
+    print(true);
+    print(-42);
+    print("plain");
+    print(outer);
+    print(outer);
+    print(Choice.Item(Inner{value: 9}));
+    print(Choice.Empty);
+    result := print(1);
+    print(result);
+    show(123);
+    show(true);
+    relay[string]("nested");
+    show(Choice.Item(Inner{value: 8}));
 }
 
 )ryo";
@@ -92,11 +92,11 @@ func main() {
 TEST_CASE("nil pointer constants lower and compare by address")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(func identity(value *i32) *i32 { return value }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(func identity(value *i32) *i32 { return value ;}
 func main() {
-    first := identity(nil)
-    print(first == nil)
-    print(nil != first)
+    first := identity(nil);
+    print(first == nil);
+    print(nil != first);
 }
 
 )ryo";
@@ -121,7 +121,7 @@ TEST_CASE("entry function cannot declare an effect bound")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect {
-    value() i32
+    value() i32;
 }
 
 func main() uses [Ask] {}
@@ -139,13 +139,13 @@ func main() uses [Ask] {}
 TEST_CASE("extern declarations call the symbol named by the declaration")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(extern func ryo_alloc(size usize, alignment usize) *u8
-extern func ryo_release(pointer *u8)
+    std::ofstream(package.path() / "main.ryo") << R"ryo(extern func ryo_alloc(size usize, alignment usize) *u8;
+extern func ryo_release(pointer *u8);
 
 func main() {
-    pointer := ryo_alloc(8, 8)
-    print(pointer != nil)
-    ryo_release(pointer)
+    pointer := ryo_alloc(8, 8);
+    print(pointer != nil);
+    ryo_release(pointer);
 }
 )ryo";
 
@@ -176,47 +176,47 @@ func main() {
 TEST_CASE("standard allocation returns a matchable slice and releases it")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(import "std/mem"
-import "std/result"
+    std::ofstream(package.path() / "main.ryo") << R"ryo(import "std/mem";
+import "std/result";
 
 type Empty struct {}
 
 func main() {
     handle {
-        allocated := mem.alloc[u32](1)
+        allocated := mem.alloc[u32](1);
         switch allocated {
         case result.Result.Ok(items):
-            print(items.len)
-            mem.free(items)
+            print(items.len);
+            mem.free(items);
         case result.Result.Err(discard):
-            print("unexpected overflow")
+            print("unexpected overflow");
         }
 
-        empty := mem.alloc[u32](0)
+        empty := mem.alloc[u32](0);
         switch empty {
         case result.Result.Ok(items):
-            print(items.len)
+            print(items.len);
         case result.Result.Err(discard):
-            print("unexpected overflow")
+            print("unexpected overflow");
         }
 
-        zero_sized := mem.alloc[Empty](3)
+        zero_sized := mem.alloc[Empty](3);
         switch zero_sized {
         case result.Result.Ok(items):
-            print(items.len)
-            mem.free(items)
+            print(items.len);
+            mem.free(items);
         case result.Result.Err(discard):
-            print("unexpected overflow")
+            print("unexpected overflow");
         }
 
-        overflow := mem.alloc[u64](~usize(0))
+        overflow := mem.alloc[u64](~usize(0));
         switch overflow {
         case result.Result.Ok(discard):
-            print("unexpected product")
+            print("unexpected product");
         case result.Result.Err(discard):
-            print("overflow")
+            print("overflow");
         }
-    } with { mem.HeapAlloc{} }
+    } with { mem.HeapAlloc{} };
 }
 )ryo";
 
@@ -248,13 +248,13 @@ TEST_CASE("layout queries take type arguments in ordinary call syntax")
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo") << R"ryo(type Empty struct {}
 type Box[T] struct { value T }
-func size[T]() usize { return sizeof(T) }
+func size[T]() usize { return sizeof(T) ;}
 func main() {
-    print(sizeof(u32) > 0)
-    print(alignof(*u8) > 0)
-    print(sizeof([]u8) > 0)
-    print(sizeof(Box[u32]) > 0)
-    print(size[Empty]() == 0)
+    print(sizeof(u32) > 0);
+    print(alignof(*u8) > 0);
+    print(sizeof([]u8) > 0);
+    print(sizeof(Box[u32]) > 0);
+    print(size[Empty]() == 0);
 }
 )ryo";
 
@@ -284,12 +284,12 @@ TEST_CASE("pointer casts preserve the address across pointee types")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo") << R"ryo(func main() {
-    value := 7
-    original := &value
-    bytes := ptr_cast[*u8](original)
-    restored := ptr_cast[*i64](bytes)
-    *restored = 42
-    print(value)
+    value := 7;
+    original := &value;
+    bytes := ptr_cast[*u8](original);
+    restored := ptr_cast[*i64](bytes);
+    *restored = 42;
+    print(value);
 }
 )ryo";
 
@@ -318,8 +318,8 @@ TEST_CASE("a non-suspending handle preserves its body result")
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo") << R"ryo(type Handler struct {}
 func main() {
-    value := handle 42 with { Handler{} }
-    print(value)
+    value := handle 42 with { Handler{} };
+    print(value);
 }
 
 )ryo";
@@ -344,11 +344,11 @@ TEST_CASE("slice indexing and fields lower through the backend")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo") << R"ryo(func read(values []i32, index usize) i32 {
-    values[index] = 7
-    return values[index]
+    values[index] = 7;
+    return values[index];
 }
-func length(values []i32) usize { return values.len }
-func pointer(values []i32) *i32 { return values.ptr }
+func length(values []i32) usize { return values.len ;}
+func pointer(values []i32) *i32 { return values.ptr ;}
 func main() {}
 )ryo";
 
@@ -366,10 +366,10 @@ TEST_CASE("explicit slice construction reads and writes the referenced region")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo") << R"ryo(func main() {
-    value := i32(7)
-    items := []i32(&value, usize(1))
-    items[0] = 9
-    print(items[0])
+    value := i32(7);
+    items := []i32(&value, usize(1));
+    items[0] = 9;
+    print(items[0]);
 }
 )ryo";
 
@@ -395,11 +395,11 @@ TEST_CASE("zero-sized slice indexing preserves length without object access")
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo") << R"ryo(type Empty struct {}
 func main() {
-    value := Empty{}
-    items := []Empty(&value, usize(2))
-    items[1] = value
-    pointer := &items[1]
-    print(items.len)
+    value := Empty{};
+    items := []Empty(&value, usize(2));
+    items[1] = value;
+    pointer := &items[1];
+    print(items.len);
 }
 )ryo";
 
@@ -425,49 +425,49 @@ TEST_CASE("one-shot effect dispatch works through a pointer and generic enum")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo") << R"ryo(type User struct {
-    id i32
-    name string
+    id i32,
+    name string,
 }
 
 type Option[T] enum {
-    Some(T)
-    None
+    Some(T),
+    None,
 }
 
 type Log effect {
-    write(message string)
+    write(message string);
 }
 
 type Console struct {}
 
 handler (Console) {
     write(message string) {
-    print(message)
-    return resume()
+        print(message);
+        return resume();
     }
 }
 
 func getUser(id i32) Option[User] {
     if id == 42 {
-        return Option.Some(User{id: id, name: "Mark Wang"})
+        return Option.Some(User{id: id, name: "Mark Wang"});
     } else {
-        return Option.None
+        return Option.None;
     }
 }
 
 func main() {
-    user := getUser(42)
+    user := getUser(42);
     if user case Option.Some(user) {
         handle printName(&user) with {
             Console{}
-        }
+        };
     } else if user case Option.None {
-        print("missing")
+        print("missing");
     }
 }
 
 func printName(user *User) uses [Log] {
-    Log.write(user.name)
+    Log.write(user.name);
 }
 )ryo";
 
@@ -494,16 +494,16 @@ func printName(user *User) uses [Log] {
 TEST_CASE("effect return values resume into the suspended computation")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64 }
+std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64; }
 type Answer struct { number i64 }
 handler (h Answer) {
     value() {
-    supplied := resume(h.number)
-    return supplied + 1
+    supplied := resume(h.number);
+    return supplied + 1;
     }
 }
-func read() i64 uses [Ask] { return Ask.value() * 10 }
-func main() { print(handle read() with { Answer{number: 41} }) }
+func read() i64 uses [Ask] { return Ask.value() * 10 ;}
+func main() { print(handle read() with { Answer{number: 41} }); }
 )ryo";
     const auto executable = package.path() / "answer-program";
     const auto result = ryo::compiler::Driver { }.compile({
@@ -525,21 +525,21 @@ func main() { print(handle read() with { Answer{number: 41} }) }
 TEST_CASE("an effect performed by its handler reaches the outer handler")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64; }
 type Outer struct {}
 type Inner struct {}
-handler (Outer) { value() { return resume(40) } }
+handler (Outer) { value() { return resume(40) ;} }
 handler (Inner) {
     value() {
-    supplied := Ask.value()
-    return resume(supplied + 2)
+    supplied := Ask.value();
+    return resume(supplied + 2);
     }
 }
-func read() i64 uses [Ask] { return Ask.value() }
+func read() i64 uses [Ask] { return Ask.value() ;}
 func main() {
     print(handle {
-        handle read() with { Inner{} }
-    } with { Outer{} })
+        handle read() with { Inner{} };
+    } with { Outer{} });
 }
 )ryo";
     const auto executable = package.path() / "nested-effect-program";
@@ -562,15 +562,15 @@ func main() {
 TEST_CASE("a tail resume preserves an operation result distinct from the handle result")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64; }
 type Answer struct {}
-handler (Answer) { value() { return resume(41) } }
+handler (Answer) { value() { return resume(41); } }
 func compute() string uses [Ask] {
-    number := Ask.value()
-    print(number)
-    return "done"
+    number := Ask.value();
+    print(number);
+    return "done";
 }
-func main() { print(handle compute() with { Answer{} }) }
+func main() { print(handle compute() with { Answer{} }); }
 )ryo";
     const auto executable = package.path() / "distinct-effect-results";
     const auto result = ryo::compiler::Driver { }.compile({
@@ -592,19 +592,19 @@ func main() { print(handle compute() with { Answer{} }) }
 TEST_CASE("continuations preserve sequential effects and branch state")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64; }
 type Answer struct { number i64 }
-handler (a Answer) { value() { return resume(a.number) } }
+handler (a Answer) { value() { return resume(a.number); } }
 func calculate(flag bool) i64 uses [Ask] {
-    first := Ask.value()
-    second := Ask.value()
-    if flag { return first + second }
-    return first - second
+    first := Ask.value();
+    second := Ask.value();
+    if flag { return first + second; }
+    return first - second;
 }
-func relay(flag bool) i64 uses [Ask] { return calculate(flag) * 2 }
+func relay(flag bool) i64 uses [Ask] { return calculate(flag) * 2; }
 func main() {
-    print(handle relay(true) with { Answer{number: 7} })
-    print(handle relay(false) with { Answer{number: 7} })
+    print(handle relay(true) with { Answer{number: 7} });
+    print(handle relay(false) with { Answer{number: 7} });
 }
 )ryo";
     const auto executable = package.path() / "control-flow-effects";
@@ -631,27 +631,27 @@ func main() {
 TEST_CASE("continuations handle repeated suspension and nested invocations")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64; }
 type Answer struct { number i64 }
 handler (a Answer) {
     value() {
-    continued := resume(a.number)
-    return continued + 1
+    continued := resume(a.number);
+    return continued + 1;
     }
 }
 func repeated() i64 uses [Ask] {
-    var total i64 = 0
-    var index i64 = 0
+    var total i64 = 0;
+    var index i64 = 0;
     while index < 3 {
-        total = total + Ask.value()
-        index = index + 1
+        total = total + Ask.value();
+        index = index + 1;
     }
-    return total
+    return total;
 }
-func nested() i64 uses [Ask] { return Ask.value() + Ask.value() }
+func nested() i64 uses [Ask] { return Ask.value() + Ask.value(); }
 func main() {
-    print(handle repeated() with { Answer{number: 2} })
-    print(handle nested() with { Answer{number: 3} })
+    print(handle repeated() with { Answer{number: 2} });
+    print(handle nested() with { Answer{number: 3} });
 }
 )ryo";
     const auto executable = package.path() / "repeated-effects";
@@ -678,21 +678,21 @@ func main() {
 TEST_CASE("nested effect results use the enclosing handle type")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64; }
 type Answer struct {}
 handler (Answer) {
     value() {
-    completed := resume(2)
-    return completed
+    completed := resume(2);
+    return completed;
     }
 }
-func calculate() i64 uses [Ask] { return Ask.value() + Ask.value() }
+func calculate() i64 uses [Ask] { return Ask.value() + Ask.value(); }
 func main() {
     result := handle {
-        print(calculate())
-        "done"
-    } with { Answer{} }
-    print(result)
+        print(calculate());
+        "done";
+    } with { Answer{} };
+    print(result);
 }
 )ryo";
     const auto executable = package.path() / "different-result-types";
@@ -719,27 +719,27 @@ func main() {
 TEST_CASE("recursive calls resume before a handler computes its final result")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64; }
 type Answer struct { number i64 }
 
 handler (a Answer) {
     value() {
-    completed := resume(a.number)
-    print("resumed")
-    return completed + 1
+    completed := resume(a.number);
+    print("resumed");
+    return completed + 1;
     }
 }
 
 func descend(depth i64) i64 uses [Ask] {
     if depth == 0 {
-        return Ask.value()
+        return Ask.value();
     }
-    return descend(depth - 1) + 1
+    return descend(depth - 1) + 1;
 }
 
 func main() {
-    result := handle descend(3) with { Answer{number: 40} }
-    print(result)
+    result := handle descend(3) with { Answer{number: 40} };
+    print(result);
 }
 )ryo";
     const auto executable = package.path() / "recursive-effect-program";
@@ -766,31 +766,31 @@ func main() {
 TEST_CASE("a resumed effect preserves if-case payload bindings")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(type Choice[T] enum { Some(T); None }
-type Ask effect { value() i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Choice[T] enum { Some(T), None }
+type Ask effect { value() i64; }
 type Answer struct {}
 
 handler (h Answer) {
     value() {
-    return resume(1)
+    return resume(1);
     }
 }
 
 func read() i64 uses [Ask] {
-    return Ask.value()
+    return Ask.value();
 }
 
 func makeChoice() Choice[i64] {
-    return Choice.Some(7)
+    return Choice.Some(7);
 }
 
 func main() {
-    print(handle read() with { Answer{} })
-    choice := makeChoice()
+    print(handle read() with { Answer{} });
+    choice := makeChoice();
     if choice case Choice.Some(value) {
-        print(value)
+        print(value);
     } else if choice case Choice.None {
-        print(0)
+        print(0);
     }
 }
 )ryo";
@@ -822,12 +822,12 @@ TEST_CASE("print preserves empty and long formatted strings")
     std::ofstream(package.path() / "main.ryo")
         << "type Box struct { value string }\n"
            "func main() {\n"
-           "    print(\"\")\n"
+           "    print(\"\");\n"
            "    value := \""
         << long_text
-        << "\"\n"
-           "    print(value)\n"
-           "    print(Box{value: value})\n"
+        << "\";\n"
+           "    print(value);\n"
+           "    print(Box{value: value});\n"
            "}\n";
 
     const auto executable = package.path() / "print-long-string";
@@ -856,7 +856,7 @@ TEST_CASE("monomorphization emits only functions reachable from main")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo") << R"ryo(func main() {}
-func unreachable(value i64) i64 { return value }
+func unreachable(value i64) i64 { return value ;}
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
@@ -872,21 +872,21 @@ func unreachable(value i64) i64 { return value }
 TEST_CASE("qualified enum variants use inferred arguments and type aliases")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(type Maybe[T] enum { None; Some(T) }
-type IntMaybe = Maybe[i64]
-type GenericMaybe[T] = Maybe[T]
-func some(value i64) Maybe[i64] { return Maybe.Some(value) }
-func empty() Maybe[i64] { return Maybe.None }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Maybe[T] enum { None, Some(T) }
+type IntMaybe = Maybe[i64];
+type GenericMaybe[T] = Maybe[T];
+func some(value i64) Maybe[i64] { return Maybe.Some(value) ;}
+func empty() Maybe[i64] { return Maybe.None ;}
 func main() {
-    print(some(7))
-    inferred := Maybe.Some(11)
-    print(inferred)
-    second := IntMaybe.Some(9)
-    print(second)
-    print(Maybe[i64].None)
-    print(IntMaybe.None)
-    print(GenericMaybe[i64].None)
-    print(empty())
+    print(some(7));
+    inferred := Maybe.Some(11);
+    print(inferred);
+    second := IntMaybe.Some(9);
+    print(second);
+    print(Maybe[i64].None);
+    print(IntMaybe.None);
+    print(GenericMaybe[i64].None);
+    print(empty());
 }
 )ryo";
 
@@ -917,8 +917,8 @@ TEST_CASE("a local name takes precedence over an enum type in a selector")
     std::ofstream(package.path() / "main.ryo") << R"ryo(type Choice enum { Value }
 type Box struct { Value i64 }
 func main() {
-    Choice := Box{Value: 4}
-    print(Choice.Value)
+    Choice := Box{Value: 4};
+    print(Choice.Value);
 }
 )ryo";
     const auto result = ryo::compiler::Driver { }.compile({
@@ -944,27 +944,27 @@ func main() {
 TEST_CASE("switch payload binding preserves the scrutinee after matching")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(type Option[T] enum { Some(T); None }
-type User struct { id i64; name string }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Option[T] enum { Some(T), None }
+type User struct { id i64, name string }
 func getUser(id i64) Option[User] {
     if id > 0 {
-        return Option.Some(User{id: id, name: "Alice"})
+        return Option.Some(User{id: id, name: "Alice"});
     } else {
-        return Option.None
+        return Option.None;
     }
 }
 func show(choice Option[User]) {
     switch choice {
     case Option.Some(user):
-        print(user.name)
+        print(user.name);
     case Option.None:
-        print(choice)
-        print("missing")
+        print(choice);
+        print("missing");
     }
 }
 func main() {
-    show(getUser(1))
-    show(getUser(0))
+    show(getUser(1));
+    show(getUser(0));
 }
 )ryo";
     const auto result = ryo::compiler::Driver { }.compile({
@@ -990,31 +990,31 @@ func main() {
 TEST_CASE("if case binds payloads and continues matching the enum")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(type User struct { id i64; name string }
-type Option[T] enum { Some(T); None }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type User struct { id i64, name string }
+type Option[T] enum { Some(T), None }
 
 func getUser(id i64) Option[User] {
     if id > 0 {
-        return Option.Some(User{id: id, name: "Mark Wang"})
+        return Option.Some(User{id: id, name: "Mark Wang"});
     } else {
-        return Option.None
+        return Option.None;
     }
 }
 
-func printName(user User) { print(user.name) }
+func printName(user User) { print(user.name); }
 
 func main() {
-    user := getUser(42)
+    user := getUser(42);
     if user case Option.Some(value) {
-        printName(value)
+        printName(value);
     } else if user case Option.None {
-        print("missing")
+        print("missing");
     }
-    missing := getUser(0)
+    missing := getUser(0);
     if missing case Option.Some(value) {
-        printName(value)
+        printName(value);
     } else if missing case Option.None {
-        print("missing")
+        print("missing");
     }
 }
 )ryo";
@@ -1043,23 +1043,23 @@ TEST_CASE("if case and switch can inspect the same enum")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo") << R"ryo(type Item struct { id i64 }
-type Choice enum { Number(i64); Object(Item) }
+type Choice enum { Number(i64), Object(Item) }
 
 func inspect(choice Choice) {
     if choice case Choice.Number(number) {
-        print(number)
+        print(number);
     }
     switch choice {
     case Choice.Number(number):
-        print(number)
+        print(number);
     case Choice.Object(item):
-        print(item.id)
+        print(item.id);
     }
 }
 
 func main() {
-    inspect(Choice.Number(3))
-    inspect(Choice.Object(Item{id: 9}))
+    inspect(Choice.Number(3));
+    inspect(Choice.Object(Item{id: 9}));
 }
 )ryo";
 
@@ -1087,15 +1087,15 @@ TEST_CASE("switch accepts an explicit payload discard")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo") << R"ryo(type Item struct { id i64 }
-type Option[T] enum { Some(T); None }
+type Option[T] enum { Some(T), None }
 
 func main() {
-    user := Option.Some(Item{id: 7})
+    user := Option.Some(Item{id: 7});
     switch user {
     case Option.Some(discard):
-        print("discarded")
+        print("discarded");
     case Option.None:
-        print("missing")
+        print("missing");
     }
 }
 )ryo";
@@ -1160,11 +1160,11 @@ TEST_CASE("standalone mode treats the selected directory as root and import root
     TemporaryPackage package;
     std::filesystem::create_directories(package.path() / "nested");
     std::filesystem::create_directories(package.path() / "nested" / "math");
-    std::ofstream(package.path() / "nested" / "main.ryo") << R"ryo(import "math"
-func main() { print(math.value()) }
+    std::ofstream(package.path() / "nested" / "main.ryo") << R"ryo(import "math";
+func main() { print(math.value()); }
 )ryo";
     std::ofstream(package.path() / "nested" / "math" / "math.ryo")
-        << "func value() i64 { return 73 }\n";
+        << "func value() i64 { return 73; }\n";
     const auto result = ryo::compiler::Driver { }.compile({
         .project_directory = package.path() / "nested",
         .output = package.path() / "standalone-program",
@@ -1197,7 +1197,7 @@ TEST_CASE("driver reports declaration errors after parsing")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
-        << "type Item struct { id i64; id bool }\n"
+        << "type Item struct { id i64, id bool }\n"
            "func main() {}\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
@@ -1214,8 +1214,8 @@ TEST_CASE("HIR dump shows resolved semantic operations")
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo") << R"ryo(type Item struct { id i64 }
 func main() {
-    item := Item{id: 1}
-    print(item)
+    item := Item{id: 1};
+    print(item);
 }
 )ryo";
 
@@ -1265,7 +1265,7 @@ TEST_CASE("driver rejects an expression with incompatible operand types")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo") << R"ryo(func main() {
-    value := true + 1
+    value := true + 1;
 }
 )ryo";
 
@@ -1282,7 +1282,7 @@ TEST_CASE("driver rejects non-location assignment targets")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo") << R"ryo(func main() {
-    1 = 2
+    1 = 2;
 }
 )ryo";
 
@@ -1299,11 +1299,11 @@ TEST_CASE("semantic diagnostics retain the source span")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo") << R"ryo(type Item struct {
-    id i64
+    id i64,
 }
 
 func main() {
-    item := Item{missing: 1}
+    item := Item{missing: 1};
 }
 )ryo";
 
@@ -1325,9 +1325,9 @@ TEST_CASE("address-of returns a pointer to a structure location")
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo") << R"ryo(type Item struct { id i64 }
 func main() {
-    value := 7
-    pointer := &value
-    print(*pointer)
+    value := 7;
+    pointer := &value;
+    print(*pointer);
 }
 )ryo";
 
@@ -1355,13 +1355,13 @@ func main() {
 TEST_CASE("pointer dereference field access preserves neighboring fields")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(type User struct { id i64; name i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type User struct { id i64, name i64 }
 func main() {
-    user := User{id: 7, name: 9}
-    pointer := &user
-    (*pointer).name = 42
-    print((*pointer).id)
-    print((*pointer).name)
+    user := User{id: 7, name: 9};
+    pointer := &user;
+    (*pointer).name = 42;
+    print((*pointer).id);
+    print((*pointer).name);
 }
 )ryo";
 
@@ -1385,13 +1385,13 @@ TEST_CASE("pointer field selection automatically dereferences nested pointers")
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo") << R"ryo(type User struct { age i64 }
 func main() {
-    user := User{age: 7}
-    first := &user
-    second := &first
-    third := &second
-    third.age = 42
-    print(user.age)
-    print((**third).age)
+    user := User{age: 7};
+    first := &user;
+    second := &first;
+    third := &second;
+    third.age = 42;
+    print(user.age);
+    print((**third).age);
 }
 )ryo";
 
@@ -1414,10 +1414,10 @@ TEST_CASE("pointer equality compares the pointed-to addresses")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo") << R"ryo(func main() {
-    value := 7
-    first := &value
-    second := &value
-    print(first == second)
+    value := 7;
+    first := &value;
+    second := &value;
+    print(first == second);
 }
 )ryo";
 
@@ -1460,7 +1460,7 @@ TEST_CASE("driver reports lexical errors before the frontend boundary")
 TEST_CASE("parser reports a missing block delimiter")
 {
     const auto lexed = ryo::compiler::Lexer { }.lex(
-        "func main() { return\n");
+        "func main() { return;\n");
 
     REQUIRE(lexed.diagnostics.empty());
     const auto parsed = ryo::compiler::parse(lexed.tokens);
@@ -1471,17 +1471,17 @@ TEST_CASE("parser reports a missing block delimiter")
 TEST_CASE("MIR lowering classifies value parameters and returns")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(type Big struct { a i64; b i64; c i64 }
-func consume(value Big) i64 { return value.a }
-func make() Big { return Big{a: 1, b: 2, c: 3} }
-func transform(value Big) Big { return value }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Big struct { a i64, b i64, c i64 }
+func consume(value Big) i64 { return value.a ;}
+func make() Big { return Big{a: 1, b: 2, c: 3}; }
+func transform(value Big) Big { return value ;}
 
 func main() {
-    item := make()
-    value := item.a
-    item.a = value
-    result := consume(item)
-    transformed := transform(item)
+    item := make();
+    value := item.a;
+    item.a = value;
+    result := consume(item);
+    transformed := transform(item);
 }
 )ryo";
 
@@ -1499,19 +1499,19 @@ func main() {
 TEST_CASE("LLVM lowering preserves enum layout and switch semantics")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(type Choice enum { Number(i64); Empty }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Choice enum { Number(i64), Empty }
 func inspect(value Choice) i64 {
     switch value {
     case Choice.Number(number):
-        return number
+        return number;
     case Choice.Empty:
-        return 0
+        return 0;
     }
 }
 
 func main() {
-    choice := Choice.Number(7)
-    result := inspect(choice)
+    choice := Choice.Number(7);
+    result := inspect(choice);
 }
 )ryo";
 
@@ -1536,18 +1536,18 @@ TEST_CASE("LLVM lowering lowers aggregate values at ABI boundaries")
     std::ofstream(package.path() / "main.ryo") << R"ryo(type Item struct { value i64 }
 
 func make() Item {
-    return Item{value: 7}
+    return Item{value: 7};
 }
 
 func consume(item Item) i64 {
-    return item.value
+    return item.value;
 }
 
 func main() {
-    stack_value := Item{value: 1}
-    first := consume(stack_value)
-    second := make()
-    result := consume(second)
+    stack_value := Item{value: 1};
+    first := consume(stack_value);
+    second := make();
+    result := consume(second);
 }
 )ryo";
 
@@ -1566,11 +1566,11 @@ func main() {
 TEST_CASE("LLVM ABI classification follows the selected target ABI")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(type Pair struct { left i64; right i64 }
-func take(value Pair) i64 { return value.left }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Pair struct { left i64, right i64 }
+func take(value Pair) i64 { return value.left ;}
 func main() {
-    pair := Pair{left: 1, right: 2}
-    result := take(pair)
+    pair := Pair{left: 1, right: 2};
+    result := take(pair);
 }
 )ryo";
 
@@ -1608,8 +1608,8 @@ func main() {
 TEST_CASE("LLVM optimization defaults to O3")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(func increment(value i64) i64 { return value + 0 }
-func main() { print(increment(41)) }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(func increment(value i64) i64 { return value + 0 ;}
+func main() { print(increment(41)); }
 )ryo";
 
     const auto unoptimized = ryo::compiler::Driver { }.compile({
@@ -1631,17 +1631,17 @@ func main() { print(increment(41)) }
 TEST_CASE("statically selected effect handlers lower without dispatch indirection")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64 }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64; }
 type Answer struct { number i64 }
 
 handler (h Answer) {
     value() {
-    return resume(h.number)
+    return resume(h.number);
     }
 }
 
 func main() {
-    print(handle Ask.value() with { Answer{number: 7} })
+    print(handle Ask.value() with { Answer{number: 7} });
 }
 )ryo";
     const auto result = ryo::compiler::Driver { }.compile({
@@ -1673,8 +1673,8 @@ TEST_CASE("each optimization level compiles and links its runtime")
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo") << R"ryo(type Item struct { value i64 }
 func main() {
-    item := Item{value: 7}
-    print(item)
+    item := Item{value: 7};
+    print(item);
 }
 )ryo";
 
@@ -1705,10 +1705,10 @@ TEST_CASE("zero-sized values lower without runtime allocation")
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo") << R"ryo(type Empty struct {}
 func main() {
-    first := Empty{}
-    second := first
-    print(first)
-    print(second)
+    first := Empty{};
+    second := first;
+    print(first);
+    print(second);
 }
 )ryo";
 
@@ -1746,21 +1746,21 @@ TEST_CASE("module imports resolve qualified types and functions")
 {
     TemporaryPackage package;
     std::filesystem::create_directories(package.path() / "math");
-    std::ofstream(package.path() / "main.ryo") << R"ryo(import "math" as m
+    std::ofstream(package.path() / "main.ryo") << R"ryo(import "math" as m;
 func main() {
-    point := m.Point{x: 20}
-    print(m.add(point.x, 22))
-    choice := m.Option[i64].Some(point.x)
+    point := m.Point{x: 20};
+    print(m.add(point.x, 22));
+    choice := m.Option[i64].Some(point.x);
     switch choice {
-    case m.Option[i64].Some(value): print(value)
-    case m.Option[i64].None: print(0)
+    case m.Option[i64].Some(value): print(value);
+    case m.Option[i64].None: print(0);
     }
 }
 
 )ryo";
     std::ofstream(package.path() / "math" / "point.ryo") << R"ryo(type Point struct { x i64 }
-type Option[T] enum { Some(T); None }
-func add(a i64, b i64) i64 { return a + b }
+type Option[T] enum { Some(T), None }
+func add(a i64, b i64) i64 { return a + b ;}
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
@@ -1784,18 +1784,18 @@ func add(a i64, b i64) i64 { return a + b }
 TEST_CASE("qualified generic enum payloadless variants use contextual type arguments")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(import "std/option"
+    std::ofstream(package.path() / "main.ryo") << R"ryo(import "std/option";
 
 func value() option.Option[i32] {
-    return option.Option.None
+    return option.Option.None;
 }
 
 func main() {
-    item := value()
+    item := value();
     if item case option.Option.Some(value) {
-        print(value)
+        print(value);
     } else if item case option.Option.None {
-        print("none")
+        print("none");
     }
 }
 )ryo";
@@ -1817,11 +1817,11 @@ TEST_CASE("entry modules compile independently and resolve imports from the proj
     std::filesystem::create_directories(package.path() / "server");
     std::filesystem::create_directories(package.path() / "shared");
     std::ofstream(package.path() / "main.ryo") << "func main() {}\n";
-    std::ofstream(package.path() / "server" / "main.ryo") << R"ryo(import "shared"
-func main() { print(shared.value()) }
+    std::ofstream(package.path() / "server" / "main.ryo") << R"ryo(import "shared";
+func main() { print(shared.value()); }
 )ryo";
     std::ofstream(package.path() / "shared" / "shared.ryo")
-        << "func value() i64 { return 73 }\n";
+        << "func value() i64 { return 73; }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
         .project_directory = package.path(),
@@ -1847,19 +1847,19 @@ TEST_CASE("same-named declarations remain distinct across imported modules")
     TemporaryPackage package;
     std::filesystem::create_directories(package.path() / "left");
     std::filesystem::create_directories(package.path() / "right");
-    std::ofstream(package.path() / "main.ryo") << R"ryo(import "left" as l
-import "right" as r
+    std::ofstream(package.path() / "main.ryo") << R"ryo(import "left" as l;
+import "right" as r;
 func main() {
-    left := l.Item{value: 20}
-    right := r.Item{value: 22}
-    print(l.read(left) + r.read(right))
+    left := l.Item{value: 20};
+    right := r.Item{value: 22};
+    print(l.read(left) + r.read(right));
 }
 )ryo";
     std::ofstream(package.path() / "left" / "item.ryo") << R"ryo(type Item struct { value i64 }
-func read(item Item) i64 { return item.value }
+func read(item Item) i64 { return item.value; }
 )ryo";
     std::ofstream(package.path() / "right" / "item.ryo") << R"ryo(type Item struct { value i64 }
-func read(item Item) i64 { return item.value }
+func read(item Item) i64 { return item.value; }
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
@@ -1884,10 +1884,10 @@ TEST_CASE("an imported module may define an ordinary main function")
 {
     TemporaryPackage package;
     std::filesystem::create_directories(package.path() / "worker");
-    std::ofstream(package.path() / "main.ryo") << R"ryo(import "worker"
-func main() { worker.main(42) }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(import "worker";
+func main() { worker.main(42); }
 )ryo";
-    std::ofstream(package.path() / "worker" / "worker.ryo") << R"ryo(func main(value i64) { print(value) }
+    std::ofstream(package.path() / "worker" / "worker.ryo") << R"ryo(func main(value i64) { print(value); }
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
@@ -1908,8 +1908,8 @@ TEST_CASE("private declarations are visible only in their source file")
 {
     TemporaryPackage package;
     std::filesystem::create_directories(package.path() / "data");
-    std::ofstream(package.path() / "main.ryo") << R"ryo(import "data" as d
-func main() { d.Secret{} }
+    std::ofstream(package.path() / "main.ryo") << R"ryo(import "data" as d;
+func main() { d.Secret{}; }
 )ryo";
     std::ofstream(package.path() / "data" / "secret.ryo") << R"ryo(private type Secret struct {}
 )ryo";
@@ -1927,12 +1927,12 @@ TEST_CASE("module import cycles are rejected")
 {
     TemporaryPackage package;
     std::filesystem::create_directories(package.path() / "alpha" / "beta");
-    std::ofstream(package.path() / "main.ryo") << R"ryo(import "alpha"
+    std::ofstream(package.path() / "main.ryo") << R"ryo(import "alpha";
 func main() {}
 )ryo";
-    std::ofstream(package.path() / "alpha" / "alpha.ryo") << R"ryo(import "alpha/beta"
+    std::ofstream(package.path() / "alpha" / "alpha.ryo") << R"ryo(import "alpha/beta";
 )ryo";
-    std::ofstream(package.path() / "alpha" / "beta" / "beta.ryo") << R"ryo(import "alpha"
+    std::ofstream(package.path() / "alpha" / "beta" / "beta.ryo") << R"ryo(import "alpha";
 )ryo";
 
     const auto result = ryo::compiler::Driver { }.compile({
@@ -1948,8 +1948,8 @@ TEST_CASE("a source file cannot import the same module more than once")
 {
     TemporaryPackage package;
     std::filesystem::create_directories(package.path() / "data");
-    std::ofstream(package.path() / "main.ryo") << R"ryo(import "data" as first
-import "data" as second
+    std::ofstream(package.path() / "main.ryo") << R"ryo(import "data" as first;
+import "data" as second;
 func main() {}
 )ryo";
     std::ofstream(package.path() / "data" / "data.ryo") << "";

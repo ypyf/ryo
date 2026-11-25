@@ -62,9 +62,9 @@ literal does not create a Borrow dependency on a local Owner.
 For example:
 
 ```ryo
-var a string = "你好"
-var b string = "\xFF"
-var c string = "\xC3\xA9"
+var a string = "你好";
+var b string = "\xFF";
+var c string = "\xC3\xA9";
 ```
 
 `a` contains the UTF-8 encoding of the two source characters, `b` contains
