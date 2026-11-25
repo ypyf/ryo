@@ -22,6 +22,14 @@ Slot {
 
 Slot roots and projections refer to HIR declarations and canonical types. A Slot's type is the type after applying its projection path. Slots represent addressable storage for initialization, assignment, and reads. Pointer values are SSA values; a dereference through one is represented by an `indirect` Slot root with the pointer SSA value recorded as its address source.
 
+An explicitly address-taken structure literal initializes a temporary Slot
+before the address instruction reads that Slot's address. The Slot's lifetime
+ends with the innermost enclosing lexical block. If that block is a loop body,
+its lifetime ends with the current iteration. Keeping the resulting
+pointer elsewhere does not extend the Slot's lifetime. A zero-sized temporary
+may use a storage-free representation, but its address is non-null and aligned
+while it is live. Lowering does not introduce a heap allocation.
+
 MIR instructions represent constants, reads, value transfer, initialization, assignment, field access, pointer address creation and dereference, structure and enum construction, allocation, calls, conversion, print, and control flow. Every instruction records its result and destination when present, operand IDs, resolved type, effects, and source span. Calls refer to a resolved `FunctionId` and retain the checked call signature. The typed print operation reads its operand and carries output/blocking effects. Its source-level contract is defined in [Print](print.md).
 
 Terminator kinds are:

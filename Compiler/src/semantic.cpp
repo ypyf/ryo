@@ -1,3 +1,4 @@
+#include <format>
 #include <ryo/compiler/core.hpp>
 #include <ryo/compiler/primitives.hpp>
 #include <ryo/compiler/semantic.hpp>
@@ -21,15 +22,9 @@ struct SpanScope {
     ~SpanScope() { active = previous; }
 };
 
-[[nodiscard]] TypeExpr unit_type()
-{
-    return TypeExpr { TypeExpr::Kind::Unit, { }, { }, { } };
-}
+[[nodiscard]] TypeExpr unit_type() { return TypeExpr { TypeExpr::Kind::Unit, { }, { }, { } }; }
 
-[[nodiscard]] TypeExpr never_type()
-{
-    return TypeExpr { TypeExpr::Kind::Never, { }, { }, { } };
-}
+[[nodiscard]] TypeExpr never_type() { return TypeExpr { TypeExpr::Kind::Never, { }, { }, { } }; }
 
 [[nodiscard]] TypeExpr named_type(std::string name)
 {
@@ -70,8 +65,7 @@ struct SpanScope {
     if (expression.kind == Expr::Kind::Index && expression.children.size() == 2) {
         const auto base = type_from_syntax(*expression.children.front());
         const auto argument = type_from_syntax(*expression.children.back());
-        if (!base.has_value() || base->kind != TypeExpr::Kind::Named
-            || !argument.has_value())
+        if (!base.has_value() || base->kind != TypeExpr::Kind::Named || !argument.has_value())
             return std::nullopt;
         auto type = *base;
         type.arguments.push_back(*argument);
@@ -91,25 +85,22 @@ struct SpanScope {
 [[nodiscard]] std::optional<llvm::APInt> integer_constant(const Expr &expression)
 {
     if (expression.kind == Expr::Kind::Integer) {
-        const auto width = static_cast<unsigned>(
-            std::max<std::size_t>(64, expression.value.size() * 4 + 2));
+        const auto width
+            = static_cast<unsigned>(std::max<std::size_t>(64, expression.value.size() * 4 + 2));
         return llvm::APInt(width, llvm::StringRef(expression.value), 10);
     }
-    if (expression.kind == Expr::Kind::Unary
-        && (expression.value == "-" || expression.value == "~")
+    if (expression.kind == Expr::Kind::Unary && (expression.value == "-" || expression.value == "~")
         && expression.children.size() == 1) {
         auto value = integer_constant(*expression.children.front());
         if (value.has_value())
-            return expression.value == "-"
-                ? -value->sext(value->getBitWidth() + 1)
-                : ~value->sext(value->getBitWidth() + 1);
+            return expression.value == "-" ? -value->sext(value->getBitWidth() + 1)
+                                           : ~value->sext(value->getBitWidth() + 1);
     }
     if (expression.kind == Expr::Kind::Binary && expression.children.size() == 2
-        && (expression.value == "+" || expression.value == "-"
-            || expression.value == "*" || expression.value == "/"
-            || expression.value == "%" || expression.value == "&"
-            || expression.value == "|" || expression.value == "^"
-            || expression.value == "<<" || expression.value == ">>")) {
+        && (expression.value == "+" || expression.value == "-" || expression.value == "*"
+            || expression.value == "/" || expression.value == "%" || expression.value == "&"
+            || expression.value == "|" || expression.value == "^" || expression.value == "<<"
+            || expression.value == ">>")) {
         auto left = integer_constant(*expression.children[0]);
         auto right = integer_constant(*expression.children[1]);
         if (!left.has_value() || !right.has_value())
@@ -121,8 +112,8 @@ struct SpanScope {
             if (count > 1'000'000)
                 return std::nullopt;
             return expression.value == "<<"
-                ? std::optional<llvm::APInt> { left->sext(left->getBitWidth()
-                                                       + static_cast<unsigned>(count) + 1)
+                ? std::optional<llvm::APInt> { left
+                          ->sext(left->getBitWidth() + static_cast<unsigned>(count) + 1)
                           .shl(count) }
                 : std::optional<llvm::APInt> { left->ashr(count) };
         }
@@ -136,13 +127,9 @@ struct SpanScope {
         if (expression.value == "-")
             return a - b;
         if (expression.value == "/")
-            return b.isZero()
-                ? std::nullopt
-                : std::optional<llvm::APInt> { a.sdiv(b) };
+            return b.isZero() ? std::nullopt : std::optional<llvm::APInt> { a.sdiv(b) };
         if (expression.value == "%")
-            return b.isZero()
-                ? std::nullopt
-                : std::optional<llvm::APInt> { a.srem(b) };
+            return b.isZero() ? std::nullopt : std::optional<llvm::APInt> { a.srem(b) };
         if (expression.value == "&")
             return a & b;
         if (expression.value == "|")
@@ -173,8 +160,8 @@ unsigned advance_resumes(unsigned states, unsigned count)
 using ExpressionTypes = std::unordered_map<const Expr *, TypeExpr>;
 
 unsigned count_resumes(const Expr &expression, const ExpressionTypes &types);
-ResumeFlow analyze_resumes(const std::vector<StmtPtr> &statements, unsigned initial,
-    const ExpressionTypes &types);
+ResumeFlow analyze_resumes(
+    const std::vector<StmtPtr> &statements, unsigned initial, const ExpressionTypes &types);
 
 unsigned count_resumes(const Expr &expression, const ExpressionTypes &types)
 {
@@ -194,13 +181,12 @@ unsigned count_resumes(const Expr &expression, const ExpressionTypes &types)
     return count;
 }
 
-ResumeFlow analyze_statement_resumes(const Stmt &statement, unsigned initial,
-    const ExpressionTypes &types)
+ResumeFlow analyze_statement_resumes(
+    const Stmt &statement, unsigned initial, const ExpressionTypes &types)
 {
     ResumeFlow result;
-    const auto expression_count = statement.expression
-        ? count_resumes(*statement.expression, types)
-        : 0U;
+    const auto expression_count
+        = statement.expression ? count_resumes(*statement.expression, types) : 0U;
     const auto after_expression = advance_resumes(initial, expression_count);
     if (statement.expression) {
         const auto found = types.find(statement.expression.get());
@@ -264,8 +250,8 @@ ResumeFlow analyze_statement_resumes(const Stmt &statement, unsigned initial,
     return result;
 }
 
-ResumeFlow analyze_resumes(const std::vector<StmtPtr> &statements, unsigned initial,
-    const ExpressionTypes &types)
+ResumeFlow analyze_resumes(
+    const std::vector<StmtPtr> &statements, unsigned initial, const ExpressionTypes &types)
 {
     ResumeFlow result;
     result.normal = initial;
@@ -329,8 +315,7 @@ SemanticResult SemanticAnalyzer::analyze()
     }
     std::unordered_map<const Expr *, HIRValueCategory> expression_categories;
     for (const auto &[expression, type] : expression_types_) {
-        expression_categories.emplace(expression,
-            classify_expression_category(*expression, type));
+        expression_categories.emplace(expression, classify_expression_category(*expression, type));
     }
     std::unordered_map<const Expr *, std::vector<ResolvedHandlerSelection>> selections;
     for (const auto &[expression, resolved] : handle_selections_) {
@@ -339,16 +324,15 @@ SemanticResult SemanticAnalyzer::analyze()
             if (selection.owner == nullptr || selection.declaration == nullptr
                 || selection.entry >= expression->handlers.size())
                 continue;
-            const auto provider = expression_types_.find(
-                expression->handlers[selection.entry].get());
+            const auto provider
+                = expression_types_.find(expression->handlers[selection.entry].get());
             if (provider == expression_types_.end())
                 continue;
             ResolvedHandlerSelection binding;
             binding.effect = selection.effect;
             binding.entry = selection.entry;
             for (const auto &operation : selection.declaration->operations) {
-                const auto handler = handlers_.find(
-                    method_key(provider->second, operation.name));
+                const auto handler = handlers_.find(method_key(provider->second, operation.name));
                 if (handler == handlers_.end())
                     continue;
                 binding.operations.push_back({ operation.name, handler->second.declaration });
@@ -356,15 +340,14 @@ SemanticResult SemanticAnalyzer::analyze()
             bindings.push_back(std::move(binding));
         }
     }
-    auto typed = make_hir_program(files_, expression_types_, integer_constants_,
-        boolean_constants_, expression_categories,
-        expression_type_arguments_, resolved_expressions_, resolved_patterns_,
-        resolved_type_references_, effect_calls_, selections);
+    auto typed = make_hir_program(files_, expression_types_, integer_constants_, boolean_constants_,
+        expression_categories, expression_type_arguments_, resolved_expressions_,
+        resolved_patterns_, resolved_type_references_, effect_calls_, selections);
     return SemanticResult { std::move(diagnostics_), std::move(typed) };
 }
 
-void SemanticAnalyzer::record_type_reference(const TypeExpr &type,
-    const std::vector<std::string> &parameters)
+void SemanticAnalyzer::record_type_reference(
+    const TypeExpr &type, const std::vector<std::string> &parameters)
 {
     if (type.kind == TypeExpr::Kind::Named
         && std::find(parameters.begin(), parameters.end(), type.name) == parameters.end()) {
@@ -428,13 +411,14 @@ void SemanticAnalyzer::record_type_references()
     }
 }
 
-HIRValueCategory SemanticAnalyzer::classify_expression_category(const Expr &expression,
-    const TypeExpr &type) const
+HIRValueCategory SemanticAnalyzer::classify_expression_category(
+    const Expr &expression, const TypeExpr &type) const
 {
     const bool enum_variant = enum_variant_expressions_.contains(&expression);
-    const bool is_location = (expression.kind == Expr::Kind::Name
-                                 && !types_.contains(symbol_key(expression.value, current_file_))
-                                 && !functions_.contains(symbol_key(expression.value, current_file_)))
+    const bool is_location
+        = (expression.kind == Expr::Kind::Name
+              && !types_.contains(symbol_key(expression.value, current_file_))
+              && !functions_.contains(symbol_key(expression.value, current_file_)))
         || (expression.kind == Expr::Kind::Selector && !enum_variant)
         || expression.kind == Expr::Kind::Index
         || (expression.kind == Expr::Kind::Unary && expression.value == "*");
@@ -466,13 +450,13 @@ std::string SemanticAnalyzer::symbol_key(std::string_view name, std::size_t file
         const auto imported = std::find_if(files_[file_index].imports.begin(),
             files_[file_index].imports.end(), [&](const ImportDecl &item) {
                 const auto path = item.path;
-                const auto default_alias = path.substr(path.find_last_of('/') == std::string::npos
-                        ? 0 : path.find_last_of('/') + 1);
+                const auto default_alias = path.substr(
+                    path.find_last_of('/') == std::string::npos ? 0 : path.find_last_of('/') + 1);
                 return item.alias.value_or(default_alias) == alias;
             });
         if (imported != files_[file_index].imports.end()) {
-            owner = imported->resolved_module_path.empty()
-                ? imported->path : imported->resolved_module_path;
+            owner = imported->resolved_module_path.empty() ? imported->path
+                                                           : imported->resolved_module_path;
             return "@" + owner + "::" + std::string(name.substr(separator + 1));
         }
     }
@@ -501,21 +485,18 @@ const SemanticAnalyzer::TypeRef *SemanticAnalyzer::type_ref(const TypeExpr &type
         return &found->second;
     if (type.name.find('.') == std::string::npos) {
         if (const auto found = types_.find(type.name); found != types_.end()
-            && std::ranges::any_of(core_declarations(), [&](const TypeDecl &core) {
-                return &core == found->second.declaration;
-            }))
+            && std::ranges::any_of(core_declarations(),
+                [&](const TypeDecl &core) { return &core == found->second.declaration; }))
             return &found->second;
     }
     return nullptr;
 }
 
-std::string SemanticAnalyzer::method_key(const TypeExpr &receiver,
-    std::string_view name) const
+std::string SemanticAnalyzer::method_key(const TypeExpr &receiver, std::string_view name) const
 {
-    const auto *declaration = receiver.kind == TypeExpr::Kind::Pointer
-        ? receiver.declaration : declaration_for(receiver);
-    auto owner = declaration == nullptr ? symbol_key(receiver_base_name(receiver),
-                                                    current_file_)
+    const auto *declaration = receiver.kind == TypeExpr::Kind::Pointer ? receiver.declaration
+                                                                       : declaration_for(receiver);
+    auto owner = declaration == nullptr ? symbol_key(receiver_base_name(receiver), current_file_)
                                         : type_declaration_key(declaration);
     return owner + "." + std::string(name);
 }
@@ -559,12 +540,14 @@ void SemanticAnalyzer::collect_declarations()
                     const auto key = symbol_key(receiver_name, file_index) + "." + function->name;
                     auto &declarations = function->is_handler ? handlers_ : methods_;
                     if (!declarations.emplace(key, FunctionRef { function, file_index }).second) {
-                        report(file_index, "duplicate " + std::string(function->is_handler ? "handler" : "method") + " `" + function->name + "`");
+                        report(file_index,
+                            "duplicate " + std::string(function->is_handler ? "handler" : "method")
+                                + " `" + function->name + "`");
                     }
                 }
             } else if (function->method_owner.has_value()) {
-                const auto key = symbol_key(function->method_owner->name, file_index)
-                    + "." + function->name;
+                const auto key
+                    = symbol_key(function->method_owner->name, file_index) + "." + function->name;
                 if (!methods_.emplace(key, FunctionRef { function, file_index }).second)
                     report(file_index, "duplicate method `" + function->name + "`", function->span);
             } else {
@@ -614,22 +597,21 @@ void SemanticAnalyzer::validate_declarations()
     }
 }
 
-void SemanticAnalyzer::validate_effect_decl(const EffectDecl &effect,
-    std::size_t file_index)
+void SemanticAnalyzer::validate_effect_decl(const EffectDecl &effect, std::size_t file_index)
 {
-    std::unordered_set<std::string> parameters(effect.parameters.begin(),
-        effect.parameters.end());
+    std::unordered_set<std::string> parameters(effect.parameters.begin(), effect.parameters.end());
     if (parameters.size() != effect.parameters.size())
         report(file_index, "duplicate effect type parameter", effect.span);
     std::unordered_set<std::string> operations;
     for (const auto &operation : effect.operations) {
         if (!operations.insert(operation.name).second)
-            report(file_index, "duplicate effect operation `" + operation.name + "`",
-                operation.span);
+            report(
+                file_index, "duplicate effect operation `" + operation.name + "`", operation.span);
         std::unordered_set<std::string> names;
         for (const auto &parameter : operation.parameters) {
             if (!names.insert(parameter.name).second)
-                report(file_index, "duplicate effect operation parameter `" + parameter.name + "`", parameter.span);
+                report(file_index, "duplicate effect operation parameter `" + parameter.name + "`",
+                    parameter.span);
             validate_type(parameter.type, file_index, effect.parameters);
         }
         if (operation.return_type.has_value())
@@ -727,7 +709,8 @@ void SemanticAnalyzer::validate_type_cycles()
     }
 }
 
-void SemanticAnalyzer::visit_type_declaration(const std::string &name, std::unordered_map<std::string, int> &colors, std::unordered_set<std::string> &reported)
+void SemanticAnalyzer::visit_type_declaration(const std::string &name,
+    std::unordered_map<std::string, int> &colors, std::unordered_set<std::string> &reported)
 {
     auto &color = colors[name];
     if (color == 1) {
@@ -782,8 +765,7 @@ void SemanticAnalyzer::validate_type_decl(const TypeDecl &type, std::size_t file
         report(file_index, "duplicate type parameter");
     }
     if (type.parameter_constraints.size() != type.parameters.size())
-        report(file_index, "type parameter constraints do not match type parameters",
-            type.span);
+        report(file_index, "type parameter constraints do not match type parameters", type.span);
     if (type.kind == TypeDecl::Kind::Struct) {
         for (const auto &field : type.fields) {
             if (!names.insert(field.name).second) {
@@ -835,9 +817,11 @@ void SemanticAnalyzer::validate_func_decl(const FuncDecl &function, std::size_t 
     if (function.type_parameter_constraints.size() != function.type_parameters.size())
         report(file_index, "function type parameter constraints do not match type parameters",
             function.span);
-    if (function.is_handler && (!function.type_parameters.empty() || function.return_type.has_value() || function.uses.has_value()))
-        report(file_index, "handler cannot declare type parameters, a result, or uses",
-            function.span);
+    if (function.is_handler
+        && (!function.type_parameters.empty() || function.return_type.has_value()
+            || function.uses.has_value()))
+        report(
+            file_index, "handler cannot declare type parameters, a result, or uses", function.span);
     if (function.is_handler && function.body.empty())
         report(file_index, "handler body cannot be empty", function.span);
     if (function.method_owner.has_value() && function.external_symbol.has_value())
@@ -873,7 +857,8 @@ void SemanticAnalyzer::validate_func_decl(const FuncDecl &function, std::size_t 
     }
     for (std::size_t index = 0; index < function.type_parameter_constraints.size(); ++index) {
         if (function.type_parameter_constraints[index].has_value()) {
-            validate_type(*function.type_parameter_constraints[index], file_index, generic_parameters, true);
+            validate_type(
+                *function.type_parameter_constraints[index], file_index, generic_parameters, true);
         }
     }
     if (function.receiver.has_value()) {
@@ -895,9 +880,8 @@ void SemanticAnalyzer::validate_func_decl(const FuncDecl &function, std::size_t 
             if (representation_has_field(owner, function.name))
                 report(file_index, "method name conflicts with a structure field", function.span);
             if (owner.kind == TypeDecl::Kind::Enum
-                && std::ranges::any_of(owner.variants, [&](const VariantDecl &variant) {
-                    return variant.name == function.name;
-                }))
+                && std::ranges::any_of(owner.variants,
+                    [&](const VariantDecl &variant) { return variant.name == function.name; }))
                 report(file_index, "method name conflicts with an enum variant", function.span);
         }
         validate_type(*function.method_owner, file_index, generic_parameters);
@@ -933,7 +917,8 @@ void SemanticAnalyzer::validate_func_decl(const FuncDecl &function, std::size_t 
     }
 }
 
-void SemanticAnalyzer::validate_type(const TypeExpr &type, std::size_t file_index, const std::vector<std::string> &parameters, bool constraint_position)
+void SemanticAnalyzer::validate_type(const TypeExpr &type, std::size_t file_index,
+    const std::vector<std::string> &parameters, bool constraint_position)
 {
     if (type.kind == TypeExpr::Kind::Unit) {
         return;
@@ -962,16 +947,15 @@ void SemanticAnalyzer::validate_type(const TypeExpr &type, std::size_t file_inde
         for (const auto &argument : type.arguments)
             validate_type(argument, file_index, parameters, false);
     }
-    const bool is_parameter = std::find(parameters.begin(), parameters.end(), type.name)
-        != parameters.end();
+    const bool is_parameter
+        = std::find(parameters.begin(), parameters.end(), type.name) != parameters.end();
     const auto key = symbol_key(type.name, file_index);
     auto declaration = types_.find(key);
     if (declaration == types_.end() && type.name.find('.') == std::string::npos) {
         const auto core = types_.find(type.name);
         if (core != types_.end()
-            && std::ranges::any_of(core_declarations(), [&](const TypeDecl &candidate) {
-                return &candidate == core->second.declaration;
-            }))
+            && std::ranges::any_of(core_declarations(),
+                [&](const TypeDecl &candidate) { return &candidate == core->second.declaration; }))
             declaration = core;
     }
     if (!is_parameter && declaration == types_.end()) {
@@ -979,10 +963,11 @@ void SemanticAnalyzer::validate_type(const TypeExpr &type, std::size_t file_inde
         if (type.kind == TypeExpr::Kind::Pointer)
             return;
     }
-    if (declaration != types_.end() && declaration->second.declaration->kind == TypeDecl::Kind::Interface
+    if (declaration != types_.end()
+        && declaration->second.declaration->kind == TypeDecl::Kind::Interface
         && !constraint_position) {
-        report(file_index, "interface name may only be used in a constraint or embedding",
-            type.span);
+        report(
+            file_index, "interface name may only be used in a constraint or embedding", type.span);
     }
     if (declaration != types_.end() && declaration->second.declaration->is_private
         && module_key(declaration->second.file_index) != module_key(file_index)) {
@@ -996,22 +981,29 @@ void SemanticAnalyzer::validate_type(const TypeExpr &type, std::size_t file_inde
         if (count == type_parameter_counts_.end()) {
             report(file_index, "type `" + type.name + "` is not parameterized", type.span);
         } else if (count->second != type.arguments.size()) {
-            report(file_index, "wrong number of type arguments for `" + type.name + "`",
-                type.span);
+            report(file_index, "wrong number of type arguments for `" + type.name + "`", type.span);
         } else if (const auto type_decl = declaration; type_decl != types_.end()) {
-            for (std::size_t constraint_index = 0; constraint_index < type_decl->second.declaration->parameter_constraints.size(); ++constraint_index) {
-                const auto &constraint = type_decl->second.declaration->parameter_constraints[constraint_index];
+            for (std::size_t constraint_index = 0;
+                constraint_index < type_decl->second.declaration->parameter_constraints.size();
+                ++constraint_index) {
+                const auto &constraint
+                    = type_decl->second.declaration->parameter_constraints[constraint_index];
                 if (!constraint.has_value() || constraint_index >= type.arguments.size())
                     continue;
-                if (std::find(parameters.begin(), parameters.end(), type.arguments[constraint_index].name)
+                if (std::find(
+                        parameters.begin(), parameters.end(), type.arguments[constraint_index].name)
                     != parameters.end()) {
                     continue;
                 }
-                auto substituted = substitute(*constraint, type_decl->second.declaration->parameters,
-                    type.arguments);
+                auto substituted = substitute(
+                    *constraint, type_decl->second.declaration->parameters, type.arguments);
                 std::unordered_set<std::string> active;
                 if (!satisfies_interface(type.arguments[constraint_index], substituted, active)) {
-                    report(file_index, "type argument for `" + type_decl->second.declaration->parameters[constraint_index] + "` does not satisfy its interface constraint", type.arguments[constraint_index].span);
+                    report(file_index,
+                        "type argument for `"
+                            + type_decl->second.declaration->parameters[constraint_index]
+                            + "` does not satisfy its interface constraint",
+                        type.arguments[constraint_index].span);
                 }
             }
         }
@@ -1026,13 +1018,11 @@ void SemanticAnalyzer::validate_type(const TypeExpr &type, std::size_t file_inde
     std::unordered_set<const TypeDecl *> seen;
     const auto *current = &type;
     while ((current->kind == TypeDecl::Kind::Alias || current->kind == TypeDecl::Kind::NewType)
-        && current->underlying.has_value()
-        && current->underlying->kind == TypeExpr::Kind::Named) {
+        && current->underlying.has_value() && current->underlying->kind == TypeExpr::Kind::Named) {
         if (!seen.insert(current).second) {
             break;
         }
-        const auto found = types_.find(symbol_key(current->underlying->name,
-            type_decl_file(type)));
+        const auto found = types_.find(symbol_key(current->underlying->name, type_decl_file(type)));
         if (found == types_.end() || found->second.declaration == current) {
             break;
         }
@@ -1046,7 +1036,8 @@ void SemanticAnalyzer::validate_type(const TypeExpr &type, std::size_t file_inde
     return representation_decl(type).kind;
 }
 
-[[nodiscard]] bool SemanticAnalyzer::representation_has_field(const TypeDecl &type, std::string_view field_name) const
+[[nodiscard]] bool SemanticAnalyzer::representation_has_field(
+    const TypeDecl &type, std::string_view field_name) const
 {
     const auto &representation = representation_decl(type);
     return std::any_of(representation.fields.begin(), representation.fields.end(),
@@ -1057,9 +1048,8 @@ void SemanticAnalyzer::validate_function_bodies()
 {
     for (std::size_t file_index = 0; file_index < files_.size(); ++file_index) {
         for (const auto &top : files_[file_index].declarations) {
-            if (const auto *function = std::get_if<FuncDecl>(&top.value);
-                function != nullptr && !function->is_handler
-                && !function->external_symbol.has_value()) {
+            if (const auto *function = std::get_if<FuncDecl>(&top.value); function != nullptr
+                && !function->is_handler && !function->external_symbol.has_value()) {
                 check_function(*function, file_index);
             }
         }
@@ -1079,10 +1069,12 @@ void SemanticAnalyzer::validate_effect_contracts()
                     allowed.insert(type_key(effect));
             for (const auto &effect : direct_effects_[function]) {
                 if (!allowed.contains(effect))
-                    report(file_index, "effect `"
-                            + (effect_types_.contains(effect)
-                                    ? effect_types_.at(effect).name : effect)
-                            + "` exceeds uses bound", function->span);
+                    report(file_index,
+                        "effect `"
+                            + (effect_types_.contains(effect) ? effect_types_.at(effect).name
+                                                              : effect)
+                            + "` exceeds uses bound",
+                        function->span);
             }
         }
     }
@@ -1148,9 +1140,8 @@ void SemanticAnalyzer::check_statement(const Stmt &statement)
         if (!is_location(*statement.expression)) {
             report(current_file_, "assignment target is not a location");
         }
-        const auto right = left.has_value()
-            ? infer_expression(*statement.second_expression, &*left)
-            : infer_expression(*statement.second_expression);
+        const auto right = left.has_value() ? infer_expression(*statement.second_expression, &*left)
+                                            : infer_expression(*statement.second_expression);
         if (left.has_value() && right.has_value() && !same_type(*left, *right)) {
             report(current_file_, "assignment types do not match");
         }
@@ -1189,7 +1180,8 @@ void SemanticAnalyzer::check_statement(const Stmt &statement)
     }
 }
 
-[[nodiscard]] bool SemanticAnalyzer::block_can_fall_through(const std::vector<StmtPtr> &statements) const
+[[nodiscard]] bool SemanticAnalyzer::block_can_fall_through(
+    const std::vector<StmtPtr> &statements) const
 {
     bool falls_through = true;
     for (const auto &statement : statements) {
@@ -1227,15 +1219,13 @@ void SemanticAnalyzer::check_statement(const Stmt &statement)
     case Stmt::Kind::Expression:
         if (statement.expression != nullptr) {
             const auto found = expression_types_.find(statement.expression.get());
-            if (found != expression_types_.end()
-                && found->second.kind == TypeExpr::Kind::Never) {
+            if (found != expression_types_.end() && found->second.kind == TypeExpr::Kind::Never) {
                 return false;
             }
         }
         if (statement.second_expression != nullptr) {
             const auto found = expression_types_.find(statement.second_expression.get());
-            if (found != expression_types_.end()
-                && found->second.kind == TypeExpr::Kind::Never) {
+            if (found != expression_types_.end() && found->second.kind == TypeExpr::Kind::Never) {
                 return false;
             }
         }
@@ -1294,8 +1284,7 @@ std::optional<SemanticAnalyzer::EnumPatternInfo> SemanticAnalyzer::check_enum_pa
             matched_type.span);
         return std::nullopt;
     }
-    if (is_local_name(matched_type.name)
-        || find_enum(matched_type) != &enum_type
+    if (is_local_name(matched_type.name) || find_enum(matched_type) != &enum_type
         || (!matched_type.arguments.empty()
             && !same_type(resolve_alias(matched_type), inspected))) {
         report(current_file_, std::string(context) + " enum type does not match the matched value",
@@ -1304,15 +1293,18 @@ std::optional<SemanticAnalyzer::EnumPatternInfo> SemanticAnalyzer::check_enum_pa
     }
     const auto *variant = find_variant(enum_type, pattern.variant);
     if (variant == nullptr) {
-        report(current_file_, "unknown " + std::string(context) + " variant `" + pattern.variant + "`",
+        report(current_file_,
+            "unknown " + std::string(context) + " variant `" + pattern.variant + "`",
             pattern.variant_span);
         return std::nullopt;
     }
     resolved_patterns_.insert_or_assign(&pattern, variant);
-    if (variant->payload.has_value()
-            ? (!pattern.binding.has_value() && !pattern.discard)
-            : (pattern.binding.has_value() || pattern.discard)) {
-        report(current_file_, variant->payload.has_value() ? std::string(context) + " must bind or discard its payload" : std::string(context) + " has no payload to bind or discard",
+    if (variant->payload.has_value() ? (!pattern.binding.has_value() && !pattern.discard)
+                                     : (pattern.binding.has_value() || pattern.discard)) {
+        report(current_file_,
+            variant->payload.has_value()
+                ? std::string(context) + " must bind or discard its payload"
+                : std::string(context) + " has no payload to bind or discard",
             pattern.span);
         return std::nullopt;
     }
@@ -1324,8 +1316,8 @@ std::optional<SemanticAnalyzer::EnumPatternInfo> SemanticAnalyzer::check_enum_pa
 
 void SemanticAnalyzer::check_return(const Stmt &statement)
 {
-    const auto expected = handler_result_type_.value_or(
-        current_function_->return_type.value_or(unit_type()));
+    const auto expected
+        = handler_result_type_.value_or(current_function_->return_type.value_or(unit_type()));
     if (!statement.expression) {
         if (!same_type(expected, unit_type())) {
             report(current_file_, "return expression is required");
@@ -1370,7 +1362,8 @@ void SemanticAnalyzer::check_switch(const Stmt &statement)
     }
 }
 
-std::optional<TypeExpr> SemanticAnalyzer::infer_expression(const Expr &expression, const TypeExpr *expected)
+std::optional<TypeExpr> SemanticAnalyzer::infer_expression(
+    const Expr &expression, const TypeExpr *expected)
 {
     SpanScope span_scope { active_span_, active_span_ };
     active_span_ = expression.span;
@@ -1407,16 +1400,15 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_expression(const Expr &expressio
             ? *expected
             : builtin_type(default_integer_type_, default_integer_type_->name);
         const auto *primitive = core_primitive(*declaration_for(resolve_alias(type)));
-        const auto bits = primitive->layout.pointer_sized ? 64U
-                                                          : *primitive->layout.scalar_bits;
+        const auto bits = primitive->layout.pointer_sized ? 64U : *primitive->layout.scalar_bits;
         const bool valid = *primitive->layout.scalar_signed
             ? constant->isSignedIntN(bits)
             : !constant->isNegative() && constant->isIntN(bits);
         if (!valid)
-            report(current_file_, "integer constant is out of range for `" + type.name + "`", expression.span);
+            report(current_file_, "integer constant is out of range for `" + type.name + "`",
+                expression.span);
         expression_types_.insert_or_assign(&expression, type);
-        integer_constants_.insert_or_assign(&expression,
-            llvm::toString(*constant, 10, true));
+        integer_constants_.insert_or_assign(&expression, llvm::toString(*constant, 10, true));
         return type;
     }
     std::optional<TypeExpr> result;
@@ -1445,8 +1437,8 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_expression(const Expr &expressio
         break;
     case Expr::Kind::Name:
         if (expression.constructed_type.has_value()) {
-            report(current_file_, "slice conversion requires a pointer and a length",
-                expression.span);
+            report(
+                current_file_, "slice conversion requires a pointer and a length", expression.span);
         } else {
             result = infer_name(expression.value);
         }
@@ -1483,8 +1475,7 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_expression(const Expr &expressio
         bool has_never_child = false;
         for (std::size_t index = 0; index < expression.children.size(); ++index) {
             const auto found = expression_types_.find(expression.children[index].get());
-            if (found != expression_types_.end()
-                && found->second.kind == TypeExpr::Kind::Never
+            if (found != expression_types_.end() && found->second.kind == TypeExpr::Kind::Never
                 && (!logical || index == 0)) {
                 has_never_child = true;
                 break;
@@ -1544,8 +1535,7 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_handle(const Expr &expression)
         scopes_.emplace_back();
         check_block(expression.body, false);
         result = unit_type();
-        if (!expression.body.empty()
-            && expression.body.back()->kind == Stmt::Kind::Expression) {
+        if (!expression.body.empty() && expression.body.back()->kind == Stmt::Kind::Expression) {
             const auto found = expression_types_.find(expression.body.back()->expression.get());
             if (found != expression_types_.end())
                 result = found->second;
@@ -1589,8 +1579,8 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_handle(const Expr &expression)
                 disabled_handlers_.emplace_back(&expression, type_key(selected.effect));
                 check_block(handler.body, false);
                 const auto resume_flow = analyze_resumes(handler.body, 1U, expression_types_);
-                const auto exits = resume_flow.normal | resume_flow.breaks
-                    | resume_flow.continues | resume_flow.returns;
+                const auto exits = resume_flow.normal | resume_flow.breaks | resume_flow.continues
+                    | resume_flow.returns;
                 if (exits & 4U)
                     report(current_file_, "handler may resume a continuation more than once",
                         handler.span);
@@ -1601,8 +1591,8 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_handle(const Expr &expression)
                     auto body_result = unit_type();
                     if (!handler.body.empty()
                         && handler.body.back()->kind == Stmt::Kind::Expression) {
-                        const auto body_type = expression_types_.find(
-                            handler.body.back()->expression.get());
+                        const auto body_type
+                            = expression_types_.find(handler.body.back()->expression.get());
                         if (body_type != expression_types_.end())
                             body_result = body_type->second;
                     }
@@ -1632,11 +1622,13 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_resume(const Expr &expression)
     }
     const bool requires_argument = resume_argument_type_->kind != TypeExpr::Kind::Unit;
     if (expression.children.size() != (requires_argument ? 1U : 0U)) {
-        report(current_file_, requires_argument ? "resume requires an operation result" : "resume for a unit operation takes no argument", expression.span);
+        report(current_file_,
+            requires_argument ? "resume requires an operation result"
+                              : "resume for a unit operation takes no argument",
+            expression.span);
     }
     if (!expression.children.empty()) {
-        const auto actual = infer_expression(*expression.children.front(),
-            &*resume_argument_type_);
+        const auto actual = infer_expression(*expression.children.front(), &*resume_argument_type_);
         if (actual.has_value() && !same_type(*actual, *resume_argument_type_))
             report(current_file_, "resume argument type does not match operation result",
                 expression.children.front()->span);
@@ -1663,9 +1655,7 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_name(const std::string &name)
 
 bool SemanticAnalyzer::is_local_name(const std::string &name) const
 {
-    return std::ranges::any_of(scopes_, [&](const auto &scope) {
-        return scope.contains(name);
-    });
+    return std::ranges::any_of(scopes_, [&](const auto &scope) { return scope.contains(name); });
 }
 
 [[nodiscard]] bool SemanticAnalyzer::is_location(const Expr &expression) const
@@ -1705,8 +1695,8 @@ bool SemanticAnalyzer::is_local_name(const std::string &name) const
     return scalar_types_.contains(declaration) ? declaration : nullptr;
 }
 
-[[nodiscard]] bool SemanticAnalyzer::is_scalar_value(const TypeExpr &type,
-    const TypeDecl *kind) const
+[[nodiscard]] bool SemanticAnalyzer::is_scalar_value(
+    const TypeExpr &type, const TypeDecl *kind) const
 {
     return scalar_family(type) == kind;
 }
@@ -1731,26 +1721,25 @@ bool SemanticAnalyzer::is_local_name(const std::string &name) const
     if (found == methods_.end())
         return false;
     const auto &candidate = *found->second.declaration;
-    if (candidate.is_private
-        && module_key(found->second.file_index) != module_key(current_file_))
+    if (candidate.is_private && module_key(found->second.file_index) != module_key(current_file_))
         return false;
     if (candidate.parameters.size() != method.parameters.size())
         return false;
     for (std::size_t index = 0; index < method.parameters.size(); ++index) {
-        const auto candidate_type = substitute(candidate.parameters[index].type,
-            candidate.type_parameters, type.arguments);
+        const auto candidate_type = substitute(
+            candidate.parameters[index].type, candidate.type_parameters, type.arguments);
         if (candidate.parameters[index].variadic != method.parameters[index].variadic
             || !same_type(candidate_type, method.parameters[index].type))
             return false;
     }
-    const auto candidate_return = substitute(candidate.return_type.value_or(unit_type()),
-        candidate.type_parameters, type.arguments);
+    const auto candidate_return = substitute(
+        candidate.return_type.value_or(unit_type()), candidate.type_parameters, type.arguments);
     const auto method_return = method.return_type.value_or(unit_type());
     return same_type(candidate_return, method_return);
 }
 
-[[nodiscard]] bool SemanticAnalyzer::satisfies_interface(const TypeExpr &type,
-    const TypeExpr &constraint, std::unordered_set<std::string> &active) const
+[[nodiscard]] bool SemanticAnalyzer::satisfies_interface(
+    const TypeExpr &type, const TypeExpr &constraint, std::unordered_set<std::string> &active) const
 {
     if (constraint.kind != TypeExpr::Kind::Named)
         return false;
@@ -1767,8 +1756,8 @@ bool SemanticAnalyzer::is_local_name(const std::string &name) const
     for (std::size_t index = 0; index < declaration.parameters.size(); ++index) {
         const auto &parameter_constraint = declaration.parameter_constraints[index];
         if (parameter_constraint.has_value()) {
-            auto substituted = substitute(*parameter_constraint, declaration.parameters,
-                constraint.arguments);
+            auto substituted
+                = substitute(*parameter_constraint, declaration.parameters, constraint.arguments);
             if (!satisfies_interface(constraint.arguments[index], substituted, active))
                 return false;
         }
@@ -1776,11 +1765,12 @@ bool SemanticAnalyzer::is_local_name(const std::string &name) const
     for (const auto &method : declaration.interface_methods) {
         InterfaceMethod substituted = method;
         for (auto &parameter : substituted.parameters) {
-            parameter.type = substitute(parameter.type, declaration.parameters, constraint.arguments);
+            parameter.type
+                = substitute(parameter.type, declaration.parameters, constraint.arguments);
         }
         if (substituted.return_type.has_value()) {
-            substituted.return_type = substitute(*substituted.return_type, declaration.parameters,
-                constraint.arguments);
+            substituted.return_type = substitute(
+                *substituted.return_type, declaration.parameters, constraint.arguments);
         }
         if (!method_satisfies(type, substituted, constraint, active))
             return false;
@@ -1804,8 +1794,8 @@ bool SemanticAnalyzer::is_local_name(const std::string &name) const
     return current_file_;
 }
 
-std::optional<TypeExpr> SemanticAnalyzer::infer_selector(const Expr &expression,
-    const TypeExpr *expected)
+std::optional<TypeExpr> SemanticAnalyzer::infer_selector(
+    const Expr &expression, const TypeExpr *expected)
 {
     if (expression.children.size() != 1) {
         report(current_file_, "invalid selector expression");
@@ -1823,8 +1813,7 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_selector(const Expr &expression,
         enum_name = base.children.front()->value + "." + base.value;
         enum_arguments = base.type_arguments;
     }
-    if (!enum_name.empty()
-        && types_.contains(symbol_key(enum_name, current_file_))
+    if (!enum_name.empty() && types_.contains(symbol_key(enum_name, current_file_))
         && find_enum(named_type_with_arguments(enum_name, enum_arguments)) != nullptr) {
         const auto type_ref = types_.find(symbol_key(enum_name, current_file_));
         if (type_ref != types_.end() && type_ref->second.declaration->is_private
@@ -1832,23 +1821,20 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_selector(const Expr &expression,
             report(current_file_, "private type cannot be referenced from another module");
             return std::nullopt;
         }
-        const auto *enum_type = find_enum(named_type_with_arguments(enum_name,
-            enum_arguments));
-        const auto *variant = enum_type == nullptr
-            ? nullptr
-            : find_variant(*enum_type, expression.value);
+        const auto *enum_type = find_enum(named_type_with_arguments(enum_name, enum_arguments));
+        const auto *variant
+            = enum_type == nullptr ? nullptr : find_variant(*enum_type, expression.value);
         if (enum_type != nullptr && variant != nullptr) {
             resolved_expressions_[&expression].variant = variant;
             enum_variant_expressions_.insert(&expression);
             if (variant->payload.has_value()) {
-                report(current_file_, "variant constructor requires one payload",
-                    expression.span);
+                report(current_file_, "variant constructor requires one payload", expression.span);
                 return std::nullopt;
             }
-            const auto qualified_type = resolve_alias(
-                named_type_with_arguments(enum_name, enum_arguments));
-            return check_variant_call({ enum_type, variant },
-                qualified_type.arguments, { }, expected);
+            const auto qualified_type
+                = resolve_alias(named_type_with_arguments(enum_name, enum_arguments));
+            return check_variant_call(
+                { enum_type, variant }, qualified_type.arguments, { }, expected);
         }
         report(current_file_, "unknown qualified variant");
         return std::nullopt;
@@ -1861,14 +1847,16 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_struct_literal(const Expr &expre
     const auto type_ref = types_.find(symbol_key(expression.value, current_file_));
     if (type_ref == types_.end()
         || representation_kind(*type_ref->second.declaration) != TypeDecl::Kind::Struct) {
-        report(current_file_, "structure type not found: `" + expression.value + "`", expression.span);
+        report(
+            current_file_, "structure type not found: `" + expression.value + "`", expression.span);
         return std::nullopt;
     }
     resolved_expressions_[&expression].type = type_ref->second.declaration;
     const auto &fields = representation_decl(*type_ref->second.declaration).fields;
     if (type_ref->second.declaration->is_private
         && module_key(type_ref->second.file_index) != module_key(current_file_)) {
-        report(current_file_, "private type cannot be constructed from another module", expression.span);
+        report(current_file_, "private type cannot be constructed from another module",
+            expression.span);
         return std::nullopt;
     }
     std::unordered_set<std::string> seen;
@@ -1882,20 +1870,23 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_struct_literal(const Expr &expre
             report(current_file_, "duplicate structure field `" + name + "`", expression.span);
             continue;
         }
-        const auto field = std::find_if(fields.begin(), fields.end(), [&](const auto &item) {
-            return item.name == name;
-        });
+        const auto field = std::find_if(
+            fields.begin(), fields.end(), [&](const auto &item) { return item.name == name; });
         if (field == fields.end()) {
             report(current_file_, "unknown structure field `" + name + "`", expression.span);
             continue;
         }
-        if (field->is_private && module_key(type_decl_file(*type_ref->second.declaration)) != module_key(current_file_)) {
-            report(current_file_, "private field cannot be initialized from another module", expression.span);
+        if (field->is_private
+            && module_key(type_decl_file(*type_ref->second.declaration))
+                != module_key(current_file_)) {
+            report(current_file_, "private field cannot be initialized from another module",
+                expression.span);
             continue;
         }
         const auto actual = infer_expression(*expression.children[index], &field->type);
         if (actual.has_value() && !same_type(*actual, field->type)) {
-            report(current_file_, "structure field type does not match", expression.children[index]->span);
+            report(current_file_, "structure field type does not match",
+                expression.children[index]->span);
         }
     }
     if (seen.size() != fields.size()) {
@@ -1931,7 +1922,8 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_unary(const Expr &expression)
     }
     if (expression.value == "&") {
         const auto &operand = *expression.children.front();
-        if (!is_location(operand) || child->kind == TypeExpr::Kind::Never) {
+        if ((!is_location(operand) && operand.kind != Expr::Kind::StructLiteral)
+            || child->kind == TypeExpr::Kind::Never) {
             report(current_file_, "address-of requires an addressable location");
             return std::nullopt;
         }
@@ -1964,11 +1956,10 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_binary(const Expr &expression)
     if (expression.value == "==" || expression.value == "!=") {
         const auto &left_expression = *expression.children[0];
         const auto &right_expression = *expression.children[1];
-        if (left_expression.kind == Expr::Kind::Null
-            && right_expression.kind != Expr::Kind::Null) {
+        if (left_expression.kind == Expr::Kind::Null && right_expression.kind != Expr::Kind::Null) {
             const auto right = infer_expression(right_expression);
-            const auto left = right.has_value()
-                    && resolve_alias(*right).kind == TypeExpr::Kind::Pointer
+            const auto left
+                = right.has_value() && resolve_alias(*right).kind == TypeExpr::Kind::Pointer
                 ? infer_expression(left_expression, &*right)
                 : infer_expression(left_expression);
             if (!left.has_value() || !right.has_value())
@@ -1977,11 +1968,10 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_binary(const Expr &expression)
                 report(current_file_, "equality operands must have the same type");
             return builtin_type(bool_type_, bool_type_->name);
         }
-        if (right_expression.kind == Expr::Kind::Null
-            && left_expression.kind != Expr::Kind::Null) {
+        if (right_expression.kind == Expr::Kind::Null && left_expression.kind != Expr::Kind::Null) {
             const auto left = infer_expression(left_expression);
-            const auto right = left.has_value()
-                    && resolve_alias(*left).kind == TypeExpr::Kind::Pointer
+            const auto right
+                = left.has_value() && resolve_alias(*left).kind == TypeExpr::Kind::Pointer
                 ? infer_expression(right_expression, &*left)
                 : infer_expression(right_expression);
             if (!left.has_value() || !right.has_value())
@@ -2002,8 +1992,8 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_binary(const Expr &expression)
     } else {
         left = infer_expression(*expression.children[0]);
         right = infer_expression(*expression.children[1],
-            left.has_value() && right_constant && is_integer_type(*left)
-                    && expression.value != "<<" && expression.value != ">>"
+            left.has_value() && right_constant && is_integer_type(*left) && expression.value != "<<"
+                    && expression.value != ">>"
                 ? &*left
                 : nullptr);
     }
@@ -2012,18 +2002,15 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_binary(const Expr &expression)
     }
     if (expression.value == "&&" || expression.value == "||") {
         if ((left->kind != TypeExpr::Kind::Never && !is_scalar_value(*left, bool_type_))
-            || (right->kind != TypeExpr::Kind::Never
-                && !is_scalar_value(*right, bool_type_))) {
+            || (right->kind != TypeExpr::Kind::Never && !is_scalar_value(*right, bool_type_))) {
             report(current_file_, "logical operators require `bool` operands");
         }
         return builtin_type(bool_type_, bool_type_->name);
     }
     if (expression.value == "+" || expression.value == "-" || expression.value == "*"
-        || expression.value == "/" || expression.value == "%"
-        || expression.value == "&" || expression.value == "|"
-        || expression.value == "^") {
-        if (!is_integer_type(*left) || !is_integer_type(*right)
-            || !same_type(*left, *right))
+        || expression.value == "/" || expression.value == "%" || expression.value == "&"
+        || expression.value == "|" || expression.value == "^") {
+        if (!is_integer_type(*left) || !is_integer_type(*right) || !same_type(*left, *right))
             report(current_file_, "arithmetic operands must have the same integer type");
         return *left;
     }
@@ -2045,8 +2032,7 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_binary(const Expr &expression)
     }
     if (expression.value == "<" || expression.value == "<=" || expression.value == ">"
         || expression.value == ">=") {
-        if (!is_integer_type(*left) || !is_integer_type(*right)
-            || !same_type(*left, *right))
+        if (!is_integer_type(*left) || !is_integer_type(*right) || !same_type(*left, *right))
             report(current_file_, "ordering operands must have the same integer type");
         return builtin_type(bool_type_, bool_type_->name);
     }
@@ -2054,7 +2040,8 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_binary(const Expr &expression)
     return std::nullopt;
 }
 
-std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, const TypeExpr *expected)
+std::optional<TypeExpr> SemanticAnalyzer::infer_call(
+    const Expr &expression, const TypeExpr *expected)
 {
     if (expression.children.empty()) {
         report(current_file_, "invalid call expression");
@@ -2069,15 +2056,13 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
     if (callee.kind == Expr::Kind::Name
         && (callee.value == "sizeof" || callee.value == "alignof")) {
         if (!callee.type_arguments.empty() || arguments.size() != 1) {
-            report(current_file_, "layout query requires one type argument",
-                expression.span);
+            report(current_file_, "layout query requires one type argument", expression.span);
             return std::nullopt;
         }
         const auto &argument = *arguments.front();
         const auto type_argument = type_from_syntax(argument);
         if (!type_argument.has_value()) {
-            report(current_file_, "layout query argument is not a type",
-                argument.span);
+            report(current_file_, "layout query argument is not a type", argument.span);
             return std::nullopt;
         }
         validate_type(*type_argument, current_file_,
@@ -2106,8 +2091,8 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
         }
         const auto source = infer_expression(*arguments.front());
         if (source.has_value() && resolve_alias(*source).kind != TypeExpr::Kind::Pointer)
-            report(current_file_, "`ptr_cast` requires a pointer argument",
-                arguments.front()->span);
+            report(
+                current_file_, "`ptr_cast` requires a pointer argument", arguments.front()->span);
         return callee.type_arguments.front();
     }
 
@@ -2172,7 +2157,9 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
             auto type_arguments = callee.type_arguments;
             if (type_arguments.empty() && !function->second.declaration->type_parameters.empty()) {
                 type_arguments.resize(function->second.declaration->type_parameters.size());
-                for (std::size_t index = 0; index < std::min(arguments.size(), function->second.declaration->parameters.size()); ++index) {
+                for (std::size_t index = 0; index
+                    < std::min(arguments.size(), function->second.declaration->parameters.size());
+                    ++index) {
                     const auto actual = infer_expression(*arguments[index]);
                     if (actual.has_value()) {
                         auto pattern = function->second.declaration->parameters[index].type;
@@ -2182,8 +2169,8 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
                     }
                 }
                 if (std::ranges::any_of(type_arguments, [](const auto &type) {
-                        return type.kind == TypeExpr::Kind::Named
-                            && type.name.empty() && type.arguments.empty();
+                        return type.kind == TypeExpr::Kind::Named && type.name.empty()
+                            && type.arguments.empty();
                     })) {
                     report(current_file_, "cannot infer function type arguments");
                     type_arguments.clear();
@@ -2192,20 +2179,19 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
             if (!callee.type_arguments.empty()) {
                 for (const auto &type_argument : type_arguments)
                     validate_type(type_argument, current_file_,
-                        current_function_ == nullptr
-                            ? std::vector<std::string> { }
-                            : current_function_->type_parameters);
+                        current_function_ == nullptr ? std::vector<std::string> { }
+                                                     : current_function_->type_parameters);
             }
-            const auto result = check_function_call(*function->second.declaration,
-                arguments, type_arguments);
+            const auto result
+                = check_function_call(*function->second.declaration, arguments, type_arguments);
             if (type_arguments.size() == function->second.declaration->type_parameters.size()) {
                 expression_type_arguments_[&expression] = type_arguments;
             }
             if (function->second.declaration->uses.has_value()
                 && type_arguments.size() == function->second.declaration->type_parameters.size()) {
                 for (const auto &effect : *function->second.declaration->uses)
-                    require_effect(substitute(effect,
-                                       function->second.declaration->type_parameters, type_arguments),
+                    require_effect(substitute(effect, function->second.declaration->type_parameters,
+                                       type_arguments),
                         expression.span);
             }
             return result;
@@ -2241,13 +2227,11 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
     if (callee.kind == Expr::Kind::Name && is_conversion_name(callee.value)) {
         const auto *type_declaration = type_ref(named_type(callee.value));
         if (type_declaration == nullptr) {
-            report(current_file_, "unknown conversion type `" + callee.value + "`",
-                callee.span);
+            report(current_file_, "unknown conversion type `" + callee.value + "`", callee.span);
             return std::nullopt;
         }
         resolved_expressions_[&callee].type = type_declaration->declaration;
-        auto target = builtin_type(type_declaration->declaration,
-            callee.value);
+        auto target = builtin_type(type_declaration->declaration, callee.value);
         if (arguments.size() != 1) {
             report(current_file_, "scalar conversion requires one argument");
         } else {
@@ -2271,18 +2255,16 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
         const auto effect_name = base.kind == Expr::Kind::Name ? base.value
             : qualified_effect ? base.children.front()->value + "." + base.value
                                : std::string { };
-        if (qualified_effect
-            && !(base.kind == Expr::Kind::Name && is_local_name(base.value))) {
+        if (qualified_effect && !(base.kind == Expr::Kind::Name && is_local_name(base.value))) {
             const auto effect = effects_.find(symbol_key(effect_name, current_file_));
             if (effect != effects_.end()) {
                 const auto &declaration = *effect->second.declaration;
-            if (declaration.is_private
-                && module_key(effect->second.file_index) != module_key(current_file_))
+                if (declaration.is_private
+                    && module_key(effect->second.file_index) != module_key(current_file_))
                     report(current_file_, "private effect cannot be called from another module",
                         expression.span);
                 if (base.type_arguments.size() != declaration.parameters.size()) {
-                    report(current_file_, "wrong number of effect type arguments",
-                        base.span);
+                    report(current_file_, "wrong number of effect type arguments", base.span);
                     return std::nullopt;
                 }
                 const auto operation = std::find_if(declaration.operations.begin(),
@@ -2294,8 +2276,8 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
                         callee.span);
                     return std::nullopt;
                 }
-                auto instantiated = named_type_with_arguments(declaration.name,
-                    base.type_arguments);
+                auto instantiated
+                    = named_type_with_arguments(declaration.name, base.type_arguments);
                 instantiated.effect_declaration = &declaration;
                 effect_calls_[&expression] = instantiated;
                 check_argument_count(arguments, operation->parameters.size());
@@ -2310,8 +2292,8 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
                 }
                 require_effect(instantiated, expression.span);
                 return operation->return_type.has_value()
-                    ? substitute(*operation->return_type, declaration.parameters,
-                          base.type_arguments)
+                    ? substitute(
+                          *operation->return_type, declaration.parameters, base.type_arguments)
                     : unit_type();
             }
         }
@@ -2326,8 +2308,7 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
             enum_name = base.children.front()->value + "." + base.value;
             enum_arguments = base.type_arguments;
         }
-        if (!enum_name.empty()
-            && types_.contains(symbol_key(enum_name, current_file_))
+        if (!enum_name.empty() && types_.contains(symbol_key(enum_name, current_file_))
             && find_enum(named_type_with_arguments(enum_name, enum_arguments)) != nullptr) {
             const auto type_ref = types_.find(symbol_key(enum_name, current_file_));
             if (type_ref != types_.end() && type_ref->second.declaration->is_private
@@ -2345,11 +2326,11 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
                             callee.span);
                         return std::nullopt;
                     }
-                    const auto qualified_type = resolve_alias(
-                        named_type_with_arguments(enum_name, enum_arguments));
+                    const auto qualified_type
+                        = resolve_alias(named_type_with_arguments(enum_name, enum_arguments));
                     resolved_expressions_[&callee].variant = variant;
-                    return check_variant_call({ enum_type, variant },
-                        qualified_type.arguments, arguments, expected);
+                    return check_variant_call(
+                        { enum_type, variant }, qualified_type.arguments, arguments, expected);
                 }
             }
         }
@@ -2377,24 +2358,26 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
                     }
                     resolved_expressions_[&callee].function = method->second.declaration;
                     if (!callee.type_arguments.empty()) {
-                        report(current_file_, "methods cannot declare type parameters", callee.span);
+                        report(
+                            current_file_, "methods cannot declare type parameters", callee.span);
                         return std::nullopt;
                     }
-                    const auto result = check_function_call(*method->second.declaration,
-                        arguments, enum_arguments);
+                    const auto result = check_function_call(
+                        *method->second.declaration, arguments, enum_arguments);
                     expression_type_arguments_[&expression] = enum_arguments;
                     if (method->second.declaration->uses.has_value())
                         for (const auto &effect : *method->second.declaration->uses)
-                            require_effect(substitute(effect,
-                                method->second.declaration->type_parameters, enum_arguments),
+                            require_effect(
+                                substitute(effect, method->second.declaration->type_parameters,
+                                    enum_arguments),
                                 expression.span);
                     return result;
                 }
             }
         }
         if (base.kind == Expr::Kind::Name && !is_local_name(base.value)) {
-            const auto function = functions_.find(symbol_key(
-                base.value + "." + callee.value, current_file_));
+            const auto function
+                = functions_.find(symbol_key(base.value + "." + callee.value, current_file_));
             if (function != functions_.end()) {
                 if (function->second.declaration->is_private
                     && module_key(function->second.file_index) != module_key(current_file_)) {
@@ -2404,10 +2387,13 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
                 }
                 resolved_expressions_[&callee].function = function->second.declaration;
                 auto type_arguments = callee.type_arguments;
-                if (type_arguments.empty() && !function->second.declaration->type_parameters.empty()) {
+                if (type_arguments.empty()
+                    && !function->second.declaration->type_parameters.empty()) {
                     type_arguments.resize(function->second.declaration->type_parameters.size());
-                    for (std::size_t index = 0; index < std::min(arguments.size(),
-                            function->second.declaration->parameters.size()); ++index) {
+                    for (std::size_t index = 0;
+                        index < std::min(
+                            arguments.size(), function->second.declaration->parameters.size());
+                        ++index) {
                         const auto actual = infer_expression(*arguments[index]);
                         if (actual.has_value()) {
                             auto pattern = function->second.declaration->parameters[index].type;
@@ -2416,31 +2402,30 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
                         }
                     }
                     if (std::ranges::any_of(type_arguments, [](const auto &type) {
-                            return type.kind == TypeExpr::Kind::Named
-                                && type.name.empty() && type.arguments.empty();
+                            return type.kind == TypeExpr::Kind::Named && type.name.empty()
+                                && type.arguments.empty();
                         })) {
-                        report(current_file_, "cannot infer function type arguments",
-                            expression.span);
+                        report(
+                            current_file_, "cannot infer function type arguments", expression.span);
                         type_arguments.clear();
                     }
                 }
                 for (const auto &type_argument : type_arguments)
                     validate_type(type_argument, current_file_,
-                        current_function_ == nullptr
-                            ? std::vector<std::string> { }
-                            : current_function_->type_parameters);
-                const auto result = check_function_call(*function->second.declaration,
-                    arguments, type_arguments);
-                if (type_arguments.size()
-                    == function->second.declaration->type_parameters.size())
+                        current_function_ == nullptr ? std::vector<std::string> { }
+                                                     : current_function_->type_parameters);
+                const auto result
+                    = check_function_call(*function->second.declaration, arguments, type_arguments);
+                if (type_arguments.size() == function->second.declaration->type_parameters.size())
                     expression_type_arguments_[&expression] = type_arguments;
                 if (function->second.declaration->uses.has_value()
                     && type_arguments.size()
                         == function->second.declaration->type_parameters.size()) {
                     for (const auto &effect : *function->second.declaration->uses)
-                        require_effect(substitute(effect,
-                                function->second.declaration->type_parameters,
-                                type_arguments), expression.span);
+                        require_effect(
+                            substitute(effect, function->second.declaration->type_parameters,
+                                type_arguments),
+                            expression.span);
                 }
                 return result;
             }
@@ -2467,10 +2452,12 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
                 expression_type_arguments_[&expression] = type_arguments;
                 if (method_decl.uses.has_value())
                     for (const auto &effect : *method_decl.uses)
-                        require_effect(substitute(effect, method_decl.type_parameters,
-                            type_arguments), expression.span);
+                        require_effect(
+                            substitute(effect, method_decl.type_parameters, type_arguments),
+                            expression.span);
                 if (method_decl.parameters.empty()) {
-                    report(current_file_, "value method call requires a first parameter", expression.span);
+                    report(current_file_, "value method call requires a first parameter",
+                        expression.span);
                     return std::nullopt;
                 }
                 const auto first = substitute(method_decl.parameters.front().type,
@@ -2478,27 +2465,12 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
                 auto pointee = named_type_with_arguments(first.name, first.arguments);
                 pointee.declaration = first.declaration;
                 const bool address = first.kind == TypeExpr::Kind::Pointer
-                    && same_type(pointee, *receiver)
-                    && is_location(*callee.children.front());
-                if (!address && !same_type(first, *receiver))
-                    report(current_file_, "method first argument type does not match", callee.span);
+                    && same_type(pointee, *receiver) && is_location(*callee.children.front());
                 resolved_expressions_[&callee].method_base = address
                     ? ResolvedExpression::MethodBase::Address
                     : ResolvedExpression::MethodBase::Value;
-                check_argument_count(arguments, method_decl.parameters.size() - 1);
-                for (std::size_t index = 0;
-                    index < arguments.size() && index + 1 < method_decl.parameters.size(); ++index) {
-                    const auto parameter = substitute(method_decl.parameters[index + 1].type,
-                        method_decl.type_parameters, type_arguments);
-                    const auto actual = infer_expression(*arguments[index],
-                        &parameter);
-                    if (actual.has_value()
-                        && !same_type(*actual, parameter))
-                        report(current_file_, "function argument type does not match",
-                            arguments[index]->span);
-                }
-                return substitute(method_decl.return_type.value_or(unit_type()),
-                    method_decl.type_parameters, type_arguments);
+                return check_function_call(method_decl, arguments, type_arguments,
+                    std::pair { callee.children.front().get(), address ? first : *receiver });
             }
         }
     }
@@ -2506,21 +2478,20 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_call(const Expr &expression, con
     return std::nullopt;
 }
 
-bool SemanticAnalyzer::implements_effect(const TypeExpr &provider,
-    const EffectDecl &effect, const std::vector<TypeExpr> &arguments) const
+bool SemanticAnalyzer::implements_effect(const TypeExpr &provider, const EffectDecl &effect,
+    const std::vector<TypeExpr> &arguments) const
 {
     for (const auto &operation : effect.operations) {
         const auto found = handlers_.find(method_key(provider, operation.name));
         if (found == handlers_.end())
             return false;
         const auto &method = *found->second.declaration;
-        if (!method.receiver.has_value()
-            || !same_receiver(method.receiver->type, provider)
+        if (!method.receiver.has_value() || !same_receiver(method.receiver->type, provider)
             || method.parameters.size() != operation.parameters.size())
             return false;
         for (std::size_t index = 0; index < operation.parameters.size(); ++index) {
-            const auto expected = substitute(operation.parameters[index].type,
-                effect.parameters, arguments);
+            const auto expected
+                = substitute(operation.parameters[index].type, effect.parameters, arguments);
             if (!same_type(method.parameters[index].type, expected))
                 return false;
         }
@@ -2545,15 +2516,13 @@ std::optional<SemanticAnalyzer::HandlerSelection> SemanticAnalyzer::select_handl
                         && disabled.second == type_key(effect);
                 }))
                 continue;
-            if (!implements_effect(scope->entries[index].type,
-                    *declaration, effect.arguments))
+            if (!implements_effect(scope->entries[index].type, *declaration, effect.arguments))
                 continue;
             if (selected.has_value()) {
                 report(current_file_, "ambiguous handler for effect `" + effect.name + "`", span);
                 return HandlerSelection { };
             }
-            selected = HandlerSelection { scope->expression, effect,
-                declaration, index };
+            selected = HandlerSelection { scope->expression, effect, declaration, index };
         }
         if (selected.has_value())
             return selected;
@@ -2603,9 +2572,8 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_field(const Expr &expression)
     if (base->kind == TypeExpr::Kind::Slice) {
         if (expression.value == "len") {
             const auto found = types_.find("usize");
-            return found == types_.end()
-                ? named_type("usize")
-                : builtin_type(found->second.declaration, "usize");
+            return found == types_.end() ? named_type("usize")
+                                         : builtin_type(found->second.declaration, "usize");
         }
         if (expression.value == "ptr") {
             TypeExpr pointer;
@@ -2659,8 +2627,9 @@ std::optional<TypeExpr> SemanticAnalyzer::infer_index(const Expr &expression)
     return base->arguments.front();
 }
 
-std::optional<TypeExpr> SemanticAnalyzer::check_function_call(const FuncDecl &function, const std::vector<const Expr *> &arguments,
-    const std::vector<TypeExpr> &type_arguments)
+std::optional<TypeExpr> SemanticAnalyzer::check_function_call(const FuncDecl &function,
+    const std::vector<const Expr *> &arguments, const std::vector<TypeExpr> &type_arguments,
+    std::optional<std::pair<const Expr *, TypeExpr>> implicit_first)
 {
     if (type_arguments.size() != function.type_parameters.size()) {
         if (!function.type_parameters.empty())
@@ -2674,7 +2643,8 @@ std::optional<TypeExpr> SemanticAnalyzer::check_function_call(const FuncDecl &fu
                 function.type_parameters, type_arguments);
             std::unordered_set<std::string> active;
             if (!satisfies_interface(type_arguments[index], constraint, active)) {
-                report(current_file_, "function type argument does not satisfy its interface constraint",
+                report(current_file_,
+                    "function type argument does not satisfy its interface constraint",
                     type_arguments[index].span);
             }
         }
@@ -2682,21 +2652,62 @@ std::optional<TypeExpr> SemanticAnalyzer::check_function_call(const FuncDecl &fu
     std::vector<TypeExpr> parameter_types;
     parameter_types.reserve(function.parameters.size());
     for (const auto &parameter : function.parameters) {
-        parameter_types.push_back(substitute(parameter.type, function.type_parameters, type_arguments));
+        parameter_types.push_back(
+            substitute(parameter.type, function.type_parameters, type_arguments));
     }
-    check_argument_count(arguments, function.parameters.size());
-    const auto count = std::min(arguments.size(), parameter_types.size());
+    check_argument_count(arguments,
+        function.parameters.size() - static_cast<std::size_t>(implicit_first.has_value()));
+    const auto count
+        = std::min(arguments.size() + static_cast<std::size_t>(implicit_first.has_value()),
+            parameter_types.size());
+    const auto type_text = [&](const TypeExpr &type, const auto &self) -> std::string {
+        switch (type.kind) {
+        case TypeExpr::Kind::Unit:
+            return "()";
+        case TypeExpr::Kind::Never:
+            return "Never";
+        case TypeExpr::Kind::Slice:
+            return type.arguments.empty() ? "[]<?>" : "[]" + self(type.arguments.front(), self);
+        case TypeExpr::Kind::Pointer:
+            if (type.name.empty() && type.arguments.size() == 1)
+                return "*" + self(type.arguments.front(), self);
+            break;
+        case TypeExpr::Kind::Named:
+            break;
+        }
+        std::string result = type.kind == TypeExpr::Kind::Pointer ? "*" + type.name : type.name;
+        if (!type.arguments.empty()) {
+            result += '[';
+            for (std::size_t index = 0; index < type.arguments.size(); ++index) {
+                if (index != 0)
+                    result += ", ";
+                result += self(type.arguments[index], self);
+            }
+            result += ']';
+        }
+        return result;
+    };
     for (std::size_t index = 0; index < count; ++index) {
         const auto &parameter = parameter_types[index];
-        const auto actual = infer_expression(*arguments[index], &parameter);
+        const auto *argument = implicit_first.has_value() && index == 0
+            ? implicit_first->first
+            : arguments[index - static_cast<std::size_t>(implicit_first.has_value())];
+        const auto actual = implicit_first.has_value() && index == 0
+            ? std::optional<TypeExpr> { implicit_first->second }
+            : infer_expression(*argument, &parameter);
         if (!actual.has_value())
             continue;
-        const bool matches = same_type(*actual, parameter);
-        if (!matches) {
-            report(current_file_, "function argument type does not match");
+        if (!same_type(*actual, parameter)) {
+            const auto expected_text = type_text(parameter, type_text);
+            const auto actual_text = type_text(*actual, type_text);
+            report(current_file_,
+                std::format("argument {} type mismatch: expected `{}`, got `{}`", index + 1,
+                    expected_text, actual_text),
+                argument->span);
         }
     }
-    for (std::size_t index = count; index < arguments.size(); ++index) {
+    for (std::size_t index = count - static_cast<std::size_t>(implicit_first.has_value());
+        index < arguments.size(); ++index) {
         infer_expression(*arguments[index]);
     }
     return function.return_type.has_value()
@@ -2704,7 +2715,8 @@ std::optional<TypeExpr> SemanticAnalyzer::check_function_call(const FuncDecl &fu
         : unit_type();
 }
 
-bool SemanticAnalyzer::check_argument_count(const std::vector<const Expr *> &arguments, std::size_t expected)
+bool SemanticAnalyzer::check_argument_count(
+    const std::vector<const Expr *> &arguments, std::size_t expected)
 {
     if (arguments.size() == expected)
         return true;
@@ -2712,39 +2724,38 @@ bool SemanticAnalyzer::check_argument_count(const std::vector<const Expr *> &arg
     return false;
 }
 
-std::optional<TypeExpr> SemanticAnalyzer::check_variant_call(const VariantRef &reference, const std::vector<TypeExpr> &type_arguments, const std::vector<const Expr *> &arguments, const TypeExpr *expected)
+std::optional<TypeExpr> SemanticAnalyzer::check_variant_call(const VariantRef &reference,
+    const std::vector<TypeExpr> &type_arguments, const std::vector<const Expr *> &arguments,
+    const TypeExpr *expected)
 {
     const auto &variant = *reference.variant;
     const auto &declaration = *reference.enum_declaration;
     std::vector<TypeExpr> resolved_arguments = type_arguments;
     const auto normalized_expected = expected == nullptr ? TypeExpr { } : resolve_alias(*expected);
-    const auto *expected_reference = expected == nullptr
-        ? nullptr : type_ref(normalized_expected);
-    const auto *expected_declaration = expected_reference == nullptr
-        ? nullptr : expected_reference->declaration;
+    const auto *expected_reference = expected == nullptr ? nullptr : type_ref(normalized_expected);
+    const auto *expected_declaration
+        = expected_reference == nullptr ? nullptr : expected_reference->declaration;
     if (resolved_arguments.empty() && expected != nullptr
-        && normalized_expected.kind == TypeExpr::Kind::Named
-        && expected_declaration == &declaration
+        && normalized_expected.kind == TypeExpr::Kind::Named && expected_declaration == &declaration
         && normalized_expected.arguments.size() == declaration.parameters.size()) {
         resolved_arguments = normalized_expected.arguments;
     }
-    if (resolved_arguments.empty() && !declaration.parameters.empty()
-        && variant.payload.has_value() && arguments.size() == 1) {
+    if (resolved_arguments.empty() && !declaration.parameters.empty() && variant.payload.has_value()
+        && arguments.size() == 1) {
         const auto actual = infer_expression(*arguments.front());
         if (actual.has_value()) {
             resolved_arguments.resize(declaration.parameters.size());
-            if (!infer_type_arguments(*variant.payload, *actual, declaration.parameters,
-                    resolved_arguments)) {
+            if (!infer_type_arguments(
+                    *variant.payload, *actual, declaration.parameters, resolved_arguments)) {
                 resolved_arguments.clear();
             }
         }
     }
     if (resolved_arguments.size() != declaration.parameters.size()
-        || std::ranges::any_of(resolved_arguments,
-            [](const TypeExpr &argument) {
-                return argument.kind == TypeExpr::Kind::Named
-                    && argument.name.empty() && argument.arguments.empty();
-            })) {
+        || std::ranges::any_of(resolved_arguments, [](const TypeExpr &argument) {
+               return argument.kind == TypeExpr::Kind::Named && argument.name.empty()
+                   && argument.arguments.empty();
+           })) {
         if (!declaration.parameters.empty()) {
             report(current_file_, "cannot infer enum type arguments");
             return std::nullopt;
@@ -2803,23 +2814,26 @@ bool SemanticAnalyzer::same_receiver(const TypeExpr &receiver, const TypeExpr &v
     return &representation_decl(*reference->declaration);
 }
 
-[[nodiscard]] const VariantDecl *SemanticAnalyzer::find_variant(const TypeDecl &enum_type, std::string_view name) const
+[[nodiscard]] const VariantDecl *SemanticAnalyzer::find_variant(
+    const TypeDecl &enum_type, std::string_view name) const
 {
     const auto found = std::find_if(enum_type.variants.begin(), enum_type.variants.end(),
         [&](const auto &variant) { return variant.name == name; });
     return found == enum_type.variants.end() ? nullptr : &*found;
 }
 
-[[nodiscard]] TypeExpr SemanticAnalyzer::named_type_with_arguments(const std::string &name, const std::vector<TypeExpr> &arguments) const
+[[nodiscard]] TypeExpr SemanticAnalyzer::named_type_with_arguments(
+    const std::string &name, const std::vector<TypeExpr> &arguments) const
 {
     const auto *reference = type_ref(named_type(name));
-    TypeExpr type = reference == nullptr ? named_type(name)
-                                         : builtin_type(reference->declaration, name);
+    TypeExpr type
+        = reference == nullptr ? named_type(name) : builtin_type(reference->declaration, name);
     type.arguments = arguments;
     return type;
 }
 
-[[nodiscard]] TypeExpr SemanticAnalyzer::substitute_payload(const TypeExpr &enum_type, const TypeExpr &payload) const
+[[nodiscard]] TypeExpr SemanticAnalyzer::substitute_payload(
+    const TypeExpr &enum_type, const TypeExpr &payload) const
 {
     const auto normalized = resolve_alias(enum_type);
     const auto *reference = type_ref(normalized);
@@ -2834,7 +2848,8 @@ bool SemanticAnalyzer::same_receiver(const TypeExpr &receiver, const TypeExpr &v
     return substitute(payload, parameters, normalized.arguments);
 }
 
-bool SemanticAnalyzer::infer_type_arguments(const TypeExpr &pattern, const TypeExpr &actual, const std::vector<std::string> &parameters, std::vector<TypeExpr> &arguments) const
+bool SemanticAnalyzer::infer_type_arguments(const TypeExpr &pattern, const TypeExpr &actual,
+    const std::vector<std::string> &parameters, std::vector<TypeExpr> &arguments) const
 {
     if (pattern.kind == TypeExpr::Kind::Pointer && actual.kind == TypeExpr::Kind::Pointer
         && !pattern.name.empty() && pattern.arguments.empty()
@@ -2847,9 +2862,8 @@ bool SemanticAnalyzer::infer_type_arguments(const TypeExpr &pattern, const TypeE
             pointee.name = actual.name;
             pointee.arguments = actual.arguments;
         }
-        const auto index = static_cast<std::size_t>(std::find(parameters.begin(),
-                                                        parameters.end(), pattern.name)
-            - parameters.begin());
+        const auto index = static_cast<std::size_t>(
+            std::find(parameters.begin(), parameters.end(), pattern.name) - parameters.begin());
         if (arguments[index].name.empty() && arguments[index].arguments.empty()) {
             arguments[index] = pointee;
             return true;
@@ -2886,15 +2900,16 @@ bool SemanticAnalyzer::infer_type_arguments(const TypeExpr &pattern, const TypeE
         return false;
     }
     for (std::size_t index = 0; index < pattern.arguments.size(); ++index) {
-        if (!infer_type_arguments(pattern.arguments[index], actual.arguments[index], parameters,
-                arguments)) {
+        if (!infer_type_arguments(
+                pattern.arguments[index], actual.arguments[index], parameters, arguments)) {
             return false;
         }
     }
     return true;
 }
 
-[[nodiscard]] TypeExpr SemanticAnalyzer::substitute(const TypeExpr &type, const std::vector<std::string> &parameters, const std::vector<TypeExpr> &arguments) const
+[[nodiscard]] TypeExpr SemanticAnalyzer::substitute(const TypeExpr &type,
+    const std::vector<std::string> &parameters, const std::vector<TypeExpr> &arguments) const
 {
     if (type.kind == TypeExpr::Kind::Named) {
         const auto parameter = std::find(parameters.begin(), parameters.end(), type.name);
@@ -2937,14 +2952,12 @@ bool SemanticAnalyzer::infer_type_arguments(const TypeExpr &pattern, const TypeE
         if (declaration == nullptr || !seen.insert(declaration).second) {
             break;
         }
-        if (declaration->kind != TypeDecl::Kind::Alias
-            || !declaration->underlying.has_value()) {
+        if (declaration->kind != TypeDecl::Kind::Alias || !declaration->underlying.has_value()) {
             break;
         }
         if (current.arguments.size() != declaration->parameters.size())
             break;
-        current = substitute(*declaration->underlying, declaration->parameters,
-            current.arguments);
+        current = substitute(*declaration->underlying, declaration->parameters, current.arguments);
     }
     return current;
 }
@@ -2954,8 +2967,7 @@ bool SemanticAnalyzer::infer_type_arguments(const TypeExpr &pattern, const TypeE
     if (left.kind == TypeExpr::Kind::Never || right.kind == TypeExpr::Kind::Never) {
         return true;
     }
-    const auto compare = [&](const TypeExpr &a, const TypeExpr &b,
-                             const auto &self) -> bool {
+    const auto compare = [&](const TypeExpr &a, const TypeExpr &b, const auto &self) -> bool {
         if (a.kind != b.kind || a.arguments.size() != b.arguments.size())
             return false;
         if (a.kind == TypeExpr::Kind::Named) {
@@ -2995,10 +3007,9 @@ bool SemanticAnalyzer::infer_type_arguments(const TypeExpr &pattern, const TypeE
     case TypeExpr::Kind::Never:
         return "!";
     case TypeExpr::Kind::Named:
-        key = type.declaration != nullptr ? type_declaration_key(type.declaration)
-            : type.effect_declaration != nullptr
-                ? "effect:" + type.effect_declaration->name
-                : type.name;
+        key = type.declaration != nullptr        ? type_declaration_key(type.declaration)
+            : type.effect_declaration != nullptr ? "effect:" + type.effect_declaration->name
+                                                 : type.name;
         break;
     case TypeExpr::Kind::Pointer:
         key = "*" + type.name;

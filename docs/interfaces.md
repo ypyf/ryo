@@ -115,7 +115,9 @@ expression is evaluated once before the remaining arguments, which are
 evaluated in source order. The value form requires a first parameter. A pointer
 value can use this call form when its type matches that parameter, even though
 the pointer type does not thereby gain the pointee type's method set for
-interface satisfaction.
+interface satisfaction. A structure literal is not an addressable base for
+implicit address-taking: `T{}.method()` does not match a first parameter of
+`*T`; `(&T{}).method()` passes the explicitly obtained pointer.
 
 Method visibility follows the visibility rules for named type members. A
 private method participates in satisfaction only within the module that

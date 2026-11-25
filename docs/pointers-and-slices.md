@@ -10,6 +10,40 @@ reach the structure containing `field`; for example, with `p: ***User`,
 `User.age` field. Field selection performs any remaining dereferences needed
 to reach the structure.
 
+Applying `&` directly to a structure literal, as in `&T{field: value}` or
+`&T{}`, initializes an anonymous temporary `T` object and produces a `*T`
+to that object. Each evaluation creates a temporary; its fields are evaluated
+and initialized once in the usual order. The temporary remains alive until
+the end of the innermost lexical block containing the address-of expression.
+If that block is a loop body, its lifetime ends with the current iteration;
+a later iteration evaluates a new temporary. The pointer
+may be copied, passed, or returned, but none of these operations extends the
+temporary's lifetime. Access through it after the lifetime ends is undefined
+behavior. This rule does not implicitly allocate heap storage or make other
+value expressions addressable.
+
+```ryo
+type Cell struct { value i32 }
+
+func read_cell() i32 {
+    p := &Cell{value: 1};
+    p.value = 2;
+    return p.value;
+}
+```
+
+The temporary in `read_cell` remains alive through the return expression.
+If a function instead returns a pointer to such a temporary, the object dies
+when its containing function block ends; dereferencing the returned pointer
+is undefined behavior.
+
+For a zero-sized `T`, `&T{}` still creates a live logical `T` object and
+produces a non-null, suitably aligned pointer that may be accessed while the
+temporary is alive. No object bytes need be stored or accessed. Distinct
+zero-sized temporaries need not have distinct addresses. This pointer is
+different from the non-object pointer produced by taking the address of a
+zero-sized slice element, which cannot be dereferenced.
+
 `nil` is an untyped null pointer literal. An expected pointer type `*T` gives
 it that type, including in initialization, argument, and return contexts. In
 a pointer equality comparison, the other operand supplies the type. Without
@@ -38,8 +72,9 @@ Reading or writing through `*T` requires a non-null, correctly aligned pointer
 associated with a live object of the required type, with the access within
 that object. The object must be initialized before a read; a write must
 produce a valid representation for the destination type. An address obtained
-by `&x` can access that object only while it remains alive. Copying, passing,
-and returning a pointer do not extend the object's or allocation's lifetime.
+by `&x` or `&T{...}` can access that object only while it remains alive.
+Copying, passing, and returning a pointer do not extend the object's or
+allocation's lifetime.
 Violating these requirements is undefined behavior. `&*p` evaluates the
 dereference before taking its address and has the same requirements as `*p`.
 The static checking behavior is defined in

@@ -19,7 +19,8 @@ public:
     TemporaryPackage()
     {
         path_ = std::filesystem::temp_directory_path()
-            / ("ryo-semantic-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            / ("ryo-semantic-test-"
+                + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         std::filesystem::create_directories(path_);
         std::ofstream(path_ / "ryo.toml") << "name = \"semantic-test\"\n";
     }
@@ -42,9 +43,11 @@ std::optional<std::vector<ryo::compiler::SemanticDiagnostic>> effect_diagnostics
     std::string_view source)
 {
     const auto lexed = ryo::compiler::Lexer { }.lex(source);
-    if (!lexed.diagnostics.empty()) return std::nullopt;
+    if (!lexed.diagnostics.empty())
+        return std::nullopt;
     auto parsed = ryo::compiler::parse(lexed.tokens);
-    if (!parsed.source.has_value()) return std::nullopt;
+    if (!parsed.source.has_value())
+        return std::nullopt;
     std::vector<ryo::compiler::SourceFile> files;
     files.push_back(std::move(*parsed.source));
     return ryo::compiler::SemanticAnalyzer { files }.analyze().diagnostics;
@@ -53,12 +56,11 @@ std::optional<std::vector<ryo::compiler::SemanticDiagnostic>> effect_diagnostics
 TEST_CASE("unknown type diagnostics point to the type name")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo")
-                << "type User struct {\n"
-        << "\tid int,\n"
-        << "\tname string,\n"
-        << "}\n"
-        << "func main() {}\n";
+    std::ofstream(package.path() / "main.ryo") << "type User struct {\n"
+                                               << "\tid int,\n"
+                                               << "\tname string,\n"
+                                               << "}\n"
+                                               << "func main() {}\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
         .project_directory = package.path(),
@@ -78,9 +80,8 @@ func identity[T](value T) T { return value ;}
 func main() { value := identity[Missing](1) ;}
 )");
     REQUIRE(diagnostics.has_value());
-    CHECK(std::ranges::any_of(*diagnostics, [](const auto &diagnostic) {
-        return diagnostic.message == "unknown type `Missing`";
-    }));
+    CHECK(std::ranges::any_of(*diagnostics,
+        [](const auto &diagnostic) { return diagnostic.message == "unknown type `Missing`"; }));
 }
 
 TEST_CASE("nil receives its pointer type from an expected type")
@@ -168,14 +169,14 @@ func main() { read() with { Answer{number: 41} }; }
     INFO(verification_messages);
     REQUIRE(mir_verification.valid());
 
-    const auto read = std::ranges::find_if(mir.functions,
-        [](const auto &function) { return function.name == "read"; });
+    const auto read = std::ranges::find_if(
+        mir.functions, [](const auto &function) { return function.name == "read"; });
     REQUIRE(read != mir.functions.end());
     REQUIRE(read->effect_bounds.size() == 1);
     CHECK(mir.types[read->effect_bounds.front()].expression.name == "Ask");
 
-    const auto main = std::ranges::find_if(mir.functions,
-        [](const auto &function) { return function.name == "main"; });
+    const auto main = std::ranges::find_if(
+        mir.functions, [](const auto &function) { return function.name == "main"; });
     REQUIRE(main != mir.functions.end());
     const ryo::compiler::MirInstruction *begin = nullptr;
     for (const auto &block : main->blocks)
@@ -189,9 +190,8 @@ func main() { read() with { Answer{number: 41} }; }
     CHECK(binding.entry == 0);
     REQUIRE(binding.operations.size() == 1);
     CHECK(binding.operations.front().name == "value");
-    const auto handler = std::ranges::find_if(mir.functions, [&](const auto &function) {
-        return function.id == binding.operations.front().function;
-    });
+    const auto handler = std::ranges::find_if(mir.functions,
+        [&](const auto &function) { return function.id == binding.operations.front().function; });
     REQUIRE(handler != mir.functions.end());
     CHECK(handler->name == "value");
 
@@ -285,9 +285,8 @@ func main() { print(read() with { Answer{} }); }
 TEST_CASE("generic payloadless variants need an expected type or type arguments")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo")
-                << "type Maybe[T] enum { None, Some(T) }\n"
-        << "func main() { value := Maybe.None; }\n";
+    std::ofstream(package.path() / "main.ryo") << "type Maybe[T] enum { None, Some(T) }\n"
+                                               << "func main() { value := Maybe.None; }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
         .project_directory = package.path(),
@@ -300,9 +299,8 @@ TEST_CASE("generic payloadless variants need an expected type or type arguments"
 TEST_CASE("an enum variant is a value rather than an assignment location")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo")
-                << "type Choice enum { Empty }\n"
-        << "func main() { Choice.Empty = Choice.Empty; }\n";
+    std::ofstream(package.path() / "main.ryo") << "type Choice enum { Empty }\n"
+                                               << "func main() { Choice.Empty = Choice.Empty; }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
         .project_directory = package.path(),
@@ -316,7 +314,7 @@ TEST_CASE("an invalid switch pattern reports an error without crashing")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
-                << "type Choice enum { Empty }\n"
+        << "type Choice enum { Empty }\n"
         << "func main() { switch Choice.Empty { case Choice.Empty(value): return; } }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
@@ -331,8 +329,9 @@ TEST_CASE("a payload variant cannot be matched without binding or discard")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
-                << "type Choice enum { Value(i64), Empty }\n"
-        << "func main() { switch Choice.Value(1) { case Choice.Value: return; case Choice.Empty: return; } }\n";
+        << "type Choice enum { Value(i64), Empty }\n"
+        << "func main() { switch Choice.Value(1) { case Choice.Value: return; case Choice.Empty: "
+           "return; } }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
         .project_directory = package.path(),
@@ -346,7 +345,7 @@ TEST_CASE("interfaces compare all explicit method parameters")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
-                << "type Readable interface { Read(value Item) string; }\n"
+        << "type Readable interface { Read(value Item) string; }\n"
         << "type Item struct { value i64 }\n"
         << "func Item.Read(value Item) string { return \"x\"; }\n"
         << "func use[T: Readable](value T) {}\n"
@@ -374,9 +373,48 @@ func main() {
 }
 )");
     REQUIRE(diagnostics.has_value());
-    CHECK(std::ranges::count_if(*diagnostics, [](const auto &diagnostic) {
-        return diagnostic.message == "method first argument type does not match";
-    }) == 2);
+    REQUIRE(diagnostics->size() == 2);
+    CHECK((*diagnostics)[0].message == "argument 1 type mismatch: expected `*Box`, got `Box`");
+    CHECK((*diagnostics)[1].message == "argument 1 type mismatch: expected `Box`, got `*Box`");
+}
+
+TEST_CASE("structure literal method calls require explicit address-of")
+{
+    const auto diagnostics = effect_diagnostics(R"(
+type Box struct {}
+func Box.pointer(self *Box) {}
+func main() { Box{}.pointer(); }
+)");
+    REQUIRE(diagnostics.has_value());
+    CHECK(std::ranges::any_of(*diagnostics, [](const auto &diagnostic) {
+        return diagnostic.message == "argument 1 type mismatch: expected `*Box`, got `Box`";
+    }));
+}
+
+TEST_CASE("function and method calls report the same argument mismatches")
+{
+    const auto diagnostics = effect_diagnostics(R"(
+type Box struct {}
+func use(value *Box, count i64) {}
+func Box.use(value *Box, count i64) {}
+func main() {
+    use(Box{}, true);
+    Box.use(Box{}, true);
+    Box{}.use(true);
+    box := Box{};
+    box.use(1);
+}
+)");
+    REQUIRE(diagnostics.has_value());
+    REQUIRE(diagnostics->size() == 6);
+    for (std::size_t index = 0; index < diagnostics->size(); index += 2) {
+        CHECK((*diagnostics)[index].message
+            == "argument 1 type mismatch: expected `*Box`, got `Box`");
+        CHECK((*diagnostics)[index + 1].message
+            == "argument 2 type mismatch: expected `i64`, got `bool`");
+        CHECK(
+            (*diagnostics)[index].span.begin_offset < (*diagnostics)[index + 1].span.begin_offset);
+    }
 }
 
 TEST_CASE("slice types support nested elements, fields, indexing, and assignment")
@@ -433,9 +471,8 @@ func invalid(value i32) i32 { return value[0] ;}
 func main() {}
 )");
     REQUIRE(diagnostics.has_value());
-    CHECK(std::ranges::any_of(*diagnostics, [](const auto &diagnostic) {
-        return diagnostic.message == "indexing requires a slice";
-    }));
+    CHECK(std::ranges::any_of(*diagnostics,
+        [](const auto &diagnostic) { return diagnostic.message == "indexing requires a slice"; }));
 }
 
 TEST_CASE("slice fields and nested indexing preserve their exact types")
@@ -525,11 +562,12 @@ TEST_CASE("source declarations shadow core type and operation names")
 {
     TemporaryPackage package;
     std::ofstream(package.path() / "main.ryo")
-                << "type i64 struct { value bool }\n"
+        << "type i64 struct { value bool }\n"
         << "type Marker struct { value bool }\n"
         << "func print(value i64) {}\n"
         << "func panic(value i64) {}\n"
-        << "func main() { value := i64{value: true}; marker := Marker{value: false}; print(value); panic(i64{value: false}); }\n";
+        << "func main() { value := i64{value: true}; marker := Marker{value: false}; print(value); "
+           "panic(i64{value: false}); }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
         .project_directory = package.path(),
@@ -541,51 +579,48 @@ TEST_CASE("source declarations shadow core type and operation names")
 TEST_CASE("a shadowed type remains distinct from the literal type")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo")
-                << "type i64 struct { value bool }\n"
-        << "func consume(value i64) {}\n"
-        << "func main() { consume(1); }\n";
+    std::ofstream(package.path() / "main.ryo") << "type i64 struct { value bool }\n"
+                                               << "func consume(value i64) {}\n"
+                                               << "func main() { consume(1); }\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
         .project_directory = package.path(),
     });
 
     REQUIRE_FALSE(result.diagnostics.empty());
-    CHECK(result.diagnostics.front().message.find("argument type does not match")
-        != std::string::npos);
+    CHECK(result.diagnostics.front().message
+        == "argument 1 type mismatch: expected `i64`, got `isize`");
 }
 
 TEST_CASE("interface constraints reject a pure recursive cycle")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo")
-                << "type A[T: B[T]] interface {}\n"
-        << "type B[T: A[T]] interface {}\n"
-        << "func main() {}\n";
+    std::ofstream(package.path() / "main.ryo") << "type A[T: B[T]] interface {}\n"
+                                               << "type B[T: A[T]] interface {}\n"
+                                               << "func main() {}\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
         .project_directory = package.path(),
     });
 
     REQUIRE_FALSE(result.diagnostics.empty());
-    CHECK(result.diagnostics.front().message.find("interface constraint cycle")
-        != std::string::npos);
+    CHECK(
+        result.diagnostics.front().message.find("interface constraint cycle") != std::string::npos);
 }
 
 TEST_CASE("interface constraints retain a recursive cycle with method requirements")
 {
     TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo")
-                << "type A[T: B[T]] interface { foo() }\n"
-        << "type B[T: A[T]] interface { bar() }\n"
-        << "func main() {}\n";
+    std::ofstream(package.path() / "main.ryo") << "type A[T: B[T]] interface { foo() }\n"
+                                               << "type B[T: A[T]] interface { bar() }\n"
+                                               << "func main() {}\n";
 
     const auto result = ryo::compiler::Driver { }.compile({
         .project_directory = package.path(),
     });
 
-    CHECK(std::none_of(result.diagnostics.begin(), result.diagnostics.end(),
-        [](const auto &diagnostic) {
+    CHECK(std::none_of(
+        result.diagnostics.begin(), result.diagnostics.end(), [](const auto &diagnostic) {
             return diagnostic.message.find("interface constraint cycle") != std::string::npos;
         }));
 }

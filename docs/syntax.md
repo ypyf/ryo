@@ -400,6 +400,10 @@ var absent *Item = nil;
 Pointer expressions use `&` for address-of and `*` for dereference. Pointer
 and slice behavior, including field-selection auto-dereference, is defined in
 [Pointers and Slices](pointers-and-slices.md).
+`&T{...}` takes the address of an anonymous temporary initialized from the
+structure literal. A bare `T{...}` is still a value expression: if a method's
+first parameter is `*T`, `T{...}.method()` does not implicitly take its
+address. Write `(&T{...}).method()` instead.
 `ptr_cast[*T](pointer)` is the built-in explicit conversion to pointer type
 `*T`.
 

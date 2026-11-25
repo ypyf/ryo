@@ -187,8 +187,10 @@ The base expression is evaluated once before remaining arguments. Only in the
 instance-call form, if the first parameter is `*T` and the base is an
 addressable `T`, HIR places `AddressOf(base)` in the first argument position.
 Otherwise it places the base there without adjustment. In particular, a
-pointer base is not implicitly dereferenced for a value parameter. After
-normalization, every argument is checked against the corresponding parameter.
+pointer base is not implicitly dereferenced for a value parameter. A bare
+structure literal does not become an addressable base through method-call
+normalization; `(&T{}).method()` contains an explicit address-of operation.
+After normalization, every argument is checked against the corresponding parameter.
 Method calls contain no separate receiver operand or receiver mode.
 The type-qualified form obtains generic method arguments from the owner type;
 the instance form obtains them from the base type. Both record the substituted
@@ -219,6 +221,12 @@ Panic
 ```
 
 They are not represented as ordinary calls with a source-name callee. Their arity, operand category, result type, and Location requirements are checked before HIR construction completes.
+For `&T{...}`, HIR initializes a temporary `T` location and applies
+`AddressOf` to that location. The temporary is live through the innermost
+enclosing lexical block, including later statements in that block. If that
+block is a loop body, its lifetime ends with the current iteration. No
+implicit heap allocation is introduced. A zero-sized literal has a logical
+temporary object even when its representation requires no object bytes.
 
 ### 4.5 Type Conversion
 
@@ -265,6 +273,10 @@ Projection = field(field_declaration)
 ```
 
 Field selection over a Location appends a `field` projection and produces an expression with category `Location`. Dereferencing a pointer creates an `indirect` root; subsequent field selection appends projections to that root. A field selection on an Owned temporary uses a `temporary` root. `root_type` is the type identified by the root, and `result_type` is the type obtained after applying the complete projection chain.
+
+An explicitly address-taken structure literal uses a `temporary(initializer)`
+root. Materializing this root does not change the value category of a bare
+structure literal or make it eligible for method-call auto-addressing.
 
 `Read` and `AddressOf` take an expression whose category is `Location` and whose payload is a `LocationPath`. An `Assign` destination has the same category and payload requirement. The HIR operands contain the normalized root and projection chain, not an AST selector or unary expression. `Read` produces the loaded value with its resolved type and value category.
 

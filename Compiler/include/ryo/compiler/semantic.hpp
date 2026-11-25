@@ -6,6 +6,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include <ryo/compiler/ir.hpp>
@@ -152,7 +153,8 @@ private:
     std::optional<TypeExpr> infer_field(const Expr &expression);
     std::optional<TypeExpr> check_function_call(const FuncDecl &function,
         const std::vector<const Expr *> &arguments,
-        const std::vector<TypeExpr> &type_arguments = {});
+        const std::vector<TypeExpr> &type_arguments = {},
+        std::optional<std::pair<const Expr *, TypeExpr>> implicit_first = std::nullopt);
     bool check_argument_count(const std::vector<const Expr *> &arguments, std::size_t expected);
     std::optional<TypeExpr> check_variant_call(const VariantRef &reference,
         const std::vector<TypeExpr> &type_arguments,
