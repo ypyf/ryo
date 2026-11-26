@@ -45,15 +45,13 @@ struct LlvmBackendResult {
 
 class LlvmBackend {
 public:
-    explicit LlvmBackend(const MirProgram &program, std::string requested_triple,
-        OptLevel opt_level);
+    explicit LlvmBackend(
+        const MirProgram &program, std::string requested_triple, OptLevel opt_level);
     LlvmBackendResult lower();
     [[nodiscard]] std::optional<std::string> emit_object(const std::filesystem::path &path);
 
 private:
-    enum class ABIKind { Direct,
-        ByVal,
-        SRet };
+    enum class ABIKind { Direct, ByVal, SRet };
 
     enum class TargetABI {
         AArch64,
@@ -83,6 +81,7 @@ private:
         ABIArg result;
         bool has_sret = false;
         bool external = false;
+        bool caller_metadata = false;
     };
 
     std::uint64_t direct_aggregate_limit() const;
@@ -93,27 +92,26 @@ private:
 
     bool target_direct_aggregate(TypeId id);
 
-    ABIArg classify_argument(TypeId id, const MirFunction *function = nullptr, std::optional<SlotId> slot = std::nullopt);
+    ABIArg classify_argument(TypeId id, const MirFunction *function = nullptr,
+        std::optional<SlotId> slot = std::nullopt);
 
     ABIArg classify_result(TypeId id);
 
     FunctionABI function_abi(const MirFunction &function);
 
-    const MirType *semantic_type(TypeId id) const;
+    const HIRType *semantic_type(TypeId id) const;
 
     const TypeLayoutFacts *layout_input(TypeId id) const;
 
-    TypeId pointee_type(TypeId id) const;
+    const HIRField *field_record(TypeId type, DeclarationId declaration) const;
 
-    const MirField *field_record(TypeId type, DeclarationId declaration) const;
-
-    const MirVariant *variant_record(TypeId type, DeclarationId declaration) const;
+    const HIRVariant *variant_record(TypeId type, DeclarationId declaration) const;
 
     std::optional<unsigned> field_index(TypeId type, DeclarationId declaration) const;
 
     std::optional<unsigned> variant_index(TypeId type, DeclarationId declaration) const;
 
-    const MirType *mir_type(TypeId id) const;
+    const HIRType *mir_type(TypeId id) const;
 
     const MirFunction *mir_function(FunctionId id) const;
 
@@ -155,7 +153,6 @@ private:
 
     Function *handler_wrapper(FunctionId handler);
 
-
     Value *constant(TypeId id, std::string_view text);
 
     Value *value(ValueId id, TypeId fallback_type);
@@ -176,17 +173,11 @@ private:
 
     void save_result(const MirInstruction &instruction, Value *result);
 
-    Value *object_value(SlotId slot);
-
-    Value *object_address(SlotId slot);
-
     Value *enum_payload_address(TypeId type, Value *object);
 
     const EnumLayout *enum_layout(TypeId type);
 
     Value *enum_tag_address(TypeId type, Value *object);
-
-    void store_result(const MirInstruction &instruction, Value *result);
 
     void emit_print_bytes(Value *data, Value *length);
 
@@ -202,7 +193,11 @@ private:
 
     Function *print_function(TypeId type, bool nested);
 
-    std::optional<TypeId> find_type_id(const TypeExpr &expression) const;
+    StructType *diagnostic_metadata_type();
+    Value *diagnostic_metadata(const MirInstruction &instruction);
+    Function *test_report_function(const MirFunction &handler);
+    void begin_diagnostic_output();
+    void finish_diagnostic_output();
 
     void lower_instruction(const MirInstruction &instruction);
 
@@ -221,8 +216,6 @@ private:
     Value *continuation_site(const MirContinuationPoint &point);
 
     void propagate_suspension();
-
-    void end_alloca_lifetimes();
 
     const MirProgram &program_;
 
@@ -254,6 +247,10 @@ private:
 
     std::unordered_map<std::uint64_t, Function *> print_functions_;
 
+    std::unordered_map<FunctionId, Function *> test_report_functions_;
+    std::unordered_map<std::string, Constant *> source_metadata_;
+    Value *caller_metadata_ = nullptr;
+
     Value *print_buffer_ = nullptr;
 
     Value *print_position_ = nullptr;
@@ -267,11 +264,6 @@ private:
     std::unordered_map<ValueId, TypeId> value_type_ids_;
 
     std::unordered_map<SlotId, Value *> slots_;
-
-    std::unordered_map<Value *, unsigned> known_enum_variants_;
-
-    std::vector<AllocaInst *> lifetimed_allocas_;
-
 
     std::unordered_map<BlockId, BasicBlock *> blocks_;
 
@@ -308,17 +300,13 @@ private:
 
     std::unordered_map<NodeId, BlockId> handle_end_blocks_;
 
-
     std::unordered_map<std::string, std::size_t> effect_dispatch_slots_;
 
     std::unordered_map<FunctionId, Function *> handler_wrappers_;
 
-
     std::unordered_map<NodeId, Value *> saved_effect_contexts_;
 
     std::unordered_map<NodeId, Value *> active_effect_contexts_;
-
-
 };
 
 } // namespace ryo::compiler

@@ -1,19 +1,15 @@
-import "std/result";
-
-type TestError enum {
-    UnexpectedResult,
+type Failure effect {
+    fail();
 }
 
-func expect(condition bool) result.Result[(), TestError] {
-    if condition == false {
-        return result.Result[(), TestError].Err(TestError.UnexpectedResult);
+func expect(condition bool) uses [Failure] {
+    if !condition {
+        Failure.fail();
     }
-    return result.Result[(), TestError].Ok(());
 }
 
-func expect_eq[T](left T, right T) result.Result[(), TestError] {
-    if left != right {
-        return result.Result[(), TestError].Err(TestError.UnexpectedResult);
+func expect_eq[E, T](expected E, actual T) uses [Failure] {
+    if expected != actual {
+        Failure.fail();
     }
-    return result.Result[(), TestError].Ok(());
 }

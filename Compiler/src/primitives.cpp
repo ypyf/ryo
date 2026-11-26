@@ -13,8 +13,8 @@ const std::vector<PrimitiveType> &primitive_types()
         { "u16", { 16U, false }, false, false, false },
         { "u32", { 32U, false }, false, false, false },
         { "u64", { 64U, false }, false, false, false },
-        { "isize", { std::nullopt, true, false, false, false, true }, true, false, false },
-        { "usize", { std::nullopt, false, false, false, false, true }, false, false, false },
+        { "isize", { std::nullopt, true, false, false, true }, true, false, false },
+        { "usize", { std::nullopt, false, false, false, true }, false, false, false },
         { "bool", { 1U, false, true }, false, true, false },
         { "string", { std::nullopt, std::nullopt, false, true }, false, false, true },
     };

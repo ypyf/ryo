@@ -50,7 +50,7 @@ location and compiles it for the selected target and optimization level.
 There is no prebuilt host runtime library to install. `clang` and any target
 SDK remain external toolchain requirements.
 
-For compiler commands and options, see `ryo --help` and the
-[Compiler Contract](docs/compiler-contract.md).
+For compiler commands and options, see `ryo --help`,
+[Modules](docs/modules.md), and [Compiler Design](docs/compiler-design.md).
 The standard library modules are described in the
 [Standard Library](docs/standard-library.md) specification.

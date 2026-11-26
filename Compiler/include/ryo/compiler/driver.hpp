@@ -33,6 +33,7 @@ struct CompileOptions {
     std::filesystem::path output;
     EmitKind emit = EmitKind::Executable;
     bool check_unsafe = false;
+    bool test_mode = false;
     OptLevel opt_level = OptLevel::O3;
     std::string target_triple;
     std::filesystem::path sysroot;

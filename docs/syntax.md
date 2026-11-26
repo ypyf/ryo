@@ -15,8 +15,8 @@ top_decl   ::= [ "private" ] ( type_decl | function_decl | extern_func_decl | me
 test_decl  ::= "test" [ identifier | string_lit ] block
 ```
 
-`private` may precede a type (including an enum), type alias, function,
-method, handler, or structure field declaration. It cannot precede an enum
+`private` may precede a type (including an enum), type alias, ordinary or extern
+function, method, handler, or structure field declaration. It cannot precede an enum
 variant. Its visibility is defined in
 [Modules](modules.md).
 
@@ -50,10 +50,10 @@ Reserved keywords are:
 
 ```text
 import as private type struct enum interface effect func if else while break continue switch case test
-return var discard true false nil mut handler with resume uses
+return var discard true false nil mut handler with resume uses Self extern
 ```
 
-`&`, `*`, `:=`, `=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `+`, `-`, `/`, `%`, `<<`, `>>`, `|`, `^`, `:`, `.`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
+`&`, `*`, `:=`, `=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `+`, `-`, `!`, `~`, `/`, `%`, `<<`, `>>`, `|`, `^`, `:`, `.`, `...`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
 
 The lexer recognizes `;` as an explicit semicolon token. Line breaks are
 whitespace and never create tokens or terminate productions. The lexer never
@@ -77,8 +77,9 @@ independent of line breaks.
 ### 3.1 Type Expressions
 
 ```ebnf
-type_expr      ::= named_type | pointer_type | slice_type | unit_type | function_type
+type_expr      ::= named_type | pointer_type | slice_type | unit_type | function_type | self_type
 named_type     ::= qualified_name [ "[" type_arg_list "]" ]
+self_type      ::= "Self"
 qualified_name ::= identifier [ "." identifier ]
 pointer_type   ::= "*" type_expr
 slice_type     ::= "[" "]" type_expr
@@ -93,10 +94,15 @@ by the modules listed in [Standard Library](standard-library.md).
 An imported declaration may be named with `alias.Name`; import qualification
 is defined in [Modules](modules.md).
 
+`Self` is a type expression in interface method specifications and in the
+signature and body of a named type's method. Its binding and validity rules
+are defined in [Type System Specification](semantic.md) and
+[Interfaces](interfaces.md).
+
 ### 3.2 Structures, Variants, and Type Aliases
 
 ```ebnf
-type_decl       ::= "type" identifier "struct" "{" [ field_decl { "," field_decl } [ "," ] ] "}"
+type_decl       ::= "type" identifier [ type_params ] "struct" "{" [ field_decl { "," field_decl } [ "," ] ] "}"
                   | "type" identifier [ type_params ] "enum" "{" [ variant_decl { "," variant_decl } [ "," ] ] "}"
                   | "type" identifier [ type_params ] "interface" "{" { interface_spec } "}"
                   | "type" identifier [ type_params ] "effect"
@@ -107,7 +113,10 @@ type_params     ::= "[" type_parameter { "," type_parameter } "]"
 type_parameter  ::= identifier [ ":" constraint ]
 constraint      ::= qualified_name [ "[" type_arg_list "]" ]
 interface_spec  ::= method_spec | embedded_interface
-method_spec     ::= identifier "(" [ parameter_list ] ")" [ return_type ] ";"
+method_spec     ::= identifier "(" [ interface_parameter_list ] ")" [ return_type ] ";"
+interface_parameter_list ::= interface_self_parameter [ "," [ parameter_list ] ]
+                           | parameter_list
+interface_self_parameter ::= "self" | "*" "self"
 effect_operation ::= identifier [ type_params ]
                      "(" [ parameter_list ] ")" [ return_type ] ";"
 embedded_interface ::= qualified_name [ "[" type_arg_list "]" ] ";"
@@ -139,10 +148,16 @@ type Option[T] enum {
 
 type ItemOption = Option[Item];
 
-type CloneAlias[T] = Clone[T];
+type EqualAlias[Other] = Equal[Other];
 
-type Clone[T] interface {
-    Clone() T;
+type Readable interface {
+    Read(self) string;
+    ReadPtr(*self) string;
+}
+
+type Equal[Other] interface {
+    Equal(self, other Other) bool;
+    With(other Other) Self;
 }
 
 type Ask effect {
@@ -155,10 +170,8 @@ type Ask effect {
 ```ebnf
 function_decl   ::= "func" identifier [ type_params ] "(" [ parameter_list ] ")"
                     [ return_type ] [ "uses" effect_set ] block
-extern_func_decl ::= "extern" function_signature ";"
-function_signature ::= "func" identifier [ type_params ]
-                       "(" [ parameter_list ] ")"
-                       [ return_type ] [ "uses" effect_set ]
+extern_func_decl ::= "extern" "func" identifier "(" [ parameter_list ] ")"
+                     [ return_type ] [ "uses" effect_set ] ";"
 method_decl     ::= "func" method_owner "." identifier
                     "(" [ parameter_list ] ")" [ return_type ]
                     [ "uses" effect_set ] block
@@ -190,33 +203,44 @@ parameter, in order, as in `func Box[T].get(...)`. Those identifiers are
 available in the method signature and body; they are the owner's type
 parameters, not a second list of method type parameters. A method cannot
 declare type parameters after its name. The method has ordinary explicit
-parameters. The identifier `self` is an ordinary parameter name. Associated
-methods are called as `Type.method(args)`. An instance method may also be
-called as `value.method(args)`. Semantic analysis resolves the leftmost
-expression: a type name selects an associated method, while a value expression
-supplies itself as the first argument. The type-qualified form
-`Type.method(args)` checks only its explicitly written arguments and never
-inserts an address-of or dereference operation. The value form is syntax sugar
-for `Type.method(value, args)`, except that if the first parameter is `*T` and
-`value` is an addressable `T`, it becomes `Type.method(&value, args)`. The base
-is evaluated once before the remaining arguments. If the first parameter is a
-value type and the base is a pointer, the compiler does not implicitly
-dereference it. After this normalization, ordinary argument checking applies,
-including to the first parameter. Interface matching compares every declared
-parameter. A method without parameters can only use the type-qualified call
-form. A method named `init` has no special constructor semantics.
+parameters. In method declarations, `self` is an ordinary parameter name.
+Methods can be called as `Type.method(args)` or `value.method(args)`. The value
+form is a contextual shorthand that supplies the value as the first argument.
+Selecting the method and any automatic address-taking require semantic
+analysis. The type-qualified form has only its written arguments. Call and
+argument rules are defined in [Type System Specification](semantic.md) and
+[Interfaces](interfaces.md).
 
 The `...` parameter form is restricted to the final position by the grammar.
 A parameter list may contain one optional trailing comma, including after a
-variadic parameter. Method and method-set rules are defined in
+variadic parameter. Passing separate values to that parameter is semantic
+shorthand for constructing a temporary slice argument; its typing, evaluation,
+and lifetime rules are defined in
+[Variadic Parameters](pointers-and-slices.md#variadic-parameters). There is no
+call-site slice expansion syntax. Method and method-set rules are defined in
 [Interfaces](interfaces.md).
+Within an interface method specification, a bare `self` or `*self` may appear
+only as the first parameter. These are purely syntactic shorthands for the
+explicit forms `self Self` and `self *Self`, respectively. In every other
+parameter position, `self` is an ordinary identifier and needs an explicit
+type. The forms `self T` and `self *T` are ordinary explicitly typed
+parameters; `Self` adds no implicit method parameter.
 Handler declarations contain one or more operation implementations. Each
-operation uses the same parameter syntax; its result type is determined by the
-enclosing `with` expression. A handler receiver may be written with or without
-a variable name and is passed by value. See
+operation uses the same parameter syntax; its result type is checked against
+the enclosing `with` expression's result type. A handler receiver may be
+written with or without a variable name and is passed by value. Handler bodies
+use ordinary `return`, final expressions, and unit fallthrough; none inserts
+an implicit `resume`. The result constraints and at-most-once resumption rule
+are defined in
 [Effect System](effect-system.md).
 Omitting `uses` on a function, method, or function type and writing `uses []`
 are equivalent: both declare an empty effect bound.
+
+An `extern func` declaration has no type parameter list or body and ends with
+`;`. Its parameter and result types are concrete. It is not syntactic sugar
+for a Ryo function body. Its native symbol, visibility, effect contract,
+and ABI requirements are defined in
+[External Functions](external-functions.md).
 
 ```ryo
 type Vec3 struct {
@@ -235,6 +259,10 @@ func Vec3.init(x i32, y i32, z i32) Vec3 {
 
 func Vec3.dot(self *Vec3, other *Vec3) i32 {
     return self.x * other.x + self.y * other.y + self.z * other.z;
+}
+
+func Vec3.identity(value Self) Self {
+    return value;
 }
 
 func example() i32 {
@@ -277,7 +305,7 @@ statement          ::= local_decl ";"
                      | return_stmt ";"
 local_decl         ::= identifier ":=" expression
 var_decl           ::= "var" identifier type_expr "=" expression
-assignment         ::= location "=" expression
+assignment         ::= expression "=" expression
 if_stmt            ::= "if" expression [ "case" enum_pattern ] block
                        [ "else" ( if_stmt | block ) ]
 while_stmt         ::= "while" expression block
@@ -286,9 +314,6 @@ switch_stmt        ::= "switch" expression "{" { case_clause } "}"
 case_clause        ::= "case" enum_pattern ":" { statement }
 enum_pattern       ::= named_type "." identifier
                         [ "(" ( identifier | "discard" ) ")" ]
-location           ::= identifier { "." identifier }
-                     | "*" unary
-                     | "(" "*" expression ")" "." identifier { "." identifier }
 ```
 
 The grammar has no `default` case or fallthrough statement. Patterns are not
@@ -297,6 +322,10 @@ general expressions.
 `var name Type = expression` declares a local with an explicit type and
 initializer.
 `name := expression` remains the local declaration form whose type is inferred
+from its initializer. The assignment grammar parses an expression on the left;
+semantic checking requires an assignable location, including a variable,
+field, pointer dereference, or slice element. Parsing does not determine
+addressability from a restricted spelling of the left operand.
 
 ## 5. Expressions
 
@@ -316,7 +345,7 @@ comparison       ::= shift { ( "<" | "<=" | ">" | ">=" ) shift }
 shift            ::= additive { ( "<<" | ">>" ) additive }
 additive         ::= multiplicative { ( "+" | "-" ) multiplicative }
 multiplicative   ::= unary { ( "*" | "/" | "%" ) unary }
-unary            ::= ( "-" | "!" | "&" | "*" ) unary | postfix
+unary            ::= ( "-" | "!" | "~" | "&" | "*" ) unary | postfix
 postfix          ::= primary { selector_suffix | index_suffix | call_suffix }
 selector_suffix  ::= "." identifier
 index_suffix     ::= "[" expression "]"
@@ -332,7 +361,7 @@ primary          ::= int_lit
                    | resume_expr
                    | "(" expression ")"
 argument_list    ::= expression { "," expression } [ "," ]
-struct_literal   ::= qualified_name "{" [ field_init { "," field_init } [ "," ] ] "}"
+struct_literal   ::= named_type "{" [ field_init { "," field_init } [ "," ] ] "}"
 slice_conversion ::= "[" "]" type_expr "(" expression "," expression ")"
 field_init       ::= identifier ":" expression
 handler_group    ::= "{" expression { "," expression } [ "," ] "}"
@@ -386,6 +415,14 @@ parameter in the same position, as in `sizeof(T)`.
 The dot selector spells field access, method selection, and qualified enum
 variant selection. Semantic analysis resolves the leftmost expression to
 determine which form applies.
+
+The source forms `value.method(args)` and `p.field` when `p` is a pointer
+require resolved types or declarations before their implied operations can be
+made explicit. They are semantic shorthands, not parser rewrites. Their
+behavior is defined in [Type System Specification](semantic.md) and
+[Pointers and Slices](pointers-and-slices.md). Purely syntactic shorthands,
+such as the interface first-parameter forms above, may be normalized by the
+parser; see [Compiler Design](compiler-design.md).
 
 ### 5.1 Pointers
 

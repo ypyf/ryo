@@ -1,88 +1,144 @@
 # Ryo Testing
 
-This document defines source-level test blocks, the test command, and the
-`expect` functions used to report expected results.
+This document defines source-level test blocks, the `ryo test` command, and
+the testing effect supplied by `std/testing`.
 
 ## Test Blocks
 
-A test block is a top-level declaration.
+A test block is a top-level declaration:
 
 ```ebnf
 test_decl ::= "test" [ test_name ] block
 test_name ::= identifier | string_lit
 ```
 
-The name is optional. A string name is used as written. An identifier name
-uses its identifier spelling. Names need not be unique within a module. A
-test report may identify an unnamed test by its source file and location; for
-example, `PASS main.ryo:3`.
+The name is optional. A string name is used as written; an identifier name
+uses its identifier spelling. Names need not be unique within a module. Every
+report includes the source path relative to the compiler invocation's current directory
+and the test declaration line; a supplied name follows that location.
 
-Each test block has its own local scope. It may refer to declarations visible
-at its source location and may call ordinary functions. Locals declared in a
-test block are not visible to another test block. Test blocks do not have
-parameters or a result value. A test succeeds when execution reaches the end
-of its block without a checked `Err`, panic, or other abnormal termination.
+Each test block has its own local scope. It has no parameters or source-level
+result value. The test runner executes each block as an independent ordinary
+computation. Locals and execution state are not shared between test blocks.
+
+The runner supplies the `std/testing.Failure` handler at the test entry
+boundary. This boundary is part of test execution, not a special rule for
+individual assertion calls. Other effects remain subject to the ordinary
+effect contracts and handler rules. A test that reaches the end of its block
+normally is successful; an assertion failure or abnormal termination makes it
+unsuccessful.
 
 Test blocks are compiled and executed only by `ryo test`. The `build`,
 `compile`, and `run` commands ignore test blocks: they do not type-check,
 monomorphize, emit, or execute them. Errors inside a test block therefore
-diagnose only when compiling in test mode.
+diagnose only in test mode.
 
-## Expectation Functions
+## `testing.expect` and `testing.expect_eq`
 
-The `std/testing` module provides `expect` and `expect_eq` as ordinary
-functions. It imports `std/result` for their result type:
+The `std/testing` module exports the `Failure` effect and two assertion
+functions:
 
 ```ryo
-import "std/result";
-
-type TestError enum {
-    UnexpectedResult,
+type Failure effect {
+    fail();
 }
 
-func expect(condition bool) result.Result[(), TestError];
-func expect_eq[T](left T, right T) result.Result[(), TestError];
+func expect(condition bool) uses [Failure] {
+    if !condition {
+        Failure.fail();
+    }
+}
+
+func expect_eq[E, T](expected E, actual T) uses [Failure] {
+    if expected != actual {
+        Failure.fail();
+    }
+}
 ```
 
-`expect` returns `Ok(())` when `condition` is true and
-`Err(TestError.UnexpectedResult)` otherwise. `expect_eq` requires operands
-with the same type and uses the language equality operation for that type. It
-returns `Ok(())` when they compare equal and `Err(TestError.UnexpectedResult)`
-otherwise. Its operands are evaluated exactly once, from left to right.
+`expect` returns normally for a true condition and performs `Failure.fail()`
+for a false condition. `expect_eq` evaluates `expected` and `actual` once, in
+that order, then applies the ordinary `!=` operator. The operands have
+independent type parameters; their compatibility is checked for each concrete
+generic instance. Neither assertion prints or returns a status; callers handle
+or propagate `Failure` through the usual effect rules.
 
-Both functions are ordinary library functions and may be called anywhere. In
-ordinary code, their `Result` values follow the usual `Result` semantics and
-must be handled by the caller.
+## Locations and Failure Metadata
 
-Within a test block, a standalone expression statement whose value has type
-`Result[T, E]` implicitly propagates its error. `Ok(value)` is consumed and
-execution continues with the next statement. `Err(error)` propagates out of
-the test block as a test failure and skips the remainder of the block. This
-rule applies to any `Result[T, E]` expression statement, not only calls to
-`expect` or `expect_eq`. A `Result` assigned to a variable or returned from a
-function is not propagated implicitly.
+Every PASS or FAIL entry includes the complete source path relative to the
+working directory where `ryo test` was invoked, the test declaration's line,
+and its name when supplied. A failure additionally reports the assertion's
+one-based line and column. A direct `Failure.fail()` reports its operation
+site. The declaration location identifies the test; it is not a substitute for
+the failing assertion location.
 
-On a propagated `Err`, the test report identifies the test and the source
-location of the expression statement. If the error value has a supported
-diagnostic representation, the report includes it. A panic or runtime-fatal
-termination is reported as an abnormal test termination. It does not count
-as a successful test. The test runner continues with the next test unit when
-the current test fails; a process-level failure that prevents the runner from
-continuing terminates the test command.
+In a test build, each internal function carries an implicit origin pointer. A
+call expression creates the origin passed to its callee, and that callee
+forwards the same origin to nested calls and effect operations. Test entry
+functions start a fresh origin for their own calls. This is compiler metadata;
+it is absent from source signatures and ordinary builds.
+
+Failure metadata is associated with each effect invocation. A handler receives
+its operation's origin, and forwarding from that handler preserves the origin.
+Resuming a continuation restores that computation's diagnostic context. No
+runtime stack walk, debug-symbol lookup, or shared last-failure state is used.
+
+Test builds retain source locations for failure reports. Ordinary `build`,
+`compile`, and `run` builds omit this diagnostic channel, including at
+optimization level 0. Assertions and their Failure operations still execute
+normally under user-supplied handlers.
+
+For example:
+
+```text
+FAIL tests/count.ryo:8 count
+  at tests/count.ryo:9:5
+```
+
+The report identifies the test and the originating failure location. A user
+handler that recovers from a failure produces no automatic test report.
+
+## Failure Handling
+
+For each test entry, the runner installs a handler for `Failure`. The handler
+records that the current test failed and returns without resuming the
+continuation captured by `Failure.fail()`.
+
+Consequently, a failed assertion abandons the remainder of the current test
+computation. Statements after the failed assertion are not executed, and the
+runner reports the test as failed after the handler boundary completes. The
+default contract is first-failure termination; collecting several failures in
+one test would require a separate effect and handler policy.
+
+The handler is installed around the whole test body. It does not intercept
+unrelated effects, and it does not turn `panic()` or runtime-fatal termination
+into normal test completion. Those conditions follow their ordinary runtime
+rules.
+
+## Multiple Assertions
+
+A test may contain multiple assertions:
+
+```ryo
+import "std/testing";
+
+test "collection operations" {
+    total := 2 + 3;
+    testing.expect_eq(5, total);
+    testing.expect_eq(3, total - 2);
+    testing.expect(total * 2 == 10);
+}
+```
+
+The assertions are evaluated in source order. If one performs `Failure.fail`,
+the later assertions are skipped because the test continuation is abandoned.
 
 ## Compile-Time Evaluation
 
-The compiler may evaluate `expect` or `expect_eq` during compilation when all
-required operands are compile-time constants and the operation's semantics
-are fully determined at compile time. A statically successful result may be
-omitted from generated test code. A statically failing result remains a test
-failure; it is not a compile-time error. If the compiler cannot determine the
-result during compilation, it is evaluated when its test runs.
-
-Compile-time evaluation does not permit calls with runtime effects, memory
-accesses, or other runtime-dependent operations to be executed during
-compilation. Whether an expression is compile-time evaluable follows the
-constant-expression rules of the language.
+Constant folding and optimization must preserve the observable `Failure`
+operation. A condition known to be false, or an `expect_eq` comparison whose
+operands are known to differ, is not a compiler diagnostic; the compiled test
+still reports failure when its assertion executes.
 
 ## Test Command
 
@@ -92,38 +148,23 @@ The command form is:
 ryo test [entry-module]
 ```
 
-The command compiles the selected module's ordinary declarations together with its
-test blocks, creates an independent entry for each test block, and runs the
-test entries. Each test starts with a fresh invocation of its block; local
-state is not shared between tests. Global state is not defined by the current
-language.
+The command compiles the selected module's ordinary declarations together
+with its test blocks, creates an independent entry for each test block, and
+runs those entries. It reports each test as passed or failed and exits
+successfully only when every test completes successfully. If a process-level
+failure prevents the runner from continuing, the test command terminates
+according to the runtime rules.
 
-The command reports each test as passed or failed, continues after a test
-failure when execution can continue, and exits successfully only if every
-test passes. An Entry Module with no test blocks is a successful test run with zero
-tests executed.
-
-The compiler may use any internal representation for test entries. It may
-lower each test to a generated function or another equivalent entry form. The
-generated entries and test-only support are absent from output produced by
-`build`, `compile`, and `run`.
+An entry module with no test blocks is a successful test run with zero tests.
+Generated test entries and test-only support are absent from output produced
+by `build`, `compile`, and `run`.
 
 ## Example
 
 ```ryo
 import "std/testing";
 
-func add(a i32, b i32) i32 {
-    return a + b;
-}
-
-test addition {
-    testing.expect(add(1, 2) == 3);
-    testing.expect_eq(add(10, 20), 30);
-}
-
-test "layout queries" {
-    testing.expect_eq(sizeof(u32), 4);
-    testing.expect(sizeof(u64) != sizeof(u32));
+test "addition" {
+    testing.expect(1 + 1 == 2);
 }
 ```

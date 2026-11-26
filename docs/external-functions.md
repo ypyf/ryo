@@ -1,0 +1,63 @@
+# Ryo External Functions
+
+An `extern` declaration binds a Ryo function name to a native link symbol
+provided outside its source body. Its syntax is defined in
+[Syntax](syntax.md#33-functions-and-methods). It declares no body and ends
+with a semicolon. External declarations have no generic parameters and are
+top-level functions, not methods or handlers. They obey ordinary module
+visibility and name-resolution rules.
+
+```ryo
+private extern func ryo_alloc(size usize, alignment usize) *u8;
+private extern func ryo_release(pointer *u8);
+```
+
+The symbol is the function's declared name, without the importing module's
+qualifier. `private` restricts source visibility;
+it does not rename the native symbol. The declarations above are used by the
+standard library HeapAlloc handler. A direct external call invokes native
+work; calling the Alloc operation instead performs ordinary lexical handler
+selection.
+
+## Types and Effects
+
+External declarations have concrete parameter and result types; these may
+include instantiated generic types such as `Box[i32]`. Arguments, results,
+and declared effect bounds are checked at uses by the ordinary call rules.
+The compiler cannot check a native body;
+the linked implementation is responsible for satisfying that declaration's
+value, effect, and ABI contract. An empty effect bound does not assert that
+native code is pure, cannot allocate, or cannot mutate accessible storage.
+Native work is not itself a resumable Ryo operation and is not intercepted by
+`with`.
+
+Declarations in different modules may refer to the same native symbol. Their
+native signatures must be compatible. Incompatible declarations of one symbol
+within a compilation are a compile-time error. A missing native definition is
+a link error when linking is required. External declarations are not templates
+and do not participate in generic function instantiation.
+
+Source variadic parameters retain their Ryo slice-packing meaning. They do not
+declare a C variadic function. Ryo function values carry the Ryo calling
+contract; they cannot be treated as native callback pointers without an
+explicit compiler/runtime ABI bridge. Declaring an external function does not
+export ordinary Ryo functions or create such a callback bridge automatically.
+
+## ABI and Validity
+
+External calls use the prepared native target signature with explicit
+arguments and target-required result storage. They do not receive implicit
+Ryo effect or continuation context. Native code must match the parameter,
+result, representation, alignment, and calling-convention requirements.
+Ryo aggregate and function-value layouts are not a stable cross-version or
+cross-target C interface. The compiler's boundary contract is specified in
+[External Calls](compiler-design.md#external-calls); the runtime's supported
+C symbols have their own exact signatures in [Runtime](runtime.md).
+
+An incorrect declaration or native implementation that violates those
+requirements has the undefined behavior described in
+[Undefined Behavior and Optimization](undefined-behavior-and-optimization.md).
+The compiler must reject a mismatch it can establish statically. It must not
+infer pointer validity, non-aliasing, purity, or lifetime extension merely
+from an external declaration. Pointer analyses use a conservative summary
+unless the particular implementation has a justified contract.

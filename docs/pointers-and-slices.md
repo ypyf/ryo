@@ -93,8 +93,8 @@ release of slice storage are defined by [Allocation](allocation.md).
 The slice type is written `[]T`:
 
 ```ryo
-var bytes []u8;
-var users []User;
+var bytes []u8 = []u8(nil, 0);
+var users []User = []User(nil, 0);
 ```
 
 The element type is a complete source type. Conceptually, `[]T` is the
@@ -177,7 +177,10 @@ without invoking `Alloc.free`.
 
 ## Access
 
-Indexing a nonempty slice requires `index < items.len`. An in-bounds access to
+An index has an integer type and follows the ordinary integer literal typing
+rules. Indexing evaluates the slice and index once in that order and requires
+`0 <= index < items.len`, compared without truncating the index. A negative
+index fails the bounds check. An in-bounds access to
 a nonzero-sized slice accesses the corresponding initialized `T` object. An
 out-of-bounds access is a checked runtime failure.
 
@@ -189,6 +192,49 @@ but designates no object and must not be dereferenced or used as storage.
 
 Range slicing is not a language construct. The pointer validity and
 aliasing rules apply to every nonzero-sized slice access.
+
+## Variadic Parameters
+
+A final parameter declared `values ...T` accepts zero or more arguments of
+type T after the fixed parameters. Inside the body, `values` has type `[]T`.
+The variadic flag and element type remain part of the callable signature;
+`...T` is not signature-equivalent to a fixed parameter `[]T`.
+
+```ryo
+func first_or_zero(values ...i32) i32 {
+    if values.len == 0 {
+        return 0;
+    }
+    return values[0];
+}
+
+func main() {
+    print(first_or_zero());
+    print(first_or_zero(3, 4));
+}
+```
+
+The fixed arguments and then the variadic elements are evaluated once, left
+to right. Each variadic value is copied into compiler-managed temporary
+storage, and the callee receives a slice over those copies. Changing an element
+changes the copy, not the original argument; copying a pointer still refers to
+the same pointee. The temporary remains live through the complete invocation,
+including synchronous effect suspension and resumption, and ends when that
+invocation exits. Retaining the slice or an element pointer does not extend
+this lifetime.
+
+An empty pack is a zero-length slice with no backing-storage requirement.
+A pack of zero-sized elements retains its element count and follows the
+ordinary zero-sized slice rules. Packing performs no heap allocation and
+invokes no Alloc effect. These rules apply to functions, methods, and effect
+operations; an operation's arguments remain live through its handling and
+resumption. Interface matching preserves variadic status. Source variadics do
+not use the native C varargs convention.
+
+The call grammar accepts individual expressions, with no slice-expansion
+operator. An argument whose type is `[]T` is a single argument and does not
+automatically supply several T elements. HIR packing and MIR lifetime rules
+are defined in [Compiler Design](compiler-design.md#slices-variadic-arguments-and-layout-queries).
 
 ## Allocation Example
 

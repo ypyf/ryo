@@ -1,0 +1,39 @@
+#pragma once
+
+#include <ryo/compiler/hir_types.hpp>
+
+namespace ryo::compiler {
+
+// The checking phase owns the correspondence between source declarations and
+// semantic symbols. HIR/MIR retain only the symbol identities.
+struct SourceBindings {
+    std::unordered_map<const TypeDecl *, SymbolId> types;
+    std::unordered_map<const EffectDecl *, SymbolId> effects;
+    std::unordered_map<SymbolId, const TypeDecl *> type_sources;
+    std::unordered_map<SymbolId, const EffectDecl *> effect_sources;
+    std::unordered_map<const void *, std::vector<SymbolId>> parameters;
+    std::unordered_map<const void *, std::unordered_map<std::string, SymbolId>> scopes;
+    SymbolId next = 1;
+
+    SymbolId add(const TypeDecl *source)
+    {
+        const auto [entry, inserted] = types.emplace(source, next);
+        if (inserted)
+            type_sources.emplace(next++, source);
+        return entry->second;
+    }
+    SymbolId add(const EffectDecl *source)
+    {
+        const auto [entry, inserted] = effects.emplace(source, next);
+        if (inserted)
+            effect_sources.emplace(next++, source);
+        return entry->second;
+    }
+    SymbolId id(const TypeDecl *source) const { return types.at(source); }
+    SymbolId id(const EffectDecl *source) const { return effects.at(source); }
+};
+
+// Module loading resolves imports separately from their written AST paths.
+using ImportBindings = std::unordered_map<const ImportDecl *, std::string>;
+
+} // namespace ryo::compiler
