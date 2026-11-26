@@ -2,12 +2,36 @@
 
 This specification defines algebraic operations declared by effects,
 handlers, continuations, and effect contracts. A handler has lexical extent.
-Every handler invocation that completes normally must resume its suspended
-continuation exactly once. A continuation cannot be abandoned, reused, or
-allowed to escape its handler invocation during normal execution. Effect
-handling requires neither garbage collection nor a runtime effect registry.
-Suspending and resuming a continuation do not themselves allocate or release
-storage.
+Each handler invocation may resume its suspended continuation at most once.
+It may instead return a result without resuming, abandoning the suspended
+computation. A continuation cannot be reused or escape its handler invocation.
+Effect handling requires neither garbage collection nor a runtime effect
+registry. Suspension, resumption, and abandonment do not themselves allocate
+or release user-owned storage.
+
+Error handling uses these ordinary effect and handler rules. Implementation
+coverage is recorded in
+[Implementation Status](implementation-status.md#effect-abandonment).
+
+## Diagnostic provenance
+
+An effect invocation may carry compiler diagnostic metadata independently of
+its source-level parameters and result. This metadata changes neither effect
+identity nor handler matching. The current consumer is the test runner's
+Failure report; ordinary builds omit the diagnostic channel.
+
+In test builds, source locations are constants resolved at compile time. Each
+internal call receives an implicit origin derived from its call expression.
+When that function calls another internal function or performs an effect, the
+origin is forwarded automatically. A function entered at a test boundary starts
+a fresh origin for its own calls. This metadata is absent from source-level
+signatures, `uses` contracts, and ordinary builds.
+
+Handlers receive the location metadata of the operation they are handling.
+Forwarding preserves that origin, and continuations preserve their suspended
+computation's provenance. Resuming one does not replace it with the handler's
+latest operation location. There is no runtime source-stack tracking or
+debug-symbol lookup. See [Testing](testing.md) for the test report format.
 
 ## Declarations and calls
 
@@ -31,6 +55,14 @@ Effect type arguments follow ordinary type-parameter rules. `State[i32]` and
 the declared argument and result types after substitution. An effect name is
 not a value type or an ordinary interface constraint. An effect has at least
 one operation, and operation names within it are unique.
+
+Omitting an operation's result type means `()`. Every operation remains
+resumable according to its declared result type; there is no separate
+non-resumable operation declaration in this design. A selected handler may
+choose not to resume, but that choice does not change the operation's source
+type or make its call statically non-returning. The remaining source path
+must still type-check. This applies equally to operations named `fail` and
+to ordinary operations.
 
 Effect identity is nominal. Each effect declaration introduces a distinct
 effect identity, and each concrete type-argument sequence produces a distinct
@@ -92,8 +124,9 @@ handler environment; all entries become active together before the body runs.
 Each evaluated value remains available throughout the handler expression, and
 its handlers use ordinary receiver passing rules. For an operation of `E`, a
 handler entry matches `E` when its static receiver type has handler declarations
-with the same names and parameter types as every operation of `E` after effect
-type arguments and operation type arguments have been substituted. Handler
+with the same names, parameter types, and variadic status as every operation
+of `E` after effect type arguments and operation type arguments have been
+substituted. Handler
 matching is structural: a receiver does not name or declare an effect that it
 implements. One receiver can therefore match several nominally distinct
 effects when their required handler operation sets are compatible. This
@@ -107,8 +140,10 @@ names and parameter types match; its body is checked separately for each selecte
 operation result type.
 Operations executed while evaluating an entry are handled by the outer
 environment and are not intercepted by the group being constructed.
-The result of a `result_block` is its last expression; a block with no final
-expression has type `()`. The same result rule applies to handler bodies.
+The normal result of a `result_block` is its last expression; a normally
+completing block with no final expression has type `()`. A path that exits
+before reaching the end supplies no normal block result. The same result
+rule applies to handler bodies.
 
 A `handler` declaration belongs to an ordinary named receiver type but is not
 an ordinary method. Its block contains one or more operation implementations:
@@ -135,9 +170,15 @@ value.
 `body` runs. Entry order affects evaluation, but not handler precedence.
 The nearest matching handler for an effect instantiation receives its operations.
 A handler for another instantiation does not intercept them. The handler
-expression has the result type of `body`. Each selected handler declaration is
-checked with that result type, called `R` below; it is inferred at the `with`
-site and is not written in the declaration. The result type in the effect
+expression has one result type, called `R` below. The normal result of `body`
+and every normally completing selected handler must have that type. Type
+checking solves these constraints together with the expected type at the
+`with` site; `R` is not written in the handler declaration. A body with no
+normal completion contributes no result constraint, but a handler can still
+produce an `R`. If neither the body nor its handlers can complete normally,
+the expression has no normal result. An undetermined result type is an
+inference error, not evidence of non-completion. There is no implicit wrapping
+or conversion between body and handler results. The result type in the effect
 declaration and the result type of a handler therefore have different roles:
 
 ```ryo
@@ -162,31 +203,54 @@ handler declaration would conflate these two types.
 
 When `E.op(arguments)` executes, its arguments are evaluated before the call
 suspends. The selected handler receives their values. `resume(value)` supplies
-the result of `op` and continues the suspended computation; `resume()` is
-required for an operation with result type `()`. When that computation
+the result of `op` and continues the suspended computation; when resuming an
+operation with result type `()`, the form is `resume()`. When that computation
 finishes, `resume` itself evaluates to the handler expression's result. The
 handler may then compute the final result.
 
-`resume` has type `operation result -> R` within a handler. A handler must
-resume its associated continuation exactly once before completing normally.
+`resume` has type `operation result -> R` within a handler. A handler may
+resume its associated continuation once or complete without resuming it.
 A normal `return` returns an `R` and exits the handler; it never implicitly
-resumes. It is valid only after the continuation has been resumed. Thus
-`return resume(x)` explicitly resumes and returns the resulting `R`. A handler
-may also store the result of `resume(x)`, perform additional work, and return
-an `R` afterward. It cannot return a replacement result without resuming.
+resumes. Returning before resumption abandons that invocation's suspended
+computation and supplies the result at its handling boundary. Returning after
+resumption supplies the handler's final result after the resumed computation
+has completed. Thus `return resume(x)` explicitly resumes and returns the
+resulting `R`. A handler may also store the result of `resume(x)`, perform
+additional work, and return an `R` afterward. Completing through a final
+expression or unit fallthrough follows the same rules as an explicit return;
+unit fallthrough is valid only when `R` is `()`.
 The compiler checks a handler body for each concrete `R` at its `with`
 use; an incompatible body makes that use a compile-time error.
 
 `resume` is available only inside a handler declaration. It is not a
 value and cannot be stored, returned, passed to another function, or captured.
-The compiler must prove that every reachable normal exit from a handler has
-completed exactly one `resume` and that no path can execute a second one.
+The compiler must prove that no reachable path can execute a second `resume`
+for the same invocation, including paths that later panic or otherwise exit.
+Zero and one resumption are both valid at a normal exit.
 It analyzes the handler's control-flow graph, preserving possible resume
 counts of zero, one, or more than one across joins and analyzing loops to a
 fixed point. If the compiler cannot prove the rule, it rejects the handler;
 the analysis may conservatively reject a handler that would satisfy the rule
 at runtime. Each nested handler invocation has an independent count. A path
 that calls `panic()` or does not complete normally need not resume.
+
+The handling boundary belongs to the dynamic invocation of the selected
+`with`, not to the function that performed the operation. Abandonment skips
+the suspended remainder up to that boundary, including intervening function
+computations. It does not return an operation result or implicitly return
+from the function containing the operation. Effects already performed remain
+observable; abandonment does not roll back state.
+
+Resumption consumes the invocation's right to resume before entering the
+suspended computation. A later operation can invoke the same handler again,
+with a fresh continuation. If that later invocation returns without resuming,
+its `R` can normally complete the computation awaited by the earlier `resume`.
+The earlier handler then continues after that `resume`. For example, if an
+earlier handler computes `x := resume(value); return x + 100;` and a later
+invocation at the same handling boundary returns `10` without resuming, the
+earlier handler can return `110`. Abandonment is not a global cancellation of
+all waiting handlers. Each suspended `resume` continues only if its own
+computation completes normally with an `R`.
 
 A resumption restores the handler environment at the suspended operation.
 While a handler runs, its own effect handler is inactive, so calls to that
@@ -196,6 +260,17 @@ not reactivate the effect handler of a handler that is still running.
 An inner group shadows outer handlers for the effects it lists until it
 finishes. The group and its continuations cease to exist when the handler
 expression completes.
+
+A `return`, `break`, or `continue` in the handled body keeps its lexical
+function or loop target. If that target leaves the handler expression, the
+transfer exits that expression without producing an R value. A suspended
+`resume` on that path does not complete normally, so the remaining handler
+code after that resumption does not run. Abandonment at an outer handling
+boundary likewise skips any waiting handler computations inside the abandoned
+continuation. Internal handler environments are restored on transfers to
+surviving code, but no source cleanup or resource
+release is inserted. A `return` written in the handler declaration itself
+still follows the handler-return and at-most-once rules above.
 
 ```ryo
 type Ask effect {
@@ -244,6 +319,113 @@ Both effects are handled by the same group. `Log.write` in the `Answer` handler
 reaches `Console`. `resume(41)` supplies the result of `Ask.value()`; the
 suspended addition completes, so the handler expression evaluates to `42`.
 
+## Error handling by abandonment
+
+An ordinary effect can carry an error value to a handler. The following
+example uses an integer code only to keep the example self-contained; error
+payloads may be ordinary enums or structures.
+
+```ryo
+type Failure effect {
+    fail(code i64);
+}
+
+type Recover struct {
+    fallback i64,
+}
+
+handler (h Recover) {
+    fail(code i64) {
+        return h.fallback;
+    }
+}
+
+func readNumber() i64 uses [Failure] {
+    Failure.fail(1);
+    print("resumed");
+    return 7;
+}
+
+func main() {
+    result := (readNumber() + 1) with Recover{fallback: 0};
+    print(result);
+}
+```
+
+The result is `0`. The `print` in `readNumber`, its `return 7`, and the addition
+do not execute. The handler returns an `i64` for the entire `with`; it does
+not make `readNumber` return `0` and then perform the addition. If this handler
+were used around a body whose normal result was `string`, the use would fail
+type checking. The operation itself has result type `()`, independently of
+the handler's `i64` result. A different handler could call `resume()` and
+allow `readNumber` to continue.
+
+A body need not have a normal result to be handled successfully. For example,
+`{ Failure.fail(1); panic(); } with Recover{fallback: 0}` has result type `i64`
+and evaluates to `0`. The body has no normal completion, but the handler does.
+This does not make `panic()` catchable: if reached, it terminates the process.
+
+The boundary may also return an ordinary enum containing success and error
+cases. In that case the body's successful path explicitly constructs the
+success case and the handler constructs the error case of the same enum type.
+No compiler-recognized error carrier or conversion protocol is needed.
+
+### Passing an error to an outer handler
+
+While a handler runs, calling its own effect again selects an outer provider
+under the existing masking rule. The call contributes that effect to the
+handler's unhandled requirements unless an outer provider handles it. There
+is no implicit rethrow or fallback to process termination when a provider is
+missing; the ordinary effect-bound checks apply.
+
+Such a call has ordinary operation semantics. If the outer handler abandons
+its continuation, it also skips the inner handler computation captured by
+that outer invocation. If the outer handler resumes, execution continues
+after the forwarding call in the inner handler. The inner handler must then
+decide whether to resume its own original continuation or return its own `R`.
+Forwarding does not automatically transfer, resume, or invalidate that
+original continuation. These rules apply even when the two `with` expressions
+have different result types; each handler produces its own boundary's `R`.
+
+For example, using `Failure` above, this handler handles code `1` locally and
+passes other codes to an outer provider:
+
+```ryo
+type Selective struct {
+    fallback i64,
+}
+
+handler (h Selective) {
+    fail(code i64) {
+        if code != 1 {
+            Failure.fail(code);
+        }
+        return h.fallback;
+    }
+}
+```
+
+If the outer provider resumes, this handler returns its fallback and abandons
+its original continuation. If the outer provider abandons, the return of
+`h.fallback` is skipped. Resuming the original computation instead would
+require an explicit `resume()` in this handler.
+
+### Storage and resources
+
+Suspended locals and temporaries remain live while the handler can still
+resume or use arguments that refer to them. Returning without resuming ends
+the abandoned scopes as control transfers to surviving code. The handler's
+result must be established in storage that survives that transfer before the
+discarded frames become invalid. Copying a pointer or slice descriptor does
+not extend the lifetime of its referent; the ordinary pointer validity rules
+still apply to results and forwarded error payloads.
+
+Abandonment restores the handler environment for surviving code and ends
+compiler-managed frame lifetimes. It does not call user cleanup, free heap
+objects, undo mutations, or run skipped statements. Code after `resume` is
+ordinary code, not a guaranteed cleanup action. Resource release must be
+expressed on the paths that execute it under the existing allocation rules.
+
 ## Effect contracts and calls
 
 An operation call contributes its effect instantiation. An ordinary call
@@ -253,8 +435,10 @@ removes its provided effects from its body's unhandled set. Effects used by a
 handler declaration are handled by sibling entries where available; calls to the handler's
 own effect are forwarded to an outer handler. Effects not handled by the group
 remain unhandled. Branches contribute the union of their possible paths.
-Generic functions are checked after substitution where their effects depend
-on type arguments.
+Generic definitions are checked symbolically against their declared bounds.
+When effects depend on type or effect-set parameters, the checker records those
+symbolic bounds and obligations. Concrete substitution validates the recorded
+facts; it does not supply missing constraints or postpone definition legality.
 
 Omitting `uses` and writing `uses []` both declare an empty upper bound on a
 function's unhandled algebraic operations. `uses [E, F]` declares an upper
@@ -273,11 +457,12 @@ all effects reachable from its body must be handled before that boundary.
 Missing or ambiguous effect names, operation names, arguments, handler
 declarations, and effect bounds are compile-time errors.
 
-Effect context is passed through calls as hidden arguments with a statically
-fixed ABI. There is no runtime registry or name-based search. When a provider
-cannot be selected at the operation site, the hidden context supplies the
-lexically active handler entry at runtime. A function value does not capture
-the handler active when the value is formed; its invocation uses the handler
+A call uses the lexically active handler environment at its invocation. A
+provider need not be known statically at the operation site; the compiler's
+context-passing contract is defined in
+[Compiler Design](compiler-design.md#internal-calling-convention).
+A function value does not capture the handler active when the value is formed;
+its invocation uses the handler
 active at the call site. An indirect call contributes the function type's
 effect bound. A callable with a smaller bound can satisfy a function type with
 a larger bound when its parameter and result types agree. A function type
@@ -293,59 +478,47 @@ Here `E` denotes an effect-set parameter inferred from the callable's bound;
 an identifier inside `State[T]` is an ordinary type parameter. Effect-set
 parameters have no runtime representation. The same generic parameter cannot
 serve as both a type and an effect set. An effect-set parameter may instantiate
-to the empty set.
+to the empty set. Every required effect-set argument must be determined by
+checking before HIR verification. Effect-set identity ignores ordering and
+duplicates after substitution; effects with different declaration identities
+remain distinct. Generic references retain these arguments alongside their
+type arguments, so different exposed bounds cannot accidentally share an
+incompatible analyzed or compiled instance.
 
 Native work performed by an external function is not a resumable Ryo effect
 operation and is not intercepted by `with`. An external call's native side
 effects do not contribute to its algebraic effect set. The effect set tracks
-declared Ryo operations, including operations invoked through Ryo callbacks.
+declared Ryo operations, including operations invoked through Ryo callbacks
+when an explicit ABI bridge provides a valid invocation. External symbol and
+callback requirements are defined in [External Functions](external-functions.md).
 
-## Current lowering and optimization
+## Compiler Contract
 
-The language does not prescribe a machine-level continuation representation.
-The current compiler lowers a function that can suspend to a state-machine
-continuation. It splits the MIR after each potentially suspending operation or
-effectful call, records the values and storage locations needed by the
-continuation, and emits a callback that dispatches on the saved continuation
-state. Nested handlers and recursive calls can therefore produce several
-continuation frames.
+The phase ownership, HIR operations, generic analyses, continuation preparation,
+frame lifetimes, hidden ABI, and generated-helper verification are defined in
+[Compiler Design](compiler-design.md#handler-and-continuation-preparation).
+Handler and continuation state has the synchronous lifetime of the operation
+and uses compiler-managed stack storage, without a runtime effect registry or
+implicit heap allocation. Nested and recursive invocations have independent
+state. Stack exhaustion follows the ordinary function-call rules.
 
-Continuation state is stored in compiler-generated stack storage for the
-one-shot, synchronous lifetime of the operation. `resume(value)` invokes the
-saved continuation with `value`; when that continuation completes, the result
-is returned to the handler. The implementation does not use a garbage
-collector, a runtime effect registry, or implicit heap allocation for this
-state. Stack exhaustion has the same behavior as exhaustion from ordinary
-function calls. The current frame layout is conservative: it reserves storage
-for the function's slots and SSA values that may participate in any
-continuation point, so it may retain more state than a minimal per-point frame.
+A directly selected provider and a provider supplied through a caller's effect
+context have the same source behavior. Optimizations may remove dispatch or
+continuation machinery only when they preserve handler masking, resumption,
+evaluation order, nonlocal exits, and storage lifetime. In particular,
+`return resume(...)` does not promise tail-call or frame elimination. Current
+implementation coverage is recorded separately in
+[Implementation Status](implementation-status.md).
 
-The compiler performs a static handler selection pass while lowering a
-`with` expression. When the operation and the nearest matching handler are
-known in the same lowered function, the operation calls a statically generated
-handler wrapper directly. The wrapper then calls the selected user handler or
-core handler. This removes the operation-function-pointer lookup and indirect
-handler call from that path.
-
-When static selection is unavailable, the operation uses the hidden effect
-context: it loads the current dispatch entry, checks for a missing handler,
-builds the invocation record, and performs the indirect wrapper call. This is
-needed for calls through functions whose `uses` effects are supplied by their
-caller, and for other cases where the active provider cannot be proven at the
-operation's lowering site. Static selection does not remove the continuation
-state machine, handler context setup, invocation record, or live-state storage.
-The generated wrapper still performs the ordinary handler ABI work and invokes
-the continuation callback when the handler resumes.
-
-`return resume(...)` has the shape of a tail resumption. LLVM may inline the
-generated wrapper and simplify the resulting calls and control flow, but the
-current compiler has no separate source-level tail-resume lowering and does not
-guarantee elimination of continuation state. A non-tail `resume` must preserve
-the continuation because the handler continues computing after the resumed
-computation returns.
-Recursive calls and nested effects can require multiple simultaneous frames;
-running out of stack space is treated the same as stack exhaustion from
-ordinary function calls.
+The cost target is ordinary control flow and explicit result propagation for
+equivalent behavior. When a known handler never resumes, preparation may
+eliminate the unused continuation callback and captured resume state. Local
+handling may become a branch; propagation across calls may use a completion
+tag and typed payload. Unknown providers must support both resumption and
+abandonment. A mixed handler requires the state needed by its resuming paths.
+These cases do not promise removal of context passing, indirect calls, stack
+frames, or normal-path completion checks. No platform exception unwinder is
+required by the semantics.
 
 ## Termination
 

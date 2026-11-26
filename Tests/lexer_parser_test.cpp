@@ -5,27 +5,62 @@
 
 TEST_CASE("parser accepts a line break before a function body")
 {
-    const auto lexed = ryo::compiler::Lexer { }.lex(
-        "func main()\n{}\n");
+    const auto lexed = ryo::compiler::Lexer { }.lex("func main()\n{}\n");
     REQUIRE(lexed.diagnostics.empty());
     const auto parsed = ryo::compiler::parse(lexed.tokens);
 
     CHECK(parsed.diagnostics.empty());
 }
+
+TEST_CASE("parser accepts named and unnamed top-level test blocks")
+{
+    const auto lexed = ryo::compiler::Lexer { }.lex(R"(
+test "arithmetic" { value := 1 + 1; }
+test check_boolean { value := true; }
+test { value := false; }
+func main() {}
+)");
+    REQUIRE(lexed.diagnostics.empty());
+    const auto parsed = ryo::compiler::parse(lexed.tokens);
+    REQUIRE(parsed.diagnostics.empty());
+    REQUIRE(parsed.source.has_value());
+    CHECK(parsed.source->tests.size() == 3);
+    CHECK(parsed.source->tests[0].name == "arithmetic");
+    CHECK(parsed.source->tests[1].name == "check_boolean");
+    CHECK_FALSE(parsed.source->tests[2].name.has_value());
+}
 TEST_CASE("parser does not require a terminator after a block statement")
 {
-    const auto lexed = ryo::compiler::Lexer { }.lex(
-        "func main() { if true {} value := 1; }\n");
+    const auto lexed = ryo::compiler::Lexer { }.lex("func main() { if true {} value := 1; }\n");
     REQUIRE(lexed.diagnostics.empty());
     const auto parsed = ryo::compiler::parse(lexed.tokens);
 
     CHECK(parsed.diagnostics.empty());
+}
+
+TEST_CASE("condition blocks remain distinct from structure literals")
+{
+    const auto lexed = ryo::compiler::Lexer { }.lex(R"(
+type Item struct { value i32 }
+type Choice enum { Empty }
+func inspect(left i32, right i32) {
+    if left != right { return; }
+    while left < right { return; }
+    if Item{} == Item{} { return; }
+    if Item{value: left}.value == right { return; }
+    switch Choice.Empty { case Choice.Empty: return; }
+}
+)");
+    REQUIRE(lexed.diagnostics.empty());
+    const auto parsed = ryo::compiler::parse(lexed.tokens);
+    CHECK(parsed.diagnostics.empty());
+    CHECK(parsed.source.has_value());
 }
 
 TEST_CASE("parser accepts a line break after the struct keyword")
 {
-    const auto lexed = ryo::compiler::Lexer { }.lex(
-        "type Item struct\n{ id int }\nfunc main() {}\n");
+    const auto lexed
+        = ryo::compiler::Lexer { }.lex("type Item struct\n{ id int }\nfunc main() {}\n");
     REQUIRE(lexed.diagnostics.empty());
     const auto parsed = ryo::compiler::parse(lexed.tokens);
 
@@ -104,7 +139,7 @@ func main() { print(add(1, 2,)); }
     CHECK(parsed.source.has_value());
 }
 
-TEST_CASE("parser accepts explicit slice construction")
+TEST_CASE("parser represents explicit type construction as a call target")
 {
     const auto lexed = ryo::compiler::Lexer { }.lex(R"(
 func main() {
@@ -115,7 +150,25 @@ func main() {
     REQUIRE(lexed.diagnostics.empty());
     const auto parsed = ryo::compiler::parse(lexed.tokens);
     CHECK(parsed.diagnostics.empty());
-    CHECK(parsed.source.has_value());
+    REQUIRE(parsed.source.has_value());
+    REQUIRE(parsed.source->declarations.size() == 1);
+    const auto *function
+        = std::get_if<ryo::compiler::FuncDecl>(&parsed.source->declarations.front().value);
+    REQUIRE(function != nullptr);
+    REQUIRE(function->body.size() == 2);
+
+    const auto &named_conversion = *function->body[0]->expression;
+    REQUIRE(named_conversion.kind == ryo::compiler::Expr::Kind::Call);
+    REQUIRE(named_conversion.children.size() == 2);
+    CHECK(named_conversion.children[0]->kind == ryo::compiler::Expr::Kind::Name);
+
+    const auto &slice_construction = *function->body[1]->expression;
+    REQUIRE(slice_construction.kind == ryo::compiler::Expr::Kind::Call);
+    REQUIRE(slice_construction.children.size() == 3);
+    const auto &constructor = *slice_construction.children.front();
+    CHECK(constructor.kind == ryo::compiler::Expr::Kind::TypeConstructor);
+    REQUIRE(constructor.type_expression.has_value());
+    CHECK(constructor.type_expression->kind == ryo::compiler::TypeExpr::Kind::Slice);
 }
 
 TEST_CASE("parser accepts nil as a null pointer literal")

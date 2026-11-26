@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <optional>
 #include <string>
 #include <string_view>
 
@@ -51,6 +50,7 @@ namespace {
         "false",
         "nil",
         "mut",
+        "Self",
     };
     return std::ranges::find(keywords, value) != keywords.end();
 }
@@ -105,7 +105,8 @@ LexResult Lexer::lex(std::string_view source) const
             advance('*');
             bool closed = false;
             while (position < source.size()) {
-                if (source[position] == '*' && position + 1 < source.size() && source[position + 1] == '/') {
+                if (source[position] == '*' && position + 1 < source.size()
+                    && source[position + 1] == '/') {
                     advance('*');
                     advance('/');
                     closed = true;
@@ -175,8 +176,8 @@ LexResult Lexer::lex(std::string_view source) const
                 advance(current);
             }
             if (!closed) {
-                result.diagnostics.push_back({ token_line, token_column,
-                    "unterminated string literal" });
+                result.diagnostics.push_back(
+                    { token_line, token_column, "unterminated string literal" });
             } else {
                 emit(TokenKind::String, start, token_line, token_column);
             }
@@ -186,9 +187,8 @@ LexResult Lexer::lex(std::string_view source) const
         const auto token_line = line;
         const auto token_column = column;
         const auto start = position;
-        const auto two_character = position + 1 < source.size()
-            ? source.substr(position, 2)
-            : std::string_view { };
+        const auto two_character
+            = position + 1 < source.size() ? source.substr(position, 2) : std::string_view { };
         constexpr std::array two_character_operators {
             std::string_view { ":=" },
             std::string_view { "==" },
@@ -228,8 +228,7 @@ LexResult Lexer::lex(std::string_view source) const
             continue;
         }
 
-        result.diagnostics.push_back(
-            { token_line, token_column, "invalid character in source" });
+        result.diagnostics.push_back({ token_line, token_column, "invalid character in source" });
         advance(character);
     }
 

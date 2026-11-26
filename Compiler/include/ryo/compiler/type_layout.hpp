@@ -10,7 +10,6 @@ struct TypeLayoutFacts {
     std::optional<bool> scalar_signed;
     bool scalar_boolean = false;
     bool byte_view = false;
-    bool sequence_view = false;
     bool pointer_sized = false;
 };
 

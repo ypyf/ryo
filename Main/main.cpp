@@ -21,6 +21,7 @@ struct CommandLine {
         Build,
         Compile,
         Run,
+        Test,
         Help,
         Version,
     } kind = Kind::Help;
@@ -41,6 +42,7 @@ void print_help(std::ostream &output)
               "  build                  Build an executable\n"
               "  compile                Compile to an object file\n"
               "  run                    Build and run\n"
+              "  test                   Run test blocks\n"
               "  help                   Show this help\n"
               "  version                Show the compiler version\n\n"
               "Arguments:\n"
@@ -83,14 +85,16 @@ ParseResult parse_command_line(int argc, char **argv)
         result.success = true;
         return result;
     }
-    if (command != "build" && command != "compile" && command != "run") {
+    if (command != "build" && command != "compile" && command != "run" && command != "test") {
         result.error = "unknown command: " + std::string(command);
         return result;
     }
 
-    result.command.kind = command == "run" ? CommandLine::Kind::Run
+    result.command.kind = command == "test" ? CommandLine::Kind::Test
+        : command == "run" ? CommandLine::Kind::Run
         : command == "compile" ? CommandLine::Kind::Compile
         : CommandLine::Kind::Build;
+    result.command.compile.test_mode = result.command.kind == CommandLine::Kind::Test;
     if (result.command.kind == CommandLine::Kind::Compile) {
         result.command.compile.emit = EmitKind::Object;
     }
@@ -315,7 +319,9 @@ int main(int argc, char **argv)
         print_diagnostic(diagnostic);
     }
     if (!result.success) return EXIT_FAILURE;
-    if (parsed.command.kind != CommandLine::Kind::Run) return EXIT_SUCCESS;
+    if (parsed.command.kind != CommandLine::Kind::Run
+        && parsed.command.kind != CommandLine::Kind::Test)
+        return EXIT_SUCCESS;
     if (result.output_path.empty()) {
         std::cerr << "ryo: compiler did not produce an executable path\n";
         return EXIT_FAILURE;
@@ -324,9 +330,8 @@ int main(int argc, char **argv)
     std::vector<std::string> argument_storage;
     argument_storage.reserve(parsed.command.program_arguments.size() + 1);
     argument_storage.push_back(result.output_path.string());
-    for (const auto &argument : parsed.command.program_arguments) {
+    for (const auto &argument : parsed.command.program_arguments)
         argument_storage.push_back(argument);
-    }
     std::vector<llvm::StringRef> arguments;
     arguments.reserve(argument_storage.size());
     for (const auto &argument : argument_storage) arguments.emplace_back(argument);

@@ -23,19 +23,22 @@ struct FuncDecl;
 struct VariantDecl;
 struct Stmt;
 
+struct TestDecl {
+    std::optional<std::string> name;
+    std::vector<std::unique_ptr<Stmt>> body;
+    SourceSpan span;
+};
+
 struct TypeExpr {
     enum class Kind {
         Named,
         Pointer,
         Slice,
         Unit,
-        Never,
     } kind = Kind::Named;
     std::string name;
     std::vector<TypeExpr> arguments;
     SourceSpan span;
-    mutable const TypeDecl *declaration = nullptr;
-    mutable const EffectDecl *effect_declaration = nullptr;
 };
 
 struct Expr {
@@ -52,13 +55,14 @@ struct Expr {
         Unary,
         Binary,
         Call,
+        TypeConstructor,
         Handle,
         Resume,
     } kind = Kind::Name;
     std::string value;
     std::vector<std::string> names;
     std::vector<TypeExpr> type_arguments;
-    std::optional<TypeExpr> constructed_type;
+    std::optional<TypeExpr> type_expression;
     std::vector<std::unique_ptr<Expr>> children;
     std::vector<std::unique_ptr<Stmt>> body;
     std::vector<std::unique_ptr<Expr>> handlers;
@@ -142,7 +146,6 @@ struct TypeDecl {
         NewType,
     } kind = Kind::Struct;
     bool is_private = false;
-    bool is_primitive = false;
     std::string name;
     std::vector<std::string> parameters;
     std::vector<std::optional<TypeExpr>> parameter_constraints;
@@ -160,11 +163,15 @@ struct FuncDecl {
     std::optional<Parameter> receiver;
     std::string name;
     std::vector<std::string> type_parameters;
+    std::vector<SourceSpan> type_parameter_spans;
     std::vector<std::optional<TypeExpr>> type_parameter_constraints;
     std::vector<Parameter> parameters;
     std::optional<TypeExpr> return_type;
     std::vector<StmtPtr> body;
     bool is_handler = false;
+    bool is_test_entry = false;
+    bool is_test_failure_handler = false;
+    std::string test_name;
     std::optional<std::vector<TypeExpr>> uses;
     std::optional<std::string> external_symbol;
     SourceSpan span;
@@ -182,7 +189,6 @@ struct ImportDecl {
     std::string path;
     std::optional<std::string> alias;
     SourceSpan span;
-    std::string resolved_module_path;
 };
 
 struct TopDecl {
@@ -195,6 +201,7 @@ struct SourceFile {
     bool is_entry_module = true;
     std::vector<ImportDecl> imports;
     std::vector<TopDecl> declarations;
+    std::vector<TestDecl> tests;
 };
 
 struct ParseDiagnostic {

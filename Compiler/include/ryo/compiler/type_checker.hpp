@@ -1,0 +1,267 @@
+#pragma once
+
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+#include <ryo/compiler/ir.hpp>
+#include <ryo/compiler/parser.hpp>
+
+namespace ryo::compiler {
+
+struct TypeDiagnostic {
+    std::size_t file_index = 0;
+    SourceSpan span;
+    std::string message;
+};
+
+struct TypeCheckResult {
+    std::vector<TypeDiagnostic> diagnostics;
+    HIRProgram hir_program;
+};
+
+class TypeChecker {
+public:
+    explicit TypeChecker(const std::vector<SourceFile> &files, ImportBindings imports = { },
+        bool test_mode = false);
+    [[nodiscard]] TypeCheckResult check();
+
+private:
+    class ExpressionConstraints;
+    struct SemanticParameter {
+        HIRType type;
+        bool variadic = false;
+    };
+    struct SemanticMethod {
+        std::string name;
+        std::vector<SemanticParameter> parameters;
+        std::optional<HIRType> return_type;
+    };
+    std::vector<SemanticParameter> parameter_types(const std::vector<Parameter> &parameters) const;
+    SemanticMethod method_type(const InterfaceMethod &method) const;
+
+    struct EnumPatternInfo {
+        const VariantDecl *variant = nullptr;
+        std::optional<std::string> binding;
+        bool discard = false;
+        std::optional<HIRType> payload_type;
+    };
+
+    struct FunctionRef {
+        const FuncDecl *declaration = nullptr;
+        std::size_t file_index = 0;
+    };
+
+    struct TypeRef {
+        const TypeDecl *declaration = nullptr;
+        std::size_t file_index = 0;
+    };
+
+    struct EffectRef {
+        const EffectDecl *declaration = nullptr;
+        std::size_t file_index = 0;
+    };
+
+    struct ValueRef {
+        const TypeDecl *declaration = nullptr;
+        std::size_t file_index = 0;
+    };
+
+    struct HandlerEntry {
+        const Expr *expression = nullptr;
+        HIRType type;
+    };
+
+    struct HandlerScope {
+        const Expr *expression = nullptr;
+        std::vector<HandlerEntry> entries;
+    };
+
+    struct HandlerSelection {
+        const Expr *owner = nullptr;
+        HIRType effect;
+        const EffectDecl *declaration = nullptr;
+        std::size_t entry = 0;
+    };
+
+    struct VariantRef {
+        const TypeDecl *enum_declaration = nullptr;
+        const VariantDecl *variant = nullptr;
+    };
+
+    void report(std::size_t file_index, std::string message, SourceSpan span = { });
+    [[nodiscard]] std::string symbol_key(std::string_view name, std::size_t file_index) const;
+    [[nodiscard]] std::string module_key(std::size_t file_index) const;
+    [[nodiscard]] std::string type_declaration_key(const TypeDecl *declaration) const;
+    [[nodiscard]] std::string method_key(const HIRType &receiver, std::string_view name) const;
+    [[nodiscard]] const TypeRef *type_ref(const HIRType &type) const;
+    void collect_declarations();
+    std::string receiver_base_name(const HIRType &type) const;
+    void validate_declarations();
+    void validate_type_cycles();
+    void bind_type_syntax();
+    HIRType resolve_type_syntax(const TypeExpr &syntax, std::size_t file,
+        const std::unordered_map<std::string, SymbolId> &parameters) const;
+    HIRType type_of(const TypeExpr &syntax) const;
+    std::vector<TypeId> types_of(const std::vector<TypeExpr> &syntax) const;
+    HIRType builtin_type(const TypeDecl *declaration, std::string name) const;
+    void visit_type_declaration(const std::string &name,
+        std::unordered_map<std::string, int> &colors, std::unordered_set<std::string> &reported);
+    void validate_type_decl(const TypeDecl &type, std::size_t file_index);
+    void validate_effect_decl(const EffectDecl &effect, std::size_t file_index);
+    void validate_func_decl(const FuncDecl &function, std::size_t file_index);
+    void validate_type(const HIRType &type, std::size_t file_index,
+        const std::vector<std::string> &parameters, bool constraint_position = false);
+    [[nodiscard]] const TypeDecl &representation_decl(const TypeDecl &type) const;
+    [[nodiscard]] TypeDecl::Kind representation_kind(const TypeDecl &type) const;
+    [[nodiscard]] bool representation_has_field(
+        const TypeDecl &type, std::string_view field_name) const;
+
+    void validate_function_bodies();
+    void validate_effect_contracts();
+    void check_function(const FuncDecl &function, std::size_t file_index);
+    void check_block(const std::vector<StmtPtr> &statements, bool create_scope);
+    void check_statement(const Stmt &statement);
+    [[nodiscard]] bool block_can_fall_through(const std::vector<StmtPtr> &statements) const;
+    [[nodiscard]] bool statement_can_fall_through(const Stmt &statement) const;
+    void add_local(const std::string &name, const HIRType &type);
+    void check_condition(const Expr &expression);
+    void check_if_case(const Stmt &statement);
+    [[nodiscard]] std::optional<EnumPatternInfo> check_enum_pattern(const EnumPattern &pattern,
+        const HIRType &inspected, const TypeDecl &enum_type, std::string_view context);
+    void check_return(const Stmt &statement);
+    void check_switch(const Stmt &statement);
+
+    std::optional<HIRType> infer_expression(
+        const Expr &expression, const HIRType *expected = nullptr);
+    std::optional<HIRType> check_expression(const Expr &expression, const HIRType *expected);
+    std::optional<HIRType> infer_name(const std::string &name);
+    [[nodiscard]] bool is_local_name(const std::string &name) const;
+    [[nodiscard]] bool is_location(const Expr &expression) const;
+    [[nodiscard]] bool is_conversion_name(const std::string &name) const;
+    [[nodiscard]] const TypeDecl *declaration_for(const HIRType &type) const;
+    [[nodiscard]] const TypeDecl *scalar_family(const HIRType &type) const;
+    [[nodiscard]] bool is_scalar_value(const HIRType &type, const TypeDecl *kind) const;
+    [[nodiscard]] bool is_integer_type(const HIRType &type) const;
+    [[nodiscard]] HIRValueCategory classify_expression_category(
+        const Expr &expression, const HIRType &type) const;
+    [[nodiscard]] bool satisfies_interface(const HIRType &type, const HIRType &constraint,
+        std::unordered_set<std::string> &active) const;
+    [[nodiscard]] bool method_satisfies(const HIRType &type, const SemanticMethod &method,
+        const HIRType &interface_type, std::unordered_set<std::string> &active) const;
+    [[nodiscard]] std::optional<SemanticMethod> interface_method_for(
+        const HIRType &constraint, const HIRType &subject, std::string_view name) const;
+    [[nodiscard]] std::size_t type_decl_file(const TypeDecl &declaration) const;
+    std::optional<HIRType> infer_selector(const Expr &expression, const HIRType *expected);
+    std::optional<HIRType> infer_index(const Expr &expression);
+    std::optional<HIRType> infer_struct_literal(const Expr &expression);
+    std::optional<HIRType> infer_unary(const Expr &expression);
+    std::optional<HIRType> infer_binary(const Expr &expression);
+    std::optional<HIRType> infer_call(const Expr &expression, const HIRType *expected);
+    std::optional<HIRType> infer_type_constructor_call(const Expr &call,
+        const Expr &constructor);
+    std::optional<HIRType> infer_handle(const Expr &expression, const HIRType *expected);
+    std::optional<HIRType> infer_resume(const Expr &expression);
+    void require_effect(const HIRType &effect, SourceSpan span);
+    std::optional<HIRType> infer_field(const Expr &expression);
+    std::optional<HIRType> check_function_call(const FuncDecl &function,
+        const std::vector<const Expr *> &arguments, const std::vector<TypeId> &type_arguments = { },
+        std::optional<std::pair<const Expr *, HIRType>> implicit_first = std::nullopt);
+    bool check_argument_count(const std::vector<const Expr *> &arguments, std::size_t expected);
+    std::optional<HIRType> check_variant_call(const VariantRef &reference,
+        const std::vector<TypeId> &type_arguments, const std::vector<const Expr *> &arguments,
+        const HIRType *expected);
+    bool same_receiver(const HIRType &receiver, const HIRType &value) const;
+    [[nodiscard]] bool implements_effect(const HIRType &provider, const EffectDecl &effect,
+        const std::vector<TypeId> &arguments) const;
+    [[nodiscard]] std::optional<HandlerSelection> select_handler(
+        const HIRType &effect, SourceSpan span);
+
+    [[nodiscard]] const TypeDecl *find_structure(const HIRType &type) const;
+    [[nodiscard]] const TypeDecl *find_enum(const HIRType &type) const;
+    [[nodiscard]] const VariantDecl *find_variant(
+        const TypeDecl &enum_type, std::string_view name) const;
+    [[nodiscard]] HIRType named_type_with_arguments(
+        const std::string &name, const std::vector<TypeId> &arguments) const;
+    [[nodiscard]] HIRType substitute_payload(
+        const HIRType &enum_type, const HIRType &payload) const;
+    std::optional<std::vector<TypeId>> infer_function_type_arguments(const Expr &call,
+        const FuncDecl &function, const std::vector<const Expr *> &arguments,
+        const std::vector<TypeId> &explicit_arguments, const HIRType *expected);
+    [[nodiscard]] HIRType bind_self(const HIRType &type, const HIRType &owner) const;
+    void normalize_type_identity(HIRType &type) const;
+    [[nodiscard]] HIRType resolve_alias(const HIRType &type) const;
+    [[nodiscard]] bool same_type(const HIRType &left, const HIRType &right) const;
+    [[nodiscard]] bool contains_current_type_parameter(const HIRType &type) const;
+    [[nodiscard]] bool is_current_type_parameter(const HIRType &type) const;
+    [[nodiscard]] bool same_or_deferred_type(
+        const HIRType &left, const HIRType &right);
+    [[nodiscard]] bool integer_or_deferred_type(const HIRType &type);
+    [[nodiscard]] bool boolean_or_deferred_type(const HIRType &type);
+    void record_type_constraint(HIRTypeConstraint::Kind kind, const HIRType &left,
+        std::optional<HIRType> right = std::nullopt, SourceSpan span = { });
+    [[nodiscard]] std::string type_key(const HIRType &type) const;
+
+    const std::vector<SourceFile> &files_;
+    ImportBindings imports_;
+    bool test_mode_ = false;
+    SourceBindings symbols_;
+    mutable HIRTypeTable type_table_;
+    // Core declarations are compiler-owned and are available without a module
+    // import. They participate in ordinary type lookup just like source
+    // declarations, but are never emitted as user source declarations.
+    std::vector<TypeDiagnostic> diagnostics_;
+    std::unordered_map<std::string, TypeRef> types_;
+    std::unordered_map<std::string, EffectRef> effects_;
+    std::unordered_map<std::string, ValueRef> values_;
+    std::unordered_map<std::string, FunctionRef> functions_;
+    std::unordered_set<std::string> user_type_names_;
+    std::unordered_set<std::string> user_function_names_;
+    std::unordered_set<std::string> user_effect_names_;
+    std::unordered_map<std::string, FunctionRef> methods_;
+    std::unordered_map<std::string, FunctionRef> handlers_;
+    const TypeDecl *default_integer_type_ = nullptr;
+    const TypeDecl *bool_type_ = nullptr;
+    const TypeDecl *string_type_ = nullptr;
+    std::unordered_set<const TypeDecl *> scalar_types_;
+    std::unordered_map<std::string, std::size_t> type_parameter_counts_;
+    std::size_t main_count_ = 0;
+    std::size_t main_file_ = 0;
+    std::size_t current_file_ = 0;
+    const FuncDecl *current_function_ = nullptr;
+    std::vector<std::unordered_map<std::string, TypeId>> scopes_;
+    std::vector<HandlerScope> handler_scopes_;
+    std::vector<std::pair<const Expr *, std::string>> disabled_handlers_;
+    std::optional<HIRType> handler_result_type_;
+    std::optional<HIRType> resume_argument_type_;
+    bool inferring_handler_result_ = false;
+    bool handler_result_undetermined_ = false;
+    std::vector<HIRType> handler_result_candidates_;
+    std::size_t loop_depth_ = 0;
+    std::size_t expression_depth_ = 0;
+    std::unordered_map<const Expr *, TypeId> solved_expression_types_;
+    std::unordered_map<const Expr *, std::vector<TypeId>> solved_call_arguments_;
+    SourceSpan active_span_;
+    std::unordered_map<const Expr *, TypeId> expression_types_;
+    std::unordered_map<const Expr *, std::string> integer_constants_;
+    std::unordered_map<const Expr *, bool> boolean_constants_;
+    std::unordered_map<const Expr *, std::vector<TypeId>> expression_type_arguments_;
+    std::unordered_map<const Expr *, ResolvedExpression> resolved_expressions_;
+    std::unordered_map<const EnumPattern *, const VariantDecl *> resolved_patterns_;
+    std::unordered_map<const FuncDecl *, std::unordered_set<std::string>> direct_effects_;
+    std::unordered_map<std::string, TypeId> effect_types_;
+    std::unordered_map<const Expr *, TypeId> effect_calls_;
+    std::unordered_map<const Expr *, std::vector<HandlerSelection>> handle_selections_;
+    std::unordered_map<const FuncDecl *, TypeId> handler_result_types_;
+    std::unordered_map<const FuncDecl *, std::vector<HIRTypeConstraint>> type_constraints_;
+    std::unordered_set<const Expr *> enum_variant_expressions_;
+    std::unordered_set<const Expr *> local_value_expressions_;
+    std::unordered_map<const TypeExpr *, TypeId> checked_type_expressions_;
+};
+
+} // namespace ryo::compiler

@@ -8,7 +8,9 @@ add_library(compiler
         src/parser.cpp
         src/primitives.cpp
         src/core.cpp
-        src/semantic.cpp
+        src/hir_types.cpp
+        src/type_checker.cpp
+        src/type_solver.cpp
         src/ir.cpp
         src/mir_monomorphize.cpp
         src/debug_dump.cpp

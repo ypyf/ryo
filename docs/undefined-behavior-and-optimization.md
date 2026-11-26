@@ -1,6 +1,10 @@
 # Ryo Undefined Behavior and Compiler Optimization
 
-This document independently defines Ryo undefined behavior, compiler handling, and LLVM optimization constraints. The language has no external functions, assembly, reflection, concurrent tasks, channels, globals, arrays, maps, or closures. Pointer and slice semantics are defined in [Pointers and Slices](pointers-and-slices.md).
+This document defines Ryo undefined behavior, compiler handling, and LLVM
+optimization constraints. The language has no assembly, reflection, concurrent
+tasks, channels, globals, arrays, maps, or closures. Pointer and slice semantics
+are defined in [Pointers and Slices](pointers-and-slices.md); native symbol
+declarations are defined in [External Functions](external-functions.md).
 
 ## 1. Behavior Categories
 
@@ -26,7 +30,10 @@ validity, layout, alignment, initialization, and access compatibility. A
 program accepted in this mode has the default guarantees and the proven
 pointer guarantees. The option does not alter source-level pointer rules.
 
-The language has no concurrent execution primitive. Every Ryo source execution is sequential, so a Ryo source program cannot create a data race. Runtime-internal concurrency is not observable through Ryo operations. No concurrent operation is defined.
+Ryo source execution is sequential and has no concurrent execution primitive.
+An external implementation must respect the synchronous Ryo invocation and
+object-access contracts when it calls back or accesses Ryo storage. External
+code does not introduce a Ryo synchronization or concurrent-callback guarantee.
 
 ## 2. Defined-Behavior Boundaries
 
@@ -41,7 +48,7 @@ An enum exposes only its active logical variant and payload. Construction,
 assignment, and `switch` process only that active payload. Source code cannot
 access an inactive payload.
 
-### 2.3 Allocation
+### 2.2 Allocation
 
 Allocation-specific validity, release, zero-allocation, and failure rules are
 defined in [Allocation](allocation.md). Those rules are observable
@@ -51,7 +58,8 @@ occur only when the source-level APIs are explicitly invoked.
 `panic()` is defined non-returning termination. It terminates immediately.
 Optimization preserves this behavior.
 
-Integer division and remainder by zero, checked bounds failures, explicit
+Integer division and remainder by zero, negative runtime shift counts,
+checked bounds failures, explicit
 `panic()`, and serious runtime corruption detected by the runtime use this
 panic behavior. Stack exhaustion and invalid memory access follow the
 detection boundary defined in [Panic and Diagnostics](panic-and-diagnostics.md).
@@ -68,8 +76,10 @@ The language has only the following undefined behavior. Any source operation not
 
 ### 3.1 Invalid Pointer Access
 
-Pointer access that violates the requirements in
-[Pointers and Slices](pointers-and-slices.md) is undefined behavior.
+Pointer access or slice construction that violates the validity, layout,
+alignment, initialization, provenance, region-size, or lifetime requirements
+in [Pointers and Slices](pointers-and-slices.md) is undefined behavior. Checked
+index bounds failures have the defined panic behavior instead.
 
 ### 3.2 Corrupt Runtime Representation
 
@@ -85,11 +95,28 @@ construction and enum operations produce valid representations.
 
 ### 3.3 Calls Across the Language Boundary
 
-Calling an Ryo function from external code, fabricating an Ryo argument, or modifying Ryo object storage while violating the compiler-generated internal calling convention produces undefined behavior. The language defines no external declarations or FFI, so such calls are not valid Ryo source programs.
+Calling an external symbol through a declaration that disagrees with its
+native signature, or an external implementation violating its declared value
+or effect contract, produces undefined behavior. The compiler rejects a
+mismatch it can establish statically. Calling an ordinary Ryo function from
+external code, fabricating an Ryo argument, or modifying Ryo storage must also
+respect the compiler-generated internal calling convention and object rules.
+An `extern` declaration does not export ordinary Ryo functions or automatically
+adapt native callbacks. See [External Functions](external-functions.md).
+
+### 3.4 Invalid Allocation and Release
+
+The invalid allocation and release operations listed in
+[Allocation](allocation.md#undefined-behavior-and-termination) are undefined
+behavior: zero-size or invalid-alignment Alloc requests, release through the
+wrong allocator, release of a non-base pointer, repeated release, and access
+after release. Standard-library overflow reporting, empty-slice handling, and
+zero-sized-element handling remain defined behavior.
 
 ## 4. Not Undefined Behavior
 
-- Accessing a moved value is a compile-time error.
+- Initialization, assignment, argument passing, and return copy values; the
+  original value remains usable under its ordinary lifetime requirements.
 - An invalid, missing, or duplicate `switch` variant is a compile-time error.
 - Failure of a valid nonzero `Alloc` allocation is runtime-fatal termination.
 - Stack exhaustion is a panic when detected by the runtime; otherwise its
@@ -106,6 +133,11 @@ Default mode allows a pointer operation that the compiler cannot prove safe; exe
 For each pointer dereference, `-check-unsafe` attempts to prove that the
 target remains live and that type, layout, alignment, initialization, and
 access requirements hold. Failure is a compile-time error in this mode.
+This also applies to dereferences used only to form a location, such as `&*p`.
+Conditional generic proof facts may be used only after their assumptions are
+validated. Unknown facts do not constitute proofs. External calls invalidate
+affected pointer facts conservatively unless a justified contract provides
+more precise behavior; type checking alone does not certify a native body.
 
 ## 6. Optimization Principles
 

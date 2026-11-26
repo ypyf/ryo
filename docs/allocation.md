@@ -112,17 +112,21 @@ an empty slice or a zero-sized element type.
 
 ## Runtime ABI
 
-For a valid nonzero request, the default handler lowers to:
+The default handler calls private external declarations for these native
+symbols on a valid nonzero request:
 
 ```text
 ryo_alloc(byte_count: u64, alignment: u64) -> ptr
 ryo_release(pointer: ptr) -> ()
 ```
 
-The source-level `usize` values are converted to the target runtime ABI. There
-is no runtime type lookup or allocation registry. Generic monomorphization,
-layout calculation, and checked multiplication belong to the standard library wrappers;
-the effect handler receives only bytes and alignment.
+The source-level `usize` arguments match the runtime's 64-bit operands on the
+supported targets. There is no runtime type lookup or allocation registry.
+The compiler instantiates the ordinary generic library bodies and resolves
+their layout queries; the wrappers perform checked multiplication and choose
+whether to invoke Alloc. The handler receives only bytes and alignment.
+No compiler recognition of the names `alloc`, `free`, or `HeapAlloc` replaces
+those source calls or bypasses the selected handler.
 
 ## Undefined Behavior And Termination
 

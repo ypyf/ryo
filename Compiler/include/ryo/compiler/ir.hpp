@@ -9,16 +9,17 @@
 #include <utility>
 #include <vector>
 
+#include <ryo/compiler/hir_types.hpp>
 #include <ryo/compiler/parser.hpp>
+#include <ryo/compiler/source_bindings.hpp>
 #include <ryo/compiler/type_layout.hpp>
 
 namespace ryo::compiler {
 
 using NodeId = std::uint32_t;
-using TypeId = std::uint32_t;
 using FunctionId = std::uint32_t;
-using DeclarationId = std::uint32_t;
 using SlotId = std::uint32_t;
+using ScopeId = std::uint32_t;
 
 using ValueId = std::uint32_t;
 using BlockId = std::uint32_t;
@@ -31,20 +32,14 @@ enum class HIRValueCategory {
 };
 
 struct HIRLocationRoot {
-    enum class Kind { Local,
-        Parameter,
-        Receiver,
-        Temporary,
-        Indirect } kind = Kind::Local;
+    enum class Kind { Local, Parameter, Receiver, Temporary, Indirect } kind = Kind::Local;
     std::optional<DeclarationId> declaration;
     std::optional<NodeId> initializer;
     std::optional<NodeId> pointer_value;
 };
 
 struct HIRLocationProjection {
-    enum class Kind { Field,
-        EnumPayload,
-        Index } kind = Kind::Field;
+    enum class Kind { Field, EnumPayload, Index } kind = Kind::Field;
     DeclarationId declaration = 0;
     std::optional<NodeId> index;
 };
@@ -62,8 +57,7 @@ struct HIRArgument {
 };
 
 struct HIRCallTarget {
-    enum class Kind { Function,
-        Method } kind = Kind::Function;
+    enum class Kind { Function, Method } kind = Kind::Function;
     FunctionId function = 0;
     std::vector<TypeId> type_arguments;
 };
@@ -94,6 +88,31 @@ enum class HIRExpressionKind {
     Print,
 };
 
+enum class ScalarOperator {
+    None,
+    Negate,
+    BitwiseNot,
+    LogicalNot,
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Remainder,
+    BitwiseAnd,
+    BitwiseOr,
+    BitwiseXor,
+    ShiftLeft,
+    ShiftRight,
+    Equal,
+    NotEqual,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+    LogicalAnd,
+    LogicalOr,
+};
+
 enum class HIRStatementKind {
     Local,
     Assignment,
@@ -109,29 +128,6 @@ enum class HIRStatementKind {
 enum class HIRIntrinsic {
     Panic,
     Print,
-};
-
-struct HIRField {
-    DeclarationId declaration = 0;
-    std::string name;
-    TypeId type = 0;
-    bool is_private = false;
-    SourceSpan span;
-};
-
-struct HIRVariant {
-    DeclarationId declaration = 0;
-    std::string name;
-    std::optional<TypeId> payload;
-    SourceSpan span;
-};
-
-struct HIRInterfaceMethod {
-    std::string name;
-    std::vector<TypeId> parameter_types;
-    std::vector<bool> variadic;
-    std::optional<TypeId> return_type;
-    SourceSpan span;
 };
 
 enum class HIRDeclarationKind {
@@ -154,26 +150,17 @@ struct HIRDeclaration {
     SourceSpan span;
 };
 
-struct HIRType {
-    TypeId id = 0;
-    TypeExpr expression;
-    DeclarationId declaration = 0;
-    std::vector<std::string> parameters;
-    std::vector<std::optional<TypeExpr>> parameter_constraints;
-    std::optional<TypeLayoutFacts> layout;
-    std::vector<HIRField> fields;
-    std::vector<HIRVariant> variants;
-    std::vector<HIRInterfaceMethod> interface_methods;
-    std::vector<TypeId> embedded_interfaces;
-    std::optional<TypeId> underlying;
-    TypeDecl::Kind declaration_kind = TypeDecl::Kind::Struct;
-    SourceSpan span;
-};
-
 struct HIRParameter {
     DeclarationId declaration = 0;
     std::string name;
     TypeId type = 0;
+    SourceSpan span;
+};
+
+struct HIRTypeConstraint {
+    enum class Kind { Equal, Integer, Pointer, EqualityComparable } kind = Kind::Equal;
+    TypeId left = 0;
+    std::optional<TypeId> right;
     SourceSpan span;
 };
 
@@ -192,7 +179,7 @@ struct ResolvedHandlerSelection {
         std::string name;
         const FuncDecl *handler = nullptr;
     };
-    TypeExpr effect;
+    TypeId effect = 0;
     std::size_t entry = 0;
     std::vector<Operation> operations;
 };
@@ -203,6 +190,7 @@ struct HIRExpression {
     HIRExpressionKind kind = HIRExpressionKind::Read;
     TypeId type = 0;
     HIRValueCategory category = HIRValueCategory::Value;
+    ScalarOperator scalar_operator = ScalarOperator::None;
     std::string literal;
     std::string operation;
     std::optional<DeclarationId> declaration;
@@ -252,8 +240,9 @@ struct HIRFunction {
     DeclarationId declaration = 0;
     std::size_t file_index = 0;
     std::string name;
-    std::vector<std::string> type_parameters;
-    std::vector<std::optional<TypeExpr>> type_parameter_constraints;
+    std::vector<SymbolId> type_parameters;
+    std::vector<std::optional<TypeId>> type_parameter_constraints;
+    std::vector<HIRTypeConstraint> type_constraints;
     std::optional<HIRParameter> receiver;
     std::vector<HIRParameter> parameters;
     TypeId return_type = 0;
@@ -261,16 +250,21 @@ struct HIRFunction {
     std::vector<NodeId> body;
     bool is_private = false;
     bool is_handler = false;
+    bool is_entry = false;
+    bool is_test_entry = false;
+    bool is_test_failure_handler = false;
+    std::string test_name;
     std::optional<std::string> external_symbol;
     SourceSpan span;
 };
 
 struct HIRProgram {
-    std::vector<HIRType> types;
+    HIRTypeTable types;
     std::vector<HIRDeclaration> declarations;
     std::vector<HIRFunction> functions;
     std::vector<HIRExpression> expressions;
     std::vector<HIRStatement> statements;
+    bool test_mode = false;
 };
 
 enum class MirDeclarationKind {
@@ -289,45 +283,6 @@ struct MirDeclaration {
     std::size_t file_index = 0;
     std::optional<DeclarationId> parent;
     TypeId type = 0;
-    SourceSpan span;
-};
-
-struct MirField {
-    DeclarationId declaration = 0;
-    std::string name;
-    TypeId type = 0;
-    bool is_private = false;
-    SourceSpan span;
-};
-
-struct MirVariant {
-    DeclarationId declaration = 0;
-    std::string name;
-    std::optional<TypeId> payload;
-    SourceSpan span;
-};
-
-struct MirInterfaceMethod {
-    std::string name;
-    std::vector<TypeId> parameter_types;
-    std::vector<bool> variadic;
-    std::optional<TypeId> return_type;
-    SourceSpan span;
-};
-
-struct MirType {
-    TypeId id = 0;
-    TypeExpr expression;
-    DeclarationId declaration = 0;
-    std::vector<std::string> parameters;
-    std::vector<std::optional<TypeExpr>> parameter_constraints;
-    std::optional<TypeLayoutFacts> layout;
-    std::vector<MirField> fields;
-    std::vector<MirVariant> variants;
-    std::vector<MirInterfaceMethod> interface_methods;
-    std::vector<TypeId> embedded_interfaces;
-    std::optional<TypeId> underlying;
-    TypeDecl::Kind declaration_kind = TypeDecl::Kind::Struct;
     SourceSpan span;
 };
 
@@ -351,6 +306,7 @@ enum class LocationRootKind {
     Local,
     Temporary,
     ReturnSlot,
+    Indirect,
 };
 
 struct LocationProjection {
@@ -358,7 +314,6 @@ struct LocationProjection {
         Field,
         EnumPayload,
         Index,
-        Dereference,
     } kind = Kind::Field;
     NodeId declaration = 0;
     std::optional<ValueId> index;
@@ -372,6 +327,8 @@ struct MirSlot {
     TypeId type = 0;
     std::vector<LocationProjection> projections;
     std::uint32_t scope_depth = 0;
+    ScopeId scope = 0;
+    bool fresh_on_initialize = false;
     std::optional<ValueId> pointer_value;
     SourceSpan span;
 };
@@ -381,16 +338,11 @@ enum class MirOpcode {
     Read,
     Initialize,
     Assign,
-    ReadField,
-    WriteField,
     AddressOf,
-    PointerRead,
-    PointerWrite,
     TypeSize,
     TypeAlignment,
     ConstructStruct,
     ConstructEnum,
-    TestEnumTag,
     Call,
     Perform,
     HandleBegin,
@@ -405,7 +357,9 @@ enum class MirOpcode {
 
 struct MirInstruction {
     NodeId id = 0;
+    ScopeId scope = 0;
     MirOpcode opcode = MirOpcode::Constant;
+    ScalarOperator scalar_operator = ScalarOperator::None;
     std::optional<ValueId> result;
     std::optional<SlotId> destination;
     TypeId type = 0;
@@ -422,7 +376,9 @@ struct MirInstruction {
     std::vector<HandlerBinding> handler_bindings;
     std::optional<NodeId> variant;
     std::optional<TypeId> print_type;
+    bool integer_literal = false;
     std::string text;
+    std::string source_location;
     SourceSpan span;
 };
 
@@ -467,6 +423,7 @@ struct MirTerminator {
 struct MirBlock {
     BlockId id = 0;
     std::uint32_t scope_depth = 0;
+    bool effect_completion_entry = false;
     SourceSpan span;
     struct Parameter {
         ValueId value = 0;
@@ -495,20 +452,31 @@ struct MirContinuationPoint {
     std::vector<TypeId> effects;
 };
 
+struct MirScope {
+    ScopeId id = 0;
+    std::optional<ScopeId> parent;
+};
+
 struct MirFunction {
     FunctionId id = 0;
     DeclarationId declaration = 0;
     std::string name;
     bool has_receiver = false;
     bool is_handler = false;
+    bool is_entry = false;
+    bool is_test_entry = false;
+    bool is_test_failure_handler = false;
+    std::string test_name;
     std::optional<std::string> external_symbol;
     bool has_continuation = false;
-    std::vector<std::string> type_parameters;
-    std::vector<std::optional<TypeExpr>> type_parameter_constraints;
+    std::vector<SymbolId> type_parameters;
+    std::vector<std::optional<TypeId>> type_parameter_constraints;
+    std::vector<HIRTypeConstraint> type_constraints;
     std::size_t file_index = 0;
     TypeId return_type = 0;
     std::vector<TypeId> effect_bounds;
     std::vector<SlotId> parameter_slots;
+    std::vector<MirScope> scopes;
     std::vector<MirSlot> slots;
     std::vector<MirBlock> blocks;
     std::vector<MirPointerFact> pointer_facts;
@@ -516,9 +484,10 @@ struct MirFunction {
 };
 
 struct MirProgram {
-    std::vector<MirType> types;
+    HIRTypeTable types;
     std::vector<MirDeclaration> declarations;
     std::vector<MirFunction> functions;
+    bool test_mode = false;
 };
 
 [[nodiscard]] std::vector<std::string> collect_monomorphized_mir(MirProgram &program);
@@ -542,10 +511,7 @@ struct MirDiagnostic {
 struct MirVerificationResult {
     std::vector<MirDiagnostic> diagnostics;
 
-    [[nodiscard]] bool valid() const
-    {
-        return diagnostics.empty();
-    }
+    [[nodiscard]] bool valid() const { return diagnostics.empty(); }
 };
 
 struct ResolvedExpression {
@@ -557,28 +523,34 @@ struct ResolvedExpression {
     const FuncDecl *function = nullptr;
     const VariantDecl *variant = nullptr;
     const TypeDecl *type = nullptr;
+    std::vector<const FieldDecl *> fields;
 };
 
-[[nodiscard]] HIRProgram make_hir_program(const std::vector<SourceFile> &files,
-    const std::unordered_map<const Expr *, TypeExpr> &expression_types,
+[[nodiscard]] HIRProgram make_hir_program(HIRTypeTable types, const std::vector<SourceFile> &files,
+    const std::unordered_map<const Expr *, TypeId> &expression_types,
     const std::unordered_map<const Expr *, std::string> &integer_constants,
     const std::unordered_map<const Expr *, bool> &boolean_constants,
     const std::unordered_map<const Expr *, HIRValueCategory> &expression_categories,
-    const std::unordered_map<const Expr *, std::vector<TypeExpr>> &expression_type_arguments,
+    const std::unordered_map<const Expr *, std::vector<TypeId>> &expression_type_arguments,
     const std::unordered_map<const Expr *, ResolvedExpression> &resolved_expressions,
     const std::unordered_map<const EnumPattern *, const VariantDecl *> &resolved_patterns,
-    const std::unordered_map<const TypeExpr *, const TypeDecl *> &resolved_type_references,
-    const std::unordered_map<const Expr *, TypeExpr> &effect_calls,
+    const SourceBindings &symbols,
+    const std::unordered_map<const TypeExpr *, TypeId> &checked_type_expressions,
+    const std::unordered_map<const Expr *, TypeId> &effect_calls,
     const std::unordered_map<const Expr *, std::vector<ResolvedHandlerSelection>>
-        &handler_selections);
+        &handler_selections,
+    const std::unordered_map<const FuncDecl *, TypeId> &handler_result_types,
+    const std::unordered_map<const FuncDecl *, std::vector<HIRTypeConstraint>>
+        &type_constraints,
+    bool test_mode = false);
 
 class MirVerifier {
 public:
     [[nodiscard]] MirVerificationResult verify(const MirProgram &program) const;
 };
 
-[[nodiscard]] MirVerificationResult verify_mir_analysis(const MirProgram &program,
-    bool concrete);
+[[nodiscard]] MirVerificationResult verify_mir_analysis(
+    const MirProgram &program, bool concrete, bool continuations_prepared = false);
 
 class MirBuilder {
 public:
@@ -592,7 +564,5 @@ struct HIRVerificationResult {
 };
 
 [[nodiscard]] HIRVerificationResult verify_hir(const HIRProgram &program);
-
-[[nodiscard]] TypeId intern_type(HIRProgram &program, const TypeExpr &type);
 
 } // namespace ryo::compiler

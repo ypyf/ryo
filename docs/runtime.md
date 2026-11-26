@@ -18,9 +18,17 @@ ryo_write_stdout(bytes: ptr, length: u64) -> bool
 
 `u64` is an unsigned 64-bit integer. `ptr` is a target native pointer. `Never`
 indicates a function that does not return. These symbols are compiler-runtime
-interfaces; Ryo source code has no declaration form for calling them directly.
-The ABI is private to the compiler and runtime version and is not a stable
-foreign-function interface.
+interfaces with a version-specific ABI. Source and standard-library code may
+refer to native symbols through matching `extern func` declarations, as defined
+in [External Functions](external-functions.md). The compiler also emits calls
+to these symbols for the corresponding checked language operations. A source
+declaration must match the native signature; it does not change the runtime
+contract or make it stable across compiler versions.
+
+The standard library HeapAlloc handler uses private external declarations for
+allocation and release. Its `usize` operands have the runtime's 64-bit width
+on the supported targets. Handler dispatch remains an ordinary Alloc effect
+operation; only the selected handler implementation makes the native call.
 
 ## Allocation
 
@@ -79,6 +87,13 @@ The installed runtime source is located at:
 <prefix>/share/runtime/ryo_runtime.cpp
 ```
 
-The compiler expects this path relative to its installed executable. Runtime
-symbols and behavior are target-specific implementation details behind the ABI
-above.
+The compiler expects this path relative to its installed executable at
+`../share/runtime/ryo_runtime.cpp`. Runtime symbols and behavior are
+target-specific implementation details behind the ABI above.
+
+The compiler writes the runtime object, Ryo object, and default executable
+under `target/<triple>/O<level>/` in the current directory. `--sysroot=<path>`
+passes a target system root to Clang for runtime compilation and executable
+linking. Cross-target executable builds require a Clang driver, headers,
+libraries, and linker that support the selected target; a missing target
+toolchain produces a compilation or linker diagnostic.

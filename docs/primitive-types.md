@@ -10,10 +10,10 @@ they are currently keywords that form Boolean literals, not user-definable
 primitive names.
 
 ```ryo
-var count i32;
-var enabled bool;
-var byte u8;
-var text string;
+var count i32 = 0;
+var enabled bool = false;
+var byte u8 = 0;
+var text string = "";
 ```
 
 Primitive type names use the ordinary named-type syntax. Primitive literals use
@@ -154,8 +154,8 @@ valid `bool`.
 
 ### 2.3 String Semantics
 
-`string` is a core primitive. Its value domain, byte operations, storage
-representation, and conversions are defined in [String
+`string` is a core primitive. Its byte values and storage
+representation are defined in [String
 and Byte Storage](string-and-byte-storage.md).
 
 ## 3. Core Declarations and Source Programs
@@ -259,10 +259,13 @@ checked against that definition.
 MIR carries the selected primitive identity on values, MIR Slots, locations,
 instructions, and function signatures.
 
-### 5.5 Post-MIR Layout and ABI
+### 5.5 Concrete MIR Layout and ABI
 
-After MIR has been verified and before LLVM lowering, the layout computation
-evaluates every reachable resolved type for the selected target. For a
+After generic MIR and its summaries have been verified and types substituted,
+concrete MIR preparation evaluates every reachable resolved type for the
+selected target. Layout and ABI facts pass final concrete MIR verification
+before LLVM lowering. Symbolic `sizeof(T)` and `alignof(T)` queries are resolved
+at this stage from the same layout records. For a
 primitive identity, evaluation terminates at the primitive definition and
 applies its layout rule to the selected target data layout. For a user-defined type, the general composite
 layout algorithm recursively requests the layouts of its fields or payloads;
@@ -284,19 +287,19 @@ The three kinds of information remain distinct:
 - **ABI classification:** the selected target calling convention's parameter
   and result modes, computed from the target layout and the ABI contract.
 
-ABI classification uses the target layout and the passing rules in [LLVM IR
-Design](llvm-ir-design.md), Section 2.
+ABI classification uses the target layout and the passing rules in
+[Internal Calling Convention](compiler-design.md#internal-calling-convention).
 
 For example, the `bool` definition supplies a one-byte size and alignment and
 the valid stored range 0 through 1. A containing struct obtains that field
 layout from the resolved `bool` identity, then applies its own padding and
 alignment rules. The same rule applies to all integer primitives. For
-`string`, the component layout is obtained from [String and Byte Storage]
-(string-and-byte-storage.md).
+`string`, the component layout is obtained from
+[String and Byte Storage](string-and-byte-storage.md).
 
 ### 5.6 LLVM Lowering
 
-LLVM lowering consumes the layout and ABI results produced after MIR. It maps
+LLVM lowering consumes the verified concrete MIR layout and ABI results. It maps
 the resolved primitive representation to the target LLVM value or storage
 type, emits loads, stores, constants, comparisons, and calls using those
 results, and uses the already classified parameter and result modes.
@@ -311,3 +314,10 @@ path: division or remainder by zero invokes `panic()`, and the signed pair
 `MIN / -1` produces `MIN` and zero without executing an LLVM `sdiv` or `srem`
 whose operands have that pair. Other LLVM flags follow the guarantees of their
 Ryo operator rules.
+
+Unsigned division and remainder also check for a zero divisor. Shift lowering
+checks a signed runtime count for negativity before any narrowing, then
+handles counts at least the operand width with the specified zero-fill or
+sign-fill result. No emitted LLVM shift executes with an out-of-range count,
+including when a select is used for the final result. These checks preserve
+the source count's meaning rather than masking it to the operand width.

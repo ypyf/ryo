@@ -1,7 +1,8 @@
 #include <ryo/compiler/driver.hpp>
 #include <ryo/compiler/lexer.hpp>
 #include <ryo/compiler/parser.hpp>
-#include <ryo/compiler/semantic.hpp>
+#include <ryo/compiler/type_checker.hpp>
+#include <ryo/compiler/type_solver.hpp>
 
 #include <doctest/doctest.h>
 
@@ -39,7 +40,7 @@ private:
 
 }
 
-std::optional<std::vector<ryo::compiler::SemanticDiagnostic>> effect_diagnostics(
+std::optional<std::vector<ryo::compiler::TypeDiagnostic>> effect_diagnostics(
     std::string_view source)
 {
     const auto lexed = ryo::compiler::Lexer { }.lex(source);
@@ -50,7 +51,7 @@ std::optional<std::vector<ryo::compiler::SemanticDiagnostic>> effect_diagnostics
         return std::nullopt;
     std::vector<ryo::compiler::SourceFile> files;
     files.push_back(std::move(*parsed.source));
-    return ryo::compiler::SemanticAnalyzer { files }.analyze().diagnostics;
+    return ryo::compiler::TypeChecker { files }.check().diagnostics;
 }
 
 TEST_CASE("unknown type diagnostics point to the type name")
@@ -82,6 +83,113 @@ func main() { value := identity[Missing](1) ;}
     REQUIRE(diagnostics.has_value());
     CHECK(std::ranges::any_of(*diagnostics,
         [](const auto &diagnostic) { return diagnostic.message == "unknown type `Missing`"; }));
+}
+
+TEST_CASE("unused function type parameters have a named declaration diagnostic")
+{
+    constexpr std::string_view source = R"(
+func foo[T, E, D](a T, b E) E {
+    return a + b;
+}
+func main() {
+    a := i32(1);
+    b := i32(2);
+    foo(a, b);
+}
+)";
+    const auto diagnostics = effect_diagnostics(source);
+    REQUIRE(diagnostics.has_value());
+    REQUIRE(diagnostics->size() == 1);
+    CHECK(diagnostics->front().message == "unused type parameter 'D'");
+    CHECK(diagnostics->front().span.begin_offset == source.find("D]"));
+    CHECK(diagnostics->front().span.end_offset == diagnostics->front().span.begin_offset + 1);
+}
+
+TEST_CASE("generic parameters do not inherit members from same-named declarations")
+{
+    for (const auto *access : { "value.x", "value.read()" }) {
+        const auto source = std::string(R"(
+type T struct { x i64 }
+func T.read(value T) i64 { return value.x; }
+func unconstrained[T](value T) i64 { return )")
+            + access + R"(; }
+func main() {}
+)";
+        const auto diagnostics = effect_diagnostics(source);
+        REQUIRE(diagnostics.has_value());
+        CHECK_FALSE(diagnostics->empty());
+    }
+}
+
+TEST_CASE("generic identities survive aliases pointers and separate parameter scopes")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"(
+type T struct { unrelated bool }
+type Box[T] struct { value T }
+type Wrapped[T] = Box[T];
+func Box[T].read(value *Self) T { return value.value; }
+func Box[T].make(value T) Self { return Self{value: value}; }
+func identity[T](value T) T { return value; }
+func indirect[T](value *T) T { return identity(*value); }
+func shadow[i64](value i64) i64 { return value; }
+func main() {
+    var box Wrapped[i64] = Box[i64].make(41);
+    copied := indirect(&box);
+    number := copied.read();
+    print(identity(number) + 1);
+    print(shadow(true));
+}
+)";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = package.path() / "generic-identities",
+    });
+    std::string messages;
+    for (const auto &diagnostic : result.diagnostics)
+        messages += diagnostic.message + "\n";
+    INFO(messages);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
+        == 0);
+    std::ifstream stream(output);
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
+    CHECK(actual == "42\ntrue\n");
+}
+
+TEST_CASE("import bindings belong to each checking context and HIR outlives source syntax")
+{
+    ryo::compiler::HIRProgram hir;
+    {
+        std::vector<ryo::compiler::SourceFile> files;
+        for (const auto *source : { "import \"selected\"; func read(value selected.Item) i64 { "
+                                    "return value.x; } func main() {}",
+                 "type Item struct { x i64 }", "type Item struct { y bool }" }) {
+            auto parsed = ryo::compiler::parse(ryo::compiler::Lexer { }.lex(source).tokens);
+            REQUIRE(parsed.source.has_value());
+            files.push_back(std::move(*parsed.source));
+        }
+        files[1].module_path = "first";
+        files[1].is_entry_module = false;
+        files[2].module_path = "second";
+        files[2].is_entry_module = false;
+        const auto *import = &files[0].imports.front();
+        auto first = ryo::compiler::TypeChecker { files, { { import, "first" } } }.check();
+        REQUIRE(first.diagnostics.empty());
+        const auto second = ryo::compiler::TypeChecker { files, { { import, "second" } } }.check();
+        CHECK_FALSE(second.diagnostics.empty());
+        auto repeated = ryo::compiler::TypeChecker { files, { { import, "first" } } }.check();
+        REQUIRE(repeated.diagnostics.empty());
+        hir = std::move(repeated.hir_program);
+    }
+    const auto verified = ryo::compiler::verify_hir(hir);
+    REQUIRE(verified.valid());
+    auto mir = ryo::compiler::MirBuilder { }.lower(*verified.verified);
+    ryo::compiler::analyze_mir_continuations(mir);
+    CHECK(ryo::compiler::MirVerifier { }.verify(mir).valid());
 }
 
 TEST_CASE("nil receives its pointer type from an expected type")
@@ -147,16 +255,22 @@ TEST_CASE("effect contracts and lexical handler selection reach MIR")
     const auto lexed = ryo::compiler::Lexer { }.lex(R"(
 type Ask effect { value() i64; }
 type Answer struct { number i64 }
-handler (h Answer) { value() { return resume(h.number) ;} }
+handler (h Answer) { value() { return h.number ;} }
 func read() i64 uses [Ask] { return Ask.value() ;}
-func main() { read() with { Answer{number: 41} }; }
+func main() {
+    { Ask.value(); panic(); } with { Answer{number: 42} };
+}
 )");
     REQUIRE(lexed.diagnostics.empty());
     auto parsed = ryo::compiler::parse(lexed.tokens);
     REQUIRE(parsed.source.has_value());
     std::vector<ryo::compiler::SourceFile> files;
     files.push_back(std::move(*parsed.source));
-    const auto analyzed = ryo::compiler::SemanticAnalyzer { files }.analyze();
+    const auto analyzed = ryo::compiler::TypeChecker { files }.check();
+    std::string type_diagnostics;
+    for (const auto &diagnostic : analyzed.diagnostics)
+        type_diagnostics += diagnostic.message + "\n";
+    INFO(type_diagnostics);
     REQUIRE(analyzed.diagnostics.empty());
     const auto verified = ryo::compiler::verify_hir(analyzed.hir_program);
     REQUIRE(verified.valid());
@@ -173,7 +287,7 @@ func main() { read() with { Answer{number: 41} }; }
         mir.functions, [](const auto &function) { return function.name == "read"; });
     REQUIRE(read != mir.functions.end());
     REQUIRE(read->effect_bounds.size() == 1);
-    CHECK(mir.types[read->effect_bounds.front()].expression.name == "Ask");
+    CHECK(mir.types.records[read->effect_bounds.front()].name == "Ask");
 
     const auto main = std::ranges::find_if(
         mir.functions, [](const auto &function) { return function.name == "main"; });
@@ -186,7 +300,7 @@ func main() { read() with { Answer{number: 41} }; }
     REQUIRE(begin != nullptr);
     REQUIRE(begin->handler_bindings.size() == 1);
     const auto &binding = begin->handler_bindings.front();
-    CHECK(mir.types[binding.effect_type].expression.name == "Ask");
+    CHECK(mir.types.records[binding.effect_type].name == "Ask");
     CHECK(binding.entry == 0);
     REQUIRE(binding.operations.size() == 1);
     CHECK(binding.operations.front().name == "value");
@@ -197,7 +311,49 @@ func main() { read() with { Answer{number: 41} }; }
 
     CHECK(read->continuation_points.size() == 1);
     CHECK(read->continuation_points.front().effects.size() == 1);
-    CHECK(mir.types[read->continuation_points.front().effects.front()].expression.name == "Ask");
+    CHECK(mir.types.records[read->continuation_points.front().effects.front()].name == "Ask");
+    REQUIRE(ryo::compiler::verify_mir_analysis(mir, true, true).valid());
+    SUBCASE("missing continuation points are rejected")
+    {
+        read->continuation_points.clear();
+        CHECK_FALSE(ryo::compiler::verify_mir_analysis(mir, true, true).valid());
+    }
+    SUBCASE("suspension flags cannot hide effect operations")
+    {
+        read->has_continuation = false;
+        read->continuation_points.clear();
+        CHECK_FALSE(ryo::compiler::verify_mir_analysis(mir, true, true).valid());
+    }
+    SUBCASE("continuation effects must match the suspended operation")
+    {
+        read->continuation_points.front().effects.clear();
+        CHECK_FALSE(ryo::compiler::verify_mir_analysis(mir, true, true).valid());
+    }
+    SUBCASE("suspension results do not exist in the captured input frame")
+    {
+        auto &point = read->continuation_points.front();
+        const ryo::compiler::MirInstruction *suspension = nullptr;
+        for (const auto &block : read->blocks)
+            for (const auto &instruction : block.instructions)
+                if (instruction.id == point.instruction)
+                    suspension = &instruction;
+        REQUIRE(suspension != nullptr);
+        REQUIRE(suspension->result.has_value());
+        point.live_values.push_back(*suspension->result);
+        point.frame_types.push_back(suspension->type);
+        CHECK_FALSE(ryo::compiler::verify_mir_analysis(mir, true, true).valid());
+    }
+    SUBCASE("effect completion entries must belong to a matching Handle scope")
+    {
+        auto &mutable_main = *std::ranges::find_if(
+            mir.functions, [](const auto &function) { return function.name == "main"; });
+        auto entry = std::ranges::find_if(mutable_main.blocks, [](const auto &block) {
+            return block.effect_completion_entry;
+        });
+        REQUIRE(entry != mutable_main.blocks.end());
+        entry->instructions.front().handler_scope = 999;
+        CHECK_FALSE(ryo::compiler::MirVerifier { }.verify(mir).valid());
+    }
 }
 
 TEST_CASE("resume uses the operation result type and is one shot")
@@ -255,21 +411,37 @@ func main() { print(read() with { Answer{number: 1} }); }
     CHECK(std::ranges::any_of(*loop, [](const auto &diagnostic) {
         return diagnostic.message == "handler may resume a continuation more than once";
     }));
+
+    const auto before_termination = effect_diagnostics(R"(
+type Ask effect { value() i64; }
+type Answer struct {}
+handler (Answer) {
+    value() {
+        resume(1);
+        resume(2);
+        panic();
+    }
+}
+func read() i64 uses [Ask] { return Ask.value() ;}
+func main() { print(read() with Answer{}); }
+)");
+    REQUIRE(before_termination.has_value());
+    CHECK(std::ranges::any_of(*before_termination, [](const auto &diagnostic) {
+        return diagnostic.message == "handler may resume a continuation more than once";
+    }));
 }
 
-TEST_CASE("a normally completing handler must resume its continuation")
+TEST_CASE("a normally completing handler may abandon its continuation")
 {
-    const auto missing = effect_diagnostics(R"(
+    const auto abandoning = effect_diagnostics(R"(
 type Ask effect { value() i64; }
 type Answer struct {}
 handler (Answer) { value() { return 41 ;} }
 func read() i64 uses [Ask] { return Ask.value() ;}
 func main() { print(read() with { Answer{} }); }
 )");
-    REQUIRE(missing.has_value());
-    CHECK(std::ranges::any_of(*missing, [](const auto &diagnostic) {
-        return diagnostic.message == "handler may complete without resuming its continuation";
-    }));
+    REQUIRE(abandoning.has_value());
+    CHECK(abandoning->empty());
 
     const auto terminating = effect_diagnostics(R"(
 type Ask effect { value() i64; }
@@ -280,6 +452,64 @@ func main() { print(read() with { Answer{} }); }
 )");
     REQUIRE(terminating.has_value());
     CHECK(terminating->empty());
+}
+
+TEST_CASE("handler results infer a handle type when its body never completes")
+{
+    const auto inferred = effect_diagnostics(R"(
+type Stop effect { stop(); }
+type Recover struct {}
+handler (Recover) { stop() { return 9; } }
+func main() { print({ Stop.stop(); panic(); } with Recover{}); }
+)");
+    REQUIRE(inferred.has_value());
+    CHECK(inferred->empty());
+
+    const auto underdetermined = effect_diagnostics(R"(
+type Stop effect { stop(); }
+type Recover struct {}
+handler (Recover) { stop() { return resume(); } }
+func main() { print({ Stop.stop(); panic(); } with Recover{}); }
+)");
+    REQUIRE(underdetermined.has_value());
+    CHECK(std::ranges::any_of(*underdetermined, [](const auto &diagnostic) {
+        return diagnostic.message == "cannot infer with result type from handler results";
+    }));
+
+    const auto conflicting = effect_diagnostics(R"(
+type Left effect { left(); }
+type Right effect { right(); }
+type Recovery struct {}
+handler (Recovery) {
+    left() { return 9; }
+    right() { return true; }
+}
+func main() {
+    print({ Left.left(); Right.right(); panic(); } with Recovery{});
+}
+)");
+    REQUIRE(conflicting.has_value());
+    CHECK(std::ranges::any_of(*conflicting, [](const auto &diagnostic) {
+        return diagnostic.message == "handler results do not determine one with result type";
+    }));
+
+    const auto divergent = effect_diagnostics(R"(
+type Stop effect { stop(); }
+type Recover struct {}
+handler (Recover) { stop() { panic(); } }
+func main() { { Stop.stop(); panic(); } with Recover{}; }
+)");
+    REQUIRE(divergent.has_value());
+    CHECK(divergent->empty());
+
+    const auto nonlocal_return = effect_diagnostics(R"(
+type Stop effect { value() i64; }
+type Recover struct {}
+handler (Recover) { value() { return 9; } }
+func main() { print({ Stop.value(); return; } with Recover{}); }
+)");
+    REQUIRE(nonlocal_return.has_value());
+    CHECK(nonlocal_return->empty());
 }
 
 TEST_CASE("generic payloadless variants need an expected type or type arguments")
@@ -356,6 +586,77 @@ TEST_CASE("interfaces compare all explicit method parameters")
     });
 
     CHECK(result.diagnostics.empty());
+}
+
+TEST_CASE("interface Self binds to the implementing type")
+{
+    const auto diagnostics = effect_diagnostics(R"(
+type Copyable interface { copy(self) Self; }
+type PointerCopyable interface { copy_ptr(*self) *Self; }
+type Combined interface { Copyable; PointerCopyable; }
+type Box struct { value i32 }
+func Box.copy(value Self) Self { return value; }
+func Box.copy_ptr(value *Self) *Self { return value; }
+func require[T: Combined](value T) T { return value; }
+func main() {
+    box := Box{value: 7};
+    another := require(box);
+    pointer := box.copy_ptr();
+    print(another.value);
+    print(pointer.value);
+}
+)");
+    REQUIRE(diagnostics.has_value());
+    CHECK(diagnostics->empty());
+}
+
+TEST_CASE("Self outside an interface signature or method is invalid")
+{
+    const auto diagnostics = effect_diagnostics(R"(
+type Box struct {}
+func invalid(value Self) Self { return value; }
+func main() {}
+)");
+    REQUIRE(diagnostics.has_value());
+    CHECK(std::ranges::any_of(*diagnostics,
+        [](const auto &diagnostic) { return diagnostic.message == "unknown type `Self`"; }));
+}
+
+TEST_CASE("generic method Self follows its concrete owner")
+{
+    const auto diagnostics = effect_diagnostics(R"(
+type Box[T] struct { value T }
+func Box[T].identity(value Self) Self {
+    var copy Self = value;
+    var width usize = sizeof(Self);
+    return copy;
+}
+func use(box Box[i32]) Box[i32] { return box.identity(); }
+func main() {}
+)");
+    REQUIRE(diagnostics.has_value());
+    CHECK(diagnostics->empty());
+}
+
+TEST_CASE("interface self keeps value and pointer signatures distinct")
+{
+    const auto diagnostics = effect_diagnostics(R"(
+type Value interface { access(self) i32; }
+type Pointer interface { access(*self) i32; }
+type Box struct {}
+func Box.access(value *Self) i32 { return 1; }
+func need_value[T: Value](value T) {}
+func need_pointer[T: Pointer](value T) {}
+func main() {
+    box := Box{};
+    need_value(box);
+    need_pointer(box);
+}
+)");
+    REQUIRE(diagnostics.has_value());
+    CHECK(std::ranges::any_of(*diagnostics, [](const auto &diagnostic) {
+        return diagnostic.message.find("does not satisfy") != std::string::npos;
+    }));
 }
 
 TEST_CASE("value method calls only take the address of addressable values")
@@ -505,6 +806,154 @@ func main() {}
     CHECK(diagnostics->empty());
 }
 
+TEST_CASE("generic calls combine result and argument type context")
+{
+    const auto diagnostics = effect_diagnostics(R"(
+type Maybe[T] enum { None, Some(T) }
+func identity[T](value T) T { return value; }
+func choose[T](left Maybe[T], right T) Maybe[T] { return left; }
+func absent[T]() Maybe[T] { return Maybe.None; }
+func main() {
+    var first Maybe[i32] = identity(Maybe.None);
+    var second Maybe[i32] = absent();
+    third := choose(Maybe.None, i32(7));
+    print(first);
+    print(second);
+    print(third);
+}
+)");
+    REQUIRE(diagnostics.has_value());
+    CHECK(diagnostics->empty());
+}
+
+TEST_CASE("operand types flow through nested expressions")
+{
+    const auto diagnostics = effect_diagnostics(R"(
+type Maybe[T] enum { None, Some(T) }
+type Box struct { value i32 }
+type Source struct {}
+func Source.read(self Source) i32 { return 7; }
+func unknown[T]() T { return panic(); }
+func identity[T](value T) T { return value; }
+func main() {
+    if unknown() == Maybe[i32].None { return; }
+    if Maybe[i32].None == unknown() { return; }
+    box := Box{value: 7};
+    if unknown() == box.value { return; }
+    source := Source{};
+    if unknown() == source.read() { return; }
+    var number i32 = -unknown();
+    var pointer *i32 = identity(nil);
+}
+)");
+    REQUIRE(diagnostics.has_value());
+    for (const auto &diagnostic : *diagnostics)
+        INFO(diagnostic.message);
+    CHECK(diagnostics->empty());
+}
+
+TEST_CASE("interface signatures infer only determined generic arguments")
+{
+    const auto inferred = effect_diagnostics(R"(
+type ReadAs[T] interface { read() T; }
+type Source struct {}
+func Source.read() i32 { return 7; }
+func retain[T, C: ReadAs[T]](value C) C { return value; }
+func relay[O, S: ReadAs[O]](value S) S { return retain(value); }
+func main() { print(relay(Source{})); }
+)");
+    REQUIRE(inferred.has_value());
+    CHECK(inferred->empty());
+
+    const auto undetermined = effect_diagnostics(R"(
+type Marker[T] interface {}
+type Source struct {}
+func retain[T, C: Marker[T]](value C) C { return value; }
+func main() { print(retain(Source{})); }
+)");
+    REQUIRE(undetermined.has_value());
+    CHECK(std::ranges::any_of(*undetermined, [](const auto &diagnostic) {
+        return diagnostic.message.find("cannot infer function type arguments") != std::string::npos;
+    }));
+}
+
+TEST_CASE("interface constraints propagate through multiple generic parameters")
+{
+    const auto diagnostics = effect_diagnostics(R"(
+type ReadAs[T] interface { read() T; }
+type Source struct {}
+type Holder struct {}
+func Source.read() i32 { return 7; }
+func Holder.read() Source { return Source{}; }
+func chain[O, C: ReadAs[O], S: ReadAs[C]](value S) O { return panic(); }
+func choose[O, C: ReadAs[O]](value O, source C) O { return value; }
+func main() {
+    value := chain(Holder{});
+    var number i32 = value;
+    inferred := choose(1, Source{});
+    var another i32 = inferred;
+}
+)");
+    REQUIRE(diagnostics.has_value());
+    CHECK(diagnostics->empty());
+}
+
+TEST_CASE("generic constraints use canonical types and reject conflicts")
+{
+    const auto canonical = effect_diagnostics(R"(
+type Number = i32;
+func same[T](left T, right T) T { return left; }
+func main() { var value i32 = same(Number(1), i32(2)); }
+)");
+    REQUIRE(canonical.has_value());
+    CHECK(canonical->empty());
+
+    const auto conflict = effect_diagnostics(R"(
+func same[T](left T, right T) T { return left; }
+func main() { same(i32(1), true); }
+)");
+    REQUIRE(conflict.has_value());
+    CHECK(std::ranges::any_of(*conflict, [](const auto &diagnostic) {
+        return diagnostic.message == "argument 2 type mismatch: expected `i32`, got `bool`";
+    }));
+}
+
+TEST_CASE("constructed pointer and slice types infer outer generic arguments")
+{
+    const auto diagnostics = effect_diagnostics(R"(
+func identity[T](value T) T { return value; }
+func main() {
+    number := i32(7);
+    values := identity([]i32(&number, usize(1)));
+    pointer := identity(ptr_cast[*u8](&number));
+    var length usize = values.len;
+    var byte_pointer *u8 = pointer;
+}
+)");
+    REQUIRE(diagnostics.has_value());
+    CHECK(diagnostics->empty());
+}
+
+TEST_CASE("type solver defers defaults until all equations are available")
+{
+    ryo::compiler::TypeSolver solver;
+    const auto value = solver.variable();
+    solver.require_integer(value, 1);
+    const auto preliminary
+        = solver.solve_constraints(solver.unify(), { 1, 2 }, 2, false);
+    CHECK(preliminary.resolve(value).kind == ryo::compiler::TypeTerm::Kind::Variable);
+
+    solver.equate(value, ryo::compiler::TypeSolver::symbol(1), 2);
+    const auto resolved = solver.solve_constraints(solver.unify(), { 1, 2 }, 2);
+    CHECK(resolved.errors.empty());
+    CHECK(resolved.resolve(value).symbol == 1);
+
+    solver.equate(value, ryo::compiler::TypeSolver::symbol(3), 3);
+    const auto conflicting = solver.solve_constraints(solver.unify(), { 1, 2 }, 2);
+    REQUIRE_FALSE(conflicting.errors.empty());
+    CHECK(conflicting.errors.front().origin == 3);
+}
+
 TEST_CASE("slice construction requires an element pointer and usize length")
 {
     const auto valid = effect_diagnostics(R"(
@@ -623,4 +1072,303 @@ TEST_CASE("interface constraints retain a recursive cycle with method requiremen
         result.diagnostics.begin(), result.diagnostics.end(), [](const auto &diagnostic) {
             return diagnostic.message.find("interface constraint cycle") != std::string::npos;
         }));
+}
+
+TEST_CASE("MIR verification rejects malformed storage before LLVM lowering")
+{
+    using namespace ryo::compiler;
+    MirProgram program;
+    program.types.records.push_back({ .kind = HIRType::Kind::Unit, .id = 0 });
+    program.types.records.push_back({ .kind = HIRType::Kind::Named,
+        .name = "i32",
+        .id = 1,
+        .layout = TypeLayoutFacts { .scalar_bits = 32, .scalar_signed = true } });
+    program.types.records.push_back(
+        { .kind = HIRType::Kind::Pointer, .arguments = { 1 }, .id = 2 });
+    program.types.records.push_back({ .kind = HIRType::Kind::Named,
+        .name = "bool",
+        .id = 3,
+        .layout
+        = TypeLayoutFacts { .scalar_bits = 1, .scalar_signed = false, .scalar_boolean = true } });
+    MirFunction function;
+    function.return_type = 1;
+    function.scopes = { { 0, std::nullopt }, { 1, 0 }, { 2, 0 } };
+    function.slots = { { .id = 0, .root_kind = LocationRootKind::Local, .type = 1 } };
+    MirBlock block;
+    block.instructions = {
+        { .id = 0, .opcode = MirOpcode::Constant, .result = 0, .type = 1, .text = "7" },
+        { .id = 1,
+            .opcode = MirOpcode::Initialize,
+            .destination = 0,
+            .type = 1,
+            .operands = { 0 } },
+        { .id = 2, .opcode = MirOpcode::Read, .result = 1, .type = 1, .slots = { 0 } },
+    };
+    block.terminator = MirTerminator { .kind = MirTerminatorKind::Return, .operands = { 1 } };
+    function.blocks.push_back(block);
+    program.functions.push_back(function);
+    REQUIRE(MirVerifier { }.verify(program).valid());
+
+    std::string expected;
+    SUBCASE("invalid type IDs are diagnosed without indexing the type table")
+    {
+        program.functions[0].slots[0].type = 1000;
+        expected = "slot identifier or type";
+    }
+    SUBCASE("type constructor children must reference the same type table")
+    {
+        program.types.records[2].arguments = { 1000 };
+        expected = "invalid type reference";
+        HIRProgram hir;
+        hir.types = program.types;
+        CHECK_FALSE(verify_hir(hir).valid());
+    }
+    SUBCASE("type constructor arguments must be finite")
+    {
+        program.types.records[2].arguments = { 2 };
+        expected = "type constructor arguments form a cycle";
+    }
+    SUBCASE("structural types cannot also identify generic parameters")
+    {
+        program.types.records[2].parameter = 1;
+        expected = "incompatible semantic identities";
+    }
+    SUBCASE("extern parameter slots are validated")
+    {
+        program.functions[0].external_symbol = "native";
+        program.functions[0].parameter_slots = { 1000 };
+        expected = "parameter slot";
+    }
+    SUBCASE("indirect addresses have compatible pointee types")
+    {
+        program.functions[0].slots.push_back({ .id = 1,
+            .root_kind = LocationRootKind::Indirect,
+            .root_declaration = 1,
+            .type = 1,
+            .pointer_value = 0 });
+        program.functions[0].blocks[0].instructions[2].slots = { 1 };
+        expected = "incompatible pointee";
+    }
+    SUBCASE("member projections must belong to their root type")
+    {
+        program.functions[0].slots.push_back({ .id = 1,
+            .root_kind = LocationRootKind::Local,
+            .type = 1,
+            .projections = { { LocationProjection::Kind::Field, 1000, std::nullopt } } });
+        expected = "slot projection";
+    }
+    SUBCASE("sibling scopes do not share storage")
+    {
+        program.functions[0].slots[0].scope = 1;
+        program.functions[0].blocks[0].instructions[1].scope = 1;
+        program.functions[0].blocks[0].instructions[2].scope = 2;
+        expected = "outside its lexical scope";
+    }
+    SUBCASE("reads require initialization")
+    {
+        program.functions[0].blocks[0].instructions.erase(
+            program.functions[0].blocks[0].instructions.begin() + 1);
+        expected = "before definite initialization";
+    }
+    SUBCASE("storage roots have unique identities")
+    {
+        program.functions[0].slots.push_back(
+            { .id = 1, .root_kind = LocationRootKind::Local, .type = 1 });
+        expected = "storage root identity is duplicated";
+    }
+    SUBCASE("only explicit writes initialize storage")
+    {
+        auto &instructions = program.functions[0].blocks[0].instructions;
+        instructions.erase(instructions.begin() + 1);
+        instructions[0].destination = 0;
+        expected = "storage writes require an explicit";
+    }
+    SUBCASE("fresh temporaries need initialization before taking their address")
+    {
+        auto &owner = program.functions[0];
+        owner.slots[0].root_kind = LocationRootKind::Temporary;
+        owner.slots[0].fresh_on_initialize = true;
+        owner.return_type = 2;
+        auto &instructions = owner.blocks[0].instructions;
+        instructions.erase(instructions.begin() + 1);
+        instructions[1].opcode = MirOpcode::AddressOf;
+        instructions[1].type = 2;
+        expected = "before definite initialization";
+    }
+    SUBCASE("terminal control flow cannot carry normal successors")
+    {
+        program.functions[0].blocks[0].terminator->successors.push_back({ .id = 0, .target = 0 });
+        expected = "terminal MIR operation cannot have successors";
+    }
+    SUBCASE("structure construction cannot produce a scalar")
+    {
+        program.functions[0].blocks[0].instructions[0].opcode = MirOpcode::ConstructStruct;
+        expected = "structure construction requires a structure type";
+    }
+    SUBCASE("underlying representations cannot form cycles")
+    {
+        program.types.records[1].underlying = 1;
+        expected = "recursive by-value storage layout";
+    }
+    SUBCASE("structure fields cannot form by-value cycles")
+    {
+        program.types.records[1].fields.push_back({ .declaration = 1, .name = "self", .type = 1 });
+        expected = "recursive by-value storage layout";
+    }
+    SUBCASE("enum payloads cannot form by-value cycles")
+    {
+        program.types.records[1].variants.push_back(
+            { .declaration = 1, .name = "Self", .payload = 1 });
+        expected = "recursive by-value storage layout";
+    }
+    SUBCASE("interface methods cannot contain invalid type references")
+    {
+        program.types.records[1].interface_methods.push_back(
+            { .name = "method", .parameter_types = { 1000 }, .variadic = { false } });
+        expected = "method has an unknown parameter type";
+    }
+    SUBCASE("initialization on only one predecessor is insufficient")
+    {
+        auto &owner = program.functions[0];
+        owner.blocks[0].instructions = {
+            { .id = 0, .opcode = MirOpcode::Constant, .result = 0, .type = 3, .text = "true" },
+        };
+        owner.blocks[0].terminator = MirTerminator { .kind = MirTerminatorKind::ConditionalBranch,
+            .operands = { 0 },
+            .successors = { { .id = 0, .target = 1, .kind = MirEdgeKind::True },
+                { .id = 1, .target = 2, .kind = MirEdgeKind::False } } };
+        MirBlock initialized { .id = 1 };
+        initialized.instructions = {
+            { .id = 1, .opcode = MirOpcode::Constant, .result = 1, .type = 1, .text = "7" },
+            { .id = 2,
+                .opcode = MirOpcode::Initialize,
+                .destination = 0,
+                .type = 1,
+                .operands = { 1 } },
+        };
+        initialized.terminator = MirTerminator { .kind = MirTerminatorKind::Branch,
+            .successors = { { .id = 2, .target = 2, .kind = MirEdgeKind::Normal } } };
+        MirBlock join { .id = 2 };
+        join.instructions
+            = { { .id = 3, .opcode = MirOpcode::Read, .result = 2, .type = 1, .slots = { 0 } } };
+        join.terminator = MirTerminator { .kind = MirTerminatorKind::Return, .operands = { 2 } };
+        owner.blocks.push_back(initialized);
+        owner.blocks.push_back(join);
+        expected = "before definite initialization";
+    }
+    REQUIRE_FALSE(expected.empty());
+    const auto checked = MirVerifier { }.verify(program);
+    CHECK_FALSE(checked.valid());
+    CHECK(std::ranges::any_of(checked.diagnostics, [&](const MirDiagnostic &diagnostic) {
+        return diagnostic.message.find(expected) != std::string::npos;
+    }));
+}
+
+TEST_CASE("MIR slice construction verifies descriptor operand types")
+{
+    using namespace ryo::compiler;
+    MirProgram program;
+    program.types.records = {
+        { .kind = HIRType::Kind::Named,
+            .name = "i32",
+            .id = 0,
+            .layout = TypeLayoutFacts { .scalar_bits = 32, .scalar_signed = true } },
+        { .kind = HIRType::Kind::Pointer, .arguments = { 0 }, .id = 1 },
+        { .kind = HIRType::Kind::Named,
+            .name = "usize",
+            .id = 2,
+            .layout = TypeLayoutFacts { .scalar_signed = false, .pointer_sized = true } },
+        { .kind = HIRType::Kind::Slice, .arguments = { 0 }, .id = 3 },
+    };
+    MirFunction function;
+    function.return_type = 3;
+    function.scopes = { { 0, std::nullopt } };
+    function.slots = {
+        { .id = 0, .root_kind = LocationRootKind::Parameter, .root_declaration = 1, .type = 1 },
+        { .id = 1, .root_kind = LocationRootKind::Parameter, .root_declaration = 2, .type = 2 },
+    };
+    function.parameter_slots = { 0, 1 };
+    MirBlock block;
+    block.instructions = {
+        { .id = 0, .opcode = MirOpcode::Read, .result = 0, .type = 1, .slots = { 0 } },
+        { .id = 1, .opcode = MirOpcode::Read, .result = 1, .type = 2, .slots = { 1 } },
+        { .id = 2,
+            .opcode = MirOpcode::SliceConstruct,
+            .result = 2,
+            .type = 3,
+            .operands = { 0, 1 } },
+    };
+    block.terminator = MirTerminator { .kind = MirTerminatorKind::Return, .operands = { 2 } };
+    function.blocks.push_back(block);
+    program.functions.push_back(function);
+    REQUIRE(MirVerifier { }.verify(program).valid());
+
+    auto &construction = program.functions[0].blocks[0].instructions[2];
+    std::string expected;
+    SUBCASE("the result must be a slice")
+    {
+        construction.type = 1;
+        expected = "requires a slice result type";
+    }
+    SUBCASE("the data operand must be a pointer")
+    {
+        construction.operands[0] = 1;
+        expected = "requires a pointer to its element type";
+    }
+    SUBCASE("the pointer must address the slice element type")
+    {
+        program.types.records[1].arguments = { 2 };
+        expected = "requires a pointer to its element type";
+    }
+    SUBCASE("pointer-sized signed lengths are not usize")
+    {
+        program.types.records[2].layout->scalar_signed = true;
+        expected = "length must have type `usize`";
+    }
+    SUBCASE("fixed-width unsigned lengths are not usize")
+    {
+        program.types.records[2].layout->pointer_sized = false;
+        program.types.records[2].layout->scalar_bits = 64;
+        expected = "length must have type `usize`";
+    }
+    SUBCASE("a pointer cannot be used as a length")
+    {
+        construction.operands[1] = 0;
+        expected = "length must have type `usize`";
+    }
+    SUBCASE("undefined operands are diagnosed")
+    {
+        construction.operands[0] = 1000;
+        expected = "undefined value";
+    }
+    SUBCASE("both descriptor operands are required")
+    {
+        construction.operands.pop_back();
+        expected = "invalid operand count";
+    }
+    SUBCASE("element and length aliases preserve their types")
+    {
+        program.types.records.push_back({ .kind = HIRType::Kind::Named,
+            .name = "Element",
+            .id = 4,
+            .underlying = 0,
+            .declaration_kind = TypeDecl::Kind::Alias });
+        program.types.records[1].arguments = { 4 };
+        program.types.records.push_back(program.types.records[2]);
+        program.types.records.back().id = 5;
+        program.types.records[2] = { .kind = HIRType::Kind::Named,
+            .name = "Length",
+            .id = 2,
+            .underlying = 5,
+            .declaration_kind = TypeDecl::Kind::Alias };
+    }
+    const auto checked = MirVerifier { }.verify(program);
+    if (expected.empty()) {
+        CHECK(checked.valid());
+    } else {
+        CHECK_FALSE(checked.valid());
+        CHECK(std::ranges::any_of(checked.diagnostics, [&](const MirDiagnostic &diagnostic) {
+            return diagnostic.message.find(expected) != std::string::npos;
+        }));
+    }
 }

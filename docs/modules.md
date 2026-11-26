@@ -309,6 +309,22 @@ pass order.
 
 ## Compilation Commands
 
+The command forms are:
+
+```text
+ryo build [entry-module] [-o output]
+ryo compile [entry-module] [-o output.o]
+ryo compile [entry-module] --emit=llvm-ir [-o output.ll]
+ryo run [entry-module] [-- program-arguments]
+ryo test [entry-module]
+```
+
+`build` links an executable; `compile` emits a target object file or, with
+`--emit=llvm-ir`, verified LLVM IR without compiling or linking the runtime.
+`run` builds and executes the program, passing arguments after `--` to it.
+`test` runs the test units defined in [Testing](testing.md). The `-o` option
+sets the output path. `--emit=llvm-ir` is valid only with `compile`.
+
 For `build`, `compile`, `run`, and `test`, the current working directory is
 the Root Module. `ryo.toml` is optional; without it, the compiler uses
 standalone mode. An optional Entry Module path selects a module beneath the

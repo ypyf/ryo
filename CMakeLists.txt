@@ -67,6 +67,13 @@ add_subdirectory(Runtime)
 add_subdirectory(Compiler)
 add_subdirectory(Main)
 
-file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib/"
-    DESTINATION "${CMAKE_BINARY_DIR}/share/std")
+add_custom_target(ryo_stdlib ALL
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib" "${CMAKE_BINARY_DIR}/share/std"
+    COMMENT "Updating bundled standard library")
+add_dependencies(ryo ryo_stdlib)
+if (BUILD_TESTING)
+    add_dependencies(Test ryo_stdlib)
+    add_dependencies(RyoSemanticTest ryo_stdlib)
+endif ()
 install(DIRECTORY Stdlib/ DESTINATION share/std)

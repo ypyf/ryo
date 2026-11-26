@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <string_view>
 
 namespace {
 
@@ -85,6 +86,306 @@ func main() {
            "Outer{child: Inner{value: 7}, label: \"a\\nb\"}\n"
            "Choice.Item(Inner{value: 9})\nChoice.Empty\n1\n()\n"
            "123\ntrue\nnested\nChoice.Item(Inner{value: 8})\n");
+}
+
+TEST_CASE("generic calls use contextual and interface inferred types")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(import "std/testing";
+type Maybe[T] enum { None, Some(T) }
+type Source struct {}
+type ReadAs[T] interface { read() T; }
+type CheckHandler struct {}
+func Source.read() i32 { return 7; }
+handler (CheckHandler) {
+    fail() { return; }
+}
+func identity[T](value T) T { return value; }
+func choose[T](left Maybe[T], right T) Maybe[T] { return left; }
+func retain[T, C: ReadAs[T]](value C) C { return value; }
+func check(condition bool) {
+    testing.expect(condition) with CheckHandler{};
+    testing.expect_eq(condition, true) with CheckHandler{};
+}
+func main() {
+    var first Maybe[i32] = identity(Maybe.Some(i32(7)));
+    second := choose(Maybe.Some(i32(4)), i32(5));
+    check(identity(i32(7)) == i32(7));
+    retain(Source{});
+}
+)ryo";
+
+    const auto executable = package.path() / "inferred-program";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = executable,
+    });
+    if (!result.success) {
+        for (const auto &diagnostic : result.diagnostics) {
+            MESSAGE(diagnostic.line << ":" << diagnostic.column << " " << diagnostic.message);
+        }
+    }
+    REQUIRE(result.success);
+
+    const auto command = "\"" + result.output_path.string() + "\"";
+    REQUIRE(std::system(command.c_str()) == 0);
+}
+
+TEST_CASE("test blocks run independently and assertion failures do not stop later tests")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(import "std/testing";
+test "passes" { testing.expect_eq(2 + 2, 4); }
+test "fails" { testing.expect(false); print("unreachable"); }
+test "continues" { testing.expect(true); }
+)ryo";
+
+    const auto executable = package.path() / "test-program";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = executable,
+        .test_mode = true,
+    });
+    if (!result.success) {
+        for (const auto &diagnostic : result.diagnostics) {
+            MESSAGE(diagnostic.line << ":" << diagnostic.column << " " << diagnostic.message);
+        }
+    }
+    REQUIRE(result.success);
+
+    const auto output = package.path() / "test-output.txt";
+    const auto command = "\"" + result.output_path.string() + "\" > \"" + output.string() + "\"";
+    CHECK(std::system(command.c_str()) != 0);
+    std::ifstream stream(output, std::ios::binary);
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
+    const auto source_path = std::filesystem::canonical(package.path() / "main.ryo")
+                                 .lexically_relative(std::filesystem::current_path());
+    const auto path_prefix = source_path.generic_string() + ":";
+    CHECK(actual.find("PASS " + path_prefix + "2 passes\n") != std::string::npos);
+    CHECK(actual.find("FAIL " + path_prefix + "3 fails\n") != std::string::npos);
+    CHECK(actual.find("PASS " + path_prefix + "4 continues\n") != std::string::npos);
+}
+
+TEST_CASE("failure metadata survives wrappers resumption and forwarding")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(import "std/testing";
+type Recover struct {}
+handler (Recover) { fail() { resume(); } }
+type Forward struct {}
+handler (Forward) { fail() { testing.Failure.fail(); } }
+func inner() uses [testing.Failure] {
+    testing.expect(false) with Recover{};
+    testing.expect_eq(i64(-1), i64(2));
+}
+func outer() uses [testing.Failure] { inner(); }
+func ordinary() uses [testing.Failure] {
+    testing.expect(false);
+}
+test "direct" {
+    testing.expect(true);
+    testing.expect(false);
+    print("unreachable");
+}
+test {
+    outer();
+}
+test "forward" {
+    testing.expect_eq(i32(1), i32(2)) with Forward{};
+    print("unreachable");
+}
+test "recovered" {
+    testing.expect_eq(i64(1), i64(2)) with Recover{};
+    testing.expect(false);
+}
+test "ordinary" { ordinary(); }
+test "continues" {
+    testing.expect_eq(i64(1), i64(1));
+}
+)ryo";
+    const auto path = std::filesystem::canonical(package.path() / "main.ryo")
+                          .lexically_relative(std::filesystem::current_path()).generic_string();
+    const std::string expected =
+        "FAIL " + path + ":14 direct\n"
+        "  at " + path + ":16:5\n"
+        "FAIL " + path + ":19\n"
+        "  at " + path + ":20:5\n"
+        "FAIL " + path + ":22 forward\n"
+        "  at " + path + ":23:5\n"
+        "FAIL " + path + ":26 recovered\n"
+        "  at " + path + ":28:5\n"
+        "FAIL " + path + ":30 ordinary\n"
+        "  at " + path + ":30:19\n"
+        "PASS " + path + ":31 continues\n";
+    for (const auto optimization : { ryo::compiler::OptLevel::O0, ryo::compiler::OptLevel::O3 }) {
+        const auto result = ryo::compiler::Driver{}.compile({
+            .project_directory = package.path(),
+            .output = package.path() / "diagnostics",
+            .test_mode = true,
+            .opt_level = optimization,
+        });
+        for (const auto &diagnostic : result.diagnostics)
+            INFO(diagnostic.message);
+        REQUIRE(result.success);
+        const auto output = package.path() / "output.txt";
+        CHECK(std::system(("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str()) != 0);
+        std::ifstream stream(output);
+        const std::string actual(std::istreambuf_iterator<char>{stream}, {});
+        CHECK(actual == expected);
+    }
+    for (const auto *target : { "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc" }) {
+        const auto result = ryo::compiler::Driver{}.compile({
+            .project_directory = package.path(),
+            .emit = ryo::compiler::EmitKind::LlvmIr,
+            .test_mode = true,
+            .target_triple = target,
+        });
+        INFO(target);
+        for (const auto &diagnostic : result.diagnostics)
+            INFO(diagnostic.message);
+        CHECK(result.success);
+    }
+}
+
+TEST_CASE("ordinary builds omit failure metadata and diagnostic formatters")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(import "std/testing";
+type Recover struct {}
+handler (Recover) { fail() { resume(); } }
+func check() uses [testing.Failure] { testing.expect_eq(i64(-1), i64(2)); }
+func main() { check() with Recover{}; }
+)ryo";
+    const auto result = ryo::compiler::Driver{}.compile({
+        .project_directory = package.path(),
+        .emit = ryo::compiler::EmitKind::LlvmIr,
+        .opt_level = ryo::compiler::OptLevel::O0,
+    });
+    for (const auto &diagnostic : result.diagnostics)
+        INFO(diagnostic.message);
+    REQUIRE(result.success);
+    CHECK(result.debug_output.find("effect.metadata") == std::string::npos);
+    CHECK(result.debug_output.find("effect.location") == std::string::npos);
+    CHECK(result.debug_output.find("ryo_print_") == std::string::npos);
+}
+
+TEST_CASE("generic obligations survive inference and are checked after substitution")
+{
+    TemporaryPackage package;
+    const auto has_diagnostic = [](const auto &result, std::string_view text) {
+        return std::ranges::any_of(result.diagnostics, [&](const auto &diagnostic) {
+            return diagnostic.message.find(text) != std::string::npos;
+        });
+    };
+    std::ofstream(package.path() / "main.ryo") << R"ryo(
+func sum_left[T, E](a T, b E) T { return a + b; }
+func sum_right[T, E](a T, b E) E { return a + b; }
+func same[T](a T, b T) T { return a; }
+func forward[A, B](a A, b B) A { return sum_left(a, b); }
+func equal[E, T](a E, b T) bool { return a == b; }
+func negate[T](value T) T { return -value; }
+func main() {
+    sum_left(i32(1), i32(2));
+    sum_right(i32(1), i32(2));
+    same(i32(1), i32(2));
+    forward(i32(1), i32(2));
+    equal(i32(1), i32(1));
+    negate(i32(1));
+}
+)ryo";
+
+    const auto accepted = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = package.path() / "accepted",
+    });
+    for (const auto &diagnostic : accepted.diagnostics)
+        INFO(diagnostic.message);
+    CHECK(accepted.success);
+
+    std::ofstream(package.path() / "main.ryo") << R"ryo(
+func sum_left[T, E](a T, b E) T { return a + b; }
+func equal[E, T](a E, b T) bool { return a == b; }
+func negate[T](value T) T { return -value; }
+func main() {
+    sum_left(i32(1), i64(2));
+}
+)ryo";
+    const auto mismatched_arithmetic = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = package.path() / "mismatched-arithmetic",
+    });
+    CHECK_FALSE(mismatched_arithmetic.success);
+    CHECK(has_diagnostic(mismatched_arithmetic, "generic type requirement is not satisfied"));
+
+    std::ofstream(package.path() / "main.ryo") << R"ryo(
+func sum_left[T, E](a T, b E) T { return a + b; }
+func forward[A, B](a A, b B) A { return sum_left(a, b); }
+func main() {
+    forward(i32(1), i64(2));
+}
+)ryo";
+    const auto propagated_constraint = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = package.path() / "propagated-constraint",
+    });
+    CHECK_FALSE(propagated_constraint.success);
+    CHECK(has_diagnostic(propagated_constraint, "generic type requirement is not satisfied"));
+
+    std::ofstream(package.path() / "main.ryo") << R"ryo(
+func equal[E, T](a E, b T) bool { return a == b; }
+func main() {
+    equal(i32(1), i64(1));
+}
+)ryo";
+    const auto mismatched_equality = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = package.path() / "mismatched-equality",
+    });
+    CHECK_FALSE(mismatched_equality.success);
+    CHECK(has_diagnostic(mismatched_equality, "generic type requirement is not satisfied"));
+
+    std::ofstream(package.path() / "main.ryo") << R"ryo(
+func negate[T](value T) T { return -value; }
+func main() {
+    negate(true);
+}
+)ryo";
+    const auto invalid_integer_requirement = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = package.path() / "invalid-integer-requirement",
+    });
+    CHECK_FALSE(invalid_integer_requirement.success);
+    CHECK(has_diagnostic(invalid_integer_requirement,
+        "generic type requirement is not satisfied"));
+
+    std::ofstream(package.path() / "main.ryo") << R"ryo(
+func same[T](a T, b T) {}
+func invalid_shape[A, B](a *A, b []B) { same(a, b); }
+func main() {}
+)ryo";
+    const auto impossible_template_relation = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = package.path() / "impossible-template-relation",
+    });
+    CHECK_FALSE(impossible_template_relation.success);
+    CHECK(has_diagnostic(impossible_template_relation, "argument 2 type mismatch"));
+}
+
+TEST_CASE("ordinary builds ignore test block bodies")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo")
+        << "test \"not checked in build mode\" { unknown_function(); }\nfunc main() {}\n";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = package.path() / "program",
+    });
+    if (!result.success) {
+        for (const auto &diagnostic : result.diagnostics)
+            MESSAGE(diagnostic.line << ":" << diagnostic.column << " " << diagnostic.message);
+    }
+    CHECK(result.success);
 }
 
 TEST_CASE("nil pointer constants lower and compare by address")
@@ -273,6 +574,53 @@ func main() {
     const std::string actual(
         std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "true\ntrue\ntrue\ntrue\ntrue\n");
+}
+
+TEST_CASE("Self methods and interface receiver shorthand run")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(
+type Copyable interface { copy(self) Self; }
+type PointerCopyable interface { pointer(*self) *Self; }
+type Box struct { value i32 }
+type Generic[T] struct { value T }
+type Flag enum { No, Yes }
+func Box.make() Self { return Self{value: 42}; }
+func Box.copy(value Self) Self { return value; }
+func Box.pointer(value *Self) *Self { return ptr_cast[*Self](value); }
+func Generic[T].make(value T) Self { return Self{value: value}; }
+func Flag.copy(value Self) Self { return value; }
+func require[T: Copyable](value T) T { return value; }
+func require_pointer[T: PointerCopyable](value T) T { return value; }
+func main() {
+    box := Box.make();
+    next := require(box).copy();
+    print(next.value);
+    pointer := box.pointer();
+    print(pointer.value);
+    require_pointer(box);
+    generic := Generic[i32].make(i32(9));
+    print(generic.value);
+    print(Flag.Yes.copy());
+}
+)ryo";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = package.path() / "self-method",
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
+        == 0);
+    std::ifstream stream(output);
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
+    CHECK(actual == "42\n42\n9\nFlag.Yes\n");
 }
 
 TEST_CASE("pointer casts preserve the address across pointee types")
@@ -510,6 +858,182 @@ func main() { print(read() with { Answer{number: 41} }); }
     const std::string actual(
         std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "411\n");
+}
+
+TEST_CASE("a handler can abandon a suspended computation and return the handle result")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Failure effect { fail(code i64); }
+type Recover struct {}
+handler (Recover) { fail(code i64) { return 40; } }
+func read() i64 uses [Failure] {
+    Failure.fail(1);
+    print("unreachable");
+    return 7;
+}
+func main() {
+    print((read() + 1) with Recover{});
+}
+)ryo";
+    const auto executable = package.path() / "abandon-effect-program";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = executable,
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
+        == 0);
+    std::ifstream stream(output);
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
+    CHECK(actual == "40\n");
+}
+
+TEST_CASE("a handler can abandon and return an aggregate through its final expression")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Failure effect { stop(); }
+type Outcome struct { code i64, message string }
+type Recover struct {}
+handler (Recover) {
+    stop() { Outcome{code: 9, message: "failed"}; }
+}
+func read() Outcome uses [Failure] {
+    Failure.stop();
+    return Outcome{code: 0, message: "success"};
+}
+func main() {
+    print(read() with Recover{});
+}
+)ryo";
+    const auto executable = package.path() / "abandon-aggregate-program";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = executable,
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
+        == 0);
+    std::ifstream stream(output);
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
+    CHECK(actual == "Outcome{code: 9, message: \"failed\"}\n");
+}
+
+TEST_CASE("a handler can supply the expected result when the handled body never completes")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Failure effect { stop(); }
+type Recover struct {}
+handler (Recover) { stop() { return 9; } }
+func fail() i64 uses [Failure] {
+    Failure.stop();
+    panic();
+}
+func main() {
+    var result i64 = fail() with Recover{};
+    print(result);
+}
+)ryo";
+    const auto executable = package.path() / "abandon-never-body-program";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = executable,
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
+        == 0);
+    std::ifstream stream(output);
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
+    CHECK(actual == "9\n");
+}
+
+TEST_CASE("handler result inference returns through a never-completing body")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Failure effect { stop() i64; }
+type Recover struct {}
+handler (Recover) { stop() { return 9; } }
+func main() {
+    print((Failure.stop() + panic()) with Recover{});
+}
+)ryo";
+    const auto executable = package.path() / "inferred-abandon-result-program";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = executable,
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
+        == 0);
+    std::ifstream stream(output);
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
+    CHECK(actual == "9\n");
+}
+
+TEST_CASE("a handler may resume on one branch and abandon on another")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64; }
+type Choice struct { should_resume bool }
+handler (choice Choice) {
+    value() {
+        if choice.should_resume {
+            return resume(5);
+        }
+        return 40;
+    }
+}
+func read() i64 uses [Ask] { return Ask.value() + 1; }
+func main() {
+    print(read() with Choice{should_resume: true});
+    print(read() with Choice{should_resume: false});
+}
+)ryo";
+    const auto executable = package.path() / "mixed-resumption-program";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = executable,
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
+        == 0);
+    std::ifstream stream(output);
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
+    CHECK(actual == "6\n40\n");
 }
 
 TEST_CASE("an effect performed by its handler reaches the outer handler")
@@ -1819,6 +2343,13 @@ func main() {
         diagnostics += diagnostic.message + "\n";
     INFO(diagnostics);
     REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
+        == 0);
+    std::ifstream stream(output);
+    const std::string actual(std::istreambuf_iterator<char> { stream }, { });
+    CHECK(actual == "none\n");
 }
 
 TEST_CASE("entry modules compile independently and resolve imports from the project root")
@@ -2059,6 +2590,43 @@ func main() {
     CHECK(actual == "9\n3\n");
 }
 
+TEST_CASE("generic structure construction retains field declaration identity")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Left[T] struct { value T }
+type Right[T] struct { value T }
+type Empty[T] struct {}
+func Left[T].make(value T) Self { return Self{value: value}; }
+func Right[T].make(value T) Self { return Self{value: value}; }
+func Empty[T].make() Self { return Self{}; }
+func main() {
+    left := Left[i64].make(10);
+    right := Right[i64].make(20);
+    print(left.value);
+    print(right.value);
+    print(Left[i64].make(30).value);
+    print(Empty[i64].make());
+}
+)ryo";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = package.path() / "generic-fields",
+    });
+    std::string diagnostics;
+    for (const auto &diagnostic : result.diagnostics)
+        diagnostics += diagnostic.message + "\n";
+    INFO(diagnostics);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
+        == 0);
+    std::ifstream stream(output, std::ios::binary);
+    const std::string actual(
+        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
+    CHECK(actual == "10\n20\n30\nEmpty{}\n");
+}
+
 TEST_CASE("module import cycles are rejected")
 {
     TemporaryPackage package;
@@ -2097,4 +2665,470 @@ func main() {}
     REQUIRE(result.diagnostics.size() == 1);
     CHECK(result.diagnostics.front().message
         == "module imported more than once in this file: `data`");
+}
+
+TEST_CASE("location evaluation snapshots slices and switch scrutinees exactly once")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Choice enum { Item(i32), Empty }
+func replace(items *[]i32, pointer *i32) i32 {
+    *items = []i32(pointer, usize(1));
+    return 9;
+}
+func change_index(items *[]i32, pointer *i32) usize {
+    *items = []i32(pointer, usize(1));
+    return 0;
+}
+func next(counter *i32) usize {
+    *counter = *counter + 1;
+    return 0;
+}
+func main() {
+    var first i32 = 1;
+    var second i32 = 2;
+    items := []i32(&first, usize(1));
+    items[0] = replace(&items, &second);
+    print(first);
+    print(second);
+    items = []i32(&first, usize(1));
+    print(items[change_index(&items, &second)]);
+    choice := Choice.Item(7);
+    choices := []Choice(&choice, usize(1));
+    var counter i32 = 0;
+    switch choices[next(&counter)] {
+    case Choice.Item(value): print(value);
+    case Choice.Empty: print(0);
+    }
+    print(counter);
+    row := []i32(&first, usize(1));
+    rows := [][]i32(&row, usize(1));
+    rows[0][0] = 11;
+    print(first);
+}
+)ryo";
+    for (const auto level : { ryo::compiler::OptLevel::O0, ryo::compiler::OptLevel::O3 }) {
+        const auto result = ryo::compiler::Driver { }.compile({
+            .project_directory = package.path(),
+            .output = package.path() / "locations",
+            .opt_level = level,
+        });
+        for (const auto &diagnostic : result.diagnostics)
+            MESSAGE(diagnostic.message);
+        REQUIRE(result.success);
+        const auto output = package.path() / "output.txt";
+        REQUIRE(
+            std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
+            == 0);
+        std::ifstream stream(output);
+        const std::string actual(std::istreambuf_iterator<char> { stream }, { });
+        CHECK(actual == "9\n2\n9\n7\n1\n11\n");
+    }
+}
+
+TEST_CASE("slice bounds fail before an assignment right hand side is evaluated")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(func rhs() i32 {
+    print("rhs");
+    return 1;
+}
+func main() {
+    var item i32 = 0;
+    items := []i32(&item, usize(0));
+    items[0] = rhs();
+}
+)ryo";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = package.path() / "bounds",
+    });
+    for (const auto &diagnostic : result.diagnostics)
+        MESSAGE(diagnostic.message);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    CHECK(std::system(
+              ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\" 2>/dev/null")
+                  .c_str())
+        != 0);
+    CHECK(std::filesystem::file_size(output) == 0);
+}
+
+TEST_CASE("compatible external declarations share one native symbol")
+{
+    TemporaryPackage package;
+    std::filesystem::create_directories(package.path() / "native");
+    std::ofstream(package.path() / "native" / "native.ryo")
+        << "extern func ryo_alloc(size usize, alignment usize) *u8;\n";
+    std::ofstream(package.path() / "main.ryo") << R"ryo(import "native";
+extern func ryo_alloc(size usize, alignment usize) *u8;
+extern func ryo_release(pointer *u8);
+func main() {
+    first := ryo_alloc(8, 8);
+    second := native.ryo_alloc(8, 8);
+    print(first != nil && second != nil);
+    ryo_release(first);
+    ryo_release(second);
+}
+)ryo";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = package.path() / "externs",
+    });
+    for (const auto &diagnostic : result.diagnostics)
+        MESSAGE(diagnostic.message);
+    REQUIRE(result.success);
+    REQUIRE(std::system(("\"" + result.output_path.string() + "\"").c_str()) == 0);
+}
+
+TEST_CASE("incompatible external declarations across modules report their native symbol")
+{
+    TemporaryPackage package;
+    std::filesystem::create_directories(package.path() / "other");
+    std::string other = "extern func native(value i64);\n";
+    std::string source = R"ryo(import "other";
+extern func native(value i32);
+func main() {
+    native(1);
+    other.native(2);
+}
+)ryo";
+    SUBCASE("different scalar signatures") { }
+    SUBCASE("opaque pointers do not hide byval requirements")
+    {
+        other = R"ryo(type Large struct { x i64, y i64, z i64 }
+extern func native(value Large);
+)ryo";
+        source = R"ryo(import "other";
+extern func native(value *u8);
+func main() {
+    native(nil);
+    other.native(other.Large{x: 1, y: 2, z: 3});
+}
+)ryo";
+    }
+    SUBCASE("byval parameters must agree on their storage layout")
+    {
+        other = R"ryo(type B struct { x i64, y i64, z i64, w i64 }
+extern func native(value B);
+)ryo";
+        source = R"ryo(import "other";
+type A struct { x i64, y i64, z i64 }
+extern func native(value A);
+func main() {
+    native(A{x: 1, y: 2, z: 3});
+    other.native(other.B{x: 1, y: 2, z: 3, w: 4});
+}
+)ryo";
+    }
+    SUBCASE("indirect returns must agree on their storage layout")
+    {
+        other = R"ryo(type B struct { x i64, y i64, z i64, w i64 }
+extern func native() B;
+)ryo";
+        source = R"ryo(import "other";
+type A struct { x i64, y i64, z i64 }
+extern func native() A;
+func main() { native(); other.native(); }
+)ryo";
+    }
+    std::ofstream(package.path() / "other" / "other.ryo") << other;
+    std::ofstream(package.path() / "main.ryo") << source;
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .emit = ryo::compiler::EmitKind::LlvmIr,
+    });
+    CHECK_FALSE(result.success);
+    CHECK(std::ranges::any_of(result.diagnostics, [](const auto &diagnostic) {
+        return diagnostic.message.find("incompatible declarations of external symbol `native`")
+            != std::string::npos;
+    }));
+}
+
+TEST_CASE("generic expansion has a deterministic limit and an instantiation chain")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Box[T] struct { value T }
+func expand[T]() { expand[Box[T]](); }
+func main() { expand[i32](); }
+)ryo";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .emit = ryo::compiler::EmitKind::LlvmIr,
+        .dump_on_error = true,
+    });
+    CHECK_FALSE(result.success);
+    CHECK(
+        result.error_dump.find("phase=instance-collection status=unverified") != std::string::npos);
+    CHECK(std::ranges::any_of(result.diagnostics, [](const auto &diagnostic) {
+        return diagnostic.message.find("generic instantiation depth limit") != std::string::npos
+            && diagnostic.message.find("expand") != std::string::npos
+            && diagnostic.message.find(" -> ") != std::string::npos;
+    }));
+}
+
+TEST_CASE("stored booleans and unit fields preserve their specified layout")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Empty struct { value () }
+type Flags struct { first bool, empty (), second bool }
+type Large struct { flag bool, value u64, empty (), next bool }
+type Choice enum { First(bool), Second(bool), Unit(()) }
+func copy(value Flags) Flags { return value; }
+func copy_large(value Large) Large { return value; }
+func show(value Choice) { print(value); }
+func main() {
+    print(sizeof(bool));
+    print(alignof(bool));
+    print(sizeof(Empty));
+    print(sizeof(Flags));
+    flags := copy(Flags{first: true, empty: (), second: false});
+    pointer := &flags.first;
+    *pointer = false;
+    items := []bool(&flags.second, usize(1));
+    items[0] = true;
+    print(copy(flags));
+    print(copy_large(Large{next: false, empty: (), value: 42, flag: true}));
+    show(Choice.First(true));
+    show(Choice.Second(false));
+    show(Choice.Unit(()));
+    empty := []Empty(nil, usize(1));
+    empty[0] = Empty{value: ()};
+    print(empty[0]);
+    object := &Empty{value: ()};
+    print(object != nil);
+    print(*object);
+}
+)ryo";
+    for (const auto level : { ryo::compiler::OptLevel::O0, ryo::compiler::OptLevel::O3 }) {
+        const auto result = ryo::compiler::Driver { }.compile({
+            .project_directory = package.path(),
+            .output = package.path() / "layout",
+            .opt_level = level,
+        });
+        for (const auto &diagnostic : result.diagnostics)
+            MESSAGE(diagnostic.message);
+        REQUIRE(result.success);
+        const auto output = package.path() / "output.txt";
+        REQUIRE(
+            std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
+            == 0);
+        std::ifstream stream(output);
+        const std::string actual(std::istreambuf_iterator<char> { stream }, { });
+        CHECK(actual
+            == "1\n1\n0\n2\nFlags{first: false, empty: (), second: true}\n"
+               "Large{flag: true, value: 42, empty: (), next: false}\n"
+               "Choice.First(true)\nChoice.Second(false)\nChoice.Unit(())\nEmpty{value: ()}\n"
+               "true\nEmpty{value: ()}\n");
+    }
+    for (const auto *target :
+        { "aarch64-apple-macosx", "x86_64-apple-macosx", "aarch64-unknown-linux-gnu",
+            "x86_64-unknown-linux-gnu", "aarch64-pc-windows-msvc", "x86_64-pc-windows-msvc" }) {
+        const auto result = ryo::compiler::Driver { }.compile({
+            .project_directory = package.path(),
+            .emit = ryo::compiler::EmitKind::LlvmIr,
+            .opt_level = ryo::compiler::OptLevel::O0,
+            .target_triple = target,
+        });
+        INFO(target);
+        for (const auto &diagnostic : result.diagnostics)
+            MESSAGE(diagnostic.message);
+        CHECK(result.success);
+    }
+}
+
+TEST_CASE("recursive structures have finite layouts through slice descriptors")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo")
+        << R"ryo(type Node struct { value i64, children []Node }
+func copy(node Node) Node { return node; }
+func main() {
+    leaf := Node{value: 7, children: []Node(nil, usize(0))};
+    root := copy(Node{value: 1, children: []Node(&leaf, usize(1))});
+    (root.children[0]).value = 9;
+    print(leaf.value);
+    print((root.children[0]).children.len);
+    print(root.value);
+}
+)ryo";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = package.path() / "recursive-slice",
+    });
+    for (const auto &diagnostic : result.diagnostics)
+        MESSAGE(diagnostic.message);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
+        == 0);
+    std::ifstream stream(output);
+    const std::string actual(std::istreambuf_iterator<char> { stream }, { });
+    CHECK(actual == "9\n0\n1\n");
+}
+
+TEST_CASE("loop condition temporaries retain distinct live objects")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Cell struct { value i64 }
+func remember(first **Cell, current *Cell) bool {
+    if *first == nil { *first = current; }
+    print((*first).value);
+    print(current.value);
+    return current.value < 3;
+}
+func main() {
+    var first *Cell = nil;
+    var i i64 = 0;
+    while remember(&first, &Cell{value: i}) {
+        i = i + 1;
+        if i == 1 { continue; }
+    }
+    print(first.value);
+    var second *Cell = nil;
+    while remember(&second, &Cell{value: i}) { break; }
+    print(first != second);
+}
+)ryo";
+    for (const auto level : { ryo::compiler::OptLevel::O0, ryo::compiler::OptLevel::O3 }) {
+        const auto result = ryo::compiler::Driver { }.compile({
+            .project_directory = package.path(),
+            .output = package.path() / "lifetimes",
+            .opt_level = level,
+        });
+        for (const auto &diagnostic : result.diagnostics)
+            MESSAGE(diagnostic.message);
+        REQUIRE(result.success);
+        const auto output = package.path() / "output.txt";
+        REQUIRE(
+            std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
+            == 0);
+        std::ifstream stream(output);
+        const std::string actual(std::istreambuf_iterator<char> { stream }, { });
+        CHECK(actual == "0\n0\n0\n1\n0\n2\n0\n3\n0\n3\n3\ntrue\n");
+    }
+}
+
+TEST_CASE("structure field placement preserves source evaluation order")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Pair struct { first i64, second i64 }
+func next(counter *i64) i64 { *counter = *counter + 1; return *counter; }
+func main() {
+    var counter i64 = 0;
+    pair := Pair{second: next(&counter), first: next(&counter)};
+    print(pair);
+}
+)ryo";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = package.path() / "field-order",
+    });
+    for (const auto &diagnostic : result.diagnostics)
+        MESSAGE(diagnostic.message);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
+        == 0);
+    std::ifstream stream(output);
+    const std::string actual(std::istreambuf_iterator<char> { stream }, { });
+    CHECK(actual == "Pair{first: 2, second: 1}\n");
+}
+
+TEST_CASE("unsigned narrow slice indices retain their positive value")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo")
+        << R"ryo(extern func ryo_alloc(size usize, alignment usize) *u8;
+extern func ryo_release(pointer *u8);
+func main() {
+    pointer := ryo_alloc(256, 1);
+    items := []u8(pointer, usize(256));
+    items[u8(200)] = 42;
+    print(items[usize(200)]);
+    ryo_release(pointer);
+}
+)ryo";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = package.path() / "index-width",
+    });
+    for (const auto &diagnostic : result.diagnostics)
+        MESSAGE(diagnostic.message);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    REQUIRE(std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
+        == 0);
+    std::ifstream stream(output);
+    const std::string actual(std::istreambuf_iterator<char> { stream }, { });
+    CHECK(actual == "42\n");
+}
+
+TEST_CASE("never-valued operands stop later operand evaluation")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(func rhs() i64 { print("rhs"); return 1; }
+func main() { print(panic() + rhs()); }
+)ryo";
+    const auto result = ryo::compiler::Driver { }.compile({
+        .project_directory = package.path(),
+        .output = package.path() / "never",
+    });
+    for (const auto &diagnostic : result.diagnostics)
+        MESSAGE(diagnostic.message);
+    REQUIRE(result.success);
+    const auto output = package.path() / "output.txt";
+    CHECK(std::system(
+              ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\" 2>/dev/null")
+                  .c_str())
+        != 0);
+    CHECK(std::filesystem::file_size(output) == 0);
+}
+
+TEST_CASE("temporary addresses survive synchronous continuation resumption")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << R"ryo(type Cell struct { value i64 }
+type Tick effect { step(); }
+type Clock struct {}
+handler (Clock) { step() { return resume(); } }
+func remember(first **Cell, current *Cell) bool {
+    if *first == nil { *first = current; }
+    print((*first).value);
+    return current.value < 3;
+}
+func exercise() uses [Tick] {
+    var first *Cell = nil;
+    var i i64 = 0;
+    while remember(&first, &Cell{value: i}) {
+        Tick.step();
+        i = i + 1;
+    }
+    print(first.value);
+}
+func main() { exercise() with Clock{}; }
+)ryo";
+    for (const auto level : { ryo::compiler::OptLevel::O0, ryo::compiler::OptLevel::O3 }) {
+        const auto result = ryo::compiler::Driver { }.compile({
+            .project_directory = package.path(),
+            .output = package.path() / "temporary-continuation",
+            .opt_level = level,
+        });
+        for (const auto &diagnostic : result.diagnostics)
+            MESSAGE(diagnostic.message);
+        REQUIRE(result.success);
+        const auto output = package.path() / "output.txt";
+        REQUIRE(
+            std::system(
+                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
+            == 0);
+        std::ifstream stream(output);
+        const std::string actual(std::istreambuf_iterator<char> { stream }, { });
+        CHECK(actual == "0\n0\n0\n0\n0\n");
+    }
 }

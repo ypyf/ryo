@@ -22,9 +22,7 @@ type Result[T, E] enum {
 
 The declaration is referred to as `result.Result`; its variants are selected
 through the type, for example `result.Result.Ok(value)`. Construction and
-matching follow the ordinary enum rules. In a test block, a standalone
-`result.Result` expression statement propagates `Err` according to
-[Testing](testing.md).
+matching follow the ordinary enum rules.
 
 ## `std/option`
 
@@ -44,18 +42,20 @@ separate type with another name, but that type is not the standard `Option`.
 
 ## `std/vec`
 
-This module exports `Vec[T]`, a generic mutable, dynamically sized sequence:
+This module exports `Vec[T]`:
 
 ```ryo
 import "std/vec";
 
-var bytes vec.Vec[u8];
+func byte_count(bytes vec.Vec[u8]) usize {
+    return bytes.len;
+}
 ```
 
-Its value semantics, element access, representation, and string conversions
-are defined in [String and Byte Storage](string-and-byte-storage.md). No
-additional source-level structure fields, constructors, or methods are
-defined here beyond the linked library contracts.
+`Vec[T]` is an ordinary library structure with `ptr *T`, `len usize`, and
+`cap usize` fields. Its value and pointer behavior follow the ordinary
+structure and pointer rules. No constructors, methods, or string conversions
+are defined for it here.
 
 ## `std/mem`
 
@@ -92,23 +92,39 @@ and pointer validity are specified in [Pointers and Slices](pointers-and-slices.
 
 ## `std/testing`
 
-This module exports `TestError`, `expect`, and `expect_eq`. They are ordinary
-functions and may be called from any function:
+This module exports the nominal `Failure` effect and two assertion functions:
 
 ```ryo
-import "std/result";
-
-type TestError enum {
-    UnexpectedResult,
+type Failure effect {
+    fail();
 }
 
-func expect(condition bool) result.Result[(), TestError];
-func expect_eq[T](left T, right T) result.Result[(), TestError];
+func expect(condition bool) uses [Failure];
+func expect_eq[E, T](expected E, actual T) uses [Failure];
 ```
 
-Their result values follow ordinary `Result` semantics in program code. Test
-blocks additionally propagate standalone `Result` expression statements as
-defined in [Testing](testing.md).
+These signatures summarize functions whose bodies are supplied by the library.
+`expect` returns for true and performs `Failure.fail()` for false. `expect_eq`
+evaluates its two arguments once, left to right, and performs the same operation
+when they differ. The first argument is expected; the second is actual.
+
+`expect_eq` uses the ordinary `!=` operator on its two values. Its expected
+and actual arguments have independently inferred type parameters; the operator
+still applies its ordinary operand compatibility and equality rules, so the
+generic function carries the corresponding requirements to each concrete
+instance. Under the current same-type equality rule, the two arguments must
+resolve to equivalent types; separate parameters do not imply a conversion
+between them. The function evaluates both arguments once and performs no
+separate comparison of its own. In test mode, a failed assertion reports the
+evaluated expected and actual values.
+
+The test runner's handler reports the failure and abandons that test's
+continuation. Outside a test, callers handle or propagate `Failure` normally.
+The operation has no source-level parameters, but test builds attach compiler
+Failure Metadata containing the caller location and, for a mismatch, the two
+values. The runner formats that metadata; the assertion functions do not print.
+Ordinary builds omit the metadata and diagnostic formatting. See
+[Testing](testing.md) for comparison, location propagation, and output rules.
 
 ## Module Availability
 

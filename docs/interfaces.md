@@ -1,66 +1,97 @@
 # Ryo Interfaces
 
-This document defines interface declarations, method-set satisfaction, interface embedding, the `Copy` marker, and static interface constraints. Interfaces are compile-time constraints; an interface name is not a value type.
+This document defines interface declarations, method-set satisfaction, interface embedding, and static interface constraints. Interfaces are compile-time constraints; an interface name is not a value type.
 
 ## 1. Interface Declarations
 
 Interface declaration grammar is defined in [Syntax](syntax.md).
 
-An interface contains method specifications and embedded interface names. It contains no fields and no method bodies. An interface declaration may declare type parameters; those parameters may occur in method parameter types, result types, and embedded-interface arguments. Each parameter may have an interface constraint. A constraint may refer to the parameter it constrains or to an earlier parameter in the same list. It may not refer to a later parameter. A method name occurs at most once in the complete method set. An embedded interface contributes all of its methods to the containing interface. Embedding an empty interface contributes no methods. `Copy` may be embedded; embedding it adds the compile-time `Copy` requirement and contributes no methods. An empty interface is valid and has an empty method set. Interface methods may declare one variadic parameter, but cannot declare type parameters. A variadic parameter must be the final parameter in its parameter list.
+An interface contains method specifications and embedded interface names. It contains no fields and no method bodies. An interface declaration may declare type parameters; those parameters may occur in method parameter types, result types, and embedded-interface arguments. Each parameter may have an interface constraint. A constraint may refer to any parameter in the same list, including itself or one declared later. A method name occurs at most once in the complete method set. An embedded interface contributes all of its methods to the containing interface. Embedding an empty interface contributes no methods. An empty interface is valid and has an empty method set. Interface methods may declare one variadic parameter, but cannot declare type parameters. A variadic parameter must be the final parameter in its parameter list.
 
 Two specifications with the same method name are one method when their parameter and result types are identical, including variadic status and the element type of a variadic parameter. Parameter names do not participate in method identity. A variadic parameter `...T` and a non-variadic parameter `[]T` are different parameter types and do not form the same signature. Specifications with the same name and different signatures make the interface declaration invalid. An embedding cycle is a compile-time error. Slice type and parameter rules are defined in [Pointers and Slices](pointers-and-slices.md).
 
+The current interface method grammar has no `uses` clause, so its required
+exposed algebraic effect bound is empty. A method with a nonempty exposed
+bound cannot satisfy that requirement. An empty bound does not require purity
+or forbid native output or mutation; it has the meaning specified in
+[Effect System](effect-system.md). This bound also applies when analyzing a
+call through a symbolic interface requirement. Variadic argument packing and
+its lifetime are defined in
+[Variadic Parameters](pointers-and-slices.md#variadic-parameters).
+
+In an interface, `Self` is bound exclusively to the type implementing that
+interface. In an interface method specification, a bare first parameter `self`
+has type `Self`, and `*self` has type `*Self`. Thus `Read(self) string` is
+shorthand for `Read(self Self) string`, and `ReadPtr(*self) string` is shorthand
+for `ReadPtr(self *Self) string`. Both are explicit parameters for the existing
+complete signature-matching rules. The lowercase `self` remains an ordinary
+identifier elsewhere, including in method definitions. `Self` may occur in any
+type position within an interface method specification, including later
+parameters and the result. These forms do not make the interface generic.
+Explicitly typed parameters remain valid.
+
 ```ryo
 type Readable interface {
-    Read() string;
+    Read(self) string;
+    ReadPtr(*self) string;
 }
 
 type Writable interface {
-    Write(value string) ();
+    Write(*self, value string) ();
 }
 
 type Formattable interface {
-    Format(parts ...string) string;
+    Format(self, parts ...string) string;
 }
 
-type Clone[T] interface {
-    Clone(value T) T;
+type Equal[Other] interface {
+    Equal(self, other Other) bool;
 }
 
-type CloneConstraint[T] = Clone[T];
-// Normalize CloneConstraint[T] to Clone[T] before checking the obligation.
+type Equality[T] = Equal[T];
 
-type Wrapper[T] interface {
-    Clone[T];
-    Get() T;
-}
-
-func clone[T: Clone[T]](value T) T {
-    return value.Clone();
-}
-
-func clone_alias[T: CloneConstraint[T]](value T) T {
-    return value.Clone();
+type Next interface {
+    Next(self) Self;
 }
 
 type ReadWrite interface {
     Readable;
     Writable;
 }
+
+type ExplicitReadable[T] interface {
+    Read(value *T) string;
+}
+
+func equal[T: Equal[T]](left T, right T) bool {
+    return left.Equal(right);
+}
+
+func equal_alias[T: Equality[T]](left T, right T) bool {
+    return left.Equal(right);
+}
 ```
 
-An interface declaration introduces a named interface constraint. Its identity is determined by its declaration and, for a parameterized interface, its ordered type arguments. Every use of a parameterized interface supplies exactly one value type expression for each declared parameter; an interface name or constraint alias is not a type argument. Type arguments are substituted from left to right. Each argument is checked against its parameter's constraint after all earlier arguments have been substituted. The substituted arguments are then applied recursively to the interface method set and to every embedded interface before method satisfaction is checked.
+An interface declaration introduces a named interface constraint. Its identity is determined by its declaration and, for a parameterized interface, its ordered type arguments. Every use of a parameterized interface supplies exactly one value type expression for each declared parameter; an interface name or constraint alias is not a type argument. Type arguments correspond to parameters by position. All arguments are substituted before any parameter constraint is checked. The substituted arguments are then applied recursively to the interface method set and to every embedded interface before method satisfaction is checked.
 
-Effects use the same method-specification syntax but are distinct declarations.
-Their handler matching rules are defined in [Effect System](effect-system.md).
+When checking a type `T`, bind the interface's `Self` to `T` throughout each
+method signature. Thus `Read(self) string` requires `Read(value T) string`.
+Likewise, `ReadPtr(*self) string` requires `ReadPtr(value *T) string`.
+An embedded interface binds its own `Self` to the same `T`, including when the
+embedding interface is parameterized. `Self` never denotes the interface
+declaration and does not create a separate type identity.
 
-A type parameter in an interface, function, or parameterized alias may refer to itself in a constraint, as in `T: Clone[T]`. Constraint checking records each active `(type, constraint)` obligation. Re-encountering the same active obligation does not recursively expand it; the instantiated interface's method set is still checked. A distinct unresolved constraint cycle is a compile-time error. An interface name is used as a compile-time constraint. An interface name may appear as an embedded interface name or as the target of a type alias. A type alias whose target is an interface declaration, an interface instantiation, or another constraint alias remains a constraint alias and cannot be used as a value type, field type, parameter type, result type, or type argument.
+Effect operations use ordinary explicitly typed parameters; the interface-only
+`self` forms do not apply to them. Their handler matching rules are defined in
+[Effect System](effect-system.md).
 
-F-bounded constraints are permitted. A self-reference such as `T: Clone[T]` is valid because `Clone` has no parameter constraint that recursively requires `T: Clone[T]`. The compiler resolves constraints with a finite obligation worklist:
+All type parameter names in an interface, function, or parameterized alias are bound before their constraints are resolved. A constraint may refer to any parameter in the same list, including itself, as in `T: Equal[T]`. Constraint checking records each active `(type, constraint)` obligation. Re-encountering the same active obligation does not recursively expand it; the instantiated interface's method set is still checked. A distinct unresolved constraint cycle is a compile-time error. An interface name is used as a compile-time constraint. An interface name may appear as an embedded interface name or as the target of a type alias. A type alias whose target is an interface declaration, an interface instantiation, or another constraint alias remains a constraint alias and cannot be used as a value type, field type, parameter type, result type, or type argument.
+
+F-bounded constraints are permitted. A self-reference such as `T: Equal[T]` is valid because `Equal` has no parameter constraint that recursively requires `T: Equal[T]`. The compiler resolves constraints with a finite obligation worklist:
 
 1. Normalize aliases and resolve the interface name and all type arguments.
 2. Check that the number of arguments matches the declared parameter count, and require every argument to be a value type expression.
-3. Substitute type arguments from left to right. For each interface parameter, enqueue an obligation for its substituted parameter constraint after all earlier arguments have been substituted.
+3. Substitute the complete type-argument list by position, then enqueue each instantiated parameter constraint as an obligation.
 4. Expand embedded interface instantiations recursively and enqueue their parameter constraints and method requirements.
 5. Compare the method set of the type being checked with the resulting substituted method set.
 
@@ -72,8 +103,8 @@ type B[T: A[T]] interface {}
 // Invalid: every participating constraint is in the same cycle, and it
 // contributes no method requirement.
 
-type C[T: D[T]] interface { Foo(); }
-type D[T: C[T]] interface { Bar(); }
+type C[T: D[T]] interface { Foo(self T); }
+type D[T: C[T]] interface { Bar(self T); }
 // Valid: the cycle contributes the Foo and Bar method requirements.
 ```
 
@@ -98,12 +129,26 @@ parameter list. The method has no additional type parameters. A call to
 substitution from the base type. The concrete owner type arguments must satisfy
 the owner's constraints.
 
+Within an ordinary named type's method signature and body, `Self` is bound to
+that method's owner type.
+For `func Box[U].identity(value Self) Self`, it denotes `Box[U]`; in a concrete
+`Box[i64]` call, it denotes `Box[i64]`. `Self` is a type keyword, not a value or
+an implicit parameter. The method still declares every parameter explicitly,
+and its parameter names have no special status. `Self` is unavailable in free
+functions, effect operations, fields, and type declarations outside interface
+method specifications.
+
 A type satisfies an interface when its method set contains every method in the
 instantiated interface method set with an identical name, explicit parameter
-list, and result type. Parameter names do not participate. Every parameter,
+list, result type, and a compatible exposed effect bound. Parameter names do
+not participate. Every parameter,
 including the first, participates in matching. Satisfaction is implicit; no
 implementation declaration is written at the use site. For example, `T`
-satisfies `Clone[T]` when its method set contains `Clone(value T) T`.
+satisfies `Equal[T]` when its method set contains `Equal(value T, other T) bool`.
+Likewise, `T` satisfies `Next` when it has `Next(value T) T`. An explicitly
+typed interface parameter such as `Equal(value T, other T) bool` is checked by
+the same signature rules. A value parameter `self` does not match a pointer
+parameter `*T`, and `*self` does not match a value parameter `T`.
 
 `Type.method(args)` selects an associated method and checks its written
 arguments without hidden adjustments. `value.method(args)` supplies `value`
@@ -121,40 +166,25 @@ implicit address-taking: `T{}.method()` does not match a first parameter of
 
 Method visibility follows the visibility rules for named type members. A
 private method participates in satisfaction only within the module that
-declares it. For a user-defined type, the compiler-recognized marker method
-`func T.Copy(value T) {}` establishes the `Copy` marker
-after the stored-value checks in Section 3.
+declares it.
 
-## 3. The `Copy` Marker Interface
-
-`Copy` is a predeclared marker interface with no method requirements. It is used in generic constraints and compile-time Copy classification.
-
-The following types satisfy `Copy` intrinsically:
-
-- all fixed-width integer primitives, `bool`, `string`, and `()`;
-- pointers;
-- shared Borrow values `&T`.
-
-`&mut T` does not satisfy `Copy`. A user-defined structure, enum, or new named type satisfies
-`Copy` only when it declares the compiler-recognized marker method
-`func T.Copy(value T) {}`. The declaration is valid only
-when every stored value satisfies `Copy`. A generic type parameter satisfies
-`Copy` only under a `T: Copy` constraint. The compiler checks the constraint
-after substitution. The marker method is not an ordinary interface method and
-is not callable.
-
-## 4. Static Interface Constraints
+## 3. Static Interface Constraints
 
 An interface type in a generic constraint requires method-set satisfaction:
 
-A type parameter written as `T: I` requires the argument type to satisfy interface `I`. A parameterized constraint is written as `T: I[A, B]`; its interface arguments are resolved and checked before satisfaction is tested. When an argument is another type parameter, the enclosing declaration's substitutions are applied first and that argument's own constraint must be satisfied at the declaration or use site where `I[A, B]` is instantiated. Instantiating `I[A, B]` also checks `A` and `B` against all constraints declared by `I`, after substituting earlier arguments. Interface satisfaction is checked while the generic declaration and its obligations are analyzed. When a concrete MIR instance is collected, the compiler substitutes the canonical type arguments and materializes the statically selected method call in that instance. The generated code contains no interface value, method table, or interface lookup for this call.
+A type parameter written as `T: I` requires the argument type to satisfy interface `I`. A parameterized constraint is written as `T: I[A, B]`; its interface arguments are resolved and checked before satisfaction is tested. When an argument is another type parameter, the enclosing declaration's substitutions are applied first and that argument's own constraint must be satisfied at the declaration or use site where `I[A, B]` is instantiated. Instantiating `I[A, B]` also checks `A` and `B` against all constraints declared by `I`, after substituting the complete argument list. Interface satisfaction is checked while the generic declaration and its obligations are analyzed. When a concrete MIR instance is collected, the compiler substitutes the canonical type arguments and materializes the statically selected method call in that instance. The generated code contains no interface value, method table, or interface lookup for this call.
 
 The compiler rejects a type argument whose method set does not satisfy the
 constraint. After substitution, it compares every explicit parameter and
-result type. A constraint does not change the ownership or Borrow category of
-the substituted type.
+result type.
 
-## 5. Required Properties
+## 4. Required Properties
+
+Calls through a type parameter use only the method requirements supplied by
+its checked constraints. Each concrete instantiation uses the implementing
+method established by satisfaction, with the same argument and effect rules.
+The compiler's requirement, substitution, and call representations are defined in
+[Compiler Design](compiler-design.md#expressions).
 
 - Interface satisfaction is implicit and is determined by method sets.
 - Interface embedding is compile-time method-set inclusion.
@@ -162,7 +192,6 @@ the substituted type.
   interface artifact after concrete MIR instantiation.
 - Generic interface calls use the statically selected method for each concrete
   MIR instance.
-- `Copy` is a compile-time marker interface.
 - Interface names are not value types and may appear only in constraint position, embedding position, or as a type-alias target.
 - Parameterized interfaces are instantiated before method-set satisfaction is tested.
 - Parameterized interface names and parameterized constraint aliases are not value types or type arguments.

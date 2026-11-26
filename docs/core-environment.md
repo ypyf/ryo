@@ -28,6 +28,12 @@ failure behavior are defined by [Print](print.md).
 argument is a type expression, and each returns `usize`. Results are determined
 by the selected compilation target's type layout.
 
+`ptr_cast[*T](pointer)` is the predeclared pointer conversion described in
+[Pointers and Slices](pointers-and-slices.md). Like the other core operations,
+it is recognized by its resolved declaration identity. `panic()` is the
+predeclared terminating operation defined in
+[Panic and Diagnostics](panic-and-diagnostics.md).
+
 ## Resolution
 
 Core declarations are fallback declarations. A source declaration with a name
