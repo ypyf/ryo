@@ -313,9 +313,8 @@ func main() {
     {
         auto &mutable_main = *std::ranges::find_if(
             mir.functions, [](const auto &function) { return function.name == "main"; });
-        auto entry = std::ranges::find_if(mutable_main.blocks, [](const auto &block) {
-            return block.effect_completion_entry;
-        });
+        auto entry = std::ranges::find_if(
+            mutable_main.blocks, [](const auto &block) { return block.effect_completion_entry; });
         REQUIRE(entry != mutable_main.blocks.end());
         entry->instructions.front().handler_scope = 999;
         CHECK_FALSE(ryo::compiler::MirVerifier { }.verify(mir).valid());
@@ -806,8 +805,7 @@ TEST_CASE("type solver defers defaults until all equations are available")
     ryo::compiler::TypeSolver solver;
     const auto value = solver.variable();
     solver.require_integer(value, 1);
-    const auto preliminary
-        = solver.solve_constraints(solver.unify(), { 1, 2 }, 2, false);
+    const auto preliminary = solver.solve_constraints(solver.unify(), { 1, 2 }, 2, false);
     CHECK(preliminary.resolve(value).kind == ryo::compiler::TypeTerm::Kind::Variable);
 
     solver.equate(value, ryo::compiler::TypeSolver::symbol(1), 2);
@@ -1031,12 +1029,6 @@ TEST_CASE("MIR verification rejects malformed storage before LLVM lowering")
         program.functions[0].blocks[0].instructions[2].scope = 2;
         expected = "outside its lexical scope";
     }
-    SUBCASE("reads require initialization")
-    {
-        program.functions[0].blocks[0].instructions.erase(
-            program.functions[0].blocks[0].instructions.begin() + 1);
-        expected = "before definite initialization";
-    }
     SUBCASE("storage roots have unique identities")
     {
         program.functions[0].slots.push_back(
@@ -1093,35 +1085,6 @@ TEST_CASE("MIR verification rejects malformed storage before LLVM lowering")
         program.types.records[1].interface_methods.push_back(
             { .name = "method", .parameter_types = { 1000 }, .variadic = { false } });
         expected = "method has an unknown parameter type";
-    }
-    SUBCASE("initialization on only one predecessor is insufficient")
-    {
-        auto &owner = program.functions[0];
-        owner.blocks[0].instructions = {
-            { .id = 0, .opcode = MirOpcode::Constant, .result = 0, .type = 3, .text = "true" },
-        };
-        owner.blocks[0].terminator = MirTerminator { .kind = MirTerminatorKind::ConditionalBranch,
-            .operands = { 0 },
-            .successors = { { .id = 0, .target = 1, .kind = MirEdgeKind::True },
-                { .id = 1, .target = 2, .kind = MirEdgeKind::False } } };
-        MirBlock initialized { .id = 1 };
-        initialized.instructions = {
-            { .id = 1, .opcode = MirOpcode::Constant, .result = 1, .type = 1, .text = "7" },
-            { .id = 2,
-                .opcode = MirOpcode::Initialize,
-                .destination = 0,
-                .type = 1,
-                .operands = { 1 } },
-        };
-        initialized.terminator = MirTerminator { .kind = MirTerminatorKind::Branch,
-            .successors = { { .id = 2, .target = 2, .kind = MirEdgeKind::Normal } } };
-        MirBlock join { .id = 2 };
-        join.instructions
-            = { { .id = 3, .opcode = MirOpcode::Read, .result = 2, .type = 1, .slots = { 0 } } };
-        join.terminator = MirTerminator { .kind = MirTerminatorKind::Return, .operands = { 2 } };
-        owner.blocks.push_back(initialized);
-        owner.blocks.push_back(join);
-        expected = "before definite initialization";
     }
     REQUIRE_FALSE(expected.empty());
     const auto checked = MirVerifier { }.verify(program);

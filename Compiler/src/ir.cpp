@@ -25,8 +25,7 @@ struct SpanScope {
 ScalarOperator resolve_scalar_operator(std::string_view spelling, HIRExpressionKind kind)
 {
     if (spelling == "-")
-        return kind == HIRExpressionKind::Unary ? ScalarOperator::Negate
-                                                 : ScalarOperator::Subtract;
+        return kind == HIRExpressionKind::Unary ? ScalarOperator::Negate : ScalarOperator::Subtract;
     if (spelling == "~")
         return ScalarOperator::BitwiseNot;
     if (spelling == "!")
@@ -706,8 +705,7 @@ private:
         auto result = emit(opcode, expression.type, std::move(text), std::move(operands));
         if (result.has_value()) {
             mir_.blocks[current_].instructions.back().span = expression.span;
-            mir_.blocks[current_].instructions.back().scalar_operator
-                = expression.scalar_operator;
+            mir_.blocks[current_].instructions.back().scalar_operator = expression.scalar_operator;
             mir_.blocks[current_].instructions.back().integer_literal
                 = expression.kind == HIRExpressionKind::Integer;
             if (expression.resolved_call.has_value()) {
@@ -1167,8 +1165,7 @@ private:
     const std::unordered_map<const Expr *, std::vector<ResolvedHandlerSelection>>
         &handler_selections_;
     const std::unordered_map<const FuncDecl *, TypeId> &handler_result_types_;
-    const std::unordered_map<const FuncDecl *, std::vector<HIRTypeConstraint>>
-        &type_constraints_;
+    const std::unordered_map<const FuncDecl *, std::vector<HIRTypeConstraint>> &type_constraints_;
     std::unordered_map<SymbolId, const EffectDecl *> effect_declarations_by_name_;
     HIRProgram program_;
     DeclarationId next_declaration_ = 0;
@@ -1430,8 +1427,7 @@ private:
         typed.file_index = file;
         typed.name = function.name;
         typed.type_parameters = symbols_.parameters.at(&function);
-        if (const auto found = type_constraints_.find(&function);
-            found != type_constraints_.end())
+        if (const auto found = type_constraints_.find(&function); found != type_constraints_.end())
             typed.type_constraints = found->second;
         for (const auto &constraint : function.type_parameter_constraints)
             typed.type_parameter_constraints.push_back(constraint.has_value()
@@ -1516,7 +1512,8 @@ private:
                     : std::nullopt;
                 typed.second_expression = build_expression(*source->second_expression, expected);
             }
-            if (source->kind == Stmt::Kind::Local && typed.expression.has_value()) {
+            if (source->kind == Stmt::Kind::Local
+                && (source->declared_type.has_value() || typed.expression.has_value())) {
                 const auto type = source->declared_type.has_value()
                     ? register_type(checked_type_expressions_.at(&*source->declared_type))
                     : program_.expressions[*typed.expression].type;
@@ -2262,8 +2259,8 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
         for (const auto &obligation : function.type_constraints) {
             if (!type_exists(obligation.left)
                 || (obligation.kind == HIRTypeConstraint::Kind::Equal
-                    ? !obligation.right.has_value() || !type_exists(*obligation.right)
-                    : obligation.right.has_value())) {
+                        ? !obligation.right.has_value() || !type_exists(*obligation.right)
+                        : obligation.right.has_value())) {
                 fail("HIR function has an invalid generic type obligation");
                 continue;
             }
@@ -2274,8 +2271,8 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
                 const auto &type = program.types.records[id];
                 if (type.parameter != 0 && type_parameters.contains(type.parameter))
                     return true;
-                return std::ranges::any_of(type.arguments,
-                    [&](TypeId argument) { return self(argument, self); });
+                return std::ranges::any_of(
+                    type.arguments, [&](TypeId argument) { return self(argument, self); });
             };
             if (function.type_parameters.empty()
                 || (!mentions_parameter(obligation.left, mentions_parameter)
@@ -2599,11 +2596,11 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
         for (const auto &obligation : function.type_constraints)
             if (obligation.left >= program.types.records.size()
                 || (obligation.kind == HIRTypeConstraint::Kind::Equal
-                    ? !obligation.right.has_value()
-                        || *obligation.right >= program.types.records.size()
-                    : obligation.right.has_value()))
-                diagnose(function.id, 0, obligation.span,
-                    "MIR function has an invalid type obligation");
+                        ? !obligation.right.has_value()
+                            || *obligation.right >= program.types.records.size()
+                        : obligation.right.has_value()))
+                diagnose(
+                    function.id, 0, obligation.span, "MIR function has an invalid type obligation");
         if (function.return_type >= program.types.records.size())
             diagnose(function.id, 0, { }, "MIR function has an unknown return type");
         for (const auto effect : function.effect_bounds)
@@ -3008,9 +3005,9 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                     && std::ranges::find(function.type_parameters, type.parameter)
                         != function.type_parameters.end())
                     return true;
-                return std::ranges::any_of(type.arguments,
-                           [&](TypeId argument) { return self(argument, self); })
-                    || (type.underlying.has_value() && self(*type.underlying, self));
+                return std::ranges::any_of(type.arguments, [&](TypeId argument) {
+                    return self(argument, self);
+                }) || (type.underlying.has_value() && self(*type.underlying, self));
             };
             return visit(id, visit);
         };
@@ -3052,8 +3049,8 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                 break;
             }
             case HIRTypeConstraint::Kind::Integer:
-                satisfied = program.types.records[left].kind == HIRType::Kind::Never
-                    || is_integer(left);
+                satisfied
+                    = program.types.records[left].kind == HIRType::Kind::Never || is_integer(left);
                 break;
             case HIRTypeConstraint::Kind::Pointer:
                 satisfied = program.types.records[left].kind == HIRType::Kind::Never
@@ -3119,8 +3116,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                     const bool invalid_index = layout == nullptr || layout->scalar_boolean
                         || (!layout->scalar_bits.has_value() && !layout->pointer_sized);
                     if (type.kind != HIRType::Kind::Slice || type.arguments.size() != 1
-                        || (invalid_index
-                            && (!index.has_value() || !has_open_type(*index)))) {
+                        || (invalid_index && (!index.has_value() || !has_open_type(*index)))) {
                         valid = false;
                         break;
                     }
@@ -3132,9 +3128,9 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                     current_type = *element;
                 }
             }
-            if (!valid || (!types.equivalent(current_type, slot.type)
-                              && !has_open_type(current_type)
-                              && !has_open_type(slot.type)))
+            if (!valid
+                || (!types.equivalent(current_type, slot.type) && !has_open_type(current_type)
+                    && !has_open_type(slot.type)))
                 diagnose(function.id, 0, slot.span,
                     "MIR slot projection has an invalid member, index, or result type");
         }
@@ -3164,7 +3160,8 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                         diagnose(function.id, block.id, instruction.span,
                             "integer literal requires an integer type");
                     } else {
-                        const auto &type = program.types.records[types.resolve_alias(instruction.type)];
+                        const auto &type
+                            = program.types.records[types.resolve_alias(instruction.type)];
                         const auto bits = type.layout->pointer_sized
                             ? 64U
                             : static_cast<unsigned>(*type.layout->scalar_bits);
@@ -3217,8 +3214,8 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                     else if (pointer != nullptr
                         && (pointer->kind != HIRType::Kind::Pointer
                             || pointer->arguments.size() != 1
-                            || (!types.equivalent(pointer->arguments.front(),
-                                    slice.arguments.front())
+                            || (!types.equivalent(
+                                    pointer->arguments.front(), slice.arguments.front())
                                 && !has_open_type(pointer->arguments.front())
                                 && !has_open_type(slice.arguments.front()))))
                         diagnose(function.id, block.id, instruction.span,
@@ -3226,10 +3223,10 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                     if (length_id.has_value()) {
                         const auto &length = program.types.records[types.resolve_alias(*length_id)];
                         if ((!has_open_type(*length_id)
-                                && (length.kind != HIRType::Kind::Named || !length.layout.has_value()
-                            || !length.layout->pointer_sized
-                            || length.layout->scalar_signed != false
-                            || length.layout->scalar_boolean || length.layout->byte_view)))
+                                && (length.kind != HIRType::Kind::Named
+                                    || !length.layout.has_value() || !length.layout->pointer_sized
+                                    || length.layout->scalar_signed != false
+                                    || length.layout->scalar_boolean || length.layout->byte_view)))
                             diagnose(function.id, block.id, instruction.span,
                                 "MIR slice construction length must have type `usize`");
                     }
@@ -3600,8 +3597,9 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
             }
         }
 
-        // Definite initialization is a forward must analysis. A root write initializes
-        // all its projections; a partial write cannot initialize the enclosing value.
+        // Compiler-created temporaries must be initialized before their addresses
+        // are exposed. Source locals may be read while uninitialized in default
+        // mode; that is source-level undefined behavior, not a MIR structural error.
         std::unordered_set<SlotId> owned_roots;
         for (const auto &slot : function.slots)
             if (slot.root_kind != LocationRootKind::Indirect && slot.projections.empty())
@@ -3648,28 +3646,21 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                 continue;
             auto state = initialized_in[block.id];
             for (const auto &instruction : block.instructions) {
-                const auto require_initialized = [&](SlotId id, bool reads_value) {
+                const auto require_initialized = [&](SlotId id) {
                     const auto &slot = function.slots[id];
                     const auto *root = root_slot(slot);
                     if (root == nullptr || !owned_roots.contains(root->id))
                         return;
-                    const bool reads_index_base = std::ranges::any_of(
-                        slot.projections, [](const LocationProjection &projection) {
-                            return projection.kind == LocationProjection::Kind::Index;
-                        });
                     const bool needs_fresh_address = root->fresh_on_initialize
                         && !(instruction.opcode == MirOpcode::Initialize && id == root->id);
-                    if ((reads_value || reads_index_base || needs_fresh_address)
-                        && !state.contains(root->id))
+                    if (needs_fresh_address && !state.contains(root->id))
                         diagnose(function.id, block.id, instruction.span,
                             "MIR reads storage before definite initialization");
                 };
                 for (const auto slot : instruction.slots)
-                    require_initialized(slot,
-                        instruction.opcode == MirOpcode::Read
-                            || instruction.opcode == MirOpcode::Print);
+                    require_initialized(slot);
                 if (instruction.destination.has_value()) {
-                    require_initialized(*instruction.destination, false);
+                    require_initialized(*instruction.destination);
                     if (owned_roots.contains(*instruction.destination))
                         state.insert(*instruction.destination);
                 }

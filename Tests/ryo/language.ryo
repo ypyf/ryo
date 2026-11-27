@@ -41,6 +41,7 @@ type InferredMaybe[T] enum { None, Some(T) }
 type ReadAs[T] interface { read() T; }
 type CheckHandler struct {}
 type InferSource struct {}
+type DeferredFields struct { first i32, second i64 }
 
 handler (Clock) {
     step() { return resume(); }
@@ -182,6 +183,17 @@ test "generic inference and operators" {
     testing.expect_eq(9, Generic[i32].identity(9));
     generic := Generic[i32].make(11);
     testing.expect_eq(11, generic.value);
+}
+
+test "typed locals can be initialized later and structure fields independently" {
+    var count i32;
+    count = 4;
+    var fields DeferredFields;
+    fields.first = 7;
+    fields.second = 36;
+    testing.expect_eq(4, count);
+    testing.expect_eq(7, fields.first);
+    testing.expect_eq(36, fields.second);
 }
 
 test "generic enum and interface inference" {

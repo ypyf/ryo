@@ -565,8 +565,8 @@ private:
         }
         if (!external && consume("[")) {
             while (!at("]") && !at_end()) {
-                const auto parameter_span = SourceSpan { 0, current().begin_offset,
-                    current().end_offset };
+                const auto parameter_span
+                    = SourceSpan { 0, current().begin_offset, current().end_offset };
                 auto parameter_name = take_name(true);
                 if (!parameter_name.has_value())
                     return std::nullopt;
@@ -904,15 +904,20 @@ private:
             consume("var");
             auto name = take_name(true);
             auto type = parse_type();
-            if (!name.has_value() || !type.has_value() || !expect("=")) {
+            if (!name.has_value() || !type.has_value()) {
                 return std::nullopt;
             }
             auto statement = std::make_unique<Stmt>();
             statement->kind = Stmt::Kind::Local;
             statement->name = std::move(*name);
             statement->declared_type = std::move(*type);
-            statement->expression = parse_expression();
-            if (!statement->expression || !expect(";")) {
+            if (consume("=")) {
+                statement->expression = parse_expression();
+                if (!statement->expression) {
+                    return std::nullopt;
+                }
+            }
+            if (!expect(";")) {
                 return std::nullopt;
             }
             statement->span = span_from(start);

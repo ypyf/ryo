@@ -304,7 +304,7 @@ statement          ::= local_decl ";"
                      | "continue" ";"
                      | return_stmt ";"
 local_decl         ::= identifier ":=" expression
-var_decl           ::= "var" identifier type_expr "=" expression
+var_decl           ::= "var" identifier type_expr [ "=" expression ]
 assignment         ::= expression "=" expression
 if_stmt            ::= "if" expression [ "case" enum_pattern ] block
                        [ "else" ( if_stmt | block ) ]
@@ -320,7 +320,9 @@ The grammar has no `default` case or fallthrough statement. Patterns are not
 general expressions.
 
 `var name Type = expression` declares a local with an explicit type and
-initializer.
+initializer. `var name Type` declares a local with an explicit type and no
+initializer. Reading an uninitialized local or subobject has the behavior
+specified in [Undefined Behavior and Optimization](undefined-behavior-and-optimization.md).
 `name := expression` remains the local declaration form whose type is inferred
 from its initializer. The assignment grammar parses an expression on the left;
 semantic checking requires an assignable location, including a variable,

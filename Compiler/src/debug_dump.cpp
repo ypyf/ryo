@@ -282,7 +282,7 @@ void dump_hir_statements(std::ostringstream &out, const HIRProgram &program,
         out << indent;
         if (statement.kind == HIRStatementKind::Local)
             out << statement.name << ": " << program.types.display(statement.binding->type)
-                << " = ";
+                << (statement.expression.has_value() ? " = " : " (uninitialized)");
         else if (statement.kind == HIRStatementKind::Assignment)
             out << "assign ";
         else if (statement.kind == HIRStatementKind::Return)

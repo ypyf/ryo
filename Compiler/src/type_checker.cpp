@@ -512,8 +512,7 @@ void TypeChecker::bind_type_syntax()
             const auto expression
                 = [&](const Expr &node, const auto &self, const auto &statement) -> void {
                 if (function_decl != nullptr && node.kind == Expr::Kind::Call
-                    && node.children.size() == 2
-                    && node.children.front()->kind == Expr::Kind::Name
+                    && node.children.size() == 2 && node.children.front()->kind == Expr::Kind::Name
                     && (node.children.front()->value == "sizeof"
                         || node.children.front()->value == "alignof")) {
                     const auto type = type_from_syntax(*node.children.back());
@@ -605,8 +604,8 @@ void TypeChecker::bind_type_syntax()
                         const auto span = index < function->type_parameter_spans.size()
                             ? function->type_parameter_spans[index]
                             : function->span;
-                        report(file, "unused type parameter '"
-                                + function->type_parameters[index] + "'",
+                        report(file,
+                            "unused type parameter '" + function->type_parameters[index] + "'",
                             span);
                     }
                 }
@@ -1400,6 +1399,11 @@ void TypeChecker::check_statement(const Stmt &statement)
         if (declared.has_value() && statement.declared_type.has_value())
             checked_type_expressions_.insert_or_assign(
                 &*statement.declared_type, type_table_.intern(*declared));
+        if (!statement.expression) {
+            if (declared.has_value())
+                add_local(statement.name, *declared);
+            break;
+        }
         const auto actual
             = infer_expression(*statement.expression, declared.has_value() ? &*declared : nullptr);
         if (declared.has_value()) {
@@ -1678,8 +1682,8 @@ public:
         }
         const auto default_integer = symbol_id(checker_.builtin_type(
             checker_.default_integer_type_, checker_.default_integer_type_->name));
-        auto solution = solver_.solve_constraints(
-            solver_.unify(), integers, default_integer, false);
+        auto solution
+            = solver_.solve_constraints(solver_.unify(), integers, default_integer, false);
         std::unordered_set<const Expr *> expanded_fields;
         std::unordered_set<const Expr *> expanded_methods;
         std::unordered_map<const Expr *, std::unordered_set<std::size_t>> expanded;
@@ -1791,8 +1795,7 @@ public:
             }
             if (!added)
                 break;
-            solution = solver_.solve_constraints(
-                solver_.unify(), integers, default_integer, false);
+            solution = solver_.solve_constraints(solver_.unify(), integers, default_integer, false);
         }
         solution = solver_.solve_constraints(solver_.unify(), integers, default_integer);
         for (const auto &obligation : solution.constraints) {
@@ -1907,8 +1910,7 @@ private:
             return unit_type();
         if (term.kind == TypeTerm::Kind::Never)
             return never_type();
-        if (term.kind == TypeTerm::Kind::Parameter
-            && checker_.current_function_ != nullptr) {
+        if (term.kind == TypeTerm::Kind::Parameter && checker_.current_function_ != nullptr) {
             const auto &parameters = checker_.symbols_.parameters.at(checker_.current_function_);
             const auto found = std::find(parameters.begin(), parameters.end(), term.symbol);
             if (found != parameters.end()) {
@@ -2328,8 +2330,8 @@ private:
         if (found == checker_.type_constraints_.end())
             return;
         for (const auto &constraint : found->second) {
-            const auto left = from_type(checker_.type_table_.records[constraint.left], parameters,
-                definition_file);
+            const auto left = from_type(
+                checker_.type_table_.records[constraint.left], parameters, definition_file);
             if (constraint.kind == HIRTypeConstraint::Kind::Equal) {
                 solver_.equate(left,
                     from_type(checker_.type_table_.records[*constraint.right], parameters,
@@ -2517,10 +2519,8 @@ std::optional<HIRType> TypeChecker::check_expression(
         }
     }
     if (auto constant = integer_constant(expression); constant.has_value()) {
-        const bool generic_expected
-            = expected != nullptr && is_current_type_parameter(*expected);
-        auto type = expected != nullptr
-                && (is_integer_type(*expected) || generic_expected)
+        const bool generic_expected = expected != nullptr && is_current_type_parameter(*expected);
+        auto type = expected != nullptr && (is_integer_type(*expected) || generic_expected)
             ? *expected
             : builtin_type(default_integer_type_, default_integer_type_->name);
         if (!generic_expected) {
@@ -2551,8 +2551,7 @@ std::optional<HIRType> TypeChecker::check_expression(
     case Expr::Kind::Null:
         if (expected != nullptr) {
             auto resolved = resolve_alias(*expected);
-            if (resolved.kind == HIRType::Kind::Pointer
-                || is_current_type_parameter(*expected)) {
+            if (resolved.kind == HIRType::Kind::Pointer || is_current_type_parameter(*expected)) {
                 result = *expected;
             }
         }
@@ -2870,8 +2869,7 @@ std::optional<HIRType> TypeChecker::infer_resume(const Expr &expression)
     }
     if (!expression.children.empty()) {
         const auto actual = infer_expression(*expression.children.front(), &*resume_argument_type_);
-        if (actual.has_value()
-            && !same_or_deferred_type(*actual, *resume_argument_type_))
+        if (actual.has_value() && !same_or_deferred_type(*actual, *resume_argument_type_))
             report(current_file_, "resume argument type does not match operation result",
                 expression.children.front()->span);
     }
@@ -3290,8 +3288,7 @@ std::optional<HIRType> TypeChecker::infer_binary(const Expr &expression)
         const auto &right_expression = *expression.children[1];
         if (left_expression.kind == Expr::Kind::Null && right_expression.kind != Expr::Kind::Null) {
             const auto right = infer_expression(right_expression);
-            const auto left
-                = right.has_value()
+            const auto left = right.has_value()
                     && (resolve_alias(*right).kind == HIRType::Kind::Pointer
                         || is_current_type_parameter(*right))
                 ? infer_expression(left_expression, &*right)
@@ -3304,8 +3301,7 @@ std::optional<HIRType> TypeChecker::infer_binary(const Expr &expression)
         }
         if (right_expression.kind == Expr::Kind::Null && left_expression.kind != Expr::Kind::Null) {
             const auto left = infer_expression(left_expression);
-            const auto right
-                = left.has_value()
+            const auto right = left.has_value()
                     && (resolve_alias(*left).kind == HIRType::Kind::Pointer
                         || is_current_type_parameter(*left))
                 ? infer_expression(right_expression, &*left)
@@ -3329,8 +3325,7 @@ std::optional<HIRType> TypeChecker::infer_binary(const Expr &expression)
         left = infer_expression(*expression.children[0]);
         right = infer_expression(*expression.children[1],
             left.has_value() && right_constant && integer_or_deferred_type(*left)
-                    && expression.value != "<<"
-                    && expression.value != ">>"
+                    && expression.value != "<<" && expression.value != ">>"
                 ? &*left
                 : nullptr);
     }
@@ -3416,12 +3411,10 @@ std::optional<HIRType> TypeChecker::infer_type_constructor_call(
         ? named_type("usize")
         : builtin_type(usize->second.declaration, "usize");
     const auto actual_length = infer_expression(*call.children[2], &expected_length);
-    if (actual_pointer.has_value()
-        && !same_or_deferred_type(*actual_pointer, pointer))
+    if (actual_pointer.has_value() && !same_or_deferred_type(*actual_pointer, pointer))
         report(current_file_, "slice conversion requires a pointer to its element type",
             call.children[1]->span);
-    if (actual_length.has_value()
-        && !same_or_deferred_type(*actual_length, expected_length))
+    if (actual_length.has_value() && !same_or_deferred_type(*actual_length, expected_length))
         report(current_file_, "slice conversion length must have type `usize`",
             call.children[2]->span);
     return target;
@@ -3624,8 +3617,7 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
                         = type_table_.substitute(type_of(operation->parameters[index].type),
                             symbols_.parameters.at(&declaration), types_of(base.type_arguments));
                     const auto actual = infer_expression(*arguments[index], &parameter);
-                    if (actual.has_value()
-                        && !same_or_deferred_type(*actual, parameter))
+                    if (actual.has_value() && !same_or_deferred_type(*actual, parameter))
                         report(current_file_, "effect operation argument type does not match",
                             arguments[index]->span);
                 }
@@ -4071,8 +4063,7 @@ std::optional<HIRType> TypeChecker::check_variant_call(const VariantRef &referen
         } else {
             const auto payload_type = substitute_payload(enum_type, type_of(*variant.payload));
             const auto actual = infer_expression(*arguments.front(), &payload_type);
-            if (actual.has_value()
-                && !same_or_deferred_type(*actual, payload_type)) {
+            if (actual.has_value() && !same_or_deferred_type(*actual, payload_type)) {
                 report(current_file_, "variant payload type does not match");
             }
         }
@@ -4256,8 +4247,7 @@ void TypeChecker::normalize_type_identity(HIRType &type) const
     if (current_function_ == nullptr || current_function_->type_parameters.empty())
         return false;
     const auto &parameters = symbols_.parameters.at(current_function_);
-    if (type.parameter != 0
-        && std::ranges::find(parameters, type.parameter) != parameters.end())
+    if (type.parameter != 0 && std::ranges::find(parameters, type.parameter) != parameters.end())
         return true;
     std::unordered_set<TypeId> visited;
     const auto contains = [&](TypeId id, const auto &self) -> bool {
@@ -4267,29 +4257,28 @@ void TypeChecker::normalize_type_identity(HIRType &type) const
         if (record.parameter != 0
             && std::ranges::find(parameters, record.parameter) != parameters.end())
             return true;
-        return std::ranges::any_of(record.arguments,
-            [&](TypeId argument) { return self(argument, self); });
+        return std::ranges::any_of(
+            record.arguments, [&](TypeId argument) { return self(argument, self); });
     };
-    return std::ranges::any_of(type.arguments,
-        [&](TypeId argument) { return contains(argument, contains); });
+    return std::ranges::any_of(
+        type.arguments, [&](TypeId argument) { return contains(argument, contains); });
 }
 
-[[nodiscard]] bool TypeChecker::same_or_deferred_type(
-    const HIRType &left, const HIRType &right)
+[[nodiscard]] bool TypeChecker::same_or_deferred_type(const HIRType &left, const HIRType &right)
 {
     if (same_type(left, right))
         return true;
     if (!contains_current_type_parameter(left) && !contains_current_type_parameter(right))
         return false;
-    const auto can_be_equal = [&](const HIRType &left_type, const HIRType &right_type,
-                                  const auto &self) -> bool {
+    const auto can_be_equal
+        = [&](const HIRType &left_type, const HIRType &right_type, const auto &self) -> bool {
         const auto a = resolve_alias(left_type);
         const auto b = resolve_alias(right_type);
         if (a.kind == HIRType::Kind::Never || b.kind == HIRType::Kind::Never
             || is_current_type_parameter(a) || is_current_type_parameter(b))
             return true;
-        if (a.kind != b.kind || a.symbol != b.symbol
-            || a.effect_declaration != b.effect_declaration || a.parameter != b.parameter
+        if (a.kind != b.kind || a.symbol != b.symbol || a.effect_declaration != b.effect_declaration
+            || a.parameter != b.parameter
             || ((a.symbol == 0 && a.effect_declaration == 0 && a.parameter == 0)
                 && a.name != b.name)
             || a.arguments.size() != b.arguments.size())
@@ -4361,7 +4350,7 @@ void TypeChecker::record_type_constraint(HIRTypeConstraint::Kind kind, const HIR
             && candidate.span.begin_offset == span.begin_offset;
     });
     if (duplicate == constraints.end())
-        constraints.push_back(std::move(constraint));
+        constraints.push_back(constraint);
 }
 
 [[nodiscard]] std::string TypeChecker::type_key(const HIRType &type) const
