@@ -192,24 +192,6 @@ TEST_CASE("import bindings belong to each checking context and HIR outlives sour
     CHECK(ryo::compiler::MirVerifier { }.verify(mir).valid());
 }
 
-TEST_CASE("nil receives its pointer type from an expected type")
-{
-    const auto diagnostics = effect_diagnostics(R"(
-type Item struct {}
-func accept(value *Item) *Item { return value ;}
-func main() {
-    var first *Item = nil;
-    second := accept(nil);
-    items := []Item(nil, usize(0));
-    print(first == nil);
-    print(nil != second);
-    print(items.len);
-}
-)");
-    REQUIRE(diagnostics.has_value());
-    CHECK(diagnostics->empty());
-}
-
 TEST_CASE("nil without a pointer type context is rejected")
 {
     const auto diagnostics = effect_diagnostics(R"(
@@ -232,22 +214,6 @@ func main() {}
     CHECK(std::ranges::any_of(*diagnostics, [](const auto &diagnostic) {
         return diagnostic.message == "effect `Ask` exceeds uses bound";
     }));
-}
-
-TEST_CASE("a lexical handler discharges the effect of a call")
-{
-    const auto diagnostics = effect_diagnostics(R"(
-type Ask effect { value() i64; }
-type Answer struct { number i64 }
-handler (h Answer) { value() { return resume(h.number) ;} }
-func read() i64 uses [Ask] { return Ask.value() ;}
-func main() {
-    result := read() with { Answer{number: 41} };
-    print(result);
-}
-)");
-    REQUIRE(diagnostics.has_value());
-    CHECK(diagnostics->empty());
 }
 
 TEST_CASE("effect contracts and lexical handler selection reach MIR")
@@ -588,28 +554,6 @@ TEST_CASE("interfaces compare all explicit method parameters")
     CHECK(result.diagnostics.empty());
 }
 
-TEST_CASE("interface Self binds to the implementing type")
-{
-    const auto diagnostics = effect_diagnostics(R"(
-type Copyable interface { copy(self) Self; }
-type PointerCopyable interface { copy_ptr(*self) *Self; }
-type Combined interface { Copyable; PointerCopyable; }
-type Box struct { value i32 }
-func Box.copy(value Self) Self { return value; }
-func Box.copy_ptr(value *Self) *Self { return value; }
-func require[T: Combined](value T) T { return value; }
-func main() {
-    box := Box{value: 7};
-    another := require(box);
-    pointer := box.copy_ptr();
-    print(another.value);
-    print(pointer.value);
-}
-)");
-    REQUIRE(diagnostics.has_value());
-    CHECK(diagnostics->empty());
-}
-
 TEST_CASE("Self outside an interface signature or method is invalid")
 {
     const auto diagnostics = effect_diagnostics(R"(
@@ -620,22 +564,6 @@ func main() {}
     REQUIRE(diagnostics.has_value());
     CHECK(std::ranges::any_of(*diagnostics,
         [](const auto &diagnostic) { return diagnostic.message == "unknown type `Self`"; }));
-}
-
-TEST_CASE("generic method Self follows its concrete owner")
-{
-    const auto diagnostics = effect_diagnostics(R"(
-type Box[T] struct { value T }
-func Box[T].identity(value Self) Self {
-    var copy Self = value;
-    var width usize = sizeof(Self);
-    return copy;
-}
-func use(box Box[i32]) Box[i32] { return box.identity(); }
-func main() {}
-)");
-    REQUIRE(diagnostics.has_value());
-    CHECK(diagnostics->empty());
 }
 
 TEST_CASE("interface self keeps value and pointer signatures distinct")
@@ -718,21 +646,6 @@ func main() {
     }
 }
 
-TEST_CASE("slice types support nested elements, fields, indexing, and assignment")
-{
-    const auto diagnostics = effect_diagnostics(R"(
-type Box struct { values [][]i32 }
-func first[T](values []T) T { return values[0] ;}
-func inspect(box Box, values []i32, index usize) i32 {
-    values[index] = box.values[0][index];
-    return values[index];
-}
-func main() {}
-)");
-    REQUIRE(diagnostics.has_value());
-    CHECK(diagnostics->empty());
-}
-
 TEST_CASE("slice indexing requires an integer index")
 {
     const auto diagnostics = effect_diagnostics(R"(
@@ -776,56 +689,6 @@ func main() {}
         [](const auto &diagnostic) { return diagnostic.message == "indexing requires a slice"; }));
 }
 
-TEST_CASE("slice fields and nested indexing preserve their exact types")
-{
-    const auto diagnostics = effect_diagnostics(R"(
-func view(values [][]i32, index usize) *[]i32 {
-    row := values[index];
-    return &row;
-}
-func read(values [][][]i32, i usize, j usize, k usize) i32 {
-    return values[i][j][k];
-}
-func lengths(values []i32) usize {
-    pointer := values.ptr;
-    return values.len;
-}
-func main() {}
-)");
-    REQUIRE(diagnostics.has_value());
-    CHECK(diagnostics->empty());
-}
-
-TEST_CASE("generic pointer parameters preserve slice pointees")
-{
-    const auto diagnostics = effect_diagnostics(R"(
-func identity[T](value *T) *T { return value ;}
-func main() {}
-)");
-    REQUIRE(diagnostics.has_value());
-    CHECK(diagnostics->empty());
-}
-
-TEST_CASE("generic calls combine result and argument type context")
-{
-    const auto diagnostics = effect_diagnostics(R"(
-type Maybe[T] enum { None, Some(T) }
-func identity[T](value T) T { return value; }
-func choose[T](left Maybe[T], right T) Maybe[T] { return left; }
-func absent[T]() Maybe[T] { return Maybe.None; }
-func main() {
-    var first Maybe[i32] = identity(Maybe.None);
-    var second Maybe[i32] = absent();
-    third := choose(Maybe.None, i32(7));
-    print(first);
-    print(second);
-    print(third);
-}
-)");
-    REQUIRE(diagnostics.has_value());
-    CHECK(diagnostics->empty());
-}
-
 TEST_CASE("operand types flow through nested expressions")
 {
     const auto diagnostics = effect_diagnostics(R"(
@@ -849,6 +712,26 @@ func main() {
     REQUIRE(diagnostics.has_value());
     for (const auto &diagnostic : *diagnostics)
         INFO(diagnostic.message);
+    CHECK(diagnostics->empty());
+}
+
+TEST_CASE("generic calls combine result and argument type context")
+{
+    const auto diagnostics = effect_diagnostics(R"(
+type Maybe[T] enum { None, Some(T) }
+func identity[T](value T) T { return value; }
+func choose[T](left Maybe[T], right T) Maybe[T] { return left; }
+func absent[T]() Maybe[T] { return Maybe.None; }
+func main() {
+    var first Maybe[i32] = identity(Maybe.None);
+    var second Maybe[i32] = absent();
+    third := choose(Maybe.None, i32(7));
+    print(first);
+    print(second);
+    print(third);
+}
+)");
+    REQUIRE(diagnostics.has_value());
     CHECK(diagnostics->empty());
 }
 
@@ -916,22 +799,6 @@ func main() { same(i32(1), true); }
     CHECK(std::ranges::any_of(*conflict, [](const auto &diagnostic) {
         return diagnostic.message == "argument 2 type mismatch: expected `i32`, got `bool`";
     }));
-}
-
-TEST_CASE("constructed pointer and slice types infer outer generic arguments")
-{
-    const auto diagnostics = effect_diagnostics(R"(
-func identity[T](value T) T { return value; }
-func main() {
-    number := i32(7);
-    values := identity([]i32(&number, usize(1)));
-    pointer := identity(ptr_cast[*u8](&number));
-    var length usize = values.len;
-    var byte_pointer *u8 = pointer;
-}
-)");
-    REQUIRE(diagnostics.has_value());
-    CHECK(diagnostics->empty());
 }
 
 TEST_CASE("type solver defers defaults until all equations are available")

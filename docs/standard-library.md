@@ -114,9 +114,14 @@ still applies its ordinary operand compatibility and equality rules, so the
 generic function carries the corresponding requirements to each concrete
 instance. Under the current same-type equality rule, the two arguments must
 resolve to equivalent types; separate parameters do not imply a conversion
-between them. The function evaluates both arguments once and performs no
-separate comparison of its own. In test mode, a failed assertion reports the
-evaluated expected and actual values.
+between them. An untyped integer literal passed to either argument remains
+untyped while the call's equality constraint is solved. If the other argument
+selects a concrete integer type and the literal is representable, the literal
+is contextually assigned that type; only an otherwise unconstrained literal
+defaults to `isize`. This is the ordinary generic inference rule and is not a
+special case in `expect_eq`. The function evaluates both arguments once and
+performs no separate comparison of its own. In test mode, a failed assertion
+reports the evaluated expected and actual values.
 
 The test runner's handler reports the failure and abandons that test's
 continuation. Outside a test, callers handle or propagate `Failure` normally.

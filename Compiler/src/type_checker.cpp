@@ -1292,14 +1292,34 @@ void TypeChecker::validate_type(const HIRType &type, std::size_t file_index,
 
 void TypeChecker::validate_function_bodies()
 {
-    for (std::size_t file_index = 0; file_index < files_.size(); ++file_index) {
-        for (const auto &top : files_[file_index].declarations) {
-            if (const auto *function = std::get_if<FuncDecl>(&top.value); function != nullptr
-                && !function->is_handler && !function->external_symbol.has_value()) {
+    const auto visit_functions = [&](bool generic_functions) {
+        for (std::size_t file_index = 0; file_index < files_.size(); ++file_index)
+            for (const auto &top : files_[file_index].declarations) {
+                const auto *function = std::get_if<FuncDecl>(&top.value);
+                if (function == nullptr || function->is_handler
+                    || function->external_symbol.has_value()
+                    || function->type_parameters.empty() != !generic_functions)
+                    continue;
                 check_function(*function, file_index);
             }
-        }
+    };
+
+    // A generic call can inherit constraints from the callee body. Revisit
+    // templates until those obligations have reached callers, independent of
+    // declaration order and recursive generic call structure.
+    std::size_t previous_constraints = 0;
+    for (;;) {
+        visit_functions(true);
+        if (!diagnostics_.empty())
+            return;
+        std::size_t constraint_count = 0;
+        for (const auto &[function, constraints] : type_constraints_)
+            constraint_count += constraints.size();
+        if (constraint_count == previous_constraints)
+            break;
+        previous_constraints = constraint_count;
     }
+    visit_functions(false);
 }
 
 void TypeChecker::validate_effect_contracts()
@@ -1743,6 +1763,8 @@ public:
                         from_type(checker_.type_of(declaration.parameters[index + 1].type),
                             parameters, found->second.file_index),
                         call->span.begin_offset);
+                apply_function_constraints(
+                    declaration, parameters, call->span.begin_offset, found->second.file_index);
                 solver_.equate(method.result,
                     declaration.return_type.has_value()
                         ? from_type(checker_.type_of(*declaration.return_type), parameters,
@@ -2155,6 +2177,8 @@ private:
                         from_type(checker_.type_of(function.parameters[index].type), parameters,
                             found->second.file_index),
                         expression.children[index + 1]->span.begin_offset);
+                apply_function_constraints(
+                    function, parameters, expression.span.begin_offset, found->second.file_index);
                 solver_.equate(result,
                     function.return_type.has_value()
                         ? from_type(checker_.type_of(*function.return_type), parameters,
@@ -2293,6 +2317,31 @@ private:
                 }
             }
             methods_.emplace(&expression, MethodCall { &callee, collect(base), actuals, result });
+        }
+    }
+
+    void apply_function_constraints(const FuncDecl &function,
+        const std::unordered_map<SymbolId, TypeTerm> &parameters, std::size_t origin,
+        std::size_t definition_file)
+    {
+        const auto found = checker_.type_constraints_.find(&function);
+        if (found == checker_.type_constraints_.end())
+            return;
+        for (const auto &constraint : found->second) {
+            const auto left = from_type(checker_.type_table_.records[constraint.left], parameters,
+                definition_file);
+            if (constraint.kind == HIRTypeConstraint::Kind::Equal) {
+                solver_.equate(left,
+                    from_type(checker_.type_table_.records[*constraint.right], parameters,
+                        definition_file),
+                    origin);
+            } else if (constraint.kind == HIRTypeConstraint::Kind::Integer) {
+                solver_.require_integer(left, origin);
+            } else if (constraint.kind == HIRTypeConstraint::Kind::Pointer) {
+                solver_.require_pointer(left, origin);
+            } else {
+                solver_.require_equality_comparable(left, origin);
+            }
         }
     }
 
