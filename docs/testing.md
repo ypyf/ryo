@@ -155,6 +155,11 @@ successfully only when every test completes successfully. If a process-level
 failure prevents the runner from continuing, the test command terminates
 according to the runtime rules.
 
+The test command does not require a source-level `main` function. The runner's
+generated entry invokes the selected test blocks; a source function named
+`main`, if present, is an ordinary function and is not used as the test process
+entry.
+
 An entry module with no test blocks is a successful test run with zero tests.
 Generated test entries and test-only support are absent from output produced
 by `build`, `compile`, and `run`.
