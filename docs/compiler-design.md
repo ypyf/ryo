@@ -287,6 +287,17 @@ and a dependency on one of that function's generic parameters. HIR-to-MIR
 lowering copies these records and their source spans; later phases do not
 reconstruct constraints by parsing operator spellings.
 
+Generic function bodies are analyzed before non-generic callers. The checker
+repeatedly analyzes generic function bodies until the set of recorded
+constraints reaches a fixed point.
+
+Constraints discovered in a generic callee's body are propagated to its
+callers, regardless of source declaration order. Only new, deduplicated
+constraints are added during each iteration. Unresolved constraints remain
+unresolved and are never treated as satisfied. Integer literal defaulting for
+an expression occurs after this local propagation and constraint solving, as
+specified in [Type Inference](semantic.md#type-inference).
+
 Declared generic parameters remain symbolic and have identities determined by
 their owner and parameter index. They are not unsolved inference variables.
 The HIR builder reads AST and checked annotations, without copying AST node

@@ -71,6 +71,28 @@ literal is representable in that type. When context does not select an
 integer type, the literal defaults to `isize`. Full range and conversion rules
 are specified in [Primitive Types](primitive-types.md).
 
+An untyped integer literal is not defaulted while a local expression is still
+collecting type information. Its exact mathematical value is retained while
+the compiler gathers operand requirements, parameter types, expected result
+types, and generic constraints. Defaulting to `isize` is performed only after
+those constraints have been generated and solved for the enclosing expression.
+
+Context supplied through a generic call is treated in the same way as any
+other type context. A literal argument may constrain an inference variable,
+and a relation involving that variable may select the concrete integer type.
+For example, if a call relates an expected literal to an `i32` actual value by
+the ordinary equality rule, the literal is assigned type `i32` when its value
+is representable. This rule is not specific to an assertion function. If
+constraints select conflicting concrete integer types, the call is rejected;
+the compiler does not search for an implicit common integer type. If no
+constraint selects a type, the literal defaults to `isize` and is then checked
+for representability.
+
+An untyped literal can participate in inference for a call, but it cannot make
+a rigid type parameter concrete inside a generic declaration. Rigid
+parameters are resolved only by a concrete instantiation and its propagated
+constraints.
+
 ### Inference variables
 
 An inference variable denotes a type not yet determined by the source
@@ -96,6 +118,16 @@ may resolve to that type. Conflicting equations are a type error, and every
 parameter must be determined before the call is accepted. An explicit type
 argument list fixes the complete ordered list and is checked against the same
 parameter, result, and interface requirements.
+
+An untyped integer literal argument does not immediately bind its parameter's
+type variable to `isize`. It contributes a contextual-integer requirement: its
+type must be an integer type that can represent its exact value. The call's
+other arguments, expected result, and propagated generic constraints may
+determine that type. If they determine one concrete integer type, the literal
+is assigned that type; if they determine conflicting types, the call fails.
+Only after this information has been solved does a still-unconstrained literal
+default to `isize`. A type parameter left undetermined after literal
+defaulting and all other inference equations remains an inference error.
 
 ### Unification
 
@@ -179,6 +211,15 @@ When a relation is already decidable, it is checked immediately instead of
 being recorded as a generic constraint. A known constructor mismatch is also
 an immediate error. For example, `*T` cannot equal `[]E` under any substitution,
 so it is rejected even though `T` and `E` are still generic.
+
+An untyped integer constant does not add a separate persistent constraint
+form. Within an expression, its integer requirement is solved together with
+the expression's equations. If solving determines a concrete integer type,
+the constant is checked for representability in that type. If its type remains
+a rigid parameter in a generic body, the ordinary `Integer(T)` constraint is
+recorded and propagated; each concrete instance must satisfy that constraint
+and the constant's representability check. If no context determines a type,
+the constant defaults to `isize` before the expression is accepted.
 
 ### Constraint propagation
 

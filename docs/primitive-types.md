@@ -88,18 +88,23 @@ implicit common integer type is selected.
 When an untyped integer constant is used as an operand of a binary integer
 operation with a typed integer operand, the constant is implicitly converted to
 the type of the typed operand. The constant must be representable by that type.
+The same contextual conversion applies when generic constraint solving selects
+the operand type; the conversion is delayed until the enclosing expression's
+constraints have been solved.
 
 If both operands have typed integer types, their types must be identical.
 Otherwise, an explicit conversion is required.
 
 When an untyped integer constant is used in a context requiring a specific
-integer type, it is converted to that type if its value is representable.
-Otherwise, the program is rejected at compile time.
+integer type, including a type selected by generic constraint solving, it is
+converted to that type if its value is representable. Otherwise, the program
+is rejected at compile time. The context must select one concrete type; no
+implicit least-common or widening integer type is introduced.
 
-When no context determines an integer type, an untyped integer constant
-defaults to `isize`. Integer constants retain arbitrary precision until this
-defaulting or another context assigns a concrete integer type. The constant
-must be representable by that type.
+When no context determines an integer type after local constraint solving, an
+untyped integer constant defaults to `isize`. Integer constants retain
+arbitrary precision until this defaulting or another context assigns a
+concrete integer type. The constant must be representable by that type.
 
 Shift expressions have separate typing rules. The left operand determines the
 result type when it is typed. An untyped left operand remains an untyped exact
@@ -122,6 +127,7 @@ For example:
 | `var a i32 = 10; var b u8 = a + 2` | Compile-time error; both operands are typed differently |
 | `var a u8 = 10; var b i32 = 20; c := a + b` | Compile-time error; both operands are typed differently |
 | `x := 1 + 2` | Legal; `x` has the default type `isize` |
+| `value := identity[i32](7); expect_eq(7, value)` | Legal when the equality constraint selects `i32` for the untyped expected constant |
 
 An explicit conversion from an integer primitive of width `M` to an integer
 primitive of width `N` converts the source bit pattern to the target width.
@@ -130,6 +136,11 @@ zero-extended. When `N < M`, the high bits are discarded. The resulting bit
 pattern is interpreted using the target's signedness. A conversion does not
 perform a runtime range check. There is no implicit conversion between
 different integer primitive types.
+
+An explicit conversion is never used to resolve an otherwise conflicting
+operator or call constraint. It changes the type of the converted expression
+at the conversion site; the resulting value must then satisfy the surrounding
+operation's ordinary same-type rules.
 
 Primitive semantics include:
 

@@ -36,4 +36,8 @@ add_test(NAME RyoCliTest COMMAND ${CMAKE_COMMAND}
     "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/cli-test"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/cli_test.cmake")
 
+add_test(NAME RyoLanguageTest COMMAND $<TARGET_FILE:ryo> test Tests/ryo)
+set_tests_properties(RyoLanguageTest PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
 include_directories(SYSTEM ${CMAKE_SOURCE_DIR}/vendor/include)
