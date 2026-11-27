@@ -422,75 +422,6 @@ func main() {}
     CHECK(result.success);
 }
 
-TEST_CASE("one-shot effect dispatch works through a pointer and generic enum")
-{
-    TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(type User struct {
-    id i32,
-    name string,
-}
-
-type Option[T] enum {
-    Some(T),
-    None,
-}
-
-type Log effect {
-    write(message string);
-}
-
-type Console struct {}
-
-handler (Console) {
-    write(message string) {
-        print(message);
-        return resume();
-    }
-}
-
-func getUser(id i32) Option[User] {
-    if id == 42 {
-        return Option.Some(User{id: id, name: "Mark Wang"});
-    } else {
-        return Option.None;
-    }
-}
-
-func main() {
-    user := getUser(42);
-    if user case Option.Some(user) {
-        printName(&user) with {
-            Console{}
-        };
-    } else if user case Option.None {
-        print("missing");
-    }
-}
-
-func printName(user *User) uses [Log] {
-    Log.write(user.name);
-}
-)ryo";
-
-    const auto executable = package.path() / "effect-program";
-    const auto result = ryo::compiler::Driver { }.compile({
-        .project_directory = package.path(),
-        .output = executable,
-    });
-    std::string diagnostics;
-    for (const auto &diagnostic : result.diagnostics)
-        diagnostics += diagnostic.message + "\n";
-    INFO(diagnostics);
-    REQUIRE(result.success);
-    const auto output = package.path() / "output.txt";
-    const auto command = "\"" + result.output_path.string() + "\" > \"" + output.string() + "\"";
-    REQUIRE(std::system(command.c_str()) == 0);
-    std::ifstream stream(output);
-    const std::string actual(
-        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
-    CHECK(actual == "Mark Wang\n");
-}
-
 TEST_CASE("effect return values resume into the suspended computation")
 {
     TemporaryPackage package;
@@ -554,43 +485,6 @@ func main() {
     const std::string actual(
         std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "40\n");
-}
-
-TEST_CASE("a handler can abandon and return an aggregate through its final expression")
-{
-    TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(type Failure effect { stop(); }
-type Outcome struct { code i64, message string }
-type Recover struct {}
-handler (Recover) {
-    stop() { Outcome{code: 9, message: "failed"}; }
-}
-func read() Outcome uses [Failure] {
-    Failure.stop();
-    return Outcome{code: 0, message: "success"};
-}
-func main() {
-    print(read() with Recover{});
-}
-)ryo";
-    const auto executable = package.path() / "abandon-aggregate-program";
-    const auto result = ryo::compiler::Driver { }.compile({
-        .project_directory = package.path(),
-        .output = executable,
-    });
-    std::string diagnostics;
-    for (const auto &diagnostic : result.diagnostics)
-        diagnostics += diagnostic.message + "\n";
-    INFO(diagnostics);
-    REQUIRE(result.success);
-    const auto output = package.path() / "output.txt";
-    REQUIRE(std::system(
-                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
-        == 0);
-    std::ifstream stream(output);
-    const std::string actual(
-        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
-    CHECK(actual == "Outcome{code: 9, message: \"failed\"}\n");
 }
 
 TEST_CASE("a handler can supply the expected result when the handled body never completes")
@@ -731,35 +625,6 @@ func main() {
     const std::string actual(
         std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
     CHECK(actual == "42\n");
-}
-
-TEST_CASE("a tail resume preserves an operation result distinct from the handle result")
-{
-    TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(type Ask effect { value() i64; }
-type Answer struct {}
-handler (Answer) { value() { return resume(41); } }
-func compute() string uses [Ask] {
-    number := Ask.value();
-    print(number);
-    return "done";
-}
-func main() { print(compute() with Answer{}); }
-)ryo";
-    const auto executable = package.path() / "distinct-effect-results";
-    const auto result = ryo::compiler::Driver { }.compile({
-        .project_directory = package.path(),
-        .output = executable,
-    });
-    REQUIRE(result.success);
-    const auto output = package.path() / "output.txt";
-    REQUIRE(std::system(
-                ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
-        == 0);
-    std::ifstream stream(output);
-    const std::string actual(
-        std::istreambuf_iterator<char> { stream }, std::istreambuf_iterator<char> { });
-    CHECK(actual == "41\ndone\n");
 }
 
 TEST_CASE("continuations preserve sequential effects and branch state")

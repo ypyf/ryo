@@ -16,6 +16,11 @@ length. Copying or returning the value copies those two components. It does
 not copy the bytes, extend their storage lifetime, or release storage. The
 language provides no mutation through a `string` value.
 
+String equality compares byte sequences: two strings are equal when they have
+the same byte length and every byte at the same offset is equal. `!=` is the
+negation of this relation. Empty strings compare equal regardless of their
+data pointer.
+
 `string` is a primitive type, distinct from `[]u8` and from the library type
 `std/vec.Vec[u8]`. No implicit conversion between these types is defined.
 

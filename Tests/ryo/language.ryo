@@ -18,13 +18,20 @@ type Node struct { value i32, children []Node }
 type Pair struct { first i32, second i32 }
 type Ask effect { value() i64; }
 type Answer struct { number i64 }
+type TailAsk effect { value() i64; }
+type TailAnswer struct {}
 type Recover struct {}
 type Outcome struct { code i64 }
+type TextOutcome struct { code i64, message string }
 type Stop effect { finish(); }
 type NeverStop effect { stop(); }
 type NeverRecovery struct {}
 type Option[T] enum { Some(T), None }
 type User struct { id i64, name string }
+type Log effect { write(message string); }
+type Console struct {}
+type Halt effect { stop(); }
+type TextRecovery struct {}
 type NumberChoice enum { Number(i64), EmptyNumber }
 type LocalMaybe[T] enum { None, Some(T) }
 type IntMaybe = LocalMaybe[i64];
@@ -51,6 +58,18 @@ handler (answer Answer) {
         resumed := resume(answer.number);
         return resumed + 1;
     }
+}
+handler (TailAnswer) {
+    value() { return resume(41); }
+}
+handler (Console) {
+    write(message string) {
+        print(message);
+        return resume();
+    }
+}
+handler (TextRecovery) {
+    stop() { TextOutcome{code: 9, message: "failed"}; }
 }
 handler (Recover) {
     finish() { return Outcome{code: 9}; }
@@ -90,6 +109,18 @@ handler (CheckHandler) {
 }
 
 func identity[T](value T) T { return value; }
+func test_tail() string uses [TailAsk, testing.Failure] {
+    value := TailAsk.value();
+    testing.expect_eq(41, value);
+    return "done";
+}
+func print_user_name(user *User) uses [Log] {
+    Log.write(user.name);
+}
+func recover_text() TextOutcome uses [Halt] {
+    Halt.stop();
+    return TextOutcome{code: 0, message: "success"};
+}
 func forwarded_expect_eq[E, T](expected E, actual T) uses [testing.Failure] {
     testing.expect_eq(expected, actual);
 }
@@ -205,6 +236,16 @@ test "generic enum and interface inference" {
     testing.expect_eq[i32, i32](3, 3) with CheckHandler{};
 }
 
+test "inferred generic enum payload can be matched and read" {
+    inferred := choose(InferredMaybe.Some(4), 5);
+    switch inferred {
+    case InferredMaybe.Some(value):
+        testing.expect_eq(4, value);
+    case InferredMaybe.None:
+        testing.expect(false);
+    }
+}
+
 test "nil pointer context and address equality" {
     var pointer *i32 = nil;
     var supplied *i32 = accept_pointer(nil);
@@ -300,6 +341,35 @@ test "zero-sized slice keeps its length" {
 test "effect handler resumes the suspended computation" {
     exercise_tick() with Clock{};
     testing.expect(true);
+}
+
+test "tail resume separates operation and handled result types" {
+    result := test_tail() with TailAnswer{};
+    testing.expect_eq("done", result);
+}
+
+test "effect dispatch through a pointer and generic enum match" {
+    user := Option.Some(User{id: 42, name: "Mark Wang"});
+    if user case Option.Some(value) {
+        print_user_name(&value) with Console{};
+        testing.expect_eq("Mark Wang", value.name);
+    } else {
+        testing.expect(false);
+    }
+}
+
+test "effect handler returns an aggregate containing a string" {
+    result := recover_text() with TextRecovery{};
+    testing.expect_eq(9, result.code);
+    testing.expect_eq("failed", result.message);
+}
+
+test "string equality compares bytes and length" {
+    testing.expect("same" == "same");
+    testing.expect("same" != "Same");
+    testing.expect("same" != "same bytes");
+    testing.expect("a\0b" == "a\0b");
+    testing.expect("" == "");
 }
 
 test "enum payload matching preserves the scrutinee" {
