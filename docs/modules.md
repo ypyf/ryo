@@ -68,8 +68,9 @@ Each source file declares its own imports. An imported name is available only
 in the file that declares that import. There are no implicit imports,
 wildcard imports, or re-exports.
 
-The Entry Module's files are merged for declaration checking. The Entry Module
-must contain exactly one entry function with the exact signature `func main()`:
+For `build`, `compile`, and `run`, the Entry Module's files are merged for
+declaration checking. The Entry Module must contain exactly one entry function
+with the exact signature `func main()`:
 no receiver, parameters, explicit result type, or `uses` clause. This includes
 an explicit empty clause such as `uses []`. The entry cannot propagate effects;
 effects used by its body must be handled within the entry body. A `main`
