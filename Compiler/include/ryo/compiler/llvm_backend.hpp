@@ -137,6 +137,8 @@ private:
 
     Value *enum_tag(TypeId type, Value *value);
 
+    Value *string_equality(Value *left, Value *right, bool negate);
+
     Type *sret_storage_type(const ABIArg &result);
 
     void declare_runtime();

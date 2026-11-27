@@ -23,45 +23,6 @@ remain where they exercise those compiler-specific dimensions or behavior not
 yet represented by the current language-level suite. A passing `ryo test`
 suite therefore supplements rather than replaces the complete C++ test set.
 
-### Migration Anomalies
-
-The following attempted language-level migrations exposed compiler failures and
-remain covered by their C++ tests until the implementation bugs are fixed:
-
-- An effect operation whose result type differs from the handled body's result
-  type triggered an LLVM `ICmp` assertion during test compilation. Keep the
-  corresponding tail-resume/result-domain regression in
-  `Tests/driver_test.cpp` (`a tail resume preserves an operation result distinct
-  from the handle result`).
-- Combining effect dispatch, a pointer argument, a generic enum, and `if case`
-  triggered the same LLVM `ICmp` assertion. Keep
-  `one-shot effect dispatch works through a pointer and generic enum` in
-  `Tests/driver_test.cpp` as a regression until this combination compiles and
-  runs as a language test.
-- Extending an effect-handler aggregate result with a `string` field also
-  triggered the LLVM `ICmp` assertion. The attempted extension was withdrawn;
-  existing C++ coverage for aggregate handler results remains in place.
-- A broader generic-inference migration that matched the payload of an
-  inferred generic enum compiled through type checking but failed MIR generic
-  verification (`payload read has an invalid variant or type`, followed by a
-  type mismatch involving the unresolved payload parameter). The final Ryo
-  migration keeps the inference calls but avoids that payload projection; the
-  generic enum matching behavior remains covered by concrete-type language
-  tests and the original C++ semantic coverage until generic payload
-  substitution is fixed.
-- One draft interface-inference test used an explicit receiver where the
-  interface method used receiver shorthand. That draft failed to infer the
-  constrained type; correcting the test declaration to match the interface
-  made it pass. This was a test construction error, not a compiler regression.
-
-These are compiler failures, not reasons to weaken or rewrite the tests. No
-compiler implementation change is part of the test migration. Re-attempt these
-migrations after fixing the underlying LLVM lowering issue, and remove the C++
-runtime test only after the equivalent Ryo test passes. Other retained C++ tests
-are intentionally outside the migration target because they verify compiler
-interfaces, diagnostics, intermediate representations, targets, or runner
-contracts that Ryo test blocks cannot observe directly.
-
 ## Implemented
 
 - C++ compiler build and `ryo build`/`ryo compile`/`ryo run` command-line interface.

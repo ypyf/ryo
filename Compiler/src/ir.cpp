@@ -982,6 +982,7 @@ public:
         const std::unordered_map<const Expr *, std::vector<TypeId>> &expression_type_arguments,
         const std::unordered_map<const Expr *, ResolvedExpression> &resolved_expressions,
         const std::unordered_map<const EnumPattern *, const VariantDecl *> &resolved_patterns,
+        const std::unordered_map<const EnumPattern *, TypeId> &resolved_pattern_payloads,
         const SourceBindings &symbols,
         const std::unordered_map<const TypeExpr *, TypeId> &checked_type_expressions,
         const std::unordered_map<const Expr *, TypeId> &effect_calls,
@@ -999,6 +1000,7 @@ public:
         , expression_type_arguments_(expression_type_arguments)
         , resolved_expressions_(resolved_expressions)
         , resolved_patterns_(resolved_patterns)
+        , resolved_pattern_payloads_(resolved_pattern_payloads)
         , symbols_(symbols)
         , checked_type_expressions_(checked_type_expressions)
         , effect_calls_(effect_calls)
@@ -1159,6 +1161,7 @@ private:
     const std::unordered_map<const Expr *, std::vector<TypeId>> &expression_type_arguments_;
     const std::unordered_map<const Expr *, ResolvedExpression> &resolved_expressions_;
     const std::unordered_map<const EnumPattern *, const VariantDecl *> &resolved_patterns_;
+    const std::unordered_map<const EnumPattern *, TypeId> &resolved_pattern_payloads_;
     const SourceBindings &symbols_;
     const std::unordered_map<const TypeExpr *, TypeId> &checked_type_expressions_;
     const std::unordered_map<const Expr *, TypeId> &effect_calls_;
@@ -1553,8 +1556,7 @@ private:
                     clause.discard_payload = pattern.discard;
                     scopes_.emplace_back();
                     if (pattern.binding.has_value()) {
-                        const auto payload_type
-                            = variant_payload_type(switch_type, pattern.variant).value_or(0);
+                        const auto payload_type = resolved_pattern_payloads_.at(&pattern);
                         const auto declaration
                             = add_declaration(HIRDeclarationKind::Local, *pattern.binding,
                                 payload_type, current_function_declaration_, pattern.span);
@@ -1998,41 +2000,6 @@ private:
         return std::nullopt;
     }
 
-    std::optional<TypeId> variant_payload_type(const HIRType &type, const std::string &name)
-    {
-        auto found = std::find_if(program_.types.records.begin(), program_.types.records.end(),
-            [&](const HIRType &candidate) {
-                return candidate.kind == HIRType::Kind::Named
-                    && (type.symbol != 0 ? candidate.symbol == type.symbol
-                                         : candidate.name == type.name);
-            });
-        if (!type.arguments.empty()) {
-            const auto generic = std::find_if(program_.types.records.begin(),
-                program_.types.records.end(), [&](const HIRType &candidate) {
-                    return candidate.kind == HIRType::Kind::Named
-                        && (type.symbol != 0 ? candidate.symbol == type.symbol
-                                             : candidate.name == type.name)
-                        && candidate.parameters.size() == type.arguments.size();
-                });
-            if (generic != program_.types.records.end())
-                found = generic;
-        }
-        if (found == program_.types.records.end()) {
-            return std::nullopt;
-        }
-        const auto variant = std::find_if(found->variants.begin(), found->variants.end(),
-            [&](const HIRVariant &candidate) { return candidate.name == name; });
-        if (variant == found->variants.end() || !variant->payload.has_value()) {
-            return variant == found->variants.end() ? std::nullopt : std::optional<TypeId> { };
-        }
-        if (type.arguments.empty() || found->parameters.empty())
-            return variant->payload;
-        const auto payload_expression = *variant->payload;
-        const auto instantiated
-            = program_.types.substitute(payload_expression, found->parameters, type.arguments);
-        return register_type(instantiated);
-    }
-
     [[nodiscard]] DeclarationId resolve_variant(const HIRType &type, const std::string &name) const
     {
         const auto found = std::find_if(program_.types.records.begin(),
@@ -2062,6 +2029,7 @@ HIRProgram make_hir_program(HIRTypeTable types, const std::vector<SourceFile> &f
     const std::unordered_map<const Expr *, std::vector<TypeId>> &expression_type_arguments,
     const std::unordered_map<const Expr *, ResolvedExpression> &resolved_expressions,
     const std::unordered_map<const EnumPattern *, const VariantDecl *> &resolved_patterns,
+    const std::unordered_map<const EnumPattern *, TypeId> &resolved_pattern_payloads,
     const SourceBindings &symbols,
     const std::unordered_map<const TypeExpr *, TypeId> &checked_type_expressions,
     const std::unordered_map<const Expr *, TypeId> &effect_calls,
@@ -2073,7 +2041,8 @@ HIRProgram make_hir_program(HIRTypeTable types, const std::vector<SourceFile> &f
 {
     return HIRBuilder(std::move(types), files, expression_types, integer_constants,
         boolean_constants, expression_categories, expression_type_arguments, resolved_expressions,
-        resolved_patterns, symbols, checked_type_expressions, effect_calls, handler_selections,
+        resolved_patterns, resolved_pattern_payloads, symbols, checked_type_expressions,
+        effect_calls, handler_selections,
         handler_result_types, type_constraints, test_mode)
         .build();
 }

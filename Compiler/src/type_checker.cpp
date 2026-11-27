@@ -364,7 +364,7 @@ TypeCheckResult TypeChecker::check()
     }
     auto typed = make_hir_program(std::move(type_table_), files_, expression_types_,
         integer_constants_, boolean_constants_, expression_categories, expression_type_arguments_,
-        resolved_expressions_, resolved_patterns_, symbols_, checked_type_expressions_,
+        resolved_expressions_, resolved_patterns_, resolved_pattern_payloads_, symbols_, checked_type_expressions_,
         effect_calls_, selections, handler_result_types_, type_constraints_, test_mode_);
     return TypeCheckResult { std::move(diagnostics_), std::move(typed) };
 }
@@ -1609,6 +1609,8 @@ std::optional<TypeChecker::EnumPatternInfo> TypeChecker::check_enum_pattern(
     EnumPatternInfo result { variant, pattern.binding, pattern.discard, std::nullopt };
     if (variant->payload.has_value())
         result.payload_type = substitute_payload(inspected, type_of(*variant->payload));
+    if (result.payload_type.has_value())
+        resolved_pattern_payloads_[&pattern] = type_table_.intern(*result.payload_type);
     return result;
 }
 

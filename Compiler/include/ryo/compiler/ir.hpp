@@ -534,6 +534,7 @@ struct ResolvedExpression {
     const std::unordered_map<const Expr *, std::vector<TypeId>> &expression_type_arguments,
     const std::unordered_map<const Expr *, ResolvedExpression> &resolved_expressions,
     const std::unordered_map<const EnumPattern *, const VariantDecl *> &resolved_patterns,
+    const std::unordered_map<const EnumPattern *, TypeId> &resolved_pattern_payloads,
     const SourceBindings &symbols,
     const std::unordered_map<const TypeExpr *, TypeId> &checked_type_expressions,
     const std::unordered_map<const Expr *, TypeId> &effect_calls,

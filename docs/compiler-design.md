@@ -1427,6 +1427,9 @@ LLVM `mem2reg` and later optimization may promote eligible storage.
 
 Value transfer lowers to the representation copy required by the type. Enum
 construction, tag tests, and access use the same `EnumLayout` mapping.
+String equality remains a typed MIR equality operation; LLVM lowering expands
+it into length and byte comparisons according to
+[String and Byte Storage](string-and-byte-storage.md).
 
 LLVM attributes are emitted only from verified MIR facts. Pointer
 parameters receive no validity, alignment, dereferenceability, or alias

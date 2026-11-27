@@ -707,6 +707,55 @@ Value *LlvmBackend::enum_tag(TypeId type, Value *value)
         Type::getInt32Ty(context_), enum_tag_address(type, value), "enum.tag.value");
 }
 
+Value *LlvmBackend::string_equality(Value *left, Value *right, bool negate)
+{
+    auto *left_data = builder_.CreateExtractValue(left, { 0 }, "string.left.data");
+    auto *left_length = builder_.CreateExtractValue(left, { 1 }, "string.left.length");
+    auto *right_data = builder_.CreateExtractValue(right, { 0 }, "string.right.data");
+    auto *right_length = builder_.CreateExtractValue(right, { 1 }, "string.right.length");
+    auto *same_length = builder_.CreateICmpEQ(left_length, right_length, "string.same.length");
+    auto *entry = builder_.GetInsertBlock();
+    auto *loop = BasicBlock::Create(context_, "string.equal.loop", current_function_);
+    auto *compare_byte = BasicBlock::Create(context_, "string.equal.byte", current_function_);
+    auto *advance = BasicBlock::Create(context_, "string.equal.advance", current_function_);
+    auto *equal = BasicBlock::Create(context_, "string.equal", current_function_);
+    auto *different = BasicBlock::Create(context_, "string.different", current_function_);
+    auto *done = BasicBlock::Create(context_, "string.equality.done", current_function_);
+    builder_.CreateCondBr(same_length, loop, different);
+
+    builder_.SetInsertPoint(loop);
+    auto *index = builder_.CreatePHI(Type::getInt64Ty(context_), 2, "string.index");
+    index->addIncoming(builder_.getInt64(0), entry);
+    auto *in_bounds = builder_.CreateICmpULT(index, left_length, "string.index.in.bounds");
+    builder_.CreateCondBr(in_bounds, compare_byte, equal);
+
+    builder_.SetInsertPoint(compare_byte);
+    auto *left_byte_address = builder_.CreateInBoundsGEP(
+        Type::getInt8Ty(context_), left_data, index, "string.left.byte.address");
+    auto *right_byte_address = builder_.CreateInBoundsGEP(
+        Type::getInt8Ty(context_), right_data, index, "string.right.byte.address");
+    auto *left_byte = builder_.CreateLoad(Type::getInt8Ty(context_), left_byte_address);
+    auto *right_byte = builder_.CreateLoad(Type::getInt8Ty(context_), right_byte_address);
+    builder_.CreateCondBr(
+        builder_.CreateICmpEQ(left_byte, right_byte), advance, different);
+
+    builder_.SetInsertPoint(advance);
+    auto *next_index = builder_.CreateAdd(index, builder_.getInt64(1), "string.next.index");
+    builder_.CreateBr(loop);
+    index->addIncoming(next_index, advance);
+
+    builder_.SetInsertPoint(equal);
+    builder_.CreateBr(done);
+    builder_.SetInsertPoint(different);
+    builder_.CreateBr(done);
+
+    builder_.SetInsertPoint(done);
+    auto *result = builder_.CreatePHI(Type::getInt1Ty(context_), 2, "string.equal.result");
+    result->addIncoming(builder_.getTrue(), equal);
+    result->addIncoming(builder_.getFalse(), different);
+    return negate ? builder_.CreateNot(result, "string.not.equal") : result;
+}
+
 Type *LlvmBackend::sret_storage_type(const LlvmBackend::ABIArg &result)
 {
     return storage_type(result.type);
@@ -1760,10 +1809,19 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                 result = instruction.scalar_operator == ScalarOperator::Divide ? builder_.CreateUDiv(left, right)
                                                  : builder_.CreateURem(left, right);
             }
-        } else if (instruction.scalar_operator == ScalarOperator::Equal)
-            result = builder_.CreateICmpEQ(left, right);
-        else if (instruction.scalar_operator == ScalarOperator::NotEqual)
-            result = builder_.CreateICmpNE(left, right);
+        } else if (instruction.scalar_operator == ScalarOperator::Equal
+            || instruction.scalar_operator == ScalarOperator::NotEqual) {
+            const auto *semantic = semantic_type(left_type);
+            const auto *layout = semantic == nullptr ? nullptr : layout_input(semantic->id);
+            if (layout != nullptr && layout->byte_view) {
+                result = string_equality(left, right,
+                    instruction.scalar_operator == ScalarOperator::NotEqual);
+            } else if (instruction.scalar_operator == ScalarOperator::Equal) {
+                result = builder_.CreateICmpEQ(left, right);
+            } else {
+                result = builder_.CreateICmpNE(left, right);
+            }
+        }
         else if (instruction.scalar_operator == ScalarOperator::Less)
             result = signed_integer ? builder_.CreateICmpSLT(left, right)
                                     : builder_.CreateICmpULT(left, right);

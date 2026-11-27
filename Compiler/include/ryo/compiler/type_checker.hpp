@@ -254,6 +254,7 @@ private:
     std::unordered_map<const Expr *, std::vector<TypeId>> expression_type_arguments_;
     std::unordered_map<const Expr *, ResolvedExpression> resolved_expressions_;
     std::unordered_map<const EnumPattern *, const VariantDecl *> resolved_patterns_;
+    std::unordered_map<const EnumPattern *, TypeId> resolved_pattern_payloads_;
     std::unordered_map<const FuncDecl *, std::unordered_set<std::string>> direct_effects_;
     std::unordered_map<std::string, TypeId> effect_types_;
     std::unordered_map<const Expr *, TypeId> effect_calls_;

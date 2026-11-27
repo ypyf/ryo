@@ -309,7 +309,9 @@ satisfaction rules are defined in [Interfaces](interfaces.md).
 
 Equality operators require compatible operand types under the current same-
 type rule. `==` and `!=` also require an equality-capable type; slices are
-rejected. Ordering operators require equal integer operand types. Arithmetic
+rejected. String equality compares byte sequences as specified in
+[String and Byte Storage](string-and-byte-storage.md). Ordering operators
+require equal integer operand types. Arithmetic
 and bitwise operators require equal integer operand types. Shift operands
 must both be integers; the result has the left operand's type. Logical
 operators require `bool` operands and produce `bool`. Unary integer operators
