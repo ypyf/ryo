@@ -66,6 +66,15 @@ accepted. An expected type is required for expressions such as `nil` and
 payloadless generic enum variants when their type cannot be inferred from
 other expressions.
 
+A generic enum variant constructor may omit the enum's type arguments when
+the enclosing expression supplies an expected instance of that same enum.
+The expected instance determines all enum type arguments before the variant
+payload is checked. For example, a `return result.Result.Err(error);` inside a
+function returning `result.Result[[]T, AllocationError]` infers the enum
+arguments as `[[]T, AllocationError]`. If no matching expected enum type is
+available, the constructor must provide enough explicit type arguments; the
+payload alone does not currently infer missing enum arguments.
+
 Integer literals can take an integer type supplied by context, provided the
 literal is representable in that type. When context does not select an
 integer type, the literal defaults to `isize`. Full range and conversion rules

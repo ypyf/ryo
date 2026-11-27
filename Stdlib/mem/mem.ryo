@@ -27,29 +27,29 @@ handler (HeapAlloc) {
 
 private func checked_mul(a usize, b usize) result.Result[usize, ()] {
     if b == 0 {
-        return result.Result[usize, ()].Ok(0);
+        return result.Result.Ok(0);
     }
     if a > (~usize(0) / b) {
-        return result.Result[usize, ()].Err(());
+        return result.Result.Err(());
     }
-    return result.Result[usize, ()].Ok(a * b);
+    return result.Result.Ok(a * b);
 }
 
 func alloc[T](count usize) result.Result[[]T, AllocationError] uses [Alloc] {
     if count == 0 {
-        return result.Result[[]T, AllocationError].Ok([]T(nil, 0));
+        return result.Result.Ok([]T(nil, 0));
     }
     element_size := sizeof(T);
     if element_size == 0 {
-        return result.Result[[]T, AllocationError].Ok([]T(nil, count));
+        return result.Result.Ok([]T(nil, count));
     }
     product := checked_mul(element_size, count);
     switch product {
     case result.Result[usize, ()].Ok(byte_count):
         pointer := Alloc.alloc(byte_count, alignof(T));
-        return result.Result[[]T, AllocationError].Ok([]T(ptr_cast[*T](pointer), count));
+        return result.Result.Ok([]T(ptr_cast[*T](pointer), count));
     case result.Result[usize, ()].Err(discard):
-        return result.Result[[]T, AllocationError].Err(AllocationError.Overflow);
+        return result.Result.Err(AllocationError.Overflow);
     }
 }
 
