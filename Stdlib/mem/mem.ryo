@@ -45,10 +45,10 @@ func alloc[T](count usize) result.Result[[]T, AllocationError] uses [Alloc] {
     }
     product := checked_mul(element_size, count);
     switch product {
-    case result.Result[usize, ()].Ok(byte_count):
+    case result.Result.Ok(byte_count):
         pointer := Alloc.alloc(byte_count, alignof(T));
         return result.Result.Ok([]T(ptr_cast[*T](pointer), count));
-    case result.Result[usize, ()].Err(discard):
+    case result.Result.Err(discard):
         return result.Result.Err(AllocationError.Overflow);
     }
 }
