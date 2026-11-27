@@ -20,9 +20,9 @@ type Result[T, E] enum {
 }
 ```
 
-The declaration is referred to as `result.Result`; its variants are selected
-through the type, for example `result.Result.Ok(value)`. Construction and
-matching follow the ordinary enum rules.
+The declaration is referred to as `result.Result`. Its `Ok` and `Err` variants
+represent successful values and errors, respectively, and follow the ordinary
+generic enum semantics.
 
 ## `std/option`
 
