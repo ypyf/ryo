@@ -1023,8 +1023,10 @@ void TypeChecker::validate_type_decl(const TypeDecl &type, std::size_t file_inde
         validate_type(type_of(*type.underlying), file_index, type.parameters);
     }
     for (const auto &constraint : type.parameter_constraints) {
-        if (constraint.has_value())
+        if (constraint.has_value()) {
             validate_type(type_of(*constraint), file_index, type.parameters, true);
+            validate_interface_constraint(*constraint, file_index);
+        }
     }
     if (type.kind == TypeDecl::Kind::Interface) {
         std::unordered_set<std::string> methods;
@@ -1099,6 +1101,8 @@ void TypeChecker::validate_func_decl(const FuncDecl &function, std::size_t file_
         if (function.type_parameter_constraints[index].has_value()) {
             validate_type(type_of(*function.type_parameter_constraints[index]), file_index,
                 generic_parameters, true);
+            validate_interface_constraint(
+                *function.type_parameter_constraints[index], file_index);
         }
     }
     if (function.receiver.has_value()) {
@@ -1158,6 +1162,17 @@ void TypeChecker::validate_func_decl(const FuncDecl &function, std::size_t file_
             || function.return_type.has_value() || function.uses.has_value())) {
         report(file_index, "entry `main` must have signature `func main()` with no effect clause");
     }
+}
+
+void TypeChecker::validate_interface_constraint(
+    const TypeExpr &constraint, std::size_t file_index)
+{
+    const auto type = resolve_alias(type_of(constraint));
+    const auto *declaration = declaration_for(type);
+    if (declaration != nullptr && declaration->kind != TypeDecl::Kind::Interface)
+        report(file_index,
+            "type parameter constraint must name an interface, got `" + type.name + "`",
+            constraint.span);
 }
 
 void TypeChecker::validate_type(const HIRType &type, std::size_t file_index,
