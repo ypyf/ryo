@@ -208,8 +208,9 @@ body to verify. A known inconsistency cannot be deferred to LLVM. An error
 prevents output generation for the command.
 
 The compiler always checks types, interface constraints, effect bounds,
-pointer operations, and control flow. `-check-unsafe` adds the pointer proofs
-defined in [Undefined Behavior and Optimization](undefined-behavior-and-optimization.md)
+pointer operations, and control flow. `-check-unsafe` adds pointer proofs and
+local initialization checks defined in
+[Undefined Behavior and Optimization](undefined-behavior-and-optimization.md)
 without weakening other checks. Optimization preserves the source-language
 value, effect, panic, and evaluation-order semantics.
 
@@ -238,6 +239,8 @@ The following facts are established before verified HIR is produced:
 - determine expression value categories and value transfer semantics;
 - insert value reads where initialization, assignment, arguments, or results
   require a copy;
+- preserve initialization facts for locals and aggregate subobjects so
+  `-check-unsafe` can prove reads safe or arrange runtime checks;
 - normalize source syntax into explicit semantic operations;
 - provide the verified semantic program consumed by subsequent compiler stages.
 
@@ -517,6 +520,18 @@ Local(name=x, type=T, initializer=expression)
 The checker supplies `T`; HIR construction inserts a Read if the initializer
 is a location. Initialization copies the resulting value.
 
+The source form `var x T` becomes a typed local declaration without an
+initializer expression. It allocates storage but does not make the value
+readable. Writes initialize the whole local or the designated aggregate
+subobject. HIR and later representations preserve the distinction between
+initialization and assignment where required for initialization analysis. The
+state changes only after the initializer or assignment completes normally and
+the write occurs. A location used only as an assignment destination does not
+read its prior value.
+An enum value is initialized as a whole; only structure fields can be
+initialized independently. Address escapes and writes through aliases update
+or conservatively invalidate the initialization facts for affected locations.
+
 #### Method Call Normalization
 
 The source form:
@@ -792,7 +807,11 @@ it does not return a value from the function that performed the operation. A
 test assertion failure is represented by the `Perform` of
 `std/testing.Failure.fail()` and the generated test handler's non-resuming
 completion; it does not require a distinct statement kind.
-Unit returns carry a unit value. Every local is initialized before use.
+Unit returns carry a unit value. Initialization is tracked for each local and
+addressable aggregate subobject. A read must be statically proven initialized
+or guarded by a runtime check in `-check-unsafe` mode. Control-flow joins retain
+only facts true on every reachable incoming path; uncertain reads may require
+runtime checks. This does not require a runtime flag for every local.
 
 ### HIR Verification
 
@@ -1219,8 +1238,11 @@ the same type, SSA, lifetime, and ABI verification as source bodies.
   abandonment routing. Reachability and SSA dominance treat it as an additional
   CFG root, while LLVM emits the matching runtime dispatch to that block;
 - storage root identities are unique; by-value layout dependencies are acyclic;
-- directly owned storage is initialized before reading, and a fresh temporary
-  is initialized before its dynamically created address is used; projections match their
+- directly owned storage reads may be uninitialized in default mode, where
+  reading one has undefined behavior; in `-check-unsafe` mode each read is
+  supported by initialization facts or a runtime check; aliasing writes update
+  or invalidate those facts; a fresh temporary is initialized before its
+  dynamically created address is used; projections match their
   input types, and enum payload access is guarded by the active variant;
 - indirect address sources and slice/index operands are available at each use;
   pointer obligations are recorded even if a location is only addressed;

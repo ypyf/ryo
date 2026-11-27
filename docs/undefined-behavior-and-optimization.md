@@ -16,8 +16,9 @@ Ryo classifies execution into four categories:
 4. **Undefined behavior:** execution performs an operation listed in Section 3. The compiler need not preserve a result, order, termination mode, or memory effect for that execution and may optimize under the assumption that defined behavior holds.
 
 A compile-time error is not undefined behavior. Type checking runs in every
-compiler mode. `-check-unsafe` controls whether pointer access
-preconditions must be proven by the compiler.
+compiler mode. `-check-unsafe` controls pointer-access proof requirements and
+requires reads of locals and subobjects to be proven initialized or checked at
+runtime.
 
 ## 1.1 Safety Levels
 
@@ -26,9 +27,11 @@ preconditions of a pointer operation that it cannot prove; violating such
 a precondition is undefined behavior.
 
 `-check-unsafe` accepts a pointer operation only after proving target
-validity, layout, alignment, initialization, and access compatibility. A
-program accepted in this mode has the default guarantees and the proven
-pointer guarantees. The option does not alter source-level pointer rules.
+validity, layout, alignment, initialization, and access compatibility. For
+local initialization, the compiler may prove a read safe statically or insert
+a runtime check when it cannot. A failed runtime check terminates execution
+with a runtime-fatal error. The option does not alter source-level pointer or
+initialization rules.
 
 Ryo source execution is sequential and has no concurrent execution primitive.
 An external implementation must respect the synchronous Ryo invocation and
@@ -48,7 +51,40 @@ An enum exposes only its active logical variant and payload. Construction,
 assignment, and `switch` process only that active payload. Source code cannot
 access an inactive payload.
 
-### 2.2 Allocation
+### 2.2 Local Initialization
+
+`var name Type` creates a local with storage and a known type, but leaves its
+value uninitialized. `var name Type = expression` and `name := expression`
+initialize the local only after the initializer completes normally.
+Assignment to a whole local initializes it only after the destination and
+right-hand side have been evaluated and the write occurs. For a structure
+local, assigning one field initializes
+that field without initializing its siblings. Nested field assignments
+initialize only the designated subobject. An enum is initialized as a whole
+value; inactive variant payloads are not independently addressable fields. A
+whole-structure read requires all of its fields to be initialized.
+
+Reading an uninitialized local or subobject is undefined behavior. This
+includes using its value in an expression, returning it, passing it as an
+argument, or copying a whole partially initialized aggregate. Merely forming
+an assignable location, such as the destination `x.name`, does not read the
+old value of that location. An operation that reads the old value, such as
+`x.count = x.count + 1`, is undefined if `x.count` was not initialized.
+
+At a control-flow merge, a local or subobject is statically known initialized
+only if it is initialized on every reachable incoming path. Initialization
+on only some branches does not establish initialization after the merge.
+Only reachable incoming paths that continue past the merge contribute; paths
+that return, break, continue, or otherwise do not reach it are excluded. The
+same rule applies to loop exits and back edges; a loop body may execute zero
+times unless its control flow proves otherwise. In default mode, violating an
+initialization requirement is undefined behavior. In `-check-unsafe` mode,
+the compiler must prove each read initialized or insert a runtime check; a
+failed check causes runtime-fatal termination. The compiler may eliminate a
+check when dataflow proves initialization, and need not allocate a runtime
+flag for every local or field.
+
+### 2.3 Allocation
 
 Allocation-specific validity, release, zero-allocation, and failure rules are
 defined in [Allocation](allocation.md). Those rules are observable
@@ -113,6 +149,14 @@ wrong allocator, release of a non-base pointer, repeated release, and access
 after release. Standard-library overflow reporting, empty-slice handling, and
 zero-sized-element handling remain defined behavior.
 
+### 3.5 Uninitialized Reads
+
+Reading a local or aggregate subobject before it has been initialized is
+undefined behavior. This includes reads reached after control-flow merges
+where initialization occurred on only some incoming paths. Pointer-based
+reads are also subject to the object initialization requirements in
+[Pointers and Slices](pointers-and-slices.md).
+
 ## 4. Not Undefined Behavior
 
 - Initialization, assignment, argument passing, and return copy values; the
@@ -138,6 +182,21 @@ Conditional generic proof facts may be used only after their assumptions are
 validated. Unknown facts do not constitute proofs. External calls invalidate
 affected pointer facts conservatively unless a justified contract provides
 more precise behavior; type checking alone does not certify a native body.
+
+For local values and aggregate subobjects, `-check-unsafe` requires every read
+to be proven initialized or guarded by a runtime initialization check. The
+tracked state is per readable subobject: initializing one structure field
+does not initialize its siblings. An addressable location used only as a
+write destination does not require an initialized old value. When a local's
+address escapes, or a call or pointer write may modify it through an alias,
+the compiler must update the affected initialization facts when justified or
+invalidate them conservatively. A later read then needs proof or a runtime
+check. Runtime checks may use flags, shadow state, or another mechanism; no
+per-variable flag is required where static analysis proves safety.
+
+Taking the address of an uninitialized local does not itself read its value.
+A later pointer read is subject to the same initialization requirement and
+must be checked against the pointed-to object's state.
 
 ## 6. Optimization Principles
 

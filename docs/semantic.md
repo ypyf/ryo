@@ -316,6 +316,16 @@ effect bound must be no wider than the destination bound. Type and interface
 errors are diagnosed during type checking or when a concrete generic
 constraint is validated.
 
+A local may be declared without an initializer using `var name Type`. This
+establishes its type and storage but does not initialize its value. Assignment
+to the local initializes it. For a structure local, assigning a field
+initializes that field independently; sibling fields remain uninitialized.
+Reading an uninitialized local or subobject has undefined behavior. A whole
+value read, including copying, argument passing, or returning a structure,
+requires the value being read to be initialized. Initialization behavior and
+`-check-unsafe` guarantees are specified in
+[Undefined Behavior and Optimization](undefined-behavior-and-optimization.md).
+
 ### Type errors
 
 A type error occurs when known types conflict, a required type cannot be

@@ -67,6 +67,7 @@ TEST_CASE("parser accepts a line break after the struct keyword")
     CHECK(parsed.diagnostics.empty());
     CHECK(parsed.source.has_value());
 }
+
 TEST_CASE("parser accepts effect declarations, handlers, and resumable expressions")
 {
     const auto lexed = ryo::compiler::Lexer { }.lex(R"(
@@ -182,4 +183,17 @@ func main() {
     const auto parsed = ryo::compiler::parse(lexed.tokens);
     CHECK(parsed.diagnostics.empty());
     CHECK(parsed.source.has_value());
+}
+
+TEST_CASE("parser requires a type for an uninitialized local")
+{
+    const auto lexed = ryo::compiler::Lexer { }.lex(R"(
+func main() {
+    var value;
+}
+)");
+    REQUIRE(lexed.diagnostics.empty());
+    const auto parsed = ryo::compiler::parse(lexed.tokens);
+    CHECK_FALSE(parsed.diagnostics.empty());
+    CHECK_FALSE(parsed.source.has_value());
 }
