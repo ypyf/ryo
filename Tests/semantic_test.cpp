@@ -780,6 +780,20 @@ func main() {
     CHECK(diagnostics->empty());
 }
 
+TEST_CASE("function type parameter constraints must name interfaces")
+{
+    constexpr std::string_view source = R"(
+func foo[T: isize]() T { return panic(); }
+func main() {}
+)";
+    const auto diagnostics = effect_diagnostics(source);
+    REQUIRE(diagnostics.has_value());
+    REQUIRE(diagnostics->size() == 1);
+    CHECK(diagnostics->front().message
+        == "type parameter constraint must name an interface, got `isize`");
+    CHECK(diagnostics->front().span.begin_offset == source.find("isize"));
+}
+
 TEST_CASE("generic constraints use canonical types and reject conflicts")
 {
     const auto canonical = effect_diagnostics(R"(

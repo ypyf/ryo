@@ -115,6 +115,7 @@ private:
     void validate_type_decl(const TypeDecl &type, std::size_t file_index);
     void validate_effect_decl(const EffectDecl &effect, std::size_t file_index);
     void validate_func_decl(const FuncDecl &function, std::size_t file_index);
+    void validate_interface_constraint(const TypeExpr &constraint, std::size_t file_index);
     void validate_type(const HIRType &type, std::size_t file_index,
         const std::vector<std::string> &parameters, bool constraint_position = false);
     [[nodiscard]] const TypeDecl &representation_decl(const TypeDecl &type) const;
