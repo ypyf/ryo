@@ -167,6 +167,8 @@ std::string hir_pseudo_expression(const HIRProgram &program, NodeId id)
     };
     switch (expression.kind) {
     case HIRExpressionKind::Integer:
+        return expression.integer_value.has_value() ? expression.integer_value->decimal()
+                                                     : "<invalid integer>";
     case HIRExpressionKind::String:
     case HIRExpressionKind::Boolean:
         return expression.literal;

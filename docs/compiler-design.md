@@ -39,6 +39,14 @@ An inferred array length marker is retained explicitly in the AST; it is valid
 only for array literals and initialized local declarations. It is not a
 symbolic length or a type-level inference variable.
 
+Integer tokens are converted to the compiler's exact `BigInt` value
+while parsing. The AST retains the original token spelling for source
+diagnostics, but HIR and MIR carry only the normalized value. The compile-time
+integer evaluator owns constant arithmetic, comparison, representability, and
+conversion operations; parser, type checker, and IR layers do not depend on
+LLVM integer classes. The LLVM backend converts a checked integer value to an
+LLVM bit vector only when emitting an LLVM constant.
+
 Calls whose callee is written as an explicit type expression use the same
 `Call` AST shape as other calls, with a `TypeConstructor` callee node. A named
 call such as `i32(value)` remains a name call until semantic analysis resolves

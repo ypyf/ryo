@@ -3,12 +3,32 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+
 TEST_CASE("parser accepts a line break before a function body")
 {
     const auto lexed = ryo::compiler::Lexer { }.lex("func main()\n{}\n");
     REQUIRE(lexed.diagnostics.empty());
     const auto parsed = ryo::compiler::parse(lexed.tokens);
 
+    CHECK(parsed.diagnostics.empty());
+}
+
+TEST_CASE("lexer accepts decimal hexadecimal and binary integer literals")
+{
+    const auto lexed = ryo::compiler::Lexer { }.lex("var a = 10; var b = 0xff; var c = 0b1010;");
+    REQUIRE(lexed.diagnostics.empty());
+    CHECK(std::ranges::any_of(lexed.tokens,
+        [](const auto &token) { return token.lexeme == "0xff"; }));
+    CHECK(std::ranges::any_of(lexed.tokens,
+        [](const auto &token) { return token.lexeme == "0b1010"; }));
+}
+
+TEST_CASE("parser accepts an inferred var declaration")
+{
+    const auto lexed = ryo::compiler::Lexer { }.lex("func main() { var value = 10; }");
+    REQUIRE(lexed.diagnostics.empty());
+    const auto parsed = ryo::compiler::parse(lexed.tokens);
     CHECK(parsed.diagnostics.empty());
 }
 

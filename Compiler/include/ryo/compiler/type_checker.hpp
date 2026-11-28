@@ -249,7 +249,7 @@ private:
     std::unordered_map<const Expr *, std::vector<TypeId>> solved_call_arguments_;
     SourceSpan active_span_;
     std::unordered_map<const Expr *, TypeId> expression_types_;
-    std::unordered_map<const Expr *, std::string> integer_constants_;
+    std::unordered_map<const Expr *, BigInt> integer_constants_;
     std::unordered_map<const Expr *, bool> boolean_constants_;
     std::unordered_map<const Expr *, std::vector<TypeId>> expression_type_arguments_;
     std::unordered_map<const Expr *, ResolvedExpression> resolved_expressions_;

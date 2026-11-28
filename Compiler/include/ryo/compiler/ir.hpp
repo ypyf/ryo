@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include <ryo/compiler/big_int.hpp>
 #include <ryo/compiler/hir_types.hpp>
 #include <ryo/compiler/parser.hpp>
 #include <ryo/compiler/source_bindings.hpp>
@@ -192,6 +193,7 @@ struct HIRExpression {
     HIRValueCategory category = HIRValueCategory::Value;
     ScalarOperator scalar_operator = ScalarOperator::None;
     std::string literal;
+    std::optional<BigInt> integer_value;
     std::string operation;
     std::optional<DeclarationId> declaration;
     std::optional<HIRCallTarget> resolved_call;
@@ -377,6 +379,7 @@ struct MirInstruction {
     std::optional<NodeId> variant;
     std::optional<TypeId> print_type;
     bool integer_literal = false;
+    std::optional<BigInt> integer_value;
     std::string text;
     std::string source_location;
     SourceSpan span;
@@ -528,7 +531,7 @@ struct ResolvedExpression {
 
 [[nodiscard]] HIRProgram make_hir_program(HIRTypeTable types, const std::vector<SourceFile> &files,
     const std::unordered_map<const Expr *, TypeId> &expression_types,
-    const std::unordered_map<const Expr *, std::string> &integer_constants,
+    const std::unordered_map<const Expr *, BigInt> &integer_constants,
     const std::unordered_map<const Expr *, bool> &boolean_constants,
     const std::unordered_map<const Expr *, HIRValueCategory> &expression_categories,
     const std::unordered_map<const Expr *, std::vector<TypeId>> &expression_type_arguments,

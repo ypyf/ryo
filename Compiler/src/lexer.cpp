@@ -136,6 +136,42 @@ LexResult Lexer::lex(std::string_view source) const
             const auto start = position;
             const auto token_line = line;
             const auto token_column = column;
+            unsigned base = 10;
+            if (character == '0' && position + 1 < source.size()
+                && (source[position + 1] == 'x' || source[position + 1] == 'b')) {
+                base = source[position + 1] == 'x' ? 16U : 2U;
+                advance(character);
+                advance(source[position]);
+                const auto digit_start = position;
+                while (position < source.size()) {
+                    const auto digit = static_cast<unsigned char>(source[position]);
+                    const bool valid = base == 16
+                        ? std::isxdigit(digit) != 0
+                        : source[position] == '0' || source[position] == '1';
+                    if (!valid)
+                        break;
+                    advance(source[position]);
+                }
+                if (position < source.size()
+                    && std::isalnum(static_cast<unsigned char>(source[position])) != 0) {
+                    result.diagnostics.push_back({ token_line, token_column,
+                        base == 16 ? "invalid hexadecimal integer digit"
+                                   : "invalid binary integer digit" });
+                    while (position < source.size()
+                        && std::isalnum(static_cast<unsigned char>(source[position])) != 0)
+                        advance(source[position]);
+                }
+                if (position == digit_start) {
+                    result.diagnostics.push_back({ token_line, token_column,
+                        base == 16 ? "hexadecimal integer literal requires a digit"
+                                   : "binary integer literal requires a digit" });
+                    while (position < source.size()
+                        && std::isalnum(static_cast<unsigned char>(source[position])) != 0)
+                        advance(source[position]);
+                }
+                emit(TokenKind::Integer, start, token_line, token_column);
+                continue;
+            }
             do {
                 advance(source[position]);
             } while (position < source.size()
