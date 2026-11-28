@@ -15,7 +15,7 @@ records implementation coverage separately.
 | Parser | Recognize grammar, retain source forms needed later, and normalize only forms determined by local syntax. Do not bind names, infer types, select methods, or insert operations requiring semantic validation. | Syntax-only AST; disambiguation information is nonauthoritative until name resolution and type checking. |
 | Module loading | Discover compilation units and resolve import paths in the module graph. | Import-to-module bindings separate from the written import declarations. |
 | Name resolution | Bind identifiers to declarations and scopes, applying module visibility. | Resolved declaration identities; unresolved or ambiguous names are errors. |
-| Type checking | Infer expression types, solve constraints, validate definitions, method requirements, and handler uses. | Canonical types, complete generic arguments, resolved call and handler requirements, and source-boundary identities. |
+| Type checking | Infer expression types and generic type/value arguments, solve constraints, validate definitions, method requirements, and handler uses. | Canonical types, complete kinded generic arguments, resolved call and handler requirements, and source-boundary identities. |
 | HIR lowering | Expand forms that require resolved names or types; make semantic operations explicit. | Typed HIR with canonical types and resolved operations, independent of source spelling. |
 | MIR lowering | Normalize control flow and make storage and runtime operations explicit. | Typed MIR whose operations and edges preserve verified HIR semantics. |
 | MIR analysis | Check effect bounds, resume usage, and pointer obligations over the CFG. | Verified summaries with explicit assumptions and unresolved proof obligations. |
@@ -29,10 +29,15 @@ even when their implementation shares traversal code.
 ### Parser and AST Invariants
 
 The parsed AST is an immutable input to semantic analysis. A type expression
-records written names, type arguments, pointer/slice structure, and source
-spans. A form retained to disambiguate a type expression from a value expression
+records written names, type arguments, pointer/slice/array structure, and source
+spans. Generic arguments retain type, integer constant, or Boolean constant
+syntax; a bare name is resolved against the declared parameter kind during type checking. A
+form retained to disambiguate a type expression from a value expression
 does not assert that the name denotes a type. The parser must preserve enough
 of that form for the responsible semantic phase to decide it once.
+An inferred array length marker is retained explicitly in the AST; it is valid
+only for array literals and initialized local declarations. It is not a
+symbolic length or a type-level inference variable.
 
 Calls whose callee is written as an explicit type expression use the same
 `Call` AST shape as other calls, with a `TypeConstructor` callee node. A named
@@ -180,7 +185,7 @@ source files
 ```
 
 Type checking establishes canonical type identities, including substituted
-generic identities needed by expressions, fields, variants, and interface
+generic identities needed by expressions, fields, variants, arrays, and interface
 obligations. HIR records those checked identities without creating concrete
 function bodies. Generic function and method bodies become reusable MIR
 templates. Effect and pointer analyses store summaries on those templates.
@@ -246,8 +251,9 @@ The following facts are established before verified HIR is produced:
 
 Generic declarations are checked symbolically before verified HIR is produced.
 Type checking verifies that each generic definition is well-formed under its
-declared type parameters and constraints, including its signatures, type uses,
-operations, and interface obligations. A definition cannot rely on a
+declared type and integer or Boolean constant parameters and constraints, including its
+signatures, type uses, operations, and interface obligations. A definition
+cannot rely on a
 particular future instantiation to become valid. Concrete function bodies are
 not emitted at this stage.
 
@@ -346,8 +352,9 @@ its underlying representation and does not inherit methods. An alias retains
 its target's identity and method set. Alias and by-value representation cycles
 are rejected during type graph construction. Pointer and slice types break
 by-value representation cycles: their referents are not embedded in the
-pointer or slice descriptor. MIR verification repeats the finite-layout check
-after substitution.
+pointer or slice descriptor. Fixed-size arrays embed their elements by value
+and therefore do not break such cycles. MIR verification repeats the
+finite-layout check after substitution.
 
 #### Types
 
@@ -358,28 +365,48 @@ HIR preserves the language type forms:
 - primitive and nominal named types;
 - pointer types `*T`;
 - slice types `[]T`;
+- fixed-size array types `[N]T`, with a normalized or symbolic integer length;
 - function types with parameter types, variadic status, result, and effect bound;
 - the unit type `()`;
 - the Never type;
 - declared symbolic type parameters;
-- structure and enum instances whose arguments are canonical types, possibly
-  symbolic.
+- structure and enum instances whose arguments are canonical generic
+  arguments, possibly symbolic.
 
 HIR does not infer a type again. Every expression, parameter, local, field, variant payload, function result, and operation result stores a canonical `TypeId`.
 
-Each parameterized structure, enum, or interface constraint has a distinct canonical
-identity for each ordered type-argument sequence, including sequences that
-contain declared symbolic parameters. A parameterized alias substitutes into
-its target and resolves to that target's identity. Interface constraints and
-effect instances are compile-time records, not value types. Effect instances
-are nominal: their declaration identities remain distinct even when operation
-signatures coincide.
+Each parameterized named type, interface constraint, or effect has a distinct
+canonical identity for each ordered generic-argument sequence, including
+sequences that contain declared symbolic parameters or constant expressions.
+A parameterized alias substitutes into its target and resolves to that
+target's identity. Interface constraints and effect instances are compile-time
+records, not value types. Effect instances are nominal: their declaration
+identities remain distinct even when operation signatures coincide.
 
 Generic parameters have a checked kind. Their argument representation is:
 
 ```text
-GenericArgument = Type(TypeId) | Effects(EffectSetId)
+GenericArgument = Type(TypeId) | Constant(ConstValue) | Effects(EffectSetId)
 ```
+
+`ConstValue` is a typed Boolean or integer value. A concrete value is
+normalized; a symbolic value is a well-kinded constant expression over
+declared constant parameters. Integer expressions retain their integer type
+and Boolean expressions retain `bool`. Constant values are not TypeIds.
+Constant-expression evaluation is performed by semantic analysis using checked
+parameter kinds and retained source spans; MIR and LLVM do not reinterpret
+source spelling. A fixed-size array type identity includes its element TypeId
+and normalized or symbolic integer length. Substitution and type equivalence
+compare normalized lengths as well as element types.
+
+Generic inference matches the checked signature structurally. A direct
+constant parameter in a generic argument or array-length position can be
+bound to the corresponding concrete value. Repeated occurrences must agree.
+The checker does not solve equations backward through arithmetic expressions;
+it records dependent equality and validates it after substitution. It also
+does not inspect a function body or runtime argument values to infer a
+constant. Type inference variables and integer or Boolean value variables remain
+separate throughout constraint generation, solving, and validation.
 
 An effect set is canonicalized by resolved effect identities and canonical
 arguments: duplicates are removed and order does not change its identity.
@@ -389,9 +416,10 @@ parameters and arguments are never encoded as value TypeIds. Every generic
 reference records the complete ordered argument list, even when no parameter
 or result type mentions one of the arguments.
 
-Generic function and method declarations retain their type parameters, constraints,
-and typed bodies in HIR. Type checking substitutes type arguments when it
-needs to validate a use, construct a type identity, or discharge an interface
+Generic function and method declarations retain their parameter kinds,
+constraints, symbolic constant expressions, and typed bodies in HIR. Type
+checking substitutes type, constant, and effect-set arguments when it needs
+to validate a use, construct a type identity, or discharge an interface
 obligation. The resulting checked declaration remains one generic declaration;
 the concrete code instances are selected after generic MIR analysis.
 For a method on a parameterized named type, its generic parameters come from
@@ -505,32 +533,30 @@ purely syntactic parts or HIR lowering expands their checked meaning.
 
 #### Local Declaration Initialization
 
-The source form:
+The standard source form:
 
 ```text
-x := expression
+var x = expression
 ```
 
-becomes a typed local declaration with one initializer expression:
+The alternate spelling `x := expression` is normalized to `var x = expression`.
+Both forms therefore become a typed local declaration with one initializer
+expression:
 
 ```text
 Local(name=x, type=T, initializer=expression)
 ```
 
-The checker supplies `T`; HIR construction inserts a Read if the initializer
-is a location. Initialization copies the resulting value.
+The checker supplies `T`, applying the default integer type `i32` when no
+context selects another type under [Integer Constants](integer-constants.md).
+HIR construction inserts a Read if the initializer is a location.
+The parser does not infer `T`.
 
-The source form `var x T` becomes a typed local declaration without an
-initializer expression. It allocates storage but does not make the value
-readable. Writes initialize the whole local or the designated aggregate
-subobject. HIR and later representations preserve the distinction between
-initialization and assignment where required for initialization analysis. The
-state changes only after the initializer or assignment completes normally and
-the write occurs. A location used only as an assignment destination does not
-read its prior value.
-An enum value is initialized as a whole; only structure fields can be
-initialized independently. Address escapes and writes through aliases update
-or conservatively invalidate the initialization facts for affected locations.
+For `var x T`, HIR records a local with its resolved type and no initializer.
+For `var x [_]T = initializer`, type checking resolves the array type from the
+initializer and HIR stores that type without the inference marker. Initialization
+state analysis follows [Undefined Behavior and Optimization](undefined-behavior-and-optimization.md);
+array type and length inference rules are in [Fixed-Size Arrays](fixed-arrays.md).
 
 #### Method Call Normalization
 
@@ -605,6 +631,10 @@ enclosing lexical block, including later statements in that block. If that
 block is a loop body, its lifetime ends with the current iteration. No
 implicit heap allocation is introduced. A zero-sized literal has a logical
 temporary object even when its representation requires no object bytes.
+For `&[N]T{...}`, HIR similarly initializes an array temporary location and
+applies `AddressOf`; the array literal's elements are evaluated once in source
+order. A subsequent checked conversion from `*[N]T` to `[]T` constructs a
+slice view over that temporary without loading or copying the array.
 
 #### Type Conversion
 
@@ -632,9 +662,18 @@ by a type alias, or written explicitly as in `Option[Item].Some(value)`.
 #### Slices, Variadic Arguments, and Layout Queries
 
 `[]T(pointer, length)` becomes ConstructSlice with two value operands of types
-`*T` and `usize`, evaluated in that order. The resulting slice retains its
-pointer, length, and storage obligations; construction performs no allocation
-or initialization. Slice `.ptr` and `.len` resolve to canonical field records.
+`*T` and `usize`, evaluated in that order. A checked implicit conversion from
+`*[N]T` to `[]T` is also made explicit in HIR as construction of a slice view
+with the array base address and length `N`; it does not load or copy the array.
+The resulting slice retains its pointer, length, and storage obligations;
+construction performs no allocation or initialization. Slice `.ptr` and
+`.len` resolve to canonical field records.
+Fixed-array `.len` is resolved from the checked array TypeId and produces its
+normalized or symbolic length as `usize`; it is not a field projection and
+does not load the array storage. In an ordinary expression context its base
+expression is evaluated once, while a location base is formed without reading
+its value. In a constant-expression context the base is typechecked but not
+evaluated or emitted. Slice `.len` remains a runtime descriptor-field read.
 Indexing uses the LocationPath index projection below, including its bounds
 check and zero-sized-element rules.
 
@@ -648,8 +687,13 @@ does not invoke Alloc.
 `sizeof(T)` and `alignof(T)` become TypeSize and TypeAlignment whose operand is
 the checked TypeId, not a runtime expression. Their result is `usize`.
 Generic queries remain symbolic until target layout is available during
-concrete preparation. `ptr_cast` becomes a checked pointer Convert that
-preserves address and provenance and establishes no pointee-validity proof.
+concrete preparation. Fixed-array `.len` becomes a typed `usize` constant from
+the checked array type's normalized or symbolic length; it is not a field
+projection or runtime memory operation. In a constant-expression context its
+base is typechecked but not emitted. In an ordinary expression context the
+base's effects are preserved without loading array storage for the length
+query. `ptr_cast` becomes a checked pointer Convert that preserves address and
+provenance and establishes no pointee-validity proof.
 
 Allocation calls remain ordinary calls to library functions and Perform
 operations for the resolved Alloc effect. Native allocation and release appear
@@ -1036,15 +1080,17 @@ Instance collection proceeds as follows:
    FunctionValue references, and selected handler specializations. An indirect
    call does not justify dropping the bodies referenced by function values.
 2. Substitute the caller's already recorded generic arguments into the
-   callee's recorded arguments. Normalize types and effect sets. Resolve a
+   callee's recorded arguments. Normalize types, constants, and effect sets. Resolve a
    Requirement target using its recorded satisfaction relation and canonical
    substitutions. Do not infer arguments from a source signature or name.
 3. Use `(TemplateId, ordered canonical GenericArguments)` as the instance key.
+   The key includes normalized constant values as well as TypeIds and effect
+   identities; values with different kinds or values never share an instance.
    Ordinary body templates are identified by FunctionId. A checked handler
    template additionally identifies its declaration, receiver, effect/operation
    context, and enclosing result type; symbolic parts are substituted in the
    key. Runtime receiver values are operands, not specialization keys.
-4. Reserve the key before expanding the body. Substitute types, effect sets,
+4. Reserve the key before expanding the body. Substitute types, constants, and effect sets,
    method targets, and summary facts, remap local IDs, and enqueue newly
    referenced bodies. External declarations resolve to their recorded symbol
    and ABI signature without inventing a body.
@@ -1069,9 +1115,13 @@ make an ill-typed generic definition valid. The source-level compilation rule
 is described in [Constraint Validation](semantic.md#constraint-validation).
 
 When a generic function instance is created, monomorphization substitutes its
-ordered type arguments into every recorded constraint as well as into the
-function's signature and body. A constraint that still contains a type
-parameter remains conditional while the enclosing template is being checked.
+ordered type and constant arguments into every recorded constraint as well as
+into the function's signature and body. A constant parameter used as an
+ordinary expression becomes a typed constant value in the concrete instance.
+Symbolic integer expressions in array lengths and other type-level positions
+are normalized after substitution. A constraint that still contains a type or
+constant parameter remains conditional while the enclosing template is being
+checked.
 For a concrete instance, MIR verification checks equality after alias
 normalization, integer and pointer requirements, and equality support. A
 failed check is diagnosed at the retained source span. Verification does not
@@ -1245,7 +1295,9 @@ the same type, SSA, lifetime, and ABI verification as source bodies.
   dynamically created address is used; projections match their
   input types, and enum payload access is guarded by the active variant;
 - indirect address sources and slice/index operands are available at each use;
-  pointer obligations are recorded even if a location is only addressed;
+  pointer and slice backing-lifetime obligations are retained through every
+  operation that may access referenced storage, including after control-flow
+  joins; pointer obligations are recorded even if a location is only addressed;
 - scope/lifetime boundaries, loop targets, and return/test boundaries agree;
 - calls preserve checked target kinds, signatures, substitutions, and effect
   bounds; handler and continuation operations use their checked identities.

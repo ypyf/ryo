@@ -6,7 +6,7 @@ This document defines interface declarations, method-set satisfaction, interface
 
 Interface declaration grammar is defined in [Syntax](syntax.md).
 
-An interface contains method specifications and embedded interface names. It contains no fields and no method bodies. An interface declaration may declare type parameters; those parameters may occur in method parameter types, result types, and embedded-interface arguments. Each parameter may have an interface constraint. A constraint may refer to any parameter in the same list, including itself or one declared later. A method name occurs at most once in the complete method set. An embedded interface contributes all of its methods to the containing interface. Embedding an empty interface contributes no methods. An empty interface is valid and has an empty method set. Interface methods may declare one variadic parameter, but cannot declare type parameters. A variadic parameter must be the final parameter in its parameter list.
+An interface contains method specifications and embedded interface names. It contains no fields and no method bodies. An interface declaration may declare type parameters and integer or Boolean constant parameters; those parameters may occur in method parameter types, result types, and embedded-interface arguments. A type parameter may have an interface constraint; a constant parameter's built-in type annotation fixes its value kind and range. A constraint may refer to any parameter in the same list, including itself or one declared later. A method name occurs at most once in the complete method set. An embedded interface contributes all of its methods to the containing interface. Embedding an empty interface contributes no methods. An empty interface is valid and has an empty method set. Interface methods may declare one variadic parameter, but cannot declare type parameters. A variadic parameter must be the final parameter in its parameter list.
 
 Two specifications with the same method name are one method when their parameter and result types are identical, including variadic status and the element type of a variadic parameter. Parameter names do not participate in method identity. A variadic parameter `...T` and a non-variadic parameter `[]T` are different parameter types and do not form the same signature. Specifications with the same name and different signatures make the interface declaration invalid. An embedding cycle is a compile-time error. Slice type and parameter rules are defined in [Pointers and Slices](pointers-and-slices.md).
 
@@ -72,7 +72,7 @@ func equal_alias[T: Equality[T]](left T, right T) bool {
 }
 ```
 
-An interface declaration introduces a named interface constraint. Its identity is determined by its declaration and, for a parameterized interface, its ordered type arguments. Every use of a parameterized interface supplies exactly one value type expression for each declared parameter; an interface name or constraint alias is not a type argument. Type arguments correspond to parameters by position. All arguments are substituted before any parameter constraint is checked. The substituted arguments are then applied recursively to the interface method set and to every embedded interface before method satisfaction is checked.
+An interface declaration introduces a named interface constraint. Its identity is determined by its declaration and, for a parameterized interface, its ordered generic arguments. A parameter may be a type parameter, an integer constant parameter, or a Boolean constant parameter according to its constraint. Every use of a parameterized interface supplies exactly one generic argument for each declared parameter; an interface name or constraint alias is not an argument. Each argument must have the corresponding kind, and type, integer, and Boolean arguments are checked by the rules in [Type System Specification](semantic.md). All arguments are substituted before any parameter constraint is checked. The substituted arguments are then applied recursively to the interface method set and to every embedded interface before method satisfaction is checked.
 
 When checking a type `T`, bind the interface's `Self` to `T` throughout each
 method signature. Thus `Read(self) string` requires `Read(value T) string`.
@@ -90,7 +90,7 @@ All type parameter names in an interface, function, or parameterized alias are b
 F-bounded constraints are permitted. A self-reference such as `T: Equal[T]` is valid because `Equal` has no parameter constraint that recursively requires `T: Equal[T]`. The compiler resolves constraints with a finite obligation worklist:
 
 1. Normalize aliases and resolve the interface name and all type arguments.
-2. Check that the number of arguments matches the declared parameter count, and require every argument to be a value type expression.
+2. Check that the number of arguments matches the declared parameter count and that each argument has the declared type, integer-constant, or Boolean-constant kind.
 3. Substitute the complete type-argument list by position, then enqueue each instantiated parameter constraint as an obligation.
 4. Expand embedded interface instantiations recursively and enqueue their parameter constraints and method requirements.
 5. Compare the method set of the type being checked with the resulting substituted method set.
@@ -122,12 +122,13 @@ share a name with a field or enum variant of its owning type. Method lookup is
 separate from free-function lookup.
 
 For a parameterized owner `Box[T]`, a declaration such as
-`func Box[U].get(self Box[U]) U` binds `U` to the owner's type parameter by
-position. The binding list must have the same length as the owner's type
-parameter list. The method has no additional type parameters. A call to
+`func Box[U].get(self Box[U]) U` binds `U` to the owner's parameter by
+position. This binding list has the same length and parameter kinds as the
+owner's complete parameter list, including integer and Boolean constant
+parameters. The method has no additional generic parameter list. A call to
 `Box[i64].get(...)` substitutes `i64` for `U`; a value call obtains the same
-substitution from the base type. The concrete owner type arguments must satisfy
-the owner's constraints.
+substitution from the base type. The concrete owner arguments must satisfy the
+owner's constraints and constant-parameter requirements.
 
 Within an ordinary named type's method signature and body, `Self` is bound to
 that method's owner type.

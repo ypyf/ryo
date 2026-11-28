@@ -2,8 +2,11 @@
 
 This document specifies Ryo type representation, inference, generic
 constraints, compatibility, and type errors. Accepted type syntax is defined
-in [Syntax](syntax.md). Numeric ranges and conversions are detailed in
-[Primitive Types](primitive-types.md); pointer and slice rules are in
+in [Syntax](syntax.md). Integer literal categories, contextual typing, and
+defaulting are specified in [Integer Constants](integer-constants.md).
+Numeric ranges and conversions are detailed in
+[Primitive Types](primitive-types.md); fixed-size arrays are defined in
+[Fixed-Size Arrays](fixed-arrays.md); pointer and slice rules are in
 [Pointers and Slices](pointers-and-slices.md); interface satisfaction is in
 [Interfaces](interfaces.md); effect bounds are in
 [Effect System](effect-system.md).
@@ -13,9 +16,10 @@ in [Syntax](syntax.md). Numeric ranges and conversions are detailed in
 ### Type identities and constructors
 
 The type system distinguishes primitive types, declared nominal types,
-parameterized types, pointers, slices, the unit type, and function types.
-Type identity is determined by the declaration and its ordered type
-arguments, except where an alias is defined to be equivalent to its target.
+parameterized types, pointers, slices, fixed-size arrays, the unit type, and
+function types. Type identity is determined by the declaration and its
+ordered generic arguments, except where an alias is defined to be equivalent
+to its target.
 
 The core scalar types are `i8`, `i16`, `i32`, `i64`, `isize`, `u8`, `u16`,
 `u32`, `u64`, `usize`, `bool`, and `string`. Integer types are distinct from
@@ -26,12 +30,16 @@ A type alias is equivalent to its target after its arguments are substituted.
 A newly declared named type is nominally distinct from its underlying type,
 even when both have the same representation. Structures and enums are nominal
 types; each parameterized instance includes its declaration identity and
-ordered arguments. Type declarations must have a finite by-value
-representation. A pointer or slice does not embed its referent by value.
+ordered type and constant arguments. Type declarations must have a finite
+by-value representation. A pointer or slice does not embed its referent by
+value.
 
 `*T` is a pointer type and `[]T` is a slice type. Their element or pointee
-types are part of their identities. They are different constructors: no
-substitution of `T` can make a pointer type equivalent to a slice type.
+types are part of their identities. `[N]T` is a fixed-size array type whose
+identity includes both its element type and its normalized integer length.
+These are distinct constructors: no substitution of `T` can make a pointer,
+slice, or array type equivalent to another constructor. Array rules are
+specified in [Fixed-Size Arrays](fixed-arrays.md).
 `nil` has no standalone pointer type and requires a pointer type from context.
 
 A function type consists of its parameter types, variadic status, result type,
@@ -53,8 +61,16 @@ Values stored in variables, fields, and enum payloads have their declared
 type. Initialization, assignment, argument passing, return, and pattern
 binding copy the value; copying a structure copies its fields and copying an
 enum copies its active variant and payload. The source remains usable after
-the copy. Pointer and slice values follow their separate validity and lifetime
-rules. The language does not implicitly allocate or release heap storage.
+the copy. A fixed-size array owns inline storage for its elements, so copying
+an array copies those elements into the destination value. Pointer and slice
+values remain non-owning references when copied; copying an aggregate does not
+copy the objects or storage they reference. See [Fixed-Size Arrays](fixed-arrays.md)
+and [Pointers and Slices](pointers-and-slices.md). The language does not
+implicitly allocate or release heap storage.
+
+Array representation, inferred-length syntax, initialization, indexing,
+`.len`, and array-specific constant requirements are specified in
+[Fixed-Size Arrays](fixed-arrays.md).
 
 ## Type Inference
 
@@ -75,27 +91,10 @@ arguments as `[[]T, AllocationError]`. If no matching expected enum type is
 available, the constructor must provide enough explicit type arguments; the
 payload alone does not currently infer missing enum arguments.
 
-Integer literals can take an integer type supplied by context, provided the
-literal is representable in that type. When context does not select an
-integer type, the literal defaults to `isize`. Full range and conversion rules
-are specified in [Primitive Types](primitive-types.md).
-
-An untyped integer literal is not defaulted while a local expression is still
-collecting type information. Its exact mathematical value is retained while
-the compiler gathers operand requirements, parameter types, expected result
-types, and generic constraints. Defaulting to `isize` is performed only after
-those constraints have been generated and solved for the enclosing expression.
-
-Context supplied through a generic call is treated in the same way as any
-other type context. A literal argument may constrain an inference variable,
-and a relation involving that variable may select the concrete integer type.
-For example, if a call relates an expected literal to an `i32` actual value by
-the ordinary equality rule, the literal is assigned type `i32` when its value
-is representable. This rule is not specific to an assertion function. If
-constraints select conflicting concrete integer types, the call is rejected;
-the compiler does not search for an implicit common integer type. If no
-constraint selects a type, the literal defaults to `isize` and is then checked
-for representability.
+Integer literal typing, exact constant evaluation, contextual conversion,
+generic inference, and defaulting to `i32` follow
+[Integer Constants](integer-constants.md). Integer primitive ranges and
+runtime conversions follow [Primitive Types](primitive-types.md).
 
 An untyped literal can participate in inference for a call, but it cannot make
 a rigid type parameter concrete inside a generic declaration. Rigid
@@ -117,26 +116,27 @@ the program may provide that argument explicitly.
 
 ### Generic argument inference
 
-For a generic call without an explicit type argument list, each declared type
-parameter starts as a distinct inference variable. The call's argument types
-constrain the substituted parameter types, and an expected result type
-constrains the substituted result type. These equations are solved together;
-the order in which arguments are written does not choose a solution. If two
-generic parameters are constrained by the same concrete argument type, both
-may resolve to that type. Conflicting equations are a type error, and every
-parameter must be determined before the call is accepted. An explicit type
-argument list fixes the complete ordered list and is checked against the same
-parameter, result, and interface requirements.
+For a generic use without an explicit argument list, each type parameter and
+integer or Boolean constant parameter starts as a distinct unknown in its own
+domain.
+The actual argument types and an expected result type constrain the
+substituted signature. Matching a parameterized type recursively compares
+type arguments and integer or Boolean constant arguments. For example,
+matching `[N]T` with
+`[3]i32` determines `N = 3` and `T = i32`; matching `Tagged[B]` with
+`Tagged[true]` determines `B = true`. These equations are solved
+together; argument order does not choose a solution. Conflicts are errors,
+and every parameter must be uniquely determined. An explicit argument list
+supplies the complete ordered list and is checked against the same signature
+requirements. Partial explicit argument lists are not defined.
 
-An untyped integer literal argument does not immediately bind its parameter's
-type variable to `isize`. It contributes a contextual-integer requirement: its
-type must be an integer type that can represent its exact value. The call's
-other arguments, expected result, and propagated generic constraints may
-determine that type. If they determine one concrete integer type, the literal
-is assigned that type; if they determine conflicting types, the call fails.
-Only after this information has been solved does a still-unconstrained literal
-default to `isize`. A type parameter left undetermined after literal
-defaulting and all other inference equations remains an inference error.
+An untyped integer argument contributes an exact-value requirement. Other
+arguments, the expected result, and propagated generic constraints may select
+its concrete type. Conflicting types are an error. Once all available
+signature information is solved, a still-unconstrained integer expression
+defaults to `i32` as specified in [Integer Constants](integer-constants.md).
+A type or value parameter left undetermined after literal defaulting and all
+signature inference equations remains an inference error.
 
 ### Unification
 
@@ -156,21 +156,72 @@ the argument remains an inference error.
 
 ## Generic Parameters
 
-Generic parameters name types that are supplied by a generic use. A generic
-function call records every argument in declaration order, including
-parameters that do not occur in its ordinary parameter or result types. An
-explicit type argument fixes its parameter; otherwise, the call's arguments
-and expected result contribute equations. Every supplied or inferred argument
-must satisfy the parameter's declared interface constraint.
+### Compile-time value parameters
 
-Each function type parameter must be used in its declaration or body. An
-occurrence in the owner, receiver, parameter or result types, a generic
-constraint, an effect bound, or a body type expression counts as use. A
-parameter with its own declared interface constraint also counts as used.
-Declaring a parameter with no such use is a type error reported by name at the
-parameter declaration; for example, `D` produces `unused type parameter 'D'`.
-A parameter used only in the body may still require an explicit type argument
-when no call input or expected result determines it.
+A generic parameter is either a type parameter or a compile-time value
+parameter. In `T: Reader`, `T` is a type parameter constrained by an
+interface. When the constraint resolves to a built-in integer type, as in
+`N: u8`, `N` is an integer constant parameter. When it resolves to `bool`, as
+in `B: bool`, `B` is a Boolean constant parameter. Aliases that resolve to a
+built-in integer or `bool` type are accepted; a distinct new named type is
+not. Other non-interface constraints are errors. The built-in type annotation
+defines the value kind and, for integers, the representable range; it is not
+an interface obligation.
+
+Type and constant parameters may be declared by generic functions, parameterized
+aliases, structures, enums, interfaces, and effects. An effect operation may
+declare its own type and constant parameters. Methods on parameterized named
+types use the owner's complete parameter list and cannot add another list.
+Effect-set parameters used in function types and `uses` bounds are a separate
+parameter kind with the rules in [Effect System](effect-system.md); they are
+not type parameters or integer/Boolean constant parameters.
+
+Type arguments and integer or Boolean constant arguments occupy one ordered
+generic argument list. Each argument is checked against the corresponding
+parameter's kind. A type argument cannot satisfy a value parameter, and a
+constant cannot satisfy a type parameter. Type, integer, and Boolean
+inference use separate domains and equations; a value is never represented as
+a type or unified with a type variable.
+
+Type parameters are inferred by matching parameter types and an expected
+result type as specified above. Integer and Boolean constant parameters are
+inferred by matching constant arguments embedded in those types. For example,
+a parameter of type `[N]T` matched with an argument of type `[3]i32`
+determines `N = 3`
+and `T = i32`; a nominal type `Flagged[B]` matched with `Flagged[true]`
+determines `B = true`. An expected result type can provide the same
+information. Every inferred argument must be uniquely determined. The compiler
+does not inspect a function body or runtime values to guess a generic argument.
+Thus a
+parameter used only in the body, as in
+`func value[N: u8]() u8 { return N; }`, requires an explicit argument such as
+`value[3]()`. The result type `u8` gives no information about the value of
+`N`.
+
+For example, `func foo[N: u8](a *i32) u8 { if *a > 0 { return N; } return N + 1; }`
+cannot infer `N` from `foo(&x)`, because neither the parameter type nor the
+result type depends on the value. The call must provide `foo[7](&x)`. By
+contrast, `func first[N: usize, T](xs [N]T) T` can infer both parameters from
+an argument of type `[3]i32`, producing `N = 3` and `T = i32`.
+
+When equations conflict, the call is rejected. If a type or constant argument
+remains undetermined after signature matching and expected-type information
+have been considered, the call is rejected and may be made explicit. An
+explicit argument list supplies the complete ordered argument list; partial
+explicit lists are not defined.
+
+Each type parameter must be used in its declaration or body. An occurrence
+in the owner, receiver, parameter or result types, a generic constraint, an
+effect bound, or a body type expression counts as use. A type parameter with
+its own declared interface constraint counts as used. Declaring an unused
+type parameter is a type error reported by name at its declaration.
+
+An integer constant parameter is used when it occurs in a type-level integer
+expression, another generic argument, or a body expression. A Boolean
+constant parameter is used when it occurs in a generic argument or body
+expression. Declaring an unused value parameter is a type error. A parameter
+used only in the body may still require an explicit argument when no call
+input or expected result determines it.
 
 ### Rigid type variables
 
@@ -186,6 +237,16 @@ to resolve to the same supported integer type under the current arithmetic
 rules. The declaration can be used with equal concrete arguments. A call that
 substitutes different integer types does not satisfy that requirement.
 
+### Symbolic constant parameters
+
+An integer or Boolean constant parameter is a rigid symbolic value within its
+generic declaration. It is not an inference variable and cannot be assigned a
+value by analyzing the generic body. Distinct parameters are not assumed
+equal; a concrete substitution may map them to the same value. Constraints
+relating symbolic values remain obligations and must be propagated and
+validated like type constraints. Type and value substitutions are separate,
+even when both occur in one generic type such as `[N]T`.
+
 ### Declared generic constraints
 
 A type parameter may declare an interface constraint such as `T: Reader` or
@@ -198,15 +259,16 @@ method name by itself does not determine a type argument. See
 ## Constraint System
 
 Generic body operations and generic calls may require facts that involve
-rigid type parameters. Such a fact is a type constraint. Constraints are
-conjunctive requirements, not proofs that the relation is already true.
+rigid type or constant parameters. Such a fact is a type or value constraint.
+Constraints are conjunctive requirements, not proofs that the relation is
+already true.
 Keeping a constraint means it must still be propagated and checked; it may
-never be discarded just because one of its types is symbolic.
+never be discarded just because one of its type or value terms is symbolic.
 
 ### Constraint generation
 
 A constraint is generated when a typing rule requires a relation that cannot
-be decided from the currently known concrete types, but can be decided after
+be decided from the currently known concrete types or values, but can be decided after
 substituting the rigid parameters. The current inferred constraint forms are:
 
 | Constraint | Generation rule | It holds when |
@@ -214,7 +276,7 @@ substituting the rigid parameters. The current inferred constraint forms are:
 | `Equal(A, B)` | A typing rule requires two types to agree and at least one is a rigid type parameter. This includes same-type operands and generic call-argument relations. | After alias normalization and substitution, `A` and `B` are equivalent; `Never` may satisfy a required expression type because it has no normal value. |
 | `Integer(T)` | An arithmetic, bitwise, shift, ordering, unary integer, or contextual integer rule requires an integer type that is still represented by a rigid parameter. | `T` resolves to a supported integer scalar type. `bool` does not satisfy it. |
 | `Pointer(T)` | A pointer-only context, including a context that gives `nil` its expected type, requires a pointer type that is still represented by a rigid parameter. | `T` resolves to a pointer type. |
-| `EqualityComparable(T)` | `==` or `!=` requires an equality-capable type that is still represented by a rigid parameter. | The ordinary equality rule accepts the resolved type. Slices do not currently satisfy this constraint. |
+| `EqualityComparable(T)` | `==` or `!=` requires an equality-capable type that is still represented by a rigid parameter. | The ordinary equality rule accepts the resolved type. Slices and function values are not equality-comparable; arrays are comparable when their element type is comparable. |
 
 When a relation is already decidable, it is checked immediately instead of
 being recorded as a generic constraint. A known constructor mismatch is also
@@ -222,28 +284,27 @@ an immediate error. For example, `*T` cannot equal `[]E` under any substitution,
 so it is rejected even though `T` and `E` are still generic.
 
 An untyped integer constant does not add a separate persistent constraint
-form. Within an expression, its integer requirement is solved together with
-the expression's equations. If solving determines a concrete integer type,
-the constant is checked for representability in that type. If its type remains
-a rigid parameter in a generic body, the ordinary `Integer(T)` constraint is
+form. Its type is solved with the expression's equations under
+[Integer Constants](integer-constants.md). If its required type remains a
+rigid parameter in a generic body, the ordinary `Integer(T)` constraint is
 recorded and propagated; each concrete instance must satisfy that constraint
-and the constant's representability check. If no context determines a type,
-the constant defaults to `isize` before the expression is accepted.
+and the constant's representability check. An unconstrained constant defaults
+to `i32` before the expression is accepted.
 
 ### Constraint propagation
 
 Every constraint belongs to the generic body or call whose typing rule
 generated it and retains the source location of that rule. A generic call
 must meet both its signature requirements and the requirements generated by
-its body after applying the call's type arguments.
+its body after applying the call's complete generic arguments.
 
-If a call occurs inside another generic body and its argument types still
-contain that body's parameters, the resulting relation remains a requirement
-of the generic computation. Nested generic calls apply substitution
+If a call occurs inside another generic body and its argument types or values
+still contain that body's parameters, the resulting relation remains a
+requirement of the generic computation. Nested generic calls apply substitution
 repeatedly; each step preserves the constraint and its origin. A constraint
-is propagated until its types are concrete or until the enclosing generic
-body is itself instantiated. Constraints are never turned into equality
-assumptions merely because two type parameters happen to occur in the same
+is propagated until its type and value terms are concrete or until the
+enclosing generic body is itself instantiated. Constraints are never turned
+into equality assumptions merely because two generic parameters happen to occur in the same
 call.
 
 For a generic call `f[A, B](x, y)`, for example, if `f` requires `A = B` and
@@ -258,8 +319,8 @@ because its operands are symbolic.
 
 Constraint solving determines whether each requirement holds under the
 available substitutions and declared interface bounds. A constraint whose
-types still contain rigid parameters remains unresolved and continues to be
-propagated. It is not treated as satisfied. A concrete constraint that
+types or values still contain rigid parameters remains unresolved and continues
+to be propagated. It is not treated as satisfied. A concrete constraint that
 contradicts the type rules fails. Inference variables are solved by unification
 before they are treated as unresolved generic parameters; unresolved required
 inference variables are errors rather than generic constraints.
@@ -269,6 +330,32 @@ meaning does not depend on whether a constraint is checked while analyzing a
 template, a call, or a concrete instance: every program must receive the same
 accept/reject result, and an implementation may not emit code for a concrete
 instance while one of its required constraints remains unresolved.
+
+### Constant argument obligations
+
+Compile-time value parameters have obligations separate from type constraints.
+Matching types may generate these obligations:
+
+| Obligation | Generated when | It holds when |
+| --- | --- | --- |
+| `ConstantEqual(A, B)` | Type matching requires corresponding integer generic arguments or array lengths to agree, an array literal has a symbolic length, and at least one side is symbolic. | Both expressions evaluate to the same normalized value after substitution. |
+| `Representable(N, I)` | A value is supplied or inferred for a parameter declared with integer type `I`. | The value is representable in `I`. |
+| `BooleanEqual(A, B)` | Type matching requires corresponding Boolean generic arguments to agree, and at least one is symbolic. | Both expressions evaluate to the same Boolean value after substitution. |
+| `ValidArrayLength(N, T)` | An array type `[N]T` is formed. | `N` and the complete array layout satisfy [Fixed-Size Arrays](fixed-arrays.md). |
+| `ConstantExpressionDefined(E)` | A type-level integer or Boolean expression, or a layout query, depends on a symbolic parameter. | After substitution, `E` satisfies [Integer Constants](integer-constants.md) and the relevant type or layout rules. |
+
+A direct unknown parameter matched with a known value determines that
+parameter. A compound expression is not algebraically inverted; its equality
+remains unresolved until its parameters are substituted, then the expression
+is evaluated and compared. For example, `[N]T` matched with `[3]i32`
+determines `N = 3` and `T = i32`, while `[N + 1]T` matched with `[4]i32`
+does not determine `N`.
+
+An obligation depending on a symbolic constant is propagated with its source
+location and validated after substitution. A failed or unresolved obligation
+cannot be treated as satisfied; a concrete instance with unresolved constant
+obligations is invalid. These rules apply alongside, but are not encoded as,
+the type obligations in the preceding table.
 
 ### Constraint validation
 
@@ -280,7 +367,7 @@ an unsatisfiable set simply has no valid concrete use.
 Every reachable concrete instance must satisfy all constraints after complete
 substitution. A failed constraint rejects that instance and is reported at
 the source operation or call that generated it. A supposedly concrete
-instance that still contains an unbound type parameter is invalid. Code
+instance that still contains an unbound type or constant parameter is invalid. Code
 generation may consume only instances for which validation has discharged all
 constraints.
 
@@ -296,9 +383,11 @@ unknown inference variable to later compilation stages.
 Types must be equivalent after alias normalization unless an explicit rule
 states otherwise. There are no general implicit conversions between distinct
 integer types, newtypes, pointers, slices, function parameters, or function
-results. Explicit conversions follow [Primitive Types](primitive-types.md)
-and [Pointers and Slices](pointers-and-slices.md). Integer literals and
-`Never` follow their specific contextual rules above.
+results. A pointer to a fixed-size array has the specific implicit conversion
+to a slice defined in [Pointers and Slices](pointers-and-slices.md). Explicit
+conversions follow [Primitive Types](primitive-types.md) and
+[Pointers and Slices](pointers-and-slices.md). Integer literals and `Never`
+follow their specific contextual rules above.
 
 For ordinary calls, each argument must be compatible with the corresponding
 parameter after generic substitution. The result has the substituted result
@@ -308,8 +397,10 @@ method's first parameter and the base permit it. Full method lookup and
 satisfaction rules are defined in [Interfaces](interfaces.md).
 
 Equality operators require compatible operand types under the current same-
-type rule. `==` and `!=` also require an equality-capable type; slices are
-rejected. String equality compares byte sequences as specified in
+type rule. `==` and `!=` also require an equality-capable type; slices and
+function values are rejected. Arrays are equality-capable when their element
+type is equality-capable, and comparison proceeds elementwise. String equality
+compares byte sequences as specified in
 [String and Byte Storage](string-and-byte-storage.md). Ordering operators
 require equal integer operand types. Arithmetic
 and bitwise operators require equal integer operand types. Shift operands
@@ -327,14 +418,7 @@ effect bound must be no wider than the destination bound. Type and interface
 errors are diagnosed during type checking or when a concrete generic
 constraint is validated.
 
-A local may be declared without an initializer using `var name Type`. This
-establishes its type and storage but does not initialize its value. Assignment
-to the local initializes it. For a structure local, assigning a field
-initializes that field independently; sibling fields remain uninitialized.
-Reading an uninitialized local or subobject has undefined behavior. A whole
-value read, including copying, argument passing, or returning a structure,
-requires the value being read to be initialized. Initialization behavior and
-`-check-unsafe` guarantees are specified in
+Local initialization state and uninitialized-read behavior are specified in
 [Undefined Behavior and Optimization](undefined-behavior-and-optimization.md).
 
 ### Type errors

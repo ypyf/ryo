@@ -103,33 +103,8 @@ func expect(condition bool) uses [Failure];
 func expect_eq[E, T](expected E, actual T) uses [Failure];
 ```
 
-These signatures summarize functions whose bodies are supplied by the library.
-`expect` returns for true and performs `Failure.fail()` for false. `expect_eq`
-evaluates its two arguments once, left to right, and performs the same operation
-when they differ. The first argument is expected; the second is actual.
-
-`expect_eq` uses the ordinary `!=` operator on its two values. Its expected
-and actual arguments have independently inferred type parameters; the operator
-still applies its ordinary operand compatibility and equality rules, so the
-generic function carries the corresponding requirements to each concrete
-instance. Under the current same-type equality rule, the two arguments must
-resolve to equivalent types; separate parameters do not imply a conversion
-between them. An untyped integer literal passed to either argument remains
-untyped while the call's equality constraint is solved. If the other argument
-selects a concrete integer type and the literal is representable, the literal
-is contextually assigned that type; only an otherwise unconstrained literal
-defaults to `isize`. This is the ordinary generic inference rule and is not a
-special case in `expect_eq`. The function evaluates both arguments once and
-performs no separate comparison of its own. In test mode, a failed assertion
-reports the evaluated expected and actual values.
-
-The test runner's handler reports the failure and abandons that test's
-continuation. Outside a test, callers handle or propagate `Failure` normally.
-The operation has no source-level parameters, but test builds attach compiler
-Failure Metadata containing the caller location and, for a mismatch, the two
-values. The runner formats that metadata; the assertion functions do not print.
-Ordinary builds omit the metadata and diagnostic formatting. See
-[Testing](testing.md) for comparison, location propagation, and output rules.
+Assertion behavior, equality requirements, failure metadata, and runner
+reporting are specified in [Testing](testing.md).
 
 ## Module Availability
 
