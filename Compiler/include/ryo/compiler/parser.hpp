@@ -7,6 +7,7 @@
 #include <variant>
 #include <vector>
 
+#include <ryo/compiler/big_int.hpp>
 #include <ryo/compiler/lexer.hpp>
 
 namespace ryo::compiler {
@@ -60,6 +61,7 @@ struct Expr {
         Resume,
     } kind = Kind::Name;
     std::string value;
+    std::optional<BigInt> integer_value;
     std::vector<std::string> names;
     std::vector<TypeExpr> type_arguments;
     std::optional<TypeExpr> type_expression;

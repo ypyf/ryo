@@ -1,10 +1,15 @@
 find_package(LLVM CONFIG REQUIRED)
+find_library(GMP_LIBRARY NAMES gmp REQUIRED)
+find_library(GMPXX_LIBRARY NAMES gmpxx REQUIRED)
+find_path(GMP_INCLUDE_DIR gmpxx.h REQUIRED)
 
 llvm_map_components_to_libnames(RYO_LLVM_LIBS Core Support Target MC AArch64 X86)
 
 add_library(compiler
     STATIC
         src/lexer.cpp
+        src/big_int.cpp
+        src/constant_evaluator.cpp
         src/parser.cpp
         src/primitives.cpp
         src/core.cpp
@@ -21,6 +26,8 @@ target_link_libraries(compiler
     PUBLIC
         project_options
         unordered_dense::unordered_dense
+        ${GMPXX_LIBRARY}
+        ${GMP_LIBRARY}
         ${RYO_LLVM_LIBS}
 )
 target_include_directories(compiler
@@ -29,6 +36,7 @@ target_include_directories(compiler
         $<INSTALL_INTERFACE:include>
         $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/vendor/include>
 )
+target_include_directories(compiler PRIVATE ${GMP_INCLUDE_DIR})
 target_include_directories(compiler SYSTEM PUBLIC ${LLVM_INCLUDE_DIRS})
 target_compile_definitions(compiler PUBLIC ${LLVM_DEFINITIONS})
 add_library(compiler::compiler ALIAS compiler)

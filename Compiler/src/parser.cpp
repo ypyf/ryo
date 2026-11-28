@@ -903,18 +903,26 @@ private:
             const auto start = current();
             consume("var");
             auto name = take_name(true);
-            auto type = parse_type();
-            if (!name.has_value() || !type.has_value()) {
+            if (!name.has_value()) {
                 return std::nullopt;
             }
             auto statement = std::make_unique<Stmt>();
             statement->kind = Stmt::Kind::Local;
             statement->name = std::move(*name);
-            statement->declared_type = std::move(*type);
             if (consume("=")) {
                 statement->expression = parse_expression();
                 if (!statement->expression) {
                     return std::nullopt;
+                }
+            } else {
+                auto type = parse_type();
+                if (!type.has_value())
+                    return std::nullopt;
+                statement->declared_type = std::move(*type);
+                if (consume("=")) {
+                    statement->expression = parse_expression();
+                    if (!statement->expression)
+                        return std::nullopt;
                 }
             }
             if (!expect(";")) {
@@ -1375,6 +1383,11 @@ private:
             auto expression = std::make_unique<Expr>();
             expression->kind = Expr::Kind::Integer;
             expression->value = current().lexeme;
+            expression->integer_value = BigInt::parse(current().lexeme);
+            if (!expression->integer_value.has_value()) {
+                report("invalid integer literal");
+                return nullptr;
+            }
             ++position_;
             expression->span = span_from(start);
             return expression;

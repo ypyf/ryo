@@ -2,9 +2,6 @@
 #include <ryo/compiler/ir.hpp>
 #include <ryo/compiler/primitives.hpp>
 
-#include <llvm/ADT/APInt.h>
-#include <llvm/ADT/StringRef.h>
-
 #include <algorithm>
 #include <cassert>
 #include <limits>
@@ -647,7 +644,9 @@ private:
         }
 
         MirOpcode opcode = MirOpcode::Read;
-        std::string text = expression.operation;
+        std::string text = expression.kind == HIRExpressionKind::Integer
+            ? std::string { }
+            : expression.operation;
         switch (expression.kind) {
         case HIRExpressionKind::Integer:
         case HIRExpressionKind::String:
@@ -708,6 +707,7 @@ private:
             mir_.blocks[current_].instructions.back().scalar_operator = expression.scalar_operator;
             mir_.blocks[current_].instructions.back().integer_literal
                 = expression.kind == HIRExpressionKind::Integer;
+            mir_.blocks[current_].instructions.back().integer_value = expression.integer_value;
             if (expression.resolved_call.has_value()) {
                 mir_.blocks[current_].instructions.back().callee
                     = expression.resolved_call->function;
@@ -976,7 +976,7 @@ class HIRBuilder {
 public:
     HIRBuilder(HIRTypeTable types, const std::vector<SourceFile> &files,
         const std::unordered_map<const Expr *, TypeId> &expression_types,
-        const std::unordered_map<const Expr *, std::string> &integer_constants,
+        const std::unordered_map<const Expr *, BigInt> &integer_constants,
         const std::unordered_map<const Expr *, bool> &boolean_constants,
         const std::unordered_map<const Expr *, HIRValueCategory> &expression_categories,
         const std::unordered_map<const Expr *, std::vector<TypeId>> &expression_type_arguments,
@@ -1155,7 +1155,7 @@ private:
 
     const std::vector<SourceFile> &files_;
     const std::unordered_map<const Expr *, TypeId> &expression_types_;
-    const std::unordered_map<const Expr *, std::string> &integer_constants_;
+    const std::unordered_map<const Expr *, BigInt> &integer_constants_;
     const std::unordered_map<const Expr *, bool> &boolean_constants_;
     const std::unordered_map<const Expr *, HIRValueCategory> &expression_categories_;
     const std::unordered_map<const Expr *, std::vector<TypeId>> &expression_type_arguments_;
@@ -1634,8 +1634,9 @@ private:
             if (found != type_declarations_.end())
                 typed.declaration = found->second;
         }
-        typed.literal = source.value;
-        typed.operation = source.value;
+        typed.literal = source.kind == Expr::Kind::Integer ? std::string { } : source.value;
+        typed.operation = source.kind == Expr::Kind::Integer ? std::string { } : source.value;
+        typed.integer_value = source.integer_value;
         if (const auto found = expression_types_.find(&source); found != expression_types_.end()) {
             typed.type = register_type(found->second);
         } else if (expected_type.has_value()) {
@@ -1649,8 +1650,7 @@ private:
             constant != integer_constants_.end()) {
             typed.kind = HIRExpressionKind::Integer;
             typed.scalar_operator = ScalarOperator::None;
-            typed.literal = constant->second;
-            typed.operation = constant->second;
+            typed.integer_value = constant->second;
             program_.expressions.push_back(std::move(typed));
             return static_cast<NodeId>(program_.expressions.size() - 1);
         }
@@ -2023,7 +2023,7 @@ private:
 
 HIRProgram make_hir_program(HIRTypeTable types, const std::vector<SourceFile> &files,
     const std::unordered_map<const Expr *, TypeId> &expression_types,
-    const std::unordered_map<const Expr *, std::string> &integer_constants,
+    const std::unordered_map<const Expr *, BigInt> &integer_constants,
     const std::unordered_map<const Expr *, bool> &boolean_constants,
     const std::unordered_map<const Expr *, HIRValueCategory> &expression_categories,
     const std::unordered_map<const Expr *, std::vector<TypeId>> &expression_type_arguments,
@@ -2638,6 +2638,9 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                 if (instruction.integer_literal && instruction.opcode != MirOpcode::Constant)
                     diagnose(function.id, block.id, instruction.span,
                         "MIR integer literal marker is attached to a non-constant instruction");
+                if (instruction.integer_literal != instruction.integer_value.has_value())
+                    diagnose(function.id, block.id, instruction.span,
+                        "MIR integer constant value does not match its literal marker");
                 if (instruction.scope >= function.scopes.size())
                     diagnose(function.id, block.id, instruction.span,
                         "MIR instruction has an unknown lexical scope");
@@ -3134,12 +3137,15 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                         const auto bits = type.layout->pointer_sized
                             ? 64U
                             : static_cast<unsigned>(*type.layout->scalar_bits);
-                        const auto width = static_cast<unsigned>(
-                            std::max<std::size_t>(64, instruction.text.size() * 4 + 2));
-                        const llvm::APInt value(width, llvm::StringRef(instruction.text), 10);
+                        if (!instruction.integer_value.has_value()) {
+                            diagnose(function.id, block.id, instruction.span,
+                                "integer literal is missing its parsed value");
+                            continue;
+                        }
+                        const auto &value = *instruction.integer_value;
                         const bool valid = *type.layout->scalar_signed
-                            ? value.isSignedIntN(bits)
-                            : !value.isNegative() && value.isIntN(bits);
+                            ? value.fits_signed(bits)
+                            : value.fits_unsigned(bits);
                         if (!valid)
                             diagnose(function.id, block.id, instruction.span,
                                 "integer constant is out of range for `"

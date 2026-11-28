@@ -4,6 +4,7 @@
 #include <llvm/Support/FileSystem.h>
 
 #include <algorithm>
+#include <cassert>
 #include <limits>
 
 namespace ryo::compiler {
@@ -957,7 +958,8 @@ Function *LlvmBackend::declare_continuation(const MirFunction &function)
     return callback;
 }
 
-Value *LlvmBackend::constant(TypeId id, std::string_view text)
+Value *LlvmBackend::constant(
+    TypeId id, std::string_view text, const std::optional<BigInt> &integer_value)
 {
     auto *type = value_type(id);
     if (type->isVoidTy() && mir_type(id) != nullptr && (*mir_type(id)).kind == HIRType::Kind::Unit)
@@ -967,12 +969,10 @@ Value *LlvmBackend::constant(TypeId id, std::string_view text)
     if (type->isIntegerTy(1))
         return ConstantInt::get(type, text == "true");
     if (type->isIntegerTy()) {
-        const bool negative = text.starts_with('-');
-        const auto digits = negative ? text.substr(1) : text;
-        auto value = APInt(type->getIntegerBitWidth(), StringRef(digits), 10);
-        if (negative)
-            value = -value;
-        return ConstantInt::get(context_, value);
+        assert(integer_value.has_value());
+        const auto bits = type->getIntegerBitWidth();
+        const auto words = integer_value->words(bits);
+        return ConstantInt::get(context_, APInt(bits, ArrayRef<std::uint64_t>(words)));
     }
     if (auto *structure = dyn_cast<StructType>(type);
         structure != nullptr && structure->getNumElements() == 2) {
@@ -1693,7 +1693,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
     };
     switch (instruction.opcode) {
     case MirOpcode::Constant:
-        result = constant(instruction.type, instruction.text);
+        result = constant(instruction.type, instruction.text, instruction.integer_value);
         break;
     case MirOpcode::Read:
         if (instruction.variant.has_value()) {

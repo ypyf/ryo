@@ -109,6 +109,7 @@ handler (CheckHandler) {
 }
 
 func identity[T](value T) T { return value; }
+func require_i32(value i32) {}
 func test_tail() string uses [TailAsk, testing.Failure] {
     value := TailAsk.value();
     testing.expect_eq(41, value);
@@ -214,6 +215,28 @@ test "generic inference and operators" {
     testing.expect_eq(9, Generic[i32].identity(9));
     generic := Generic[i32].make(11);
     testing.expect_eq(11, generic.value);
+}
+
+test "inferred vars and integer constants" {
+    var decimal = 42;
+    var hexadecimal = 0xff;
+    var binary = 0b1010;
+    var contextual u8 = 0xff;
+    var contextual_expression i16 = 10 + 20;
+    var wrapped_unsigned = u8(257);
+    var wrapped_signed = i8(255);
+    var wrapped_large = u64(0x10000000000000000);
+
+    require_i32(decimal);
+    require_i32(hexadecimal);
+    require_i32(binary);
+    testing.expect_eq(42, decimal);
+    testing.expect_eq(255, contextual);
+    testing.expect_eq(30, contextual_expression);
+    testing.expect_eq(1, wrapped_unsigned);
+    testing.expect_eq(-1, wrapped_signed);
+    testing.expect_eq(0, wrapped_large);
+    testing.expect_eq(true, 0xff == 255);
 }
 
 test "typed locals can be initialized later and structure fields independently" {

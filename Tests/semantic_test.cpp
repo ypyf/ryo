@@ -6,6 +6,8 @@
 
 #include <doctest/doctest.h>
 
+#include <ryo/compiler/big_int.hpp>
+
 #include <algorithm>
 
 #include <chrono>
@@ -72,6 +74,48 @@ TEST_CASE("unknown type diagnostics point to the type name")
     CHECK(diagnostic.message == "unknown type `int`");
     CHECK(diagnostic.line == 2);
     CHECK(diagnostic.column == 5);
+}
+
+TEST_CASE("integer constants use context and default to i32")
+{
+    const auto diagnostics = effect_diagnostics(R"(
+func main() {
+    var a u8 = 0xff;
+    var b = 10;
+    var c = 0b1010 + 0x5;
+    var d i16 = 10 + 20;
+    take_u8(a);
+    take_i32(b);
+    take_i32(c);
+    take_i16(d);
+}
+
+func take_u8(value u8) {}
+func take_i32(value i32) {}
+func take_i16(value i16) {}
+)");
+    REQUIRE(diagnostics.has_value());
+    CHECK(diagnostics->empty());
+}
+
+TEST_CASE("compile-time integers preserve arbitrary precision and conversion bits")
+{
+    const auto value = ryo::compiler::BigInt::parse("0x10000000000000000");
+    REQUIRE(value.has_value());
+    CHECK(value->decimal() == "18446744073709551616");
+    CHECK_FALSE(value->fits_unsigned(64));
+    CHECK(value->truncate(64).is_zero());
+}
+
+TEST_CASE("integer constants require representability in direct context")
+{
+    const auto diagnostics = effect_diagnostics(R"(
+func main() { var value u8 = 256; }
+)");
+    REQUIRE(diagnostics.has_value());
+    CHECK(std::ranges::any_of(*diagnostics, [](const auto &diagnostic) {
+        return diagnostic.message == "integer constant is out of range for `u8`";
+    }));
 }
 
 TEST_CASE("explicit generic function arguments must name valid types")
@@ -917,7 +961,7 @@ TEST_CASE("a shadowed type remains distinct from the literal type")
 
     REQUIRE_FALSE(result.diagnostics.empty());
     CHECK(result.diagnostics.front().message
-        == "argument 1 type mismatch: expected `i64`, got `isize`");
+        == "argument 1 type mismatch: expected `i64`, got `i32`");
 }
 
 TEST_CASE("interface constraints reject a pure recursive cycle")

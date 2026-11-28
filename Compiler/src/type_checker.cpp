@@ -1,12 +1,9 @@
 #include <format>
 #include <ryo/compiler/core.hpp>
+#include <ryo/compiler/constant_evaluator.hpp>
 #include <ryo/compiler/primitives.hpp>
 #include <ryo/compiler/type_checker.hpp>
 #include <ryo/compiler/type_solver.hpp>
-
-#include <llvm/ADT/APInt.h>
-#include <llvm/ADT/StringExtras.h>
-#include <llvm/ADT/StringRef.h>
 
 #include <algorithm>
 #include <optional>
@@ -77,65 +74,6 @@ struct SpanScope {
         type.arguments.push_back(*argument);
         type.span = expression.span;
         return type;
-    }
-    return std::nullopt;
-}
-
-[[nodiscard]] std::optional<llvm::APInt> integer_constant(const Expr &expression)
-{
-    if (expression.kind == Expr::Kind::Integer) {
-        const auto width
-            = static_cast<unsigned>(std::max<std::size_t>(64, expression.value.size() * 4 + 2));
-        return llvm::APInt(width, llvm::StringRef(expression.value), 10);
-    }
-    if (expression.kind == Expr::Kind::Unary && (expression.value == "-" || expression.value == "~")
-        && expression.children.size() == 1) {
-        auto value = integer_constant(*expression.children.front());
-        if (value.has_value())
-            return expression.value == "-" ? -value->sext(value->getBitWidth() + 1)
-                                           : ~value->sext(value->getBitWidth() + 1);
-    }
-    if (expression.kind == Expr::Kind::Binary && expression.children.size() == 2
-        && (expression.value == "+" || expression.value == "-" || expression.value == "*"
-            || expression.value == "/" || expression.value == "%" || expression.value == "&"
-            || expression.value == "|" || expression.value == "^" || expression.value == "<<"
-            || expression.value == ">>")) {
-        auto left = integer_constant(*expression.children[0]);
-        auto right = integer_constant(*expression.children[1]);
-        if (!left.has_value() || !right.has_value())
-            return std::nullopt;
-        if (expression.value == "<<" || expression.value == ">>") {
-            if (right->isNegative())
-                return std::nullopt;
-            const auto count = right->getLimitedValue(1'000'001);
-            if (count > 1'000'000)
-                return std::nullopt;
-            return expression.value == "<<"
-                ? std::optional<llvm::APInt> { left
-                          ->sext(left->getBitWidth() + static_cast<unsigned>(count) + 1)
-                          .shl(count) }
-                : std::optional<llvm::APInt> { left->ashr(count) };
-        }
-        const auto width = expression.value == "*"
-            ? left->getBitWidth() + right->getBitWidth()
-            : std::max(left->getBitWidth(), right->getBitWidth()) + 1;
-        const auto a = left->sext(width);
-        const auto b = right->sext(width);
-        if (expression.value == "+")
-            return a + b;
-        if (expression.value == "-")
-            return a - b;
-        if (expression.value == "/")
-            return b.isZero() ? std::nullopt : std::optional<llvm::APInt> { a.sdiv(b) };
-        if (expression.value == "%")
-            return b.isZero() ? std::nullopt : std::optional<llvm::APInt> { a.srem(b) };
-        if (expression.value == "&")
-            return a & b;
-        if (expression.value == "|")
-            return a | b;
-        if (expression.value == "^")
-            return a ^ b;
-        return a * b;
     }
     return std::nullopt;
 }
@@ -2507,35 +2445,19 @@ std::optional<HIRType> TypeChecker::check_expression(
     }
     SpanScope span_scope { active_span_, active_span_ };
     active_span_ = expression.span;
-    if (expression.kind == Expr::Kind::Binary && expression.children.size() == 2) {
-        const auto left = integer_constant(*expression.children[0]);
-        const auto right = integer_constant(*expression.children[1]);
-        if (left.has_value() && right.has_value()) {
-            const auto width = std::max(left->getBitWidth(), right->getBitWidth());
-            const auto a = left->sext(width);
-            const auto b = right->sext(width);
-            std::optional<bool> value;
-            if (expression.value == "==")
-                value = a == b;
-            else if (expression.value == "!=")
-                value = a != b;
-            else if (expression.value == "<")
-                value = a.slt(b);
-            else if (expression.value == "<=")
-                value = a.sle(b);
-            else if (expression.value == ">")
-                value = a.sgt(b);
-            else if (expression.value == ">=")
-                value = a.sge(b);
-            if (value.has_value()) {
-                auto type = builtin_type(bool_type_, bool_type_->name);
-                expression_types_.insert_or_assign(&expression, type_table_.intern(type));
-                boolean_constants_.insert_or_assign(&expression, *value);
-                return type;
-            }
+    const auto constant_value = evaluate(expression);
+    if (constant_value.has_value()) {
+        if (const auto *value = std::get_if<bool>(&*constant_value)) {
+            auto type = builtin_type(bool_type_, bool_type_->name);
+            expression_types_.insert_or_assign(&expression, type_table_.intern(type));
+            boolean_constants_.insert_or_assign(&expression, *value);
+            return type;
         }
     }
-    if (auto constant = integer_constant(expression); constant.has_value()) {
+    if (constant_value.has_value()) {
+        const auto *constant = std::get_if<BigInt>(&*constant_value);
+        if (constant == nullptr)
+            return std::nullopt;
         const bool generic_expected = expected != nullptr && is_current_type_parameter(*expected);
         auto type = expected != nullptr && (is_integer_type(*expected) || generic_expected)
             ? *expected
@@ -2545,14 +2467,14 @@ std::optional<HIRType> TypeChecker::check_expression(
             const auto bits
                 = primitive->layout.pointer_sized ? 64U : *primitive->layout.scalar_bits;
             const bool valid = *primitive->layout.scalar_signed
-                ? constant->isSignedIntN(bits)
-                : !constant->isNegative() && constant->isIntN(bits);
+                ? constant->fits_signed(bits)
+                : constant->fits_unsigned(bits);
             if (!valid)
                 report(current_file_, "integer constant is out of range for `" + type.name + "`",
                     expression.span);
         }
         expression_types_.insert_or_assign(&expression, type_table_.intern(type));
-        integer_constants_.insert_or_assign(&expression, llvm::toString(*constant, 10, true));
+        integer_constants_.insert_or_assign(&expression, *constant);
         return type;
     }
     std::optional<HIRType> result;
@@ -3330,8 +3252,12 @@ std::optional<HIRType> TypeChecker::infer_binary(const Expr &expression)
             return builtin_type(bool_type_, bool_type_->name);
         }
     }
-    const bool left_constant = integer_constant(*expression.children[0]).has_value();
-    const bool right_constant = integer_constant(*expression.children[1]).has_value();
+    const auto left_constant_value = evaluate(*expression.children[0]);
+    const auto right_constant_value = evaluate(*expression.children[1]);
+    const bool left_constant = left_constant_value.has_value()
+        && std::holds_alternative<BigInt>(*left_constant_value);
+    const bool right_constant = right_constant_value.has_value()
+        && std::holds_alternative<BigInt>(*right_constant_value);
     std::optional<HIRType> left;
     std::optional<HIRType> right;
     if (left_constant && !right_constant) {
@@ -3369,9 +3295,11 @@ std::optional<HIRType> TypeChecker::infer_binary(const Expr &expression)
         if ((left->kind != HIRType::Kind::Never && !integer_or_deferred_type(*left))
             || (right->kind != HIRType::Kind::Never && !integer_or_deferred_type(*right)))
             report(current_file_, "shift operands must be integers");
-        if (const auto count = integer_constant(*expression.children[1]);
-            count.has_value() && count->isNegative())
-            report(current_file_, "shift count cannot be negative");
+        if (const auto count = evaluate(*expression.children[1]); count.has_value()) {
+            if (const auto *integer = std::get_if<BigInt>(&*count);
+                integer != nullptr && integer->is_negative())
+                report(current_file_, "shift count cannot be negative");
+        }
         return *left;
     }
     if (expression.value == "==" || expression.value == "!=") {
@@ -3582,10 +3510,24 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
         if (arguments.size() != 1) {
             report(current_file_, "scalar conversion requires one argument");
         } else {
+            if (is_integer_type(target)) {
+                if (const auto constant = evaluate(*arguments.front()); constant.has_value()) {
+                    const auto *integer = std::get_if<BigInt>(&*constant);
+                    if (integer == nullptr)
+                        return std::nullopt;
+                    const auto *primitive = core_primitive(*declaration_for(resolve_alias(target)));
+                    const auto bits = primitive->layout.pointer_sized
+                        ? 64U
+                        : *primitive->layout.scalar_bits;
+                    const auto converted = integer->truncate(
+                        bits, *primitive->layout.scalar_signed);
+                    integer_constants_.insert_or_assign(&expression, converted);
+                    expression_types_.insert_or_assign(&expression, type_table_.intern(target));
+                    return target;
+                }
+            }
             const auto actual = infer_expression(*arguments.front(),
-                integer_constant(*arguments.front()).has_value() && is_integer_type(target)
-                    ? &target
-                    : nullptr);
+                nullptr);
             if (actual.has_value() && actual->kind != HIRType::Kind::Never
                 && !(is_integer_type(*actual) && is_integer_type(target))
                 && scalar_family(*actual) != scalar_family(target)) {
