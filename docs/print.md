@@ -30,6 +30,7 @@ reflection. Values are formatted as follows:
 | Pointer `*T` | Its address as `0x` followed by lowercase hexadecimal digits, without dereferencing |
 | Structure `T` | `T{field: value, field: value, ...}`, in field declaration order |
 | Enum `E` | `E.Variant` or `E.Variant(payload)` for the active variant |
+| Fixed-size array `[N]T` | `[value0, value1, ...]` in element order; an empty array is `[]` |
 | New named type `N` | `N(value)` using its underlying value format |
 
 An alias has its target's type identity and format. `std/vec.Vec[T]` follows

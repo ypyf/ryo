@@ -19,8 +19,17 @@ If that block is a loop body, its lifetime ends with the current iteration;
 a later iteration evaluates a new temporary. The pointer
 may be copied, passed, or returned, but none of these operations extends the
 temporary's lifetime. Access through it after the lifetime ends is undefined
-behavior. This rule does not implicitly allocate heap storage or make other
-value expressions addressable.
+behavior. This rule does not implicitly allocate heap storage or make
+arbitrary value expressions addressable.
+
+Applying `&` directly to an array literal similarly initializes an anonymous
+temporary array and produces a pointer to its complete array type. For
+example, `&[3]i32{10, 20, 30}` has type `*[3]i32`; the inferred-length form
+`&[_]i32{10, 20, 30}` has the same type. Where a `[]i32` is expected, the
+pointer-to-array-to-slice conversion forms a view over that temporary.
+Each evaluation initializes a new temporary, which remains alive through the
+innermost lexical block containing the expression. The resulting slice does
+not extend that lifetime.
 
 ```ryo
 type Cell struct { value i32 }
@@ -80,8 +89,9 @@ dereference before taking its address and has the same requirements as `*p`.
 The static checking behavior is defined in
 [Undefined Behavior and Optimization](undefined-behavior-and-optimization.md).
 
-No implicit conversion changes a pointer into a slice or a slice into a
-pointer. The explicit slice construction conversion is defined below.
+There is no general implicit conversion between pointer and slice types. The
+specific conversion from a pointer to a fixed-size array to a slice is defined
+below.
 
 `[]T` is a non-owning view of a contiguous sequence of `T` values. A slice
 contains a pointer and a logical length. It does not contain an allocator
@@ -124,6 +134,57 @@ begins at `pointer`.
 The pointer operand must have static type `*T`. The length operand must have
 static type `usize`.
 
+In a type-compatibility context whose expected type is `[]T`, a value of type
+`*[N]U` implicitly converts to a slice of type `[]T` when `U` and `T` are
+equivalent after alias normalization. This applies wherever ordinary type
+compatibility is checked, including initialization, assignment, call arguments,
+and return values. The conversion creates the same non-owning view as
+`[]T(pointer_to_first_element, N)`: it preserves the array's base address and
+uses its fixed element count. It does not copy the array, transfer ownership,
+or extend the array's lifetime. The implicit conversion is limited to this
+pointer-to-array and slice element-type match; it is not a conversion from an
+array value or a general pointer-to-slice conversion.
+
+For `N > 0`, the resulting view covers all `N` array elements and must satisfy
+the ordinary slice construction requirements, including initialization of
+elements when required for `T`. For `N == 0`, no element address is formed;
+the conversion yields a zero-length slice using the suitably aligned base
+address of the array. A slice that refers to array storage is valid only while
+that array remains alive. A zero-length slice and a slice of zero-sized
+elements require no backing storage and follow the exceptions below.
+
+Slices can view a named array through its address or an array literal through
+its temporary address:
+
+```ryo
+var values [_]i32 = [_]i32{10, 20, 30};
+var items []i32 = &values;
+var literal_items []i32 = &[_]i32{10, 20, 30};
+```
+
+Here `&values` has type `*[3]i32` and is implicitly converted to `[]i32`;
+`items` has length three and refers to `values`' storage. The array elements
+are initialized and contiguous, so the slice construction requirements hold.
+The conversion does not copy the array or extend its lifetime. The equivalent
+explicit construction is `[]i32(&values[0], values.len)`.
+`literal_items` views a temporary array and is valid only within the block that
+contains its initialization.
+
+Returning a slice whose backing array is a local does not extend that array's
+lifetime:
+
+```ryo
+func dangling() []i32 {
+    var values [_]i32 = [_]i32{10, 20, 30};
+    return &values;
+}
+```
+
+After `dangling` returns, the returned slice refers to a destroyed array. Any
+use of that slice is undefined behavior. In `-check-unsafe` mode, the escape
+must be rejected or guarded by a valid lifetime check according to the safety
+rules.
+
 The conversion does not allocate, initialize, or release storage.
 
 For a non-zero-sized element type `T` and `length > 0`, the memory region
@@ -146,16 +207,19 @@ be null when null is a valid, suitably aligned `*T` value. Invalid pointer
 representations and non-null misaligned values are not made valid by zero
 length.
 
-The conversion does not extend the lifetime of referenced storage. For a
-non-zero-sized element type with nonzero length, violating pointer validity,
-alignment, initialization, region-size, or address-calculation requirements
-is undefined behavior. For a zero-sized element type, only the non-null
+The conversion does not extend the lifetime of referenced storage. A slice
+with nonzero length and non-zero-sized elements is valid only while its entire
+backing region is alive. Once that region's lifetime ends, any use of the
+dangling slice is undefined behavior, including copying or passing its
+descriptor, reading its fields, indexing it, or taking an element address.
+Retaining the slice descriptor does not extend the region's lifetime. For a
+zero-sized element type, no backing storage is required and only the non-null
 pointer alignment requirement applies. For zero length, the pointer-value
 validity and alignment requirements above apply, but no object or allocation
 association is required.
 
-Other valid implicit conversions must preserve the value's pointer or slice
-category.
+All other valid implicit conversions must preserve the value's pointer or
+slice category.
 
 `*[]T` is also distinct from `[]T` and is not implicitly converted. Accessing
 `items.ptr` explicitly produces `*T`; taking the address of `items[index]`

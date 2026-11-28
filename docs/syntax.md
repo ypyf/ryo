@@ -26,7 +26,10 @@ variant. Its visibility is defined in
 identifier ::= letter { letter | digit | "_" }
 letter     ::= "A".."Z" | "a".."z" | "_"
 digit      ::= "0".."9"
-int_lit    ::= digit { digit }
+int_lit    ::= decimal_lit | hexadecimal_lit | binary_lit
+decimal_lit ::= digit { digit }
+hexadecimal_lit ::= "0x" hex_digit { hex_digit }
+binary_lit ::= "0b" ("0" | "1") { "0" | "1" }
 bool_lit   ::= "true" | "false"
 nil_lit    ::= "nil"
 unit_lit   ::= "(" ")"
@@ -36,10 +39,12 @@ escape     ::= "\\" ( "\\" | '"' | "n" | "r" | "t" | "0" | "x" hex_digit hex_dig
 hex_digit  ::= digit | "A".."F" | "a".."f"
 ```
 
-Identifiers are case-sensitive. Integer literals use decimal notation and have
-no fixed lexical range; constant semantics check their value after a target
-primitive type is selected. The source text of a string literal is UTF-8 and
-supports `\\`, `\"`, `\n`, `\r`, `\t`, `\0`, and `\xHH` escapes. The `\xHH`
+Identifiers are case-sensitive. Integer literals use decimal, hexadecimal,
+or binary notation and have no fixed lexical range. Their exact values,
+contextual typing, and default type are defined in
+[Integer Constants](integer-constants.md). The source text of a string literal
+is UTF-8 and supports `\\`, `\"`, `\n`, `\r`, `\t`, `\0`, and `\xHH` escapes.
+The `\xHH`
 escape contributes the single byte whose value is the hexadecimal number
 `HH`. The resulting value's byte and storage semantics are defined in [String
 and Byte Storage](string-and-byte-storage.md).
@@ -77,18 +82,39 @@ independent of line breaks.
 ### 3.1 Type Expressions
 
 ```ebnf
-type_expr      ::= named_type | pointer_type | slice_type | unit_type | function_type | self_type
+type_expr      ::= named_type | pointer_type | slice_type | array_type | unit_type | function_type | self_type
 named_type     ::= qualified_name [ "[" type_arg_list "]" ]
 self_type      ::= "Self"
 qualified_name ::= identifier [ "." identifier ]
 pointer_type   ::= "*" type_expr
 slice_type     ::= "[" "]" type_expr
+array_type     ::= "[" expression "]" type_expr
+inferred_array_type ::= "[" "_" "]" type_expr
 unit_type      ::= "(" ")"
-type_arg_list  ::= type_expr { "," type_expr }
+type_arg_list  ::= generic_argument { "," generic_argument }
+generic_argument ::= type_expr | expression
 ```
 
 `*T` is a pointer type. The pointee may itself be a compound type, for
-example `*[]T`. Primitive and built-in names are listed in
+example `*[]T`. `[]T` is a slice type and `[N]T` is a fixed-size array type.
+`[_]T` is an inferred-length array form, not a `type_expr` or a distinct array
+type. It is permitted only in an array literal or in a `var` declaration that
+has an initializer; all other type positions require an explicit length
+expression. In this syntactic position, `_` is the length placeholder; it is
+not resolved as an identifier. A standalone `_` is not a valid array-length
+expression; the parser recognizes it as `inferred_array_type` only in the two
+productions that permit length inference and rejects it in `array_type`.
+Generic arguments are interpreted according to the corresponding parameter
+kind: a type parameter takes a `type_expr`; a value parameter takes an
+`expression` that must satisfy its constant-expression rules. A bare identifier
+may be either form; the parser preserves the ambiguous source form for type
+checking to resolve against the declared parameter kind. Array lengths use the
+same expression grammar. Type checking determines whether an expression is a
+valid integer or Boolean constant expression; calls and expressions depending
+on runtime values are rejected in a constant position.
+See [Type System Specification](semantic.md) and
+[Fixed-Size Arrays](fixed-arrays.md) for their semantics. Primitive and
+built-in names are listed in
 [Core Environment](core-environment.md); standard library types are exported
 by the modules listed in [Standard Library](standard-library.md).
 An imported declaration may be named with `alias.Name`; import qualification
@@ -123,6 +149,14 @@ embedded_interface ::= qualified_name [ "[" type_arg_list "]" ] ";"
 field_decl      ::= [ "private" ] identifier type_expr
 variant_decl    ::= identifier [ "(" type_expr ")" ]
 ```
+
+A parameter constraint that resolves to an interface declares a type
+parameter, as in `T: Reader`. A constraint that resolves to a built-in integer
+or `bool` type declares a constant parameter, as in `N: u8` or `B: bool`;
+aliases to these built-in types are also accepted. This distinction is determined by
+semantic name resolution, not by spelling. Other constraint types are invalid.
+Generic argument lists may mix types and constants in declaration order, for
+example `Buffer[i32, 12, true]`.
 
 The declaration forms include a new named type (`type Name Existing`), an
 alias (`type Name = Existing`), a parameterized alias, a structure, an enum,
@@ -198,10 +232,12 @@ type_list       ::= type_expr { "," type_expr }
 
 A method is a top-level declaration written `func Type.method(...) { ... }`.
 The named type before the dot owns the method and must be declared in the same
-module. A method on a parameterized type binds one identifier per owner type
-parameter, in order, as in `func Box[T].get(...)`. Those identifiers are
-available in the method signature and body; they are the owner's type
-parameters, not a second list of method type parameters. A method cannot
+module. A method on a parameterized type binds one identifier per owner
+parameter, in order, as in `func Box[T].get(...)`. The identifiers bind the
+owner's declared parameters positionally and inherit each parameter's kind;
+they may therefore name an integer or Boolean constant parameter as well as a
+type parameter. They are available in the method signature and body, and are
+not a second list of method type parameters. A method cannot
 declare type parameters after its name. The method has ordinary explicit
 parameters. In method declarations, `self` is an ordinary parameter name.
 Methods can be called as `Type.method(args)` or `value.method(args)`. The value
@@ -237,8 +273,8 @@ Omitting `uses` on a function, method, or function type and writing `uses []`
 are equivalent: both declare an empty effect bound.
 
 An `extern func` declaration has no type parameter list or body and ends with
-`;`. Its parameter and result types are concrete. It is not syntactic sugar
-for a Ryo function body. Its native symbol, visibility, effect contract,
+`;`. Its parameter and result types are concrete. It does not define or expand
+to a Ryo function body. Its native symbol, visibility, effect contract,
 and ABI requirements are defined in
 [External Functions](external-functions.md).
 
@@ -305,6 +341,8 @@ statement          ::= local_decl ";"
                      | return_stmt ";"
 local_decl         ::= identifier ":=" expression
 var_decl           ::= "var" identifier type_expr [ "=" expression ]
+                     | "var" identifier "=" expression
+                     | "var" identifier inferred_array_type "=" expression
 assignment         ::= expression "=" expression
 if_stmt            ::= "if" expression [ "case" enum_pattern ] block
                        [ "else" ( if_stmt | block ) ]
@@ -319,15 +357,21 @@ enum_pattern       ::= named_type "." identifier
 The grammar has no `default` case or fallthrough statement. Patterns are not
 general expressions.
 
-`var name Type = expression` declares a local with an explicit type and
-initializer. `var name Type` declares a local with an explicit type and no
-initializer. Reading an uninitialized local or subobject has the behavior
-specified in [Undefined Behavior and Optimization](undefined-behavior-and-optimization.md).
-`name := expression` remains the local declaration form whose type is inferred
-from its initializer. The assignment grammar parses an expression on the left;
-semantic checking requires an assignable location, including a variable,
-field, pointer dereference, or slice element. Parsing does not determine
-addressability from a restricted spelling of the left operand.
+`var name = expression` is the standard inferred local declaration. Its type
+is inferred from the initializer under the ordinary inference and defaulting
+rules. `name := expression` is an alternate spelling defined to be equivalent
+to `var name = expression`; its meaning is the meaning of that declaration.
+`var name Type = expression` declares a local
+with an explicit type and initializer. For the separate form `var name [_]T =
+expression`, the initializer's fixed-array type supplies the omitted length
+and must have element type `T`. `var name Type` declares a local with an
+explicit type and no initializer. Reading an uninitialized local or subobject
+has the behavior specified in
+[Undefined Behavior and Optimization](undefined-behavior-and-optimization.md).
+The assignment grammar parses an expression on the left; semantic checking
+requires an assignable location, including a variable, field, pointer
+dereference, or slice element. Parsing does not determine addressability from
+a restricted spelling of the left operand.
 
 ## 5. Expressions
 
@@ -360,10 +404,13 @@ primary          ::= int_lit
                    | slice_conversion
                    | qualified_name [ "[" type_arg_list "]" ]
                    | struct_literal
+                   | array_literal
                    | resume_expr
                    | "(" expression ")"
 argument_list    ::= expression { "," expression } [ "," ]
 struct_literal   ::= named_type "{" [ field_init { "," field_init } [ "," ] ] "}"
+array_literal    ::= ( array_type | inferred_array_type )
+                     "{" [ expression { "," expression } [ "," ] ] "}"
 slice_conversion ::= "[" "]" type_expr "(" expression "," expression ")"
 field_init       ::= identifier ":" expression
 handler_group    ::= "{" expression { "," expression } [ "," ] "}"
@@ -416,7 +463,9 @@ parameter in the same position, as in `sizeof(T)`.
 
 The dot selector spells field access, method selection, and qualified enum
 variant selection. Semantic analysis resolves the leftmost expression to
-determine which form applies.
+determine which form applies. For a fixed-array base, `.len` selects the
+array's type-level length as a `usize` value; for a slice base, `.len` selects
+the runtime length field.
 
 The source forms `value.method(args)` and `p.field` when `p` is a pointer
 require resolved types or declarations before their implied operations can be
@@ -443,6 +492,11 @@ and slice behavior, including field-selection auto-dereference, is defined in
 structure literal. A bare `T{...}` is still a value expression: if a method's
 first parameter is `*T`, `T{...}.method()` does not implicitly take its
 address. Write `(&T{...}).method()` instead.
+`&[N]T{...}` and `&[_]T{...}` take the address of an anonymous temporary
+initialized from the array literal and produce `*[N]T`; the inferred length
+is determined by the literal's element count. This pointer can implicitly
+convert to `[]T` where a slice is expected, as defined in
+[Pointers and Slices](pointers-and-slices.md).
 `ptr_cast[*T](pointer)` is the built-in explicit conversion to pointer type
 `*T`.
 

@@ -1,0 +1,156 @@
+# Ryo Fixed-Size Arrays
+
+## Array Types
+
+`[N]T` is a fixed-size array containing exactly `N` values of type `T`.
+`N` is an integer constant expression whose value must be nonnegative and
+representable as `usize` on the selected target. The element type is complete.
+An array value owns storage for exactly its `N` elements. The elements are
+contiguous and stored inline as part of the array value; the storage is not a
+separate heap allocation. A pointer refers to an object without owning it, and
+a slice is a non-owning view over referenced storage. Copying a pointer or
+slice does not copy or take ownership of that storage.
+
+Array types are structural: `[N]T` and `[M]U` are equivalent exactly when
+`N` and `M` have the same normalized value and `T` and `U` are equivalent
+after alias normalization. A generic array type is distinct for each length
+and element type. Arrays break no by-value representation cycle; a structure
+containing an array contains all of its elements inline. A pointer or slice
+can be used to break such a cycle.
+
+The total storage size `N * sizeof(T)` and its alignment follow the selected
+target layout. A layout whose size or required alignment cannot be represented
+is rejected. For `N == 0`, the array has zero elements and zero storage size;
+it still has the alignment of `T`. A zero-length array performs no element
+access.
+
+## Construction and Values
+
+An array literal has the form `[N]T{e0, ..., eN-1}`. It evaluates its element
+expressions once each, from left to right, and initializes the corresponding
+elements. The number of expressions must equal `N`; each expression must have
+type `T`. If `N` is symbolic, the literal generates an equality requirement
+between `N` and its number of elements; that requirement must hold after
+substitution. `[0]T{}` constructs the unique zero-element array value. An
+array literal does not allocate heap storage.
+
+An array literal may use `[_]T{e0, ..., eM-1}` to infer its length from the
+number `M` of element expressions. Its type is `[M]T`; the empty literal
+`[_]T{}` has type `[0]T`. Element expressions are still checked against `T`
+and evaluated in source order. `_` is only a length-inference marker here; it
+does not occur in the resulting type.
+
+An array literal is the only direct array construction form. A variable,
+field, or parameter may also receive an array value by assignment, copy, or
+function return according to the ordinary value rules. There is no implicit
+zero-fill construction: `var x [N]T` creates storage without initializing its
+elements, and reading any element before that element is initialized is
+undefined behavior.
+
+Applying `&` directly to an array literal initializes it in an anonymous
+temporary array and produces a pointer to the complete array type. The
+temporary follows the literal's element evaluation order and the address-taken
+temporary lifetime defined in [Pointers and Slices](pointers-and-slices.md).
+This permits the pointer-to-array-to-slice conversion without copying the
+array.
+
+A local declaration may infer its array length from an initializer by writing
+`var x [_]T = initializer`. The initializer must have a fixed-array type with
+element type `T`; its length becomes the declared type's length. This supports
+both a concrete initializer such as `[3]T{...}` and an initializer whose array
+length is symbolic in an enclosing generic declaration. If the initializer
+does not have a fixed-array type with the required element type, the
+declaration is ill-typed. The marker is invalid without an initializer because
+there is no value from which to determine the length. This is direct length
+matching; the compiler does not solve an arithmetic equation backward.
+
+The inferred-length form is limited to array literals and initialized local
+`var` declarations. Array types in fields, parameters, results, generic
+arguments, aliases, and other type positions require an explicit length.
+
+Array values are copied by value. Each copy owns its own element storage and
+contains a copy of every element. If an element is itself a pointer or slice,
+copying the array copies that reference value only; it does not copy or take
+ownership of the referenced object or storage. Parameters, results, locals,
+and fields may have array types. A nested array's element storage is owned as
+part of the containing value.
+
+An array may be declared without an initializer under the ordinary local
+declaration rule. Its elements are independently addressable subobjects.
+Reading an element before that element has been initialized is undefined
+behavior, subject to the checking rules in
+[Undefined Behavior and Optimization](undefined-behavior-and-optimization.md).
+
+## Access
+
+For an array value or an expression whose type is `[N]T`, `array.len` yields
+the number of elements `N` as a compile-time `usize` constant determined by
+the array type. It is available for
+zero-length arrays and for arrays whose elements have not been initialized.
+In a generic context the result is the symbolic length parameter and becomes
+concrete when the generic instance is substituted. This selector does not
+conflict with a structure field named `len`; its meaning is selected from the
+resolved base type. A pointer to an array follows the ordinary implicit
+pointer dereference rules for selectors.
+
+The length comes from the array type, so it is available without reading or
+initializing any element. In a
+constant-expression context, the base is typechecked but not evaluated; this
+lets the constant participate in every context that accepts a compile-time
+integer constant. Outside such a context, the base expression is evaluated
+exactly once to preserve its ordinary evaluation effects. If it is a location,
+the location is formed without reading the array value or its elements; if it
+is a value expression, its array value is evaluated and discarded.
+
+Indexing an array evaluates the array and index once, in that order. The index
+must have an integer type and satisfy `0 <= index < N`; the comparison does not
+truncate the index. A negative or out-of-range index has the checked runtime
+failure behavior defined for indexed access. An in-bounds read or write accesses
+the corresponding element and follows its initialization and type rules.
+
+Taking the address of an in-bounds element produces `*T` and follows ordinary
+pointer validity and lifetime rules. An array value does not convert directly
+to a slice. A pointer to an array, `*[N]T`, converts implicitly to `[]T` in a
+context that expects that slice type; the result views the array's elements
+and has length `N`. The conversion's storage, initialization, and lifetime
+requirements are the slice requirements in [Pointers and Slices](pointers-and-slices.md).
+For `N == 0`, the conversion produces a zero-length slice without taking the
+address of an element.
+
+An element of a zero-sized type is still a logical array element. Taking its
+address produces an aligned pointer to that logical element, valid only while
+the containing array is alive; distinct elements need not have distinct
+addresses. Such an element may be read or written when initialized, subject to
+the ordinary rules for zero-sized objects.
+
+For `N == 0`, no element index is in bounds and taking the address of a first
+element is invalid. A zero-length slice may still be formed with a valid
+`*T` value and length zero, including `[]T(nil, 0)` when `nil` is a valid
+pointer of type `*T`. Taking `&x` for `x: [0]T` produces `*[0]T`, not `*T`.
+
+Arrays are equality-comparable exactly when their element type is
+equality-comparable. `a == b` compares corresponding elements from first to
+last and is true only when every element compares equal; `a != b` is its
+logical negation. Equality reads every element and therefore requires every
+element to be initialized; it does not read padding bytes. Arrays have no ordering
+operators. An array containing a slice is therefore not equality-comparable.
+
+`print` formats an array as `[v0, v1, ...]`, using the format of each element
+and preserving element order. The empty array prints as `[]`. Formatting an
+array reads every element and therefore requires every element to be
+initialized.
+
+Arrays passed as parameters or returned as results use the ordinary aggregate
+value ABI selected for the target. The language guarantees contiguous inline
+elements and value-copy semantics, but does not expose the target-specific
+register, stack, or indirect-result classification.
+
+## Integer Constant Expressions
+
+An array length is a compile-time integer constant expression. Its allowed
+forms and evaluation are defined in [Integer Constants](integer-constants.md).
+Its nonnegative `usize` range and layout validity are part of the
+`ValidArrayLength` requirement in
+[Type System Specification](semantic.md#constant-argument-obligations).
+Generic inference for array lengths follows the direct structural matching
+rules in [Type System Specification](semantic.md#generic-argument-inference).

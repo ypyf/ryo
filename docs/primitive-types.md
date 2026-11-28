@@ -36,14 +36,14 @@ The core environment provides these primitive types:
 | Type | Valid values | Required semantic facts |
 | --- | --- | --- |
 | `bool` | `true` and `false` only | Boolean operators and conditions accept this type; every stored value must be the byte `0` or `1`, and no other bit pattern is a valid `bool`. |
-| `i8` | signed 8-bit integers | Decimal integer literals, arithmetic, comparison, and conversion rules use the signed 8-bit domain. |
-| `i16` | signed 16-bit integers | Decimal integer literals, arithmetic, comparison, and conversion rules use the signed 16-bit domain. |
-| `i32` | signed 32-bit integers | Decimal integer literals, arithmetic, comparison, and conversion rules use the signed 32-bit domain. |
-| `i64` | signed 64-bit integers | Decimal integer literals, arithmetic, comparison, and conversion rules use the signed 64-bit domain. |
-| `u8` | unsigned 8-bit integers | Decimal integer literals, arithmetic, comparison, and conversion rules use the unsigned 8-bit domain. |
-| `u16` | unsigned 16-bit integers | Decimal integer literals, arithmetic, comparison, and conversion rules use the unsigned 16-bit domain. |
-| `u32` | unsigned 32-bit integers | Decimal integer literals, arithmetic, comparison, and conversion rules use the unsigned 32-bit domain. |
-| `u64` | unsigned 64-bit integers | Decimal integer literals, arithmetic, comparison, and conversion rules use the unsigned 64-bit domain. |
+| `i8` | signed 8-bit integers | Arithmetic, comparison, and conversion rules use the signed 8-bit domain. |
+| `i16` | signed 16-bit integers | Arithmetic, comparison, and conversion rules use the signed 16-bit domain. |
+| `i32` | signed 32-bit integers | Arithmetic, comparison, and conversion rules use the signed 32-bit domain. |
+| `i64` | signed 64-bit integers | Arithmetic, comparison, and conversion rules use the signed 64-bit domain. |
+| `u8` | unsigned 8-bit integers | Arithmetic, comparison, and conversion rules use the unsigned 8-bit domain. |
+| `u16` | unsigned 16-bit integers | Arithmetic, comparison, and conversion rules use the unsigned 16-bit domain. |
+| `u32` | unsigned 32-bit integers | Arithmetic, comparison, and conversion rules use the unsigned 32-bit domain. |
+| `u64` | unsigned 64-bit integers | Arithmetic, comparison, and conversion rules use the unsigned 64-bit domain. |
 | `isize` | signed integer with the target pointer width | Its width is the selected target's pointer width. |
 | `usize` | unsigned integer with the target pointer width | Its width is the selected target's pointer width. |
 | `string` | defined in [String and Byte Storage](string-and-byte-storage.md) | Core primitive identity and storage representation. |
@@ -53,17 +53,9 @@ definition. No integer primitive is an alias of another integer primitive.
 
 ### 2.1 Integer Literals and Arithmetic
 
-Integer constants are untyped and represent exact mathematical integer values.
-An integer constant remains untyped when it is used in a constant expression
-whose operands are all untyped integer constants. Such constant expressions
-are evaluated exactly and do not overflow.
-
-The minus sign remains a unary operator in source syntax. During constant
-expression normalization, the sign and decimal digits are combined before
-type assignment and evaluated as one arbitrary-precision signed constant. The
-normalized constant value therefore represents the complete value. Thus
-`-9223372036854775808` is one signed constant for range checking against
-`i64`; it is not first evaluated as a positive `i64` literal and then negated.
+Integer literal categories, contextual typing, constant evaluation, defaulting,
+and conversion from untyped values are specified in
+[Integer Constants](integer-constants.md).
 
 For an integer type with width `N`, addition, subtraction, and multiplication
 produce the unique result modulo `2^N`. Signed results use the corresponding
@@ -85,49 +77,23 @@ operands are unsigned, they compare their unsigned values. A comparison
 between a signed and an unsigned integer requires an explicit conversion; no
 implicit common integer type is selected.
 
-When an untyped integer constant is used as an operand of a binary integer
-operation with a typed integer operand, the constant is implicitly converted to
-the type of the typed operand. The constant must be representable by that type.
-The same contextual conversion applies when generic constraint solving selects
-the operand type; the conversion is delayed until the enclosing expression's
-constraints have been solved.
-
 If both operands have typed integer types, their types must be identical.
 Otherwise, an explicit conversion is required.
 
-When an untyped integer constant is used in a context requiring a specific
-integer type, including a type selected by generic constraint solving, it is
-converted to that type if its value is representable. Otherwise, the program
-is rejected at compile time. The context must select one concrete type; no
-implicit least-common or widening integer type is introduced.
-
-When no context determines an integer type after local constraint solving, an
-untyped integer constant defaults to `isize`. Integer constants retain
-arbitrary precision until this defaulting or another context assigns a
-concrete integer type. The constant must be representable by that type.
-
-Shift expressions have separate typing rules. The left operand determines the
-result type when it is typed. An untyped left operand remains an untyped exact
-integer when the shift count is an untyped non-negative constant; the result is
-then typed by its surrounding context or defaults to `isize` when no context
-exists. A typed left operand accepts an integer shift count, including an
-untyped constant that is representable as a non-negative shift count. A
-negative constant shift count is a compile-time error; a negative runtime
-shift count invokes `panic()`. A shift count greater than or equal to the
-operand width is permitted and produces the result specified below.
+Shift result typing and runtime behavior follow the left operand's integer
+type. Constant shift counts and untyped operands follow
+[Integer Constants](integer-constants.md). A negative runtime shift count
+invokes `panic()`. A shift count greater than or equal to the operand width is
+permitted and produces the result specified below.
 
 For example:
 
 | Expression | Result |
 | --- | --- |
-| `var x u8 = 1 + 2` | Legal; `x` has type `u8` |
-| `var x u8 = 200 + 100` | Compile-time error; `300` is not representable by `u8` |
-| `var a u8 = 10; b := a + 2` | Legal; `b` has type `u8` |
-| `var a i32 = 10; b := a + 2` | Legal; `b` has type `i32` |
-| `var a i32 = 10; var b u8 = a + 2` | Compile-time error; both operands are typed differently |
-| `var a u8 = 10; var b i32 = 20; c := a + b` | Compile-time error; both operands are typed differently |
-| `x := 1 + 2` | Legal; `x` has the default type `isize` |
-| `value := identity[i32](7); expect_eq(7, value)` | Legal when the equality constraint selects `i32` for the untyped expected constant |
+| `var a u8 = 10; var b = a + 2` | Legal; `b` has type `u8` |
+| `var a i32 = 10; var b = a + 2` | Legal; `b` has type `i32` |
+| `var a i32 = 10; var b u8 = a + 2` | Compile-time error; both operands have different types |
+| `var a u8 = 10; var b i32 = 20; var c = a + b` | Compile-time error; both operands have different types |
 
 An explicit conversion from an integer primitive of width `M` to an integer
 primitive of width `N` converts the source bit pattern to the target width.

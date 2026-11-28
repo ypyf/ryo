@@ -54,8 +54,12 @@ access an inactive payload.
 ### 2.2 Local Initialization
 
 `var name Type` creates a local with storage and a known type, but leaves its
-value uninitialized. `var name Type = expression` and `name := expression`
-initialize the local only after the initializer completes normally.
+value uninitialized. `var name = expression` initializes the local only after
+the initializer completes normally. The alternate spelling
+`name := expression` has the same initialization behavior because it is
+defined to be equivalent to that form.
+`var name Type = expression` also initializes the local after its initializer
+completes normally.
 Assignment to a whole local initializes it only after the destination and
 right-hand side have been evaluated and the write occurs. For a structure
 local, assigning one field initializes
@@ -115,7 +119,8 @@ The language has only the following undefined behavior. Any source operation not
 Pointer access or slice construction that violates the validity, layout,
 alignment, initialization, provenance, region-size, or lifetime requirements
 in [Pointers and Slices](pointers-and-slices.md) is undefined behavior. Checked
-index bounds failures have the defined panic behavior instead.
+index bounds failures have the defined panic behavior instead. This includes
+using a slice after the lifetime of its backing region has ended.
 
 ### 3.2 Corrupt Runtime Representation
 
@@ -182,6 +187,15 @@ Conditional generic proof facts may be used only after their assumptions are
 validated. Unknown facts do not constitute proofs. External calls invalidate
 affected pointer facts conservatively unless a justified contract provides
 more precise behavior; type checking alone does not certify a native body.
+
+For a slice with nonzero length and non-zero-sized elements,
+`-check-unsafe` must establish that its backing region remains live whenever
+the slice value is used. The compiler may prove this from tracked storage
+lifetimes or use a runtime liveness check when it has the required lifetime
+information. A failed runtime check terminates with a runtime-fatal error. If
+neither a proof nor a valid runtime check can be established, the use is a
+compile-time error in this mode. Zero-length slices and slices of zero-sized
+elements do not require backing storage.
 
 For local values and aggregate subobjects, `-check-unsafe` requires every read
 to be proven initialized or guarded by a runtime initialization check. The

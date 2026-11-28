@@ -50,11 +50,17 @@ func read() i32 uses [State[i32]] {
 }
 ```
 
-Effect type arguments follow ordinary type-parameter rules. `State[i32]` and
-`State[string]` are distinct effect instantiations. An operation call checks
-the declared argument and result types after substitution. An effect name is
-not a value type or an ordinary interface constraint. An effect has at least
-one operation, and operation names within it are unique.
+Effect generic arguments follow the ordinary generic-parameter rules. An
+effect may declare type parameters and integer or Boolean constant parameters;
+its ordered arguments, including normalized constant values, are part of the
+effect instantiation identity. `State[i32]` and `State[string]` are distinct
+effect instantiations, and `Flags[true]` and `Flags[false]` are distinct as
+well. An operation call checks the declared argument and result types after
+all effect and operation arguments have been substituted. Constant arguments
+used in an operation signature are checked as constant expressions and may be
+inferred from matching signature types such as `[N]T`. An effect name is not a
+value type or an ordinary interface constraint. An effect has at least one
+operation, and operation names within it are unique.
 
 Omitting an operation's result type means `()`. Every operation remains
 resumable according to its declared result type; there is no separate
@@ -65,18 +71,26 @@ must still type-check. This applies equally to operations named `fail` and
 to ordinary operations.
 
 Effect identity is nominal. Each effect declaration introduces a distinct
-effect identity, and each concrete type-argument sequence produces a distinct
-instantiation of that identity. Two effects with identical operation
+effect identity, and each concrete ordered generic-argument sequence produces
+a distinct instantiation of that identity. Two effects with identical operation
 signatures are still different effects: a `uses` bound for one does not admit
 the other, and an operation selected from one is not an operation of the
 other. Effects have no implicit structural equivalence or subtyping relation.
 
-An operation may declare its own type parameters, independently of the type
-parameters of its enclosing effect. The operation type arguments are written
-after the operation name at the call site, as in `E.op[T](value)`. They use
-the same substitution, constraint checking, and monomorphization rules as
-generic functions and methods. The operation's concrete type arguments are
-part of its statically resolved signature and are available to its handler.
+An operation may declare its own type or integer/Boolean constant parameters,
+independently of the parameters of its enclosing effect. The operation generic
+arguments are written after the operation name at the call site, as in
+`E.op[T, 3](value)`. They use the same substitution, constant-expression,
+constraint checking, inference, and monomorphization rules as generic
+functions and methods. The operation's concrete arguments are part of its
+statically resolved signature and are available to its handler. A generic
+handler operation corresponds to the effect operation's parameter list by
+position and kind. Integer constant parameters must have the same declared
+integer type. For each type parameter, every constraint required by the
+handler operation must be implied by the corresponding effect-operation
+constraint; the handler may not impose a stronger requirement on callers.
+After positional substitution, parameter types, result types, and variadic
+status must match exactly.
 
 The following productions extend the Ryo grammar. `type_params`,
 `type_arg_list`, `method_owner`, `parameter_list`, `return_type`, `expression`, and `block`
@@ -124,9 +138,9 @@ handler environment; all entries become active together before the body runs.
 Each evaluated value remains available throughout the handler expression, and
 its handlers use ordinary receiver passing rules. For an operation of `E`, a
 handler entry matches `E` when its static receiver type has handler declarations
-with the same names, parameter types, and variadic status as every operation
-of `E` after effect type arguments and operation type arguments have been
-substituted. Handler
+with the same names, parameter types, result types, and variadic status as
+every operation of `E` after effect arguments and operation arguments have
+been substituted. Handler
 matching is structural: a receiver does not name or declare an effect that it
 implements. One receiver can therefore match several nominally distinct
 effects when their required handler operation sets are compatible. This
