@@ -174,10 +174,11 @@ The core environment provides primitive declarations as predeclared core
 declarations. A primitive is available without an import and uses the ordinary
 type-name syntax.
 
-Source declarations participate in ordinary name lookup. If a source program
-declares a type with the same spelling as a core primitive, that source
-declaration is selected in that scope and is an ordinary user-defined type. It
-does not inherit the primitive's value domain, operators, or layout.
+Source declarations participate in ordinary name lookup. A source type may use
+the same spelling as a core primitive; it then has an independent nominal
+identity and uses the source declaration's representation and type rules. The
+source type does not inherit the primitive's value domain, operators, or layout,
+and the core primitive identity remains unchanged.
 
 ```ryo
 type i32 struct {
@@ -186,17 +187,16 @@ type i32 struct {
 ```
 
 This is an ordinary structure declaration with the same spelling as a core
-declaration. After it is selected by lookup, `i32` denotes the structure in
-that scope; it does not denote the core integer type.
+declaration. Within that module, unqualified `i32` denotes the structure; the
+core integer remains a separate declaration with its own identity and rules.
 
 The core declaration supplies the primitive's semantic definition. A primitive
 is a terminal value definition rather than a composite source definition.
 
-There is currently no qualified `core::` path in the source syntax. A source
-declaration that shadows a primitive name therefore makes the core declaration
-inaccessible by that name in the shadowed scope. A different scope can still
-resolve the core declaration when ordinary name lookup does not encounter the
-shadowing declaration.
+The source language currently provides no qualified path for selecting the core
+declaration from a scope containing a same-spelled source type. A different
+scope can resolve the core primitive when ordinary lookup selects the core
+declaration.
 
 ## 4. Compiler Data for a Resolved Primitive
 
