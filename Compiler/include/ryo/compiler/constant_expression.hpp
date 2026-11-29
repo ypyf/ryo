@@ -19,7 +19,7 @@ struct ConstantIntegerType {
     [[nodiscard]] bool converts_to(const ConstantIntegerType &target) const
     {
         return is_signed == target.is_signed ? bits <= target.bits
-            : !is_signed && target.is_signed && bits < target.bits;
+                                             : !is_signed && target.is_signed && bits < target.bits;
     }
     [[nodiscard]] static std::optional<ConstantIntegerType> common(
         ConstantIntegerType left, ConstantIntegerType right)
@@ -34,8 +34,8 @@ struct ConstantIntegerType {
             left.pointer_sized = false;
             return left;
         }
-        for (const auto width : {8U, 16U, 32U, 64U}) {
-            const ConstantIntegerType candidate {width, true, false};
+        for (const auto width : { 8U, 16U, 32U, 64U }) {
+            const ConstantIntegerType candidate { width, true, false };
             if (left.converts_to(candidate) && right.converts_to(candidate))
                 return candidate;
         }
@@ -77,6 +77,7 @@ struct ConstantExpression {
         ScalarOperator operation, ConstantExpression left, ConstantExpression right);
     [[nodiscard]] bool operator==(const ConstantExpression &other) const;
     [[nodiscard]] std::string canonical() const;
+    [[nodiscard]] std::string identity() const;
 };
 
 using ConstantBindings = std::unordered_map<std::uint32_t, ConstantExpression>;

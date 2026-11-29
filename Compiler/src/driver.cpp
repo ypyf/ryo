@@ -818,21 +818,30 @@ CompileResult Driver::compile(const CompileOptions &options) const
     if (options.test_mode)
         lower_test_declarations(parsed_files, files, source_texts);
 
+    const auto located_diagnostic
+        = [&](std::string message, SourceSpan span, const std::vector<SourceSpan> &related) {
+              const auto locate = [&](std::string text, SourceSpan location) {
+                  const auto index = location.file_index;
+                  auto entry = error(std::move(text), index < files.size() ? files[index] : root, 0,
+                      0, index < source_texts.size() ? source_texts[index] : nullptr, location);
+                  set_source_location(entry);
+                  return entry;
+              };
+              auto entry = locate(std::move(message), span);
+              for (const auto &origin : related)
+                  entry.notes.push_back(
+                      locate("note: the same requirement also originates here", origin));
+              return entry;
+          };
     const auto semantic
         = TypeChecker { parsed_files, std::move(import_bindings), options.test_mode }.check();
     if (options.emit_hir)
         result.debug_output = dump_hir(semantic.hir_program);
     for (const auto &diagnostic : semantic.diagnostics) {
-        const auto file
-            = diagnostic.file_index < files.size() ? files[diagnostic.file_index] : root;
         auto span = diagnostic.span;
         span.file_index = diagnostic.file_index;
-        auto entry = error(diagnostic.message, file, 0, 0,
-            diagnostic.file_index < source_texts.size() ? source_texts[diagnostic.file_index]
-                                                        : nullptr,
-            span);
-        set_source_location(entry);
-        result.diagnostics.push_back(std::move(entry));
+        result.diagnostics.push_back(
+            located_diagnostic(diagnostic.message, span, diagnostic.related_origins));
     }
     if (!result.diagnostics.empty()) {
         return result;
@@ -893,9 +902,8 @@ CompileResult Driver::compile(const CompileOptions &options) const
     emit_stage(MirDumpStage::Initial);
     const auto mir_verification = MirVerifier { }.verify(mir);
     for (const auto &diagnostic : mir_verification.diagnostics) {
-        const auto file
-            = diagnostic.span.file_index < files.size() ? files[diagnostic.span.file_index] : root;
-        result.diagnostics.push_back(error(diagnostic.message, file));
+        result.diagnostics.push_back(
+            located_diagnostic(diagnostic.message, diagnostic.span, diagnostic.related_origins));
     }
     if (!result.diagnostics.empty()) {
         error_stage("generic-verification",
@@ -906,11 +914,8 @@ CompileResult Driver::compile(const CompileOptions &options) const
     }
 
     for (const auto &diagnostic : collect_monomorphized_mir(mir)) {
-        const auto index = diagnostic.span.file_index;
-        auto entry = error(diagnostic.message, index < files.size() ? files[index] : root, 0, 0,
-            index < source_texts.size() ? source_texts[index] : nullptr, diagnostic.span);
-        set_source_location(entry);
-        result.diagnostics.push_back(std::move(entry));
+        result.diagnostics.push_back(
+            located_diagnostic(diagnostic.message, diagnostic.span, diagnostic.related_origins));
     }
     if (!result.diagnostics.empty()) {
         error_stage("instance-collection");
@@ -919,13 +924,13 @@ CompileResult Driver::compile(const CompileOptions &options) const
 
     const auto concrete_verification = MirVerifier { }.verify(mir);
     for (const auto &diagnostic : concrete_verification.diagnostics) {
-        const auto file
-            = diagnostic.span.file_index < files.size() ? files[diagnostic.span.file_index] : root;
-        result.diagnostics.push_back(error(diagnostic.message, file));
+        result.diagnostics.push_back(
+            located_diagnostic(diagnostic.message, diagnostic.span, diagnostic.related_origins));
     }
     const auto concrete_analysis = verify_mir_analysis(mir, true);
     for (const auto &diagnostic : concrete_analysis.diagnostics)
-        result.diagnostics.push_back(error(diagnostic.message, root));
+        result.diagnostics.push_back(
+            located_diagnostic(diagnostic.message, diagnostic.span, diagnostic.related_origins));
     if (!result.diagnostics.empty()) {
         error_stage("concrete-verification");
         return result;
@@ -935,12 +940,12 @@ CompileResult Driver::compile(const CompileOptions &options) const
 
     const auto prepared_analysis = verify_mir_analysis(mir, true, true);
     for (const auto &diagnostic : prepared_analysis.diagnostics)
-        result.diagnostics.push_back(error(diagnostic.message, root));
+        result.diagnostics.push_back(
+            located_diagnostic(diagnostic.message, diagnostic.span, diagnostic.related_origins));
     const auto analyzed_verification = MirVerifier { }.verify(mir);
     for (const auto &diagnostic : analyzed_verification.diagnostics) {
-        const auto file
-            = diagnostic.span.file_index < files.size() ? files[diagnostic.span.file_index] : root;
-        result.diagnostics.push_back(error(diagnostic.message, file));
+        result.diagnostics.push_back(
+            located_diagnostic(diagnostic.message, diagnostic.span, diagnostic.related_origins));
     }
     if (!result.diagnostics.empty()) {
         error_stage("continuation-verification",

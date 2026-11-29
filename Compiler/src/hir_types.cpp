@@ -2,6 +2,7 @@
 #include <ryo/compiler/storage_layout.hpp>
 
 #include <algorithm>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace ryo::compiler {
@@ -56,10 +57,10 @@ std::vector<std::string> HIRTypeTable::validate() const
                     && type.array_length->integer.is_negative())))
             errors.push_back("array types require one element type and a nonnegative length");
         if (type.kind == HIRType::Kind::Common
-            && (type.arguments.size() < 2
+            && (type.arguments.size() != 2
                 || std::ranges::any_of(type.arguments,
                     [](const GenericArgument &argument) { return !argument.is_type(); })))
-            errors.push_back("common type requires at least two type operands");
+            errors.push_back("common type requires exactly two type operands");
         if ((type.kind == HIRType::Kind::Unit || type.kind == HIRType::Kind::Never
                 || type.parameter != 0)
             && !type.arguments.empty())
@@ -90,6 +91,11 @@ std::vector<std::string> HIRTypeTable::validate() const
 
 TypeId HIRTypeTable::intern(HIRType type)
 {
+    if (type.kind == HIRType::Kind::Inference) {
+        type.id = static_cast<TypeId>(records.size());
+        records.push_back(std::move(type));
+        return records.back().id;
+    }
     if (type.kind == HIRType::Kind::Pointer && !type.name.empty()) {
         auto pointee = type;
         pointee.kind = HIRType::Kind::Named;
@@ -99,56 +105,49 @@ TypeId HIRTypeTable::intern(HIRType type)
         pointer.span = type.span;
         type = std::move(pointer);
     }
-    if (type.kind == HIRType::Kind::Common && type.arguments.size() >= 2) {
-        std::vector<TypeId> operands;
-        const auto collect = [&](TypeId id, const auto &self) -> void {
-            id = resolve_alias(id);
-            if (records[id].kind == HIRType::Kind::Common)
-                for (const auto &argument : records[id].arguments)
-                    self(argument.type_id(), self);
-            else if (records[id].kind != HIRType::Kind::Never)
-                operands.push_back(id);
+    if (type.kind == HIRType::Kind::Common && type.arguments.size() == 2) {
+        auto left = resolve_alias(type.arguments[0].type_id());
+        auto right = resolve_alias(type.arguments[1].type_id());
+        if (left == right || records[right].kind == HIRType::Kind::Never)
+            return left;
+        if (records[left].kind == HIRType::Kind::Never)
+            return right;
+        const auto a = integer_type(left);
+        const auto b = integer_type(right);
+        if (a && b)
+            if (const auto common = ConstantIntegerType::common(*a, *b))
+                for (const auto &candidate : records)
+                    if (integer_type(candidate.id) == common)
+                        return resolve_alias(candidate.id);
+        // Absorption preserves both type identity and undefined computations.
+        // Rejoining either original operand cannot change a successful result.
+        const auto absorbs = [&](TypeId computation, TypeId operand) {
+            const auto &node = records[computation];
+            return node.kind == HIRType::Kind::Common
+                && (node.arguments[0].type_id() == operand
+                    || node.arguments[1].type_id() == operand);
         };
-        for (const auto &argument : type.arguments)
-            collect(argument.type_id(), collect);
-        if (operands.empty())
-            return type.arguments.front().type_id();
-        std::optional<ConstantIntegerType> integer;
-        bool compatible = true;
-        for (const auto operand : operands)
-            if (const auto value = integer_type(operand)) {
-                integer = integer ? ConstantIntegerType::common(*integer, *value) : value;
-                if (!integer) {
-                    compatible = false;
-                    break;
-                }
-            }
-        if (integer && compatible)
-            for (const auto &candidate : records)
-                if (integer_type(candidate.id) == integer) {
-                    std::erase_if(
-                        operands, [&](TypeId id) { return integer_type(id).has_value(); });
-                    operands.push_back(candidate.id);
-                    break;
-                }
-        std::ranges::sort(operands);
-        operands.erase(std::unique(operands.begin(), operands.end()), operands.end());
-        if (operands.size() == 1)
-            return operands.front();
-        type.arguments.clear();
-        for (const auto operand : operands)
-            type.arguments.emplace_back(operand);
+        if (absorbs(left, right))
+            return left;
+        if (absorbs(right, left))
+            return right;
+        if (left > right)
+            std::swap(left, right);
+        type.arguments = { GenericArgument { left }, GenericArgument { right } };
     }
-    const auto found = std::find_if(records.begin(), records.end(), [&](const HIRType &candidate) {
-        return candidate.kind == type.kind && candidate.symbol == type.symbol
-            && candidate.effect_declaration == type.effect_declaration
-            && candidate.parameter == type.parameter && candidate.arguments == type.arguments
-            && candidate.array_length == type.array_length
-            && ((type.symbol != 0 || type.effect_declaration != 0 || type.parameter != 0)
-                || candidate.name == type.name);
-    });
-    if (found != records.end())
-        return found->id;
+    std::vector<std::variant<TypeId, std::string>> arguments;
+    for (const auto &argument : type.arguments) {
+        if (argument.is_type())
+            arguments.emplace_back(argument.type_id());
+        else
+            arguments.emplace_back(argument.constant().identity());
+    }
+    NodeKey key { type.kind, type.symbol, type.effect_declaration, type.parameter,
+        type.symbol || type.effect_declaration || type.parameter ? std::string { } : type.name,
+        std::move(arguments),
+        type.array_length ? std::optional { type.array_length->identity() } : std::nullopt };
+    if (const auto found = nodes_.find(key); found != nodes_.end())
+        return found->second;
     const auto id = static_cast<TypeId>(records.size());
     HIRType record;
     record.kind = type.kind;
@@ -161,6 +160,7 @@ TypeId HIRTypeTable::intern(HIRType type)
     record.array_length = std::move(type.array_length);
     record.id = id;
     records.push_back(std::move(record));
+    nodes_.emplace(std::move(key), id);
     return id;
 }
 
@@ -194,32 +194,43 @@ TypeId HIRTypeTable::common_type(TypeId left, TypeId right)
     return intern(std::move(type));
 }
 
-std::optional<TypeId> HIRTypeTable::common_type_failure(TypeId id) const
+const TypeProperties &TypeAnalysis::inspect(TypeId id)
 {
-    std::unordered_set<TypeId> visited;
-    const auto dependent = [&](TypeId type, const auto &self) -> bool {
-        const auto &record = records[resolve_alias(type)];
-        if (record.parameter || (record.array_length && record.array_length->dependent()))
-            return true;
-        return std::ranges::any_of(record.arguments, [&](const GenericArgument &argument) {
-            return argument.is_type() ? self(argument.type_id(), self)
-                                      : argument.constant().dependent();
-        });
+    id = types_.resolve_alias(id);
+    const auto [entry, inserted] = results_.try_emplace(id);
+    if (!inserted)
+        return entry->second;
+    auto &result = entry->second;
+    const auto &type = types_.records.at(id);
+    result.inference = type.kind == HIRType::Kind::Inference;
+    result.dependent = result.inference || type.parameter != 0;
+    const auto merge = [&](const TypeProperties &child) {
+        result.inference |= child.inference;
+        result.dependent |= child.dependent;
+        if (!result.failed_common)
+            result.failed_common = child.failed_common;
     };
-    const auto visit = [&](TypeId type, const auto &self) -> std::optional<TypeId> {
-        type = resolve_alias(type);
-        if (!visited.insert(type).second)
-            return std::nullopt;
-        const auto &record = records[type];
-        for (const auto &argument : record.arguments)
-            if (argument.is_type())
-                if (const auto failure = self(argument.type_id(), self))
-                    return failure;
-        if (record.kind == HIRType::Kind::Common && !dependent(type, dependent))
-            return type;
-        return std::nullopt;
+    const auto constant = [&](const ConstantExpression &value, const auto &self) -> void {
+        result.inference |= value.kind == ConstantExpression::Kind::Variable;
+        result.dependent |= value.dependent();
+        if (value.type_operand)
+            merge(inspect(*value.type_operand));
+        if (value.left)
+            self(*value.left, self);
+        if (value.right)
+            self(*value.right, self);
     };
-    return visit(id, visit);
+    for (const auto &argument : type.arguments) {
+        if (argument.is_type())
+            merge(inspect(argument.type_id()));
+        else
+            constant(argument.constant(), constant);
+    }
+    if (type.array_length)
+        constant(*type.array_length, constant);
+    if (type.kind == HIRType::Kind::Common && !result.dependent && !result.failed_common)
+        result.failed_common = id;
+    return result;
 }
 
 std::string HIRTypeTable::common_type_error(TypeId id) const
@@ -233,51 +244,51 @@ std::string HIRTypeTable::common_type_error(TypeId id) const
     return message;
 }
 
-TypeId HIRTypeTable::substitute(TypeId id, const GenericBindings &bindings)
+TypeSubstitution::TypeSubstitution(HIRTypeTable &types, const std::vector<SymbolId> &parameters,
+    const std::vector<GenericArgument> &arguments)
+    : types_(types)
 {
-    auto type = records.at(id);
+    for (std::size_t index = 0; index < std::min(parameters.size(), arguments.size()); ++index)
+        bindings_.bind(parameters[index], arguments[index]);
+}
+
+TypeId TypeSubstitution::apply(TypeId source)
+{
+    if (const auto found = results_.find(source); found != results_.end())
+        return found->second;
+    auto type = types_.records.at(source);
+    if (type.kind == HIRType::Kind::Inference)
+        return source;
     if (type.parameter != 0) {
-        if (const auto found = bindings.types.find(type.parameter); found != bindings.types.end())
+        if (const auto found = bindings_.types.find(type.parameter);
+            found != bindings_.types.end()) {
+            results_.emplace(source, found->second);
             return found->second;
+        }
     }
     for (auto &argument : type.arguments)
-        argument = argument.is_type()
-            ? GenericArgument(substitute(argument.type_id(), bindings))
-            : GenericArgument(substitute_constant(argument.constant(), bindings));
-    if (type.array_length.has_value())
-        type.array_length = substitute_constant(*type.array_length, bindings);
-    return intern(std::move(type));
+        argument = argument.is_type() ? GenericArgument { apply(argument.type_id()) }
+                                      : GenericArgument { constant(argument.constant()) };
+    if (type.array_length)
+        type.array_length = constant(*type.array_length);
+    const auto result = types_.intern(std::move(type));
+    results_.emplace(source, result);
+    return result;
 }
 
-TypeId HIRTypeTable::substitute(TypeId type, const std::vector<SymbolId> &parameters,
-    const std::vector<GenericArgument> &arguments)
+HIRType TypeSubstitution::apply(const HIRType &type)
 {
-    GenericBindings bindings;
-    for (std::size_t index = 0; index < std::min(parameters.size(), arguments.size()); ++index)
-        bindings.bind(parameters[index], arguments[index]);
-    return substitute(type, bindings);
+    return types_.records[apply(types_.intern(type))];
 }
 
-HIRType HIRTypeTable::substitute(const HIRType &type, const std::vector<SymbolId> &parameters,
-    const std::vector<GenericArgument> &arguments)
-{
-    return records[substitute(intern(type), parameters, arguments)];
-}
-
-HIRType HIRTypeTable::substitute(const HIRType &type, const GenericBindings &bindings)
-{
-    return records[substitute(intern(type), bindings)];
-}
-
-ConstantExpression HIRTypeTable::substitute_constant(
-    const ConstantExpression &expression, const GenericBindings &bindings)
+ConstantExpression TypeSubstitution::constant(const ConstantExpression &expression)
 {
     auto result = expression;
     if (result.kind == ConstantExpression::Kind::Parameter)
-        return ryo::compiler::substitute_constant(result, bindings.constants);
+        return ryo::compiler::substitute_constant(result, bindings_.constants);
     if (result.type_operand) {
-        result.type_operand = substitute(*result.type_operand, bindings);
-        if (const auto layout = storage_layout(*this, *result.type_operand)) {
+        result.type_operand = apply(*result.type_operand);
+        if (const auto layout = storage_layout(types_, *result.type_operand)) {
             const auto value
                 = result.kind == ConstantExpression::Kind::Size ? layout->size : layout->alignment;
             result = ConstantExpression::integer_value(*BigInt::parse(std::to_string(value)));
@@ -285,11 +296,9 @@ ConstantExpression HIRTypeTable::substitute_constant(
         }
     }
     if (result.left)
-        result.left = std::make_shared<const ConstantExpression>(
-            substitute_constant(*result.left, bindings));
+        result.left = std::make_shared<const ConstantExpression>(constant(*result.left));
     if (result.right)
-        result.right = std::make_shared<const ConstantExpression>(
-            substitute_constant(*result.right, bindings));
+        result.right = std::make_shared<const ConstantExpression>(constant(*result.right));
     return ryo::compiler::substitute_constant(result, { });
 }
 
@@ -326,28 +335,29 @@ void HIRTypeTable::complete_instances()
         GenericBindings bindings;
         for (std::size_t index = 0; index < source.parameters.size(); ++index)
             bindings.bind(source.parameters[index].symbol, type.arguments[index]);
+        TypeSubstitution substitution(*this, bindings);
         auto instance = source;
         instance.id = id;
         instance.arguments = type.arguments;
         instance.span = type.span;
         for (auto &parameter : instance.parameters)
             if (parameter.constraint)
-                parameter.constraint = substitute(*parameter.constraint, bindings);
+                parameter.constraint = substitution.apply(*parameter.constraint);
         for (auto &field : instance.fields)
-            field.type = substitute(field.type, bindings);
+            field.type = substitution.apply(field.type);
         for (auto &variant : instance.variants)
             if (variant.payload.has_value())
-                variant.payload = substitute(*variant.payload, bindings);
+                variant.payload = substitution.apply(*variant.payload);
         for (auto &method : instance.interface_methods) {
             for (auto &parameter : method.parameter_types)
-                parameter = substitute(parameter, bindings);
+                parameter = substitution.apply(parameter);
             if (method.return_type.has_value())
-                method.return_type = substitute(*method.return_type, bindings);
+                method.return_type = substitution.apply(*method.return_type);
         }
         for (auto &interface : instance.embedded_interfaces)
-            interface = substitute(interface, bindings);
+            interface = substitution.apply(interface);
         if (instance.underlying.has_value())
-            instance.underlying = substitute(*instance.underlying, bindings);
+            instance.underlying = substitution.apply(*instance.underlying);
         records[id] = std::move(instance);
     }
 }
@@ -371,6 +381,8 @@ bool HIRTypeTable::equivalent(TypeId left, TypeId right) const
         return true;
     const auto &a = records[left];
     const auto &b = records[right];
+    if (a.kind == HIRType::Kind::Inference || b.kind == HIRType::Kind::Inference)
+        return false;
     if (a.kind != b.kind || a.symbol != b.symbol || a.parameter != b.parameter
         || a.effect_declaration != b.effect_declaration || a.arguments.size() != b.arguments.size()
         || a.array_length != b.array_length)
@@ -392,6 +404,8 @@ std::string HIRTypeTable::display(TypeId id) const
         return "<unknown>";
     const auto &type = records[id];
     switch (type.kind) {
+    case HIRType::Kind::Inference:
+        return "<inference>";
     case HIRType::Kind::Common: {
         std::string result = "Common(";
         for (const auto &argument : type.arguments) {
@@ -415,7 +429,7 @@ std::string HIRTypeTable::display(TypeId id) const
         return type.arguments.size() == 1 && type.array_length.has_value() ? "["
                 + (concrete_integer(*type.array_length).has_value()
                         ? concrete_integer(*type.array_length)->decimal()
-                        : type.array_length->canonical())
+                        : type.array_length->identity())
                 + "]" + display(type.arguments.front().type_id())
                                                                            : "[<?>]<?>";
     case HIRType::Kind::Named:

@@ -73,3 +73,18 @@ execute_process(COMMAND "${RYO}" test tests
 if(NOT status EQUAL 0 OR NOT output STREQUAL "PASS tests/main.ryo:2 cli pass\n")
     message(FATAL_ERROR "ryo test failed: ${diagnostic}; output=${output}")
 endif()
+
+file(MAKE_DIRECTORY "${TEST_ROOT}/origins")
+file(WRITE "${TEST_ROOT}/origins/main.ryo"
+    "func main(){relay[256]();}\nfunc relay[N:u16](){first[N]();second[N]();}\nfunc byte[N:u8]()u8{return N;}\n")
+file(WRITE "${TEST_ROOT}/origins/first.ryo" "func first[N:u16]()u8{return byte[N]();}\n")
+file(WRITE "${TEST_ROOT}/origins/second.ryo" "func second[N:u16]()u8{return byte[N]();}\n")
+execute_process(COMMAND "${RYO}" compile
+    WORKING_DIRECTORY "${TEST_ROOT}/origins"
+    RESULT_VARIABLE status ERROR_VARIABLE diagnostic)
+if(status EQUAL 0 OR NOT diagnostic MATCHES "out of range"
+    OR NOT diagnostic MATCHES "first.ryo:1:"
+    OR NOT diagnostic MATCHES "second.ryo:1:"
+    OR NOT diagnostic MATCHES "note: the same requirement also originates here")
+    message(FATAL_ERROR "constant constraint origins were not preserved: ${diagnostic}")
+endif()

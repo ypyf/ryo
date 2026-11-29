@@ -45,7 +45,7 @@ std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
               FunctionId caller, SourceSpan call_span) -> std::optional<FunctionId> {
         std::string key = std::to_string(target.id);
         for (const auto &argument : arguments) {
-            key += ":";
+            key += ':';
             if (const auto *type = std::get_if<TypeId>(&argument.value))
                 key += "t" + std::to_string(*type);
             else if (const auto value = evaluate(argument.constant())) {
@@ -71,7 +71,7 @@ std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
             else
                 display += arguments[i].constant().canonical();
         }
-        display += "]";
+        display += ']';
         chain.push_back(display);
         if (chain.size() > maximum_instantiation_depth || instances.size() >= maximum_instances) {
             std::string message = chain.size() > maximum_instantiation_depth
@@ -88,42 +88,35 @@ std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
         GenericBindings bindings;
         for (std::size_t index = 0; index < target.generic_parameters.size(); ++index)
             bindings.bind(target.generic_parameters[index].symbol, arguments[index]);
+        TypeSubstitution substitution(program.types, bindings);
         auto instance = target;
         instance.id = next_function++;
         instance.name += "[" + key + "]";
         instance.generic_parameters.clear();
-        instance.return_type = program.types.substitute(instance.return_type, bindings);
-        for (auto &obligation : instance.type_constraints) {
-            obligation.left = program.types.substitute(obligation.left, bindings);
-            if (obligation.right.has_value())
-                obligation.right = program.types.substitute(*obligation.right, bindings);
-        }
+        instance.return_type = substitution.apply(instance.return_type);
+        instance.type_constraints.substitute(program.types, substitution);
         program.types.complete_instances();
-        for (auto &constraint : instance.constant_constraints) {
-            constraint.left = program.types.substitute_constant(constraint.left, bindings);
-            if (constraint.right)
-                constraint.right = program.types.substitute_constant(*constraint.right, bindings);
-            if (constraint.type)
-                constraint.type = program.types.substitute(*constraint.type, bindings);
+        instance.constant_constraints.substitute(substitution);
+        for (const auto &constraint : instance.constant_constraints.entries()) {
             if (constraint.satisfied(program.types) != std::optional<bool> { true }) {
-                diagnostics.push_back({ caller, std::nullopt, constraint.span,
-                    "constant obligation is not satisfied in `" + display + "`" });
+                diagnostics.push_back({ caller, std::nullopt, constraint.origins.front(),
+                    "constant obligation is not satisfied in `" + display + "`",
+                    { constraint.origins.begin() + 1, constraint.origins.end() } });
                 return std::nullopt;
             }
         }
-        instance.constant_constraints.clear();
+        instance.constant_constraints = { };
         for (auto &effect : instance.effect_bounds)
-            effect = program.types.substitute(effect, bindings);
+            effect = substitution.apply(effect);
         for (auto &slot : instance.slots)
-            slot.type = program.types.substitute(slot.type, bindings);
+            slot.type = substitution.apply(slot.type);
         for (auto &block : instance.blocks) {
             for (auto &parameter : block.parameters) {
-                parameter.type = program.types.substitute(parameter.type, bindings);
+                parameter.type = substitution.apply(parameter.type);
             }
             for (auto &instruction : block.instructions) {
                 if (instruction.constant) {
-                    const auto value = evaluate(
-                        program.types.substitute_constant(*instruction.constant, bindings));
+                    const auto value = evaluate(substitution.constant(*instruction.constant));
                     if (!value) {
                         diagnostics.push_back({ caller, block.id, instruction.span,
                             "constant expression could not be evaluated during specialization" });
@@ -137,28 +130,26 @@ std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
                     }
                     instruction.constant.reset();
                 }
-                instruction.type = program.types.substitute(instruction.type, bindings);
+                instruction.type = substitution.apply(instruction.type);
                 if (instruction.print_type.has_value()) {
-                    instruction.print_type
-                        = program.types.substitute(*instruction.print_type, bindings);
+                    instruction.print_type = substitution.apply(*instruction.print_type);
                 }
                 for (auto &generic_argument : instruction.generic_arguments) {
                     if (auto *type_argument = std::get_if<TypeId>(&generic_argument.value))
-                        *type_argument = program.types.substitute(*type_argument, bindings);
+                        *type_argument = substitution.apply(*type_argument);
                     else
-                        generic_argument = GenericArgument { program.types.substitute_constant(
-                            generic_argument.constant(), bindings) };
+                        generic_argument = GenericArgument { substitution.constant(
+                            generic_argument.constant()) };
                 }
                 for (auto &operand : instruction.type_operands)
-                    operand = program.types.substitute(operand, bindings);
+                    operand = substitution.apply(operand);
                 if (instruction.effect_type.has_value())
-                    instruction.effect_type
-                        = program.types.substitute(*instruction.effect_type, bindings);
+                    instruction.effect_type = substitution.apply(*instruction.effect_type);
                 if (instruction.continuation_result_type.has_value())
                     instruction.continuation_result_type
-                        = program.types.substitute(*instruction.continuation_result_type, bindings);
+                        = substitution.apply(*instruction.continuation_result_type);
                 for (auto &handler : instruction.handler_bindings)
-                    handler.effect_type = program.types.substitute(handler.effect_type, bindings);
+                    handler.effect_type = substitution.apply(handler.effect_type);
             }
         }
         const auto id = instance.id;

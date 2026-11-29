@@ -50,7 +50,7 @@ struct Diagnostic {
     std::string message;
     std::shared_ptr<const std::string> source;
     std::optional<SourceSpan> span;
-    std::vector<std::pair<SourceSpan, std::string>> notes;
+    std::vector<Diagnostic> notes;
 };
 
 struct CompileResult {

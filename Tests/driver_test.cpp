@@ -2280,3 +2280,22 @@ TEST_CASE("generic common type failures retain the originating file across calls
     CHECK(diagnostic.message.find("`string`") != std::string::npos);
     CHECK(diagnostic.message.find("`bool`") != std::string::npos);
 }
+
+TEST_CASE("deduplicated requirements preserve independent source origins")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << "func main(){relay(\"x\",true);}\n";
+    std::ofstream(package.path() / "functions.ryo")
+        << "func first[A,B](a A,b B){var c=a+b;}\n"
+        << "func second[A,B](a A,b B){var c=b+a;}\n"
+        << "func relay[X,Y](x X,y Y){first(x,y);second(x,y);}\n";
+    const auto result = ryo::compiler::Driver { }.compile({ .project_directory = package.path() });
+    REQUIRE_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    const auto &diagnostic = result.diagnostics.front();
+    CHECK(diagnostic.message.starts_with("operands have no common type:"));
+    CHECK(diagnostic.file.filename() == "functions.ryo");
+    CHECK(diagnostic.line == 1);
+    CHECK(std::ranges::any_of(diagnostic.notes,
+        [](const auto &note) { return note.span && note.span->begin_offset > 35; }));
+}
