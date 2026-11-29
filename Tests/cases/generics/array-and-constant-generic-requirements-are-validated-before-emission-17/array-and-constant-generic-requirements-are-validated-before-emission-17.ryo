@@ -1,0 +1,5 @@
+test "array and constant generic requirements are validated before emission 17" {var a [true]i32;}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "array length"

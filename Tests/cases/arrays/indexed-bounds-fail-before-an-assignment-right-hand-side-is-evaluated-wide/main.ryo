@@ -1,0 +1,10 @@
+func rhs() i32 {
+    print("rhs");
+    return 1;
+}
+test "indexed bounds fail before an assignment right hand side is evaluated wide" {
+items := [1]i32{0}; items[u64(4294967296)] = rhs();}
+
+// RUN: test
+// EXIT: failure
+// STDOUT-EXACT: ""

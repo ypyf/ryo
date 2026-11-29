@@ -1,0 +1,11 @@
+
+func sum_left[T, E](a T, b E) T { return a + b; }
+func equal[E, T](a E, b T) bool { return a == b; }
+func negate[T](value T) T { return -value; }
+test "generic obligations survive inference and are checked after substitution arithmetic" {
+    sum_left(i32(1), i64(2));
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "conflicting type requirements"

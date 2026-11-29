@@ -1,0 +1,6 @@
+type Choice enum { Value(i64), Empty }
+test "a payload variant cannot be matched without binding or discard" { switch Choice.Value(1) { case Choice.Value: return; case Choice.Empty: return; } }
+
+// RUN: test
+// EXIT: 1
+// STDERR-REGEX: "^[^\\n]*: switch\\ case\\ must\\ bind\\ or\\ discard\\ its\\ payload$"

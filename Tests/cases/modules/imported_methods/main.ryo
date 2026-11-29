@@ -1,0 +1,11 @@
+import "std/testing";
+import "model";
+test "imported methods resolve through their defining module" {
+    box := model.Box{value: 6};
+    testing.expect_eq(6, model.Box.read(&box));
+    testing.expect_eq(6, box.read());
+    pointer := &box;
+    testing.expect_eq(6, pointer.read());
+}
+
+// PROJECT: .

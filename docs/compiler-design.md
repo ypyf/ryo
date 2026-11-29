@@ -135,6 +135,10 @@ decisions and source diagnostics under the
 
 ### Source Mapping
 
+Driver diagnostic construction resolves line and column from the source text
+and span when both are present. Module-loading errors and semantic diagnostics
+use this same conversion before returning their diagnostic records.
+
 Each parsed construct has a source file identity and span. A synthetically
 normalized node uses the span of the construct that caused its creation;
 unchanged operands retain their own spans. For example, an inserted `Self`
@@ -159,8 +163,8 @@ Backend reporting selects its behavior from that role and identity.
 In test mode, the driver resolves Call and Perform spans to relative file paths,
 lines, and columns before instantiation. LLVM emits immutable location records.
 Every non-external internal function in a test build receives one hidden origin
-pointer to an immutable location record, except a generated test entry, which
-starts a fresh origin for its own calls. Calls pass a constant for their source expression; nested calls and
+pointer to an immutable location record, except a generated test entry and its
+generated unit-returning body function, which start origins at their own calls. Calls pass a constant for their source expression; nested calls and
 handlers forward the current pointer. The test-only invocation record appends
 that pointer after its ordinary six fields, and continuation frames retain the
 suspended origin. Ordinary builds have neither the hidden parameter nor the
@@ -183,10 +187,12 @@ order. Module loading and visibility are defined in [Modules](modules.md).
 Test blocks are included only by `ryo test`, as defined in
 [Testing](testing.md).
 
-In test mode, each selected test entry is lowered with an enclosing handler
-for `std/testing.Failure`. This is an ordinary effect boundary represented by
-the same `Handle`, `Perform`, and handler-completion machinery used for
-ordinary effects.
+In test mode, each test declaration is lowered to a unit-returning body
+function and a Boolean-returning entry. The entry invokes the body under an
+enclosing `std/testing.Failure` handler, then returns success after normal body
+completion. A source `return;` exits the body function and reaches that success
+path. The handler boundary is represented by the same `Handle`, `Perform`, and
+handler-completion machinery used for ordinary effects.
 
 ```text
 source files
@@ -330,8 +336,8 @@ HIR and MIR carry this collection through lowering and specialization.
 `ConstantConstraints` applies the same identity/provenance separation to
 constant equality, representability, boolean-kind, and definedness requirements.
 Its key uses normalized constant expressions and the optional bound type;
-constant equality orders its operands. Both collections participate in the
-function-constraint fixed point.
+constant equality orders its operands. Both collections participate in
+summary propagation and concrete-instance validation.
 
 The local inference solver records equations directly over TypeIds in the
 canonical graph. Inference nodes have fresh identities; `TypeSolution` owns
@@ -343,6 +349,15 @@ table's interner, which also owns common-type normalization. Structural
 matching binds inference variables and records requirements involving rigid
 parameters or symbolic computations.
 
+During call-argument discovery, a common-type node may still contain
+expression-inference variables whose types become available from the full
+argument check. The solver preserves requirements depending on such a node
+while discovering generic arguments. Argument inference reruns the solver with
+checked argument types, then validates the resolved computation and its
+requirements. Generic function analysis propagates symbolic requirements over
+rigid parameters into the function's constraint summary using the same pending
+state.
+
 HIR construction publishes the checked graph with a single TypeId remapping.
 Temporary inference nodes and constructors containing them are discarded;
 references from HIR declarations, operations, constraints, and type metadata
@@ -353,6 +368,11 @@ is rejected by HIR verification.
 satisfied, unsatisfied, or dependent on unresolved evidence. Local constraint
 solving, checked compatibility, and MIR verification use this query. Each
 phase retains its own verification boundary and source diagnostics.
+
+Equality-comparability recursively inspects canonical field, variant-payload,
+array-element, and underlying types. Pointer edges terminate the query at
+address comparability. An unresolved member keeps the requirement symbolic;
+an incomparable member rejects the containing value type.
 
 After inference and defaulting, the solver checks type computations before
 validating requirements that consume them. A concrete `Common` that remains
@@ -391,25 +411,32 @@ and a dependency on one of that function's generic parameters. HIR-to-MIR
 lowering preserves these typed records and their source spans for subsequent
 substitution and verification.
 
-Generic function bodies are analyzed before non-generic callers. The checker
-repeatedly analyzes generic function bodies until the set of recorded
-type and constant constraints and their origin collections reach a fixed point.
-Set revisions track both kinds of change, so new provenance propagates even when no new
-semantic requirement is added.
+Generic function bodies are analyzed before non-generic callers. Each body
+produces direct type and constant requirements together with symbolic generic
+call edges. Summary propagation substitutes canonical generic arguments through
+these edges and adds only new normalized requirements and source origins to the
+caller. The source body is not rechecked for each propagation step.
 
-Constraints discovered in a generic callee's body are propagated to its
-callers, regardless of source declaration order. Only new, deduplicated
-requirements and origins are added during each iteration. Unresolved
-constraints remain unresolved and are never treated as satisfied. Integer literal defaulting for
-an expression occurs after this local propagation and constraint solving, as
-specified in [Type Inference](semantic.md#type-inference).
+The propagation worklist is independent of declaration order. It memoizes
+function-and-argument expansion states, composes nested substitutions, and
+retains unresolved requirements as symbolic summary entries. A summary path
+instantiates each callee's direct requirements while it extends through new
+functions. When the next edge would repeat a function, summary extension
+stops; the repeated edge remains represented by the generic call itself, and
+concrete instance collection validates every reachable
+specialization after substitution. The summary phase therefore computes the
+finite simple-path closure, while recursive runtime behavior is handled by
+instance validation and its separate specialization limits. Integer literal
+defaulting for an expression occurs after local propagation and constraint
+solving, as specified in [Type Inference](semantic.md#type-inference).
 
-Generic propagation permits at most 128 analysis rounds. Exceeding this limit
-reports compilation resource exhaustion; unresolved requirements remain
-unresolved. The bound terminates recursive substitutions that continue
-producing distinct computations after normalization. DAG traversals memoize
-node results or visited node pairs, so sharing remains effective throughout
-inference and substitution.
+Termination follows from the summary state space. The set of generic
+functions and their checked call edges is finite. Every queued summary path
+adds a function that is absent from its visited set, so its length is bounded
+by the number of generic functions. Memoization removes duplicate
+function-and-argument expansions, and origin merging can add only the finite
+set of source spans present in the program. The propagation phase therefore
+reaches its closure without a round budget or a timeout-based acceptance rule.
 
 Declared generic parameters remain symbolic and have identities determined by
 their owner and parameter index. Inference variables have a separate identity
@@ -445,11 +472,13 @@ is local to its binding environment; function-instance caches remain scoped
 to the target configuration and use concrete type/value arguments. Diagnostic
 origins are excluded from those keys.
 
-Constraint propagation to a fixed point makes checking independent of
-declaration order, including calls through several generic functions. The
-cost is repeated analysis as requirements become available. Deduplication
-limits repeated work, and a worklist may restrict reanalysis to affected
-callers while preserving the same result.
+Constraint propagation over the finite simple-path closure makes checking
+independent of declaration order, including calls through several generic
+functions. Summary call edges and canonical expansion keys compute this
+closure from the recorded body summaries. Recursive symbolic growth is handled
+by validating each concrete specialization; the specialization phase retains
+its independent depth and instance-count diagnostics for genuinely unbounded
+type expansion.
 
 ### Array and Constant Generic Representation
 
@@ -466,6 +495,10 @@ An omitted array length records the written `_` marker only. Literal counts
 and initializer types determine its length during type checking.
 
 Each checked generic parameter owns its symbol, kind, and optional bound.
+Symbolic interface satisfaction reads that bound by parameter identity in
+every declaration context. Method lookup traverses embedded interfaces and
+substituted bounds on the subject, deduplicating instantiated constraints.
+This gives declaration checking and call inference the same method evidence.
 Functions, named types, interfaces, and effects use the ordered argument
 representation defined under [HIR Types](#types).
 `GenericBindings` holds separate type and constant substitutions. Type
@@ -494,12 +527,13 @@ from object layout.
 Dependent constant obligations retain their generating source spans on the
 function template. Reachable specialization substitutes and discharges those
 obligations, including those introduced by calls in the specialized body.
-Constant-obligation validation follows concrete call edges. The generic-body
-fixed point propagates type constraints, while instance collection applies
-its recursion and resource limits to value-changing specializations. Invalid or
-unresolved concrete obligations stop emission. Concrete MIR validation also
-walks nested types and validates constant argument bounds and complete layouts,
-including parameterized fields that were symbolic at declaration time.
+Constant-obligation validation follows concrete call edges. Generic summary
+propagation handles symbolic type and constant requirements, while instance
+collection applies its recursion and resource limits to value-changing
+specializations. Invalid or unresolved concrete obligations stop emission.
+Concrete MIR validation also walks nested types and validates constant argument
+bounds and complete layouts, including parameterized fields that were symbolic
+at declaration time.
 
 HIR makes array construction and pointer-to-array to slice conversion explicit.
 An ordinary array `.len` is a constant with an optional base-evaluation operand;
@@ -642,6 +676,10 @@ Every HIR expression has one value category:
 - `Value`: the expression produces a value;
 - `Location`: evaluating the expression identifies storage that can be read, written, or addressed according to its type;
 - `Never`: evaluation cannot continue normally.
+
+A Never result takes precedence over the ordinary category of a field access,
+index, dereference, or local reference. A divergent projection retains its
+checked base and index operands in evaluation order and produces no location.
 
 The checker determines source categories; HIR normalization preserves them and
 assigns categories to inserted semantic operations. `Location(path)` identifies
@@ -930,7 +968,7 @@ Projection = field(field_declaration)
            | index(index_value)
 ```
 
-Field selection over a Location appends a `field` projection and produces an expression with category `Location`. Dereferencing a pointer creates an `indirect` root; subsequent field selection appends projections to that root. A field selection on a temporary value, including a call result, uses a `temporary` root. The value is evaluated once before its field is accessed. `root_type` is the type identified by the root, and `result_type` is the type obtained after applying the complete projection chain.
+Field selection over a Location appends a `field` projection and produces an expression with category `Location`. Dereferencing a pointer creates an `indirect` root; subsequent field selection appends projections to that root. A field or index projection on a Value uses a `temporary` root, including structure and array literals and call results. The root owns the single evaluation of its initializer; nested projections extend that root. `root_type` is the type identified by the root, and `result_type` is the type obtained after applying the complete projection chain.
 
 An explicitly address-taken structure literal uses a `temporary(initializer, lifetime)`
 root. Materializing this root does not change the value category of a bare
@@ -1199,6 +1237,14 @@ an enum payload and initializing its pattern binding are separate operations.
 Calls retain their checked signature, complete generic
 arguments, and direct, requirement, or indirect target. Runtime external calls
 are distinguished by their resolved declaration and calling convention.
+
+For a Never-valued projection, MIR lowering evaluates the base location or
+value and then the index until control flow terminates. The projection emits
+no load or element access. A Location-category base is evaluated as storage,
+so a divergent index does not introduce a read of the entire aggregate.
+Address-taking and assignment destination evaluation use the same path: a
+divergent destination terminates before computing an address or evaluating
+the assignment's right-hand side.
 
 Terminator kinds are:
 
@@ -1552,8 +1598,11 @@ eliminated.
   instruction follows a terminator;
 - a handler-only `HandleEnd` block is marked as an effect completion entry.
   It has no normal body operand and is entered only by matching dynamic
-  abandonment routing. Reachability and SSA dominance treat it as an additional
-  CFG root, while LLVM emits the matching runtime dispatch to that block;
+  abandonment routing. Analysis control flow includes an edge from its matching
+  `HandleBegin` to this completion block; LLVM emits the corresponding runtime
+  dispatch. A value operand on a normal `HandleEnd` is checked on its ordinary
+  incoming path, while handler completion supplies the result through the
+  handling-result slot;
 - storage root identities are unique; by-value layout dependencies are acyclic;
 - directly owned storage reads may be uninitialized in default mode, where
   reading one has undefined behavior; in `-check-unsafe` mode each read is
@@ -1778,8 +1827,13 @@ LLVM `mem2reg` and later optimization may promote eligible storage.
 
 Value transfer lowers to the representation copy required by the type. Enum
 construction, tag tests, and access use the same `EnumLayout` mapping.
-String equality remains a typed MIR equality operation; LLVM lowering expands
-it into length and byte comparisons according to
+Equality remains a typed MIR operation over checked comparable operands.
+LLVM lowering uses canonical type metadata and verified layouts to compare
+structure fields and array elements recursively. Enum comparison branches on
+matching discriminants before accessing the selected variant's payload;
+the merge yields a Boolean result. Unit and empty values compare equal.
+This compares logical values independently of padding and inactive storage.
+String equality expands into length and byte comparisons according to
 [String and Byte Storage](string-and-byte-storage.md).
 
 #### Pointer Attributes

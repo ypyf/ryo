@@ -128,20 +128,6 @@ struct ProjectMetadata {
     return metadata;
 }
 
-[[nodiscard]] Diagnostic error(std::string message, path file = { }, std::size_t line = 0,
-    std::size_t column = 0, std::shared_ptr<const std::string> source = nullptr,
-    std::optional<SourceSpan> span = std::nullopt)
-{
-    Diagnostic result;
-    result.file = std::move(file);
-    result.line = line;
-    result.column = column;
-    result.message = std::move(message);
-    result.source = std::move(source);
-    result.span = span;
-    return result;
-}
-
 void set_source_location(Diagnostic &diagnostic)
 {
     if (!diagnostic.source || !diagnostic.span.has_value())
@@ -158,6 +144,21 @@ void set_source_location(Diagnostic &diagnostic)
             ++diagnostic.column;
         }
     }
+}
+
+[[nodiscard]] Diagnostic error(std::string message, path file = { }, std::size_t line = 0,
+    std::size_t column = 0, std::shared_ptr<const std::string> source = nullptr,
+    std::optional<SourceSpan> span = std::nullopt)
+{
+    Diagnostic result;
+    result.file = std::move(file);
+    result.line = line;
+    result.column = column;
+    result.message = std::move(message);
+    result.source = std::move(source);
+    result.span = span;
+    set_source_location(result);
+    return result;
 }
 
 [[nodiscard]] bool is_source_file(const path &file)
@@ -409,6 +410,30 @@ void lower_test_declarations(std::vector<SourceFile> &sources, const std::vector
             failure_handler.span = test.span;
             source.declarations.push_back(TopDecl { std::move(failure_handler) });
 
+            FuncDecl body_function;
+            body_function.is_private = true;
+            body_function.is_test_body = true;
+            body_function.name = "__ryo_test_body_" + std::to_string(test_index);
+            body_function.body = std::move(test.body);
+            body_function.span = test.span;
+            std::string failure_name = "Failure";
+            if (source.module_path != "std/testing") {
+                const auto imported = std::ranges::find_if(source.imports,
+                    [](const ImportDecl &import) { return import.path == "std/testing"; });
+                failure_name = imported->alias.value_or("testing") + ".Failure";
+            }
+            body_function.uses
+                = std::vector<TypeExpr> { generated_named_type(failure_name, test.span) };
+            auto body_call = std::make_unique<Expr>();
+            body_call->kind = Expr::Kind::Call;
+            body_call->span = test.span;
+            auto body_name = std::make_unique<Expr>();
+            body_name->kind = Expr::Kind::Name;
+            body_name->value = body_function.name;
+            body_name->span = test.span;
+            body_call->children.push_back(std::move(body_name));
+            source.declarations.push_back(TopDecl { std::move(body_function) });
+
             auto handle = std::make_unique<Expr>();
             handle->kind = Expr::Kind::Handle;
             handle->span = test.span;
@@ -416,8 +441,12 @@ void lower_test_declarations(std::vector<SourceFile> &sources, const std::vector
             completed->kind = Stmt::Kind::Expression;
             completed->expression = generated_boolean(true, test.span);
             completed->span = test.span;
-            test.body.push_back(std::move(completed));
-            handle->body = std::move(test.body);
+            auto invoke_body = std::make_unique<Stmt>();
+            invoke_body->kind = Stmt::Kind::Expression;
+            invoke_body->expression = std::move(body_call);
+            invoke_body->span = test.span;
+            handle->body.push_back(std::move(invoke_body));
+            handle->body.push_back(std::move(completed));
             auto handler_value = std::make_unique<Expr>();
             handler_value->kind = Expr::Kind::StructLiteral;
             handler_value->value = handler_name;
@@ -520,7 +549,6 @@ CompileResult Driver::compile(const CompileOptions &options) const
         }
         entry_directory = resolved;
     }
-
     ImportBindings import_bindings;
     std::map<std::string, path> module_directories { { *entry_key, entry_directory } };
     std::map<std::string, std::vector<std::string>> module_edges;
@@ -575,6 +603,12 @@ CompileResult Driver::compile(const CompileOptions &options) const
             parsed.source->module_path = module_key;
             parsed.source->is_entry_module = module_key == *entry_key;
             files.push_back(file);
+            if (options.test_mode && !parsed.source->tests.empty() && module_key != "std/testing"
+                && std::ranges::none_of(parsed.source->imports,
+                    [](const ImportDecl &import) { return import.path == "std/testing"; })) {
+                parsed.source->imports.push_back(
+                    { "std/testing", "__RyoTesting", parsed.source->tests.front().span });
+            }
 
             std::unordered_set<std::string> aliases;
             std::unordered_set<std::string> imported_paths;
@@ -822,10 +856,8 @@ CompileResult Driver::compile(const CompileOptions &options) const
         = [&](std::string message, SourceSpan span, const std::vector<SourceSpan> &related) {
               const auto locate = [&](std::string text, SourceSpan location) {
                   const auto index = location.file_index;
-                  auto entry = error(std::move(text), index < files.size() ? files[index] : root, 0,
-                      0, index < source_texts.size() ? source_texts[index] : nullptr, location);
-                  set_source_location(entry);
-                  return entry;
+                  return error(std::move(text), index < files.size() ? files[index] : root, 0, 0,
+                      index < source_texts.size() ? source_texts[index] : nullptr, location);
               };
               auto entry = locate(std::move(message), span);
               for (const auto &origin : related)
@@ -988,7 +1020,11 @@ CompileResult Driver::compile(const CompileOptions &options) const
         result.diagnostics.push_back(error("cannot determine current directory: " + ec.message()));
         return result;
     }
-    const auto target_directory = current_directory / "target" / target_directory_name(triple)
+    const auto target_root = options.target_directory.empty()
+        ? current_directory / "target"
+        : (options.target_directory.is_absolute() ? options.target_directory
+                                                   : current_directory / options.target_directory);
+    const auto target_directory = target_root / target_directory_name(triple)
         / ("O" + std::to_string(static_cast<int>(options.opt_level)));
     if (!std::filesystem::create_directories(target_directory, ec) && ec) {
         result.diagnostics.push_back(

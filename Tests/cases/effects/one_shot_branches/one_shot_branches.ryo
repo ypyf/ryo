@@ -1,0 +1,10 @@
+import "std/testing";
+type Ask effect { value() i64; }
+type Answer struct { number i64 }
+handler (h Answer) {
+    value() {
+    if h.number > 0 { return resume(h.number) ;} else { return resume(0); }
+    }
+}
+func read() i64 uses [Ask] { return Ask.value() ;}
+test "one shot analysis joins branches and detects repeated loop resumes 1" { testing.expect_eq(1, read() with { Answer{number: 1} }); }

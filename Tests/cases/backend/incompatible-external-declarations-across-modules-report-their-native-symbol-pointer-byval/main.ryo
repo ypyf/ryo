@@ -1,0 +1,11 @@
+import "other";
+extern func native(value *u8);
+test "main" {
+    native(nil);
+    other.native(other.Large{x: 1, y: 2, z: 3});
+}
+
+// RUN: test --emit=llvm-ir
+// EXIT: 1
+// STDERR-CONTAINS: "incompatible declarations of external symbol `native`"
+// PROJECT: .

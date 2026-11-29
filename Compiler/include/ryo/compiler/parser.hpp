@@ -191,6 +191,7 @@ struct FuncDecl {
     std::optional<TypeExpr> return_type;
     std::vector<StmtPtr> body;
     bool is_handler = false;
+    bool is_test_body = false;
     bool is_test_entry = false;
     bool is_test_failure_handler = false;
     std::string test_name;

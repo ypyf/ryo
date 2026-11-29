@@ -1,0 +1,5 @@
+test "integer conversions reject lossy ranges and preserve structural inference 2" {var a i8 = 1; var b u8 = a;}
+
+// RUN: test
+// EXIT: 1
+// STDERR-REGEX: "integer-conversions-reject-lossy-ranges-and-preserve-structural-inference-2\\.ryo:\\d+:\\d+: .+"

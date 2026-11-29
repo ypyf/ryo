@@ -1,0 +1,4 @@
+import "std/testing";
+type A[T: B[T]] interface { foo(); }
+type B[T: A[T]] interface { bar(); }
+test "interface constraints retain a recursive cycle with method requirements" {}

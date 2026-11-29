@@ -1,0 +1,10 @@
+type Item struct { id i64 }
+test "hir dump shows resolved semantic operations" {
+    item := Item{id: 1};
+    print(item);
+}
+
+// RUN: test --emit-hir
+// STDOUT-CONTAINS: "item: Item"
+// STDOUT-CONTAINS: "Item{field#"
+// STDOUT-ABSENT: "child[0]"

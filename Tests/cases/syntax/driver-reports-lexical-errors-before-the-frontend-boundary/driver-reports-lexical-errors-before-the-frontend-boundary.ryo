@@ -1,0 +1,7 @@
+test "driver reports lexical errors before the frontend boundary" { @ }
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "driver-reports-lexical-errors-before-the-frontend-boundary.ryo:1:69:"
+// STDERR-REGEX: "^[^\\n]*: invalid\\ character\\ in\\ source$"

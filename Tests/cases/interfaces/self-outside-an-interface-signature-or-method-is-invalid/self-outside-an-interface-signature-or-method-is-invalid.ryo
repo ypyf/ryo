@@ -1,0 +1,8 @@
+
+type Box struct {}
+func invalid(value Self) Self { return value; }
+test "self outside an interface signature or method is invalid" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-REGEX: "^[^\\n]*: unknown\\ type\\ `Self`$"

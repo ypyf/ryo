@@ -1,0 +1,9 @@
+func foo[A,B](a A,b B){ var c = (a + b) + 1; } func main(){foo("text",true);}
+
+// RUN: compile
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "operands have no common type:"
+// STDERR-CONTAINS: "`string`"
+// STDERR-CONTAINS: "`bool`"
+// STDERR-CONTAINS: "common-type-failures-are-distinct-from-operator-requirements-4.ryo:1:33:"

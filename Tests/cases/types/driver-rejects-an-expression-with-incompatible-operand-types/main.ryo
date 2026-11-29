@@ -1,0 +1,8 @@
+test "driver rejects an expression with incompatible operand types" {
+    value := true + 1;
+}
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "operands have no common type:"

@@ -1,0 +1,9 @@
+import "std/testing";
+extern func ryo_alloc(size usize, alignment usize) *u8;
+extern func ryo_release(pointer *u8);
+
+test "extern declarations call the symbol named by the declaration" {
+    pointer := ryo_alloc(8, 8);
+    testing.expect(pointer != nil);
+    ryo_release(pointer);
+}

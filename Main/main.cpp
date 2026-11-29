@@ -53,7 +53,8 @@ void print_help(std::ostream &output)
               "                         the program (run only)\n\n"
               "Options:\n"
               "  -o <path>              Write the output to path\n"
-              "  --emit=llvm-ir         Emit LLVM IR with `compile`\n"
+              "  --target-dir=<path>    Write generated target artifacts below path\n"
+              "  --emit=llvm-ir         Emit LLVM IR with `compile` or `test`; skip execution\n"
               "  --target=<triple>      Select the LLVM target (default host)\n"
               "  --sysroot=<path>       Target system root for compiling and linking\n"
               "  --opt-level=<0|1|2|3> LLVM optimization level (default 3)\n"
@@ -219,6 +220,24 @@ ParseResult parse_command_line(int argc, char **argv)
             result.command.compile.sysroot = value;
             continue;
         }
+        if (argument == "--target-dir" || argument.starts_with("--target-dir=")) {
+            std::string_view value;
+            if (argument == "--target-dir") {
+                if (index + 1 >= argc) {
+                    result.error = "--target-dir requires a path";
+                    return result;
+                }
+                value = argv[++index];
+            } else {
+                value = argument.substr(13);
+            }
+            if (value.empty()) {
+                result.error = "--target-dir requires a path";
+                return result;
+            }
+            result.command.compile.target_directory = value;
+            continue;
+        }
         if (argument == "-o") {
             if (++index >= argc) {
                 result.error = "-o requires an output path";
@@ -237,8 +256,9 @@ ParseResult parse_command_line(int argc, char **argv)
             continue;
         }
         if (argument.starts_with("--emit=")) {
-            if (result.command.kind != CommandLine::Kind::Compile) {
-                result.error = "--emit is only valid with `compile`";
+            if (result.command.kind != CommandLine::Kind::Compile
+                && result.command.kind != CommandLine::Kind::Test) {
+                result.error = "--emit is only valid with `compile` or `test`";
                 return result;
             }
             const auto value = argument.substr(7);
@@ -328,8 +348,9 @@ int main(int argc, char **argv)
     }
     if (!result.success)
         return EXIT_FAILURE;
-    if (parsed.command.kind != CommandLine::Kind::Run
-        && parsed.command.kind != CommandLine::Kind::Test)
+    if (parsed.command.compile.emit != EmitKind::Executable
+        || (parsed.command.kind != CommandLine::Kind::Run
+            && parsed.command.kind != CommandLine::Kind::Test))
         return EXIT_SUCCESS;
     if (result.output_path.empty()) {
         std::cerr << "ryo: compiler did not produce an executable path\n";

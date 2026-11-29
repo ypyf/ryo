@@ -1,0 +1,5 @@
+func f[N:usize]()usize{return N;} func main(){f[1/0]();}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "out of range"

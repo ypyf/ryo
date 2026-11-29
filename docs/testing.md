@@ -18,8 +18,10 @@ report includes the source path relative to the compiler invocation's current di
 and the test declaration line; a supplied name follows that location.
 
 Each test block has its own local scope. It has no parameters or source-level
-result value. The test runner executes each block as an independent ordinary
-computation. Locals and execution state are not shared between test blocks.
+result value. A `return;` exits the current test block, skips its remaining
+statements, and completes it normally. Test blocks do not accept a return value.
+The test runner executes each block as an independent ordinary computation.
+Locals and execution state are not shared between test blocks.
 
 The runner supplies the `std/testing.Failure` handler at the test entry
 boundary. This boundary is part of test execution, not a special rule for
@@ -145,7 +147,7 @@ still reports failure when its assertion executes.
 The command form is:
 
 ```text
-ryo test [entry-module]
+ryo test [entry-module] [options]
 ```
 
 The command compiles the selected module's ordinary declarations together
@@ -159,6 +161,15 @@ The test command does not require a source-level `main` function. The runner's
 generated entry invokes the selected test blocks; a source function named
 `main`, if present, is an ordinary function and is not used as the test process
 entry.
+
+With `--emit=llvm-ir`, the command emits LLVM IR for the test runner and its
+reachable declarations, then exits without linking or running tests. The
+`--target` option selects the IR's target, and `-o` selects the output file.
+The exit status reports compilation success. For example:
+
+```sh
+ryo test tests --emit=llvm-ir --target=x86_64-unknown-linux-gnu -o tests.ll
+```
 
 An entry module with no test blocks is a successful test run with zero tests.
 Generated test entries and test-only support are absent from output produced

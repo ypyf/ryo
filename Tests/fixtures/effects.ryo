@@ -1,0 +1,8 @@
+
+type Ask effect { value() i64; }
+type Answer struct { number i64 }
+handler (h Answer) { value() { return h.number ;} }
+func read() i64 uses [Ask] { return Ask.value() ;}
+func main() {
+    { Ask.value(); panic(); } with { Answer{number: 42} };
+}

@@ -30,6 +30,8 @@ struct CompileOptions {
     // Module directory relative to the project root. Empty selects
     // the project root as the entry module.
     std::filesystem::path entry_module;
+    // Root directory for compiler-generated target artifacts.
+    std::filesystem::path target_directory;
     std::filesystem::path output;
     EmitKind emit = EmitKind::Executable;
     bool check_unsafe = false;

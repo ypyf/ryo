@@ -1,0 +1,5 @@
+test "array and constant generic requirements are validated before emission 16" {var a [_]i32;}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "requires an initializer"

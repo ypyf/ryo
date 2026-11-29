@@ -1,0 +1,15 @@
+import "std/testing";
+test "integer constants use context and default to i32" {
+    var a u8 = 0xff;
+    var b = 10;
+    var c = 0b1010 + 0x5;
+    var d i16 = 10 + 20;
+    take_u8(a);
+    testing.expect_eq(10, take_i32(b));
+    testing.expect_eq(15, take_i32(c));
+    take_i16(d);
+}
+
+func take_u8(value u8) uses [testing.Failure] { testing.expect_eq(255, value); }
+func take_i32(value i32) i32 { return value; }
+func take_i16(value i16) uses [testing.Failure] { testing.expect_eq(30, value); }

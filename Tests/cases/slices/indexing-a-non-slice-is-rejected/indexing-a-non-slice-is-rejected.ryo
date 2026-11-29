@@ -1,0 +1,7 @@
+
+func invalid(value i32) i32 { return value[0] ;}
+test "indexing a non slice is rejected" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-REGEX: "^[^\\n]*: indexing\\ requires\\ a\\ slice$"

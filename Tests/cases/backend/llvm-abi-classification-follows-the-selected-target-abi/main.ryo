@@ -1,0 +1,13 @@
+type Pair struct { left i64, right i64 }
+func take(value Pair) i64 { return value.left ;}
+test "llvm abi classification follows the selected target abi" {
+    pair := Pair{left: 1, right: 2};
+    result := take(pair);
+}
+
+// RUN: test --emit=llvm-ir --opt-level=0 --target=aarch64-apple-macosx
+// ARTIFACT-CONTAINS: "define internal i64 @ryo_fn_"
+// RUN: test --emit=llvm-ir --opt-level=0 --target=x86_64-pc-windows-msvc
+// ARTIFACT-CONTAINS: "define internal i64 @ryo_fn_"
+// RUN: test --emit=llvm-ir --opt-level=0 --target=x86_64-unknown-linux-gnu
+// ARTIFACT-CONTAINS: "define internal i64 @ryo_fn_"

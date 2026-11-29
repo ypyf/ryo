@@ -1,0 +1,21 @@
+type Item struct { value i64 }
+
+func make() Item {
+    return Item{value: 7};
+}
+
+func consume(item Item) i64 {
+    return item.value;
+}
+
+test "llvm lowering lowers aggregate values at abi boundaries" {
+    stack_value := Item{value: 1};
+    first := consume(stack_value);
+    second := make();
+    result := consume(second);
+}
+
+// RUN: test --emit=llvm-ir --opt-level=0
+// ARTIFACT-CONTAINS: "define internal i64"
+// ARTIFACT-CONTAINS: "@ryo_fn_"
+// ARTIFACT-ABSENT: "call ptr @ryo_alloc"

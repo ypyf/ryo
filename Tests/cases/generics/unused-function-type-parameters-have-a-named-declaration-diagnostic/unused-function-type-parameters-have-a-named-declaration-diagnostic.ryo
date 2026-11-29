@@ -1,0 +1,16 @@
+
+func foo[T, E, D](a T, b E) E {
+    return a + b;
+}
+test "unused function type parameters have a named declaration diagnostic" {
+    a := i32(1);
+    b := i32(2);
+    foo(a, b);
+}
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "unused-function-type-parameters-have-a-named-declaration-diagnostic.ryo:2:16:"
+// STDERR-REGEX: "(?m)^\\s*\\|\\s*\\^\\s*$"
+// STDERR-REGEX: "^[^\\n]*: unused\\ type\\ parameter\\ 'D'$"

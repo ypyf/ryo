@@ -1,0 +1,5 @@
+type Number i32; func main(){var a Number=Number(1);var b=a+i32(2);}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-REGEX: "integer-conversions-reject-lossy-ranges-and-preserve-structural-inference-16\\.ryo:\\d+:\\d+: .+"

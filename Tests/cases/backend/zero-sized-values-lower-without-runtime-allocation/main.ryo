@@ -1,0 +1,11 @@
+import "std/testing";
+type Empty struct {}
+test "zero sized values lower without runtime allocation" {
+    first := Empty{};
+    second := first;
+    testing.expect_eq(first, second);
+}
+
+// RUN: test --emit=llvm-ir --opt-level=0
+// ARTIFACT-ABSENT: "call ptr @ryo_alloc"
+// RUN: test

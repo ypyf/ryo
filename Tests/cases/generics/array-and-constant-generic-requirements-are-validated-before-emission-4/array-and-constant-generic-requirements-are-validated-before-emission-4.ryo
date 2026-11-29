@@ -1,0 +1,5 @@
+func f[N:usize](v [N+1]i32){} func main(){f([2]i32{1,2});}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "cannot infer"

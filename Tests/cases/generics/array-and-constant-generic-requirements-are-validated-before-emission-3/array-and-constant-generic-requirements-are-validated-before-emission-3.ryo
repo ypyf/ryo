@@ -1,0 +1,5 @@
+func f[N:usize]() [N]i32{return [N]i32{1,2};} func main(){f[3]();}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "array lengths do not match"

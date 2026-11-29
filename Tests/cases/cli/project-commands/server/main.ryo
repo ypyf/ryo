@@ -1,0 +1,2 @@
+import "shared";
+func main() { print(shared.value()); }

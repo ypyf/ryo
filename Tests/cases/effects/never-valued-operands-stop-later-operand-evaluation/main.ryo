@@ -1,0 +1,6 @@
+func rhs() i64 { print("rhs"); return 1; }
+test "never valued operands stop later operand evaluation" { print(panic() + rhs()); }
+
+// RUN: test
+// EXIT: failure
+// STDOUT-EXACT: ""

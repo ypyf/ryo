@@ -1,0 +1,10 @@
+import "std/testing";
+type Recover struct {}
+handler (Recover) { fail() { resume(); } }
+func check() uses [testing.Failure] { testing.expect_eq(i64(-1), i64(2)); }
+func main() { check() with Recover{}; }
+
+// RUN: compile --emit=llvm-ir --opt-level=0
+// ARTIFACT-ABSENT: "effect.metadata"
+// ARTIFACT-ABSENT: "effect.location"
+// ARTIFACT-ABSENT: "ryo_print_"

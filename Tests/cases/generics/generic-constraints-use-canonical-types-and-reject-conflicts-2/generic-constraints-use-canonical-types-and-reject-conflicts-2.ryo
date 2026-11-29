@@ -1,0 +1,7 @@
+
+func same[T](left T, right T) T { return left; }
+test "generic constraints use canonical types and reject conflicts 2" { same(i32(1), true); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-REGEX: "^[^\\n]*: argument\\ 2\\ type\\ mismatch:\\ expected\\ `i32`,\\ got\\ `bool`$"

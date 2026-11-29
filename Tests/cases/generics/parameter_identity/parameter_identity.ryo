@@ -1,0 +1,16 @@
+import "std/testing";
+type T struct { unrelated bool }
+type Box[T] struct { value T }
+type Wrapped[T] = Box[T];
+func Box[T].read(value *Self) T { return value.value; }
+func Box[T].make(value T) Self { return Self{value: value}; }
+func identity[T](value T) T { return value; }
+func indirect[T](value *T) T { return identity(*value); }
+func shadow[i64](value i64) i64 { return value; }
+test "generic identities survive aliases pointers and separate parameter scopes" {
+    var box Wrapped[i64] = Box[i64].make(41);
+    copied := indirect(&box);
+    number := copied.read();
+    testing.expect_eq(42, identity(number) + 1);
+    testing.expect(shadow(true));
+}

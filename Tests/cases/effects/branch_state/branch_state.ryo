@@ -1,0 +1,15 @@
+import "std/testing";
+type Ask effect { value() i64; }
+type Answer struct { number i64 }
+handler (a Answer) { value() { return resume(a.number); } }
+func calculate(flag bool) i64 uses [Ask] {
+    first := Ask.value();
+    second := Ask.value();
+    if flag { return first + second; }
+    return first - second;
+}
+func relay(flag bool) i64 uses [Ask] { return calculate(flag) * 2; }
+test "continuations preserve sequential effects and branch state" {
+    testing.expect_eq(28, relay(true) with Answer{number: 7});
+    testing.expect_eq(0, relay(false) with Answer{number: 7});
+}

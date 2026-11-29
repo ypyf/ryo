@@ -1,43 +1,32 @@
-add_executable(Test
-    main.cpp
-    driver_test.cpp
-)
-target_link_libraries(Test
-    PRIVATE
-        project_options
-        compiler::compiler
-)
-add_test(NAME Test COMMAND Test)
+find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
+add_test(NAME RyoTestRunner COMMAND Python3::Interpreter
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_runner.py")
 
-add_executable(RyoLexerParserTest
-    main.cpp
-    lexer_parser_test.cpp
-)
-target_link_libraries(RyoLexerParserTest
-    PRIVATE
-        project_options
-        compiler::compiler
-)
-add_test(NAME RyoLexerParserTest COMMAND RyoLexerParserTest)
+add_executable(RyoInternalTest main.cpp internal_test.cpp)
+target_link_libraries(RyoInternalTest PRIVATE project_options compiler::compiler)
+target_compile_definitions(RyoInternalTest PRIVATE
+    RYO_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+add_test(NAME RyoInternalTest COMMAND RyoInternalTest)
 
-add_executable(RyoSemanticTest
-    main.cpp
-    semantic_test.cpp
-)
-target_link_libraries(RyoSemanticTest
-    PRIVATE
-        project_options
-        compiler::compiler
-)
-add_test(NAME RyoSemanticTest COMMAND RyoSemanticTest)
-
-add_test(NAME RyoCliTest COMMAND ${CMAKE_COMMAND}
-    "-DRYO=$<TARGET_FILE:ryo>"
-    "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/cli-test"
-    -P "${CMAKE_CURRENT_SOURCE_DIR}/cli_test.cmake")
-
-add_test(NAME RyoLanguageTest COMMAND $<TARGET_FILE:ryo> test Tests/ryo)
-set_tests_properties(RyoLanguageTest PROPERTIES
-    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+# Python owns Ryo test discovery and execution. Source changes can add or remove
+# comment directives, so refresh registration when the sources change.
+file(GLOB_RECURSE RYO_TEST_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/cases/*.ryo")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    ${RYO_TEST_SOURCES} "${CMAKE_CURRENT_SOURCE_DIR}/run_case.py")
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/run_case.py"
+    --list "${CMAKE_CURRENT_SOURCE_DIR}/cases"
+    OUTPUT_VARIABLE RYO_TESTS OUTPUT_STRIP_TRAILING_WHITESPACE
+    COMMAND_ERROR_IS_FATAL ANY)
+string(REPLACE "\n" ";" RYO_TESTS "${RYO_TESTS}")
+foreach(test IN LISTS RYO_TESTS)
+    string(REPLACE "|" ";" fields "${test}")
+    list(GET fields 0 name)
+    list(GET fields 1 source)
+    add_test(NAME "Ryo/${name}" COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/run_case.py"
+        --ryo "$<TARGET_FILE:ryo>" "${source}")
+    set_tests_properties("Ryo/${name}" PROPERTIES TIMEOUT 180 LABELS "ryo")
+endforeach()
 
 include_directories(SYSTEM ${CMAKE_SOURCE_DIR}/vendor/include)

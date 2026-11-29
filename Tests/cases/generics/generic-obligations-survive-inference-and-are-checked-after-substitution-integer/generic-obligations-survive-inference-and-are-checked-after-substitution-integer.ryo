@@ -1,0 +1,9 @@
+
+func negate[T](value T) T { return -value; }
+test "generic obligations survive inference and are checked after substitution integer" {
+    negate(true);
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "expression requires an integer type"

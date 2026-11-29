@@ -1,0 +1,2 @@
+type Item struct { value i64 }
+func read(item Item) i64 { return item.value; }

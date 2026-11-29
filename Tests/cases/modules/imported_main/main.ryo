@@ -1,0 +1,5 @@
+import "std/testing";
+import "worker";
+test "an imported module may define an ordinary main function" { testing.expect_eq(42, worker.main(42)); }
+
+// PROJECT: .

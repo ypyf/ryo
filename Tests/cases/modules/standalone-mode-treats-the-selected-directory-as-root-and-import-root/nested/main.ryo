@@ -1,0 +1,7 @@
+import "std/testing";
+import "math";
+test "standalone mode treats the selected directory as root and import root" { testing.expect_eq(73, math.value()); }
+
+// PROJECT: ..
+// RUN: test
+// CWD: nested

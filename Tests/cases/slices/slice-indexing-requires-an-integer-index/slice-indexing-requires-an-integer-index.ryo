@@ -1,0 +1,7 @@
+
+func read(values []i32, index bool) i32 { return values[index] ;}
+test "slice indexing requires an integer index" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-REGEX: "^[^\\n]*: slice\\ index\\ must\\ be\\ an\\ integer$"

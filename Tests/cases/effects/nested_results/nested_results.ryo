@@ -1,0 +1,17 @@
+import "std/testing";
+type Ask effect { value() i64; }
+type Answer struct {}
+handler (Answer) {
+    value() {
+    completed := resume(2);
+    return completed;
+    }
+}
+func calculate() i64 uses [Ask] { return Ask.value() + Ask.value(); }
+test "nested effect results use the enclosing handle type" {
+    result := {
+        testing.expect_eq(4, calculate());
+        "done";
+    } with Answer{};
+    testing.expect_eq("done", result);
+}

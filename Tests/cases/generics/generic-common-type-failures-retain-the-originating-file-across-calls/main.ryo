@@ -1,0 +1,15 @@
+func combine[A,B](a A,b B) {
+    var c = a + b;
+}
+
+func relay[X,Y](x X,y Y) { combine(x,y); }
+
+test "main" { relay("text", true); }
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "`string`"
+// STDERR-CONTAINS: "`bool`"
+// STDERR-CONTAINS: "operands have no common type:"
+// STDERR-CONTAINS: "generic-common-type-failures-retain-the-originating-file-across-calls/main.ryo:2:13:"

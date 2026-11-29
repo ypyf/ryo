@@ -1,0 +1,5 @@
+func f[N:u8]()u8{return N;} func g[N:u16]()u8{return f[N]();} func main(){g[256]();}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "out of range"

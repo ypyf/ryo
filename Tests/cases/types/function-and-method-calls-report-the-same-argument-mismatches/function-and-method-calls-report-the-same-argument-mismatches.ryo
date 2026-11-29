@@ -1,0 +1,18 @@
+
+type Box struct {}
+func use(value *Box, count i64) {}
+func Box.use(value *Box, count i64) {}
+test "function and method calls report the same argument mismatches" {
+    use(Box{}, true);
+    Box.use(Box{}, true);
+    Box{}.use(true);
+    box := Box{};
+    box.use(1);
+}
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 6
+// STDERR-REGEX: "^[^\\n]*: argument\\ 1\\ type\\ mismatch:\\ expected\\ `\\*Box`,\\ got\\ `Box`$"
+// STDERR-REGEX: "^[^\\n]*: argument\\ 2\\ type\\ mismatch:\\ expected\\ `i64`,\\ got\\ `bool`$"
+// STDERR-REGEX: "(?s)function-and-method-calls-report-the-same-argument-mismatches\\.ryo:6:\\d+: argument 1 type mismatch: expected `\\*Box`, got `Box`.*?function-and-method-calls-report-the-same-argument-mismatches\\.ryo:6:\\d+: argument 2 type mismatch: expected `i64`, got `bool`.*?function-and-method-calls-report-the-same-argument-mismatches\\.ryo:7:\\d+: argument 1 type mismatch: expected `\\*Box`, got `Box`.*?function-and-method-calls-report-the-same-argument-mismatches\\.ryo:7:\\d+: argument 2 type mismatch: expected `i64`, got `bool`.*?function-and-method-calls-report-the-same-argument-mismatches\\.ryo:8:\\d+: argument 1 type mismatch: expected `\\*Box`, got `Box`.*?function-and-method-calls-report-the-same-argument-mismatches\\.ryo:8:\\d+: argument 2 type mismatch: expected `i64`, got `bool`"

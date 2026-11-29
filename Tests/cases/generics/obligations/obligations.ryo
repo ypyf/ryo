@@ -1,0 +1,15 @@
+import "std/testing";
+func sum_left[T, E](a T, b E) T { return a + b; }
+func sum_right[T, E](a T, b E) E { return a + b; }
+func same[T](a T, b T) T { return a; }
+func forward[A, B](a A, b B) A { return sum_left(a, b); }
+func equal[E, T](a E, b T) bool { return a == b; }
+func negate[T](value T) T { return -value; }
+test "generic obligations survive inference and are checked after substitution accepted" {
+    testing.expect_eq(3, sum_left(i32(1), i32(2)));
+    testing.expect_eq(3, sum_right(i32(1), i32(2)));
+    testing.expect_eq(1, same(i32(1), i32(2)));
+    testing.expect_eq(3, forward(i32(1), i32(2)));
+    testing.expect(equal(i32(1), i32(1)));
+    testing.expect_eq(-1, negate(i32(1)));
+}

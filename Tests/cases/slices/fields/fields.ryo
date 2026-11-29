@@ -1,0 +1,9 @@
+import "std/testing";
+func length(values []i32) usize { return values.len ;}
+func pointer(values []i32) *i32 { return values.ptr ;}
+test "slice only fields are checked by semantic analysis 1" {
+    value := 42;
+    items := []i32(&value, 1);
+    testing.expect_eq(1, length(items));
+    testing.expect(pointer(items) == &value);
+}

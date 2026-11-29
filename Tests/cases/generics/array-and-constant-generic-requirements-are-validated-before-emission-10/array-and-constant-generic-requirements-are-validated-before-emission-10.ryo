@@ -1,0 +1,5 @@
+func f[N:usize]() [N-1]i32 {var a [N-1]i32;return a;} func main(){f[0]();}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "layout"

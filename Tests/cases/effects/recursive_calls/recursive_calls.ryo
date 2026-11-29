@@ -1,0 +1,23 @@
+import "std/testing";
+type Ask effect { value() i64; }
+type Answer struct { number i64 }
+
+handler (a Answer) {
+    value() {
+    completed := resume(a.number);
+    testing.expect_eq(43, completed);
+    return completed + 1;
+    }
+}
+
+func descend(depth i64) i64 uses [Ask] {
+    if depth == 0 {
+        return Ask.value();
+    }
+    return descend(depth - 1) + 1;
+}
+
+test "recursive calls resume before a handler computes its final result" {
+    result := descend(3) with Answer{number: 40};
+    testing.expect_eq(44, result);
+}

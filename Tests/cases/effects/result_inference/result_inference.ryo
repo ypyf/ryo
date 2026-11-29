@@ -1,0 +1,5 @@
+import "std/testing";
+type Stop effect { stop(); }
+type Recover struct {}
+handler (Recover) { stop() { return 9; } }
+test "handler results infer a handle type when its body never completes 1" { actual := { Stop.stop(); panic(); } with Recover{}; testing.expect_eq(9, actual); }

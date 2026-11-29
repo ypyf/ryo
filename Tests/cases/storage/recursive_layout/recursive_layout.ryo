@@ -1,0 +1,11 @@
+import "std/testing";
+type Node struct { value i64, children []Node }
+func copy(node Node) Node { return node; }
+test "recursive structures have finite layouts through slice descriptors" {
+    leaf := Node{value: 7, children: []Node(nil, usize(0))};
+    root := copy(Node{value: 1, children: []Node(&leaf, usize(1))});
+    (root.children[0]).value = 9;
+    testing.expect_eq(9, leaf.value);
+    testing.expect_eq(0, (root.children[0]).children.len);
+    testing.expect_eq(1, root.value);
+}

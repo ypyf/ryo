@@ -1,0 +1,15 @@
+import "std/testing";
+type Left[T] struct { value T }
+type Right[T] struct { value T }
+type Empty[T] struct {}
+func Left[T].make(value T) Self { return Self{value: value}; }
+func Right[T].make(value T) Self { return Self{value: value}; }
+func Empty[T].make() Self { return Self{}; }
+test "generic structure construction retains field declaration identity" {
+    left := Left[i64].make(10);
+    right := Right[i64].make(20);
+    testing.expect_eq(10, left.value);
+    testing.expect_eq(20, right.value);
+    testing.expect_eq(30, Left[i64].make(30).value);
+    testing.expect_eq(Empty[i64]{}, Empty[i64].make());
+}

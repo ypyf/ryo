@@ -1,0 +1,7 @@
+
+func offset(pointer *i32) *i32 { return pointer + 1 ;}
+test "pointer equality is accepted but pointer offsets and slice equality are rejected 2" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "operands have no common type:"

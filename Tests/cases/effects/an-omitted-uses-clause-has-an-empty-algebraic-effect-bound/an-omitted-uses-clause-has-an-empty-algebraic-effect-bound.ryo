@@ -1,0 +1,8 @@
+
+type Ask effect { value() i64; }
+func read() i64 { return Ask.value() ;}
+test "an omitted uses clause has an empty algebraic effect bound" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-REGEX: "^[^\\n]*: effect\\ `Ask`\\ exceeds\\ uses\\ bound$"

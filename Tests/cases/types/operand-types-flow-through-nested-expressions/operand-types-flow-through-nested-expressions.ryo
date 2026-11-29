@@ -1,0 +1,19 @@
+
+type Maybe[T] enum { None, Some(T) }
+type Box struct { value i32 }
+type Source struct {}
+func Source.read(self Source) i32 { return 7; }
+func unknown[T]() T { return panic(); }
+func identity[T](value T) T { return value; }
+test "operand types flow through nested expressions" {
+    if unknown() == Maybe[i32].None { return; }
+    if Maybe[i32].None == unknown() { return; }
+    box := Box{value: 7};
+    if unknown() == box.value { return; }
+    source := Source{};
+    if unknown() == source.read() { return; }
+    var number i32 = -unknown();
+    var pointer *i32 = identity(nil);
+}
+
+// RUN: test --emit=llvm-ir

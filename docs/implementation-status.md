@@ -7,22 +7,8 @@ describes implementation organization and internal IR contracts.
 An implemented subsystem does not by itself establish conformance to every
 representation, analysis, or verification rule in those documents.
 
-## Repository Test Organization
-
-Language-level behavior tests that can be expressed with Ryo test blocks and
-`std/testing` live under `Tests/ryo` and run through the same `ryo test`
-command available to users. The migrated suite covers generic calls, pointer
-and slice behavior, allocation, layout queries, methods and interfaces, enum
-matching, effects and continuations, evaluation order, and temporary storage
-lifetime.
-
-C++ tests still cover compiler APIs, diagnostics and source spans,
-parser/AST/HIR/MIR/LLVM contracts, ABI and target/optimization matrices,
-malformed or rejected programs, module and project discovery, native symbol
-compatibility, and exact test-runner output. Some runtime behavior tests also
-remain where they exercise those compiler-specific dimensions or behavior not
-yet represented by the current language-level suite. A passing `ryo test`
-suite therefore supplements rather than replaces the complete C++ test set.
+Repository test organization and execution are documented in
+[Testing](../Tests/README.md).
 
 ## Implemented
 
@@ -85,8 +71,8 @@ suite therefore supplements rather than replaces the complete C++ test set.
   release through ordinary private external declarations. Print and panic
   lowering use their specified compiler-runtime entry points.
 - For executable builds, the compiler compiles the runtime source with the target Clang driver and links the resulting object with the Ryo object.
-- `ryo compile` writes a target object file below `target/<triple>/O<level>/` in the invocation's current directory unless an explicit output path is provided.
-- Executable output uses the package name below `target/<triple>/O<level>/` by default and accepts an explicit `-o` path.
+- `ryo compile` writes generated artifacts below `target/<triple>/O<level>/` in the invocation's current directory by default. `--target-dir=<path>` selects a different artifact root, and an explicit output path still controls the requested object or executable path.
+- Executable output uses the package name below the selected target artifact root by default and accepts an explicit `-o` path.
 
 ## Conformance and Verification
 
@@ -95,11 +81,14 @@ exercise compiler behavior, including native allocation calls. Build and test
 results are specific to a toolchain and revision; this file makes no standing
 claim that all tests pass.
 
-The complete generic-summary pipeline, symbolic requirement and indirect-call
-contracts, variadic packing, and final
-continuation/layout/ABI verification described in Compiler Design require
-conformance validation beyond the subsystem list above. Grammar support or an
-IR enum member alone is not evidence that the entire contract is implemented.
+Generic function summaries now propagate canonical constraints through a
+memoized call-edge worklist, including recursive call edges. Symbolic
+requirements and source origins remain available through HIR and MIR. The
+indirect-call contracts, variadic packing, and final
+continuation/layout/ABI verification described in Compiler Design still
+require conformance validation beyond the subsystem list above. Grammar
+support or an IR enum member alone is not evidence that the entire contract is
+implemented.
 
 AST type expressions contain syntax only. Compilation-owned tables hold import
 bindings and checked type IDs. Checking builds the HIR type table, which HIR

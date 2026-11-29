@@ -1,0 +1,6 @@
+type Choice enum { Empty }
+test "an enum variant is a value rather than an assignment location" { Choice.Empty = Choice.Empty; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-REGEX: "^[^\\n]*: assignment\\ target\\ is\\ not\\ a\\ location$"

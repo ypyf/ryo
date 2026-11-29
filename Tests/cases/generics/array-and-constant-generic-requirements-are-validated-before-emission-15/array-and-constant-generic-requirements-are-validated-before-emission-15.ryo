@@ -1,0 +1,5 @@
+func f(a [_]i32){} func main(){}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "inferred array length"

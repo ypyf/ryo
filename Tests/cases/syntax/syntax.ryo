@@ -1,0 +1,92 @@
+import "std/testing";
+
+type Item struct
+{ value i32 }
+type Choice enum { Empty }
+func add(left i32, right i32) i32 { return left + right; }
+func separated_body() i32
+{ return 7; }
+func first[T](values []T) T { return values[0]; }
+func read(values *[]i32) i32 { return (*values)[0]; }
+
+type Ask effect {
+    value() i64;
+    put(value i64,);
+}
+type Readable interface {
+    Read(value i32,) string;
+}
+type Answer struct { number i64 }
+handler (answer Answer) {
+    put(value i64) { return resume(); }
+    value() { return resume(answer.number); }
+}
+func compute() i64 uses [Ask] {
+    Ask.put(1,);
+    return Ask.value() + 1;
+}
+
+func inspect(left i32, right i32) i32 {
+    if left != right { return 1; }
+    while left < right { return 2; }
+    if Item{value: 0} == Item{value: 0} {
+        if Item{value: left}.value == right { return 3; }
+    }
+    switch Choice.Empty { case Choice.Empty: return 4; }
+}
+
+test "integer literals share decimal hexadecimal and binary values" {
+    var decimal = 10;
+    var hexadecimal = 0xff;
+    var binary = 0b1010;
+    testing.expect_eq(10, decimal);
+    testing.expect_eq(255, hexadecimal);
+    testing.expect_eq(10, binary);
+}
+
+test "inferred variable declarations" {
+    var value = 10;
+    testing.expect_eq(10, value);
+}
+
+test "line breaks in declarations" {
+    testing.expect_eq(7, separated_body());
+    testing.expect_eq(3, Item{value: 3}.value);
+}
+
+test "trailing argument commas" {
+    testing.expect_eq(3, add(1, 2,));
+    actual := compute() with {
+        Answer{number: 41},
+    };
+    testing.expect_eq(42, actual);
+}
+
+test "conditions and structure literals" {
+    testing.expect_eq(1, inspect(1, 2));
+    testing.expect_eq(3, inspect(2, 2));
+}
+
+test "explicit construction and nil" {
+    value := i32(7);
+    items := []i32(&value, usize(1));
+    testing.expect_eq(7, items[0]);
+    var pointer *i32 = nil;
+    testing.expect(pointer == nil);
+}
+
+test "slice types and indexing after generic calls" {
+    value := 42;
+    values := []i32(&value, 1);
+    rows := [][]i32(&values, 1);
+    testing.expect_eq(42, first[[]i32](rows)[0]);
+    testing.expect_eq(42, read(&values));
+}
+
+test "a block statement needs no terminator" {
+    if true {} value := 1;
+    testing.expect_eq(1, value);
+}
+
+test check_boolean { testing.expect(true); }
+test { testing.expect(!false); }

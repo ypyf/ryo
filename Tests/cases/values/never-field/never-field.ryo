@@ -1,0 +1,8 @@
+test "never field" { print(panic().field); print("after"); }
+
+// RUN: test --opt-level=0
+// EXIT: failure
+// STDOUT-EXACT: ""
+// RUN: test --opt-level=3
+// EXIT: failure
+// STDOUT-EXACT: ""

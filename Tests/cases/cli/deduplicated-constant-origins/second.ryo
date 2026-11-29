@@ -1,0 +1,1 @@
+func second[N:u16]()u8{return byte[N]();}

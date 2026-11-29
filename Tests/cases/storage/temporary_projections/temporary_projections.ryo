@@ -1,0 +1,13 @@
+import "std/testing";
+type Item struct { value i32, nested [2]i32 }
+func make(counter *i32) Item { *counter = *counter + 1; return Item{value: *counter, nested: [2]i32{7, 8}}; }
+test "temporary fields and indices" {
+    testing.expect_eq(3, Item{value: 3, nested: [2]i32{0, 1}}.value);
+    testing.expect_eq(1, Item{value: 3, nested: [2]i32{0, 1}}.nested[1]);
+    testing.expect_eq(7, [2]i32{7, 8}[0]);
+    count := 0;
+    testing.expect_eq(1, make(&count).value);
+    testing.expect_eq(1, count);
+    testing.expect_eq(8, make(&count).nested[1]);
+    testing.expect_eq(2, count);
+}

@@ -1,0 +1,15 @@
+import "std/testing";
+func read(values []i32, index usize) i32 {
+    values[index] = 7;
+    return values[index];
+}
+func length(values []i32) usize { return values.len ;}
+func pointer(values []i32) *i32 { return values.ptr ;}
+test "slice indexing and fields lower through the backend" {
+    value := 1;
+    items := []i32(&value, 1);
+    testing.expect_eq(7, read(items, 0));
+    testing.expect_eq(7, value);
+    testing.expect_eq(1, length(items));
+    testing.expect(pointer(items) == &value);
+}

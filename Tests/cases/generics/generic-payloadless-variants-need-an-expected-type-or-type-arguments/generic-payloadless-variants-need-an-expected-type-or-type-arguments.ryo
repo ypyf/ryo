@@ -1,0 +1,6 @@
+type Maybe[T] enum { None, Some(T) }
+test "generic payloadless variants need an expected type or type arguments" { value := Maybe.None; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-REGEX: "^[^\\n]*: cannot\\ infer\\ enum\\ type\\ arguments$"

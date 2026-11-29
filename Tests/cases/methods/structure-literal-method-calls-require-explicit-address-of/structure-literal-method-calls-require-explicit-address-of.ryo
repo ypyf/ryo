@@ -1,0 +1,8 @@
+
+type Box struct {}
+func Box.pointer(self *Box) {}
+test "structure literal method calls require explicit address of" { Box{}.pointer(); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-REGEX: "^[^\\n]*: argument\\ 1\\ type\\ mismatch:\\ expected\\ `\\*Box`,\\ got\\ `Box`$"

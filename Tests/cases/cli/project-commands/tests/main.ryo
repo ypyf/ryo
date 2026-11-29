@@ -1,0 +1,2 @@
+import "std/testing";
+test "cli pass" { testing.expect_eq(3, 3); }

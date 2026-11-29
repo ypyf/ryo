@@ -1,0 +1,7 @@
+type Value enum { Empty, Some([]i32) }
+func equal[T](a T,b T) bool { return a == b; }
+test "equality rejects enum slice" { var a Value; equal(a,a); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "equality requires an equality-comparable type"

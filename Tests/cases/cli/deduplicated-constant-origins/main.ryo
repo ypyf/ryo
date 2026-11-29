@@ -1,0 +1,11 @@
+test "deduplicated constant origins" { relay[256](); }
+func relay[N:u16](){first[N]();second[N]();}
+func byte[N:u8]()u8{return N;}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "out of range"
+// STDERR-CONTAINS: "first.ryo:1:"
+// STDERR-CONTAINS: "second.ryo:1:"
+// STDERR-CONTAINS: "note: the same requirement also originates here"
+// PROJECT: .

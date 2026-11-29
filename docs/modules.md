@@ -324,7 +324,10 @@ ryo test [entry-module]
 `--emit=llvm-ir`, verified LLVM IR without compiling or linking the runtime.
 `run` builds and executes the program, passing arguments after `--` to it.
 `test` runs the test units defined in [Testing](testing.md). The `-o` option
-sets the output path. `--emit=llvm-ir` is valid only with `compile`.
+sets the output path. `--target-dir=<path>` selects the root directory for
+compiler-generated target artifacts; relative paths are resolved from the
+command's working directory. `--emit=llvm-ir` is valid with `compile` and
+`test`.
 
 For `build`, `compile`, `run`, and `test`, the current working directory is
 the Root Module. `ryo.toml` is optional; without it, the compiler uses

@@ -228,6 +228,7 @@ struct HIRFunction {
     bool is_private = false;
     bool is_handler = false;
     bool is_entry = false;
+    bool is_test_body = false;
     bool is_test_entry = false;
     bool is_test_failure_handler = false;
     std::string test_name;
@@ -448,6 +449,7 @@ struct MirFunction {
     bool has_receiver = false;
     bool is_handler = false;
     bool is_entry = false;
+    bool is_test_body = false;
     bool is_test_entry = false;
     bool is_test_failure_handler = false;
     std::string test_name;

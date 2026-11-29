@@ -1,0 +1,10 @@
+test "main" {relay("x",true);}
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "operands have no common type:"
+// STDERR-CONTAINS: "functions.ryo:1:"
+// STDERR-CONTAINS: "functions.ryo:2:"
+// STDERR-CONTAINS: "note: the same requirement also originates here"
+// PROJECT: .

@@ -1,5 +1,6 @@
 #include <ryo/compiler/core.hpp>
 #include <ryo/compiler/ir.hpp>
+#include <ryo/compiler/mir_control_flow.hpp>
 #include <ryo/compiler/primitives.hpp>
 #include <ryo/compiler/storage_layout.hpp>
 
@@ -176,6 +177,7 @@ public:
         mir_.has_receiver = function_.receiver.has_value();
         mir_.is_handler = function_.is_handler;
         mir_.is_entry = function_.is_entry;
+        mir_.is_test_body = function_.is_test_body;
         mir_.is_test_entry = function_.is_test_entry;
         mir_.is_test_failure_handler = function_.is_test_failure_handler;
         mir_.test_name = function_.test_name;
@@ -374,6 +376,10 @@ private:
             return std::nullopt;
         }
         const auto &expression = program_.expressions[expression_id];
+        if (expression.category == HIRValueCategory::Never) {
+            lower_expression(expression_id, false);
+            return std::nullopt;
+        }
         if (expression.location.has_value()) {
             const auto &path = *expression.location;
             std::optional<SlotId> current;
@@ -545,6 +551,9 @@ private:
             mir_.blocks[current_].instructions.back().handler_bindings
                 = expression.handler_bindings;
             active_handlers_.push_back(std::move(handlers));
+            const auto body_block = new_block();
+            branch_to(body_block);
+            current_ = body_block;
 
             std::optional<Value> body;
             handle_result_types_.push_back(expression.type);
@@ -580,6 +589,9 @@ private:
                 current_ = continuation;
                 return result;
             }
+            const auto boundary = new_block();
+            branch_to(boundary);
+            current_ = boundary;
             auto result = emit(MirOpcode::HandleEnd, expression.type, { }, { body->id });
             mir_.blocks[current_].instructions.back().handler_scope = expression.id;
             return result;
@@ -593,6 +605,29 @@ private:
                 operands.push_back(value->id);
             }
             return emit(MirOpcode::Resume, expression.type, { }, std::move(operands));
+        }
+        if ((expression.kind == HIRExpressionKind::Read
+                || expression.kind == HIRExpressionKind::Dereference
+                || expression.kind == HIRExpressionKind::Index)
+            && expression.category == HIRValueCategory::Never) {
+            // Evaluate the projection's base location before its index. A divergent
+            // operand prevents the projection itself from producing a location.
+            if (expression.operand) {
+                const auto &base = program_.expressions[*expression.operand];
+                if (base.category == HIRValueCategory::Location) {
+                    if (!lower_slot(*expression.operand))
+                        return std::nullopt;
+                } else if (!lower_expression(*expression.operand, false)) {
+                    return std::nullopt;
+                }
+            }
+            if (expression.index && !lower_expression(*expression.index, false))
+                return std::nullopt;
+            MirTerminator terminator;
+            terminator.kind = MirTerminatorKind::Unreachable;
+            terminator.span = active_span_;
+            mir_.blocks[current_].terminator = std::move(terminator);
+            return std::nullopt;
         }
         if ((expression.kind == HIRExpressionKind::Read
                 || expression.kind == HIRExpressionKind::Dereference
@@ -1317,17 +1352,10 @@ private:
         auto &expression = program_.expressions[id];
         if (expression.location.has_value())
             return expression.location;
-        if ((expression.kind == HIRExpressionKind::ConstructStruct
-                || expression.kind == HIRExpressionKind::ConstructArray)
-            && expression.category == HIRValueCategory::Location) {
-            expression.location
-                = HIRLocationPath { HIRLocationRoot { HIRLocationRoot::Kind::Temporary,
-                                        std::nullopt, id, std::nullopt },
-                      { }, expression.type, expression.type };
-            return expression.location;
-        }
-        if (expression.kind == HIRExpressionKind::Call
-            && expression.category == HIRValueCategory::Value) {
+        if (expression.category == HIRValueCategory::Value
+            || ((expression.kind == HIRExpressionKind::ConstructStruct
+                    || expression.kind == HIRExpressionKind::ConstructArray)
+                && expression.category == HIRValueCategory::Location)) {
             expression.location
                 = HIRLocationPath { HIRLocationRoot { HIRLocationRoot::Kind::Temporary,
                                         std::nullopt, id, std::nullopt },
@@ -1553,6 +1581,7 @@ private:
             typed.constant_constraints = found->second;
         typed.is_private = function.is_private;
         typed.is_handler = function.is_handler;
+        typed.is_test_body = function.is_test_body;
         typed.is_test_entry = function.is_test_entry;
         typed.is_test_failure_handler = function.is_test_failure_handler;
         typed.test_name = function.test_name;
@@ -2375,8 +2404,11 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
         }
         if (expression.kind == HIRExpressionKind::AddressOf && expression.operand.has_value()
             && (expression.operand.value() >= program.expressions.size()
-                || program.expressions[expression.operand.value()].category
-                    != HIRValueCategory::Location)) {
+                || (program.expressions[expression.operand.value()].category
+                        != HIRValueCategory::Location
+                    && (program.expressions[expression.operand.value()].category
+                            != HIRValueCategory::Never
+                        || expression.category != HIRValueCategory::Never)))) {
             fail("HIR location operation operand is not a Location expression");
         }
         if (expression.kind == HIRExpressionKind::Panic
@@ -2587,56 +2619,7 @@ void analyze_mir_continuations(MirProgram &program)
                 }
             }
         }
-        std::unordered_map<BlockId, std::vector<BlockId>> predecessors;
-        std::unordered_set<BlockId> all_blocks;
-        for (const auto &block : function.blocks) {
-            all_blocks.insert(block.id);
-            if (block.terminator.has_value())
-                for (const auto &edge : block.terminator->successors)
-                    predecessors[edge.target].push_back(block.id);
-        }
-        std::unordered_map<BlockId, std::unordered_set<BlockId>> dominators;
-        for (const auto &block : function.blocks)
-            dominators.emplace(
-                block.id, block.id == 0 ? std::unordered_set<BlockId> { 0 } : all_blocks);
-        bool changed = true;
-        while (changed) {
-            changed = false;
-            for (const auto &block : function.blocks) {
-                if (block.id == 0 || predecessors[block.id].empty())
-                    continue;
-                auto next = dominators.at(predecessors.at(block.id).front());
-                for (std::size_t i = 1; i < predecessors.at(block.id).size(); ++i) {
-                    const auto &previous = dominators.at(predecessors.at(block.id)[i]);
-                    std::erase_if(next, [&](BlockId id) { return !previous.contains(id); });
-                }
-                next.insert(block.id);
-                if (next != dominators.at(block.id)) {
-                    dominators[block.id] = std::move(next);
-                    changed = true;
-                }
-            }
-        }
-        const auto reachable_after = [&](BlockId origin) {
-            std::unordered_set<BlockId> reachable;
-            std::vector<BlockId> pending;
-            const auto *block = blocks.at(origin);
-            if (block->terminator.has_value())
-                for (const auto &edge : block->terminator->successors)
-                    pending.push_back(edge.target);
-            while (!pending.empty()) {
-                const auto id = pending.back();
-                pending.pop_back();
-                if (!reachable.insert(id).second)
-                    continue;
-                const auto found = blocks.find(id);
-                if (found == blocks.end() || !found->second->terminator.has_value())
-                    continue;
-                for (const auto &edge : found->second->terminator->successors)
-                    pending.push_back(edge.target);
-            }
-            return reachable;
-        };
+        const MirControlFlow flow(function);
         for (const auto &block : function.blocks) {
             for (std::size_t index = 0; index < block.instructions.size(); ++index) {
                 const auto &suspension = block.instructions[index];
@@ -2662,7 +2645,7 @@ void analyze_mir_continuations(MirProgram &program)
                     }
                 };
                 collect(block, index + 1);
-                for (const auto id : reachable_after(block.id))
+                for (const auto id : flow.reachable_from(resume_blocks.at(suspension.id)))
                     collect(*blocks.at(id), 0);
 
                 // Slot paths carry SSA dependencies as well as direct instruction operands.
@@ -2696,7 +2679,7 @@ void analyze_mir_continuations(MirProgram &program)
                     const auto definition = definitions.find(value);
                     if (definition == definitions.end())
                         continue;
-                    if (!dominators.at(block.id).contains(definition->second.first))
+                    if (!flow.dominators.at(block.id).contains(definition->second.first))
                         continue;
                     if (definition->second.first == block.id
                         && definition->second.second != std::numeric_limits<std::size_t>::max()
@@ -3774,67 +3757,8 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
             }
         }
 
-        std::vector<std::unordered_set<BlockId>> dominators(function.blocks.size());
-        std::unordered_set<BlockId> all_blocks;
-        for (const auto &block : function.blocks)
-            all_blocks.insert(block.id);
-        std::unordered_set<BlockId> reachable;
-        std::vector<BlockId> pending { 0 };
-        for (const auto &block : function.blocks)
-            if (block.effect_completion_entry)
-                pending.push_back(block.id);
-        while (!pending.empty()) {
-            const auto id = pending.back();
-            pending.pop_back();
-            if (!reachable.insert(id).second)
-                continue;
-            const auto *block = block_by_id(function, id);
-            if (block == nullptr || !block->terminator.has_value())
-                continue;
-            for (const auto &edge : block->terminator->successors)
-                pending.push_back(edge.target);
-        }
-        for (std::size_t i = 0; i < function.blocks.size(); ++i) {
-            const auto id = function.blocks[i].id;
-            dominators[i]
-                = (id == 0 || function.blocks[i].effect_completion_entry || !reachable.contains(id))
-                ? std::unordered_set<BlockId> { id }
-                : all_blocks;
-        }
-        bool dom_changed = true;
-        while (dom_changed) {
-            dom_changed = false;
-            for (std::size_t i = 0; i < function.blocks.size(); ++i) {
-                const auto id = function.blocks[i].id;
-                if (id == 0 || function.blocks[i].effect_completion_entry
-                    || !reachable.contains(id))
-                    continue;
-                std::unordered_set<BlockId> next = all_blocks;
-                const auto pred = predecessors.find(id);
-                if (pred == predecessors.end() || pred->second.empty())
-                    next.clear();
-                else {
-                    for (const auto predecessor : pred->second) {
-                        const auto pred_index = block_indices.find(predecessor);
-                        if (pred_index == block_indices.end())
-                            continue;
-                        std::unordered_set<BlockId> intersection;
-                        for (const auto value : next) {
-                            if (dominators[pred_index->second].contains(value)) {
-                                intersection.insert(value);
-                            }
-                        }
-                        next = std::move(intersection);
-                    }
-                }
-                next.insert(id);
-                if (next != dominators[i]) {
-                    dominators[i] = std::move(next);
-                    dom_changed = true;
-                }
-            }
-        }
-
+        const MirControlFlow flow(function);
+        const auto &reachable = flow.reachable;
         // Compiler-created temporaries must be initialized before their addresses
         // are exposed. Source locals may be read while uninitialized in default
         // mode; that is source-level undefined behavior, not a MIR structural error.
@@ -3865,7 +3789,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                     continue;
                 auto incoming = block.id == 0 ? initialized_parameters : owned_roots;
                 if (block.id != 0)
-                    for (const auto predecessor : predecessors[block.id]) {
+                    for (const auto predecessor : flow.predecessors.at(block.id)) {
                         if (!reachable.contains(predecessor))
                             continue;
                         const auto &state = initialized_out[predecessor];
@@ -3920,7 +3844,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
             } else {
                 const auto index = block_indices.find(use_block);
                 if (index == block_indices.end()
-                    || !dominators[index->second].contains(def_block)) {
+                    || !flow.dominators.at(use_block).contains(def_block)) {
                     diagnose(function.id, use_block, span,
                         "MIR value definition does not dominate its use");
                 }
@@ -3929,8 +3853,18 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
         for (const auto &block : function.blocks) {
             for (std::size_t i = 0; i < block.instructions.size(); ++i) {
                 const auto &instruction = block.instructions[i];
-                for (const auto operand : instruction.operands)
-                    check_use(operand, block.id, i, instruction.span);
+                for (const auto operand : instruction.operands) {
+                    if (instruction.opcode == MirOpcode::HandleEnd && i == 0) {
+                        // The normal result is consumed only on ordinary incoming edges.
+                        for (const auto predecessor : predecessors[block.id]) {
+                            const auto *source = block_by_id(function, predecessor);
+                            check_use(operand, predecessor, source->instructions.size(),
+                                instruction.span);
+                        }
+                    } else {
+                        check_use(operand, block.id, i, instruction.span);
+                    }
+                }
                 const auto check_slot = [&](SlotId id) {
                     if (id >= function.slots.size())
                         return;

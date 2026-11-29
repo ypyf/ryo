@@ -1,0 +1,10 @@
+type User struct {
+	id int,
+	name string,
+}
+test "unknown type diagnostics point to the type name" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "unknown-type-diagnostics-point-to-the-type-name.ryo:2:5:"
+// STDERR-REGEX: "^[^\\n]*: unknown\\ type\\ `int`$"

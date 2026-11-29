@@ -1,0 +1,19 @@
+import "std/testing";
+type ReadAs[T] interface { read() T; }
+type Source struct {}
+type Holder struct {}
+type Witness[T] struct {}
+func Source.read() i32 { return 7; }
+func Holder.read() Source { return Source{}; }
+func chain[O, C: ReadAs[O], S: ReadAs[C]](value S) Witness[O] {
+    return Witness[O]{};
+}
+func choose[O, C: ReadAs[O]](value O, source C) O { return value; }
+test "interface constraints propagate through multiple generic parameters" {
+    inferred := chain(Holder{});
+    var witness Witness[i32] = inferred;
+    testing.expect_eq(Witness[i32]{}, witness);
+    number := choose(1, Source{});
+    var another i32 = number;
+    testing.expect_eq(1, another);
+}

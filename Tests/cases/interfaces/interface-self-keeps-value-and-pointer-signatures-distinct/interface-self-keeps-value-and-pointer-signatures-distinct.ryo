@@ -1,0 +1,16 @@
+
+type Value interface { access(self) i32; }
+type Pointer interface { access(*self) i32; }
+type Box struct {}
+func Box.access(value *Self) i32 { return 1; }
+func need_value[T: Value](value T) {}
+func need_pointer[T: Pointer](value T) {}
+test "interface self keeps value and pointer signatures distinct" {
+    box := Box{};
+    need_value(box);
+    need_pointer(box);
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "does not satisfy"

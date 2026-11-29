@@ -1,0 +1,9 @@
+
+type T struct { x i64 }
+func T.read(value T) i64 { return value.x; }
+func unconstrained[T](value T) i64 { return value.read(); }
+test "generic parameters do not inherit members from same named declarations value read" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-REGEX: "generic-parameters-do-not-inherit-members-from-same-named-declarations-value-read\\.ryo:\\d+:\\d+: .+"

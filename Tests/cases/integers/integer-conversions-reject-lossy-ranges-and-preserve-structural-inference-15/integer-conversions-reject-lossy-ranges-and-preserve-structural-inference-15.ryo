@@ -1,0 +1,5 @@
+type Box[T]struct{value T} func main(){var a Box[u8];var b Box[i32]=a;}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-REGEX: "integer-conversions-reject-lossy-ranges-and-preserve-structural-inference-15\\.ryo:\\d+:\\d+: .+"
