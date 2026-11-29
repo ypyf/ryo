@@ -1,0 +1,8 @@
+import "data" as d;
+test "main" { d.Secret{}; }
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-REGEX: "^[^\\n]*: private\\ type\\ cannot\\ be\\ constructed\\ from\\ another\\ module$"
+// PROJECT: .

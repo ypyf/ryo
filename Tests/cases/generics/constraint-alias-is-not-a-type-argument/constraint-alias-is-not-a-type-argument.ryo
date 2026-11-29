@@ -1,0 +1,9 @@
+type Readable interface { read() i32; }
+type Bound = Readable;
+type Box[T] struct { value T }
+type Hidden = Box[Bound];
+test "constraint alias is not a type argument" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "interface name may only be used in a constraint or embedding"

@@ -1,0 +1,9 @@
+func base() [1]i32 { print("base"); return [1]i32{1}; }
+test "never index base order" { print(base()[panic()]); print("after"); }
+
+// RUN: test --opt-level=0
+// EXIT: failure
+// STDOUT-EXACT: "base\n"
+// RUN: test --opt-level=3
+// EXIT: failure
+// STDOUT-EXACT: "base\n"

@@ -949,10 +949,10 @@ HIRValueCategory TypeChecker::classify_expression_category(
         || (expression.kind == Expr::Kind::Selector && !enum_variant)
         || expression.kind == Expr::Kind::Bracket
         || (expression.kind == Expr::Kind::Unary && expression.value == "*");
-    if (is_location)
-        return HIRValueCategory::Location;
     if (type.kind == HIRType::Kind::Never)
         return HIRValueCategory::Never;
+    if (is_location)
+        return HIRValueCategory::Location;
     return HIRValueCategory::Value;
 }
 
@@ -1333,7 +1333,8 @@ void TypeChecker::validate_type_decl(const TypeDecl &type, std::size_t file_inde
         }
     }
     if (type.underlying.has_value()) {
-        validate_type(type_of(*type.underlying), file_index, type.parameters);
+        validate_type(type_of(*type.underlying), file_index, type.parameters,
+            type.kind == TypeDecl::Kind::Alias);
     }
     for (const auto &constraint : type.parameter_constraints) {
         if (constraint.has_value()) {
@@ -1567,8 +1568,8 @@ void TypeChecker::validate_type(const HIRType &type, std::size_t file_index,
         if (type.kind == HIRType::Kind::Pointer)
             return;
     }
-    if (declaration != types_.end()
-        && declaration->second.declaration->kind == TypeDecl::Kind::Interface
+    const auto *normalized_declaration = declaration_for(resolve_alias(type));
+    if (normalized_declaration && normalized_declaration->kind == TypeDecl::Kind::Interface
         && !constraint_position) {
         report(
             file_index, "interface name may only be used in a constraint or embedding", type.span);
@@ -1591,8 +1592,7 @@ void TypeChecker::validate_type(const HIRType &type, std::size_t file_index,
     }
     for (const auto &argument : type.arguments) {
         if (argument.is_type())
-            validate_type(type_table_.records[argument.type_id()], file_index, parameters,
-                constraint_position);
+            validate_type(type_table_.records[argument.type_id()], file_index, parameters, false);
     }
 }
 
@@ -1641,30 +1641,160 @@ void TypeChecker::validate_function_bodies()
             }
     };
 
-    // A generic call can inherit constraints from the callee body. Revisit
-    // templates until those obligations have reached callers, independent of
-    // declaration order and recursive generic call structure.
-    std::size_t previous_revision = 0;
-    constexpr std::size_t maximum_constraint_rounds = 128;
-    for (std::size_t round = 0;; ++round) {
-        if (round == maximum_constraint_rounds) {
-            report(current_file_, "generic constraint propagation limit (128 rounds) exceeded",
-                active_span_);
-            return;
-        }
-        visit_functions(true);
-        if (!diagnostics_.empty())
-            return;
-        std::size_t revision = 0;
-        for (const auto &[function, constraints] : type_constraints_)
-            revision += constraints.revision();
-        for (const auto &[function, constraints] : constant_constraints_)
-            revision += constraints.revision();
-        if (revision == previous_revision)
-            break;
-        previous_revision = revision;
-    }
+    // Generic bodies produce direct requirements and symbolic call edges once.
+    // Summary propagation below instantiates those edges without rechecking the
+    // source body, including recursive calls.
+    generic_call_edges_.clear();
+    visit_functions(true);
+    if (!diagnostics_.empty())
+        return;
+    propagate_generic_summaries();
+    if (!diagnostics_.empty())
+        return;
     visit_functions(false);
+}
+
+void TypeChecker::record_generic_call_edge(const FuncDecl &caller, const FuncDecl &callee,
+    std::vector<GenericArgument> arguments, SourceSpan origin)
+{
+    auto &edges = generic_call_edges_[&caller];
+    const auto found = std::ranges::find_if(edges, [&](const GenericCallEdge &edge) {
+        return edge.callee == &callee && edge.arguments == arguments;
+    });
+    if (found == edges.end()) {
+        edges.push_back({ &callee, std::move(arguments), { origin } });
+        return;
+    }
+    if (std::ranges::none_of(found->origins, [&](const SourceSpan &existing) {
+            return existing.file_index == origin.file_index
+                && existing.begin_offset == origin.begin_offset
+                && existing.end_offset == origin.end_offset;
+        }))
+        found->origins.push_back(origin);
+}
+
+void TypeChecker::propagate_generic_summaries()
+{
+    const auto direct_type_constraints = type_constraints_;
+    const auto direct_constant_constraints = constant_constraints_;
+    struct WorkItem {
+        const FuncDecl *owner = nullptr;
+        GenericCallEdge edge;
+        std::vector<const FuncDecl *> visited;
+    };
+
+    std::vector<WorkItem> work;
+    for (const auto &[owner, edges] : generic_call_edges_)
+        for (const auto &edge : edges)
+            work.push_back({ owner, edge, { owner, edge.callee } });
+
+    const auto merge_origins
+        = [](std::vector<SourceSpan> result, const std::vector<SourceSpan> &additional) {
+              for (const auto &origin : additional)
+                  if (std::ranges::none_of(result, [&](const SourceSpan &existing) {
+                          return existing.file_index == origin.file_index
+                              && existing.begin_offset == origin.begin_offset
+                              && existing.end_offset == origin.end_offset;
+                      }))
+                      result.push_back(origin);
+              return result;
+          };
+    const auto substitute_argument = [&](const GenericArgument &argument,
+                                         TypeSubstitution &substitution) {
+        return argument.is_type() ? GenericArgument { substitution.apply(argument.type_id()) }
+                                  : GenericArgument { substitution.constant(argument.constant()) };
+    };
+    const auto same_expansion = [](const WorkItem &left, const WorkItem &right) {
+        return left.edge.callee == right.edge.callee && left.edge.arguments == right.edge.arguments
+            && left.visited == right.visited;
+    };
+    // The expansion key includes the visited-function path and is independent
+    // of provenance. One semantic expansion can be reached through several
+    // source calls; its origins are joined and nested edges are revisited only
+    // when that join adds an origin.
+    std::unordered_map<const FuncDecl *, std::vector<WorkItem>> processed;
+    while (!work.empty()) {
+        WorkItem item = std::move(work.back());
+        work.pop_back();
+        auto &owner_expansions = processed[item.owner];
+        const auto found = std::ranges::find_if(owner_expansions, [&](const WorkItem &processed_item) {
+            return same_expansion(processed_item, item);
+        });
+        if (found != owner_expansions.end()) {
+            const auto merged = merge_origins(found->edge.origins, item.edge.origins);
+            if (merged.size() == found->edge.origins.size())
+                continue;
+            found->edge.origins = merged;
+            item.edge.origins = std::move(merged);
+        } else {
+            owner_expansions.push_back(item);
+        }
+
+        const auto parameters = symbols_.parameters.at(item.edge.callee);
+        if (parameters.size() != item.edge.arguments.size())
+            continue;
+        GenericBindings bindings;
+        for (std::size_t index = 0; index < parameters.size(); ++index)
+            bindings.bind(parameters[index], item.edge.arguments[index]);
+        TypeSubstitution substitution(type_table_, std::move(bindings));
+
+        const auto type_constraints = direct_type_constraints.find(item.edge.callee);
+        if (type_constraints != direct_type_constraints.end()) {
+            for (const auto &constraint : type_constraints->second.entries()) {
+                const auto left = substitution.apply(constraint.left);
+                const auto right = constraint.right
+                    ? std::optional { substitution.apply(*constraint.right) }
+                    : std::nullopt;
+                const auto origins = merge_origins(item.edge.origins, constraint.origins);
+                const HIRTypeConstraint instantiated { constraint.kind, left, right, origins };
+                if (const auto valid = instantiated.satisfied(type_table_)) {
+                    if (!*valid)
+                        report(origins.front().file_index,
+                            "generic type requirement is not satisfied", origins.front());
+                } else {
+                    type_constraints_[item.owner].add(
+                        constraint.kind, left, right, origins, type_table_);
+                }
+            }
+        }
+        const auto constant_constraints = direct_constant_constraints.find(item.edge.callee);
+        if (constant_constraints != direct_constant_constraints.end()) {
+            for (auto constraint : constant_constraints->second.entries()) {
+                constraint.left = substitution.constant(constraint.left);
+                if (constraint.right)
+                    constraint.right = substitution.constant(*constraint.right);
+                if (constraint.type)
+                    constraint.type = substitution.apply(*constraint.type);
+                constraint.origins = merge_origins(item.edge.origins, constraint.origins);
+                if (const auto valid = constraint.satisfied(type_table_)) {
+                    if (!*valid)
+                        require_constant(std::move(constraint));
+                } else {
+                    constant_constraints_[item.owner].add(std::move(constraint));
+                }
+            }
+        }
+
+        const auto nested = generic_call_edges_.find(item.edge.callee);
+        if (nested == generic_call_edges_.end())
+            continue;
+        for (const auto &edge : nested->second) {
+            // A repeated function enters a recursive component. Further
+            // symbolic unfolding belongs to concrete instance validation,
+            // where each reachable specialization is checked independently.
+            if (std::ranges::contains(item.visited, edge.callee))
+                continue;
+            GenericCallEdge composed;
+            composed.callee = edge.callee;
+            composed.origins = merge_origins(item.edge.origins, edge.origins);
+            composed.arguments.reserve(edge.arguments.size());
+            for (const auto &argument : edge.arguments)
+                composed.arguments.push_back(substitute_argument(argument, substitution));
+            auto visited = item.visited;
+            visited.push_back(edge.callee);
+            work.push_back({ item.owner, std::move(composed), std::move(visited) });
+        }
+    }
 }
 
 void TypeChecker::validate_effect_contracts()
@@ -1844,8 +1974,8 @@ void TypeChecker::check_statement(const Stmt &statement)
         if (!is_location(*statement.expression)) {
             report(current_file_, "assignment target is not a location");
         }
-        const auto right = left.has_value() ? infer_expression(*statement.second_expression, &*left)
-                                            : infer_expression(*statement.second_expression);
+        const auto *expected = left && left->kind != HIRType::Kind::Never ? &*left : nullptr;
+        const auto right = infer_expression(*statement.second_expression, expected);
         if (left.has_value() && right.has_value() && !same_or_deferred_type(*left, *right)) {
             report(current_file_, "assignment types do not match");
         }
@@ -2087,9 +2217,11 @@ void TypeChecker::check_switch(const Stmt &statement)
 
 class TypeChecker::ExpressionConstraints {
 public:
-    explicit ExpressionConstraints(TypeChecker &checker)
+    explicit ExpressionConstraints(
+        TypeChecker &checker, std::unordered_map<const Expr *, TypeId> checked = { })
         : checker_(checker)
         , solver_(checker.type_table_)
+        , checked_(std::move(checked))
     {
     }
 
@@ -2281,8 +2413,14 @@ public:
                     arguments.emplace_back(std::move(value));
                 }
             }
-            if (arguments.size() == entry.parameters.size())
+            if (arguments.size() == entry.parameters.size()) {
+                if (entry.function != nullptr && checker_.current_function_ != nullptr
+                    && !checker_.current_function_->generic_parameters.empty()
+                    && !entry.function->generic_parameters.empty())
+                    checker_.record_generic_call_edge(
+                        *checker_.current_function_, *entry.function, arguments, call->span);
                 checker_.solved_call_arguments_.insert_or_assign(call, std::move(arguments));
+            }
         }
         std::vector<TypeDiagnostic> errors;
         for (const auto &error : solution.errors) {
@@ -2463,6 +2601,10 @@ private:
         const auto equal = [&](TypeId term) {
             solver_.equate(result, std::move(term), origin(expression.span));
         };
+        if (const auto checked = checked_.find(&expression); checked != checked_.end()) {
+            equal(checked->second);
+            return result;
+        }
         if (const auto constant = evaluate(expression);
             constant && std::holds_alternative<BigInt>(*constant)) {
             solver_.require_integer(result, origin(expression.span));
@@ -2944,18 +3086,11 @@ private:
         bool added = false;
         for (const auto &method : interface->interface_methods) {
             std::optional<SemanticMethod> candidate;
-            if (checker_.current_function_ != nullptr && subject.kind == HIRType::Kind::Named
-                && subject.arguments.empty()) {
-                const auto &names = checker_.symbols_.parameters.at(checker_.current_function_);
-                const auto found = std::find(names.begin(), names.end(), subject.parameter);
-                if (found != names.end()) {
-                    const auto index = static_cast<std::size_t>(found - names.begin());
-                    if (checker_.current_function_->parameter_constraints[index].has_value())
-                        candidate = checker_.interface_method_for(
-                            checker_.type_of(
-                                *checker_.current_function_->parameter_constraints[index]),
-                            subject, method.name);
-                }
+            if (subject.kind == HIRType::Kind::Named && subject.parameter != 0) {
+                const auto &parameter = checker_.symbols_.generic_parameters.at(subject.parameter);
+                if (parameter.constraint)
+                    candidate = checker_.interface_method_for(
+                        checker_.type_table_.records[*parameter.constraint], subject, method.name);
             }
             if (!candidate.has_value()) {
                 const auto actual_subject = checker_.resolve_alias(subject);
@@ -3007,6 +3142,7 @@ private:
     TypeChecker &checker_;
     TypeSolver solver_;
     ConstantConstraints constant_requirements_;
+    std::unordered_map<const Expr *, TypeId> checked_;
     std::unordered_map<const Expr *, TypeId> nodes_;
     std::unordered_map<const Expr *, TypeId> fields_;
     std::unordered_map<const Expr *, TypeId> indices_;
@@ -3201,11 +3337,18 @@ std::optional<HIRType> TypeChecker::check_expression(
 
 std::optional<HIRType> TypeChecker::infer_handle(const Expr &expression, const HIRType *expected)
 {
-    const auto check_body = [&](const std::vector<StmtPtr> &body) {
+    const auto check_body = [&](const std::vector<StmtPtr> &body,
+                                const HIRType *result_type = nullptr) {
         const auto previous_depth = std::exchange(expression_depth_, 0);
         auto previous_types = std::move(solved_expression_types_);
         auto previous_calls = std::move(solved_call_arguments_);
-        check_block(body, false);
+        for (std::size_t index = 0; index < body.size(); ++index) {
+            const auto &statement = *body[index];
+            if (result_type && index + 1 == body.size() && statement.kind == Stmt::Kind::Expression)
+                infer_expression(*statement.expression, result_type);
+            else
+                check_statement(statement);
+        }
         expression_depth_ = previous_depth;
         solved_expression_types_ = std::move(previous_types);
         solved_call_arguments_ = std::move(previous_calls);
@@ -3234,7 +3377,7 @@ std::optional<HIRType> TypeChecker::infer_handle(const Expr &expression, const H
         }
     } else {
         scopes_.emplace_back();
-        check_body(expression.body);
+        check_body(expression.body, expected);
         const bool body_completes = block_can_fall_through(expression.body);
         std::optional<HIRType> body_result;
         if (body_completes) {
@@ -3399,7 +3542,7 @@ std::optional<HIRType> TypeChecker::infer_handle(const Expr &expression, const H
                     : unit_type();
                 loop_depth_ = 0;
                 disabled_handlers_.emplace_back(&expression, type_key(selected.effect));
-                check_body(handler.body);
+                check_body(handler.body, &*result);
                 const auto resume_flow
                     = analyze_resumes(handler.body, 1U, expression_types_, type_table_);
                 if (resume_flow.repeated)
@@ -3551,19 +3694,14 @@ bool TypeChecker::is_local_name(const std::string &name) const
         return false;
     SemanticMethod candidate;
     bool found_symbolic = false;
-    if (current_function_ != nullptr && type.kind == HIRType::Kind::Named
-        && type.arguments.empty()) {
-        const auto &parameters = symbols_.parameters.at(current_function_);
-        const auto parameter = std::find(parameters.begin(), parameters.end(), type.parameter);
-        if (parameter != parameters.end()) {
-            const auto index = static_cast<std::size_t>(parameter - parameters.begin());
-            if (current_function_->parameter_constraints[index].has_value()) {
-                const auto bound = interface_method_for(
-                    type_of(*current_function_->parameter_constraints[index]), type, method.name);
-                if (bound.has_value()) {
-                    candidate = *bound;
-                    found_symbolic = true;
-                }
+    if (type.kind == HIRType::Kind::Named && type.parameter != 0) {
+        const auto &parameter = symbols_.generic_parameters.at(type.parameter);
+        if (parameter.constraint) {
+            const auto bound = interface_method_for(
+                type_table_.records[*parameter.constraint], type, method.name);
+            if (bound) {
+                candidate = *bound;
+                found_symbolic = true;
             }
         }
     }
@@ -3603,14 +3741,14 @@ bool TypeChecker::is_local_name(const std::string &name) const
 [[nodiscard]] std::optional<TypeChecker::SemanticMethod> TypeChecker::interface_method_for(
     const HIRType &constraint, const HIRType &subject, std::string_view name) const
 {
-    std::unordered_set<const TypeDecl *> visited;
+    std::unordered_set<TypeId> visited;
     const auto find
         = [&](const HIRType &instance, const auto &self) -> std::optional<SemanticMethod> {
         const auto resolved = resolve_alias(instance);
         const auto *declaration = declaration_for(resolved);
         if (declaration == nullptr || declaration->kind != TypeDecl::Kind::Interface
             || resolved.arguments.size() != declaration->parameters.size()
-            || !visited.insert(declaration).second)
+            || !visited.insert(type_table_.intern(resolved)).second)
             return std::nullopt;
         auto substitution = TypeSubstitution(
             type_table_, symbols_.parameters.at(declaration), resolved.arguments);
@@ -3633,14 +3771,29 @@ bool TypeChecker::is_local_name(const std::string &name) const
             if (inherited.has_value())
                 return inherited;
         }
+        // Instantiated parameter bounds contribute evidence about their subjects.
+        // Only obligations on this subject add methods to its available method set.
+        const auto &parameters = symbols_.parameters.at(declaration);
+        for (std::size_t index = 0; index < parameters.size(); ++index) {
+            const auto &argument = resolved.arguments[index];
+            const auto &parameter = symbols_.generic_parameters.at(parameters[index]);
+            if (!argument.is_type() || !parameter.constraint
+                || !type_table_.equivalent(argument.type_id(), type_table_.intern(subject)))
+                continue;
+            const auto inherited
+                = self(type_table_.records[substitution.apply(*parameter.constraint)], self);
+            if (inherited)
+                return inherited;
+        }
         return std::nullopt;
     };
     return find(constraint, find);
 }
 
-[[nodiscard]] bool TypeChecker::satisfies_interface(
-    const HIRType &type, const HIRType &constraint, std::unordered_set<std::string> &active) const
+[[nodiscard]] bool TypeChecker::satisfies_interface(const HIRType &type,
+    const HIRType &constraint_type, std::unordered_set<std::string> &active) const
 {
+    const auto constraint = resolve_alias(constraint_type);
     if (constraint.kind != HIRType::Kind::Named)
         return false;
     const auto *constraint_decl = declaration_for(constraint);
@@ -4651,6 +4804,8 @@ std::optional<HIRType> TypeChecker::infer_index(const Expr &expression)
     if (!base.has_value() || !index.has_value())
         return std::nullopt;
     base = resolve_alias(*base);
+    if (base->kind == HIRType::Kind::Never)
+        return never_type();
     if ((base->kind != HIRType::Kind::Slice && base->kind != HIRType::Kind::Array)
         || base->arguments.size() != 1) {
         report(current_file_, "indexing requires a slice", expression.span);
@@ -4661,6 +4816,8 @@ std::optional<HIRType> TypeChecker::infer_index(const Expr &expression)
             base->kind == HIRType::Kind::Array ? "array index must be an integer"
                                                : "slice index must be an integer",
             index_expression.span);
+    if (index->kind == HIRType::Kind::Never)
+        return never_type();
     return type_table_.records[base->arguments.front().type_id()];
 }
 
@@ -4859,7 +5016,6 @@ std::optional<std::vector<GenericArgument>> TypeChecker::infer_function_argument
     const FuncDecl &function, const std::vector<const Expr *> &arguments,
     const std::vector<GenericArgument> &explicit_arguments, const HIRType *expected)
 {
-    static_cast<void>(expected);
     if (!explicit_arguments.empty()) {
         if (explicit_arguments.size() != function.generic_parameters.size()) {
             report(current_file_, "wrong number of function type arguments");
@@ -4887,10 +5043,24 @@ std::optional<std::vector<GenericArgument>> TypeChecker::infer_function_argument
         return found->second;
 
     const auto before = diagnostics_.size();
+    std::unordered_map<const Expr *, TypeId> checked;
     for (const auto *argument : arguments)
-        infer_expression(*argument);
-    if (diagnostics_.size() == before)
-        report(current_file_, "cannot infer function type arguments", call.span);
+        if (const auto type = infer_expression(*argument)) {
+            checked.emplace(argument, type_table_.intern(*type));
+        }
+    if (diagnostics_.size() != before)
+        return std::nullopt;
+    const auto errors = ExpressionConstraints { *this, std::move(checked) }.solve(call, expected);
+    if (diagnostics_.size() != before)
+        return std::nullopt;
+    if (!errors.empty()) {
+        diagnostics_.push_back(errors.front());
+        return std::nullopt;
+    }
+    if (const auto found = solved_call_arguments_.find(&call);
+        found != solved_call_arguments_.end())
+        return found->second;
+    report(current_file_, "cannot infer function type arguments", call.span);
     return std::nullopt;
 }
 

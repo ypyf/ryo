@@ -1,0 +1,2 @@
+type Large struct { x i64, y i64, z i64 }
+extern func native(value Large);

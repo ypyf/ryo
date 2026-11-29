@@ -1,0 +1,6 @@
+import "std/testing";
+import "std/option";
+func value() option.Option[i32] { return option.Option.None; }
+test "qualified generic enum payloadless variants use contextual type arguments" {
+    testing.expect_eq(option.Option[i32].None, value());
+}

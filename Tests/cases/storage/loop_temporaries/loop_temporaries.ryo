@@ -1,0 +1,21 @@
+import "std/testing";
+type Cell struct { value i64 }
+func remember(first **Cell, current *Cell, expected i64) bool uses [testing.Failure] {
+    if *first == nil { *first = current; }
+    testing.expect_eq(expected, (*first).value);
+    return current.value < 3;
+}
+test "loop condition temporaries retain distinct live objects" {
+    var first *Cell = nil;
+    var i i64 = 0;
+    while remember(&first, &Cell{value: i}, 0) {
+        i = i + 1;
+        if i == 1 { continue; }
+    }
+    testing.expect_eq(0, first.value);
+    var second *Cell = nil;
+    while remember(&second, &Cell{value: i}, 3) { break; }
+    testing.expect(first != second);
+    testing.expect_eq(3, i);
+    testing.expect_eq(3, second.value);
+}

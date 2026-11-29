@@ -1,0 +1,7 @@
+
+func equal(left []i32, right []i32) bool { return left == right ;}
+test "pointer equality is accepted but pointer offsets and slice equality are rejected 3" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-REGEX: "^[^\\n]*: equality\\ requires\\ an\\ equality\\-comparable\\ type$"

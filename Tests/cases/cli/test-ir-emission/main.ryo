@@ -1,0 +1,12 @@
+import "std/testing";
+func main() { panic(); }
+test "emit only" { testing.expect(false); }
+
+// RUN: test --emit=llvm-ir
+// STDOUT-EXACT: ""
+// ARTIFACT-CONTAINS: "@main()"
+// ARTIFACT-CONTAINS: "FAIL main.ryo:3 emit only"
+// RUN: test
+// EXIT: 1
+// STDOUT-EXACT: "FAIL main.ryo:3 emit only\n  at main.ryo:3:20\n"
+// PROJECT: .

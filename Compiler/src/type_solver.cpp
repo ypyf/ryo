@@ -243,6 +243,15 @@ TypeSolution TypeSolver::solve_constraints(
             origins.at(requirement.origin), types_);
     solution.constraints = { };
     TypeAnalysis analysis(types_);
+    const auto contains_pending_computation = [&](TypeId type, const auto &self) -> bool {
+        type = types_.resolve_alias(type);
+        if (types_.records[type].kind == HIRType::Kind::Common && analysis.inspect(type).inference)
+            return true;
+        return std::ranges::any_of(
+            types_.records[type].arguments, [&](const GenericArgument &argument) {
+                return argument.is_type() && self(argument.type_id(), self);
+            });
+    };
     std::unordered_map<TypeId, std::size_t> failures;
     for (const auto &constraint : pending.entries()) {
         // Each semantic requirement is checked once; diagnostics retain all origins.
@@ -252,6 +261,15 @@ TypeSolution TypeSolver::solve_constraints(
         const auto valid = failure ? std::optional<bool> { false } : constraint.satisfied(types_);
         if (valid == true)
             continue;
+        const bool pending_computation
+            = contains_pending_computation(constraint.left, contains_pending_computation)
+            || (constraint.right
+                && contains_pending_computation(*constraint.right, contains_pending_computation));
+        if (!valid && pending_computation) {
+            solution.constraints.add(
+                constraint.kind, constraint.left, constraint.right, constraint.origins, types_);
+            continue;
+        }
         const bool inference = analysis.inspect(constraint.left).inference
             || (constraint.right && analysis.inspect(*constraint.right).inference);
         if (!valid && (!finalize || !inference)) {

@@ -1,0 +1,7 @@
+test "integer requirements after valid common type 1" {var c = "a" + "b";}
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "integer"
+// STDERR-ABSENT: "common type:"

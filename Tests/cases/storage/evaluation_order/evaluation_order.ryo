@@ -1,0 +1,36 @@
+import "std/testing";
+type Choice enum { Item(i32), Empty }
+func replace(items *[]i32, pointer *i32) i32 {
+    *items = []i32(pointer, usize(1));
+    return 9;
+}
+func change_index(items *[]i32, pointer *i32) usize {
+    *items = []i32(pointer, usize(1));
+    return 0;
+}
+func next(counter *i32) usize {
+    *counter = *counter + 1;
+    return 0;
+}
+test "location evaluation snapshots slices and switch scrutinees exactly once" {
+    var first i32 = 1;
+    var second i32 = 2;
+    items := []i32(&first, usize(1));
+    items[0] = replace(&items, &second);
+    testing.expect_eq(9, first);
+    testing.expect_eq(2, second);
+    items = []i32(&first, usize(1));
+    testing.expect_eq(9, items[change_index(&items, &second)]);
+    choice := Choice.Item(7);
+    choices := []Choice(&choice, usize(1));
+    var counter i32 = 0;
+    switch choices[next(&counter)] {
+    case Choice.Item(value): testing.expect_eq(7, value);
+    case Choice.Empty: testing.expect(false);
+    }
+    testing.expect_eq(1, counter);
+    row := []i32(&first, usize(1));
+    rows := [][]i32(&row, usize(1));
+    rows[0][0] = 11;
+    testing.expect_eq(11, first);
+}

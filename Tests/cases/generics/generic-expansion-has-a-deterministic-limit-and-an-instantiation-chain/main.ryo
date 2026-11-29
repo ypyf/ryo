@@ -1,0 +1,11 @@
+type Box[T] struct { value T }
+func expand[T]() { expand[Box[T]](); }
+test "generic expansion has a deterministic limit and an instantiation chain" { expand[i32](); }
+
+// RUN: test --emit=llvm-ir --dump-on-error
+// EXIT: 1
+// STDERR-CONTAINS: "phase=instance-collection status=unverified"
+// STDERR-CONTAINS: "generic instantiation depth limit"
+// STDERR-CONTAINS: "expand"
+// STDERR-CONTAINS: " -> "
+// STDERR-CONTAINS: "phase=instance-collection status=unverified"

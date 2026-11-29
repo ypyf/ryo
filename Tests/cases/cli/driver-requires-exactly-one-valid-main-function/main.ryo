@@ -1,0 +1,6 @@
+func helper() {}
+
+// RUN: build
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-REGEX: "^[^\\n]*: compilation\\ unit\\ must\\ define\\ exactly\\ one\\ `main`\\ function$"

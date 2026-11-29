@@ -1,0 +1,6 @@
+
+
+// RUN: build
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-REGEX: "^[^\\n]*: ryo\\.toml\\ must\\ define\\ a\\ non\\-empty\\ `name`\\ string$"

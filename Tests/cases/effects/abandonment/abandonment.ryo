@@ -1,0 +1,12 @@
+import "std/testing";
+type Failure effect { fail(code i64); }
+type Recover struct {}
+handler (Recover) { fail(code i64) { return 40; } }
+func read() i64 uses [Failure] {
+    Failure.fail(1);
+    panic();
+    return 7;
+}
+test "a handler can abandon a suspended computation and return the handle result" {
+    testing.expect_eq(40, (read() + 1) with Recover{});
+}

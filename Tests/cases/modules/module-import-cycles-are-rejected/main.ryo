@@ -1,0 +1,8 @@
+import "alpha";
+test "main" {}
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-EXACT: "module import cycle: alpha -> alpha/beta -> alpha\n"
+// PROJECT: .

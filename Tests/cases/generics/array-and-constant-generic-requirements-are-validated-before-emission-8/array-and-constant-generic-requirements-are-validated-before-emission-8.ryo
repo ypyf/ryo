@@ -1,0 +1,5 @@
+func f[T](v T)T{return v;} func main(){f[true](1);}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "kind does not match"

@@ -108,6 +108,14 @@ type D[T: C[T]] interface { Bar(self T); }
 // Valid: the cycle contributes the Foo and Bar method requirements.
 ```
 
+A symbolic type parameter's declared bound supplies method evidence in every
+declaration context, including named types and interfaces. Embedded interfaces
+and substituted parameter constraints on that same type contribute their
+method requirements transitively. In the example above, `C`'s parameter `T`
+has evidence for both `Foo` and `Bar`. For a concrete argument, every required
+method must exist with the substituted signature; revisiting a recursive
+obligation preserves those method requirements.
+
 ## 2. Method Satisfaction
 
 Methods are declared as `func Type.method(...) { ... }`. A named type and its

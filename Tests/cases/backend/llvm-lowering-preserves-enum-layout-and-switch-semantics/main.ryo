@@ -1,0 +1,21 @@
+type Choice enum { Number(i64), Empty }
+func inspect(value Choice) i64 {
+    switch value {
+    case Choice.Number(number):
+        return number;
+    case Choice.Empty:
+        return 0;
+    }
+}
+
+test "llvm lowering preserves enum layout and switch semantics" {
+    choice := Choice.Number(7);
+    result := inspect(choice);
+}
+
+// RUN: test --emit=llvm-ir --opt-level=0
+// ARTIFACT-CONTAINS: "%ryo.storage."
+// ARTIFACT-CONTAINS: "{ [0 x i64], [8 x i8] }"
+// ARTIFACT-CONTAINS: "[8 x i8]"
+// ARTIFACT-CONTAINS: "load i64, ptr %enum.payload.address, align 8"
+// ARTIFACT-CONTAINS: "call i64"

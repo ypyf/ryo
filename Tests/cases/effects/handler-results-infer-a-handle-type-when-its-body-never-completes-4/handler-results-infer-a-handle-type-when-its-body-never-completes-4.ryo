@@ -1,0 +1,9 @@
+
+type Stop effect { stop(); }
+type Recover struct {}
+handler (Recover) { stop() { panic(); } }
+test "handler results infer a handle type when its body never completes" {
+    { Stop.stop(); panic(); } with Recover{};
+}
+
+// RUN: test --emit=llvm-ir

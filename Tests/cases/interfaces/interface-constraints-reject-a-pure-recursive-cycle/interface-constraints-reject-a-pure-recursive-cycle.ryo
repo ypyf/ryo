@@ -1,0 +1,7 @@
+type A[T: B[T]] interface {}
+type B[T: A[T]] interface {}
+test "interface constraints reject a pure recursive cycle" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "interface constraint cycle"

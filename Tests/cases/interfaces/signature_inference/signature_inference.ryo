@@ -1,0 +1,7 @@
+import "std/testing";
+type ReadAs[T] interface { read() T; }
+type Source struct {}
+func Source.read() i32 { return 7; }
+func retain[T, C: ReadAs[T]](value C) C { return value; }
+func relay[O, S: ReadAs[O]](value S) S { return retain(value); }
+test "interface signatures infer only determined generic arguments 1" { testing.expect_eq(Source{}, relay(Source{})); }

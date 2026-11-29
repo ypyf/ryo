@@ -1,0 +1,9 @@
+
+func equal[E, T](a E, b T) bool { return a == b; }
+test "generic obligations survive inference and are checked after substitution equality" {
+    equal(i64(1), u64(1));
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "operands have no common type:"

@@ -1,0 +1,5 @@
+type A struct{x [1]A} func main(){}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "recursive type"

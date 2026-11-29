@@ -1,0 +1,28 @@
+import "std/testing";
+type Choice[T] enum { Some(T), None }
+type Ask effect { value() i64; }
+type Answer struct {}
+
+handler (h Answer) {
+    value() {
+    return resume(1);
+    }
+}
+
+func read() i64 uses [Ask] {
+    return Ask.value();
+}
+
+func makeChoice() Choice[i64] {
+    return Choice.Some(7);
+}
+
+test "a resumed effect preserves if case payload bindings" {
+    testing.expect_eq(1, read() with Answer{});
+    choice := makeChoice();
+    if choice case Choice.Some(value) {
+        testing.expect_eq(7, value);
+    } else if choice case Choice.None {
+        testing.expect(false);
+    }
+}

@@ -1,0 +1,8 @@
+type Inner struct { field []i32 }
+type Value struct { field [2]Inner }
+func equal[T](a T,b T) bool { return a == b; }
+test "equality rejects nested slice" { var a Value; equal(a,a); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "equality requires an equality-comparable type"

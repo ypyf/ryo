@@ -1,0 +1,8 @@
+
+test "parser requires a type for an uninitialized local" {
+    var value;
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "expected identifier"

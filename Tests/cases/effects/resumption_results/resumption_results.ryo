@@ -1,0 +1,11 @@
+import "std/testing";
+type Ask effect { value() i64; }
+type Answer struct { number i64 }
+handler (h Answer) {
+    value() {
+    supplied := resume(h.number);
+    return supplied + 1;
+    }
+}
+func read() i64 uses [Ask] { return Ask.value() * 10 ;}
+test "effect return values resume into the suspended computation" { testing.expect_eq(411, read() with { Answer{number: 41} }); }

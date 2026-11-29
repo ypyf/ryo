@@ -1,0 +1,16 @@
+import "std/testing";
+type Ask effect { value() i64; }
+type Choice struct { should_resume bool }
+handler (choice Choice) {
+    value() {
+        if choice.should_resume {
+            return resume(5);
+        }
+        return 40;
+    }
+}
+func read() i64 uses [Ask] { return Ask.value() + 1; }
+test "a handler may resume on one branch and abandon on another" {
+    testing.expect_eq(6, read() with Choice{should_resume: true});
+    testing.expect_eq(40, read() with Choice{should_resume: false});
+}

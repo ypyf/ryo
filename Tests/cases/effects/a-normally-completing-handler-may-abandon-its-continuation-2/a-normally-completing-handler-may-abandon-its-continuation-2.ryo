@@ -1,0 +1,10 @@
+
+type Ask effect { value() i64; }
+type Answer struct {}
+handler (Answer) { value() { panic(); } }
+func read() i64 uses [Ask] { return Ask.value() ;}
+test "a normally completing handler may abandon its continuation" {
+    print(read() with { Answer{} });
+}
+
+// RUN: test --emit=llvm-ir

@@ -1,0 +1,6 @@
+import "std/testing";
+func read(value *i32, count usize) i32 {
+    items := []i32(value, count);
+    return items[0];
+}
+test "slice construction requires an element pointer and usize length 1" { value := 42; testing.expect_eq(42, read(&value, 1)); }

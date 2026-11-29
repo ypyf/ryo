@@ -1,0 +1,5 @@
+func main() {}
+func unreachable(value i64) i64 { return value ;}
+
+// RUN: compile --emit=llvm-ir --opt-level=0
+// ARTIFACT-ABSENT: "unreachable"

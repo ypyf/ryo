@@ -1,0 +1,6 @@
+type Choice enum { Empty }
+test "an invalid switch pattern reports an error without crashing" { switch Choice.Empty { case Choice.Empty(value): return; } }
+
+// RUN: test
+// EXIT: 1
+// STDERR-REGEX: "^[^\\n]*: switch\\ case\\ has\\ no\\ payload\\ to\\ bind\\ or\\ discard$"

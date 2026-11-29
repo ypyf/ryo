@@ -1,0 +1,25 @@
+type Inner struct { value i64 }
+type Outer struct { child Inner, label string }
+type Choice enum { Empty, Item(Inner) }
+func show[T](value T) { print(value); }
+func relay[T](value T) { show[T](value); }
+test "print emits structural output without moving its operand" {
+    outer := Outer{child: Inner{value: 7}, label: "a\nb"};
+    print(true);
+    print(-42);
+    print("plain");
+    print(outer);
+    print(outer);
+    print(Choice.Item(Inner{value: 9}));
+    print(Choice.Empty);
+    result := print(1);
+    print(result);
+    show(123);
+    show(true);
+    relay[string]("nested");
+    show(Choice.Item(Inner{value: 8}));
+}
+
+// RUN: test
+// RUN: execute
+// STDOUT-EXACT: "true\n-42\nplain\nOuter{child: Inner{value: 7}, label: \"a\\nb\"}\nOuter{child: Inner{value: 7}, label: \"a\\nb\"}\nChoice.Item(Inner{value: 9})\nChoice.Empty\n1\n()\n123\ntrue\nnested\nChoice.Item(Inner{value: 8})\nPASS print-emits-structural-output-without-moving-its-operand.ryo:6 print emits structural output without moving its operand\n"

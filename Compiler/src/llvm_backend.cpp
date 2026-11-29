@@ -420,7 +420,8 @@ LlvmBackend::FunctionABI LlvmBackend::function_abi(const MirFunction &function)
 {
     FunctionABI result;
     result.external = function.external_symbol.has_value();
-    result.caller_metadata = program_.test_mode && !result.external && !function.is_test_entry;
+    result.caller_metadata = program_.test_mode && !result.external && !function.is_test_entry
+        && !function.is_test_body;
     for (const auto slot : function.parameter_slots) {
         if (slot < function.slots.size())
             result.parameters.push_back(
@@ -811,6 +812,53 @@ Value *LlvmBackend::equal_value(TypeId type, Value *left, Value *right)
         return string_equality(left, right, false);
     if (record->underlying.has_value())
         return equal_value(*record->underlying, left, right);
+    if (record->kind == HIRType::Kind::Named
+        && record->declaration_kind == TypeDecl::Kind::Struct) {
+        Value *equal = builder_.getTrue();
+        for (unsigned index = 0; index < record->fields.size(); ++index) {
+            const auto field = record->fields[index].type;
+            auto *a = builder_.CreateExtractValue(left, { index });
+            auto *b = builder_.CreateExtractValue(right, { index });
+            equal = builder_.CreateAnd(equal, equal_value(field, a, b));
+        }
+        return equal;
+    }
+    if (record->kind == HIRType::Kind::Named && record->declaration_kind == TypeDecl::Kind::Enum) {
+        auto *left_tag = enum_tag(type, left);
+        auto *right_tag = enum_tag(type, right);
+        auto *dispatch = BasicBlock::Create(context_, "enum.equal.dispatch", current_function_);
+        auto *different = BasicBlock::Create(context_, "enum.equal.different", current_function_);
+        auto *done = BasicBlock::Create(context_, "enum.equal.done", current_function_);
+        builder_.CreateCondBr(builder_.CreateICmpEQ(left_tag, right_tag), dispatch, different);
+        builder_.SetInsertPoint(different);
+        builder_.CreateBr(done);
+        builder_.SetInsertPoint(done);
+        auto *result = builder_.CreatePHI(
+            builder_.getInt1Ty(), record->variants.size() + 1, "enum.equal.result");
+        result->addIncoming(builder_.getFalse(), different);
+        builder_.SetInsertPoint(dispatch);
+        auto *left_storage = enum_address(type, left);
+        auto *right_storage = enum_address(type, right);
+        auto *select = builder_.CreateSwitch(left_tag, different, record->variants.size());
+        for (unsigned index = 0; index < record->variants.size(); ++index) {
+            auto *variant = BasicBlock::Create(context_, "enum.equal.variant", current_function_);
+            select->addCase(builder_.getInt32(index), variant);
+            builder_.SetInsertPoint(variant);
+            Value *equal = builder_.getTrue();
+            if (const auto payload = record->variants[index].payload;
+                payload && !is_zero_sized(*payload)) {
+                auto *a = builder_.CreateLoad(
+                    storage_type(*payload), enum_payload_address(type, left_storage));
+                auto *b = builder_.CreateLoad(
+                    storage_type(*payload), enum_payload_address(type, right_storage));
+                equal = equal_value(*payload, a, b);
+            }
+            result->addIncoming(equal, builder_.GetInsertBlock());
+            builder_.CreateBr(done);
+        }
+        builder_.SetInsertPoint(done);
+        return result;
+    }
     if (left->getType()->isIntegerTy() || left->getType()->isPointerTy())
         return builder_.CreateICmpEQ(left, right, "value.equal");
     result_.diagnostics.emplace_back(
@@ -1085,12 +1133,9 @@ Value *LlvmBackend::constant(
 
 Value *LlvmBackend::value(ValueId id, TypeId fallback_type)
 {
-    if (lowering_continuation_) {
-        const auto slot = value_slots_.find(id);
-        if (slot != value_slots_.end())
-            return builder_.CreateLoad(
-                argument_type(fallback_type), slot->second, "continuation.value");
-    }
+    if (const auto slot = value_slots_.find(id); slot != value_slots_.end())
+        return builder_.CreateLoad(
+            argument_type(fallback_type), slot->second, "continuation.value");
     const auto found = values_.find(id);
     auto *expected = argument_type(fallback_type);
     return found == values_.end() ? undef(expected) : coerce(found->second, expected);
@@ -2300,10 +2345,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                 builder_.CreateBr(join);
                 if (!instruction.operands.empty()) {
                     builder_.SetInsertPoint(use_body);
-                    auto *body_value = value_slots_.contains(instruction.operands.front())
-                        ? builder_.CreateLoad(argument_type(instruction.type),
-                              value_slots_.at(instruction.operands.front()))
-                        : typed_value(instruction.operands.front(), instruction.type);
+                    auto *body_value = typed_value(instruction.operands.front(), instruction.type);
                     builder_.CreateBr(join);
                     builder_.SetInsertPoint(join);
                     auto *merged = builder_.CreatePHI(argument_type(instruction.type), 2);

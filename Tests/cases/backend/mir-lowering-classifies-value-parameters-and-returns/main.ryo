@@ -1,0 +1,16 @@
+type Big struct { a i64, b i64, c i64 }
+func consume(value Big) i64 { return value.a ;}
+func make() Big { return Big{a: 1, b: 2, c: 3}; }
+func transform(value Big) Big { return value ;}
+
+test "mir lowering classifies value parameters and returns" {
+    item := make();
+    value := item.a;
+    item.a = value;
+    result := consume(item);
+    transformed := transform(item);
+}
+
+// RUN: test --emit=llvm-ir --opt-level=0
+// ARTIFACT-CONTAINS: "ptr byval("
+// ARTIFACT-CONTAINS: "ptr sret("

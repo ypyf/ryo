@@ -1,0 +1,9 @@
+func index() i32 { print("index"); return 0; }
+test "never index base" { print(panic()[index()]); print("after"); }
+
+// RUN: test --opt-level=0
+// EXIT: failure
+// STDOUT-EXACT: ""
+// RUN: test --opt-level=3
+// EXIT: failure
+// STDOUT-EXACT: ""

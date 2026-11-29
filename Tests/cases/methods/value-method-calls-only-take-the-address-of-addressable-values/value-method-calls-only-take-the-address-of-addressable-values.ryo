@@ -1,0 +1,17 @@
+
+type Box struct {}
+func Box.pointer(self *Box) {}
+func Box.value(self Box) {}
+func make() Box { return Box{}; }
+test "value method calls only take the address of addressable values" {
+    make().pointer();
+    box := Box{};
+    pointer := &box;
+    pointer.value();
+}
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 2
+// STDERR-REGEX: "^[^\\n]*: argument\\ 1\\ type\\ mismatch:\\ expected\\ `\\*Box`,\\ got\\ `Box`$"
+// STDERR-REGEX: "^[^\\n]*: argument\\ 1\\ type\\ mismatch:\\ expected\\ `Box`,\\ got\\ `\\*Box`$"

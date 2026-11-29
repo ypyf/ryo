@@ -1,0 +1,6 @@
+import "std/testing";
+type i64 struct { value bool }
+type Marker struct { value bool }
+func print(value i64) bool { return value.value; }
+func panic(value i64) bool { return value.value; }
+test "source declarations shadow core type and operation names" { value := i64{value: true}; marker := Marker{value: false}; testing.expect(print(value)); testing.expect(!panic(i64{value: false})); testing.expect(!marker.value); }

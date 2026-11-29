@@ -1,0 +1,10 @@
+
+import "../outside";
+test "import error locations" {}
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "import-error-locations.ryo:2:1: invalid module import path"
+// STDERR-CONTAINS: "2 | import \"../outside\";"
+// STDERR-ABSENT: "0 |"

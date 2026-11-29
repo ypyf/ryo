@@ -1,0 +1,7 @@
+
+func invalid(values []i32) i32 { return values.capacity ;}
+test "slice only fields are checked by semantic analysis 2" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-REGEX: "^[^\\n]*: unknown\\ slice\\ field\\ `capacity`$"

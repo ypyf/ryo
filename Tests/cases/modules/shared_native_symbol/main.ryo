@@ -1,0 +1,13 @@
+import "std/testing";
+import "native";
+extern func ryo_alloc(size usize, alignment usize) *u8;
+extern func ryo_release(pointer *u8);
+test "compatible external declarations share one native symbol" {
+    first := ryo_alloc(8, 8);
+    second := native.ryo_alloc(8, 8);
+    testing.expect(first != nil && second != nil);
+    ryo_release(first);
+    ryo_release(second);
+}
+
+// PROJECT: .

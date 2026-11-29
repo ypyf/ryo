@@ -1,0 +1,17 @@
+import "std/testing";
+type Ask effect { value() i64; }
+type Outer struct {}
+type Inner struct {}
+handler (Outer) { value() { return resume(40) ;} }
+handler (Inner) {
+    value() {
+    supplied := Ask.value();
+    return resume(supplied + 2);
+    }
+}
+func read() i64 uses [Ask] { return Ask.value() ;}
+test "an effect performed by its handler reaches the outer handler" {
+    testing.expect_eq(42, {
+        read() with Inner{};
+    } with Outer{});
+}

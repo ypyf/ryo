@@ -1,0 +1,15 @@
+
+type Ask effect { value() i64; }
+type Answer struct { number i64 }
+handler (h Answer) {
+    value() {
+    while h.number > 0 { resume(h.number); }
+    return 0;
+    }
+}
+func read() i64 uses [Ask] { return Ask.value() ;}
+test "one shot analysis joins branches and detects repeated loop resumes 2" { print(read() with { Answer{number: 1} }); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-REGEX: "^[^\\n]*: handler\\ may\\ resume\\ a\\ continuation\\ more\\ than\\ once$"

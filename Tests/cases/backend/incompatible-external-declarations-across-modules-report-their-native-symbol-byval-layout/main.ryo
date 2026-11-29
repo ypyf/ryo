@@ -1,0 +1,12 @@
+import "other";
+type A struct { x i64, y i64, z i64 }
+extern func native(value A);
+test "main" {
+    native(A{x: 1, y: 2, z: 3});
+    other.native(other.B{x: 1, y: 2, z: 3, w: 4});
+}
+
+// RUN: test --emit=llvm-ir
+// EXIT: 1
+// STDERR-CONTAINS: "incompatible declarations of external symbol `native`"
+// PROJECT: .

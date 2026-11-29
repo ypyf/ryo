@@ -1,0 +1,2 @@
+type Box struct { value i64 }
+func Box.read(self *Box) i64 { return self.value; }

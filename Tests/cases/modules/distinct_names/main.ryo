@@ -1,0 +1,10 @@
+import "std/testing";
+import "left" as l;
+import "right" as r;
+test "same named declarations remain distinct across imported modules" {
+    left := l.Item{value: 20};
+    right := r.Item{value: 22};
+    testing.expect_eq(42, l.read(left) + r.read(right));
+}
+
+// PROJECT: .

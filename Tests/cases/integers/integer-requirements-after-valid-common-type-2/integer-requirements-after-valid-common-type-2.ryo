@@ -1,0 +1,7 @@
+func foo[A,B](a A,b B){var c = a+b;} func main(){foo("a","b");}
+
+// RUN: compile
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "integer"
+// STDERR-ABSENT: "common type:"

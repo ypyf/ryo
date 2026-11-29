@@ -1,0 +1,1 @@
+extern func ryo_alloc(size usize, alignment usize) *u8;

@@ -1,0 +1,8 @@
+import "std/testing";
+func equal(left *i32, right *i32) bool { return left == right ;}
+test "pointer equality is accepted but pointer offsets and slice equality are rejected 1" {
+    first := 1;
+    second := 1;
+    testing.expect(equal(&first, &first));
+    testing.expect(!equal(&first, &second));
+}

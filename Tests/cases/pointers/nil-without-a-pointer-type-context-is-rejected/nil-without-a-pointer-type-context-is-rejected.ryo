@@ -1,0 +1,6 @@
+
+test "nil without a pointer type context is rejected" { value := nil ;}
+
+// RUN: test
+// EXIT: 1
+// STDERR-REGEX: "^[^\\n]*: `nil`\\ requires\\ an\\ expected\\ pointer\\ type$"

@@ -1,0 +1,10 @@
+import "std/testing";
+extern func ryo_alloc(size usize, alignment usize) *u8;
+extern func ryo_release(pointer *u8);
+test "unsigned narrow slice indices retain their positive value" {
+    pointer := ryo_alloc(256, 1);
+    items := []u8(pointer, usize(256));
+    items[u8(200)] = 42;
+    testing.expect_eq(42, items[usize(200)]);
+    ryo_release(pointer);
+}

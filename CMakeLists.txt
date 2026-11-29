@@ -73,7 +73,6 @@ add_custom_target(ryo_stdlib ALL
     COMMENT "Updating bundled standard library")
 add_dependencies(ryo ryo_stdlib)
 if (BUILD_TESTING)
-    add_dependencies(Test ryo_stdlib)
-    add_dependencies(RyoSemanticTest ryo_stdlib)
+    add_dependencies(RyoInternalTest ryo_stdlib)
 endif ()
 install(DIRECTORY Stdlib/ DESTINATION share/std)

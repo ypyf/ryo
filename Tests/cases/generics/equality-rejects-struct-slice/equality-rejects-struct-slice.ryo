@@ -1,0 +1,7 @@
+type Value struct { field []i32 }
+func equal[T](a T,b T) bool { return a == b; }
+test "equality rejects struct slice" { var a Value; equal(a,a); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "equality requires an equality-comparable type"

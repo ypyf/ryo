@@ -1,0 +1,10 @@
+
+func sum_left[T, E](a T, b E) T { return a + b; }
+func forward[A, B](a A, b B) A { return sum_left(a, b); }
+test "generic obligations survive inference and are checked after substitution forwarded" {
+    forward(i32(1), i64(2));
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "conflicting type requirements"

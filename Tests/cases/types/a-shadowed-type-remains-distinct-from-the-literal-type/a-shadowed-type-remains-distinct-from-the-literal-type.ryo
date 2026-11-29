@@ -1,0 +1,7 @@
+type i64 struct { value bool }
+func consume(value i64) {}
+test "a shadowed type remains distinct from the literal type" { consume(1); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-REGEX: "^[^\\n]*: argument\\ 1\\ type\\ mismatch:\\ expected\\ `i64`,\\ got\\ `i32`$"

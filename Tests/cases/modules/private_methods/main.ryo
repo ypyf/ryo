@@ -1,0 +1,10 @@
+import "std/testing";
+private type Counter struct { private value i64 }
+test "methods normalize value calls and permit cross file private access" {
+    counter := Counter{value: 3};
+    testing.expect_eq(3, Counter.read(&counter));
+    testing.expect_eq(3, counter.read());
+    testing.expect_eq(7, Counter.constant());
+}
+
+// PROJECT: .

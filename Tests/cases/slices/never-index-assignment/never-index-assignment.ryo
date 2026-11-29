@@ -1,0 +1,9 @@
+func rhs() i32 { print("rhs"); return 1; }
+test "never index assignment" { var a [2]i32; a[panic()] = rhs(); print("after"); }
+
+// RUN: test --opt-level=0 --check-unsafe
+// EXIT: failure
+// STDOUT-EXACT: ""
+// RUN: test --opt-level=3 --check-unsafe
+// EXIT: failure
+// STDOUT-EXACT: ""

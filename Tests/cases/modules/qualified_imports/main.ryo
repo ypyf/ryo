@@ -1,0 +1,13 @@
+import "std/testing";
+import "math" as m;
+test "module imports resolve qualified types and functions" {
+    point := m.Point{x: 20};
+    testing.expect_eq(42, m.add(point.x, 22));
+    choice := m.Option[i64].Some(point.x);
+    switch choice {
+    case m.Option[i64].Some(value): testing.expect_eq(20, value);
+    case m.Option[i64].None: testing.expect(false);
+    }
+}
+
+// PROJECT: .

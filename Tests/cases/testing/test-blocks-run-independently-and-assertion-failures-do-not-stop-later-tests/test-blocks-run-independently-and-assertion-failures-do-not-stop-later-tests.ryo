@@ -1,0 +1,10 @@
+import "std/testing";
+test "passes" { testing.expect_eq(2 + 2, 4); }
+test "fails" { testing.expect(false); print("unreachable"); }
+test "continues" { testing.expect(true); }
+
+// RUN: test
+// EXIT: 1
+// STDOUT-CONTAINS: "PASS test-blocks-run-independently-and-assertion-failures-do-not-stop-later-tests.ryo:2 passes\n"
+// STDOUT-CONTAINS: "FAIL test-blocks-run-independently-and-assertion-failures-do-not-stop-later-tests.ryo:3 fails\n"
+// STDOUT-CONTAINS: "PASS test-blocks-run-independently-and-assertion-failures-do-not-stop-later-tests.ryo:4 continues\n"

@@ -1,0 +1,4 @@
+test "not checked in build mode" { unknown_function(); }
+func main() {}
+
+// RUN: build

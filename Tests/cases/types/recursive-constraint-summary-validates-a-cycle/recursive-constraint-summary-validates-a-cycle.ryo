@@ -1,0 +1,21 @@
+func first[T](value T) {
+    second[T](value);
+}
+
+func second[T](value T) {
+    first[T](value);
+    requires_integer[T](value);
+}
+
+func requires_integer[T](value T) {
+    var doubled = value + value;
+}
+
+test "recursive constraint summary validates a cycle" {
+    first[bool](true);
+}
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "expression requires an integer type"

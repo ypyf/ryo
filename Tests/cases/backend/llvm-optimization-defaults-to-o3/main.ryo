@@ -1,0 +1,8 @@
+import "std/testing";
+func increment(value i64) i64 { return value + 0 ;}
+test "llvm optimization defaults to o3" { testing.expect_eq(42, increment(41)); }
+
+// RUN: test --emit=llvm-ir --opt-level=0
+// ARTIFACT-CONTAINS: "add i64"
+// RUN: test --emit=llvm-ir
+// ARTIFACT-ABSENT: "define internal i64 @ryo_fn_1"

@@ -1,0 +1,9 @@
+
+func foo[T: isize]() T { return panic(); }
+test "constant parameters cannot occupy type positions" {}
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "constant-parameters-cannot-occupy-type-positions.ryo:2:22:"
+// STDERR-REGEX: "^[^\\n]*: constant\\ argument\\ cannot\\ be\\ used\\ as\\ a\\ type$"

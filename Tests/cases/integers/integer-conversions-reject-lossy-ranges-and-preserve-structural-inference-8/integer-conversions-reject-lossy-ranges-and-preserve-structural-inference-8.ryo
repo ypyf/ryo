@@ -1,0 +1,5 @@
+func f[T,N:u8](a T)T{return a+N;} func main(){f[i8,1](1);}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-REGEX: "integer-conversions-reject-lossy-ranges-and-preserve-structural-inference-8\\.ryo:\\d+:\\d+: .+"

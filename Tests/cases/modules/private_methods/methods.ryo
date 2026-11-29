@@ -1,0 +1,4 @@
+private func Counter.read(self *Counter) i64 {
+    return self.value;
+}
+func Counter.constant() i64 { return 7; }

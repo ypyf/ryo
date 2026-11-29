@@ -1,0 +1,16 @@
+type Ask effect { value() i64; }
+type Answer struct { number i64 }
+
+handler (h Answer) {
+    value() {
+    return resume(h.number);
+    }
+}
+
+test "statically selected effect handlers lower without dispatch indirection" {
+    value := Ask.value() with Answer{number: 7};
+}
+
+// RUN: test --emit=llvm-ir
+// ARTIFACT-ABSENT: "effect.dispatch.operation"
+// RUN: test

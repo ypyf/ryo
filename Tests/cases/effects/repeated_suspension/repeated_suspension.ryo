@@ -1,0 +1,23 @@
+import "std/testing";
+type Ask effect { value() i64; }
+type Answer struct { number i64 }
+handler (a Answer) {
+    value() {
+    continued := resume(a.number);
+    return continued + 1;
+    }
+}
+func repeated() i64 uses [Ask] {
+    var total i64 = 0;
+    var index i64 = 0;
+    while index < 3 {
+        total = total + Ask.value();
+        index = index + 1;
+    }
+    return total;
+}
+func nested() i64 uses [Ask] { return Ask.value() + Ask.value(); }
+test "continuations handle repeated suspension and nested invocations" {
+    testing.expect_eq(9, repeated() with Answer{number: 2});
+    testing.expect_eq(8, nested() with Answer{number: 3});
+}

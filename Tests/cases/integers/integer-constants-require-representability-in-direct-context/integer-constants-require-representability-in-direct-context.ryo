@@ -1,0 +1,6 @@
+
+test "integer constants require representability in direct context" { var value u8 = 256; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-REGEX: "^[^\\n]*: integer\\ constant\\ is\\ out\\ of\\ range\\ for\\ `u8`$"

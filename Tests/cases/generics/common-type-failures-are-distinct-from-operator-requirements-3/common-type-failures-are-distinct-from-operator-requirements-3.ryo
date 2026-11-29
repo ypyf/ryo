@@ -1,0 +1,9 @@
+func foo[A,B](a A,b B) A { return a + b; } func bar[X,Y](x X,y Y) X { return foo(x,y); } func main(){bar("text",true);}
+
+// RUN: compile
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "operands have no common type:"
+// STDERR-CONTAINS: "`string`"
+// STDERR-CONTAINS: "`bool`"
+// STDERR-CONTAINS: "common-type-failures-are-distinct-from-operator-requirements-3.ryo:1:35:"

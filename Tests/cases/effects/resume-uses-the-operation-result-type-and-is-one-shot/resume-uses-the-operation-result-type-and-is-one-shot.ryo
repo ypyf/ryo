@@ -1,0 +1,16 @@
+
+type Ask effect { value() i64; }
+type Answer struct { number i64 }
+handler (h Answer) {
+    value() {
+    first := resume("wrong");
+    return resume(h.number);
+    }
+}
+func read() i64 uses [Ask] { return Ask.value() ;}
+test "resume uses the operation result type and is one shot" { print(read() with { Answer{number: 41} }); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-REGEX: "^[^\\n]*: resume\\ argument\\ type\\ does\\ not\\ match\\ operation\\ result$"
+// STDERR-REGEX: "^[^\\n]*: handler\\ may\\ resume\\ a\\ continuation\\ more\\ than\\ once$"

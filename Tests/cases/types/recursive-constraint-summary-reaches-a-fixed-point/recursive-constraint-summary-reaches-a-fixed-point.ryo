@@ -1,0 +1,10 @@
+func grow[A, B, C](a A, b B, c C) {
+    var x = a + b;
+    grow(x, c, a);
+}
+test "recursive constraint summary reaches a fixed point" {
+    grow(i32(1), u8(2), i16(3));
+}
+
+// RUN: test --emit=llvm-ir
+// EXIT: 0

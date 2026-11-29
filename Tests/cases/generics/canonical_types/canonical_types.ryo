@@ -1,0 +1,4 @@
+import "std/testing";
+type Number = i32;
+func same[T](left T, right T) T { return left; }
+test "generic constraints use canonical types and reject conflicts 1" { var value i32 = same(Number(1), i32(2)); testing.expect_eq(1, value); }

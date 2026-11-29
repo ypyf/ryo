@@ -1,0 +1,46 @@
+import "std/testing";
+type Empty struct { value () }
+type Flags struct { first bool, empty (), second bool }
+type Large struct { flag bool, value u64, empty (), next bool }
+type Choice enum { First(bool), Second(bool), Unit(()) }
+func copy(value Flags) Flags { return value; }
+func copy_large(value Large) Large { return value; }
+func copy_array[N: usize, T](value [N]T) [N]T { return value; }
+func constant_layout[N: usize]() usize { return N; }
+func roundtrip(value Choice) Choice { return value; }
+test "stored booleans and unit fields preserve their specified layout" {
+    testing.expect_eq(1, sizeof(bool));
+    testing.expect_eq(1, alignof(bool));
+    testing.expect_eq(0, sizeof(Empty));
+    testing.expect_eq(2, sizeof(Flags));
+    flags := copy(Flags{first: true, empty: (), second: false});
+    pointer := &flags.first;
+    *pointer = false;
+    items := []bool(&flags.second, usize(1));
+    items[0] = true;
+    testing.expect_eq(Flags{first: false, empty: (), second: true}, copy(flags));
+    testing.expect_eq(Large{flag: true, value: 42, empty: (), next: false}, copy_large(Large{next: false, empty: (), value: 42, flag: true}));
+    testing.expect_eq(Choice.First(true), roundtrip(Choice.First(true)));
+    testing.expect_eq(Choice.Second(false), roundtrip(Choice.Second(false)));
+    testing.expect_eq(Choice.Unit(()), roundtrip(Choice.Unit(())));
+    empty := []Empty(nil, usize(1));
+    empty[0] = Empty{value: ()};
+    testing.expect_eq(Empty{value: ()}, empty[0]);
+    object := &Empty{value: ()};
+    testing.expect(object != nil);
+    testing.expect_eq(Empty{value: ()}, *object);
+    testing.expect_eq([3]bool{true, false, true}, copy_array([3]bool{true, false, true}));
+    testing.expect_eq([2](){(), ()}, copy_array([2](){(), ()}));
+    testing.expect_eq([1][2]i64{[2]i64{10, 20}}, copy_array([1][2]i64{[2]i64{10, 20}}));
+    testing.expect_eq(sizeof([3]Large), constant_layout[sizeof([3]Large)]());
+    testing.expect_eq(alignof([0]Large), constant_layout[alignof([0]Large)]());
+}
+
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3
+// RUN: test --emit=llvm-ir --opt-level=0 --target=aarch64-apple-macosx
+// RUN: test --emit=llvm-ir --opt-level=0 --target=x86_64-apple-macosx
+// RUN: test --emit=llvm-ir --opt-level=0 --target=aarch64-unknown-linux-gnu
+// RUN: test --emit=llvm-ir --opt-level=0 --target=x86_64-unknown-linux-gnu
+// RUN: test --emit=llvm-ir --opt-level=0 --target=aarch64-pc-windows-msvc
+// RUN: test --emit=llvm-ir --opt-level=0 --target=x86_64-pc-windows-msvc

@@ -1,0 +1,5 @@
+func f[N:bool]()bool{return N;} func main(){f[1]();}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "wrong value kind"

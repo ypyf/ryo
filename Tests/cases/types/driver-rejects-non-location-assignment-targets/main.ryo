@@ -1,0 +1,8 @@
+test "driver rejects non location assignment targets" {
+    1 = 2;
+}
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-REGEX: "^[^\\n]*: assignment\\ target\\ is\\ not\\ a\\ location$"

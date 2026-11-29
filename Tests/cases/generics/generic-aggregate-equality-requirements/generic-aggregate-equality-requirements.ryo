@@ -1,0 +1,7 @@
+type Box[T] struct { value T }
+func equal[T](a Box[T], b Box[T]) bool { return a == b; }
+test "generic aggregate equality requirements" { var a Box[[]i32]; equal(a,a); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "equality requires an equality-comparable type"

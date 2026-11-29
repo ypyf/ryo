@@ -1,0 +1,8 @@
+type Readable interface { read() i32; }
+type Bound = Readable;
+func take(value Bound) {}
+test "constraint alias is not a value type" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "interface name may only be used in a constraint or embedding"

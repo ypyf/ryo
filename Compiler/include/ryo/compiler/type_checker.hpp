@@ -142,6 +142,14 @@ private:
 
     void validate_function_bodies();
     void validate_effect_contracts();
+    struct GenericCallEdge {
+        const FuncDecl *callee = nullptr;
+        std::vector<GenericArgument> arguments;
+        std::vector<SourceSpan> origins;
+    };
+    void record_generic_call_edge(const FuncDecl &caller, const FuncDecl &callee,
+        std::vector<GenericArgument> arguments, SourceSpan origin);
+    void propagate_generic_summaries();
     void check_function(const FuncDecl &function, std::size_t file_index);
     void check_block(const std::vector<StmtPtr> &statements, bool create_scope);
     void check_statement(const Stmt &statement);
@@ -282,6 +290,7 @@ private:
     std::unordered_map<const FuncDecl *, TypeId> handler_result_types_;
     std::unordered_map<const FuncDecl *, TypeConstraints> type_constraints_;
     std::unordered_map<const FuncDecl *, ConstantConstraints> constant_constraints_;
+    std::unordered_map<const FuncDecl *, std::vector<GenericCallEdge>> generic_call_edges_;
     std::unordered_set<const Expr *> enum_variant_expressions_;
     std::unordered_set<const Expr *> local_value_expressions_;
     std::unordered_map<const TypeExpr *, TypeId> checked_type_expressions_;
