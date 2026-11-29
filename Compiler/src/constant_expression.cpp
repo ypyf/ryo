@@ -1,0 +1,156 @@
+#include <ryo/compiler/constant_expression.hpp>
+
+namespace ryo::compiler {
+
+ConstantExpression ConstantExpression::integer_value(BigInt value)
+{
+    ConstantExpression result;
+    result.kind = Kind::Integer;
+    result.integer = std::move(value);
+    return result;
+}
+
+ConstantExpression ConstantExpression::boolean_value(bool value)
+{
+    ConstantExpression result;
+    result.kind = Kind::Boolean;
+    result.boolean = value;
+    return result;
+}
+
+ConstantExpression ConstantExpression::parameter_value(std::uint32_t id)
+{
+    ConstantExpression result;
+    result.kind = Kind::Parameter;
+    result.parameter = id;
+    return result;
+}
+
+ConstantExpression ConstantExpression::variable(std::uint32_t id)
+{
+    auto result = parameter_value(id);
+    result.kind = Kind::Variable;
+    return result;
+}
+
+bool ConstantExpression::dependent() const
+{
+    return kind == Kind::Parameter || kind == Kind::Variable || kind == Kind::Size
+        || kind == Kind::Alignment || (left && left->dependent()) || (right && right->dependent());
+}
+
+bool ConstantExpression::is_boolean() const
+{
+    if (kind == Kind::Boolean || (kind == Kind::Parameter && !integer_type))
+        return true;
+    return (kind == Kind::Unary && operation == ScalarOperator::LogicalNot)
+        || (kind == Kind::Binary && operation >= ScalarOperator::Equal);
+}
+
+ConstantExpression ConstantExpression::unary(ScalarOperator operation, ConstantExpression operand)
+{
+    ConstantExpression result;
+    result.kind = Kind::Unary;
+    result.operation = operation;
+    result.left = std::make_shared<const ConstantExpression>(std::move(operand));
+    return result;
+}
+
+ConstantExpression ConstantExpression::binary(
+    ScalarOperator operation, ConstantExpression left, ConstantExpression right)
+{
+    ConstantExpression result;
+    result.kind = Kind::Binary;
+    result.operation = operation;
+    result.left = std::make_shared<const ConstantExpression>(std::move(left));
+    result.right = std::make_shared<const ConstantExpression>(std::move(right));
+    return result;
+}
+
+std::string ConstantExpression::canonical() const
+{
+    const auto suffix = integer_type ? ":" + std::to_string(integer_type->bits)
+            + (integer_type->is_signed ? "s" : "u") + (integer_type->pointer_sized ? "p" : "")
+                                     : "";
+    switch (kind) {
+    case Kind::Integer:
+        return "i(" + integer.decimal() + ")" + suffix;
+    case Kind::Boolean:
+        return boolean ? "b(1)" : "b(0)";
+    case Kind::Parameter:
+        return "p(" + std::to_string(parameter) + ")";
+    case Kind::Variable:
+        return "v(" + std::to_string(parameter) + ")";
+    case Kind::Contextual:
+        return "context(" + left->canonical() + ")" + suffix;
+    case Kind::Convert:
+        return "cast(" + left->canonical() + ")" + suffix;
+    case Kind::Size:
+        return "sizeof(" + std::to_string(type_operand.value_or(0)) + ")";
+    case Kind::Alignment:
+        return "alignof(" + std::to_string(type_operand.value_or(0)) + ")";
+    case Kind::Invalid:
+        return "invalid";
+    case Kind::Unary:
+        return "u(" + std::to_string(static_cast<int>(operation)) + "," + left->canonical() + ")"
+            + suffix;
+    case Kind::Binary:
+        return "o(" + std::to_string(static_cast<int>(operation)) + "," + left->canonical() + ","
+            + right->canonical() + ")" + suffix;
+    }
+    return "?";
+}
+
+bool ConstantExpression::operator==(const ConstantExpression &other) const
+{
+    if (const auto value = evaluate(*this); value.has_value())
+        if (const auto other_value = evaluate(other); other_value.has_value())
+            return *value == *other_value;
+    return canonical() == other.canonical();
+}
+
+ConstantExpression substitute_constant(
+    const ConstantExpression &expression, const ConstantBindings &bindings)
+{
+    if (expression.kind == ConstantExpression::Kind::Parameter) {
+        const auto found = bindings.find(expression.parameter);
+        if (found == bindings.end())
+            return expression;
+        auto result = found->second;
+        if (result.kind == ConstantExpression::Kind::Variable)
+            result.integer_type = expression.integer_type;
+        else if (expression.integer_type && result.integer_type != expression.integer_type) {
+            result = ConstantExpression::unary(ScalarOperator::None, std::move(result));
+            result.kind = ConstantExpression::Kind::Contextual;
+            result.integer_type = expression.integer_type;
+        }
+        return result;
+    }
+    auto result = expression;
+    if (expression.left != nullptr)
+        result.left = std::make_shared<const ConstantExpression>(
+            substitute_constant(*expression.left, bindings));
+    if (expression.right != nullptr)
+        result.right = std::make_shared<const ConstantExpression>(
+            substitute_constant(*expression.right, bindings));
+    if (const auto value = evaluate(result); value.has_value()) {
+        if (const auto *integer = std::get_if<BigInt>(&*value)) {
+            auto folded = ConstantExpression::integer_value(*integer);
+            folded.integer_type = result.integer_type;
+            return folded;
+        }
+        return ConstantExpression::boolean_value(std::get<bool>(*value));
+    }
+    return result;
+}
+
+std::optional<BigInt> concrete_integer(const ConstantExpression &expression)
+{
+    const auto value = evaluate(expression);
+    if (value.has_value())
+        if (const auto *integer = std::get_if<BigInt>(&*value))
+            return *integer;
+    return std::nullopt;
+}
+
+} // namespace ryo::compiler

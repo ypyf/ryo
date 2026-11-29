@@ -152,7 +152,8 @@ When a constant expression contains a typed integer constant or a runtime
 integer operand, the ordinary typed operator rules apply. An untyped integer
 constant used alongside a concrete typed integer operand is contextually
 converted to that operand's type when representable. Two typed integer
-operands must have the same type; no implicit common integer type is selected.
+operands use the lossless common-type rules in
+[Primitive Types](primitive-types.md#lossless-integer-conversions-and-common-types).
 
 When both operands of an integer comparison are untyped constants, each is
 assigned the default type `i32` after enclosing context is considered, and both

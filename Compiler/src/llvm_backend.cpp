@@ -233,8 +233,8 @@ Function *LlvmBackend::handler_wrapper(FunctionId handler)
     std::vector<Value *> call_arguments { effect_context, invocation,
         ConstantPointerNull::get(pointer), ConstantPointerNull::get(pointer), status };
     if (abi.caller_metadata) {
-        auto *field = builder.CreateInBoundsGEP(invocation_type, invocation,
-            { builder.getInt32(0), builder.getInt32(6) });
+        auto *field = builder.CreateInBoundsGEP(
+            invocation_type, invocation, { builder.getInt32(0), builder.getInt32(6) });
         auto *metadata = builder.CreateLoad(pointer, field);
         call_arguments.push_back(metadata);
         if (source->is_test_failure_handler)
@@ -510,9 +510,11 @@ const MirFunction *LlvmBackend::mir_function(FunctionId id) const
 bool LlvmBackend::is_aggregate_type(TypeId id) const
 {
     const auto *record = semantic_type(id);
-    return record != nullptr && (*record).kind == HIRType::Kind::Named
-        && (record->declaration_kind == TypeDecl::Kind::Struct
-            || record->declaration_kind == TypeDecl::Kind::Enum);
+    return record != nullptr
+        && ((*record).kind == HIRType::Kind::Array
+            || ((*record).kind == HIRType::Kind::Named
+                && (record->declaration_kind == TypeDecl::Kind::Struct
+                    || record->declaration_kind == TypeDecl::Kind::Enum)));
 }
 
 Type *LlvmBackend::slot_value_type(const MirSlot &slot)
@@ -532,6 +534,8 @@ Type *LlvmBackend::storage_type(TypeId id)
     const auto &expression = (*record);
     Type *result = nullptr;
     switch (expression.kind) {
+    case HIRType::Kind::Common:
+        llvm_unreachable("concrete MIR requires resolved common types");
     case HIRType::Kind::Unit:
         result = StructType::get(context_);
         break;
@@ -550,6 +554,12 @@ Type *LlvmBackend::storage_type(TypeId id)
                 IntegerType::get(context_, module_.getDataLayout().getPointerSizeInBits()) },
             false);
         break;
+    case HIRType::Kind::Array: {
+        assert(expression.arguments.size() == 1 && expression.array_length);
+        const auto count = concrete_integer(*expression.array_length)->to_uint64();
+        assert(count && "concrete MIR must have a valid array length");
+        result = ArrayType::get(storage_type(expression.arguments.front().type_id()), *count);
+    } break;
     case HIRType::Kind::Named:
         if (const auto *input = layout_input(id);
             input != nullptr && (input->scalar_bits.has_value() || input->pointer_sized)) {
@@ -737,8 +747,7 @@ Value *LlvmBackend::string_equality(Value *left, Value *right, bool negate)
         Type::getInt8Ty(context_), right_data, index, "string.right.byte.address");
     auto *left_byte = builder_.CreateLoad(Type::getInt8Ty(context_), left_byte_address);
     auto *right_byte = builder_.CreateLoad(Type::getInt8Ty(context_), right_byte_address);
-    builder_.CreateCondBr(
-        builder_.CreateICmpEQ(left_byte, right_byte), advance, different);
+    builder_.CreateCondBr(builder_.CreateICmpEQ(left_byte, right_byte), advance, different);
 
     builder_.SetInsertPoint(advance);
     auto *next_index = builder_.CreateAdd(index, builder_.getInt64(1), "string.next.index");
@@ -755,6 +764,57 @@ Value *LlvmBackend::string_equality(Value *left, Value *right, bool negate)
     result->addIncoming(builder_.getTrue(), equal);
     result->addIncoming(builder_.getFalse(), different);
     return negate ? builder_.CreateNot(result, "string.not.equal") : result;
+}
+
+Value *LlvmBackend::equal_value(TypeId type, Value *left, Value *right)
+{
+    const auto *record = semantic_type(type);
+    if (record == nullptr)
+        return builder_.getFalse();
+    if (record->kind == HIRType::Kind::Unit)
+        return builder_.getTrue();
+    if (record->kind == HIRType::Kind::Array && record->arguments.size() == 1
+        && record->array_length.has_value()) {
+        const auto count = concrete_integer(*record->array_length)->to_uint64().value();
+        if (count == 0)
+            return builder_.getTrue();
+        auto *storage = storage_type(type);
+        auto *left_storage = builder_.CreateAlloca(storage, nullptr, "array.equal.left");
+        auto *right_storage = builder_.CreateAlloca(storage, nullptr, "array.equal.right");
+        builder_.CreateStore(left, left_storage);
+        builder_.CreateStore(right, right_storage);
+        auto *entry = builder_.GetInsertBlock();
+        auto *loop = BasicBlock::Create(context_, "array.equal.loop", current_function_);
+        auto *done = BasicBlock::Create(context_, "array.equal.done", current_function_);
+        builder_.CreateBr(loop);
+        builder_.SetInsertPoint(loop);
+        auto *index = builder_.CreatePHI(builder_.getInt64Ty(), 2, "array.equal.index");
+        auto *matched = builder_.CreatePHI(builder_.getInt1Ty(), 2, "array.equal.matched");
+        index->addIncoming(builder_.getInt64(0), entry);
+        matched->addIncoming(builder_.getTrue(), entry);
+        const auto element = record->arguments.front().type_id();
+        auto *a = builder_.CreateLoad(storage_type(element),
+            builder_.CreateInBoundsGEP(storage, left_storage, { builder_.getInt64(0), index }));
+        auto *b = builder_.CreateLoad(storage_type(element),
+            builder_.CreateInBoundsGEP(storage, right_storage, { builder_.getInt64(0), index }));
+        auto *equal = builder_.CreateAnd(matched, equal_value(element, a, b));
+        auto *next = builder_.CreateAdd(index, builder_.getInt64(1));
+        auto *advance = builder_.GetInsertBlock();
+        builder_.CreateCondBr(builder_.CreateICmpULT(next, builder_.getInt64(count)), loop, done);
+        index->addIncoming(next, advance);
+        matched->addIncoming(equal, advance);
+        builder_.SetInsertPoint(done);
+        return equal;
+    }
+    if (const auto *layout = layout_input(type); layout != nullptr && layout->byte_view)
+        return string_equality(left, right, false);
+    if (record->underlying.has_value())
+        return equal_value(*record->underlying, left, right);
+    if (left->getType()->isIntegerTy() || left->getType()->isPointerTy())
+        return builder_.CreateICmpEQ(left, right, "value.equal");
+    result_.diagnostics.emplace_back(
+        "equality lowering has no representation for `" + program_.types.display(type) + "`");
+    return builder_.getFalse();
 }
 
 Type *LlvmBackend::sret_storage_type(const LlvmBackend::ABIArg &result)
@@ -788,7 +848,8 @@ void LlvmBackend::declare_program_entry()
         auto *status = entry_builder.CreateAlloca(status_type, nullptr, "test.status");
         entry_builder.CreateStore(Constant::getNullValue(status_type), status);
         auto write = module_.getOrInsertFunction("ryo_write_stdout",
-            FunctionType::get(Type::getInt1Ty(context_), { pointer, Type::getInt64Ty(context_) }, false));
+            FunctionType::get(
+                Type::getInt1Ty(context_), { pointer, Type::getInt64Ty(context_) }, false));
         Value *all_passed = entry_builder.getTrue();
         for (const auto &test : program_.functions) {
             if (!test.is_test_entry)
@@ -799,9 +860,9 @@ void LlvmBackend::declare_program_entry()
                 return;
             }
             entry_builder.CreateStore(Constant::getNullValue(status_type), status);
-            std::vector<Value *> test_arguments {
+            std::vector<Value *> test_arguments { ConstantPointerNull::get(pointer),
                 ConstantPointerNull::get(pointer), ConstantPointerNull::get(pointer),
-                ConstantPointerNull::get(pointer), ConstantPointerNull::get(pointer), status };
+                ConstantPointerNull::get(pointer), status };
             if (function_abis_.at(test.id).caller_metadata)
                 test_arguments.push_back(ConstantPointerNull::get(pointer));
             auto *test_result
@@ -818,8 +879,8 @@ void LlvmBackend::declare_program_entry()
                     GlobalValue::PrivateLinkage, data, "test.report");
                 global->setUnnamedAddr(GlobalValue::UnnamedAddr::Global);
                 Constant *indices[] { entry_builder.getInt32(0), entry_builder.getInt32(0) };
-                auto *text = ConstantExpr::getInBoundsGetElementPtr(
-                    data->getType(), global, indices);
+                auto *text
+                    = ConstantExpr::getInBoundsGetElementPtr(data->getType(), global, indices);
                 entry_builder.CreateCall(write, { text, entry_builder.getInt64(message.size()) });
                 entry_builder.CreateBr(next_block);
             };
@@ -829,8 +890,8 @@ void LlvmBackend::declare_program_entry()
             entry_builder.SetInsertPoint(next_block);
             all_passed = entry_builder.CreateAnd(all_passed, test_result);
         }
-        entry_builder.CreateRet(entry_builder.CreateSelect(all_passed,
-            entry_builder.getInt32(0), entry_builder.getInt32(1)));
+        entry_builder.CreateRet(entry_builder.CreateSelect(
+            all_passed, entry_builder.getInt32(0), entry_builder.getInt32(1)));
         return;
     }
     const auto found = std::find_if(program_.functions.begin(), program_.functions.end(),
@@ -1083,13 +1144,54 @@ Value *LlvmBackend::slot_address(SlotId id)
     for (const auto &projection : slot.projections) {
         const auto *record = semantic_type(current_type);
         if (projection.kind == LocationProjection::Kind::Index) {
-            if (record == nullptr || (*record).kind != HIRType::Kind::Slice
+            if (record == nullptr
+                || ((*record).kind != HIRType::Kind::Slice
+                    && (*record).kind != HIRType::Kind::Array)
                 || !projection.index.has_value() || (*record).arguments.size() != 1)
                 return nullptr;
-            const std::optional<TypeId> element = record->arguments.front();
+            const std::optional<TypeId> element = record->arguments.front().type_id();
             const auto index_type = value_type_ids_.find(*projection.index);
             if (!element.has_value() || index_type == value_type_ids_.end())
                 return nullptr;
+            if ((*record).kind == HIRType::Kind::Array) {
+                auto *index_integer = typed_value(*projection.index, index_type->second);
+                auto *length = ConstantInt::get(
+                    IntegerType::get(context_, module_.getDataLayout().getPointerSizeInBits()),
+                    concrete_integer(*record->array_length)->decimal(), 10);
+                const auto comparison_bits
+                    = std::max(cast<IntegerType>(index_integer->getType())->getBitWidth(),
+                        cast<IntegerType>(length->getType())->getBitWidth());
+                auto *comparison_type = IntegerType::get(context_, comparison_bits);
+                auto *checked_index = builder_.CreateZExtOrTrunc(
+                    index_integer, comparison_type, "array.index.checked");
+                auto *checked_length
+                    = builder_.CreateZExtOrTrunc(length, comparison_type, "array.length.checked");
+                auto *in_bounds = builder_.CreateICmpULT(
+                    checked_index, checked_length, "array.index.in_bounds");
+                const auto *index_layout = layout_input(index_type->second);
+                if (index_layout != nullptr && index_layout->scalar_signed.value_or(false))
+                    in_bounds = builder_.CreateAnd(in_bounds,
+                        builder_.CreateICmpSGE(index_integer,
+                            ConstantInt::get(index_integer->getType(), 0),
+                            "array.index.nonnegative"),
+                        "array.index.valid");
+                auto *access
+                    = BasicBlock::Create(context_, "array.index.access", current_function_);
+                auto *failure
+                    = BasicBlock::Create(context_, "array.index.panic", current_function_);
+                builder_.CreateCondBr(in_bounds, access, failure);
+                builder_.SetInsertPoint(failure);
+                builder_.CreateCall(module_.getFunction("ryo_panic_abort"));
+                builder_.CreateUnreachable();
+                builder_.SetInsertPoint(access);
+                auto *index_value = builder_.CreateZExtOrTrunc(
+                    index_integer, length->getType(), "array.index.offset");
+                if (!is_zero_sized(*element))
+                    address = builder_.CreateInBoundsGEP(storage_type(current_type), address,
+                        { builder_.getInt32(0), index_value }, "array.index");
+                current_type = *element;
+                continue;
+            }
             auto *data_address
                 = builder_.CreateStructGEP(storage_type(current_type), address, 0, "slice.ptr");
             auto *length_address
@@ -1522,6 +1624,44 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested)
         emit_print_number(value, false, true);
         return;
     }
+    if (expression.kind == HIRType::Kind::Array) {
+        emit_print_text("[");
+        const auto count = concrete_integer(*expression.array_length)->to_uint64().value();
+        if (count != 0) {
+            auto *storage = storage_type(type);
+            auto *array = builder_.CreateAlloca(storage, nullptr, "print.array");
+            builder_.CreateStore(value, array);
+            auto *entry = builder_.GetInsertBlock();
+            auto *loop = BasicBlock::Create(context_, "print.array.loop", current_function_);
+            auto *separator
+                = BasicBlock::Create(context_, "print.array.separator", current_function_);
+            auto *element_block
+                = BasicBlock::Create(context_, "print.array.element", current_function_);
+            auto *done = BasicBlock::Create(context_, "print.array.done", current_function_);
+            builder_.CreateBr(loop);
+            builder_.SetInsertPoint(loop);
+            auto *index = builder_.CreatePHI(builder_.getInt64Ty(), 2, "print.array.index");
+            index->addIncoming(builder_.getInt64(0), entry);
+            builder_.CreateCondBr(
+                builder_.CreateICmpEQ(index, builder_.getInt64(0)), element_block, separator);
+            builder_.SetInsertPoint(separator);
+            emit_print_text(", ");
+            builder_.CreateBr(element_block);
+            builder_.SetInsertPoint(element_block);
+            const auto element = expression.arguments.front().type_id();
+            auto *item = builder_.CreateLoad(storage_type(element),
+                builder_.CreateInBoundsGEP(storage, array, { builder_.getInt64(0), index }));
+            emit_print_child(element, item, true);
+            auto *next = builder_.CreateAdd(index, builder_.getInt64(1));
+            auto *advance = builder_.GetInsertBlock();
+            builder_.CreateCondBr(
+                builder_.CreateICmpULT(next, builder_.getInt64(count)), loop, done);
+            index->addIncoming(next, advance);
+            builder_.SetInsertPoint(done);
+        }
+        emit_print_text("]");
+        return;
+    }
     if (expression.kind != HIRType::Kind::Named)
         return;
     if (record->underlying.has_value()) {
@@ -1619,7 +1759,8 @@ Value *LlvmBackend::diagnostic_metadata(const MirInstruction &instruction)
         return caller_metadata_;
     auto found = source_metadata_.find(instruction.source_location);
     if (found == source_metadata_.end()) {
-        auto *text = builder_.CreateGlobalString(instruction.source_location, "effect.location.text");
+        auto *text
+            = builder_.CreateGlobalString(instruction.source_location, "effect.location.text");
         auto *location = new GlobalVariable(module_, diagnostic_metadata_type(), true,
             GlobalValue::PrivateLinkage,
             ConstantStruct::get(diagnostic_metadata_type(),
@@ -1632,7 +1773,8 @@ Value *LlvmBackend::diagnostic_metadata(const MirInstruction &instruction)
 
 void LlvmBackend::begin_diagnostic_output()
 {
-    print_buffer_ = builder_.CreateAlloca(ArrayType::get(builder_.getInt8Ty(), print_buffer_capacity));
+    print_buffer_
+        = builder_.CreateAlloca(ArrayType::get(builder_.getInt8Ty(), print_buffer_capacity));
     print_position_ = builder_.CreateAlloca(builder_.getInt64Ty());
     print_failed_ = builder_.CreateAlloca(builder_.getInt1Ty());
     builder_.CreateStore(builder_.getInt64(0), print_position_);
@@ -1644,7 +1786,8 @@ void LlvmBackend::finish_diagnostic_output()
     auto *flush = BasicBlock::Create(context_, "diagnostic.flush", current_function_);
     auto *done = BasicBlock::Create(context_, "diagnostic.done", current_function_);
     auto *length = builder_.CreateLoad(builder_.getInt64Ty(), print_position_);
-    builder_.CreateCondBr(builder_.CreateNot(builder_.CreateLoad(builder_.getInt1Ty(), print_failed_)), flush, done);
+    builder_.CreateCondBr(
+        builder_.CreateNot(builder_.CreateLoad(builder_.getInt1Ty(), print_failed_)), flush, done);
     builder_.SetInsertPoint(flush);
     builder_.CreateCall(module_.getFunction("ryo_write_stdout"), { print_buffer_, length });
     builder_.CreateBr(done);
@@ -1653,7 +1796,8 @@ void LlvmBackend::finish_diagnostic_output()
 
 Function *LlvmBackend::test_report_function(const MirFunction &handler)
 {
-    if (const auto found = test_report_functions_.find(handler.id); found != test_report_functions_.end())
+    if (const auto found = test_report_functions_.find(handler.id);
+        found != test_report_functions_.end())
         return found->second;
     auto *pointer = PointerType::getUnqual(context_);
     auto *function = Function::Create(FunctionType::get(builder_.getVoidTy(), { pointer }, false),
@@ -1672,7 +1816,8 @@ Function *LlvmBackend::test_report_function(const MirFunction &handler)
     auto *location = metadata;
     auto *location_type = diagnostic_metadata_type();
     auto *text = builder_.CreateLoad(pointer, builder_.CreateStructGEP(location_type, location, 0));
-    auto *length = builder_.CreateLoad(builder_.getInt64Ty(), builder_.CreateStructGEP(location_type, location, 1));
+    auto *length = builder_.CreateLoad(
+        builder_.getInt64Ty(), builder_.CreateStructGEP(location_type, location, 1));
     emit_print_bytes(text, length);
     emit_print_text("\n");
     finish_diagnostic_output();
@@ -1718,7 +1863,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         break;
     case MirOpcode::TypeSize:
     case MirOpcode::TypeAlignment: {
-        const auto queried_type = instruction.type_arguments.front();
+        const auto queried_type = instruction.type_operands.front();
         auto *layout_type = storage_type(queried_type);
         std::uint64_t layout_value = 0;
         if (instruction.opcode == MirOpcode::TypeAlignment) {
@@ -1751,7 +1896,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             result = builder_.CreateOr(left, right);
         else if (instruction.scalar_operator == ScalarOperator::BitwiseXor)
             result = builder_.CreateXor(left, right);
-        else if (instruction.scalar_operator == ScalarOperator::ShiftLeft || instruction.scalar_operator == ScalarOperator::ShiftRight) {
+        else if (instruction.scalar_operator == ScalarOperator::ShiftLeft
+            || instruction.scalar_operator == ScalarOperator::ShiftRight) {
             const auto *count_type = semantic_type(right_type);
             const bool signed_count = count_type != nullptr && count_type->layout.has_value()
                 && count_type->layout->scalar_signed.value_or(false);
@@ -1782,7 +1928,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                 result = builder_.CreateSelect(wide, ConstantInt::get(left->getType(), 0),
                     builder_.CreateLShr(left, safe_count));
             }
-        } else if (instruction.scalar_operator == ScalarOperator::Divide || instruction.scalar_operator == ScalarOperator::Remainder) {
+        } else if (instruction.scalar_operator == ScalarOperator::Divide
+            || instruction.scalar_operator == ScalarOperator::Remainder) {
             auto *failed = BasicBlock::Create(context_, "divide.zero", current_function_);
             auto *ready = BasicBlock::Create(context_, "divide.ready", current_function_);
             builder_.CreateCondBr(
@@ -1798,31 +1945,32 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                     builder_.CreateICmpEQ(right, ConstantInt::getSigned(right->getType(), -1)));
                 auto *safe_divisor
                     = builder_.CreateSelect(overflow, ConstantInt::get(right->getType(), 1), right);
-                auto *ordinary = instruction.scalar_operator == ScalarOperator::Divide ? builder_.CreateSDiv(left, safe_divisor)
-                                                         : builder_.CreateSRem(left, safe_divisor);
+                auto *ordinary = instruction.scalar_operator == ScalarOperator::Divide
+                    ? builder_.CreateSDiv(left, safe_divisor)
+                    : builder_.CreateSRem(left, safe_divisor);
                 result = builder_.CreateSelect(overflow,
                     instruction.scalar_operator == ScalarOperator::Divide
                         ? left
                         : static_cast<Value *>(ConstantInt::get(left->getType(), 0)),
                     ordinary);
             } else {
-                result = instruction.scalar_operator == ScalarOperator::Divide ? builder_.CreateUDiv(left, right)
-                                                 : builder_.CreateURem(left, right);
+                result = instruction.scalar_operator == ScalarOperator::Divide
+                    ? builder_.CreateUDiv(left, right)
+                    : builder_.CreateURem(left, right);
             }
         } else if (instruction.scalar_operator == ScalarOperator::Equal
             || instruction.scalar_operator == ScalarOperator::NotEqual) {
             const auto *semantic = semantic_type(left_type);
             const auto *layout = semantic == nullptr ? nullptr : layout_input(semantic->id);
             if (layout != nullptr && layout->byte_view) {
-                result = string_equality(left, right,
-                    instruction.scalar_operator == ScalarOperator::NotEqual);
-            } else if (instruction.scalar_operator == ScalarOperator::Equal) {
-                result = builder_.CreateICmpEQ(left, right);
+                result = string_equality(
+                    left, right, instruction.scalar_operator == ScalarOperator::NotEqual);
             } else {
-                result = builder_.CreateICmpNE(left, right);
+                result = equal_value(left_type, left, right);
+                if (instruction.scalar_operator == ScalarOperator::NotEqual)
+                    result = builder_.CreateNot(result);
             }
-        }
-        else if (instruction.scalar_operator == ScalarOperator::Less)
+        } else if (instruction.scalar_operator == ScalarOperator::Less)
             result = signed_integer ? builder_.CreateICmpSLT(left, right)
                                     : builder_.CreateICmpULT(left, right);
         else if (instruction.scalar_operator == ScalarOperator::LessEqual)
@@ -1841,7 +1989,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
     case MirOpcode::Unary:
         if (instruction.scalar_operator == ScalarOperator::Negate)
             result = builder_.CreateNeg(operand(0));
-        else if (instruction.scalar_operator == ScalarOperator::LogicalNot || instruction.scalar_operator == ScalarOperator::BitwiseNot)
+        else if (instruction.scalar_operator == ScalarOperator::LogicalNot
+            || instruction.scalar_operator == ScalarOperator::BitwiseNot)
             result = builder_.CreateNot(operand(0));
         else
             result = operand(0);
@@ -1864,6 +2013,43 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         Value *value = UndefValue::get(slice);
         value = builder_.CreateInsertValue(value, operand(0), { 0 });
         result = builder_.CreateInsertValue(value, operand(1), { 1 });
+        break;
+    }
+    case MirOpcode::ArrayToSlice: {
+        const auto *source = semantic_type(value_type_ids_.at(instruction.operands[0]));
+        const auto *target = semantic_type(instruction.type);
+        if (source == nullptr || target == nullptr || source->kind != HIRType::Kind::Pointer
+            || source->arguments.size() != 1 || target->kind != HIRType::Kind::Slice
+            || target->arguments.size() != 1) {
+            result_.diagnostics.emplace_back("invalid array-to-slice MIR operation");
+            result = UndefValue::get(argument_type(instruction.type));
+            break;
+        }
+        const auto *array = semantic_type(source->arguments.front().type_id());
+        if (array == nullptr || array->kind != HIRType::Kind::Array || array->arguments.size() != 1
+            || !array->array_length.has_value()) {
+            result_.diagnostics.emplace_back("array-to-slice source is not a fixed array");
+            result = UndefValue::get(argument_type(instruction.type));
+            break;
+        }
+        auto *slice = cast<StructType>(argument_type(instruction.type));
+        Value *pointer = operand(0);
+        const auto array_length = concrete_integer(*array->array_length);
+        if (!array_length.has_value()) {
+            result_.diagnostics.emplace_back("array-to-slice source has a symbolic length");
+            result = UndefValue::get(argument_type(instruction.type));
+            break;
+        }
+        if (!array_length->is_zero())
+            pointer = builder_.CreateInBoundsGEP(storage_type(source->arguments.front().type_id()),
+                pointer, { builder_.getInt32(0), builder_.getInt32(0) }, "array.slice.data");
+        else
+            pointer = ConstantPointerNull::get(PointerType::getUnqual(context_));
+        Value *value = UndefValue::get(slice);
+        value = builder_.CreateInsertValue(value, pointer, { 0 });
+        const auto length = array_length->to_uint64().value();
+        auto *usize = IntegerType::get(context_, module_.getDataLayout().getPointerSizeInBits());
+        result = builder_.CreateInsertValue(value, ConstantInt::get(usize, length), { 1 });
         break;
     }
     case MirOpcode::Call: {
@@ -1902,8 +2088,10 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             }
         }
         auto *call = builder_.CreateCall(callee, arguments);
-        unsigned call_parameter_index
-            = (abi.has_sret ? 1 : 0) + (abi.external ? 0 : abi.caller_metadata ? 6 : 5);
+        unsigned call_parameter_index = (abi.has_sret ? 1 : 0)
+            + (abi.external               ? 0
+                    : abi.caller_metadata ? 6
+                                          : 5);
         if (abi.has_sret) {
             call->addParamAttr(0, Attribute::StructRet);
             call->addParamAttr(
@@ -2049,8 +2237,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             auto *use_body
                 = BasicBlock::Create(context_, "continuation.handle.body", current_function_);
             if (instruction.operands.empty()) {
-                auto *impossible
-                    = BasicBlock::Create(context_, "continuation.handle.impossible", current_function_);
+                auto *impossible = BasicBlock::Create(
+                    context_, "continuation.handle.impossible", current_function_);
                 builder_.CreateCondBr(suspended, use_handler, impossible);
                 builder_.SetInsertPoint(impossible);
                 builder_.CreateUnreachable();
@@ -2231,7 +2419,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                     { builder_.getInt32(0), builder_.getInt32(static_cast<unsigned>(index)) });
                 builder_.CreateStore(argument_storage, argument_pointer);
             }
-            auto *invocation_type = ArrayType::get(PointerType::getUnqual(context_), program_.test_mode ? 7 : 6);
+            auto *invocation_type
+                = ArrayType::get(PointerType::getUnqual(context_), program_.test_mode ? 7 : 6);
             auto *invocation = create_alloca(invocation_type, 8, "effect.invocation");
             const auto store_invocation = [&](unsigned index, Value *item) {
                 auto *field = builder_.CreateInBoundsGEP(invocation_type, invocation,
@@ -2262,11 +2451,14 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             else
                 builder_.CreateCall(
                     wrapper_type, operation, { receiver, argv, invocation, masked_context });
-            auto *status_type = StructType::get(Type::getInt1Ty(context_), PointerType::getUnqual(context_));
-            auto *forwarded = builder_.CreateLoad(builder_.getInt1Ty(),
-                builder_.CreateStructGEP(status_type, suspension_status_, 0));
-            auto *forwarded_block = BasicBlock::Create(context_, "effect.forwarded", current_function_);
-            auto *completed_block = BasicBlock::Create(context_, "effect.completed", current_function_);
+            auto *status_type
+                = StructType::get(Type::getInt1Ty(context_), PointerType::getUnqual(context_));
+            auto *forwarded = builder_.CreateLoad(
+                builder_.getInt1Ty(), builder_.CreateStructGEP(status_type, suspension_status_, 0));
+            auto *forwarded_block
+                = BasicBlock::Create(context_, "effect.forwarded", current_function_);
+            auto *completed_block
+                = BasicBlock::Create(context_, "effect.completed", current_function_);
             builder_.CreateCondBr(forwarded, forwarded_block, completed_block);
             builder_.SetInsertPoint(forwarded_block);
             propagate_suspension();
@@ -2398,6 +2590,15 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                 coerce(operand(index), structure->getElementType(destination)), { destination });
         }
         result = copy;
+        break;
+    }
+    case MirOpcode::ConstructArray: {
+        auto *array = cast<ArrayType>(storage_type(instruction.type));
+        Value *result_value = UndefValue::get(array);
+        for (std::size_t index = 0; index < instruction.operands.size(); ++index)
+            result_value = builder_.CreateInsertValue(result_value,
+                coerce(operand(index), array->getElementType()), { static_cast<unsigned>(index) });
+        result = result_value;
         break;
     }
     case MirOpcode::ConstructEnum: {
@@ -2630,7 +2831,8 @@ void LlvmBackend::lower_function(const MirFunction &function)
     suspension_status_ = current_function_->getArg(4 + hidden_offset);
     lowering_continuation_ = false;
     caller_metadata_ = function_abis_.at(function.id).caller_metadata
-        ? current_function_->getArg(5 + hidden_offset) : nullptr;
+        ? current_function_->getArg(5 + hidden_offset)
+        : nullptr;
     current_sret_ = nullptr;
     values_.clear();
     value_slots_.clear();
@@ -2818,7 +3020,8 @@ void LlvmBackend::lower_continuation(const MirFunction &function)
         return builder_.CreateLoad(pointer, field);
     };
     caller_metadata_ = program_.test_mode && function_abis_.at(function.id).caller_metadata
-        ? load_frame(frame_type->getNumElements() - 1) : nullptr;
+        ? load_frame(frame_type->getNumElements() - 1)
+        : nullptr;
     effect_context_slot_ = load_frame(0);
     suspension_status_ = load_frame(3);
     for (const auto &slot : function.slots)

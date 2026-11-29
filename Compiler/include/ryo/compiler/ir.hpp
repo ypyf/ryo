@@ -12,6 +12,7 @@
 #include <ryo/compiler/big_int.hpp>
 #include <ryo/compiler/hir_types.hpp>
 #include <ryo/compiler/parser.hpp>
+#include <ryo/compiler/scalar_operator.hpp>
 #include <ryo/compiler/source_bindings.hpp>
 #include <ryo/compiler/type_layout.hpp>
 
@@ -60,10 +61,11 @@ struct HIRArgument {
 struct HIRCallTarget {
     enum class Kind { Function, Method } kind = Kind::Function;
     FunctionId function = 0;
-    std::vector<TypeId> type_arguments;
+    std::vector<GenericArgument> arguments;
 };
 
 enum class HIRExpressionKind {
+    Constant,
     Integer,
     String,
     Boolean,
@@ -71,12 +73,14 @@ enum class HIRExpressionKind {
     Unit,
     Read,
     ConstructStruct,
+    ConstructArray,
     ConstructEnum,
     Call,
     Perform,
     Handle,
     Resume,
     Convert,
+    ArrayToSlice,
     AddressOf,
     Dereference,
     Index,
@@ -87,31 +91,6 @@ enum class HIRExpressionKind {
     Binary,
     Panic,
     Print,
-};
-
-enum class ScalarOperator {
-    None,
-    Negate,
-    BitwiseNot,
-    LogicalNot,
-    Add,
-    Subtract,
-    Multiply,
-    Divide,
-    Remainder,
-    BitwiseAnd,
-    BitwiseOr,
-    BitwiseXor,
-    ShiftLeft,
-    ShiftRight,
-    Equal,
-    NotEqual,
-    Less,
-    LessEqual,
-    Greater,
-    GreaterEqual,
-    LogicalAnd,
-    LogicalOr,
 };
 
 enum class HIRStatementKind {
@@ -159,10 +138,19 @@ struct HIRParameter {
 };
 
 struct HIRTypeConstraint {
-    enum class Kind { Equal, Integer, Pointer, EqualityComparable } kind = Kind::Equal;
+    enum class Kind { Equal, Convertible, Integer, Pointer, EqualityComparable } kind = Kind::Equal;
     TypeId left = 0;
     std::optional<TypeId> right;
     SourceSpan span;
+};
+
+struct HIRConstantConstraint {
+    enum class Kind { Equal, Representable, Boolean, Defined } kind = Kind::Defined;
+    ConstantExpression left;
+    std::optional<ConstantExpression> right;
+    std::optional<TypeId> type;
+    SourceSpan span;
+    [[nodiscard]] std::optional<bool> satisfied(const HIRTypeTable &types) const;
 };
 
 struct HandlerBinding {
@@ -194,6 +182,7 @@ struct HIRExpression {
     ScalarOperator scalar_operator = ScalarOperator::None;
     std::string literal;
     std::optional<BigInt> integer_value;
+    std::optional<ConstantExpression> constant;
     std::string operation;
     std::optional<DeclarationId> declaration;
     std::optional<HIRCallTarget> resolved_call;
@@ -242,9 +231,9 @@ struct HIRFunction {
     DeclarationId declaration = 0;
     std::size_t file_index = 0;
     std::string name;
-    std::vector<SymbolId> type_parameters;
-    std::vector<std::optional<TypeId>> type_parameter_constraints;
+    std::vector<GenericParameter> generic_parameters;
     std::vector<HIRTypeConstraint> type_constraints;
+    std::vector<HIRConstantConstraint> constant_constraints;
     std::optional<HIRParameter> receiver;
     std::vector<HIRParameter> parameters;
     TypeId return_type = 0;
@@ -344,6 +333,7 @@ enum class MirOpcode {
     TypeSize,
     TypeAlignment,
     ConstructStruct,
+    ConstructArray,
     ConstructEnum,
     Call,
     Perform,
@@ -354,6 +344,7 @@ enum class MirOpcode {
     Unary,
     Binary,
     Convert,
+    ArrayToSlice,
     SliceConstruct,
 };
 
@@ -369,7 +360,9 @@ struct MirInstruction {
     std::vector<SlotId> slots;
     std::vector<DeclarationId> members;
     std::optional<FunctionId> callee;
-    std::vector<TypeId> type_arguments;
+    std::vector<GenericArgument> generic_arguments;
+    // Type operands are used by type-level intrinsics such as sizeof/alignof.
+    std::vector<TypeId> type_operands;
     std::optional<std::string> effect_operation;
     std::optional<TypeId> effect_type;
     std::optional<FunctionId> static_handler;
@@ -380,6 +373,7 @@ struct MirInstruction {
     std::optional<TypeId> print_type;
     bool integer_literal = false;
     std::optional<BigInt> integer_value;
+    std::optional<ConstantExpression> constant;
     std::string text;
     std::string source_location;
     SourceSpan span;
@@ -472,9 +466,9 @@ struct MirFunction {
     std::string test_name;
     std::optional<std::string> external_symbol;
     bool has_continuation = false;
-    std::vector<SymbolId> type_parameters;
-    std::vector<std::optional<TypeId>> type_parameter_constraints;
+    std::vector<GenericParameter> generic_parameters;
     std::vector<HIRTypeConstraint> type_constraints;
+    std::vector<HIRConstantConstraint> constant_constraints;
     std::size_t file_index = 0;
     TypeId return_type = 0;
     std::vector<TypeId> effect_bounds;
@@ -493,7 +487,14 @@ struct MirProgram {
     bool test_mode = false;
 };
 
-[[nodiscard]] std::vector<std::string> collect_monomorphized_mir(MirProgram &program);
+struct MirDiagnostic {
+    FunctionId function = 0;
+    std::optional<BlockId> block;
+    SourceSpan span;
+    std::string message;
+};
+
+[[nodiscard]] std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program);
 
 // Computes the stack-bounded values that must survive each potentially
 // suspending effect operation or effectful call.
@@ -504,12 +505,6 @@ enum class MirDumpStage {
     Verified,
 };
 
-struct MirDiagnostic {
-    FunctionId function = 0;
-    std::optional<BlockId> block;
-    SourceSpan span;
-    std::string message;
-};
 
 struct MirVerificationResult {
     std::vector<MirDiagnostic> diagnostics;
@@ -518,6 +513,9 @@ struct MirVerificationResult {
 };
 
 struct ResolvedExpression {
+    const Expr *applied_reference = nullptr;
+    std::optional<ConstantExpression> constant;
+    bool evaluate_constant_base = false;
     enum class MethodBase {
         None,
         Value,
@@ -534,7 +532,10 @@ struct ResolvedExpression {
     const std::unordered_map<const Expr *, BigInt> &integer_constants,
     const std::unordered_map<const Expr *, bool> &boolean_constants,
     const std::unordered_map<const Expr *, HIRValueCategory> &expression_categories,
-    const std::unordered_map<const Expr *, std::vector<TypeId>> &expression_type_arguments,
+    const std::unordered_map<const Expr *, std::vector<GenericArgument>>
+        &expression_generic_arguments,
+    const std::unordered_map<const Expr *, TypeId> &implicit_conversions,
+    const std::unordered_map<const Expr *, TypeId> &implicit_conversion_sources,
     const std::unordered_map<const Expr *, ResolvedExpression> &resolved_expressions,
     const std::unordered_map<const EnumPattern *, const VariantDecl *> &resolved_patterns,
     const std::unordered_map<const EnumPattern *, TypeId> &resolved_pattern_payloads,
@@ -544,8 +545,9 @@ struct ResolvedExpression {
     const std::unordered_map<const Expr *, std::vector<ResolvedHandlerSelection>>
         &handler_selections,
     const std::unordered_map<const FuncDecl *, TypeId> &handler_result_types,
-    const std::unordered_map<const FuncDecl *, std::vector<HIRTypeConstraint>>
-        &type_constraints,
+    const std::unordered_map<const FuncDecl *, std::vector<HIRTypeConstraint>> &type_constraints,
+    const std::unordered_map<const FuncDecl *, std::vector<HIRConstantConstraint>>
+        &constant_constraints,
     bool test_mode = false);
 
 class MirVerifier {

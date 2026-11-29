@@ -1,0 +1,204 @@
+import "std/testing";
+
+func array_identity[N: usize, T](value [N]T) [N]T {
+    return value;
+}
+
+func array_length[N: usize, T](value [N]T) usize {
+    return value.len;
+}
+
+func integer_argument[N: u8]() u8 {
+    return N;
+}
+
+func boolean_argument[B: bool]() bool {
+    return B;
+}
+
+func forwarded_argument[N: u8]() u8 {
+    return integer_argument[N]();
+}
+
+func symbolic_literal[N: usize]() [N]i32 {
+    return [N]i32{10, 20};
+}
+
+func length_effect(counter *i32) [2]i32 {
+    *counter = *counter + 1;
+    return [2]i32{1, 2};
+}
+
+test "generic arrays infer type and length together" {
+    original := [_]i32{1, 2, 3};
+    copy := array_identity(original);
+    copy[0] = 8;
+    testing.expect_eq(1, original[0]);
+    testing.expect_eq(8, copy[0]);
+    testing.expect_eq(3, array_length(original));
+    testing.expect_eq(20, symbolic_literal[2]()[1]);
+}
+
+test "integer and Boolean generic arguments are compile time values" {
+    testing.expect_eq(7, integer_argument[7]());
+    testing.expect_eq(9, forwarded_argument[9]());
+    testing.expect(boolean_argument[true]());
+    testing.expect(!boolean_argument[false]());
+    testing.expect_eq(5, integer_argument[2 + 3]());
+    testing.expect(boolean_argument[true || false]());
+}
+
+test "array lengths preserve effects without reading storage" {
+    var uninitialized [4]i32;
+    testing.expect_eq(4, uninitialized.len);
+    counter := 0;
+    testing.expect_eq(2, length_effect(&counter).len);
+    testing.expect_eq(1, counter);
+}
+
+test "nested arrays copy elements and compare by value" {
+    original := [2][2]i32{[2]i32{1, 2}, [2]i32{3, 4}};
+    copy := original;
+    testing.expect(original == copy);
+    copy[1][0] = 9;
+    testing.expect(original != copy);
+    testing.expect_eq(3, original[1][0]);
+    testing.expect_eq(9, copy[1][0]);
+    testing.expect_eq(0, array_length([0]i32{}));
+    testing.expect([2]string{"a\0b", "tail"} == [2]string{"a\0b", "tail"});
+    testing.expect([2]string{"a\0b", "tail"} != [2]string{"a\0c", "tail"});
+    testing.expect([2]bool{true, false} == [2]bool{true, false});
+    testing.expect([2]bool{true, false} != [2]bool{false, false});
+    testing.expect([2](){(), ()} == [2](){(), ()});
+}
+
+type ArrayBox[N: usize, T] struct { values [N]T }
+func ArrayBox[N, T].size(self Self) usize { return N; }
+type ArrayFlag[B: bool] struct {}
+func flag_value[B: bool](value ArrayFlag[B]) bool { return B; }
+type ArrayChoice[N: usize, T] enum { Some([N]T), None }
+type ArrayPair[T] = [2]T;
+type ArraySmall = u8;
+func small_value[N: ArraySmall]() u8 { return N; }
+func constant_size[N: usize]() usize { return N; }
+func array_storage_size[N: usize, T]() usize { return constant_size[sizeof([N]T)](); }
+func next_byte[N: u8]() u8 { return small_value[N + 1](); }
+func forwarded_conversion[N: u16]() u8 { return small_value[u8(N)](); }
+func inferred_result[N: usize, T]() [N]T { var result [N]T; return result; }
+func copy_slice[T](values []T) T { return values[1]; }
+type ArrayView struct { values []i32 }
+type ArrayViewChoice enum { Some([]i32) }
+func nominal_length[N: usize, T](box ArrayBox[N, T]) usize { return N; }
+type ArrayRead[N: usize] effect { read(values [N]i32) i32; }
+func forward_array_read[N: usize](values [N]i32) i32 uses [ArrayRead[N]] {
+    return ArrayRead.read(values);
+}
+type ArrayReader struct {}
+handler (ArrayReader) {
+    read(values [2]i32) { return resume(values[1]); }
+}
+
+test "nominal value parameters preserve kinds and infer structurally" {
+    box := ArrayBox{values: [2]i32{11, 23}};
+    testing.expect_eq(2, box.size());
+    testing.expect_eq(2, nominal_length(box));
+    testing.expect(flag_value(ArrayFlag[true]{}));
+    testing.expect(!flag_value(ArrayFlag[false]{}));
+    value := ArrayChoice.Some(box.values);
+    if value case ArrayChoice.Some(values) {
+        testing.expect_eq(23, values[1]);
+    } else {
+        testing.expect(false);
+    }
+    var empty ArrayChoice[2, i32] = ArrayChoice.None;
+    if empty case ArrayChoice.None {
+        testing.expect(true);
+    } else {
+        testing.expect(false);
+    }
+}
+
+test "array contexts include aliases expected results and slices" {
+    var pair ArrayPair[i32] = [2]i32{5, 8};
+    var inferred [_]i32 = array_identity(pair);
+    testing.expect_eq(2, inferred.len);
+    pointer := &pair;
+    var slice []i32 = pointer;
+    testing.expect_eq(8, copy_slice(pointer));
+    slice[0] = 9;
+    testing.expect_eq(9, pair[0]);
+    rows := [1][]i32{pointer};
+    holder := ArrayView{values: pointer};
+    choice := ArrayViewChoice.Some(pointer);
+    testing.expect_eq(9, rows[0][0]);
+    testing.expect_eq(8, holder.values[1]);
+    if choice case ArrayViewChoice.Some(values) {
+        testing.expect_eq(2, values.len);
+    }
+    var temporary []i32 = &[_]i32{3, 7};
+    testing.expect_eq(7, temporary[1]);
+    // The expected result fixes both parameters; .len forms no array read.
+    var zero [0]i32 = inferred_result();
+    testing.expect_eq(0, zero.len);
+}
+
+test "array lengths are constants and selectors follow each index" {
+    var storage [2][3]i32;
+    testing.expect_eq(2, storage.len);
+    testing.expect_eq(3, storage[0].len);
+    testing.expect_eq(3, constant_size[storage[1].len]());
+    var other [storage[0].len]bool;
+    testing.expect_eq(3, other.len);
+    counter := 0;
+    testing.expect_eq(2, constant_size[length_effect(&counter).len]());
+    testing.expect_eq(0, counter);
+    testing.expect_eq(24, array_storage_size[3, i64]());
+    testing.expect_eq(8, constant_size[alignof([0]i64)]());
+}
+
+test "typed constant expressions preserve their arithmetic domain" {
+    testing.expect_eq(0, next_byte[255]());
+    testing.expect_eq(1, forwarded_conversion[257]());
+    testing.expect_eq(0, small_value[u8(1) << u64(100000000)]());
+    testing.expect_eq(255, small_value[u8(257) - 2]());
+    testing.expect(boolean_argument[false && (1 / 0 == 0)]() == false);
+}
+
+type EmptyArrayElement struct {}
+test "zero sized element arrays retain full usize lengths" {
+    var huge [4294967296]EmptyArrayElement;
+    var view []EmptyArrayElement = &huge;
+    testing.expect_eq(4294967296, huge.len);
+    testing.expect_eq(4294967296, view.len);
+    testing.expect_eq(0, sizeof([4294967296]EmptyArrayElement));
+    testing.expect(boolean_argument[huge.len == 4294967296]());
+    var empty []i32 = &[0]i32{};
+    testing.expect_eq(0, empty.len);
+}
+
+func keep_array_address(previous **[1]i32, visits *i32, current *[1]i32) bool {
+    if *visits > 0 {
+        if (**previous)[0] != 1 { return false; }
+        if *previous == current { return false; }
+    }
+    *previous = current;
+    *visits = *visits + 1;
+    return *visits < 3;
+}
+
+test "repeated array literals retain distinct temporary storage" {
+    var previous *[1]i32 = nil;
+    visits := 0;
+    while keep_array_address(&previous, &visits, &[1]i32{1}) {}
+    testing.expect_eq(3, visits);
+    testing.expect_eq(1, (*previous)[0]);
+}
+
+test "effect parameters infer array lengths from the checked signature" {
+    value := ArrayRead.read([2]i32{10, 20}) with ArrayReader{};
+    testing.expect_eq(20, value);
+    explicit := ArrayRead[2].read([2]i32{30, 40}) with ArrayReader{};
+    testing.expect_eq(40, explicit);
+    forwarded := forward_array_read([2]i32{50, 60}) with ArrayReader{};
+    testing.expect_eq(60, forwarded);
+}

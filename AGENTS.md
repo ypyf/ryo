@@ -39,3 +39,15 @@ relevant domain specification. Put phase ownership and representation
 invariants, including HIR, MIR, and LLVM lowering rules, in
 `docs/compiler-design.md`. Update examples and tests affected by a syntax
 change in the same work.
+
+## Documentation Writing Style
+
+Write technical documentation in a concise, affirmative, and normative style.
+
+- Describe what each component or phase owns, consumes, produces, and guarantees. Prefer positive definitions over explanations of what something is not.
+- Avoid excessive negative or defensive phrasing, such as `does not`, `cannot`, `never`, `rather than`, and `not ... but ...`. Rewrite these as direct descriptions of responsibilities, behavior, and invariants where possible.
+- Retain negative statements when they define genuine restrictions, forbidden operations, invalid states, or safety requirements. Do not mechanically eliminate necessary prohibitions.
+- Separate architectural requirements from implementation rationale, historical explanations, and rejected alternatives.
+- Avoid redundant explanations. Define concepts and invariants in their authoritative sections, and use consistent normative language (`must`, `may`, `should`).
+
+**Guiding principle:** Write specifications in terms of responsibilities, contracts, transformations, and guarantees—not repeated disclaimers about what the system does not do.

@@ -9,10 +9,10 @@
 
 namespace ryo::compiler {
 
-std::vector<std::string> collect_monomorphized_mir(MirProgram &program)
+std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
 {
     const auto templates = program.functions;
-    std::vector<std::string> diagnostics;
+    std::vector<MirDiagnostic> diagnostics;
     std::vector<MirFunction> concrete;
     std::unordered_map<std::string, FunctionId> instances;
     std::unordered_map<FunctionId, std::vector<std::string>> instantiation_chains;
@@ -34,18 +34,31 @@ std::vector<std::string> collect_monomorphized_mir(MirProgram &program)
             worklist.push_back(id);
     };
     for (const auto &function : templates) {
-        if (function.is_entry && function.type_parameters.empty())
+        if (function.is_entry && function.generic_parameters.empty())
             enqueue_root(function.id);
-        if (function.is_test_entry && function.type_parameters.empty())
+        if (function.is_test_entry && function.generic_parameters.empty())
             enqueue_root(function.id);
     }
 
-    using Bindings = std::unordered_map<SymbolId, TypeId>;
-    const auto instantiate = [&](const MirFunction &target, const std::vector<TypeId> &arguments,
-                                 FunctionId caller) -> std::optional<FunctionId> {
+    const auto instantiate
+        = [&](const MirFunction &target, const std::vector<GenericArgument> &arguments,
+              FunctionId caller, SourceSpan call_span) -> std::optional<FunctionId> {
         std::string key = std::to_string(target.id);
-        for (const auto argument : arguments)
-            key += ":" + std::to_string(argument);
+        for (const auto &argument : arguments) {
+            key += ":";
+            if (const auto *type = std::get_if<TypeId>(&argument.value))
+                key += "t" + std::to_string(*type);
+            else if (const auto value = evaluate(argument.constant())) {
+                if (const auto *integer = std::get_if<BigInt>(&*value))
+                    key += "i" + integer->decimal();
+                else
+                    key += std::get<bool>(*value) ? "b1" : "b0";
+            } else {
+                diagnostics.push_back({ caller, std::nullopt, call_span,
+                    "generic specialization requires concrete constant arguments" });
+                return std::nullopt;
+            }
+        }
         if (const auto found = instances.find(key); found != instances.end())
             return found->second;
         auto chain = instantiation_chains[caller];
@@ -53,9 +66,13 @@ std::vector<std::string> collect_monomorphized_mir(MirProgram &program)
         for (std::size_t i = 0; i < arguments.size(); ++i) {
             if (i != 0)
                 display += ", ";
-            display += "type#" + std::to_string(arguments[i]);
+            if (const auto *type = std::get_if<TypeId>(&arguments[i].value))
+                display += "type#" + std::to_string(*type);
+            else
+                display += arguments[i].constant().canonical();
         }
-        chain.push_back(display + "]");
+        display += "]";
+        chain.push_back(display);
         if (chain.size() > maximum_instantiation_depth || instances.size() >= maximum_instances) {
             std::string message = chain.size() > maximum_instantiation_depth
                 ? "generic instantiation depth limit (64) exceeded: "
@@ -65,25 +82,36 @@ std::vector<std::string> collect_monomorphized_mir(MirProgram &program)
                     message += " -> ";
                 message += chain[i];
             }
-            diagnostics.push_back(std::move(message));
+            diagnostics.push_back({ caller, std::nullopt, call_span, std::move(message) });
             return std::nullopt;
         }
-        Bindings bindings;
-        for (std::size_t index = 0; index < target.type_parameters.size(); ++index) {
-            if (index < arguments.size())
-                bindings.emplace(target.type_parameters[index], arguments[index]);
-        }
+        GenericBindings bindings;
+        for (std::size_t index = 0; index < target.generic_parameters.size(); ++index)
+            bindings.bind(target.generic_parameters[index].symbol, arguments[index]);
         auto instance = target;
         instance.id = next_function++;
         instance.name += "[" + key + "]";
-        instance.type_parameters.clear();
-        instance.type_parameter_constraints.clear();
+        instance.generic_parameters.clear();
         instance.return_type = program.types.substitute(instance.return_type, bindings);
         for (auto &obligation : instance.type_constraints) {
             obligation.left = program.types.substitute(obligation.left, bindings);
             if (obligation.right.has_value())
                 obligation.right = program.types.substitute(*obligation.right, bindings);
         }
+        program.types.complete_instances();
+        for (auto &constraint : instance.constant_constraints) {
+            constraint.left = program.types.substitute_constant(constraint.left, bindings);
+            if (constraint.right)
+                constraint.right = program.types.substitute_constant(*constraint.right, bindings);
+            if (constraint.type)
+                constraint.type = program.types.substitute(*constraint.type, bindings);
+            if (constraint.satisfied(program.types) != std::optional<bool> { true }) {
+                diagnostics.push_back({ caller, std::nullopt, constraint.span,
+                    "constant obligation is not satisfied in `" + display + "`" });
+                return std::nullopt;
+            }
+        }
+        instance.constant_constraints.clear();
         for (auto &effect : instance.effect_bounds)
             effect = program.types.substitute(effect, bindings);
         for (auto &slot : instance.slots)
@@ -93,14 +121,36 @@ std::vector<std::string> collect_monomorphized_mir(MirProgram &program)
                 parameter.type = program.types.substitute(parameter.type, bindings);
             }
             for (auto &instruction : block.instructions) {
+                if (instruction.constant) {
+                    const auto value = evaluate(
+                        program.types.substitute_constant(*instruction.constant, bindings));
+                    if (!value) {
+                        diagnostics.push_back({ caller, block.id, instruction.span,
+                            "constant expression could not be evaluated during specialization" });
+                        return std::nullopt;
+                    }
+                    if (const auto *integer = std::get_if<BigInt>(&*value)) {
+                        instruction.integer_value = *integer;
+                        instruction.integer_literal = true;
+                    } else {
+                        instruction.text = std::get<bool>(*value) ? "true" : "false";
+                    }
+                    instruction.constant.reset();
+                }
                 instruction.type = program.types.substitute(instruction.type, bindings);
                 if (instruction.print_type.has_value()) {
                     instruction.print_type
                         = program.types.substitute(*instruction.print_type, bindings);
                 }
-                for (auto &type_argument : instruction.type_arguments) {
-                    type_argument = program.types.substitute(type_argument, bindings);
+                for (auto &generic_argument : instruction.generic_arguments) {
+                    if (auto *type_argument = std::get_if<TypeId>(&generic_argument.value))
+                        *type_argument = program.types.substitute(*type_argument, bindings);
+                    else
+                        generic_argument = GenericArgument { program.types.substitute_constant(
+                            generic_argument.constant(), bindings) };
                 }
+                for (auto &operand : instruction.type_operands)
+                    operand = program.types.substitute(operand, bindings);
                 if (instruction.effect_type.has_value())
                     instruction.effect_type
                         = program.types.substitute(*instruction.effect_type, bindings);
@@ -157,32 +207,26 @@ std::vector<std::string> collect_monomorphized_mir(MirProgram &program)
                         target = &*instance;
                 }
                 if (target == nullptr) {
-                    diagnostics.push_back("call refers to an unavailable MIR function");
+                    diagnostics.push_back({ source_id, block.id, instruction.span,
+                        "call refers to an unavailable MIR function" });
                     continue;
                 }
-                if (target->type_parameters.empty()) {
+                if (target->generic_parameters.empty()) {
                     enqueue_root(target->id);
                     continue;
                 }
-                Bindings bindings;
-                if (instruction.type_arguments.size() != target->type_parameters.size()) {
-                    diagnostics.push_back("generic call to `" + target->name
-                        + "` has no complete HIR type-argument list");
+                if (instruction.generic_arguments.size() != target->generic_parameters.size()) {
+                    diagnostics.push_back({ source_id, block.id, instruction.span,
+                        "generic call to `" + target->name
+                            + "` has no complete HIR generic-argument list" });
                     continue;
                 }
-                for (std::size_t index = 0; index < target->type_parameters.size(); ++index) {
-                    bindings.emplace(
-                        target->type_parameters[index], instruction.type_arguments[index]);
-                }
-                std::vector<TypeId> arguments;
-                arguments.reserve(target->type_parameters.size());
-                for (const auto &name : target->type_parameters)
-                    arguments.push_back(bindings.at(name));
-                const auto instance = instantiate(*target, arguments, source_id);
+                const auto instance = instantiate(
+                    *target, instruction.generic_arguments, source_id, instruction.span);
                 if (!instance.has_value())
                     return diagnostics;
                 instruction.callee = *instance;
-                instruction.type_arguments.clear();
+                instruction.generic_arguments.clear();
             }
         }
         const auto existing = std::find_if(concrete.begin(), concrete.end(),

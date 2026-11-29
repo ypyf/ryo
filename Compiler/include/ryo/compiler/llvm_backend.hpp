@@ -138,6 +138,7 @@ private:
     Value *enum_tag(TypeId type, Value *value);
 
     Value *string_equality(Value *left, Value *right, bool negate);
+    Value *equal_value(TypeId type, Value *left, Value *right);
 
     Type *sret_storage_type(const ABIArg &result);
 

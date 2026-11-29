@@ -4,6 +4,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -23,6 +24,13 @@ struct EffectDecl;
 struct FuncDecl;
 struct VariantDecl;
 struct Stmt;
+struct Expr;
+struct TypeExpr;
+struct GenericArgumentSyntax {
+    std::shared_ptr<TypeExpr> type;
+    std::shared_ptr<Expr> expression;
+    SourceSpan span;
+};
 
 struct TestDecl {
     std::optional<std::string> name;
@@ -35,11 +43,15 @@ struct TypeExpr {
         Named,
         Pointer,
         Slice,
+        Array,
         Unit,
     } kind = Kind::Named;
     std::string name;
-    std::vector<TypeExpr> arguments;
+    std::shared_ptr<TypeExpr> element;
+    std::vector<GenericArgumentSyntax> generic_arguments;
     SourceSpan span;
+    std::shared_ptr<Expr> array_length;
+    bool omitted_array_length = false;
 };
 
 struct Expr {
@@ -51,7 +63,8 @@ struct Expr {
         Unit,
         Name,
         Selector,
-        Index,
+        Bracket,
+        ArrayLiteral,
         StructLiteral,
         Unary,
         Binary,
@@ -63,12 +76,19 @@ struct Expr {
     std::string value;
     std::optional<BigInt> integer_value;
     std::vector<std::string> names;
-    std::vector<TypeExpr> type_arguments;
+    std::vector<GenericArgumentSyntax> generic_arguments;
     std::optional<TypeExpr> type_expression;
     std::vector<std::unique_ptr<Expr>> children;
     std::vector<std::unique_ptr<Stmt>> body;
     std::vector<std::unique_ptr<Expr>> handlers;
     SourceSpan span;
+
+    // A bracket application retains its base and written arguments. Whether
+    // it denotes indexing or generic application is decided during checking.
+    [[nodiscard]] const Expr &reference() const
+    {
+        return kind == Kind::Bracket ? *children.front() : *this;
+    }
 };
 
 using StmtPtr = std::unique_ptr<Stmt>;
@@ -164,9 +184,9 @@ struct FuncDecl {
     std::optional<TypeExpr> method_owner;
     std::optional<Parameter> receiver;
     std::string name;
-    std::vector<std::string> type_parameters;
-    std::vector<SourceSpan> type_parameter_spans;
-    std::vector<std::optional<TypeExpr>> type_parameter_constraints;
+    std::vector<std::string> generic_parameters;
+    std::vector<SourceSpan> parameter_spans;
+    std::vector<std::optional<TypeExpr>> parameter_constraints;
     std::vector<Parameter> parameters;
     std::optional<TypeExpr> return_type;
     std::vector<StmtPtr> body;
@@ -183,6 +203,7 @@ struct EffectDecl {
     bool is_private = false;
     std::string name;
     std::vector<std::string> parameters;
+    std::vector<std::optional<TypeExpr>> parameter_constraints;
     std::vector<InterfaceMethod> operations;
     SourceSpan span;
 };

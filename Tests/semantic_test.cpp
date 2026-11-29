@@ -824,7 +824,7 @@ func main() {
     CHECK(diagnostics->empty());
 }
 
-TEST_CASE("function type parameter constraints must name interfaces")
+TEST_CASE("constant parameters cannot occupy type positions")
 {
     constexpr std::string_view source = R"(
 func foo[T: isize]() T { return panic(); }
@@ -833,9 +833,8 @@ func main() {}
     const auto diagnostics = effect_diagnostics(source);
     REQUIRE(diagnostics.has_value());
     REQUIRE(diagnostics->size() == 1);
-    CHECK(diagnostics->front().message
-        == "type parameter constraint must name an interface, got `isize`");
-    CHECK(diagnostics->front().span.begin_offset == source.find("isize"));
+    CHECK(diagnostics->front().message == "constant argument cannot be used as a type");
+    CHECK(diagnostics->front().span.begin_offset == source.find(") T") + 2);
 }
 
 TEST_CASE("generic constraints use canonical types and reject conflicts")
@@ -917,7 +916,8 @@ func main() {}
 )");
     REQUIRE(pointer_offset.has_value());
     CHECK(std::ranges::any_of(*pointer_offset, [](const auto &diagnostic) {
-        return diagnostic.message == "arithmetic operands must have the same integer type";
+        return diagnostic.message.starts_with("operands have no common type:")
+            || diagnostic.message == "arithmetic operands require a common integer type";
     }));
 
     const auto slice_equality = effect_diagnostics(R"(
@@ -1007,7 +1007,7 @@ TEST_CASE("MIR verification rejects malformed storage before LLVM lowering")
         .id = 1,
         .layout = TypeLayoutFacts { .scalar_bits = 32, .scalar_signed = true } });
     program.types.records.push_back(
-        { .kind = HIRType::Kind::Pointer, .arguments = { 1 }, .id = 2 });
+        { .kind = HIRType::Kind::Pointer, .arguments = { GenericArgument { TypeId { 1 } } }, .id = 2 });
     program.types.records.push_back({ .kind = HIRType::Kind::Named,
         .name = "bool",
         .id = 3,
@@ -1040,7 +1040,7 @@ TEST_CASE("MIR verification rejects malformed storage before LLVM lowering")
     }
     SUBCASE("type constructor children must reference the same type table")
     {
-        program.types.records[2].arguments = { 1000 };
+        program.types.records[2].arguments = { GenericArgument { TypeId { 1000 } } };
         expected = "invalid type reference";
         HIRProgram hir;
         hir.types = program.types;
@@ -1048,7 +1048,7 @@ TEST_CASE("MIR verification rejects malformed storage before LLVM lowering")
     }
     SUBCASE("type constructor arguments must be finite")
     {
-        program.types.records[2].arguments = { 2 };
+        program.types.records[2].arguments = { GenericArgument { TypeId { 2 } } };
         expected = "type constructor arguments form a cycle";
     }
     SUBCASE("structural types cannot also identify generic parameters")
@@ -1161,12 +1161,12 @@ TEST_CASE("MIR slice construction verifies descriptor operand types")
             .name = "i32",
             .id = 0,
             .layout = TypeLayoutFacts { .scalar_bits = 32, .scalar_signed = true } },
-        { .kind = HIRType::Kind::Pointer, .arguments = { 0 }, .id = 1 },
+        { .kind = HIRType::Kind::Pointer, .arguments = { GenericArgument { TypeId { 0 } } }, .id = 1 },
         { .kind = HIRType::Kind::Named,
             .name = "usize",
             .id = 2,
             .layout = TypeLayoutFacts { .scalar_signed = false, .pointer_sized = true } },
-        { .kind = HIRType::Kind::Slice, .arguments = { 0 }, .id = 3 },
+        { .kind = HIRType::Kind::Slice, .arguments = { GenericArgument { TypeId { 0 } } }, .id = 3 },
     };
     MirFunction function;
     function.return_type = 3;
@@ -1205,7 +1205,7 @@ TEST_CASE("MIR slice construction verifies descriptor operand types")
     }
     SUBCASE("the pointer must address the slice element type")
     {
-        program.types.records[1].arguments = { 2 };
+        program.types.records[1].arguments = { GenericArgument { TypeId { 2 } } };
         expected = "requires a pointer to its element type";
     }
     SUBCASE("pointer-sized signed lengths are not usize")
@@ -1241,7 +1241,7 @@ TEST_CASE("MIR slice construction verifies descriptor operand types")
             .id = 4,
             .underlying = 0,
             .declaration_kind = TypeDecl::Kind::Alias });
-        program.types.records[1].arguments = { 4 };
+        program.types.records[1].arguments = { GenericArgument { TypeId { 4 } } };
         program.types.records.push_back(program.types.records[2]);
         program.types.records.back().id = 5;
         program.types.records[2] = { .kind = HIRType::Kind::Named,
@@ -1259,4 +1259,142 @@ TEST_CASE("MIR slice construction verifies descriptor operand types")
             return diagnostic.message.find(expected) != std::string::npos;
         }));
     }
+}
+
+TEST_CASE("array and constant generic requirements are validated before emission")
+{
+    struct Case {
+        const char *source;
+        const char *message;
+    };
+    const Case cases[] {
+        { "func f[N:u8]()u8{return N;} func main(){f[256]();}", "out of range" },
+        { "func f[N:u8]()u8{return N;} func g[N:u16]()u8{return f[N]();} func main(){g[256]();}",
+            "constant obligation" },
+        { "func f[N:usize]() [N]i32{return [N]i32{1,2};} func main(){f[3]();}",
+            "constant obligation" },
+        { "func f[N:usize](v [N+1]i32){} func main(){f([2]i32{1,2});}", "cannot infer" },
+        { "func f[N:usize](a [N]i32,b [N]i32){} func main(){f([1]i32{1},[2]i32{1,2});}",
+            "does not match" },
+        { "func f[N:bool]()bool{return N;} func main(){f[1]();}", "wrong value kind" },
+        { "func f[N:u8]()u8{return N;} func main(){f[i32]();}", "kind does not match" },
+        { "func f[T](v T)T{return v;} func main(){f[true](1);}", "kind does not match" },
+        { "func f[N:usize]()usize{return N;} func main(){f[1/0]();}", "out of range" },
+        { "func f[N:usize]() [N-1]i32 {var a [N-1]i32;return a;} func main(){f[0]();}", "layout" },
+        { "type A[N:u8]struct{} type B[N:u16]struct{x A[N]} func main(){var b B[256];}",
+            "does not satisfy its bound" },
+        { "func main(){var a [18446744073709551615]i64;}", "layout" },
+        { "type A struct{x [1]A} func main(){}", "recursive type" },
+        { "func main(){a:=[1][]i32{[]i32(nil,0)};print(a==a);}", "equality" },
+        { "func f(a [_]i32){} func main(){}", "inferred array length" },
+        { "func main(){var a [_]i32;}", "requires an initializer" },
+        { "func main(){var a [true]i32;}", "array length" },
+    };
+    for (const auto &test : cases) {
+        CAPTURE(std::string(test.source));
+        TemporaryPackage package;
+        std::ofstream(package.path() / "main.ryo") << test.source;
+        const auto result
+            = ryo::compiler::Driver { }.compile({ .project_directory = package.path() });
+        REQUIRE_FALSE(result.diagnostics.empty());
+        CHECK(std::ranges::any_of(result.diagnostics, [&](const auto &diagnostic) {
+            return diagnostic.message.find(test.message) != std::string::npos;
+        }));
+    }
+}
+
+TEST_CASE("integer conversions reject lossy ranges and preserve structural inference")
+{
+    const char *cases[] {
+        "func main(){var a i32 = 1; var b u8 = a;}",
+        "func main(){var a i8 = 1; var b u8 = a;}",
+        "func main(){var a u16 = 1; var b i16 = a;}",
+        "func main(){var a u8 = 1; var b = a + 256;}",
+        "func main(){var a = i64(1) + u64(1);}",
+        "func main(){var a = i64(1) == u64(1);}",
+        "func main(){var a i16 = i16(1) + u16(1);}",
+        "func f[T,N:u8](a T)T{return a+N;} func main(){f[i8,1](1);}",
+        ("func f[T,E](a T,b E)T{return a+b;} func g[T,E](a T,b E)T{return f(a,b);} "
+            "func main(){g(i16(1),u16(1));}"),
+        "func f[T](a T,b T)T{return a;} func main(){f(i8(1),i32(2));}",
+        "func f[T](a T,b T)T{return a;} func main(){f(i32(1),i8(2));}",
+        "func f[T](a T)T{return a;} func main(){var a i64 = f(u8(1));}",
+        "func main(){var a [1]u8; var b [1]i32 = a;}",
+        "func main(){var a u8 = 1; var b *i32 = &a;}",
+        "type Box[T]struct{value T} func main(){var a Box[u8];var b Box[i32]=a;}",
+        "type Number i32; func main(){var a Number=Number(1);var b=a+i32(2);}",
+    };
+    for (const auto source : cases) {
+        CAPTURE(std::string(source));
+        const auto diagnostics = effect_diagnostics(source);
+        REQUIRE(diagnostics.has_value());
+        CHECK_FALSE(diagnostics->empty());
+    }
+}
+
+TEST_CASE("common type failures are distinct from operator requirements")
+{
+    const std::string sources[] {
+        "func main(){ var c = \"text\" + true; }",
+        "func foo[A,B](a A,b B){ var c = a + b; } func main(){ foo(\"text\",true); }",
+        ("func foo[A,B](a A,b B) A { return a + b; } "
+         "func bar[X,Y](x X,y Y) X { return foo(x,y); } func main(){bar(\"text\",true);}"),
+        "func foo[A,B](a A,b B){ var c = (a + b) + 1; } func main(){foo(\"text\",true);}",
+        ("func foo[A,B](a A,b B) bool { return a == b; } "
+         "func main(){foo(i64(1),u64(1));}"),
+    };
+    for (const auto &source : sources) {
+        CAPTURE(source);
+        const auto diagnostics = effect_diagnostics(source);
+        REQUIRE(diagnostics.has_value());
+        REQUIRE(diagnostics->size() == 1);
+        const auto &diagnostic = diagnostics->front();
+        CHECK(diagnostic.message.starts_with("operands have no common type:"));
+        if (source.find("i64") == std::string::npos) {
+            CHECK(diagnostic.message.find("`string`") != std::string::npos);
+            CHECK(diagnostic.message.find("`bool`") != std::string::npos);
+        } else {
+            CHECK(diagnostic.message.find("`i64`") != std::string::npos);
+            CHECK(diagnostic.message.find("`u64`") != std::string::npos);
+        }
+        const auto operation = source.find("(a + b)") != std::string::npos ? source.find("(a + b)")
+            : source.find("a + b") != std::string::npos                    ? source.find("a + b")
+            : source.find("a == b") != std::string::npos ? source.find("a == b")
+                                                         : source.find("\"text\" + true");
+        CHECK(diagnostic.span.begin_offset == operation);
+    }
+    for (const auto source : { "func main(){var c = \"a\" + \"b\";}",
+             "func foo[A,B](a A,b B){var c = a+b;} func main(){foo(\"a\",\"b\");}" }) {
+        const auto diagnostics = effect_diagnostics(source);
+        REQUIRE(diagnostics.has_value());
+        REQUIRE(diagnostics->size() == 1);
+        CHECK(diagnostics->front().message.find("integer") != std::string::npos);
+        CHECK(diagnostics->front().message.find("common type:") == std::string::npos);
+    }
+}
+
+TEST_CASE("failed common computations stop dependent constraint validation")
+{
+    using namespace ryo::compiler;
+    TypeSolver solver;
+    const auto common = TypeSolver::common(TypeSolver::symbol(1), TypeSolver::symbol(2));
+    solver.require_integer(common, 10);
+    solver.coerce(common, TypeSolver::symbol(1), 10);
+    solver.require_integer(TypeSolver::symbol(3), 20);
+    const auto solution = solver.solve_constraints(solver.unify(), { }, 4);
+    REQUIRE(solution.errors.size() == 2);
+    CHECK(solution.errors[0].kind == TypeConstraintError::Kind::NoCommonType);
+    CHECK(solution.errors[0].origin == 10);
+    CHECK(solution.errors[0].subject == common);
+    CHECK(solution.errors[1].kind == TypeConstraintError::Kind::NonInteger);
+    CHECK(solution.errors[1].origin == 20);
+    CHECK(solution.constraints.empty());
+
+    TypeSolver symbolic;
+    const auto pending = TypeSolver::common(TypeSolver::parameter(1), TypeSolver::symbol(2));
+    symbolic.require_integer(pending, 10);
+    const auto deferred = symbolic.solve_constraints(symbolic.unify(), { }, 4);
+    CHECK(deferred.errors.empty());
+    REQUIRE(deferred.constraints.size() == 1);
+    CHECK(deferred.constraints[0].left == pending);
 }

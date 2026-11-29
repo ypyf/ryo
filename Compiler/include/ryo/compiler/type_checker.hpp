@@ -33,6 +33,11 @@ public:
 
 private:
     class ExpressionConstraints;
+    void require_constant(HIRConstantConstraint constraint);
+    void check_generic_argument(const GenericArgument &argument, GenericParameter::Kind kind,
+        const std::optional<HIRType> &bound, SourceSpan span);
+    void check_generic_arguments(const std::vector<SymbolId> &parameters,
+        const std::vector<GenericArgument> &arguments, SourceSpan span);
     struct SemanticParameter {
         HIRType type;
         bool variadic = false;
@@ -105,10 +110,21 @@ private:
     void validate_declarations();
     void validate_type_cycles();
     void bind_type_syntax();
+    bool binding_syntax_ = false;
+    unsigned constant_context_depth_ = 0;
+    void refresh_type_syntax(const TypeExpr &syntax);
+    void refresh_generic_syntax(const GenericArgumentSyntax &syntax);
+    void refresh_expression_syntax(const Expr &expression);
+    std::optional<ConstantIntegerType> constant_integer_type(HIRType type);
+    std::optional<ConstantExpression> resolve_constant_syntax(const Expr &expression,
+        std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters);
     HIRType resolve_type_syntax(const TypeExpr &syntax, std::size_t file,
-        const std::unordered_map<std::string, SymbolId> &parameters) const;
+        const std::unordered_map<std::string, SymbolId> &parameters);
+    GenericArgument resolve_generic_syntax(const GenericArgumentSyntax &syntax, std::size_t file,
+        const std::unordered_map<std::string, SymbolId> &parameters);
     HIRType type_of(const TypeExpr &syntax) const;
-    std::vector<TypeId> types_of(const std::vector<TypeExpr> &syntax) const;
+    std::vector<GenericArgument> generic_arguments_of(
+        const std::vector<GenericArgumentSyntax> &syntax) const;
     HIRType builtin_type(const TypeDecl *declaration, std::string name) const;
     void visit_type_declaration(const std::string &name,
         std::unordered_map<std::string, int> &colors, std::unordered_set<std::string> &reported);
@@ -161,6 +177,7 @@ private:
     std::optional<HIRType> infer_selector(const Expr &expression, const HIRType *expected);
     std::optional<HIRType> infer_index(const Expr &expression);
     std::optional<HIRType> infer_struct_literal(const Expr &expression);
+    std::optional<HIRType> infer_array_literal(const Expr &expression, const HIRType *expected);
     std::optional<HIRType> infer_unary(const Expr &expression);
     std::optional<HIRType> infer_binary(const Expr &expression);
     std::optional<HIRType> infer_call(const Expr &expression, const HIRType *expected);
@@ -171,15 +188,16 @@ private:
     void require_effect(const HIRType &effect, SourceSpan span);
     std::optional<HIRType> infer_field(const Expr &expression);
     std::optional<HIRType> check_function_call(const FuncDecl &function,
-        const std::vector<const Expr *> &arguments, const std::vector<TypeId> &type_arguments = { },
+        const std::vector<const Expr *> &arguments,
+        const std::vector<GenericArgument> &generic_arguments = { },
         std::optional<std::pair<const Expr *, HIRType>> implicit_first = std::nullopt);
     bool check_argument_count(const std::vector<const Expr *> &arguments, std::size_t expected);
     std::optional<HIRType> check_variant_call(const VariantRef &reference,
-        const std::vector<TypeId> &type_arguments, const std::vector<const Expr *> &arguments,
-        const HIRType *expected);
+        const std::vector<GenericArgument> &generic_arguments,
+        const std::vector<const Expr *> &arguments, const HIRType *expected);
     bool same_receiver(const HIRType &receiver, const HIRType &value) const;
     [[nodiscard]] bool implements_effect(const HIRType &provider, const EffectDecl &effect,
-        const std::vector<TypeId> &arguments) const;
+        const std::vector<GenericArgument> &arguments) const;
     [[nodiscard]] std::optional<HandlerSelection> select_handler(
         const HIRType &effect, SourceSpan span);
 
@@ -188,12 +206,12 @@ private:
     [[nodiscard]] const VariantDecl *find_variant(
         const TypeDecl &enum_type, std::string_view name) const;
     [[nodiscard]] HIRType named_type_with_arguments(
-        const std::string &name, const std::vector<TypeId> &arguments) const;
+        const std::string &name, const std::vector<GenericArgument> &arguments) const;
     [[nodiscard]] HIRType substitute_payload(
         const HIRType &enum_type, const HIRType &payload) const;
-    std::optional<std::vector<TypeId>> infer_function_type_arguments(const Expr &call,
+    std::optional<std::vector<GenericArgument>> infer_function_arguments(const Expr &call,
         const FuncDecl &function, const std::vector<const Expr *> &arguments,
-        const std::vector<TypeId> &explicit_arguments, const HIRType *expected);
+        const std::vector<GenericArgument> &explicit_arguments, const HIRType *expected);
     [[nodiscard]] HIRType bind_self(const HIRType &type, const HIRType &owner) const;
     void normalize_type_identity(HIRType &type) const;
     [[nodiscard]] HIRType resolve_alias(const HIRType &type) const;
@@ -204,6 +222,7 @@ private:
         const HIRType &left, const HIRType &right);
     [[nodiscard]] bool integer_or_deferred_type(const HIRType &type);
     [[nodiscard]] bool boolean_or_deferred_type(const HIRType &type);
+    bool convert_expression(const Expr &expression, const HIRType &source, const HIRType &target);
     void record_type_constraint(HIRTypeConstraint::Kind kind, const HIRType &left,
         std::optional<HIRType> right = std::nullopt, SourceSpan span = { });
     [[nodiscard]] std::string type_key(const HIRType &type) const;
@@ -230,7 +249,7 @@ private:
     const TypeDecl *bool_type_ = nullptr;
     const TypeDecl *string_type_ = nullptr;
     std::unordered_set<const TypeDecl *> scalar_types_;
-    std::unordered_map<std::string, std::size_t> type_parameter_counts_;
+    std::unordered_map<std::string, std::size_t> generic_parameter_counts_;
     std::size_t main_count_ = 0;
     std::size_t main_file_ = 0;
     std::size_t current_file_ = 0;
@@ -246,12 +265,14 @@ private:
     std::size_t loop_depth_ = 0;
     std::size_t expression_depth_ = 0;
     std::unordered_map<const Expr *, TypeId> solved_expression_types_;
-    std::unordered_map<const Expr *, std::vector<TypeId>> solved_call_arguments_;
+    std::unordered_map<const Expr *, std::vector<GenericArgument>> solved_call_arguments_;
     SourceSpan active_span_;
     std::unordered_map<const Expr *, TypeId> expression_types_;
     std::unordered_map<const Expr *, BigInt> integer_constants_;
     std::unordered_map<const Expr *, bool> boolean_constants_;
-    std::unordered_map<const Expr *, std::vector<TypeId>> expression_type_arguments_;
+    std::unordered_map<const Expr *, std::vector<GenericArgument>> expression_generic_arguments_;
+    std::unordered_map<const Expr *, TypeId> implicit_conversions_;
+    std::unordered_map<const Expr *, TypeId> implicit_conversion_sources_;
     std::unordered_map<const Expr *, ResolvedExpression> resolved_expressions_;
     std::unordered_map<const EnumPattern *, const VariantDecl *> resolved_patterns_;
     std::unordered_map<const EnumPattern *, TypeId> resolved_pattern_payloads_;
@@ -261,9 +282,11 @@ private:
     std::unordered_map<const Expr *, std::vector<HandlerSelection>> handle_selections_;
     std::unordered_map<const FuncDecl *, TypeId> handler_result_types_;
     std::unordered_map<const FuncDecl *, std::vector<HIRTypeConstraint>> type_constraints_;
+    std::unordered_map<const FuncDecl *, std::vector<HIRConstantConstraint>> constant_constraints_;
     std::unordered_set<const Expr *> enum_variant_expressions_;
     std::unordered_set<const Expr *> local_value_expressions_;
     std::unordered_map<const TypeExpr *, TypeId> checked_type_expressions_;
+    std::unordered_map<const GenericArgumentSyntax *, GenericArgument> checked_generic_arguments_;
 };
 
 } // namespace ryo::compiler

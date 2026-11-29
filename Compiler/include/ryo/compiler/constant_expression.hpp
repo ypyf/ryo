@@ -1,0 +1,89 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <unordered_map>
+
+#include <ryo/compiler/compile_time_value.hpp>
+#include <ryo/compiler/scalar_operator.hpp>
+
+namespace ryo::compiler {
+
+struct ConstantIntegerType {
+    unsigned bits = 0;
+    bool is_signed = false;
+    bool pointer_sized = false;
+    bool operator==(const ConstantIntegerType &) const = default;
+    [[nodiscard]] bool converts_to(const ConstantIntegerType &target) const
+    {
+        return is_signed == target.is_signed ? bits <= target.bits
+            : !is_signed && target.is_signed && bits < target.bits;
+    }
+    [[nodiscard]] static std::optional<ConstantIntegerType> common(
+        ConstantIntegerType left, ConstantIntegerType right)
+    {
+        if (left == right)
+            return left;
+        if (left.converts_to(right) && !right.converts_to(left))
+            return right;
+        if (right.converts_to(left) && !left.converts_to(right))
+            return left;
+        if (left.converts_to(right)) {
+            left.pointer_sized = false;
+            return left;
+        }
+        for (const auto width : {8U, 16U, 32U, 64U}) {
+            const ConstantIntegerType candidate {width, true, false};
+            if (left.converts_to(candidate) && right.converts_to(candidate))
+                return candidate;
+        }
+        return std::nullopt;
+    }
+};
+
+struct ConstantExpression {
+    enum class Kind {
+        Integer,
+        Boolean,
+        Parameter,
+        Variable,
+        Unary,
+        Binary,
+        Convert,
+        Contextual,
+        Size,
+        Alignment,
+        Invalid
+    } kind = Kind::Integer;
+    BigInt integer;
+    std::optional<ConstantIntegerType> integer_type;
+    bool boolean = false;
+    std::uint32_t parameter = 0;
+    std::optional<std::uint32_t> type_operand;
+    ScalarOperator operation = ScalarOperator::None;
+    std::shared_ptr<const ConstantExpression> left;
+    std::shared_ptr<const ConstantExpression> right;
+
+    static ConstantExpression integer_value(BigInt value);
+    static ConstantExpression boolean_value(bool value);
+    static ConstantExpression parameter_value(std::uint32_t id);
+    static ConstantExpression variable(std::uint32_t id);
+    [[nodiscard]] bool dependent() const;
+    [[nodiscard]] bool is_boolean() const;
+    static ConstantExpression unary(ScalarOperator operation, ConstantExpression operand);
+    static ConstantExpression binary(
+        ScalarOperator operation, ConstantExpression left, ConstantExpression right);
+    [[nodiscard]] bool operator==(const ConstantExpression &other) const;
+    [[nodiscard]] std::string canonical() const;
+};
+
+using ConstantBindings = std::unordered_map<std::uint32_t, ConstantExpression>;
+
+[[nodiscard]] std::optional<CompileTimeValue> evaluate(const ConstantExpression &expression);
+[[nodiscard]] ConstantExpression substitute_constant(
+    const ConstantExpression &expression, const ConstantBindings &bindings);
+[[nodiscard]] std::optional<BigInt> concrete_integer(const ConstantExpression &expression);
+
+} // namespace ryo::compiler

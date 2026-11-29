@@ -138,6 +138,20 @@ defaults to `i32` as specified in [Integer Constants](integer-constants.md).
 A type or value parameter left undetermined after literal defaulting and all
 signature inference equations remains an inference error.
 
+Known argument and expected-result types provide exact evidence for an
+inferred type parameter. Integer widening applies after that parameter has
+been determined; inference does not search for a wider replacement to
+reconcile conflicting evidence. Thus `same[T](a T, b T)` called with typed
+`i8` and `i32` arguments fails inference in either order, while explicitly
+calling `same[i32]` accepts both through value conversion. By contrast,
+`f[A, B](a A, b B)` infers the two argument types independently; its body's
+common-type computations are checked using that substitution.
+
+In a binary operation, a single unknown operand type receives the known
+other operand's type as context. Independently known operand types select
+the common type. For arithmetic with two unknown operands, an integer
+expected-result type supplies their context before literal defaulting.
+
 ### Unification
 
 Unification solves equations between inferred types. It may bind an inference
@@ -232,10 +246,18 @@ both. Rigidity does not prevent them from denoting the same type: a concrete
 substitution may map both to equivalent types and thereby satisfy an equality
 constraint.
 
-For example, a body using `a + b` where `a: T` and `b: E` requires `T` and `E`
-to resolve to the same supported integer type under the current arithmetic
-rules. The declaration can be used with equal concrete arguments. A call that
-substitutes different integer types does not satisfy that requirement.
+For example, a body using `a + b` where `a: T` and `b: E` requires a common
+integer type under [Primitive Types](primitive-types.md#lossless-integer-conversions-and-common-types).
+The result has the type computed from both substituted operand types. The
+parameters remain independent: `T = i32, E = u8` produces `i32`, while
+`T = i16, E = u16` also produces `i32`. Returning the result as `T` adds a
+separate requirement that the common type convert losslessly to `T`.
+
+A value parameter declared `N: u8` has type `u8` in body expressions. Thus
+`func foo[T, N: u8](a T) T { return a + N; }` accepts
+`foo[i32, 2](12)`: the addition has type `i32` and returns `14`. Choosing
+`T = i8` fails the return conversion, even for a small value of `N`, because
+`i8` and `u8` have common type `i16`.
 
 ### Symbolic constant parameters
 
@@ -273,10 +295,51 @@ substituting the rigid parameters. The current inferred constraint forms are:
 
 | Constraint | Generation rule | It holds when |
 | --- | --- | --- |
-| `Equal(A, B)` | A typing rule requires two types to agree and at least one is a rigid type parameter. This includes same-type operands and generic call-argument relations. | After alias normalization and substitution, `A` and `B` are equivalent; `Never` may satisfy a required expression type because it has no normal value. |
+| `Equal(A, B)` | A typing rule requires two types to agree and at least one is a rigid type parameter. This includes structural type matching and relations requiring exact type identity. | After alias normalization and substitution, `A` and `B` are equivalent; `Never` may satisfy a required expression type because it has no normal value. |
+| `Convertible(A, B)` | A value boundary or operand conversion requires an implicit conversion involving symbolic types. | After substitution, `A` and `B` are equivalent or the specified implicit conversion from `A` to `B` is valid. |
 | `Integer(T)` | An arithmetic, bitwise, shift, ordering, unary integer, or contextual integer rule requires an integer type that is still represented by a rigid parameter. | `T` resolves to a supported integer scalar type. `bool` does not satisfy it. |
 | `Pointer(T)` | A pointer-only context, including a context that gives `nil` its expected type, requires a pointer type that is still represented by a rigid parameter. | `T` resolves to a pointer type. |
 | `EqualityComparable(T)` | `==` or `!=` requires an equality-capable type that is still represented by a rigid parameter. | The ordinary equality rule accepts the resolved type. Slices and function values are not equality-comparable; arrays are comparable when their element type is comparable. |
+
+A common-type expression `Common(A, B)` denotes the result of operand type
+selection. Equivalent operand types select that type; distinct integer
+primitives follow the common integer rules. Other pairs have no common type.
+`Never` contributes no value and selects the other operand's type. A symbolic
+common type remains a type computation under substitution; it does not equate
+its operands.
+
+Common-type evaluation has three outcomes:
+
+- **Resolved**: the computation produces a type `C`. Requirements that consume
+  the result, such as `Integer(C)`, are then checked independently.
+- **Unresolved**: the available substitutions leave the result undetermined.
+  The computation and its dependent requirements are preserved and propagated.
+- **Failed**: the operand types have no common type. This is the independent
+  type error `NoCommonType(A, B)`; it is not an unsatisfied integer or equality
+  constraint, and it is not a new constraint to propagate.
+
+A failed computation invalidates every enclosing type computation and
+requirement that consumes its result. Those dependent requirements are not
+checked against a fabricated result type and do not produce additional errors
+for that failure. Independent requirements remain subject to validation.
+These rules apply to nested type computations and to substitution through any
+number of generic calls. A concrete instance requires every type computation
+to resolve successfully before its dependent requirements can be satisfied.
+
+Diagnostics for `NoCommonType` identify the incompatible operand types and the
+source operation that introduced the computation, including when a generic
+substitution exposes the failure. For example, `string + bool` fails with
+`NoCommonType(string, bool)`, whereas `string + string` resolves its common
+type to `string` and then fails `Integer(string)`. Both programs are invalid
+for distinct reasons.
+
+Arithmetic generates `Integer(Common(A, B))`; equality generates
+`EqualityComparable(Common(A, B))`. Ordering also requires an integer common
+type. Operand conversions target this common type. A surrounding value
+boundary can additionally generate `Convertible(Common(A, B), R)`. Each
+nested type computation must be defined after substitution, and each
+resulting constraint must hold. The same propagation and validation rules
+apply when a common-type expression appears inside another type expression.
 
 When a relation is already decidable, it is checked immediately instead of
 being recorded as a generic constraint. A known constructor mismatch is also
@@ -380,10 +443,13 @@ unknown inference variable to later compilation stages.
 
 ### Type compatibility
 
-Types must be equivalent after alias normalization unless an explicit rule
-states otherwise. There are no general implicit conversions between distinct
-integer types, newtypes, pointers, slices, function parameters, or function
-results. A pointer to a fixed-size array has the specific implicit conversion
+Types must be equivalent after alias normalization unless a specified
+implicit conversion applies. Integer value boundaries permit the lossless
+conversions defined in [Primitive Types](primitive-types.md#lossless-integer-conversions-and-common-types).
+Composite types match their constituent types by equivalence; widening an
+integer element does not convert an entire array, slice, pointer, or generic
+instance to a different element type. Distinct newtypes retain their nominal
+identity. A pointer to a fixed-size array has the specific implicit conversion
 to a slice defined in [Pointers and Slices](pointers-and-slices.md). Explicit
 conversions follow [Primitive Types](primitive-types.md) and
 [Pointers and Slices](pointers-and-slices.md). Integer literals and `Never`
@@ -396,14 +462,14 @@ supply its base as the first argument and take its address only when the
 method's first parameter and the base permit it. Full method lookup and
 satisfaction rules are defined in [Interfaces](interfaces.md).
 
-Equality operators require compatible operand types under the current same-
-type rule. `==` and `!=` also require an equality-capable type; slices and
+Equality operators use the common integer type for integer operands and
+require equivalent types for other operands. `==` and `!=` also require an equality-capable type; slices and
 function values are rejected. Arrays are equality-capable when their element
 type is equality-capable, and comparison proceeds elementwise. String equality
 compares byte sequences as specified in
 [String and Byte Storage](string-and-byte-storage.md). Ordering operators
-require equal integer operand types. Arithmetic
-and bitwise operators require equal integer operand types. Shift operands
+require a common integer operand type. Arithmetic
+and bitwise operators produce that common integer type. Shift operands
 must both be integers; the result has the left operand's type. Logical
 operators require `bool` operands and produce `bool`. Unary integer operators
 require an integer; unary `!` requires `bool`. Detailed integer-domain,

@@ -22,6 +22,7 @@ public:
     [[nodiscard]] bool is_nonnegative() const;
     [[nodiscard]] std::string decimal() const;
     [[nodiscard]] std::optional<unsigned> to_unsigned_bounded(unsigned limit) const;
+    [[nodiscard]] std::optional<std::uint64_t> to_uint64() const;
     [[nodiscard]] bool fits_signed(unsigned bits) const;
     [[nodiscard]] bool fits_unsigned(unsigned bits) const;
     [[nodiscard]] BigInt truncate(unsigned bits, bool signed_result = false) const;
