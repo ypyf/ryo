@@ -2,8 +2,8 @@
 
 #include <llvm/Support/Program.h>
 
-#include <cstdlib>
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
@@ -91,9 +91,9 @@ ParseResult parse_command_line(int argc, char **argv)
     }
 
     result.command.kind = command == "test" ? CommandLine::Kind::Test
-        : command == "run" ? CommandLine::Kind::Run
-        : command == "compile" ? CommandLine::Kind::Compile
-        : CommandLine::Kind::Build;
+        : command == "run"                  ? CommandLine::Kind::Run
+        : command == "compile"              ? CommandLine::Kind::Compile
+                                            : CommandLine::Kind::Build;
     result.command.compile.test_mode = result.command.kind == CommandLine::Kind::Test;
     if (result.command.kind == CommandLine::Kind::Compile) {
         result.command.compile.emit = EmitKind::Object;
@@ -145,12 +145,14 @@ ParseResult parse_command_line(int argc, char **argv)
             std::size_t start = 0;
             while (start <= value.size()) {
                 const auto end = value.find(',', start);
-                const auto name = value.substr(start, end == std::string_view::npos
-                    ? value.size() - start : end - start);
+                const auto name = value.substr(
+                    start, end == std::string_view::npos ? value.size() - start : end - start);
                 const auto stage = [&]() -> std::optional<ryo::compiler::MirDumpStage> {
                     using Stage = ryo::compiler::MirDumpStage;
-                    if (name == "initial") return Stage::Initial;
-                    if (name == "verified") return Stage::Verified;
+                    if (name == "initial")
+                        return Stage::Initial;
+                    if (name == "verified")
+                        return Stage::Verified;
                     return std::nullopt;
                 }();
                 if (!stage.has_value()) {
@@ -158,7 +160,8 @@ ParseResult parse_command_line(int argc, char **argv)
                     return result;
                 }
                 result.command.compile.emit_mir.push_back(*stage);
-                if (end == std::string_view::npos) break;
+                if (end == std::string_view::npos)
+                    break;
                 start = end + 1;
             }
             continue;
@@ -186,8 +189,8 @@ ParseResult parse_command_line(int argc, char **argv)
                 result.error = "--opt-level requires 0, 1, 2, or 3";
                 return result;
             }
-            result.command.compile.opt_level = static_cast<ryo::compiler::OptLevel>(
-                value.front() - '0');
+            result.command.compile.opt_level
+                = static_cast<ryo::compiler::OptLevel>(value.front() - '0');
             continue;
         }
         if (argument.starts_with("--target=")) {
@@ -225,9 +228,8 @@ ParseResult parse_command_line(int argc, char **argv)
             continue;
         }
         if (argument.starts_with("-o=") || (argument.size() > 2 && argument.starts_with("-o"))) {
-            result.command.compile.output = argument.starts_with("-o=")
-                ? argument.substr(3)
-                : argument.substr(2);
+            result.command.compile.output
+                = argument.starts_with("-o=") ? argument.substr(3) : argument.substr(2);
             if (result.command.compile.output.empty()) {
                 result.error = "-o requires an output path";
                 return result;
@@ -274,23 +276,27 @@ void print_diagnostic(const ryo::compiler::Diagnostic &diagnostic)
         std::cerr << ": ";
     }
     std::cerr << diagnostic.message << '\n';
-    if (!diagnostic.source || !diagnostic.span.has_value()) return;
+    if (diagnostic.source && diagnostic.span.has_value()) {
 
-    const auto &source = *diagnostic.source;
-    const auto offset = std::min(diagnostic.span->begin_offset, source.size());
-    const auto line_start = source.rfind('\n', offset == 0 ? 0 : offset - 1);
-    const auto line_begin = line_start == std::string::npos ? 0 : line_start + 1;
-    const auto line_end = source.find('\n', offset);
-    const auto line_limit = line_end == std::string::npos ? source.size() : line_end;
-    const auto line_text = source.substr(line_begin, line_limit - line_begin);
-    const auto width = std::to_string(diagnostic.line).size();
-    const auto caret_column = offset - line_begin;
-    const auto end = std::min(diagnostic.span->end_offset, line_limit);
-    const auto caret_width = std::max<std::size_t>(1, end > offset ? end - offset : 1);
-    std::cerr << std::string(width, ' ') << " |\n"
-              << std::setw(static_cast<int>(width)) << diagnostic.line << " | " << line_text << '\n'
-              << std::string(width, ' ') << " | " << std::string(caret_column, ' ')
-              << std::string(caret_width, '^') << '\n';
+        const auto &source = *diagnostic.source;
+        const auto offset = std::min(diagnostic.span->begin_offset, source.size());
+        const auto line_start = source.rfind('\n', offset == 0 ? 0 : offset - 1);
+        const auto line_begin = line_start == std::string::npos ? 0 : line_start + 1;
+        const auto line_end = source.find('\n', offset);
+        const auto line_limit = line_end == std::string::npos ? source.size() : line_end;
+        const auto line_text = source.substr(line_begin, line_limit - line_begin);
+        const auto width = std::to_string(diagnostic.line).size();
+        const auto caret_column = offset - line_begin;
+        const auto end = std::min(diagnostic.span->end_offset, line_limit);
+        const auto caret_width = std::max<std::size_t>(1, end > offset ? end - offset : 1);
+        std::cerr << std::string(width, ' ') << " |\n"
+                  << std::setw(static_cast<int>(width)) << diagnostic.line << " | " << line_text
+                  << '\n'
+                  << std::string(width, ' ') << " | " << std::string(caret_column, ' ')
+                  << std::string(caret_width, '^') << '\n';
+    }
+    for (const auto &note : diagnostic.notes)
+        print_diagnostic(note);
 }
 
 } // namespace
@@ -313,12 +319,15 @@ int main(int argc, char **argv)
     }
 
     const auto result = ryo::compiler::Driver { }.compile(parsed.command.compile);
-    if (!result.debug_output.empty()) std::cout << result.debug_output;
-    if (!result.error_dump.empty()) std::cerr << result.error_dump;
+    if (!result.debug_output.empty())
+        std::cout << result.debug_output;
+    if (!result.error_dump.empty())
+        std::cerr << result.error_dump;
     for (const auto &diagnostic : result.diagnostics) {
         print_diagnostic(diagnostic);
     }
-    if (!result.success) return EXIT_FAILURE;
+    if (!result.success)
+        return EXIT_FAILURE;
     if (parsed.command.kind != CommandLine::Kind::Run
         && parsed.command.kind != CommandLine::Kind::Test)
         return EXIT_SUCCESS;
@@ -334,7 +343,8 @@ int main(int argc, char **argv)
         argument_storage.push_back(argument);
     std::vector<llvm::StringRef> arguments;
     arguments.reserve(argument_storage.size());
-    for (const auto &argument : argument_storage) arguments.emplace_back(argument);
+    for (const auto &argument : argument_storage)
+        arguments.emplace_back(argument);
     const auto status = llvm::sys::ExecuteAndWait(argument_storage.front(), arguments);
     if (status < 0) {
         std::cerr << "ryo: failed to run " << result.output_path.string() << '\n';

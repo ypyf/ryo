@@ -1,5 +1,7 @@
 #pragma once
 
+#include <ryo/compiler/type_constraints.hpp>
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -137,22 +139,6 @@ struct HIRParameter {
     SourceSpan span;
 };
 
-struct HIRTypeConstraint {
-    enum class Kind { Equal, Convertible, Integer, Pointer, EqualityComparable } kind = Kind::Equal;
-    TypeId left = 0;
-    std::optional<TypeId> right;
-    SourceSpan span;
-};
-
-struct HIRConstantConstraint {
-    enum class Kind { Equal, Representable, Boolean, Defined } kind = Kind::Defined;
-    ConstantExpression left;
-    std::optional<ConstantExpression> right;
-    std::optional<TypeId> type;
-    SourceSpan span;
-    [[nodiscard]] std::optional<bool> satisfied(const HIRTypeTable &types) const;
-};
-
 struct HandlerBinding {
     struct Operation {
         std::string name;
@@ -232,8 +218,8 @@ struct HIRFunction {
     std::size_t file_index = 0;
     std::string name;
     std::vector<GenericParameter> generic_parameters;
-    std::vector<HIRTypeConstraint> type_constraints;
-    std::vector<HIRConstantConstraint> constant_constraints;
+    TypeConstraints type_constraints;
+    ConstantConstraints constant_constraints;
     std::optional<HIRParameter> receiver;
     std::vector<HIRParameter> parameters;
     TypeId return_type = 0;
@@ -250,6 +236,7 @@ struct HIRFunction {
 };
 
 struct HIRProgram {
+    void finalize_types();
     HIRTypeTable types;
     std::vector<HIRDeclaration> declarations;
     std::vector<HIRFunction> functions;
@@ -467,8 +454,8 @@ struct MirFunction {
     std::optional<std::string> external_symbol;
     bool has_continuation = false;
     std::vector<GenericParameter> generic_parameters;
-    std::vector<HIRTypeConstraint> type_constraints;
-    std::vector<HIRConstantConstraint> constant_constraints;
+    TypeConstraints type_constraints;
+    ConstantConstraints constant_constraints;
     std::size_t file_index = 0;
     TypeId return_type = 0;
     std::vector<TypeId> effect_bounds;
@@ -492,6 +479,7 @@ struct MirDiagnostic {
     std::optional<BlockId> block;
     SourceSpan span;
     std::string message;
+    std::vector<SourceSpan> related_origins = { };
 };
 
 [[nodiscard]] std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program);
@@ -504,7 +492,6 @@ enum class MirDumpStage {
     Initial,
     Verified,
 };
-
 
 struct MirVerificationResult {
     std::vector<MirDiagnostic> diagnostics;
@@ -545,9 +532,8 @@ struct ResolvedExpression {
     const std::unordered_map<const Expr *, std::vector<ResolvedHandlerSelection>>
         &handler_selections,
     const std::unordered_map<const FuncDecl *, TypeId> &handler_result_types,
-    const std::unordered_map<const FuncDecl *, std::vector<HIRTypeConstraint>> &type_constraints,
-    const std::unordered_map<const FuncDecl *, std::vector<HIRConstantConstraint>>
-        &constant_constraints,
+    const std::unordered_map<const FuncDecl *, TypeConstraints> &type_constraints,
+    const std::unordered_map<const FuncDecl *, ConstantConstraints> &constant_constraints,
     bool test_mode = false);
 
 class MirVerifier {

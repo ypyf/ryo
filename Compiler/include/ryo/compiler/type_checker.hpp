@@ -18,6 +18,7 @@ struct TypeDiagnostic {
     std::size_t file_index = 0;
     SourceSpan span;
     std::string message;
+    std::vector<SourceSpan> related_origins = { };
 };
 
 struct TypeCheckResult {
@@ -27,8 +28,8 @@ struct TypeCheckResult {
 
 class TypeChecker {
 public:
-    explicit TypeChecker(const std::vector<SourceFile> &files, ImportBindings imports = { },
-        bool test_mode = false);
+    explicit TypeChecker(
+        const std::vector<SourceFile> &files, ImportBindings imports = { }, bool test_mode = false);
     [[nodiscard]] TypeCheckResult check();
 
 private:
@@ -181,8 +182,7 @@ private:
     std::optional<HIRType> infer_unary(const Expr &expression);
     std::optional<HIRType> infer_binary(const Expr &expression);
     std::optional<HIRType> infer_call(const Expr &expression, const HIRType *expected);
-    std::optional<HIRType> infer_type_constructor_call(const Expr &call,
-        const Expr &constructor);
+    std::optional<HIRType> infer_type_constructor_call(const Expr &call, const Expr &constructor);
     std::optional<HIRType> infer_handle(const Expr &expression, const HIRType *expected);
     std::optional<HIRType> infer_resume(const Expr &expression);
     void require_effect(const HIRType &effect, SourceSpan span);
@@ -218,8 +218,7 @@ private:
     [[nodiscard]] bool same_type(const HIRType &left, const HIRType &right) const;
     [[nodiscard]] bool contains_current_type_parameter(const HIRType &type) const;
     [[nodiscard]] bool is_current_type_parameter(const HIRType &type) const;
-    [[nodiscard]] bool same_or_deferred_type(
-        const HIRType &left, const HIRType &right);
+    [[nodiscard]] bool same_or_deferred_type(const HIRType &left, const HIRType &right);
     [[nodiscard]] bool integer_or_deferred_type(const HIRType &type);
     [[nodiscard]] bool boolean_or_deferred_type(const HIRType &type);
     bool convert_expression(const Expr &expression, const HIRType &source, const HIRType &target);
@@ -281,8 +280,8 @@ private:
     std::unordered_map<const Expr *, TypeId> effect_calls_;
     std::unordered_map<const Expr *, std::vector<HandlerSelection>> handle_selections_;
     std::unordered_map<const FuncDecl *, TypeId> handler_result_types_;
-    std::unordered_map<const FuncDecl *, std::vector<HIRTypeConstraint>> type_constraints_;
-    std::unordered_map<const FuncDecl *, std::vector<HIRConstantConstraint>> constant_constraints_;
+    std::unordered_map<const FuncDecl *, TypeConstraints> type_constraints_;
+    std::unordered_map<const FuncDecl *, ConstantConstraints> constant_constraints_;
     std::unordered_set<const Expr *> enum_variant_expressions_;
     std::unordered_set<const Expr *> local_value_expressions_;
     std::unordered_map<const TypeExpr *, TypeId> checked_type_expressions_;

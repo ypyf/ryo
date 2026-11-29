@@ -75,9 +75,9 @@ fields or methods.
 Substitution uses parameter identity, including through pointer and aggregate
 types. HIR and MIR identify types through canonical IDs and retain source
 spelling for diagnostics. The semantic table also represents types introduced
-by analysis, such as `Never`. It owns interning, substitution, alias
-equivalence, and generic member instantiation; lowering paths and the backend
-use these shared operations.
+by analysis, such as `Never`. The table owns interning, alias equivalence, and
+generic member instantiation; `TypeSubstitution` owns binding-specific graph
+traversals. Lowering paths use these shared semantic operations.
 
 The checker and HIR builder may use compilation-local tables keyed by AST nodes
 while those nodes are alive. HIR construction takes over the checker's type
@@ -109,8 +109,9 @@ The shared HIR type table gives checking, substitution, and lowering one
 definition of type identity and equivalence. Separate semantic type models
 per phase would require translations that preserve nominal identities,
 generic substitutions, and alias relationships. A shared table removes those
-translations at the cost of making type-table ownership and stable IDs part
-of every IR consumer's contract.
+semantic-model translations. TypeIds are stable within each published graph;
+HIR publication removes inference-only nodes and remaps all references together,
+preserving canonical type identity.
 
 ## Desugaring Boundary
 
@@ -282,42 +283,91 @@ templates.
 declarations, value categories, and resolved semantic relationships. A dump
 does not change compilation semantics.
 
-The type solver receives canonical type terms, equations, operation
-requirements, and opaque origin IDs. The type checker consumes name-resolution
+The type solver receives canonical type IDs, equations, operation
+requirements, and source-origin collections. The type checker consumes name-resolution
 results and AST, builds these solver inputs, and separates solving inference
 variables from checking requirements. Unification binds only inference
 variables. A relation involving rigid generic parameters
-is retained as a typed constraint with its originating source span. Integer
+is retained as a typed constraint with its source-origin collection. Integer
 requirements can default an otherwise unconstrained inference variable;
 pointer and equality-comparability requirements cannot be defaulted. An
 unresolved required inference variable is reported before verified HIR is
 produced. Defaulting and inference failure follow
 [Type Inference](semantic.md#type-inference).
 
+#### Type Computation DAG and Constraint Identity
+
 Integer primitive range metadata supplies lossless conversion and common-type
 selection. The solver distinguishes type equations from directional conversion
 requirements. An unresolved operand may receive the other operand's type as
-context; independently known operand types retain their identities. The type
-graph represents symbolic common types as `Common` nodes with canonical
-operand IDs. Interning flattens nested common types, combines known integer
-ranges, and sorts and deduplicates operands. Repeated joins therefore retain
-one identity during recursive constraint propagation. Substitution normalizes
-these nodes using the same type-selection operation used during checking,
-and propagates any remaining `Convertible` and operator requirements.
+context; independently known operand types retain their identities.
+
+`HIRTypeTable` owns the canonical type-computation DAG. A `Common` node has
+exactly two child TypeIds, and its identity excludes source metadata. Its
+structural fields remain immutable after interning; substitution produces
+canonical result nodes. The interning index maps structural keys to shared
+nodes; keys include constructor kind, declaration or parameter identity,
+child IDs, and constant arguments.
+Copying the table preserves IDs and its index within the copy.
+
+Interning resolves operand aliases, folds known primitive pairs, and applies
+the identities in [Constraint Normalization](semantic.md#constraint-normalization).
+It orders the two children for commutativity and applies direct-child
+absorption. Each remaining nested computation retains its own node and grouping.
+`TypeSubstitution` owns a binding environment and a node-result cache. One
+instance covers a complete specialization, including its signature, type and
+constant constraints, storage, instructions, and nested type operands in
+constant expressions. Shared subgraphs are substituted once within that
+operation. Constraint sets merge requirements that become identical after
+substitution.
+
+`TypeConstraints` owns each function's normalized type requirements. Its semantic
+key is the constraint kind and normalized operand IDs. Equality orders its
+operands; conversion retains source-to-target order. Each entry separately
+owns a deduplicated collection of source spans. Adding a new requirement or a
+new origin increments the set's revision. Duplicate origins leave it unchanged.
+HIR and MIR carry this collection through lowering and specialization.
+`ConstantConstraints` applies the same identity/provenance separation to
+constant equality, representability, boolean-kind, and definedness requirements.
+Its key uses normalized constant expressions and the optional bound type;
+constant equality orders its operands. Both collections participate in the
+function-constraint fixed point.
+
+The local inference solver records equations directly over TypeIds in the
+canonical graph. Inference nodes have fresh identities; `TypeSolution` owns
+their bindings and memoized resolved nodes. Binding changes invalidate the
+resolution cache. `TypeAnalysis` memoizes dependencies, inference-node
+reachability, and the first failed common-type computation across a stable
+graph traversal. Resolution rebuilds affected constructors through the type
+table's interner, which also owns common-type normalization. Structural
+matching binds inference variables and records requirements involving rigid
+parameters or symbolic computations.
+
+HIR construction publishes the checked graph with a single TypeId remapping.
+Temporary inference nodes and constructors containing them are discarded;
+references from HIR declarations, operations, constraints, and type metadata
+are remapped together. A reference that still depends on an inference variable
+is rejected by HIR verification.
+
+`HIRTypeConstraint::satisfied` defines the shared three-state predicate query:
+satisfied, unsatisfied, or dependent on unresolved evidence. Local constraint
+solving, checked compatibility, and MIR verification use this query. Each
+phase retains its own verification boundary and source diagnostics.
 
 After inference and defaulting, the solver checks type computations before
 validating requirements that consume them. A concrete `Common` that remains
 after normalization represents `NoCommonType`; the error carries that
-computation's operand terms and origin ID. Traversal checks nested computations
+computation's operand IDs and source origins. Traversal checks nested computations
 first and suppresses requirement errors caused by their failure. Symbolic
 computations remain attached to their unresolved requirements. MIR constraint
 verification applies the same failure-before-predicate ordering after concrete
 substitution.
 
-Expression analysis maps opaque solver origin IDs to full source spans.
-Instantiating and propagating a callee requirement preserves its originating
-span, including the source file. Diagnostics render the substituted operand
-types at that source operation. Shared failure diagnostics distinguish an
+Expression analysis maps opaque solver origin IDs to origin collections.
+A callee requirement is submitted once with its complete origin collection;
+propagating it merges these origins into the caller's requirement. Diagnostics
+render substituted operand types at a primary source operation and preserve
+other origins as related locations. Shared failure diagnostics distinguish an
 undefined type computation from a valid type that fails an operator requirement.
 
 Type checking records each accepted implicit conversion's source and target
@@ -343,14 +393,23 @@ substitution and verification.
 
 Generic function bodies are analyzed before non-generic callers. The checker
 repeatedly analyzes generic function bodies until the set of recorded
-type constraints reaches a fixed point.
+type and constant constraints and their origin collections reach a fixed point.
+Set revisions track both kinds of change, so new provenance propagates even when no new
+semantic requirement is added.
 
 Constraints discovered in a generic callee's body are propagated to its
 callers, regardless of source declaration order. Only new, deduplicated
-constraints are added during each iteration. Unresolved constraints remain
-unresolved and are never treated as satisfied. Integer literal defaulting for
+requirements and origins are added during each iteration. Unresolved
+constraints remain unresolved and are never treated as satisfied. Integer literal defaulting for
 an expression occurs after this local propagation and constraint solving, as
 specified in [Type Inference](semantic.md#type-inference).
+
+Generic propagation permits at most 128 analysis rounds. Exceeding this limit
+reports compilation resource exhaustion; unresolved requirements remain
+unresolved. The bound terminates recursive substitutions that continue
+producing distinct computations after normalization. DAG traversals memoize
+node results or visited node pairs, so sharing remains effective throughout
+inference and substitution.
 
 Declared generic parameters remain symbolic and have identities determined by
 their owner and parameter index. Inference variables have a separate identity
@@ -371,6 +430,20 @@ parameters represent inputs to every legal instance of a generic definition.
 Keeping their identities separate allows a relation such as `Equal(T, E)` to
 be recorded while preserving both parameters. Concrete substitution can then
 establish the relation, including when both arguments are `i32`.
+
+Binary DAG nodes retain the distinction between fixed-width and pointer-sized
+types. Direct-child absorption is valid because a successful common type
+already represents each operand's complete domain; rejoining that same operand
+preserves the chosen identity, including the fixed-width tie rule. A failed
+inner computation remains present and propagates its failure. This reduction
+handles recurrent joins without assuming associativity or changing value-level
+operations.
+
+Separating provenance from semantic identity lets repeated source requirements
+share validation while preserving useful diagnostics. Substitution memoization
+is local to its binding environment; function-instance caches remain scoped
+to the target configuration and use concrete type/value arguments. Diagnostic
+origins are excluded from those keys.
 
 Constraint propagation to a fixed point makes checking independent of
 declaration order, including calls through several generic functions. The
@@ -514,8 +587,8 @@ HIR preserves the language type forms:
   arguments, possibly symbolic.
 
 Every HIR expression, parameter, local, field, variant payload, function
-result, and operation result stores the canonical `TypeId` established by
-type checking.
+result, and operation result refers to the canonical checked type in the
+published graph.
 
 Each parameterized named type, interface constraint, or effect has a distinct
 canonical identity for each ordered generic-argument sequence, including

@@ -859,21 +859,28 @@ func main() { same(i32(1), true); }
 
 TEST_CASE("type solver defers defaults until all equations are available")
 {
-    ryo::compiler::TypeSolver solver;
+    using namespace ryo::compiler;
+    HIRTypeTable types;
+    const auto a = types.intern(HIRType { .name = "a" });
+    const auto b = types.intern(HIRType { .name = "b" });
+    types.records[a].layout = TypeLayoutFacts { };
+    types.records[a].layout->scalar_signed = true;
+    types.records[a].layout->scalar_bits = 32;
+    TypeSolver solver(types);
+    solver.origins
+        = { { { .begin_offset = 1 } }, { { .begin_offset = 2 } }, { { .begin_offset = 3 } } };
     const auto value = solver.variable();
-    solver.require_integer(value, 1);
-    const auto preliminary = solver.solve_constraints(solver.unify(), { 1, 2 }, 2, false);
-    CHECK(preliminary.resolve(value).kind == ryo::compiler::TypeTerm::Kind::Variable);
-
-    solver.equate(value, ryo::compiler::TypeSolver::symbol(1), 2);
-    const auto resolved = solver.solve_constraints(solver.unify(), { 1, 2 }, 2);
+    solver.require_integer(value, 0);
+    const auto preliminary = solver.solve_constraints(solver.unify(), a, false);
+    CHECK(preliminary.resolve(value) == value);
+    solver.equate(value, a, 1);
+    const auto resolved = solver.solve_constraints(solver.unify(), a);
     CHECK(resolved.errors.empty());
-    CHECK(resolved.resolve(value).symbol == 1);
-
-    solver.equate(value, ryo::compiler::TypeSolver::symbol(3), 3);
-    const auto conflicting = solver.solve_constraints(solver.unify(), { 1, 2 }, 2);
+    CHECK(resolved.resolve(value) == a);
+    solver.equate(value, b, 2);
+    const auto conflicting = solver.solve_constraints(solver.unify(), a);
     REQUIRE_FALSE(conflicting.errors.empty());
-    CHECK(conflicting.errors.front().origin == 3);
+    CHECK(conflicting.errors.front().origins.front().begin_offset == 3);
 }
 
 TEST_CASE("slice construction requires an element pointer and usize length")
@@ -926,7 +933,7 @@ func main() {}
 )");
     REQUIRE(slice_equality.has_value());
     CHECK(std::ranges::any_of(*slice_equality, [](const auto &diagnostic) {
-        return diagnostic.message == "slice equality is not supported";
+        return diagnostic.message == "equality requires an equality-comparable type";
     }));
 }
 
@@ -1006,8 +1013,9 @@ TEST_CASE("MIR verification rejects malformed storage before LLVM lowering")
         .name = "i32",
         .id = 1,
         .layout = TypeLayoutFacts { .scalar_bits = 32, .scalar_signed = true } });
-    program.types.records.push_back(
-        { .kind = HIRType::Kind::Pointer, .arguments = { GenericArgument { TypeId { 1 } } }, .id = 2 });
+    program.types.records.push_back({ .kind = HIRType::Kind::Pointer,
+        .arguments = { GenericArgument { TypeId { 1 } } },
+        .id = 2 });
     program.types.records.push_back({ .kind = HIRType::Kind::Named,
         .name = "bool",
         .id = 3,
@@ -1161,12 +1169,16 @@ TEST_CASE("MIR slice construction verifies descriptor operand types")
             .name = "i32",
             .id = 0,
             .layout = TypeLayoutFacts { .scalar_bits = 32, .scalar_signed = true } },
-        { .kind = HIRType::Kind::Pointer, .arguments = { GenericArgument { TypeId { 0 } } }, .id = 1 },
+        { .kind = HIRType::Kind::Pointer,
+            .arguments = { GenericArgument { TypeId { 0 } } },
+            .id = 1 },
         { .kind = HIRType::Kind::Named,
             .name = "usize",
             .id = 2,
             .layout = TypeLayoutFacts { .scalar_signed = false, .pointer_sized = true } },
-        { .kind = HIRType::Kind::Slice, .arguments = { GenericArgument { TypeId { 0 } } }, .id = 3 },
+        { .kind = HIRType::Kind::Slice,
+            .arguments = { GenericArgument { TypeId { 0 } } },
+            .id = 3 },
     };
     MirFunction function;
     function.return_type = 3;
@@ -1270,9 +1282,9 @@ TEST_CASE("array and constant generic requirements are validated before emission
     const Case cases[] {
         { "func f[N:u8]()u8{return N;} func main(){f[256]();}", "out of range" },
         { "func f[N:u8]()u8{return N;} func g[N:u16]()u8{return f[N]();} func main(){g[256]();}",
-            "constant obligation" },
+            "out of range" },
         { "func f[N:usize]() [N]i32{return [N]i32{1,2};} func main(){f[3]();}",
-            "constant obligation" },
+            "array lengths do not match" },
         { "func f[N:usize](v [N+1]i32){} func main(){f([2]i32{1,2});}", "cannot infer" },
         { "func f[N:usize](a [N]i32,b [N]i32){} func main(){f([1]i32{1},[2]i32{1,2});}",
             "does not match" },
@@ -1315,7 +1327,7 @@ TEST_CASE("integer conversions reject lossy ranges and preserve structural infer
         "func main(){var a i16 = i16(1) + u16(1);}",
         "func f[T,N:u8](a T)T{return a+N;} func main(){f[i8,1](1);}",
         ("func f[T,E](a T,b E)T{return a+b;} func g[T,E](a T,b E)T{return f(a,b);} "
-            "func main(){g(i16(1),u16(1));}"),
+         "func main(){g(i16(1),u16(1));}"),
         "func f[T](a T,b T)T{return a;} func main(){f(i8(1),i32(2));}",
         "func f[T](a T,b T)T{return a;} func main(){f(i32(1),i8(2));}",
         "func f[T](a T)T{return a;} func main(){var a i64 = f(u8(1));}",
@@ -1376,25 +1388,194 @@ TEST_CASE("common type failures are distinct from operator requirements")
 TEST_CASE("failed common computations stop dependent constraint validation")
 {
     using namespace ryo::compiler;
-    TypeSolver solver;
-    const auto common = TypeSolver::common(TypeSolver::symbol(1), TypeSolver::symbol(2));
-    solver.require_integer(common, 10);
-    solver.coerce(common, TypeSolver::symbol(1), 10);
-    solver.require_integer(TypeSolver::symbol(3), 20);
-    const auto solution = solver.solve_constraints(solver.unify(), { }, 4);
+    HIRTypeTable types;
+    const auto a = types.intern(HIRType { .name = "a" });
+    const auto b = types.intern(HIRType { .name = "b" });
+    const auto common = types.common_type(a, b);
+    TypeSolver solver(types);
+    solver.origins = { { { .begin_offset = 10 } }, { { .begin_offset = 20 } } };
+    solver.require_integer(common, 0);
+    solver.coerce(common, a, 0);
+    solver.require_integer(b, 1);
+    const auto solution = solver.solve_constraints(solver.unify(), a);
     REQUIRE(solution.errors.size() == 2);
-    CHECK(solution.errors[0].kind == TypeConstraintError::Kind::NoCommonType);
-    CHECK(solution.errors[0].origin == 10);
-    CHECK(solution.errors[0].subject == common);
-    CHECK(solution.errors[1].kind == TypeConstraintError::Kind::NonInteger);
-    CHECK(solution.errors[1].origin == 20);
-    CHECK(solution.constraints.empty());
-
-    TypeSolver symbolic;
-    const auto pending = TypeSolver::common(TypeSolver::parameter(1), TypeSolver::symbol(2));
-    symbolic.require_integer(pending, 10);
-    const auto deferred = symbolic.solve_constraints(symbolic.unify(), { }, 4);
+    CHECK(std::ranges::any_of(solution.errors, [&](const auto &error) {
+        return error.kind == TypeConstraintError::Kind::NoCommonType
+            && error.origins.front().begin_offset == 10 && error.subject == common;
+    }));
+    CHECK(std::ranges::any_of(solution.errors, [](const auto &error) {
+        return error.kind == TypeConstraintError::Kind::NonInteger
+            && error.origins.front().begin_offset == 20;
+    }));
+    CHECK(solution.constraints.entries().empty());
+    TypeSolver symbolic(types);
+    symbolic.origins = solver.origins;
+    HIRType parameter;
+    parameter.parameter = 1;
+    const auto pending = types.common_type(types.intern(parameter), b);
+    symbolic.require_integer(pending, 0);
+    const auto deferred = symbolic.solve_constraints(symbolic.unify(), a);
     CHECK(deferred.errors.empty());
-    REQUIRE(deferred.constraints.size() == 1);
-    CHECK(deferred.constraints[0].left == pending);
+    REQUIRE(deferred.constraints.entries().size() == 1);
+    CHECK(deferred.constraints.entries()[0].left == pending);
+}
+
+TEST_CASE("common type rewrites preserve every supported integer domain")
+{
+    using namespace ryo::compiler;
+    for (const auto pointer_bits : { 32U, 64U }) {
+        std::vector<ConstantIntegerType> domains;
+        for (const auto sign : { false, true }) {
+            for (const auto bits : { 8U, 16U, 32U, 64U })
+                domains.push_back({ bits, sign, false });
+            domains.push_back({ pointer_bits, sign, true });
+        }
+        for (const auto a : domains)
+            for (const auto b : domains) {
+                const auto common = ConstantIntegerType::common(a, b);
+                CHECK(common == ConstantIntegerType::common(b, a));
+                if (common) {
+                    CHECK(ConstantIntegerType::common(*common, a) == common);
+                    CHECK(ConstantIntegerType::common(*common, b) == common);
+                }
+            }
+    }
+    HIRTypeTable types;
+    std::vector<TypeId> integers;
+    for (const auto sign : { false, true }) {
+        for (const auto bits : { 8U, 16U, 32U, 64U }) {
+            HIRType type;
+            type.name = std::string(sign ? "i" : "u") + std::to_string(bits);
+            const auto id = types.intern(type);
+            types.records[id].layout
+                = TypeLayoutFacts { .scalar_bits = bits, .scalar_signed = sign };
+            integers.push_back(id);
+        }
+        HIRType type;
+        type.name = sign ? "isize" : "usize";
+        const auto id = types.intern(type);
+        types.records[id].layout = TypeLayoutFacts { .scalar_signed = sign, .pointer_sized = true };
+        integers.push_back(id);
+    }
+    HIRType parameter;
+    parameter.parameter = 1;
+    const auto a = types.intern(parameter);
+    parameter.parameter = 2;
+    const auto b = types.intern(parameter);
+    parameter.parameter = 3;
+    const auto c = types.intern(parameter);
+    const auto common = types.common_type(a, b);
+    CHECK(types.common_type(b, a) == common);
+    CHECK(types.common_type(common, a) == common);
+    CHECK(types.common_type(common, b) == common);
+    const auto left = types.common_type(common, c);
+    const auto right = types.common_type(a, types.common_type(b, c));
+    CHECK(left != right);
+    for (const auto x : integers)
+        for (const auto y : integers) {
+            const auto xy = types.common_type(x, y);
+            CHECK(types.common_type(xy, x) == xy);
+            CHECK(types.common_type(xy, y) == xy);
+            for (const auto z : integers) {
+                GenericBindings bindings;
+                bindings.types = { { 1, x }, { 2, y }, { 3, z } };
+                CHECK(TypeSubstitution(types, bindings).apply(left) == types.common_type(xy, z));
+                CHECK(TypeSubstitution(types, bindings).apply(right)
+                    == types.common_type(x, types.common_type(y, z)));
+            }
+        }
+}
+
+TEST_CASE("normalized constraints merge origins and preserve conversion direction")
+{
+    using namespace ryo::compiler;
+    HIRTypeTable types;
+    HIRType parameter;
+    parameter.parameter = 1;
+    const auto a = types.intern(parameter);
+    parameter.parameter = 2;
+    const auto b = types.intern(parameter);
+    TypeConstraints constraints;
+    const SourceSpan first { 0, 10, 15 };
+    const SourceSpan second { 1, 20, 25 };
+    constraints.add(HIRTypeConstraint::Kind::Equal, a, b, std::span { &first, 1 }, types);
+    constraints.add(HIRTypeConstraint::Kind::Equal, b, a, std::span { &second, 1 }, types);
+    REQUIRE(constraints.entries().size() == 1);
+    CHECK(constraints.entries().front().origins.size() == 2);
+    const auto revision = constraints.revision();
+    constraints.add(HIRTypeConstraint::Kind::Equal, a, b, std::span { &first, 1 }, types);
+    CHECK(constraints.revision() == revision);
+    constraints.add(HIRTypeConstraint::Kind::Convertible, a, b, std::span { &first, 1 }, types);
+    constraints.add(HIRTypeConstraint::Kind::Convertible, b, a, std::span { &second, 1 }, types);
+    REQUIRE(constraints.entries().size() == 3);
+    GenericBindings bindings;
+    bindings.types.emplace(2, a);
+    TypeSubstitution substitution(types, bindings);
+    constraints.substitute(types, substitution);
+    REQUIRE(constraints.entries().size() == 2);
+    CHECK(constraints.entries()[1].origins.size() == 2);
+}
+
+TEST_CASE("recursive constraint expansion terminates with a resource diagnostic")
+{
+    const auto diagnostics
+        = effect_diagnostics("func grow[A,B,C](a A,b B,c C){var x=a+b;grow(x,c,a);} "
+                             "func main(){grow(i32(1),u8(2),i16(3));}");
+    REQUIRE(diagnostics.has_value());
+    REQUIRE_FALSE(diagnostics->empty());
+    CHECK(std::ranges::any_of(*diagnostics, [](const auto &diagnostic) {
+        return diagnostic.message == "generic constraint propagation limit (128 rounds) exceeded";
+    }));
+}
+
+TEST_CASE("common type identities retain failure through repeated and never operands")
+{
+    using namespace ryo::compiler;
+    HIRTypeTable types;
+    HIRType type;
+    type.name = "first";
+    const auto first = types.intern(type);
+    type.name = "second";
+    const auto second = types.intern(type);
+    type = { };
+    type.kind = HIRType::Kind::Never;
+    const auto never = types.intern(type);
+    const auto failure = types.common_type(first, second);
+    CHECK(TypeAnalysis(types).inspect(failure).failed_common == failure);
+    CHECK(TypeAnalysis(types).inspect(types.common_type(failure, first)).failed_common == failure);
+    CHECK(
+        TypeAnalysis(types).inspect(types.common_type(failure, failure)).failed_common == failure);
+    CHECK(TypeAnalysis(types).inspect(types.common_type(never, failure)).failed_common == failure);
+    const auto copy = types;
+    auto independent = copy;
+    CHECK(independent.common_type(second, first) == failure);
+    CHECK(TypeAnalysis(independent).inspect(failure).failed_common == failure);
+}
+
+TEST_CASE("local inference resolves shared computations without expanding their trees")
+{
+    using namespace ryo::compiler;
+    HIRTypeTable types;
+    const auto small = types.intern(HIRType { .name = "u8" });
+    const auto wide = types.intern(HIRType { .name = "i32" });
+    types.records[small].layout = TypeLayoutFacts { .scalar_bits = 8, .scalar_signed = false };
+    types.records[wide].layout = TypeLayoutFacts { .scalar_bits = 32, .scalar_signed = true };
+    TypeSolver solver(types);
+    auto a = solver.variable();
+    auto b = solver.variable();
+    auto c = solver.variable();
+    const auto x = a, y = b, z = c;
+    for (unsigned i = 0; i < 80; ++i) {
+        const auto next = types.common_type(a, b);
+        b = c;
+        c = a;
+        a = next;
+    }
+    auto solution = solver.unify();
+    CHECK(TypeAnalysis(types).inspect(solution.resolve(a)).inference);
+    solution.bind(x, small);
+    solution.bind(y, wide);
+    solution.bind(z, small);
+    CHECK(solution.resolve(a) == wide);
+    CHECK_FALSE(TypeAnalysis(types).inspect(solution.resolve(a)).inference);
 }

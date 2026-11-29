@@ -534,6 +534,7 @@ Type *LlvmBackend::storage_type(TypeId id)
     const auto &expression = (*record);
     Type *result = nullptr;
     switch (expression.kind) {
+    case HIRType::Kind::Inference:
     case HIRType::Kind::Common:
         llvm_unreachable("concrete MIR requires resolved common types");
     case HIRType::Kind::Unit:

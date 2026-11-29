@@ -1,8 +1,10 @@
 #pragma once
 
 #include <deque>
+#include <map>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <ryo/compiler/constant_expression.hpp>
@@ -36,7 +38,16 @@ struct HIRInterfaceMethod {
 };
 
 struct HIRType {
-    enum class Kind { Named, Pointer, Slice, Array, Common, Unit, Never } kind = Kind::Named;
+    enum class Kind {
+        Named,
+        Pointer,
+        Slice,
+        Array,
+        Common,
+        Unit,
+        Never,
+        Inference
+    } kind = Kind::Named;
     std::string name;
     std::vector<GenericArgument> arguments = { };
     SourceSpan span;
@@ -68,20 +79,56 @@ public:
     [[nodiscard]] std::optional<ConstantIntegerType> integer_type(TypeId id) const;
     [[nodiscard]] bool implicitly_convertible(TypeId source, TypeId target) const;
     TypeId common_type(TypeId left, TypeId right);
-    [[nodiscard]] std::optional<TypeId> common_type_failure(TypeId id) const;
     [[nodiscard]] std::string common_type_error(TypeId id) const;
-    ConstantExpression substitute_constant(
-        const ConstantExpression &expression, const GenericBindings &bindings = { });
-    TypeId substitute(TypeId id, const GenericBindings &bindings);
-    TypeId substitute(TypeId type, const std::vector<SymbolId> &parameters,
-        const std::vector<GenericArgument> &arguments);
-    HIRType substitute(const HIRType &type, const std::vector<SymbolId> &parameters,
-        const std::vector<GenericArgument> &arguments);
-    HIRType substitute(const HIRType &type, const GenericBindings &bindings);
     [[nodiscard]] TypeId resolve_alias(TypeId id) const;
     [[nodiscard]] bool equivalent(TypeId left, TypeId right) const;
     [[nodiscard]] std::string display(TypeId id) const;
     [[nodiscard]] std::vector<std::string> validate() const;
+
+private:
+    using NodeKey = std::tuple<HIRType::Kind, SymbolId, SymbolId, SymbolId, std::string,
+        std::vector<std::variant<TypeId, std::string>>, std::optional<std::string>>;
+    std::map<NodeKey, TypeId> nodes_;
+};
+
+struct TypeProperties {
+    bool dependent = false;
+    bool inference = false;
+    std::optional<TypeId> failed_common;
+};
+
+// Queries share one traversal cache over a stable type graph.
+class TypeAnalysis {
+public:
+    explicit TypeAnalysis(const HIRTypeTable &types)
+        : types_(types)
+    {
+    }
+    const TypeProperties &inspect(TypeId id);
+
+private:
+    const HIRTypeTable &types_;
+    std::unordered_map<TypeId, TypeProperties> results_;
+};
+
+// A binding environment and its memoized traversal cover one substitution operation.
+class TypeSubstitution {
+public:
+    explicit TypeSubstitution(HIRTypeTable &types, GenericBindings bindings = { })
+        : types_(types)
+        , bindings_(std::move(bindings))
+    {
+    }
+    TypeSubstitution(HIRTypeTable &types, const std::vector<SymbolId> &parameters,
+        const std::vector<GenericArgument> &arguments);
+    TypeId apply(TypeId id);
+    HIRType apply(const HIRType &type);
+    ConstantExpression constant(const ConstantExpression &expression);
+
+private:
+    HIRTypeTable &types_;
+    GenericBindings bindings_;
+    std::unordered_map<TypeId, TypeId> results_;
 };
 
 } // namespace ryo::compiler

@@ -20,6 +20,7 @@ add_library(compiler
         src/hir_types.cpp
         src/type_checker.cpp
         src/type_solver.cpp
+        src/type_constraints.cpp
         src/ir.cpp
         src/mir_monomorphize.cpp
         src/debug_dump.cpp

@@ -101,12 +101,19 @@ std::string ConstantExpression::canonical() const
     return "?";
 }
 
+std::string ConstantExpression::identity() const
+{
+    if (const auto value = evaluate(*this)) {
+        if (const auto *integer = std::get_if<BigInt>(&*value))
+            return "i(" + integer->decimal() + ")";
+        return std::get<bool>(*value) ? "b(1)" : "b(0)";
+    }
+    return canonical();
+}
+
 bool ConstantExpression::operator==(const ConstantExpression &other) const
 {
-    if (const auto value = evaluate(*this); value.has_value())
-        if (const auto other_value = evaluate(other); other_value.has_value())
-            return *value == *other_value;
-    return canonical() == other.canonical();
+    return identity() == other.identity();
 }
 
 ConstantExpression substitute_constant(
