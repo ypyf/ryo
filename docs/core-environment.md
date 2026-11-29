@@ -36,18 +36,18 @@ predeclared terminating operation defined in
 
 ## Resolution
 
-Core declarations are fallback declarations. A source declaration with a name
-provided by core takes precedence for that compilation unit; references to that
-name then resolve to the source declaration and follow its ordinary declaration
-kind, arity, and type-checking rules. A second source declaration with the same
-top-level name remains a duplicate declaration. This rule applies to primitive
-types and function-like operations such as `print` and `panic`: a user
-declaration occupies the name, and the core declaration participates only when
-no source declaration occupies it.
+Core declarations have fixed identities supplied by the compilation
+environment. A source declaration may use the same spelling in its module; it
+then introduces an independent declaration with that module's ordinary
+visibility, representation, and type rules. The source declaration participates
+in unqualified lookup within that module, while the core declaration remains
+unchanged and is selected in scopes without the source declaration.
 
-The source syntax currently has no qualified path for a shadowed core
-declaration. A shadowed declaration is therefore inaccessible by that name in
-the shadowing scope; no compiler-only escape syntax is provided.
+The same rule applies to primitive types and predeclared operations such as
+`print` and `panic`. A source declaration with one of those spellings is an
+ordinary user declaration; it does not replace or modify the corresponding core
+declaration. The current source syntax has no qualified path for selecting a
+core declaration from a scope containing a same-spelled source declaration.
 
 The core environment is part of every compilation unit and requires no import
 declaration. Standard library modules require explicit imports.
