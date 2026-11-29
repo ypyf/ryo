@@ -13,6 +13,7 @@ struct SourceBindings {
     std::unordered_map<SymbolId, const EffectDecl *> effect_sources;
     std::unordered_map<const void *, std::vector<SymbolId>> parameters;
     std::unordered_map<const void *, std::unordered_map<std::string, SymbolId>> scopes;
+    std::unordered_map<SymbolId, GenericParameter> generic_parameters;
     SymbolId next = 1;
 
     SymbolId add(const TypeDecl *source)

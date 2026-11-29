@@ -162,21 +162,41 @@ test "continues" {
 }
 )ryo";
     const auto path = std::filesystem::canonical(package.path() / "main.ryo")
-                          .lexically_relative(std::filesystem::current_path()).generic_string();
-    const std::string expected =
-        "FAIL " + path + ":14 direct\n"
-        "  at " + path + ":16:5\n"
-        "FAIL " + path + ":19\n"
-        "  at " + path + ":20:5\n"
-        "FAIL " + path + ":22 forward\n"
-        "  at " + path + ":23:5\n"
-        "FAIL " + path + ":26 recovered\n"
-        "  at " + path + ":28:5\n"
-        "FAIL " + path + ":30 ordinary\n"
-        "  at " + path + ":30:19\n"
-        "PASS " + path + ":31 continues\n";
+                          .lexically_relative(std::filesystem::current_path())
+                          .generic_string();
+    const std::string expected = "FAIL " + path
+        + ":14 direct\n"
+          "  at "
+        + path
+        + ":16:5\n"
+          "FAIL "
+        + path
+        + ":19\n"
+          "  at "
+        + path
+        + ":20:5\n"
+          "FAIL "
+        + path
+        + ":22 forward\n"
+          "  at "
+        + path
+        + ":23:5\n"
+          "FAIL "
+        + path
+        + ":26 recovered\n"
+          "  at "
+        + path
+        + ":28:5\n"
+          "FAIL "
+        + path
+        + ":30 ordinary\n"
+          "  at "
+        + path
+        + ":30:19\n"
+          "PASS "
+        + path + ":31 continues\n";
     for (const auto optimization : { ryo::compiler::OptLevel::O0, ryo::compiler::OptLevel::O3 }) {
-        const auto result = ryo::compiler::Driver{}.compile({
+        const auto result = ryo::compiler::Driver { }.compile({
             .project_directory = package.path(),
             .output = package.path() / "diagnostics",
             .test_mode = true,
@@ -186,13 +206,15 @@ test "continues" {
             INFO(diagnostic.message);
         REQUIRE(result.success);
         const auto output = package.path() / "output.txt";
-        CHECK(std::system(("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str()) != 0);
+        CHECK(std::system(
+                  ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\"").c_str())
+            != 0);
         std::ifstream stream(output);
-        const std::string actual(std::istreambuf_iterator<char>{stream}, {});
+        const std::string actual(std::istreambuf_iterator<char> { stream }, { });
         CHECK(actual == expected);
     }
     for (const auto *target : { "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc" }) {
-        const auto result = ryo::compiler::Driver{}.compile({
+        const auto result = ryo::compiler::Driver { }.compile({
             .project_directory = package.path(),
             .emit = ryo::compiler::EmitKind::LlvmIr,
             .test_mode = true,
@@ -214,7 +236,7 @@ handler (Recover) { fail() { resume(); } }
 func check() uses [testing.Failure] { testing.expect_eq(i64(-1), i64(2)); }
 func main() { check() with Recover{}; }
 )ryo";
-    const auto result = ryo::compiler::Driver{}.compile({
+    const auto result = ryo::compiler::Driver { }.compile({
         .project_directory = package.path(),
         .emit = ryo::compiler::EmitKind::LlvmIr,
         .opt_level = ryo::compiler::OptLevel::O0,
@@ -292,7 +314,7 @@ func main() {
     std::ofstream(package.path() / "main.ryo") << R"ryo(
 func equal[E, T](a E, b T) bool { return a == b; }
 func main() {
-    equal(i32(1), i64(1));
+    equal(i64(1), u64(1));
 }
 )ryo";
     const auto mismatched_equality = ryo::compiler::Driver { }.compile({
@@ -300,7 +322,7 @@ func main() {
         .output = package.path() / "mismatched-equality",
     });
     CHECK_FALSE(mismatched_equality.success);
-    CHECK(has_diagnostic(mismatched_equality, "conflicting type requirements"));
+    CHECK(has_diagnostic(mismatched_equality, "operands have no common type:"));
 
     std::ofstream(package.path() / "main.ryo") << R"ryo(
 func negate[T](value T) T { return -value; }
@@ -1059,8 +1081,7 @@ TEST_CASE("driver rejects an expression with incompatible operand types")
 
     CHECK_FALSE(result.success);
     REQUIRE(result.diagnostics.size() == 1);
-    CHECK(result.diagnostics.front().message
-        == "arithmetic operands must have the same integer type");
+    CHECK(result.diagnostics.front().message.starts_with("operands have no common type:"));
 }
 
 TEST_CASE("driver rejects non-location assignment targets")
@@ -1850,32 +1871,36 @@ func main() {
     }
 }
 
-TEST_CASE("slice bounds fail before an assignment right hand side is evaluated")
+TEST_CASE("indexed bounds fail before an assignment right hand side is evaluated")
 {
-    TemporaryPackage package;
-    std::ofstream(package.path() / "main.ryo") << R"ryo(func rhs() i32 {
+    for (const auto source : {
+             "var item i32 = 0; items := []i32(&item, 0); items[0] = rhs();",
+             "var items [0]i32; items[0] = rhs();",
+             "items := [1]i32{0}; items[-1] = rhs();",
+             "items := [1]i32{0}; items[u64(4294967296)] = rhs();",
+         }) {
+        CAPTURE(std::string(source));
+        TemporaryPackage package;
+        std::ofstream(package.path() / "main.ryo") << R"ryo(func rhs() i32 {
     print("rhs");
     return 1;
 }
 func main() {
-    var item i32 = 0;
-    items := []i32(&item, usize(0));
-    items[0] = rhs();
-}
-)ryo";
-    const auto result = ryo::compiler::Driver { }.compile({
-        .project_directory = package.path(),
-        .output = package.path() / "bounds",
-    });
-    for (const auto &diagnostic : result.diagnostics)
-        MESSAGE(diagnostic.message);
-    REQUIRE(result.success);
-    const auto output = package.path() / "output.txt";
-    CHECK(std::system(
-              ("\"" + result.output_path.string() + "\" > \"" + output.string() + "\" 2>/dev/null")
-                  .c_str())
-        != 0);
-    CHECK(std::filesystem::file_size(output) == 0);
+)ryo" << source << "}";
+        const auto result = ryo::compiler::Driver { }.compile({
+            .project_directory = package.path(),
+            .output = package.path() / "bounds",
+        });
+        for (const auto &diagnostic : result.diagnostics)
+            MESSAGE(diagnostic.message);
+        REQUIRE(result.success);
+        const auto output = package.path() / "output.txt";
+        CHECK(std::system(("\"" + result.output_path.string() + "\" > \"" + output.string()
+                  + "\" 2>/dev/null")
+                      .c_str())
+            != 0);
+        CHECK(std::filesystem::file_size(output) == 0);
+    }
 }
 
 TEST_CASE("compatible external declarations share one native symbol")
@@ -2000,6 +2025,8 @@ type Large struct { flag bool, value u64, empty (), next bool }
 type Choice enum { First(bool), Second(bool), Unit(()) }
 func copy(value Flags) Flags { return value; }
 func copy_large(value Large) Large { return value; }
+func copy_array[N: usize, T](value [N]T) [N]T { return value; }
+func constant_layout[N: usize]() usize { return N; }
 func show(value Choice) { print(value); }
 func main() {
     print(sizeof(bool));
@@ -2022,6 +2049,11 @@ func main() {
     object := &Empty{value: ()};
     print(object != nil);
     print(*object);
+    print(copy_array([3]bool{true, false, true}));
+    print(copy_array([2](){(), ()}));
+    print(copy_array([1][2]i64{[2]i64{10, 20}}));
+    print(constant_layout[sizeof([3]Large)]() == sizeof([3]Large));
+    print(constant_layout[alignof([0]Large)]() == alignof([0]Large));
 }
 )ryo";
     for (const auto level : { ryo::compiler::OptLevel::O0, ryo::compiler::OptLevel::O3 }) {
@@ -2044,7 +2076,7 @@ func main() {
             == "1\n1\n0\n2\nFlags{first: false, empty: (), second: true}\n"
                "Large{flag: true, value: 42, empty: (), next: false}\n"
                "Choice.First(true)\nChoice.Second(false)\nChoice.Unit(())\nEmpty{value: ()}\n"
-               "true\nEmpty{value: ()}\n");
+               "true\nEmpty{value: ()}\n[true, false, true]\n[(), ()]\n[[10, 20]]\ntrue\ntrue\n");
     }
     for (const auto *target :
         { "aarch64-apple-macosx", "x86_64-apple-macosx", "aarch64-unknown-linux-gnu",
@@ -2228,4 +2260,23 @@ func main() { exercise() with Clock{}; }
         const std::string actual(std::istreambuf_iterator<char> { stream }, { });
         CHECK(actual == "0\n0\n0\n0\n0\n");
     }
+}
+
+TEST_CASE("generic common type failures retain the originating file across calls")
+{
+    TemporaryPackage package;
+    std::ofstream(package.path() / "main.ryo") << "func main() { relay(\"text\", true); }\n";
+    std::ofstream(package.path() / "relay.ryo") << "func relay[X,Y](x X,y Y) { combine(x,y); }\n";
+    std::ofstream(package.path() / "operations.ryo")
+        << "func combine[A,B](a A,b B) {\n    var c = a + b;\n}\n";
+    const auto result = ryo::compiler::Driver { }.compile({ .project_directory = package.path() });
+    CHECK_FALSE(result.success);
+    REQUIRE(result.diagnostics.size() == 1);
+    const auto &diagnostic = result.diagnostics.front();
+    CHECK(diagnostic.file.filename() == "operations.ryo");
+    CHECK(diagnostic.line == 2);
+    CHECK(diagnostic.column == 13);
+    CHECK(diagnostic.message.starts_with("operands have no common type:"));
+    CHECK(diagnostic.message.find("`string`") != std::string::npos);
+    CHECK(diagnostic.message.find("`bool`") != std::string::npos);
 }

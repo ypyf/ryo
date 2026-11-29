@@ -68,6 +68,8 @@ const char *opcode_text(MirOpcode opcode)
         return "type-alignment";
     case MirOpcode::ConstructStruct:
         return "construct-struct";
+    case MirOpcode::ConstructArray:
+        return "construct-array";
     case MirOpcode::ConstructEnum:
         return "construct-enum";
     case MirOpcode::Call:
@@ -88,6 +90,8 @@ const char *opcode_text(MirOpcode opcode)
         return "binary";
     case MirOpcode::Convert:
         return "convert";
+    case MirOpcode::ArrayToSlice:
+        return "array-to-slice";
     case MirOpcode::SliceConstruct:
         return "slice-construct";
     }
@@ -166,9 +170,11 @@ std::string hir_pseudo_expression(const HIRProgram &program, NodeId id)
         return expression.operand.has_value() ? child(*expression.operand) : "<missing>";
     };
     switch (expression.kind) {
+    case HIRExpressionKind::Constant:
+        return "constant";
     case HIRExpressionKind::Integer:
         return expression.integer_value.has_value() ? expression.integer_value->decimal()
-                                                     : "<invalid integer>";
+                                                    : "<invalid integer>";
     case HIRExpressionKind::String:
     case HIRExpressionKind::Boolean:
         return expression.literal;
@@ -195,6 +201,17 @@ std::string hir_pseudo_expression(const HIRProgram &program, NodeId id)
         }
         return result + "}";
     }
+    case HIRExpressionKind::ConstructArray: {
+        std::string result = program.types.display(expression.type) + "{";
+        for (std::size_t index = 0; index < expression.arguments.size(); ++index) {
+            if (index != 0)
+                result += ", ";
+            result += child(expression.arguments[index].value);
+        }
+        return result + "}";
+    }
+    case HIRExpressionKind::ArrayToSlice:
+        return "array-to-slice(" + operand() + ")";
     case HIRExpressionKind::ConstructEnum:
         return "variant#" + std::to_string(expression.variant.value_or(0));
     case HIRExpressionKind::Call: {
@@ -352,7 +369,7 @@ std::string dump_hir(const HIRProgram &program)
             for (std::size_t index = 0; index < type.parameters.size(); ++index) {
                 if (index != 0)
                     out << ", ";
-                out << type.parameters[index];
+                out << type.parameters[index].symbol;
             }
             out << "]";
         }

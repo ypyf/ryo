@@ -1,0 +1,137 @@
+import "std/testing";
+
+func add_constant[T, N: u8](value T) T {
+    return value + N;
+}
+
+func add_integers[T, E](left T, right E) i64 {
+    var sum = left + right;
+    return sum;
+}
+
+func forward_add[T, E](left T, right E) i64 {
+    return add_integers(left, right);
+}
+
+func widened_return(value u8) i32 {
+    return value;
+}
+
+func accept_wide(value i32) i32 {
+    return value;
+}
+
+func typed_constant[N: i32]() i32 {
+    return N;
+}
+
+test "mixed integer arithmetic uses a lossless common type" {
+    var byte u8 = 250;
+    var signed i32 = -300;
+    testing.expect_eq(-50, byte + signed);
+    testing.expect_eq(-50, signed + byte);
+    testing.expect_eq(550, byte - signed);
+    testing.expect_eq(-75000, byte * signed);
+    testing.expect_eq(-1, signed / byte);
+    testing.expect_eq(-50, signed % byte);
+    testing.expect_eq(208, byte & signed);
+    testing.expect_eq(-258, byte | signed);
+    testing.expect_eq(-466, byte ^ signed);
+    var small i16 = -1;
+    var unsigned u16 = 65535;
+    testing.expect_eq(65534, small + unsigned);
+    testing.expect_eq(65534, unsigned + small);
+    testing.expect_eq(500, byte + u16(250));
+}
+
+test "mixed comparisons preserve both mathematical values" {
+    var negative i8 = -1;
+    var positive u8 = 255;
+    testing.expect(negative < positive);
+    testing.expect(positive > negative);
+    testing.expect(negative <= positive);
+    testing.expect(positive >= negative);
+    testing.expect(negative != positive);
+    testing.expect(!(negative == positive));
+    testing.expect_eq(i16(255), positive);
+    testing.expect_eq(positive, i64(255));
+}
+
+test "integer widening works at value boundaries" {
+    var byte u8 = 255;
+    var wide i32 = byte;
+    testing.expect_eq(255, wide);
+    wide = i16(-10);
+    testing.expect_eq(-10, wide);
+    testing.expect_eq(255, accept_wide(byte));
+    testing.expect_eq(255, widened_return(byte));
+    var items [2]i32 = [_]i32{byte, i16(-1)};
+    testing.expect_eq(255, items[0]);
+    testing.expect_eq(-1, items[1]);
+}
+
+test "generic common types are computed after substitution" {
+    testing.expect_eq(14, add_constant[i32, 2](12));
+    testing.expect_eq(3, add_constant[u8, 2](1));
+    testing.expect_eq(65534, forward_add(i16(-1), u16(65535)));
+    testing.expect_eq(-50, forward_add(u8(250), i32(-300)));
+    testing.expect_eq(5, forward_add(i32(2), i32(3)));
+    testing.expect_eq(5, typed_constant[u8(2) + i16(3)]());
+}
+
+test "untyped constants and shifts retain contextual rules" {
+    var byte u8 = 200;
+    testing.expect_eq(u8(201), byte + 1);
+    testing.expect_eq(u8(201), 1 + byte);
+    var small u8 = 1;
+    var count u64 = 8;
+    testing.expect_eq(u8(0), small << count);
+    testing.expect_eq(i32(300), 200 + 100);
+    var exact i64 = 2147483647 + 1;
+    testing.expect_eq(i64(2147483648), exact);
+}
+
+func nested_common[T, E, D](a T, b E, c D) i64 {
+    var sum = a + b;
+    var next = sum + 1;
+    return next + c;
+}
+
+func inferred_identity[T](value T) T { return value; }
+
+test "nested common types carry literal and call context" {
+    testing.expect_eq(65537, nested_common(i16(-1), u16(65535), u8(2)));
+    testing.expect_eq(-2, nested_common(i8(-5), u8(1), i16(1)));
+    var byte u8 = 255;
+    testing.expect_eq(256, inferred_identity[i32](byte) + 1);
+    var wide i64 = u8(255) + u8(1);
+    testing.expect_eq(0, wide);
+    var signed i8 = -1;
+    testing.expect_eq(i64(-1), signed);
+    var unsigned u32 = 4294967295;
+    testing.expect_eq(i64(4294967294), signed + unsigned);
+    var maximum u64 = 18446744073709551615;
+    testing.expect(maximum > u8(255));
+    testing.expect_eq(u64(0), maximum + u8(1));
+}
+
+func accumulate_common[T, E](value T, step E, count i32) i64 {
+    if count == 0 {
+        return value + step;
+    }
+    return accumulate_common(value + step, step, count - 1);
+}
+
+test "recursive generic common types converge" {
+    testing.expect_eq(7, accumulate_common(i16(1), u16(2), 2));
+    testing.expect_eq(-7, accumulate_common(u8(2), i16(-3), 2));
+}
+
+func compare_arrays[N: usize, M: usize](left [N]i32, right [M]i32) bool {
+    return left == right;
+}
+
+test "noninteger equality retains structural and constant requirements" {
+    testing.expect(compare_arrays([2]i32{1, 2}, [2]i32{1, 2}));
+    testing.expect(!compare_arrays([2]i32{1, 2}, [2]i32{1, 3}));
+}

@@ -104,6 +104,13 @@ expression. In this syntactic position, `_` is the length placeholder; it is
 not resolved as an identifier. A standalone `_` is not a valid array-length
 expression; the parser recognizes it as `inferred_array_type` only in the two
 productions that permit length inference and rejects it in `array_type`.
+
+Postfix brackets retain the same written form for indexing and generic
+application. Their interpretation is determined by the resolved base: a value
+is indexed; a generic declaration receives generic arguments. A following
+selector does not change that interpretation, so `rows[0].len` selects the
+length of the indexed row.
+
 Generic arguments are interpreted according to the corresponding parameter
 kind: a type parameter takes a `type_expr`; a value parameter takes an
 `expression` that must satisfy its constant-expression rules. A bare identifier

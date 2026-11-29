@@ -1,18 +1,19 @@
 # Ryo Compiler Design
 
-This document defines ownership of source normalization and semantic facts
-across compiler phases, the compilation pipeline, and its validation gates.
-Source compilation units and entry selection are defined in
-[Modules](modules.md). This document also specifies the HIR, MIR, and LLVM
-lowering contracts.
-The contracts are normative; [Implementation Status](implementation-status.md)
-records implementation coverage separately.
+This document describes the Ryo compiler architecture and its design rationale. It covers phase responsibilities, semantic data ownership, IR representations, analysis and lowering algorithms, and the invariants verified at phase boundaries.
+
+Language behavior and program validity are defined in the domain
+specifications, including [Type System](semantic.md), [Effects](effect-system.md),
+[Fixed-Size Arrays](fixed-arrays.md), and [Modules](modules.md). Those
+specifications are authoritative for source semantics. This document explains
+how the compiler implements them; [Implementation Status](implementation-status.md)
+records coverage separately.
 
 ## Phase Responsibilities
 
 | Phase | Responsibility | Output requirement |
 | --- | --- | --- |
-| Parser | Recognize grammar, retain source forms needed later, and normalize only forms determined by local syntax. Do not bind names, infer types, select methods, or insert operations requiring semantic validation. | Syntax-only AST; disambiguation information is nonauthoritative until name resolution and type checking. |
+| Parser | Recognize grammar, retain source forms needed later, and perform syntax-local normalization. | Syntax-only AST with explicit forms for ambiguities that name resolution and type checking resolve. |
 | Module loading | Discover compilation units and resolve import paths in the module graph. | Import-to-module bindings separate from the written import declarations. |
 | Name resolution | Bind identifiers to declarations and scopes, applying module visibility. | Resolved declaration identities; unresolved or ambiguous names are errors. |
 | Type checking | Infer expression types and generic type/value arguments, solve constraints, validate definitions, method requirements, and handler uses. | Canonical types, complete kinded generic arguments, resolved call and handler requirements, and source-boundary identities. |
@@ -31,21 +32,20 @@ even when their implementation shares traversal code.
 The parsed AST is an immutable input to semantic analysis. A type expression
 records written names, type arguments, pointer/slice/array structure, and source
 spans. Generic arguments retain type, integer constant, or Boolean constant
-syntax; a bare name is resolved against the declared parameter kind during type checking. A
-form retained to disambiguate a type expression from a value expression
-does not assert that the name denotes a type. The parser must preserve enough
-of that form for the responsible semantic phase to decide it once.
-An inferred array length marker is retained explicitly in the AST; it is valid
-only for array literals and initialized local declarations. It is not a
-symbolic length or a type-level inference variable.
+syntax. Type checking resolves a bare name against the declared parameter
+kind. The AST retains each syntactically valid interpretation of an ambiguous
+type/value form; the responsible semantic phase selects its meaning once.
+An inferred array length is represented by the written `_` marker. The marker
+is valid only for array literals and initialized local declarations; type
+checking determines the resulting length.
 
 Integer tokens are converted to the compiler's exact `BigInt` value
 while parsing. The AST retains the original token spelling for source
 diagnostics, but HIR and MIR carry only the normalized value. The compile-time
 integer evaluator owns constant arithmetic, comparison, representability, and
-conversion operations; parser, type checker, and IR layers do not depend on
-LLVM integer classes. The LLVM backend converts a checked integer value to an
-LLVM bit vector only when emitting an LLVM constant.
+conversion operations. Parsing, type checking, and IR use the compiler-owned
+`BigInt` representation. The LLVM backend converts a checked integer value to
+an LLVM bit vector when emitting an LLVM constant.
 
 Calls whose callee is written as an explicit type expression use the same
 `Call` AST shape as other calls, with a `TypeConstructor` callee node. A named
@@ -60,59 +60,77 @@ compilation-owned results. They must not be cached in AST fields, including
 `mutable` fields. Rechecking the same syntax with a different module environment
 must not reuse bindings from an earlier check. Import declarations retain the
 written path and alias; the module loader owns their resolved destinations.
-Primitive identity comes from the core environment, not a flag on a parsed
-type declaration or a match against its name.
+Primitive identity is the declaration identity registered by the core
+environment. Consumers recognize primitives through that registry.
 
-HIR owns the semantic type system; it is distinct from AST type expressions,
-not an additional representation between checking and HIR. The checker starts
-the HIR type table before constructing expression and statement HIR. Checked
-annotations, generic arguments, and child types refer to its records by
-`TypeId`. Temporary records used to construct or query a type have the same
-HIR type structure; they do not form another type language or recursive tree.
+The HIR type table is the shared semantic type system for checking and
+lowering. The checker creates this table before expression and statement HIR
+construction. Checked annotations and child types refer to its records by
+`TypeId`; generic arguments distinguish type IDs from constant expressions. Temporary records
+used to construct or query a type use the same HIR type structure.
 
-Nominal types, effects, and generic parameters have explicit identities;
-a generic parameter shadows
-an equally named nominal type without acquiring its fields or methods.
+Nominal types, effects, and generic parameters have explicit identities. A
+generic parameter shadows an equally named nominal type without acquiring its
+fields or methods.
 Substitution uses parameter identity, including through pointer and aggregate
-types. Source spelling is diagnostic metadata, not a fallback identity in HIR
-or MIR. Semantic-only types such as `Never` belong to this semantic
-table and are not parser type-expression variants. The table owns interning,
-substitution, alias equivalence, and generic member instantiation. These rules
-must not be reimplemented by individual lowering paths or the backend.
+types. HIR and MIR identify types through canonical IDs and retain source
+spelling for diagnostics. The semantic table also represents types introduced
+by analysis, such as `Never`. It owns interning, substitution, alias
+equivalence, and generic member instantiation; lowering paths and the backend
+use these shared operations.
 
 The checker and HIR builder may use compilation-local tables keyed by AST nodes
 while those nodes are alive. HIR construction takes over the checker's type
-table and preserves its IDs. MIR carries the same type records and IDs forward;
-it does not translate them into another semantic type structure. A copied IR
-owns its copied table, and newly instantiated types extend that table without
-renumbering existing types. The solver's inference variables remain private to
-constraint solving and must resolve to HIR types before verified HIR is built.
-HIR and MIR retain no pointers into checking tables or the source AST.
-They remain usable after source syntax and checking state are destroyed.
-Failed semantic checking returns diagnostics without constructing a purportedly
-checked HIR from incomplete annotations.
+table and preserves its IDs. MIR carries the same type records and IDs
+forward. A copied IR owns its copied table. Newly instantiated types extend
+that table while preserving existing IDs. The solver's inference variables
+remain private to constraint solving and must resolve to HIR types before
+verified HIR is built.
+HIR and MIR own the semantic data they consume and remain usable after source
+syntax and checking state are destroyed.
+HIR construction requires complete checked annotations. Failed semantic
+checking returns diagnostics and stops HIR construction.
+
+#### Rationale: Syntax and Semantic Ownership
+
+Keeping syntax immutable allows the same parsed input to be checked against
+different module environments. Compilation-owned annotations give each check
+its own bindings and types. Storing those facts on AST nodes would couple
+syntax reuse to invalidation of the previous environment's results.
+
+Retaining ambiguous forms until checking places the decision where declaration
+identity and type information are available. For example, both `items[0].len`
+and `Factory[3].make()` contain brackets followed by a selector; punctuation
+alone cannot distinguish indexing from generic application. The additional
+syntax representation preserves both interpretations until checking selects
+one operation for lowering.
+
+The shared HIR type table gives checking, substitution, and lowering one
+definition of type identity and equivalence. Separate semantic type models
+per phase would require translations that preserve nominal identities,
+generic substitutions, and alias relationships. A shared table removes those
+translations at the cost of making type-table ownership and stable IDs part
+of every IR consumer's contract.
 
 ## Desugaring Boundary
 
-A syntactic normalization depends only on the parsed local form. The parser may
-apply it without knowing whether a name denotes a type or a value, what type
-an expression has, or which declaration a selector resolves to. For example,
-the first interface parameter `self` may be represented as an explicitly typed
-parameter using the syntactic type keyword `Self`; `*self` may similarly use
-`*Self`. This does not bind `Self` to an implementing type.
+A syntactic normalization is determined entirely by the parsed local grammar.
+The parser applies these transformations before name resolution and type
+checking. For example, the first interface parameter `self` may be represented
+as an explicitly typed parameter using the syntactic type keyword `Self`;
+`*self` may similarly use
+`*Self`. Type checking subsequently binds `Self` to the implementing type.
 
 A semantic expansion depends on a resolved name, type, constraint, value
 category, or other contextual fact. It happens after those facts are checked
 and is recorded in HIR. For example, `value.method(args)` requires method
 selection and may require an `AddressOf` operation for its first argument.
-The parser cannot make that decision from the selector's spelling.
+Type checking selects the method and validates argument compatibility; HIR
+lowering makes the resulting address operation explicit.
 
-AST nodes need not preserve every surface distinction once a purely syntactic
-normalization is complete. They must preserve distinctions needed for later
-semantic decisions or useful source diagnostics. Semantic facts belong to the
-name-resolution and type-checking results, not to mutable AST annotations.
-After HIR verification, MIR and backend stages consume explicit operations and
-resolved identities; they do not infer meaning from source syntax.
+AST normalization preserves distinctions needed for subsequent semantic
+decisions and source diagnostics under the
+[AST ownership rules](#parser-and-ast-invariants).
 
 ### Source Mapping
 
@@ -125,8 +143,8 @@ expression identify their
 generating declaration or test block explicitly.
 
 Constraint records retain origin IDs that the checker maps to these spans;
-the solver returns the origins involved in a conflict without interpreting
-source syntax. HIR and MIR preserve primary and related origins through
+the solver returns the opaque origins involved in a conflict for the checker
+to resolve into diagnostics. HIR and MIR preserve primary and related origins through
 expansion, cloning, and instantiation. Source origins are diagnostic metadata,
 not a substitute for resolved declaration, scope, or propagation-boundary IDs.
 Exact source reproduction and formatting may require tokens and trivia outside
@@ -135,22 +153,19 @@ the semantic IR.
 ### Optional effect diagnostics
 
 Generated test failure handlers carry an explicit role flag and test identity.
-Backend reporting uses that resolved role; it never infers it from a function's
-spelling.
+Backend reporting selects its behavior from that role and identity.
 
 In test mode, the driver resolves Call and Perform spans to relative file paths,
 lines, and columns before instantiation. LLVM emits immutable location records.
 Every non-external internal function in a test build receives one hidden origin
-pointer, except a generated test entry, which starts a fresh origin for its own
-calls. Calls pass a constant for their source expression; nested calls and
+pointer to an immutable location record, except a generated test entry, which
+starts a fresh origin for its own calls. Calls pass a constant for their source expression; nested calls and
 handlers forward the current pointer. The test-only invocation record appends
 that pointer after its ordinary six fields, and continuation frames retain the
 suspended origin. Ordinary builds have neither the hidden parameter nor the
 extra invocation/frame field.
 
-The hidden pointer refers directly to immutable source-location data. Nested
-calls and effect forwarding preserve the original caller location. Ordinary
-builds omit this metadata entirely.
+Nested calls and effect forwarding preserve the original caller location.
 
 An already active suspension propagated out of a handler must retain its target
 and result. The adapter must not store a normal result on that path, and the
@@ -169,8 +184,8 @@ Test blocks are included only by `ryo test`, as defined in
 
 In test mode, each selected test entry is lowered with an enclosing handler
 for `std/testing.Failure`. This is an ordinary effect boundary represented by
-the same `Handle`, `Perform`, and handler-completion machinery used elsewhere;
-the compiler does not add a separate assertion-failure operation.
+the same `Handle`, `Perform`, and handler-completion machinery used for
+ordinary effects.
 
 ```text
 source files
@@ -194,35 +209,38 @@ source files
 
 Type checking establishes canonical type identities, including substituted
 generic identities needed by expressions, fields, variants, arrays, and interface
-obligations. HIR records those checked identities without creating concrete
-function bodies. Generic function and method bodies become reusable MIR
-templates. Effect and pointer analyses store summaries on those templates.
+obligations. HIR records those checked identities and retains generic bodies
+under their declared parameters. Generic function and method bodies become
+reusable MIR templates. Effect and pointer analyses store summaries on those templates.
 Monomorphization starts from the selected program or test entries and follows
-calls, function-value references, and handler bindings. Instances are keyed by
-the template identity and ordered canonical generic arguments, including
-effect-set arguments. Context-dependent handler templates additionally retain
-their checked operation and enclosing result-type context. LLVM receives only
-verified concrete MIR instances and generated helpers.
+calls, function-value references, and handler bindings. Instance keys and
+handler contexts are described in
+[Generic MIR and Monomorphization](#generic-mir-and-monomorphization).
 
 Type checking checks language legality under declared parameters and
 constraints. The subsequent validation gates have these inputs and duties:
 
 | Gate | Input and required result |
 | --- | --- |
-| `verify_hir` | Checked semantic operations, signatures, locations, scopes, and normalized control flow; no inference variables or source-based fallback. |
+| `verify_hir` | Checked semantic operations, signatures, locations, scopes, and normalized control flow, with inference variables resolved and references bound to canonical identities. |
 | `verify_generic_mir` | Symbolic MIR CFGs; verify operand types, substitutions, SSA availability, storage use, and control-flow structure before analysis. |
 | `verify_generic_analysis_summaries` | The same CFGs with analysis facts; verify effect bounds, resume usage, summary assumptions and references, and pointer-proof status. |
 | `verify_concrete_mir` | Substituted MIR plus generated continuation and ABI helpers; verify concrete operations, discharged assumptions, layouts, lifetimes, and every call ABI. |
-| LLVM verification | LLVM structure after lowering and after optimization; does not replace any preceding gate. |
+| LLVM verification | LLVM structural validity after lowering and after optimization, following successful completion of every preceding gate. |
 
 Non-generic bodies pass the template gates with empty generic arguments.
 External declarations have signatures and conservative summaries but no Ryo
-body to verify. A known inconsistency cannot be deferred to LLVM. An error
-prevents output generation for the command.
+body to verify. Each gate rejects violations of its input contract before
+passing the program to the next phase. A failed gate prevents output generation.
+All gates run in every build configuration; command-line options and build
+modes cannot disable them.
+Source-level type errors and constraint failures follow
+[Type Errors](semantic.md#type-errors).
 
-The compiler always checks types, interface constraints, effect bounds,
-pointer operations, and control flow. `-check-unsafe` adds pointer proofs and
-local initialization checks defined in
+Type checking validates source types, interface constraints, and pointer
+operation types. MIR analysis checks effect bounds, pointer obligations, and
+control flow; the verification gates validate each phase's results.
+`-check-unsafe` adds pointer proofs and local initialization checks defined in
 [Undefined Behavior and Optimization](undefined-behavior-and-optimization.md)
 without weakening other checks. Optimization preserves the source-language
 value, effect, panic, and evaluation-order semantics.
@@ -231,17 +249,10 @@ value, effect, panic, and evaluation-order semantics.
 
 ### Purpose
 
-HIR is the compiler representation produced after type checking. It records
-verified types, declarations, and operations. HIR lowering expands forms that
-depend on resolved names, types, or other semantic facts. Purely syntactic
-normalization may already have happened in the parser; phase ownership is
-defined above.
-
-HIR is not a second copy of the AST. The AST represents parsed grammar,
-possibly with purely syntactic forms normalized. HIR represents the meaning
-accepted by the type checker. After HIR construction, later phases do not
-inspect AST nodes, source names, or source syntax to determine type,
-declaration, call target, conversion, or intrinsic operation.
+HIR represents the semantically checked program through canonical types,
+resolved declarations, and explicit operations. HIR lowering expands forms
+that depend on checked semantic facts, following the
+[Desugaring Boundary](#desugaring-boundary).
 
 The following facts are established before verified HIR is produced:
 
@@ -259,11 +270,11 @@ The following facts are established before verified HIR is produced:
 
 Generic declarations are checked symbolically before verified HIR is produced.
 Type checking verifies that each generic definition is well-formed under its
-declared type and integer or Boolean constant parameters and constraints, including its
-signatures, type uses, operations, and interface obligations. A definition
-cannot rely on a
-particular future instantiation to become valid. Concrete function bodies are
-not emitted at this stage.
+declared type and integer or Boolean constant parameters and constraints,
+including its signatures, type uses, operations, and interface obligations.
+A definition cannot rely on a particular future instantiation to become valid.
+Monomorphization later produces concrete function bodies from the checked
+templates.
 
 ### Representation Boundary
 
@@ -271,24 +282,11 @@ not emitted at this stage.
 declarations, value categories, and resolved semantic relationships. A dump
 does not change compilation semantics.
 
-The HIR translation boundary is:
-
-```text
-source
-  -> lexer
-  -> AST
-  -> name resolution
-  -> type checking (using the type solver for expression constraints)
-  -> HIR construction
-  -> verified HIR
-  -> subsequent compiler stage
-```
-
 The type solver receives canonical type terms, equations, operation
-requirements, and opaque origin IDs; it does not inspect AST or HIR. The type
-checker consumes name-resolution results and AST, builds these terms, and
-separates solving inference variables from checking requirements. Unification
-binds only inference variables. A relation involving rigid generic parameters
+requirements, and opaque origin IDs. The type checker consumes name-resolution
+results and AST, builds these solver inputs, and separates solving inference
+variables from checking requirements. Unification binds only inference
+variables. A relation involving rigid generic parameters
 is retained as a typed constraint with its originating source span. Integer
 requirements can default an otherwise unconstrained inference variable;
 pointer and equality-comparability requirements cannot be defaulted. An
@@ -296,17 +294,56 @@ unresolved required inference variable is reported before verified HIR is
 produced. Defaulting and inference failure follow
 [Type Inference](semantic.md#type-inference).
 
+Integer primitive range metadata supplies lossless conversion and common-type
+selection. The solver distinguishes type equations from directional conversion
+requirements. An unresolved operand may receive the other operand's type as
+context; independently known operand types retain their identities. The type
+graph represents symbolic common types as `Common` nodes with canonical
+operand IDs. Interning flattens nested common types, combines known integer
+ranges, and sorts and deduplicates operands. Repeated joins therefore retain
+one identity during recursive constraint propagation. Substitution normalizes
+these nodes using the same type-selection operation used during checking,
+and propagates any remaining `Convertible` and operator requirements.
+
+After inference and defaulting, the solver checks type computations before
+validating requirements that consume them. A concrete `Common` that remains
+after normalization represents `NoCommonType`; the error carries that
+computation's operand terms and origin ID. Traversal checks nested computations
+first and suppresses requirement errors caused by their failure. Symbolic
+computations remain attached to their unresolved requirements. MIR constraint
+verification applies the same failure-before-predicate ordering after concrete
+substitution.
+
+Expression analysis maps opaque solver origin IDs to full source spans.
+Instantiating and propagating a callee requirement preserves its originating
+span, including the source file. Diagnostics render the substituted operand
+types at that source operation. Shared failure diagnostics distinguish an
+undefined type computation from a valid type that fails an operator requirement.
+
+Type checking records each accepted implicit conversion's source and target
+types. HIR construction materializes integer conversions as `Convert` and
+array-pointer conversions as `ArrayToSlice`. Binary operations consume operands
+of their checked common type; shifts retain independent operand types.
+Monomorphization substitutes types in both conversions and operations. Concrete
+verification requires resolved common types and satisfied conversion
+requirements before LLVM lowering consumes these operations.
+
+This representation preserves generic parameter independence while allowing an
+operation's result type to depend on several parameters. Keeping the type
+calculation in the canonical graph gives local inference and specialization
+one shared rule for selecting the result.
+
 The type checker revisits constraints when expression information grows, such
 as when field or method lookup reveals additional types. It then records
 remaining generic constraints on their owning HIR function. HIR verification
 checks that each constraint has valid type references, the required operands,
 and a dependency on one of that function's generic parameters. HIR-to-MIR
-lowering copies these records and their source spans; later phases do not
-reconstruct constraints by parsing operator spellings.
+lowering preserves these typed records and their source spans for subsequent
+substitution and verification.
 
 Generic function bodies are analyzed before non-generic callers. The checker
 repeatedly analyzes generic function bodies until the set of recorded
-constraints reaches a fixed point.
+type constraints reaches a fixed point.
 
 Constraints discovered in a generic callee's body are propagated to its
 callers, regardless of source declaration order. Only new, deduplicated
@@ -316,19 +353,112 @@ an expression occurs after this local propagation and constraint solving, as
 specified in [Type Inference](semantic.md#type-inference).
 
 Declared generic parameters remain symbolic and have identities determined by
-their owner and parameter index. They are not unsolved inference variables.
-The HIR builder reads AST and checked annotations, without copying AST node
-kinds or child containers. Its semantic fields record operations, operands,
-declarations, canonical types, and resolved substitutions.
+their owner and parameter index. Inference variables have a separate identity
+domain and are resolved during checking. The HIR builder translates AST and
+checked annotations into semantic operations, operands, declarations, canonical
+types, and resolved substitutions.
 
-The type checker binds `Self` to the method owner in method signatures and
-bodies. It passes the checked types to HIR construction; HIR type interning
-does not infer a binding from the function currently being lowered. Structure
-literal checking likewise identifies each initialized field declaration. HIR
-construction uses those identities directly, including for generic instances
-and structures with no fields.
+The type checker resolves `Self` to the method owner in method signatures and
+bodies. HIR construction receives the resulting canonical types and preserves
+their established identities. Structure literal checking likewise resolves
+initialized field declarations for HIR construction, including generic
+instances and empty structures.
 
-HIR construction consumes AST and produces a representation independent of AST node kinds and containers. HIR records source spans for diagnostics but retains no AST node, AST pointer, or AST-specific child structure.
+#### Rationale: Inference and Generic Requirements
+
+Inference variables represent choices that checking can solve; declared
+parameters represent inputs to every legal instance of a generic definition.
+Keeping their identities separate allows a relation such as `Equal(T, E)` to
+be recorded while preserving both parameters. Concrete substitution can then
+establish the relation, including when both arguments are `i32`.
+
+Constraint propagation to a fixed point makes checking independent of
+declaration order, including calls through several generic functions. The
+cost is repeated analysis as requirements become available. Deduplication
+limits repeated work, and a worklist may restrict reanalysis to affected
+callers while preserving the same result.
+
+### Array and Constant Generic Representation
+
+The parser represents a bracket application by its base and written arguments.
+Name resolution and type checking determine whether it denotes indexing or
+generic application. The checked annotation supplies HIR with the resolved
+reference or index operation. This contract applies uniformly to
+`items[0].len`, `Factory[3].make()`, and `sizeof(Buffer[3])`.
+Generic argument syntax is separate from type syntax; an ambiguous argument
+retains both type and expression parses for semantic analysis. Pointer and
+array syntax each own one element type. Checked type annotations contain only
+TypeIds, while a separate table contains checked generic arguments.
+An omitted array length records the written `_` marker only. Literal counts
+and initializer types determine its length during type checking.
+
+Each checked generic parameter owns its symbol, kind, and optional bound.
+Functions, named types, interfaces, and effects use the ordered argument
+representation defined under [HIR Types](#types).
+`GenericBindings` holds separate type and constant substitutions. Type
+substitution, member instantiation, layout-query substitution, and
+monomorphization consume the same bindings.
+
+Type checking generates structural equations over type terms and generic
+arguments; `TypeSolver` unifies their type components. `ConstantSolver` binds
+value inference variables with an occurs check, reconciles repeated
+occurrences, and retains symbolic equations.
+Declared parameters remain rigid. Compound constant expressions are evaluated
+after substitution rather than inverted to infer their operands. Compatibility
+equations permit pointer-to-array to slice conversion when the expected type
+is a slice; equality equations do not imply that conversion.
+
+`constant_evaluator` owns compile-time arithmetic and Boolean evaluation.
+Checked expressions carry resolved `ScalarOperator` values and integer-domain
+information. Contextual conversion checks representability; explicit integer
+conversion truncates. Substitution preserves the domain of an argument's
+expression before checking or converting its resulting value. Layout queries
+carry TypeIds and use the compiler's independent storage-layout module. The
+supported 64-bit targets share pointer width and the storage layout facts
+consumed by this module; backend ABI argument classification remains separate
+from object layout.
+
+Dependent constant obligations retain their generating source spans on the
+function template. Reachable specialization substitutes and discharges those
+obligations, including those introduced by calls in the specialized body.
+Constant-obligation validation follows concrete call edges. The generic-body
+fixed point propagates type constraints, while instance collection applies
+its recursion and resource limits to value-changing specializations. Invalid or
+unresolved concrete obligations stop emission. Concrete MIR validation also
+walks nested types and validates constant argument bounds and complete layouts,
+including parameterized fields that were symbolic at declaration time.
+
+HIR makes array construction and pointer-to-array to slice conversion explicit.
+An ordinary array `.len` is a constant with an optional base-evaluation operand;
+a location base is formed without reading its elements. In a constant context
+only the checked length remains. MIR uses ordinary aggregate slots, projections,
+reads, and writes for array storage. Index checks preserve the integer index's
+width and reject negative or out-of-range values before accessing storage.
+The backend consumes concrete lengths, emits inline LLVM arrays and counted
+loops for element comparison and formatting, and never substitutes an invalid
+or unresolved length with zero. Array copies use aggregate value semantics;
+array-to-slice conversion creates a non-owning pointer/length descriptor.
+
+#### Rationale: Constant Arguments and Evaluation
+
+Tagged type and constant arguments express their different substitution and
+validation rules directly. Type arguments participate in type equivalence;
+constant arguments carry integer or Boolean values, with arithmetic domains
+and representability obligations for integers. Separate solver domains preserve these rules
+while structural matching connects them through types such as `[N]T`.
+
+Direct matching implements the language's inference boundary predictably.
+Solving a compound expression backward would require choosing among possibly
+multiple values, especially with wrapping integer arithmetic. Retaining the
+expression as an obligation lets explicit arguments and other signature
+positions determine the value before validation.
+
+Compiler-owned `BigInt` values and a shared constant evaluator keep exact
+arithmetic available to parsing, checking, and specialization independently of
+LLVM. Checked integer domains determine when to apply representability checks
+or truncation. The independent storage-layout module extends that separation
+to compile-time layout queries; its target layout rules must remain consistent
+with the backend's object layouts.
 
 ### HIR Contents
 
@@ -366,7 +496,9 @@ finite-layout check after substitution.
 
 #### Types
 
-HIR uses canonical type identities. A type record contains its kind, name, type arguments, underlying type when applicable, fields or variants, and source declaration.
+HIR uses canonical type identities. A type record contains its kind, name,
+ordered generic arguments, underlying type when applicable, fields or
+variants, and source declaration.
 
 HIR preserves the language type forms:
 
@@ -381,7 +513,9 @@ HIR preserves the language type forms:
 - structure and enum instances whose arguments are canonical generic
   arguments, possibly symbolic.
 
-HIR does not infer a type again. Every expression, parameter, local, field, variant payload, function result, and operation result stores a canonical `TypeId`.
+Every HIR expression, parameter, local, field, variant payload, function
+result, and operation result stores the canonical `TypeId` established by
+type checking.
 
 Each parameterized named type, interface constraint, or effect has a distinct
 canonical identity for each ordered generic-argument sequence, including
@@ -394,35 +528,30 @@ identities remain distinct even when operation signatures coincide.
 Generic parameters have a checked kind. Their argument representation is:
 
 ```text
-GenericArgument = Type(TypeId) | Constant(ConstValue) | Effects(EffectSetId)
+GenericArgument = Type(TypeId) | Constant(ConstantExpression)
 ```
 
-`ConstValue` is a typed Boolean or integer value. A concrete value is
-normalized; a symbolic value is a well-kinded constant expression over
-declared constant parameters. Integer expressions retain their integer type
-and Boolean expressions retain `bool`. Constant values are not TypeIds.
+`ConstantExpression` represents an integer or Boolean compile-time expression.
+Evaluation produces `CompileTimeValue`, a tagged integer/Boolean value. A
+concrete value is normalized; a symbolic value is a well-kinded constant
+expression over declared constant parameters. Integer expressions retain
+their integer type and Boolean expressions retain `bool`.
 Constant-expression evaluation is performed by semantic analysis using checked
-parameter kinds and retained source spans; MIR and LLVM do not reinterpret
-source spelling. A fixed-size array type identity includes its element TypeId
+parameter kinds and retained source spans. MIR and LLVM consume the checked
+argument variants. A fixed-size array type identity includes its element TypeId
 and normalized or symbolic integer length. Substitution and type equivalence
 compare normalized lengths as well as element types.
 
-Generic inference matches the checked signature structurally. A direct
-constant parameter in a generic argument or array-length position can be
-bound to the corresponding concrete value. Repeated occurrences must agree.
-The checker does not solve equations backward through arithmetic expressions;
-it records dependent equality and validates it after substitution. It also
-does not inspect a function body or runtime argument values to infer a
-constant. Type inference variables and integer or Boolean value variables remain
-separate throughout constraint generation, solving, and validation.
+The solver organization is described in
+[Array and Constant Generic Representation](#array-and-constant-generic-representation);
+inference follows [Generic Argument Inference](semantic.md#generic-argument-inference).
 
-An effect set is canonicalized by resolved effect identities and canonical
-arguments: duplicates are removed and order does not change its identity.
-Symbolic sets also record declared effect-set parameters. Substitution
-normalizes unions again. The empty set has a canonical identity. Effect-set
-parameters and arguments are never encoded as value TypeIds. Every generic
-reference records the complete ordered argument list, even when no parameter
-or result type mentions one of the arguments.
+An effect set has an order-independent canonical identity derived from its
+distinct resolved effects and their canonical arguments. Symbolic sets also
+record declared effect-set parameters. Substitution normalizes unions again,
+including the empty set. Effect-set identities are separate from value
+TypeIds. Every generic reference records its complete ordered argument list,
+including arguments absent from parameter and result types.
 
 Generic function and method declarations retain their parameter kinds,
 constraints, symbolic constant expressions, and typed bodies in HIR. Type
@@ -445,14 +574,12 @@ The checker determines source categories; HIR normalization preserves them and
 assigns categories to inserted semantic operations. `Location(path)` identifies
 a location; `Read(location, type)` copies its stored value and has category
 `Value` on normal completion. Taking an address does not perform this read.
-An operation whose evaluation cannot complete normally has category `Never`.
 
 Initialization, assignment, parameter passing, payload binding, and return
 copy values according to [Values and storage](semantic.md#values-and-storage).
 A Location in a value position receives an explicit `Read`. Copying is the
-sole value-transfer rule and requires no per-operation mode field.
-Direct LLVM arguments, `byval`, and `sret` are later ABI choices, not value
-categories or additional source transfer semantics.
+value-transfer rule shared by these operations. Later ABI preparation selects
+direct LLVM arguments, `byval`, or `sret` to implement that copy semantics.
 
 #### Expressions
 
@@ -497,11 +624,11 @@ CallTarget = Direct(FunctionId, generic_arguments)
 `Requirement` names a resolved interface method requirement and its checked
 satisfaction obligation. It is used when the implementation depends on a
 declared type parameter. Instantiation substitutes the recorded obligation
-and materializes its implementing method; it does not look up source spelling.
+and materializes the method selected by its satisfaction relation.
 `Indirect` evaluates a typed function value once before the arguments and
-uses that value's checked signature and exposed effect bound. No target
-retains an AST callee. `FunctionValue` takes a Direct or Requirement target,
-with all generic arguments supplied; it captures no receiver or handler.
+uses that value's checked signature and exposed effect bound. These target
+variants contain the complete semantic callee representation. `FunctionValue`
+takes a Direct or Requirement target and captures no receiver or handler.
 
 The call signature records substituted parameter and result types, variadic
 status, and the exposed algebraic effect set. Compatibility of a function
@@ -519,18 +646,18 @@ HIRArgument {
 ```
 
 An argument produces a Value of the parameter type on normal completion.
-A Never operand terminates that evaluation path before invocation and needs
-no fabricated argument value. Variadic source arguments become one
-`PackArguments` operand of type `[]T` for the final parameter; the signature
+A Never operand terminates that evaluation path before invocation. Variadic
+source arguments become one `PackArguments` operand of type `[]T` for the final
+parameter; the signature
 retains the source variadic flag for interface and function-type matching.
 The pack's elements are evaluated and copied in order. Its backing temporary
 lasts through the complete call, including synchronous effect suspension.
 
 Method calls use the same target and argument representation as ordinary
 function calls. Method ownership is a declaration fact used for lookup and
-interface checks, not a distinct call target. Implicit address-taking occurs
-only for the value-form selector call and is explicit as an `AddressOf`
-argument before verification.
+interface checks. The resulting method uses an ordinary resolved call target.
+Implicit address-taking occurs only for the value-form selector call and is
+explicit as an `AddressOf` argument before verification.
 
 ### Syntax Normalization
 
@@ -558,11 +685,11 @@ Local(name=x, type=T, initializer=expression)
 The checker supplies `T`, applying the default integer type `i32` when no
 context selects another type under [Integer Constants](integer-constants.md).
 HIR construction inserts a Read if the initializer is a location.
-The parser does not infer `T`.
+The parser records the written declaration; type checking supplies its type.
 
 For `var x T`, HIR records a local with its resolved type and no initializer.
 For `var x [_]T = initializer`, type checking resolves the array type from the
-initializer and HIR stores that type without the inference marker. Initialization
+initializer and HIR stores the resolved type. Initialization
 state analysis follows [Undefined Behavior and Optimization](undefined-behavior-and-optimization.md);
 array type and length inference rules are in [Fixed-Size Arrays](fixed-arrays.md).
 
@@ -595,11 +722,11 @@ structure literal does not become an addressable base through method-call
 normalization; `(&T{}).method()` contains an explicit address-of operation.
 The checker establishes argument compatibility before HIR construction; HIR
 verification confirms that normalization preserves the checked signature.
-Method calls contain no separate receiver operand or receiver mode.
+The receiver is the first ordinary call argument.
 The type-qualified form obtains generic method arguments from the owner type;
-the instance form obtains them from the base type. Both record the substituted
-argument and result types and complete generic arguments on the same resolved
-function call. A call through a symbolic interface constraint instead records
+the instance form obtains them from the base type. Both use the resolved call
+representation defined under [Expressions](#expressions).
+A call through a symbolic interface constraint instead records
 a Requirement target with the same explicit argument rules.
 
 #### Enum Pattern Normalization
@@ -633,12 +760,14 @@ access obligation even in `&*p`, as required by
 must not erase this obligation before applying the selected checking mode.
 Intrinsics are recognized from resolved core declarations, including when a
 source declaration shadows the same spelling.
+
 For `&T{...}`, HIR initializes a temporary `T` location and applies
 `AddressOf` to that location. The temporary is live through the innermost
 enclosing lexical block, including later statements in that block. If that
 block is a loop body, its lifetime ends with the current iteration. No
 implicit heap allocation is introduced. A zero-sized literal has a logical
 temporary object even when its representation requires no object bytes.
+
 For `&[N]T{...}`, HIR similarly initializes an array temporary location and
 applies `AddressOf`; the array literal's elements are evaluated once in source
 order. A subsequent checked conversion from `*[N]T` to `[]T` constructs a
@@ -671,17 +800,17 @@ by a type alias, or written explicitly as in `Option[Item].Some(value)`.
 
 `[]T(pointer, length)` becomes ConstructSlice with two value operands of types
 `*T` and `usize`, evaluated in that order. A checked implicit conversion from
-`*[N]T` to `[]T` is also made explicit in HIR as construction of a slice view
-with the array base address and length `N`; it does not load or copy the array.
-The resulting slice retains its pointer, length, and storage obligations;
-construction performs no allocation or initialization. Slice `.ptr` and
-`.len` resolve to canonical field records.
-Fixed-array `.len` is resolved from the checked array TypeId and produces its
-normalized or symbolic length as `usize`; it is not a field projection and
-does not load the array storage. In an ordinary expression context its base
-expression is evaluated once, while a location base is formed without reading
-its value. In a constant-expression context the base is typechecked but not
-evaluated or emitted. Slice `.len` remains a runtime descriptor-field read.
+`*[N]T` to `[]T` constructs a descriptor using the array base address and
+length `N`. Both forms create a view over existing storage and retain its
+access and lifetime obligations. Construction performs no backing-storage
+allocation, read, initialization, or copy. Slice `.ptr` and `.len` resolve to
+canonical descriptor-field reads.
+
+Fixed-array `.len` produces the checked array type's normalized or symbolic
+length as a `usize` constant. In an ordinary expression context the base is
+evaluated once; a location base is formed without reading its stored value.
+In a constant-expression context the base is typechecked but not evaluated
+or emitted. The length itself is obtained from the type in both contexts.
 Indexing uses the LocationPath index projection below, including its bounds
 check and zero-sized-element rules.
 
@@ -693,15 +822,11 @@ retains its logical length without dereferenceable element storage. Packing
 does not invoke Alloc.
 
 `sizeof(T)` and `alignof(T)` become TypeSize and TypeAlignment whose operand is
-the checked TypeId, not a runtime expression. Their result is `usize`.
-Generic queries remain symbolic until target layout is available during
-concrete preparation. Fixed-array `.len` becomes a typed `usize` constant from
-the checked array type's normalized or symbolic length; it is not a field
-projection or runtime memory operation. In a constant-expression context its
-base is typechecked but not emitted. In an ordinary expression context the
-base's effects are preserved without loading array storage for the length
-query. `ptr_cast` becomes a checked pointer Convert that preserves address and
-provenance and establishes no pointee-validity proof.
+the checked TypeId. Their result is `usize`. Generic queries remain symbolic
+until target layout is available during concrete preparation.
+
+`ptr_cast` becomes a checked pointer Convert that preserves address and
+provenance; it establishes no pointee-validity proof.
 
 Allocation calls remain ordinary calls to library functions and Perform
 operations for the resolved Alloc effect. Native allocation and release appear
@@ -709,7 +834,10 @@ as calls to resolved external declarations in the selected implementation.
 
 #### Location Structure
 
-`Location` is the value category defined in [Value Categories](#value-categories). Every expression with category `Location` carries a `LocationPath`. The path identifies storage and is not itself the stored value. Its structure is a root followed by a projection chain:
+`Location` is the value category defined in [Value Categories](#value-categories).
+Every expression with category `Location` carries a `LocationPath` identifying
+storage. Reading that storage is an explicit `Read` operation. A path consists
+of a root followed by a projection chain:
 
 ```text
 LocationPath {
@@ -736,11 +864,10 @@ root. Materializing this root does not change the value category of a bare
 structure literal or make it eligible for method-call auto-addressing.
 
 `Read` and `AddressOf` take a Location expression; Assign has the same
-destination requirement. A Read produces a value, never another Location.
-All root initializers, pointer values, and indices are semantic operands, not
-AST selectors. Selecting a field through multiple pointer levels inserts the
-necessary intermediate pointer reads and indirect roots in HIR, so MIR does
-not decide how many implicit dereferences source spelling requires.
+destination requirement. A Read produces a Value. Root initializers, pointer
+values, and indices are typed semantic operands. HIR expands field selection
+through multiple pointer levels into explicit intermediate pointer reads and
+indirect roots; MIR lowers that checked sequence.
 
 An index projection accepts a slice and a checked integer index and identifies
 an element location. It retains the bounds obligation and the slice's
@@ -774,8 +901,8 @@ type Never can omit the result. MatchEnum evaluates its enum value once,
 selects an exhaustive case by resolved variant identity, copies the selected
 payload into a case-local binding when needed, and evaluates that case's
 result expression. All normally completing cases produce its result type;
-Never cases contribute no result. These are structured semantic expressions,
-not nested AST statement containers.
+Never cases contribute no result. These structured semantic expressions have
+typed operands and explicit control-flow semantics.
 
 #### Effects and Handlers
 
@@ -788,26 +915,24 @@ implementation is known.
 Handle records handler entry expressions in evaluation order, the body,
 handler-scope identity, and checked bindings from effect instances to entries
 and handler operation specializations. Entries are evaluated once under the
-outer environment and become active together. No body operation may execute
-before all entries are ready. If the provider comes from a caller, HIR records
-an effect-context requirement instead of inventing a local binding.
+outer environment and become active together before body evaluation begins.
+A provider supplied by a caller is represented by an effect-context
+requirement.
 
 A handler specialization identifies the handler declaration, receiver type,
 selected effect and operation arguments, operation result type, and enclosing
 Handle result type R. Type checking establishes its body in that context,
 symbolically where these types contain declared parameters. A use that needs
 another R is a distinct checked specialization. Unselected handler syntax does
-not stand for a universally checked function body. These specializations have
-stable identities; later stages consume their checked bodies and never
-re-read the handler AST to choose semantics.
+not stand for a universally checked function body. Later stages consume each
+specialization's checked body through its stable identity.
 
-Type checking solves R from the expected Handle type, the body's normal
-result, and the selected handlers' normal results. A Never body contributes
-no normal result constraint and does not make the Handle itself Never when a
-handler can complete it. Handler returns retain their checked handler
-boundary; the invocation supplies the dynamic handling boundary. Repeated or
-recursive invocations of one specialization must remain distinguishable even
-when they share the same handling delimiter.
+Type checking solves R from the expected Handle type and the normal results
+of the body and selected handlers. A Never body contributes no normal result
+constraint; a normally completing handler can still supply R. Handler returns
+retain their checked handler boundary; the invocation supplies the dynamic
+handling boundary. Repeated or recursive invocations of one specialization
+must remain distinguishable even when they share the same handling delimiter.
 
 Resume refers to the current handler invocation's continuation identity. Its
 operand has the operation result type (unit for `resume()`); its normally
@@ -834,7 +959,7 @@ Its result type is fixed by [Print](print.md).
 
 ### Statements
 
-HIR statements contain semantic operands and structured bodies, without AST statement kinds or source expression containers:
+HIR statements contain semantic operands and structured bodies:
 
 ```text
 Local(name, declaration, initializer)
@@ -858,12 +983,13 @@ abandons that invocation's suspended computation and supplies its boundary's R;
 it does not return a value from the function that performed the operation. A
 test assertion failure is represented by the `Perform` of
 `std/testing.Failure.fail()` and the generated test handler's non-resuming
-completion; it does not require a distinct statement kind.
+completion.
+
 Unit returns carry a unit value. Initialization is tracked for each local and
 addressable aggregate subobject. A read must be statically proven initialized
 or guarded by a runtime check in `-check-unsafe` mode. Control-flow joins retain
-only facts true on every reachable incoming path; uncertain reads may require
-runtime checks. This does not require a runtime flag for every local.
+only facts true on every reachable incoming path. Runtime tracking is needed
+only where static analysis leaves a required initialization check unresolved.
 
 ### HIR Verification
 
@@ -887,8 +1013,10 @@ It verifies:
   inserted Reads and variadic packs preserve source copy and evaluation rules;
 - every function-value conversion preserves parameter/result types and only
   widens the exposed effect bound as allowed by the semantic rules;
-- slice construction, indices, packs, and layout queries have the required
-  operand types and retain bounds, lifetime, and symbolic layout obligations;
+- slice construction has a slice result, a pointer to its element type, and a
+  `usize` length after alias normalization; indices, packs, and layout queries
+  have the required operand types, and all retain their bounds, lifetime, and
+  symbolic layout obligations;
 - Sequence and MatchEnum preserve result types, exhaustive variants, and
   propagation targets, with no normal value manufactured for Never;
 - Perform, Handle, and Resume reference checked operations, specializations,
@@ -908,8 +1036,6 @@ It verifies:
 - synthetic scopes and origins preserve source lifetime and diagnostic
   boundaries instead of changing them during normalization;
 
-Verification failure prevents subsequent compilation.
-
 ### HIR API
 
 The compiler exposes these internal interfaces:
@@ -919,17 +1045,21 @@ HIRResult analyze_to_hir(const SourceFiles&);
 VerificationResult verify_hir(HIRProgram);
 ```
 
-`HIRResult` contains either a complete `HIRProgram` or translation and type-checking diagnostics. The caller passes a successful result's program to `verify_hir`. `VerificationResult` contains either `VerifiedHIR` or HIR contract diagnostics. `VerifiedHIR` owns the verified program, has no public constructor, and can be created only by `verify_hir`. Neither interface exposes backend objects.
-
-The verifier runs in every build configuration. It is a required compiler phase and cannot be disabled by a command-line option or build mode.
+`HIRResult` contains either a complete `HIRProgram` or translation and
+type-checking diagnostics. The caller passes a successful result's program to
+`verify_hir`. `VerificationResult` contains either `VerifiedHIR` or HIR contract
+diagnostics. `VerifiedHIR` owns the verified program and is constructed
+exclusively by `verify_hir`. These interfaces use only source, HIR, and
+diagnostic types.
 
 ## MIR
 
 Ryo MIR is the typed control-flow representation between verified HIR and LLVM.
 It records evaluation order, storage, copies, control-flow edges, and analysis
-facts. It contains no nested expression tree, source name resolution, or type
-inference. A template may use declared symbolic parameters; a concrete instance
-contains their substitutions. Both use the same operation contracts.
+facts as typed instructions with explicit operands. Name and type identities
+come from verified HIR. A template may use declared symbolic parameters; a
+concrete instance contains their substitutions. Both use the same operation
+contracts.
 
 ### Function and Control-Flow Representation
 
@@ -945,10 +1075,10 @@ precede and dominate every reachable use, including uses inside storage
 address operands and terminators. MIR uses explicit temporary Slots for values
 merged across branches or loop iterations: each incoming normal path
 initializes the Slot before the join reads it. A Never path contributes no
-value and no incoming normal edge. This does not depend on LLVM phi nodes;
-LLVM may subsequently promote those Slots to SSA.
+value and no incoming normal edge. LLVM may subsequently promote merge Slots
+to SSA.
 
-A Slot is a storage path, not a renamed HIR LocationPath:
+A Slot is a storage path whose root and projections use evaluated operands:
 
 ```text
 Slot {
@@ -964,10 +1094,9 @@ Slot {
 ```
 
 HIR root and index expressions are evaluated to SSA operands before creating
-the Slot path. Each pointer dereference creates an indirect root; MIR does not
-also encode the same access as a dereference projection. A slice_element root
-retains both the evaluated slice and index, its bounds obligation, and its
-zero-sized-element semantics. Accessing a pointer or another slice stored in
+the Slot path. Each pointer dereference is represented by an indirect root.
+A slice_element root retains both the evaluated slice and index, its bounds
+obligation, and its zero-sized-element semantics. Accessing a pointer or another slice stored in
 one path requires an explicit read before forming the next path. Field and
 variant projections are checked against the preceding type.
 
@@ -991,7 +1120,7 @@ MIR instructions cover constants, function values, reads, initialization,
 assignment, addresses, structure/enum/slice construction, variadic storage,
 layout queries, conversions, scalar operators, calls, Perform, handler-region
 entry/exit, Resume, and Print. Each instruction carries typed operand IDs,
-result IDs, semantic operation identity, and source origins. Only explicit
+result IDs, and semantic operation identity. Only explicit
 initialization and assignment instructions carry storage destinations; reading
 an enum payload and initializing its pattern binding are separate operations.
 Calls retain their checked signature, complete generic
@@ -1016,14 +1145,29 @@ the corresponding concrete exit. Panic has no operands or normal successor;
 Abort represents a runtime-fatal path. Unreachable requires a structural or
 verified semantic reason and cannot replace an unresolved proof obligation.
 
+#### Rationale: Explicit Storage and Lifetime
+
+Merge Slots let MIR express branch results, initialization, and addressable
+storage using the same read/write operations. This simplifies control-flow
+lowering and allows storage to remain explicit across effect suspension.
+The tradeoff is additional temporary storage in initial MIR; LLVM promotion
+can recover SSA values where addresses and lifetimes permit it.
+
+Scope identities and storage roots distinguish a path's availability from
+the lifetime of its referent. Scope depth alone loses the distinction between
+sibling scopes. Likewise, one allocation per source expression is insufficient
+when repeated address-taken temporaries remain live together. Explicit
+identities support lifetime analysis and permit storage reuse when it preserves
+observable addresses.
+
 ### HIR-to-MIR Lowering
 
 Lowering produces one template for each checked ordinary body and handler
 specialization. A non-generic body is a template with no generic arguments.
 External declarations retain signatures but have no CFG. Lowering preserves
 resolved declarations, substitutions, semantic copy rules, effect environments,
-lexical scopes, propagation boundaries, and source origins. It does not
-repeat method selection, intrinsic recognition, or source type checking.
+lexical scopes and propagation boundaries. Checked method
+targets, intrinsic identities, and types are inputs to this translation.
 
 1. Establish parameter, local, return, and temporary storage and lexical scope
    records. Storage initialization remains at the source evaluation point.
@@ -1054,9 +1198,9 @@ repeat method selection, intrinsic recognition, or source type checking.
    normal successors and suspension semantics for continuation preparation.
    Record the Handle's typed result destination and exit independently of the
    body's normal successor: a handler can supply R even when the body has no
-   normal exit. Do not fabricate a body result to keep this exit reachable.
-9. Preserve source origins and source lifetime boundaries on all generated
-   instructions, scopes, and edges.
+   normal exit. Such an exit receives its result through handler completion.
+9. Attach origins to generated instructions, scopes, and edges according to
+   [Source Mapping](#source-mapping), preserving source lifetime boundaries.
 
 Variadic packing initializes temporary elements in argument order and supplies
 one slice value to the final parameter. Its storage remains live until the
@@ -1073,35 +1217,35 @@ properties remain explicit. Generic validation must establish definition
 legality without relying on a future caller to provide missing source types
 or undeclared constraints.
 
-The compiler first verifies each template's structure, then analyzes the
-program's template dependency graph. Effect and pointer summaries are computed
-to a conservative fixed point over recursive components; resume-count analysis
-also iterates over loops. Summaries are cached per checked template context,
-not recomputed from scratch for each concrete instantiation. Iteration may use
-sound widening to terminate. An unknown result remains unknown rather than
-becoming a positive proof.
+`verify_generic_mir` validates each template's structure. Generic MIR analysis
+then traverses the template dependency graph, computing effect and pointer
+summaries to a conservative fixed point over recursive components. Resume-count
+analysis also iterates over loops. Summaries are cached per checked template
+context and reused by concrete instantiations through substitution and
+validation. Iteration may use sound widening to terminate. An unknown result
+remains unknown rather than becoming a positive proof.
 
 Instance collection proceeds as follows:
 
 1. Start from the selected program entry or test entries and explicitly
    required compiler-generated support. Follow reachable direct calls,
-   FunctionValue references, and selected handler specializations. An indirect
-   call does not justify dropping the bodies referenced by function values.
+   FunctionValue references, and selected handler specializations. FunctionValue
+   references retain their target bodies for indirect invocation.
 2. Substitute the caller's already recorded generic arguments into the
    callee's recorded arguments. Normalize types, constants, and effect sets. Resolve a
    Requirement target using its recorded satisfaction relation and canonical
-   substitutions. Do not infer arguments from a source signature or name.
+   substitutions.
 3. Use `(TemplateId, ordered canonical GenericArguments)` as the instance key.
    The key includes normalized constant values as well as TypeIds and effect
-   identities; values with different kinds or values never share an instance.
+   identities, distinguishing arguments by both kind and value.
    Ordinary body templates are identified by FunctionId. A checked handler
    template additionally identifies its declaration, receiver, effect/operation
    context, and enclosing result type; symbolic parts are substituted in the
    key. Runtime receiver values are operands, not specialization keys.
 4. Reserve the key before expanding the body. Substitute types, constants, and effect sets,
    method targets, and summary facts, remap local IDs, and enqueue newly
-   referenced bodies. External declarations resolve to their recorded symbol
-   and ABI signature without inventing a body.
+   referenced bodies. External declarations resolve directly to their recorded
+   symbol and ABI signature.
 5. Validate summary assumptions, resolve concrete type layouts and layout
    queries, prepare continuation frames and generated helpers, and classify
    all ordinary, indirect, handler, helper, and external call ABIs.
@@ -1110,17 +1254,16 @@ Instance collection proceeds as follows:
 The cache is scoped to a target configuration and compiler invocation.
 Persistent caches must additionally distinguish target, checking options,
 compiler contract version, and dependencies that affect their facts. Generated
-helpers have identities derived from the concrete instance, helper role, and
-source operation/handler site, so incompatible frames or signatures cannot
-share a helper accidentally.
+helpers are keyed by the concrete instance, helper role, and source
+operation/handler site. Helper reuse requires matching frame layouts and
+signatures.
 
-Reserving a key handles recursion with the same key. It does not stop growing
-sequences such as `grow[T]` calling `grow[*T]`. Collection enforces finite,
-deterministic limits on active instantiation depth and total instances;
-exceeding either produces a compilation diagnostic containing the applicable
-limit and instantiation chain. These implementation resource limits do not
-make an ill-typed generic definition valid. The source-level compilation rule
-is described in [Constraint Validation](semantic.md#constraint-validation).
+Reserving a key handles recursion with the same key. Expanding sequences such
+as `grow[T]` calling `grow[*T]` are bounded by finite, deterministic limits on
+active instantiation depth and total instances. Exceeding either limit produces
+a compilation diagnostic containing the limit and instantiation chain.
+Definition validity is checked independently under
+[Constraint Validation](semantic.md#constraint-validation).
 
 When a generic function instance is created, monomorphization substitutes its
 ordered type and constant arguments into every recorded constraint as well as
@@ -1131,19 +1274,35 @@ are normalized after substitution. A constraint that still contains a type or
 constant parameter remains conditional while the enclosing template is being
 checked.
 For a concrete instance, MIR verification checks equality after alias
-normalization, integer and pointer requirements, and equality support. A
+normalization, lossless conversions, integer and pointer requirements, and equality support. A
 failed check is diagnosed at the retained source span. Verification does not
 infer a replacement type, reinterpret source syntax, or discard a constraint;
 only verified concrete instances proceed to LLVM lowering.
 
-Generic analysis does not choose target layout or ABI. Concrete preparation
-validates conditional facts and performs the representation-dependent work
-that the symbolic phase explicitly deferred. It never repairs an invalid
-source definition or repeats name resolution.
+Generic analysis establishes symbolic facts under declared constraints.
+Concrete preparation substitutes those facts, validates their conditions, and
+resolves the deferred target layout and ABI decisions. Invalid source
+definitions remain compilation errors.
+
+#### Rationale: Template Analysis and Concrete Preparation
+
+Checking templates establishes reusable facts before instance collection.
+This avoids repeating source-level name resolution and constraint generation
+for every argument sequence. Concrete preparation supplies the information
+needed for layout, method materialization, and ABI classification, while
+conditional summaries retain the assumptions that each instance must validate.
+
+Canonical instance keys let equivalent argument expressions share generated
+code. Reserving a key before expanding its body handles recursive references
+to that instance. Recursion that changes arguments creates new keys, so finite
+resource limits provide a bounded compilation failure with an instantiation
+chain. Constant obligations follow these concrete edges because expanding
+value-changing calls into a template's constraint set can itself generate an
+unbounded sequence of requirements.
 
 ### Analysis Facts
 
-Analysis facts are annotations on MIR and summaries, not additional IR layers.
+MIR annotations and per-template summaries store analysis facts.
 Each summary records its template context, symbolic parameters, assumptions,
 results, outstanding proof obligations, and the operation/scope IDs to which
 those facts apply. A reusable unconditional fact must hold for every legal
@@ -1174,23 +1333,23 @@ supported by the analysis. Default mode can retain unproved pointer access
 obligations under the language UB contract. `-check-unsafe` requires proof of
 the access preconditions, after concrete layout discharges any deferred
 representation predicates; failure to prove them is a compile-time error.
-This distinction does not relax structural, type, initialization, effect-bound,
-or resume-count verification.
+Structural, type, initialization, effect-bound, and resume-count verification
+remain required in both modes.
 
 No control-flow edge inserts a source resource release. Ending a temporary
 lifetime or restoring internal handler state is distinct from calling Alloc.free.
 
 ### Handler and Continuation Preparation
 
-Generic CFG analysis verifies that no path resumes an invocation more than
-once and that continuation identities do not escape. It tracks zero, one,
-and more-than-one resume counts across joins and loops, including nested
-invocations with independent identities. Both zero and one are valid at a
-normal exit. A second resumption is invalid even on a path that later panics,
-loops forever, or exits nonlocally; checking only normal exits is insufficient.
-The right to resume is consumed on entry to Resume, before the suspended
-computation runs. A non-normal Resume completion has no normal successor.
-These results are part of the verified generic summary.
+#### Resume Analysis
+
+Generic CFG analysis implements the at-most-once and non-escape rules in
+[Handler execution](effect-system.md#handler-execution). It tracks zero, one,
+and more-than-one resume counts across joins, iterates over loops to a fixed
+point, and tracks nested invocations independently. The transfer function
+consumes the right to resume on entry to Resume. Analysis checks all reachable
+paths, including panic and nonlocal exits, and records its results in the
+verified generic summary.
 
 Summaries also record whether a checked handler can resume and whether it can
 normally return without resuming. These facts are tied to the specialization
@@ -1200,88 +1359,115 @@ not encode a promise that a continuation will be resumed. Summary recursion
 or an unknown fact cannot justify assuming that an effectful call returns
 normally or that its operation result has been initialized.
 
+#### Continuation Construction
+
 Concrete preparation identifies potentially suspending Perform operations and
 calls using their exposed bounds, splits their continuations, and computes the
 values, Slots, scope state, and handler environment live across each point.
 It creates typed stack frames and callback bodies with explicit state dispatch.
-The frames have the synchronous lifetime of the suspended invocation; nested
-and recursive invocations have distinct frame instances. Capturing a Slot's
-address must not move its live object or change its source lifetime.
 
 If preparation proves the selected handler cannot resume, it may eliminate
 that invocation's resume callback and state captured only for resumption.
 Argument evaluation and storage needed by the handler, its result, or other
 live invocations must remain. This optimization requires a proved provider
-selection and summary; source names and operation names do not establish that
-resumption is impossible. Mixed or unknown providers retain the machinery
+selection and summary. Mixed or unknown providers retain the machinery
 required for possible resumption.
 
-A known local provider becomes a direct call to a generated handler adapter.
-An unknown provider is read from the hidden context using the resolved effect
-identity and fixed dispatch layout; there is no source-name lookup or runtime
-registry. Both paths use the same invocation and continuation contract. The
-adapter supplies the operation arguments, receiver, continuation, and the
-checked result context to the selected handler specialization.
+#### Handler Dispatch and Environment Restoration
+
+Concrete preparation lowers a known local provider to a direct call to a
+handler adapter. For an unknown provider, it emits a hidden-context lookup
+using the resolved effect identity and fixed dispatch layout. The adapter
+supplies the operation arguments, receiver, continuation, and checked result
+context to the selected handler specialization.
 
 While that handler runs, its own binding is masked and sibling/outer bindings
 remain available as required by the recorded environment. Resume invokes the
-saved continuation under the suspended environment and, on normal completion,
-returns its R result to the handler. Non-tail resume preserves the handler's
-remaining computation. Tail-resume elimination is an optimization, not a
-semantic assumption.
+saved continuation under the suspended environment. Context restoration
+occurs on each actual exit, including forwarding through another handler and
+completion paths that bypass Resume. Internal restoration does not call user
+cleanup operations.
 
-Normal handler return after zero resumptions supplies R and abandons only
-that invocation's captured computation. No operation result is initialized
-on this path. Normal handler return after one resumption supplies the final
-R after the continuation has completed. The completion representation must
-distinguish a normal result delivered to a waiting Resume from a transfer
-that bypasses it. A nested handler return can normally complete an earlier
-resumption at the same delimiter, allowing that earlier handler's post-Resume
-code to execute. A transfer to an outer delimiter can instead discard that
-code. Routing uses dynamic invocation identities as well as checked source
-boundaries; a single cancellation flag or a jump to the outermost Handle exit
-cannot represent these cases.
+#### Completion Classification
+
+The completion representation implements the distinction between normal
+resumption completion and outward abandonment defined in
+[Handler execution](effect-system.md#handler-execution). Routing records the
+dynamic invocation identity, checked handling target, completion kind, and
+typed payload. A normal completion selects the waiting Resume's successor;
+an outward transfer selects the target boundary's completion entry and
+bypasses the abandoned continuation.
 
 Nonlocal Return, Break, and Continue exits preserve their lexical targets
-across generated callback boundaries. Handler completion without resumption is
-represented separately with its checked handling target and typed boundary
-result; it does not fabricate a normal R for Resume.
-It uses the same completion-routing infrastructure with its own checked
-handling target and R payload, and is neither Panic nor a lexical return from
-the performing function. Generated calls and callbacks propagate completion
-information before loading normal results. Only a normal Resume completion
-initializes its R result; only an actual resumption initializes the suspended
-operation's result. Unit and zero-sized payloads still require the correct
-control-flow classification. Abandoned expression paths do not execute their
-remaining operations.
-Panic and runtime-fatal abort terminate the process directly. Internal context
-restoration and frame lifetime handling do not call user cleanup operations.
+across generated callback boundaries. Handler completion without resumption
+uses the same routing infrastructure with a distinct completion kind, checked
+handling target, and typed R payload. Unit and zero-sized payloads follow the
+same control-flow classification. Panic and runtime-fatal abort terminate the
+process directly.
+
+Concrete preparation may lower a local completion to a branch and a cross-call
+completion to a tag and typed payload. It records these choices in the
+prepared control flow and ABI records.
+
+#### Result Propagation
+
+Generated calls and callbacks propagate completion information before loading
+normal results. Only a normal Resume completion initializes its R result;
+only an actual resumption initializes the suspended operation's result. A
+non-tail Resume retains the handler computation that follows its normal
+completion. Abandoned expression paths skip their remaining operations.
 
 The preparation pass establishes the handler result in surviving storage
-before ending abandoned frame lifetimes. Suspended objects referenced by
-operation arguments remain live through their uses in the handler, even if
-its continuation will never resume. Retaining a frame temporarily does not
-extend the source lifetime of an object after its scope has been exited.
-Pointer and slice payloads retain their referent obligations; copying their
-descriptors into a completion record does not discharge those obligations.
-Context restoration and lifetime ends occur on each actual exit, including
-forwarding through another handler. They cannot be modeled by appending
-cleanup solely after Resume.
+before ending abandoned frame lifetimes. A handler result destination remains
+available even when the handled body has no normal successor.
 
-Known local completion may lower to an ordinary branch. Cross-call completion
-may use a tag and typed payload with checks before normal continuation. These
-are prepared control flow and ABI decisions, not a second exception runtime.
-The cost target is equivalence to explicit control flow for the same behavior;
-the generic contract does not promise elimination of frames, dispatch, or
-normal-path completion checks. Compiler-managed stack state, synchronous
-invocation lifetime, and non-escape remain required for both completion paths.
+#### Continuation Lifetime
+
+Continuation frames have the synchronous lifetime of the suspended invocation;
+nested and recursive invocations have distinct frame instances. Capturing a
+Slot's address must not move its live object or change its source lifetime.
+Compiler-managed stack state and non-escape apply to both completion paths.
+
+Suspended objects referenced by operation arguments remain live through their
+uses in the handler, even when the continuation will not resume. Retaining a
+frame does not extend an object's source lifetime after scope exit. Pointer
+and slice payloads retain their referent obligations when their descriptors
+are copied into completion records.
+
+Frame lifetime ends occur on each actual exit, including forwarding and
+completion paths that bypass Resume. Ending a frame lifetime does not call
+user cleanup operations.
+
+#### Prepared Output
 
 Final concrete MIR contains explicit frame/context storage, calls, dispatch,
-completion routing, and ordinary terminators. No unresolved Perform, Handle,
-or Resume operation reaches LLVM. Generated adapters and callbacks receive
-the same type, SSA, lifetime, and ABI verification as source bodies.
+completion routing, and ordinary terminators. Every Perform, Handle, and Resume
+has been expanded into these concrete operations before LLVM lowering.
+Generated adapters and callbacks pass the checks described under
+[Generated Helper Verification](#generated-helper-verification).
+
+#### Optimization Rationale
+
+Dynamic invocation identities distinguish repeated uses of the same handler
+and handling boundary. Completion kind and target distinguish a normal result
+for a waiting Resume from an outward transfer. A single cancellation flag
+loses that distinction, and routing every completion to the outermost Handle
+would skip handler code that should run after normal resumption. Explicit
+completion records preserve both cases across generated callback boundaries,
+at the cost of carrying and checking completion state where it remains needed.
+
+The cost target is ordinary control flow and explicit result propagation for
+equivalent behavior. A proved non-resuming provider permits elimination of
+its resume callback and state captured solely for resumption. Unknown
+providers retain support for both completion paths; mixed handlers retain
+the state required by their resuming paths. Context passing, indirect calls,
+frames, and completion checks depend on the available analysis facts. Tail
+resumption alone is insufficient to establish that this machinery can be
+eliminated.
 
 ### MIR Invariants and Verification
+
+#### Generic Structure and Storage
 
 `verify_generic_mir` checks the following structural and symbolic invariants:
 
@@ -1299,43 +1485,61 @@ the same type, SSA, lifetime, and ABI verification as source bodies.
 - directly owned storage reads may be uninitialized in default mode, where
   reading one has undefined behavior; in `-check-unsafe` mode each read is
   supported by initialization facts or a runtime check; aliasing writes update
-  or invalidate those facts; a fresh temporary is initialized before its
-  dynamically created address is used; projections match their
-  input types, and enum payload access is guarded by the active variant;
+  or invalidate those facts;
+- a fresh temporary is initialized before its dynamically created address is used;
+- projections match their input types, and enum payload access is guarded by
+  the active variant;
 - indirect address sources and slice/index operands are available at each use;
-  pointer and slice backing-lifetime obligations are retained through every
+- pointer and slice backing-lifetime obligations are retained through every
   operation that may access referenced storage, including after control-flow
   joins; pointer obligations are recorded even if a location is only addressed;
 - scope/lifetime boundaries, loop targets, and return/test boundaries agree;
 - calls preserve checked target kinds, signatures, substitutions, and effect
   bounds; handler and continuation operations use their checked identities.
 
+#### Analysis Summary Validation
+
 `verify_generic_analysis_summaries` checks effect-bound acceptance, resume
 usage, assumptions, dependency substitution, proof statuses, and references
 from facts back to the verified CFG. Known invalid source operations cannot be
 hidden behind an unknown summary.
 
+#### Concrete Types and Layouts
+
 `verify_concrete_mir` repeats structural checks after substitution and generated
 control-flow expansion. All required method implementations, type properties,
 layouts, frame fields, external symbols, and ABI signatures must be concrete.
-It checks conditional summary facts before use, required pointer proofs for
-the selected mode, handler masking/restoration, frame liveness, generated
-completion routing, and agreement between every call site and entry signature.
-For every suspension site retained after continuation preparation, continuation
-metadata has matching effects and valid resume edges subject to the
-at-most-once proof, or records the verified reason that no resume edge is
-needed. Every normal handler result has a destination even if the handled
-body has no normal successor. The
-verifier checks that abandonment edges skip suspended source operations,
-that a waiting Resume continues only on its own normal completion, and that
-all completion payloads are initialized with the target's required type.
-The operation result is produced only by resumption and cannot be captured
-as an input live value at its own suspension point or loaded on abandonment.
-Frame lifetime ends cannot precede handler argument uses or transfer of the
-result into surviving storage. Eliminated continuation state requires the
-recorded non-resumption proof and must have no remaining uses.
-A symbolic query or unresolved requirement cannot reach LLVM. Any verifier
-failure prevents output generation.
+It checks conditional summary facts before use and required pointer proofs for
+the selected mode, and verifies agreement between every call site and entry
+signature. A symbolic query or unresolved requirement cannot reach LLVM.
+
+#### Completion and Result Validation
+
+For every retained suspension site, the concrete verifier checks that
+continuation metadata has matching effects and valid resume edges subject to
+the at-most-once proof, or a verified reason for omitting the resume edge.
+Every normal handler result has a destination even if the handled body has no
+normal successor.
+
+The verifier checks that abandonment edges skip suspended source operations,
+a waiting Resume continues only on its own normal completion, and completion
+payloads are initialized with the target's required type. The operation result
+is produced only by resumption and cannot be captured as an input live value
+at its own suspension point or loaded on abandonment.
+
+#### Frame and Environment Validation
+
+The concrete verifier checks handler masking and restoration on each exit,
+and frame liveness through handler argument uses and result transfer to
+surviving storage. Eliminated continuation state requires a recorded
+non-resumption proof and must have no remaining uses.
+
+#### Generated Helper Verification
+
+Generated adapters and callbacks undergo the same structural, type, SSA,
+lifetime, and ABI checks as source bodies. `verify_concrete_mir` checks their
+completion routing and agreement between every call site and entry signature,
+including hidden context, frame, and result parameters.
 
 ### MIR Dumps
 
@@ -1356,26 +1560,20 @@ included; absent facts must not be presented as proofs. Dumps do not change
 compilation semantics.
 
 Failures produce diagnostics without an automatic dump. With `--dump-on-error`,
-the compiler writes the failing MIR representation and names the actual gate
-or preparation step, including a failed/unverified status. Such a diagnostic
+the compilation driver writes the failing MIR representation and names the
+actual gate or preparation step, including a failed/unverified status. Such a diagnostic
 dump is not evidence that the `verified` snapshot was successfully reached and
 need not coincide with one of the two user-selected snapshots.
 
 ## LLVM IR
 
 LLVM lowering consumes only concrete MIR instances and generated helpers that
-have passed generic analysis, substitution, continuation preparation, target
-layout, ABI preparation, and final MIR verification. Generic
-MIR templates never reach LLVM. LLVM lowering preserves MIR control flow and
-source-language semantics; it does not perform monomorphization, infer types,
-resolve names, or repeat semantic analysis. MIR structure and verification are defined in the MIR section.
+have passed [concrete MIR verification](#mir-invariants-and-verification).
+It maps concrete types, operands, control flow, and prepared calling
+conventions to LLVM while preserving source-language semantics.
 
-Instruction shape and operand types are checked by the MIR verifier in every
-build mode, rather than by debug-only assertions in LLVM lowering. In particular,
-slice construction requires a slice result, a pointer to its element type, and
-a `usize` length, with aliases resolved by the shared type table. Lowering
-consumes these verified operands directly; it must not silently repair malformed
-MIR by substituting `undef`, dropping arguments, or guessing operand types.
+Lowering maps verified operands directly to LLVM operations, using the shared
+type table for canonical types and alias normalization.
 Runtime checks required by source semantics, such as bounds and division checks,
 remain part of the generated code.
 
@@ -1393,8 +1591,9 @@ fixed LLVM layout.
 
 Nonzero-sized objects have stable addresses while live. Zero-sized objects do
 not require storage allocation; their nonzero, correctly aligned address may
-be shared with other zero-sized objects. The compiler computes structure field
-offsets and alignments from LLVM storage types.
+be shared with other zero-sized objects. Concrete preparation computes
+structure field offsets and alignments from the selected target's storage
+layout. LLVM lowering uses those prepared layouts.
 
 Each concrete enum instance has one logical `EnumLayout` containing variant
 identities, payload types, physical encodings, payload offsets and alignments,
@@ -1423,9 +1622,9 @@ The exact LLVM argument types and attributes are part of the prepared ABI
 record and agree at definitions, direct calls, and indirect calls.
 
 An enum parameter or result is classified using its target size, target LLVM
-ABI, and `EnumLayout`. The compiler computes the classification once for each
-instantiated enum and target and uses it consistently at function definitions
-and call sites.
+ABI, and `EnumLayout`. ABI preparation computes the classification once per
+instantiated enum and target. LLVM lowering uses that record at function
+definitions and call sites.
 
 Arguments are evaluated from left to right. The callee establishes the result
 before returning to the caller.
@@ -1445,14 +1644,29 @@ become LLVM varargs. Indirect passing still implements a value copy, so a
 callee's by-value parameter cannot alias the caller's object in a way that
 changes source behavior.
 
+#### Rationale: Prepared Calling Conventions
+
+One prepared ABI record gives definitions, direct calls, indirect calls, and
+generated adapters the same classification of arguments, results, and hidden
+state. Computing these decisions independently at emission sites would
+duplicate target rules and make aggregate storage or completion-state
+disagreements harder to detect. Preparation exposes those disagreements to
+MIR verification before LLVM emission.
+
+The private Ryo convention accommodates effect contexts and completion
+transfers. Native calls use the linked implementation's convention and
+explicit boundary types. Keeping these conventions separate supports changes
+to internal representation while making native interoperability depend on a
+checked ABI bridge.
+
 ### External Calls
 
 An external declaration records an unmangled link symbol derived from its
-declared function name and a native target calling convention. It has no Ryo
-body or generic parameter list. Its parameter and result types are concrete;
-it is never cloned by generic specialization. Prepared external calls pass
-their explicit arguments, any target-required aggregate/result storage, and
-no implicit Ryo effect or continuation context.
+declared function name, a native target calling convention, and concrete
+parameter and result types. Its implementation is supplied at link time; the
+same declaration is used across generic specializations. External declarations
+have neither a Ryo body nor generic parameters. Prepared external calls pass
+only their explicit arguments and target-required aggregate/result storage.
 The linked implementation must match the classified signature and source
 value contract. The runtime symbols in [Runtime](runtime.md) have explicit
 C ABI contracts; arbitrary Ryo aggregate layouts are not a portable C ABI.
@@ -1470,12 +1684,16 @@ ordinary Ryo functions to a public native ABI is implied.
 
 ### MIR Lowering
 
+#### Control-Flow Expansion
+
 A MIR block may expand into several LLVM blocks for checked arithmetic,
 formatting, or other explicitly specified primitive operations. Lowering records
 the entry and normal exits of each expansion; MIR successor edges connect to
 those exits, and failure paths have no normal successor. It preserves the
 already prepared continuation and nonlocal-exit routing. Source panic uses no
 exception-unwinding or recovery edge.
+
+#### Storage and Value Transfer
 
 Address-free MIR values map to LLVM SSA values. Owned Slots map to stack
 storage, including prepared continuation frames; indirect Slots address the
@@ -1491,10 +1709,14 @@ String equality remains a typed MIR equality operation; LLVM lowering expands
 it into length and byte comparisons according to
 [String and Byte Storage](string-and-byte-storage.md).
 
-LLVM attributes are emitted only from verified MIR facts. Pointer
+#### Pointer Attributes
+
+LLVM lowering emits attributes only from verified MIR facts. Pointer
 parameters receive no validity, alignment, dereferenceability, or alias
 attributes without a source-level proof. Pointer equality lowers to an address
 comparison and does not establish that either pointer can access an object.
+
+#### Integer and Boolean Operations
 
 Signed division and remainder use a checked lowering path. A zero divisor
 transfers control to the language panic path before `sdiv` or `srem`. The
@@ -1517,6 +1739,8 @@ uses selects; masking or truncating an oversized source count must not turn it
 into an ordinary small shift. Integer conversions extend according to source
 signedness and truncate only as required by the checked target type.
 
+#### Indexed Access
+
 Slice indexing evaluates its operands once and checks the logical bounds,
 including negative signed indices, before forming or accessing an element.
 It must not narrow an out-of-range index into a valid one. Nonzero-sized elements use verified
@@ -1524,6 +1748,8 @@ layout and pointer-access obligations. Zero-sized elements require no storage
 access and their address operation does not establish a dereferenceable
 object. TypeSize and TypeAlignment have already been resolved from the same
 concrete layouts used by all consumers.
+
+#### Output and Panic
 
 A MIR print operation lowers to type-directed formatting. The selected concrete
 type and its fields or active enum variant come from
@@ -1544,7 +1770,10 @@ slice construction and zero-sized element handling are specified in
 
 ### LLVM Verification
 
-LLVM verification runs after lowering and after each optimization pipeline. It checks LLVM structural validity; it does not replace MIR verification or source-language analysis. LLVM attributes and metadata cannot make an invalid MIR operation valid.
+LLVM verification runs after lowering and after each optimization pipeline.
+It checks LLVM structural validity after the source-language and MIR
+validation gates have succeeded. LLVM attributes and metadata cannot make an
+invalid MIR operation valid.
 
 Optimizations preserve defined values, evaluation order, allocation-failure
 and runtime-fatal behavior, panic-mode behavior, stable object addresses,
@@ -1558,4 +1787,3 @@ optimization level; the default is `3`. The selected level applies to LLVM IR
 output, objects, and executables. Level `0` uses LLVM's O0 pipeline. Runtime
 compilation uses the same numeric level for executable builds, as defined in
 [Runtime](runtime.md).
-

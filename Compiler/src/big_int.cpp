@@ -57,6 +57,15 @@ std::optional<unsigned> BigInt::to_unsigned_bounded(unsigned limit) const
     return value_->value.get_ui();
 }
 
+std::optional<std::uint64_t> BigInt::to_uint64() const
+{
+    if (is_negative() || mpz_sizeinbase(value_->value.get_mpz_t(), 2) > 64)
+        return std::nullopt;
+    std::uint64_t result = 0;
+    mpz_export(&result, nullptr, -1, sizeof(result), 0, 0, value_->value.get_mpz_t());
+    return result;
+}
+
 bool BigInt::fits_signed(unsigned bits) const
 {
     if (bits == 0)

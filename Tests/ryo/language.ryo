@@ -343,6 +343,34 @@ test "slice construction indexing and fields" {
     testing.expect_eq(4, second);
 }
 
+test "fixed arrays own inline elements and expose their element count" {
+    var values [_]i32 = [3]i32{1, 2, 3};
+    values[1] = 8;
+    testing.expect_eq(3, values.len);
+    testing.expect_eq(8, values[1]);
+}
+
+test "array pointers convert to mutable slices" {
+    var values [3]i32 = [3]i32{4, 5, 6};
+    var view []i32 = &values;
+    testing.expect_eq(3, view.len);
+    view[2] = 9;
+    testing.expect_eq(9, values[2]);
+}
+
+test "addressed array literals convert to slices" {
+    var view []i32 = &[_]i32{7, 8};
+    testing.expect_eq(2, view.len);
+    view[0] = 10;
+    testing.expect_eq(10, view[0]);
+}
+
+test "zero length arrays produce zero length slices" {
+    var empty [0]i32 = [0]i32{};
+    var view []i32 = &empty;
+    testing.expect_eq(0, view.len);
+}
+
 test "nested slices retain exact element types" {
     first := i32(3);
     row := []i32(&first, 1);
@@ -350,7 +378,7 @@ test "nested slices retain exact element types" {
     rows[0][0] = 8;
     testing.expect_eq(8, first);
     testing.expect_eq(1, rows.len);
-    testing.expect_eq(1, (rows[0]).len);
+    testing.expect_eq(1, rows[0].len);
 }
 
 test "zero-sized slice keeps its length" {
@@ -549,7 +577,7 @@ test "allocation handles empty and overflow requests" {
         switch wide {
         case result.Result.Ok(items):
             items[200] = 42;
-            testing.expect_eq(42, items[200]);
+            testing.expect_eq(u8(42), items[200]);
             mem.free(items);
         case result.Result.Err(discard):
             testing.expect(false);

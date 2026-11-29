@@ -71,14 +71,48 @@ equal to the operand width is permitted: left shift produces zero, and right
 shift produces the sign-fill or zero-fill result. A negative runtime shift
 count invokes `panic()`.
 
-Integer comparisons use the operand types' signedness. If both operands are
-signed, `<`, `<=`, `>`, and `>=` compare their two's-complement values. If both
-operands are unsigned, they compare their unsigned values. A comparison
-between a signed and an unsigned integer requires an explicit conversion; no
-implicit common integer type is selected.
+#### Lossless integer conversions and common types
 
-If both operands have typed integer types, their types must be identical.
-Otherwise, an explicit conversion is required.
+A typed integer value of type `S` implicitly converts to integer primitive
+`T` when every value representable by `S` is representable by `T`. This rule
+uses the source type's full range, including for typed compile-time constants.
+It applies to initializers, assignments, arguments, returns, and aggregate
+elements and fields. Aliases use their underlying primitive identity; distinct
+user-defined newtypes retain their own conversion rules.
+
+For source width `M` and target width `N`, the permitted conversions are:
+
+- Same signedness: `M <= N`.
+- Unsigned to signed: `M < N`.
+
+Signed-to-unsigned conversion requires an explicit conversion. Implicit
+conversions preserve the mathematical value and require no runtime range check.
+
+Arithmetic (`+`, `-`, `*`, `/`, `%`), bitwise (`&`, `|`, `^`), and integer
+comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) operators select a common integer
+type for two typed operands. Both operands implicitly convert to that type
+before the operation. Arithmetic and bitwise results have the common type;
+comparisons produce `bool` and use the common type's signedness.
+
+The common type is determined as follows after alias normalization:
+
+1. Identical types retain that type.
+2. If exactly one operand type can losslessly represent the other, select it.
+3. If both types represent the same range, select the fixed-width primitive
+   with that range. This resolves ties involving `isize` or `usize`.
+4. Otherwise, select the smallest supported signed fixed-width primitive
+   whose range contains both operand ranges. If none exists, the operation
+   is a type error.
+
+Pointer-sized types use the selected target's pointer width. Examples include
+`u8 + i32 -> i32`, `i16 + u16 -> i32`, and `u8 + u16 -> u16`.
+`i64` and `u64` have no common integer type. Selection depends on types, even
+when a particular operand's value would fit in a smaller type. An expected
+result type may receive a lossless conversion of the result; it does not
+change the operation's common type or overflow width.
+
+Untyped operands first follow [Integer Constants](integer-constants.md).
+Shifts use the separate rule below.
 
 Shift result typing and runtime behavior follow the left operand's integer
 type. Constant shift counts and untyped operands follow
@@ -92,21 +126,20 @@ For example:
 | --- | --- |
 | `var a u8 = 10; var b = a + 2` | Legal; `b` has type `u8` |
 | `var a i32 = 10; var b = a + 2` | Legal; `b` has type `i32` |
-| `var a i32 = 10; var b u8 = a + 2` | Compile-time error; both operands have different types |
-| `var a u8 = 10; var b i32 = 20; var c = a + b` | Compile-time error; both operands have different types |
+| `var a i32 = 10; var b u8 = a + 2` | Compile-time error; the `i32` result cannot implicitly narrow to `u8` |
+| `var a u8 = 10; var b i32 = 20; var c = a + b` | Legal; `c` has type `i32` and value `30` |
 
 An explicit conversion from an integer primitive of width `M` to an integer
 primitive of width `N` converts the source bit pattern to the target width.
 When `N > M`, a signed source is sign-extended and an unsigned source is
 zero-extended. When `N < M`, the high bits are discarded. The resulting bit
-pattern is interpreted using the target's signedness. A conversion does not
-perform a runtime range check. There is no implicit conversion between
-different integer primitive types.
+pattern is interpreted using the target's signedness. An explicit conversion performs no
+runtime range check.
 
 An explicit conversion is never used to resolve an otherwise conflicting
 operator or call constraint. It changes the type of the converted expression
 at the conversion site; the resulting value must then satisfy the surrounding
-operation's ordinary same-type rules.
+operation's ordinary operand rules.
 
 Primitive semantics include:
 

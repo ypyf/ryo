@@ -9,10 +9,14 @@ add_library(compiler
     STATIC
         src/lexer.cpp
         src/big_int.cpp
+        src/scalar_operator.cpp
+        src/constant_expression.cpp
+        src/constant_solver.cpp
         src/constant_evaluator.cpp
         src/parser.cpp
         src/primitives.cpp
         src/core.cpp
+        src/storage_layout.cpp
         src/hir_types.cpp
         src/type_checker.cpp
         src/type_solver.cpp

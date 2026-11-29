@@ -241,9 +241,7 @@ value and cannot be stored, returned, passed to another function, or captured.
 The compiler must prove that no reachable path can execute a second `resume`
 for the same invocation, including paths that later panic or otherwise exit.
 Zero and one resumption are both valid at a normal exit.
-It analyzes the handler's control-flow graph, preserving possible resume
-counts of zero, one, or more than one across joins and analyzing loops to a
-fixed point. If the compiler cannot prove the rule, it rejects the handler;
+If the compiler cannot prove the rule, it rejects the handler;
 the analysis may conservatively reject a handler that would satisfy the rule
 at runtime. Each nested handler invocation has an independent count. A path
 that calls `panic()` or does not complete normally need not resume.
@@ -262,9 +260,11 @@ its `R` can normally complete the computation awaited by the earlier `resume`.
 The earlier handler then continues after that `resume`. For example, if an
 earlier handler computes `x := resume(value); return x + 100;` and a later
 invocation at the same handling boundary returns `10` without resuming, the
-earlier handler can return `110`. Abandonment is not a global cancellation of
-all waiting handlers. Each suspended `resume` continues only if its own
-computation completes normally with an `R`.
+earlier handler can return `110`. Completion distinguishes dynamic handler
+invocations and their selected handling boundaries. Each suspended `resume`
+continues only if its own computation completes normally with an `R`;
+outward abandonment skips waiting computations inside the abandoned
+continuation.
 
 A resumption restores the handler environment at the suspended operation.
 While a handler runs, its own effect handler is inactive, so calls to that
@@ -506,11 +506,8 @@ declared Ryo operations, including operations invoked through Ryo callbacks
 when an explicit ABI bridge provides a valid invocation. External symbol and
 callback requirements are defined in [External Functions](external-functions.md).
 
-## Compiler Contract
+## Execution Guarantees
 
-The phase ownership, HIR operations, generic analyses, continuation preparation,
-frame lifetimes, hidden ABI, and generated-helper verification are defined in
-[Compiler Design](compiler-design.md#handler-and-continuation-preparation).
 Handler and continuation state has the synchronous lifetime of the operation
 and uses compiler-managed stack storage, without a runtime effect registry or
 implicit heap allocation. Nested and recursive invocations have independent
@@ -524,15 +521,9 @@ evaluation order, nonlocal exits, and storage lifetime. In particular,
 implementation coverage is recorded separately in
 [Implementation Status](implementation-status.md).
 
-The cost target is ordinary control flow and explicit result propagation for
-equivalent behavior. When a known handler never resumes, preparation may
-eliminate the unused continuation callback and captured resume state. Local
-handling may become a branch; propagation across calls may use a completion
-tag and typed payload. Unknown providers must support both resumption and
-abandonment. A mixed handler requires the state needed by its resuming paths.
-These cases do not promise removal of context passing, indirect calls, stack
-frames, or normal-path completion checks. No platform exception unwinder is
-required by the semantics.
+The analysis algorithms, continuation representation, hidden ABI, and
+optimization rationale are described in
+[Compiler Design](compiler-design.md#handler-and-continuation-preparation).
 
 ## Termination
 

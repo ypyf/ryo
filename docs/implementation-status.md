@@ -1,8 +1,9 @@
 # Ryo Implementation Status
 
-This document records compiler implementation coverage. It is not a language
-or compiler-semantics specification. Normative definitions are contained in
-the language domain documents and [Compiler Design](compiler-design.md).
+This document records compiler implementation coverage.
+Normative language definitions are
+contained in the domain specifications. [Compiler Design](compiler-design.md)
+describes implementation organization and internal IR contracts.
 An implemented subsystem does not by itself establish conformance to every
 representation, analysis, or verification rule in those documents.
 
@@ -103,7 +104,9 @@ IR enum member alone is not evidence that the entire contract is implemented.
 AST type expressions contain syntax only. Compilation-owned tables hold import
 bindings and checked type IDs. Checking builds the HIR type table, which HIR
 construction takes over and MIR preserves without translating type records.
-Child types and generic arguments use IDs in this table. The table owns type
+Child types use IDs in this table. Generic arguments are tagged type IDs or
+constant expressions; constant values have a separate inference and
+substitution domain. The table owns type
 interning, substitution, equivalence, and generic member instantiation; LLVM
 consumes these IDs directly. Generic parameters have distinct identities, and
 core registry membership determines primitive identity.
@@ -116,10 +119,6 @@ unimplemented.
 The verifier does not yet prove every enum payload guard or independently
 establish complete continuation liveness; current frame generation retains
 storage conservatively.
-The parser still has an ambiguity between generic arguments and indexing
-followed by field selection; parenthesizing the indexed expression avoids it
-(for example, `(node.children[0]).value`). The layout regression uses that
-accepted form and does not establish general postfix parsing conformance.
 The provisional `string` design is recorded separately and is not a stable ABI
 commitment. These gaps must not be read as conformance established by the
 storage and verifier checks listed above.

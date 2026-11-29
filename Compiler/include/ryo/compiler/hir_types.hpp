@@ -1,20 +1,16 @@
 #pragma once
 
-#include <cstdint>
 #include <deque>
 #include <optional>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
+#include <ryo/compiler/constant_expression.hpp>
+#include <ryo/compiler/generic.hpp>
 #include <ryo/compiler/parser.hpp>
 #include <ryo/compiler/type_layout.hpp>
 
 namespace ryo::compiler {
-
-using TypeId = std::uint32_t;
-using DeclarationId = std::uint32_t;
-using SymbolId = std::uint32_t;
 
 struct HIRField {
     DeclarationId declaration = 0;
@@ -40,17 +36,17 @@ struct HIRInterfaceMethod {
 };
 
 struct HIRType {
-    enum class Kind { Named, Pointer, Slice, Unit, Never } kind = Kind::Named;
+    enum class Kind { Named, Pointer, Slice, Array, Common, Unit, Never } kind = Kind::Named;
     std::string name;
-    std::vector<TypeId> arguments = { };
+    std::vector<GenericArgument> arguments = { };
     SourceSpan span;
     SymbolId symbol = 0;
     SymbolId effect_declaration = 0;
     SymbolId parameter = 0;
     TypeId id = 0;
     DeclarationId declaration = 0;
-    std::vector<SymbolId> parameters = { };
-    std::vector<std::optional<TypeId>> parameter_constraints = { };
+    bool definition_complete = false;
+    std::vector<GenericParameter> parameters = { };
     std::optional<TypeLayoutFacts> layout = std::nullopt;
     std::vector<HIRField> fields = { };
     std::vector<HIRVariant> variants = { };
@@ -58,6 +54,7 @@ struct HIRType {
     std::vector<TypeId> embedded_interfaces = { };
     std::optional<TypeId> underlying = std::nullopt;
     TypeDecl::Kind declaration_kind = TypeDecl::Kind::Struct;
+    std::optional<ConstantExpression> array_length;
 };
 
 // One type graph is built during checking and carried through HIR and MIR.
@@ -68,11 +65,19 @@ public:
 
     TypeId intern(HIRType type);
     void complete_instances();
-    TypeId substitute(TypeId id, const std::unordered_map<SymbolId, TypeId> &bindings);
-    TypeId substitute(
-        TypeId type, const std::vector<SymbolId> &parameters, const std::vector<TypeId> &arguments);
+    [[nodiscard]] std::optional<ConstantIntegerType> integer_type(TypeId id) const;
+    [[nodiscard]] bool implicitly_convertible(TypeId source, TypeId target) const;
+    TypeId common_type(TypeId left, TypeId right);
+    [[nodiscard]] std::optional<TypeId> common_type_failure(TypeId id) const;
+    [[nodiscard]] std::string common_type_error(TypeId id) const;
+    ConstantExpression substitute_constant(
+        const ConstantExpression &expression, const GenericBindings &bindings = { });
+    TypeId substitute(TypeId id, const GenericBindings &bindings);
+    TypeId substitute(TypeId type, const std::vector<SymbolId> &parameters,
+        const std::vector<GenericArgument> &arguments);
     HIRType substitute(const HIRType &type, const std::vector<SymbolId> &parameters,
-        const std::vector<TypeId> &arguments);
+        const std::vector<GenericArgument> &arguments);
+    HIRType substitute(const HIRType &type, const GenericBindings &bindings);
     [[nodiscard]] TypeId resolve_alias(TypeId id) const;
     [[nodiscard]] bool equivalent(TypeId left, TypeId right) const;
     [[nodiscard]] std::string display(TypeId id) const;

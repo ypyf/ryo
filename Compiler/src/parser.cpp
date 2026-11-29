@@ -243,6 +243,13 @@ private:
                 if (!parameter.has_value())
                     return std::nullopt;
                 effect.parameters.push_back(std::move(*parameter));
+                std::optional<TypeExpr> constraint;
+                if (consume(":")) {
+                    constraint = parse_type();
+                    if (!constraint)
+                        return std::nullopt;
+                }
+                effect.parameter_constraints.push_back(std::move(constraint));
             } while (consume(","));
             if (!expect("]"))
                 return std::nullopt;
@@ -463,10 +470,10 @@ private:
                     embedded.name = std::move(*member_name);
                     if (consume("[")) {
                         while (!at("]") && !at_end()) {
-                            auto argument = parse_type();
+                            auto argument = parse_generic_argument();
                             if (!argument.has_value())
                                 return std::nullopt;
-                            embedded.arguments.push_back(std::move(*argument));
+                            embedded.generic_arguments.push_back(std::move(*argument));
                             if (!consume(","))
                                 break;
                         }
@@ -509,7 +516,7 @@ private:
         if (!name.has_value()) {
             return std::nullopt;
         }
-        std::vector<TypeExpr> owner_arguments;
+        std::vector<GenericArgumentSyntax> owner_arguments;
         if (!external && at("[")) {
             std::size_t depth = 0;
             std::size_t close = position_;
@@ -526,7 +533,7 @@ private:
                     return std::nullopt;
                 }
                 while (!at("]") && !at_end()) {
-                    auto argument = parse_type();
+                    auto argument = parse_generic_argument();
                     if (!argument.has_value())
                         return std::nullopt;
                     owner_arguments.push_back(std::move(*argument));
@@ -541,17 +548,18 @@ private:
             TypeExpr owner;
             owner.kind = TypeExpr::Kind::Named;
             owner.name = std::move(*name);
-            owner.arguments = std::move(owner_arguments);
+            owner.generic_arguments = std::move(owner_arguments);
             owner.span = span_from(start);
-            for (const auto &argument : owner.arguments) {
-                if (argument.kind != TypeExpr::Kind::Named || !argument.arguments.empty()
-                    || argument.name.find('.') != std::string::npos) {
+            for (const auto &argument : owner.generic_arguments) {
+                if (!argument.type || argument.type->kind != TypeExpr::Kind::Named
+                    || !argument.type->generic_arguments.empty()
+                    || argument.type->name.find('.') != std::string::npos) {
                     report("method owner type arguments must be parameter names");
                     return std::nullopt;
                 }
-                declaration.type_parameters.push_back(argument.name);
-                declaration.type_parameter_spans.push_back(argument.span);
-                declaration.type_parameter_constraints.push_back(std::nullopt);
+                declaration.generic_parameters.push_back(argument.type->name);
+                declaration.parameter_spans.push_back(argument.span);
+                declaration.parameter_constraints.push_back(std::nullopt);
             }
             declaration.method_owner = std::move(owner);
             name = take_name(true);
@@ -577,9 +585,9 @@ private:
                         return std::nullopt;
                     constraint = std::move(*parsed_constraint);
                 }
-                declaration.type_parameters.push_back(std::move(*parameter_name));
-                declaration.type_parameter_spans.push_back(parameter_span);
-                declaration.type_parameter_constraints.push_back(std::move(constraint));
+                declaration.generic_parameters.push_back(std::move(*parameter_name));
+                declaration.parameter_spans.push_back(parameter_span);
+                declaration.parameter_constraints.push_back(std::move(constraint));
                 if (!consume(","))
                     break;
             }
@@ -758,11 +766,11 @@ private:
         }
         if (consume("[")) {
             while (!at("]") && !at_end()) {
-                auto argument = parse_type();
+                auto argument = parse_generic_argument();
                 if (!argument.has_value()) {
                     return std::nullopt;
                 }
-                type.arguments.push_back(std::move(*argument));
+                type.generic_arguments.push_back(std::move(*argument));
                 if (!consume(",")) {
                     break;
                 }
@@ -775,14 +783,17 @@ private:
         return type;
     }
 
-    std::optional<TypeExpr> parse_type()
+    std::optional<TypeExpr> parse_type(bool allow_omitted_length = false)
     {
         const auto start = current();
         if (consume("(")) {
             if (!expect(")")) {
                 return std::nullopt;
             }
-            return TypeExpr { TypeExpr::Kind::Unit, { }, { }, span_from(start) };
+            TypeExpr type;
+            type.kind = TypeExpr::Kind::Unit;
+            type.span = span_from(start);
+            return type;
         }
         if (consume("*")) {
             auto pointee = parse_type();
@@ -790,35 +801,79 @@ private:
                 return std::nullopt;
             }
             TypeExpr type;
-            if (pointee->kind == TypeExpr::Kind::Named) {
-                // Keep the existing compact representation for pointers to a
-                // named type: the name and generic arguments are the pointee.
-                type = std::move(*pointee);
-                type.kind = TypeExpr::Kind::Pointer;
-            } else {
-                // A pointer to a compound type (for example *[]T) stores the
-                // complete pointee as its single type argument.
-                type.kind = TypeExpr::Kind::Pointer;
-                type.arguments.push_back(std::move(*pointee));
-            }
+            type.kind = TypeExpr::Kind::Pointer;
+            type.element = std::make_shared<TypeExpr>(std::move(*pointee));
             type.span = span_from(start);
             return type;
         }
         if (consume("[")) {
-            if (!expect("]")) {
+            if (consume("]")) {
+                auto element = parse_type();
+                if (!element.has_value())
+                    return std::nullopt;
+                TypeExpr type;
+                type.kind = TypeExpr::Kind::Slice;
+                type.element = std::make_shared<TypeExpr>(std::move(*element));
+                type.span = span_from(start);
+                return type;
+            }
+            const bool omitted_length = consume("_");
+            if (omitted_length && !allow_omitted_length) {
+                report("inferred array length is only allowed in array literals and initialized "
+                       "local declarations");
                 return std::nullopt;
             }
+            ExprPtr length;
+            if (!omitted_length) {
+                length = parse_expression();
+                if (!length)
+                    return std::nullopt;
+            }
+            if (!expect("]"))
+                return std::nullopt;
             auto element = parse_type();
             if (!element.has_value()) {
                 return std::nullopt;
             }
             TypeExpr type;
-            type.kind = TypeExpr::Kind::Slice;
-            type.arguments.push_back(std::move(*element));
+            type.kind = TypeExpr::Kind::Array;
+            type.omitted_array_length = omitted_length;
+            if (length)
+                type.array_length = std::shared_ptr<Expr>(std::move(length));
+            type.element = std::make_shared<TypeExpr>(std::move(*element));
             type.span = span_from(start);
             return type;
         }
         return parse_named_type();
+    }
+
+    std::optional<GenericArgumentSyntax> parse_generic_argument()
+    {
+        const auto start = position_;
+        const auto errors = diagnostics_.size();
+        GenericArgumentSyntax argument;
+        if (!at("true") && !at("false")) {
+            if (auto type = parse_type(); type && (at(",") || at("]"))) {
+                const auto end = position_;
+                argument.span = type->span;
+                argument.type = std::make_shared<TypeExpr>(std::move(*type));
+                position_ = start;
+                auto expression = parse_expression();
+                if (expression && position_ == end)
+                    argument.expression = std::shared_ptr<Expr>(std::move(expression));
+                position_ = end;
+                diagnostics_.resize(errors);
+                return argument;
+            }
+        }
+        position_ = start;
+        diagnostics_.resize(errors);
+        auto expression = parse_expression();
+        if (!expression)
+            return std::nullopt;
+        argument.span = expression->span;
+        argument.expression = std::shared_ptr<Expr>(std::move(expression));
+        return argument;
     }
 
     std::optional<std::vector<StmtPtr>> parse_block()
@@ -915,7 +970,7 @@ private:
                     return std::nullopt;
                 }
             } else {
-                auto type = parse_type();
+                auto type = parse_type(true);
                 if (!type.has_value())
                     return std::nullopt;
                 statement->declared_type = std::move(*type);
@@ -923,6 +978,9 @@ private:
                     statement->expression = parse_expression();
                     if (!statement->expression)
                         return std::nullopt;
+                } else if (statement->declared_type->omitted_array_length) {
+                    report("inferred array length requires an initializer");
+                    return std::nullopt;
                 }
             }
             if (!expect(";")) {
@@ -1090,10 +1148,10 @@ private:
 
         if ((has_qualified_type_name || !first_member.has_value()) && consume("[")) {
             while (!at("]") && !at_end()) {
-                auto argument = parse_type();
+                auto argument = parse_generic_argument();
                 if (!argument.has_value())
                     return std::nullopt;
-                enum_type.arguments.push_back(std::move(*argument));
+                enum_type.generic_arguments.push_back(std::move(*argument));
                 if (!consume(","))
                     break;
             }
@@ -1229,44 +1287,38 @@ private:
             return nullptr;
         }
         while (true) {
-            if (at("[") && expression->kind == Expr::Kind::Selector) {
-                std::size_t depth = 0;
-                std::size_t close = position_;
-                for (; close < tokens_.size(); ++close) {
-                    if (tokens_[close].lexeme == "[")
-                        ++depth;
-                    else if (tokens_[close].lexeme == "]" && --depth == 0)
-                        break;
-                }
-                if (close + 1 < tokens_.size()
-                    && (tokens_[close + 1].lexeme == "." || tokens_[close + 1].lexeme == "(")) {
-                    consume("[");
-                    while (!at("]") && !at_end()) {
-                        auto argument = parse_type();
-                        if (!argument.has_value())
-                            return nullptr;
-                        expression->type_arguments.push_back(std::move(*argument));
-                        if (!consume(","))
-                            break;
-                    }
-                    if (!expect("]"))
-                        return nullptr;
-                    continue;
-                }
-            }
             if (consume("[")) {
-                const auto begin = expression->span.begin_offset;
-                auto index = parse_expression();
-                if (!index || !expect("]")) {
+                auto application = std::make_unique<Expr>();
+                application->kind = Expr::Kind::Bracket;
+                application->span.begin_offset = expression->span.begin_offset;
+                application->children.push_back(std::move(expression));
+                do {
+                    auto argument = parse_generic_argument();
+                    if (!argument)
+                        return nullptr;
+                    application->generic_arguments.push_back(std::move(*argument));
+                } while (consume(",") && !at("]"));
+                if (!expect("]"))
                     return nullptr;
+                application->span.end_offset = tokens_[position_ - 1].end_offset;
+                expression = std::move(application);
+                if (at("{") && !parsing_condition_) {
+                    const auto &base = expression->reference();
+                    std::string name;
+                    if (base.kind == Expr::Kind::Name)
+                        name = base.value;
+                    else if (base.kind == Expr::Kind::Selector && base.children.size() == 1
+                        && base.children.front()->kind == Expr::Kind::Name)
+                        name = base.children.front()->value + "." + base.value;
+                    if (!name.empty()) {
+                        auto literal = parse_struct_literal(std::move(name));
+                        if (!literal)
+                            return nullptr;
+                        literal->generic_arguments = std::move(expression->generic_arguments);
+                        literal->span.begin_offset = expression->span.begin_offset;
+                        expression = std::move(literal);
+                    }
                 }
-                auto indexed = std::make_unique<Expr>();
-                indexed->kind = Expr::Kind::Index;
-                indexed->span
-                    = { 0, begin, position_ == 0 ? 0 : tokens_[position_ - 1].end_offset };
-                indexed->children.push_back(std::move(expression));
-                indexed->children.push_back(std::move(index));
-                expression = std::move(indexed);
                 continue;
             }
             if (consume(".")) {
@@ -1359,22 +1411,31 @@ private:
         }
         if (at("[")) {
             const auto start = current();
-            ++position_;
-            if (!expect("]")) {
+            auto type = parse_type(true);
+            if (!type)
                 return nullptr;
-            }
-            auto element = parse_type();
-            if (!element.has_value()) {
+            const bool literal = type->kind == TypeExpr::Kind::Array && consume("{");
+            if (type->omitted_array_length && !literal) {
+                report("inferred array length requires an array literal");
                 return nullptr;
             }
             auto expression = std::make_unique<Expr>();
-            expression->kind = Expr::Kind::TypeConstructor;
-            TypeExpr slice;
-            slice.kind = TypeExpr::Kind::Slice;
-            slice.arguments.push_back(std::move(*element));
-            slice.span = { 0, start.begin_offset,
-                position_ == 0 ? start.end_offset : tokens_[position_ - 1].end_offset };
-            expression->type_expression = std::move(slice);
+            expression->kind = literal ? Expr::Kind::ArrayLiteral : Expr::Kind::TypeConstructor;
+            expression->type_expression = std::move(*type);
+            if (!literal) {
+                expression->span = span_from(start);
+                return expression;
+            }
+            while (!at("}") && !at_end()) {
+                auto item = parse_expression();
+                if (!item)
+                    return nullptr;
+                expression->children.push_back(std::move(item));
+                if (!consume(","))
+                    break;
+            }
+            if (!expect("}"))
+                return nullptr;
             expression->span = span_from(start);
             return expression;
         }
@@ -1456,39 +1517,6 @@ private:
             auto expression = std::make_unique<Expr>();
             expression->kind = Expr::Kind::Name;
             expression->value = std::move(name);
-            bool has_type_arguments = false;
-            if (at("[")) {
-                std::size_t depth = 0;
-                for (std::size_t cursor = position_; cursor < tokens_.size(); ++cursor) {
-                    if (tokens_[cursor].lexeme == "[") {
-                        if (cursor + 1 < tokens_.size() && tokens_[cursor + 1].lexeme == "]") {
-                            ++cursor;
-                            continue;
-                        }
-                        ++depth;
-                    } else if (tokens_[cursor].lexeme == "]" && depth > 0 && --depth == 0) {
-                        has_type_arguments = cursor + 1 < tokens_.size()
-                            && (tokens_[cursor + 1].lexeme == "("
-                                || tokens_[cursor + 1].lexeme == ".");
-                        break;
-                    }
-                }
-            }
-            if (has_type_arguments && consume("[")) {
-                while (!at("]") && !at_end()) {
-                    auto argument = parse_type();
-                    if (!argument.has_value()) {
-                        return nullptr;
-                    }
-                    expression->type_arguments.push_back(std::move(*argument));
-                    if (!consume(",")) {
-                        break;
-                    }
-                }
-                if (!expect("]")) {
-                    return nullptr;
-                }
-            }
             expression->span = span_from(start);
             return expression;
         }

@@ -398,8 +398,8 @@ void lower_test_declarations(std::vector<SourceFile> &sources, const std::vector
             failure_handler.is_handler = true;
             failure_handler.is_test_failure_handler = true;
             failure_handler.test_name = display_name;
-            failure_handler.receiver = Parameter {
-                "state", generated_named_type(handler_name, test.span), false, test.span };
+            failure_handler.receiver = Parameter { "state",
+                generated_named_type(handler_name, test.span), false, test.span };
             failure_handler.name = "fail";
             auto failure_return = std::make_unique<Stmt>();
             failure_return->kind = Stmt::Kind::Return;
@@ -849,13 +849,15 @@ CompileResult Driver::compile(const CompileOptions &options) const
     if (options.test_mode) {
         const auto base = std::filesystem::current_path(ec);
         if (ec) {
-            result.diagnostics.push_back(error("cannot determine current directory: " + ec.message()));
+            result.diagnostics.push_back(
+                error("cannot determine current directory: " + ec.message()));
             return result;
         }
         for (auto &function : mir.functions)
             for (auto &block : function.blocks)
                 for (auto &instruction : block.instructions) {
-                    if (instruction.opcode != MirOpcode::Call && instruction.opcode != MirOpcode::Perform)
+                    if (instruction.opcode != MirOpcode::Call
+                        && instruction.opcode != MirOpcode::Perform)
                         continue;
                     const auto &span = instruction.span;
                     if (span.file_index >= files.size())
@@ -904,7 +906,11 @@ CompileResult Driver::compile(const CompileOptions &options) const
     }
 
     for (const auto &diagnostic : collect_monomorphized_mir(mir)) {
-        result.diagnostics.push_back(error(diagnostic, root));
+        const auto index = diagnostic.span.file_index;
+        auto entry = error(diagnostic.message, index < files.size() ? files[index] : root, 0, 0,
+            index < source_texts.size() ? source_texts[index] : nullptr, diagnostic.span);
+        set_source_location(entry);
+        result.diagnostics.push_back(std::move(entry));
     }
     if (!result.diagnostics.empty()) {
         error_stage("instance-collection");
