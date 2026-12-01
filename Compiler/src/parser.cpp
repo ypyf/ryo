@@ -206,6 +206,43 @@ private:
             source.declarations.push_back(TopDecl { std::move(*type) });
             return true;
         }
+        if (consume("instance")) {
+            const auto start = tokens_[position_ - 1];
+            if (is_private || external_decl) {
+                report(
+                    "instance declarations use the visibility of their interface and target type");
+                return false;
+            }
+            auto interface = parse_type();
+            if (!interface || !expect("for"))
+                return false;
+            auto target = parse_type();
+            if (!target || !expect("{"))
+                return false;
+            auto owner = std::make_shared<MethodOwnerSyntax>(
+                MethodOwnerSyntax { std::move(*target), std::move(*interface), span_from(start) });
+            while (!at("}") && !at_end()) {
+                const bool private_method = consume("private");
+                if (!at("func")) {
+                    report("expected instance method declaration");
+                    return false;
+                }
+                auto method = parse_func_decl(private_method);
+                if (!method)
+                    return false;
+                if (method->method_owner) {
+                    report("instance methods use their enclosing owner");
+                    return false;
+                }
+                method->method_owner = owner;
+                source.declarations.push_back(TopDecl { std::move(*method) });
+            }
+            if (!expect("}"))
+                return false;
+            owner->span = span_from(start);
+            source.instances.push_back(std::move(owner));
+            return true;
+        }
         if (at("func")) {
             auto function = parse_func_decl(is_private, external_decl);
             if (!function.has_value())
@@ -404,14 +441,52 @@ private:
             }
             while (!at("}") && !at_end()) {
                 const auto member_start = current();
-                auto member_name = take_name(true);
-                if (!member_name.has_value()) {
-                    return std::nullopt;
+                bool method_declaration = lookahead(1).lexeme == "(";
+                if (lookahead(1).lexeme == "[") {
+                    std::size_t cursor = position_ + 1;
+                    std::size_t depth = 0;
+                    for (; cursor < tokens_.size(); ++cursor) {
+                        if (tokens_[cursor].lexeme == "[")
+                            ++depth;
+                        else if (tokens_[cursor].lexeme == "]" && --depth == 0) {
+                            ++cursor;
+                            break;
+                        }
+                    }
+                    method_declaration
+                        = cursor < tokens_.size() && tokens_[cursor].lexeme == "(";
                 }
-                if (consume("(")) {
+                if (method_declaration) {
+                    auto member_name = take_name(true);
+                    if (!member_name)
+                        return std::nullopt;
                     InterfaceMethod method;
                     method.name = std::move(*member_name);
                     method.is_private = false;
+                    if (consume("[")) {
+                        while (!at("]") && !at_end()) {
+                            const auto parameter_span
+                                = SourceSpan { 0, current().begin_offset, current().end_offset };
+                            auto parameter_name = take_name(true);
+                            if (!parameter_name)
+                                return std::nullopt;
+                            std::optional<TypeExpr> constraint;
+                            if (consume(":")) {
+                                constraint = parse_type();
+                                if (!constraint)
+                                    return std::nullopt;
+                            }
+                            method.generic_parameters.push_back(std::move(*parameter_name));
+                            method.parameter_spans.push_back(parameter_span);
+                            method.parameter_constraints.push_back(std::move(constraint));
+                            if (!consume(","))
+                                break;
+                        }
+                        if (!expect("]"))
+                            return std::nullopt;
+                    }
+                    if (!expect("("))
+                        return std::nullopt;
                     if (!at(")")) {
                         while (true) {
                             std::optional<Parameter> parameter;
@@ -465,23 +540,10 @@ private:
                     method.span = span_from(member_start);
                     declaration.interface_methods.push_back(std::move(method));
                 } else {
-                    TypeExpr embedded;
-                    embedded.kind = TypeExpr::Kind::Named;
-                    embedded.name = std::move(*member_name);
-                    if (consume("[")) {
-                        while (!at("]") && !at_end()) {
-                            auto argument = parse_generic_argument();
-                            if (!argument.has_value())
-                                return std::nullopt;
-                            embedded.generic_arguments.push_back(std::move(*argument));
-                            if (!consume(","))
-                                break;
-                        }
-                        if (!expect("]"))
-                            return std::nullopt;
-                    }
-                    embedded.span = span_from(member_start);
-                    declaration.embedded_interfaces.push_back(std::move(embedded));
+                    auto embedded = parse_named_type();
+                    if (!embedded)
+                        return std::nullopt;
+                    declaration.embedded_interfaces.push_back(std::move(*embedded));
                     if (!expect(";"))
                         return std::nullopt;
                 }
@@ -561,13 +623,14 @@ private:
                 declaration.parameter_spans.push_back(argument.span);
                 declaration.parameter_constraints.push_back(std::nullopt);
             }
-            declaration.method_owner = std::move(owner);
+            declaration.method_owner = std::make_shared<MethodOwnerSyntax>(
+                MethodOwnerSyntax { std::move(owner), std::nullopt, span_from(start) });
             name = take_name(true);
             if (!name.has_value())
                 return std::nullopt;
         }
         declaration.name = std::move(*name);
-        if (declaration.method_owner.has_value() && at("[")) {
+        if (declaration.method_owner && !declaration.method_owner->interface && at("[")) {
             report("methods cannot declare type parameters");
             return std::nullopt;
         }

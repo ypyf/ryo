@@ -6,6 +6,20 @@ Each abstraction directly owns and implements its behavior and state. Do not
 add wrappers, proxies, nested implementation types, or forwarding functions
 that only delegate to another object.
 
+## Debugging
+
+- Debug efficiently by progressively narrowing down the problem scope to identify root causes.
+- Prefer binary search and
+targeted experiments over random changes or blindly inspecting low-level details.
+- Verify hypotheses with evidence before implementing fixes.
+
+## Keep Code Short and Simple
+
+- Prefer the shortest, simplest implementation that correctly achieves the required functionality.
+- Avoid unnecessary abstractions, excessive code, redundant logic, and over-engineering.
+- When multiple implementations achieve the same result, choose the one with less code and lower complexity.
+- Do not sacrifice readability or maintainability merely to reduce line count.
+
 ## Test General Rules
 
 Prefer tests of general rules and observable behavior. Add a special-case test

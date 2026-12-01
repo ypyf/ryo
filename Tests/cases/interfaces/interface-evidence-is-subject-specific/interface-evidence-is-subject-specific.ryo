@@ -1,6 +1,6 @@
 type Readable interface { read() i32; }
 type Other struct {}
-func Other.read() i32 { return 1; }
+instance Readable for Other { func read() i32 { return 1; } }
 type WithOther[U: Readable] interface {}
 func need[T: Readable](value T) {}
 func bad[T: WithOther[Other]](value T) { need(value); }

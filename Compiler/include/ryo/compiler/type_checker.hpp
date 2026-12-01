@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -45,6 +46,7 @@ private:
     };
     struct SemanticMethod {
         std::string name;
+        std::vector<GenericParameter> generic_parameters;
         std::vector<SemanticParameter> parameters;
         std::optional<HIRType> return_type;
     };
@@ -104,7 +106,34 @@ private:
     [[nodiscard]] std::string symbol_key(std::string_view name, std::size_t file_index) const;
     [[nodiscard]] std::string module_key(std::size_t file_index) const;
     [[nodiscard]] std::string type_declaration_key(const TypeDecl *declaration) const;
-    [[nodiscard]] std::string method_key(const HIRType &receiver, std::string_view name) const;
+    using MemberKey = std::pair<SymbolId, std::string>;
+    [[nodiscard]] MemberKey member_key(const HIRType &receiver, std::string_view name) const;
+    void collect_methods();
+    void validate_instances();
+    std::vector<SemanticMethod> interface_methods(
+        const HIRType &interface, const HIRType &target) const;
+    std::vector<HIRType> interface_prerequisites(
+        const HIRType &interface, const HIRType &target) const;
+    std::vector<TypeId> interface_bounds(
+        const HIRType &subject, std::optional<HIRType> root = std::nullopt) const;
+    bool has_interface(const HIRType &type, const HIRType &interface,
+        std::unordered_set<std::string> &active) const;
+    struct MethodSelection {
+        FunctionRef function;
+        std::vector<GenericArgument> arguments;
+        SemanticMethod signature;
+        std::optional<InterfaceRequirement> requirement;
+    };
+    std::vector<MethodSelection> method_candidates(const HIRType &input, std::string_view name,
+        std::optional<HIRType> interface = std::nullopt) const;
+    bool instance_visible(const InterfaceInstance &instance) const;
+    std::optional<HIRType> check_method_call(const Expr &call, const Expr &selector,
+        const MethodSelection &method, const std::vector<const Expr *> &arguments,
+        const HIRType *receiver = nullptr);
+    std::optional<std::pair<HIRType, HIRType>> explicit_instance(const Expr &expression);
+    std::unordered_map<FunctionId, FunctionRef> function_sources_;
+
+    [[nodiscard]] const TypeRef *lookup_type(std::string_view name, std::size_t file) const;
     [[nodiscard]] const TypeRef *type_ref(const HIRType &type) const;
     void collect_declarations();
     std::string receiver_base_name(const HIRType &type) const;
@@ -176,12 +205,6 @@ private:
     [[nodiscard]] bool is_integer_type(const HIRType &type) const;
     [[nodiscard]] HIRValueCategory classify_expression_category(
         const Expr &expression, const HIRType &type) const;
-    [[nodiscard]] bool satisfies_interface(const HIRType &type, const HIRType &constraint,
-        std::unordered_set<std::string> &active) const;
-    [[nodiscard]] bool method_satisfies(const HIRType &type, const SemanticMethod &method,
-        const HIRType &interface_type, std::unordered_set<std::string> &active) const;
-    [[nodiscard]] std::optional<SemanticMethod> interface_method_for(
-        const HIRType &constraint, const HIRType &subject, std::string_view name) const;
     [[nodiscard]] std::size_t type_decl_file(const TypeDecl &declaration) const;
     std::optional<HIRType> infer_selector(const Expr &expression, const HIRType *expected);
     std::optional<HIRType> infer_index(const Expr &expression);
@@ -250,8 +273,8 @@ private:
     std::unordered_set<std::string> user_type_names_;
     std::unordered_set<std::string> user_function_names_;
     std::unordered_set<std::string> user_effect_names_;
-    std::unordered_map<std::string, FunctionRef> methods_;
-    std::unordered_map<std::string, FunctionRef> handlers_;
+    std::map<MemberKey, FunctionRef> methods_;
+    std::map<MemberKey, FunctionRef> handlers_;
     const TypeDecl *default_integer_type_ = nullptr;
     const TypeDecl *bool_type_ = nullptr;
     const TypeDecl *string_type_ = nullptr;
@@ -273,6 +296,7 @@ private:
     std::size_t expression_depth_ = 0;
     std::unordered_map<const Expr *, TypeId> solved_expression_types_;
     std::unordered_map<const Expr *, std::vector<GenericArgument>> solved_call_arguments_;
+    std::unordered_map<const Expr *, std::vector<GenericArgument>> solved_method_arguments_;
     SourceSpan active_span_;
     std::unordered_map<const Expr *, TypeId> expression_types_;
     std::unordered_map<const Expr *, BigInt> integer_constants_;

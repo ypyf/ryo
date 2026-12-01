@@ -1,0 +1,8 @@
+type A[T] interface { Alias[T]; read(self) T; }
+type Alias[T] = B[T];
+type B[T] interface { A[*T]; }
+test "embedding cycles are rejected by declaration identity" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "interface embedding cycle"

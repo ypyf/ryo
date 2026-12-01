@@ -1,0 +1,10 @@
+type Marker interface {}
+type Item struct {}
+type Alias = Item;
+instance Marker for Item {}
+instance Marker for Alias {}
+test "instance declaration validation" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "overlapping interface instances"

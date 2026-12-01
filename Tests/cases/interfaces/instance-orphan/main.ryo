@@ -1,0 +1,9 @@
+import "contract";
+import "model";
+instance contract.Marker for model.Item {}
+test "empty instances obey module authorization" {}
+
+// PROJECT: .
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "interface instance must be declared in the interface or target type definition module"

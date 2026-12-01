@@ -21,7 +21,6 @@
 namespace ryo::compiler {
 
 using NodeId = std::uint32_t;
-using FunctionId = std::uint32_t;
 using SlotId = std::uint32_t;
 using ScopeId = std::uint32_t;
 
@@ -61,7 +60,8 @@ struct HIRArgument {
 };
 
 struct HIRCallTarget {
-    enum class Kind { Function, Method } kind = Kind::Function;
+    enum class Kind { Function, Requirement } kind = Kind::Function;
+    std::optional<InterfaceRequirement> requirement;
     FunctionId function = 0;
     std::vector<GenericArgument> arguments;
 };
@@ -237,6 +237,7 @@ struct HIRFunction {
 };
 
 struct HIRProgram {
+    InterfaceInstances instances;
     void finalize_types();
     HIRTypeTable types;
     std::vector<HIRDeclaration> declarations;
@@ -348,6 +349,7 @@ struct MirInstruction {
     std::vector<SlotId> slots;
     std::vector<DeclarationId> members;
     std::optional<FunctionId> callee;
+    std::optional<InterfaceRequirement> requirement;
     std::vector<GenericArgument> generic_arguments;
     // Type operands are used by type-level intrinsics such as sizeof/alignof.
     std::vector<TypeId> type_operands;
@@ -470,6 +472,7 @@ struct MirFunction {
 };
 
 struct MirProgram {
+    InterfaceInstances instances;
     HIRTypeTable types;
     std::vector<MirDeclaration> declarations;
     std::vector<MirFunction> functions;
@@ -511,6 +514,7 @@ struct ResolvedExpression {
         Address,
     } method_base = MethodBase::None;
     const FuncDecl *function = nullptr;
+    std::optional<InterfaceRequirement> requirement;
     const VariantDecl *variant = nullptr;
     const TypeDecl *type = nullptr;
     std::vector<const FieldDecl *> fields;

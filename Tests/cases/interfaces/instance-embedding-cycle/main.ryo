@@ -1,0 +1,7 @@
+type A interface { read(self) i32; B; }
+type B interface { A; }
+test "interface validation" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "interface embedding cycle"

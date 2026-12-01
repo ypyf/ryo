@@ -1,0 +1,43 @@
+#pragma once
+
+#include <ryo/compiler/hir_types.hpp>
+
+namespace ryo::compiler {
+
+using FunctionId = std::uint32_t;
+
+struct InterfaceInstance {
+    TypeId interface_type = 0;
+    TypeId target_type = 0;
+    std::vector<GenericParameter> parameters;
+    // Positions correspond to the interface's directly declared methods.
+    std::vector<FunctionId> methods;
+    std::size_t file_index = 0;
+    SourceSpan span;
+};
+
+struct InterfaceRequirement {
+    TypeId interface_type = 0;
+    TypeId target_type = 0;
+    std::size_t method = 0;
+    std::vector<TypeId> parameter_types;
+    TypeId return_type = 0;
+    std::vector<GenericParameter> generic_parameters;
+    std::vector<GenericArgument> generic_arguments;
+};
+
+struct InstanceMatch {
+    std::size_t instance = 0;
+    std::vector<GenericArgument> arguments;
+};
+
+// Canonical instance patterns are shared by checking and concrete preparation.
+class InterfaceInstances {
+public:
+    std::vector<InterfaceInstance> entries;
+    [[nodiscard]] std::vector<InstanceMatch> find(
+        HIRTypeTable &types, std::optional<TypeId> interface_type, TypeId target_type) const;
+    [[nodiscard]] bool overlaps(HIRTypeTable &types, std::size_t left, std::size_t right) const;
+};
+
+} // namespace ryo::compiler

@@ -1,0 +1,7 @@
+type Read interface { read(self) i32; }
+instance Read for i32 {}
+test "instance declaration validation" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "interface instance is missing method"

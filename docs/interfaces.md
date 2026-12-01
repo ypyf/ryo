@@ -1,14 +1,33 @@
 # Ryo Interfaces
 
-This document defines interface declarations, method-set satisfaction, interface embedding, and static interface constraints. Interfaces are compile-time constraints; an interface name is not a value type.
+This document defines interface declarations, interface instances, method sets,
+interface embedding, and static interface constraints. Interfaces are
+compile-time constraints; an interface name is not a value type.
 
 ## 1. Interface Declarations
 
 Interface declaration grammar is defined in [Syntax](syntax.md).
 
-An interface contains method specifications and embedded interface names. It contains no fields and no method bodies. An interface declaration may declare type parameters and integer or Boolean constant parameters; those parameters may occur in method parameter types, result types, and embedded-interface arguments. A type parameter may have an interface constraint; a constant parameter's built-in type annotation fixes its value kind and range. A constraint may refer to any parameter in the same list, including itself or one declared later. A method name occurs at most once in the complete method set. An embedded interface contributes all of its methods to the containing interface. Embedding an empty interface contributes no methods. An empty interface is valid and has an empty method set. Interface methods may declare one variadic parameter, but cannot declare type parameters. A variadic parameter must be the final parameter in its parameter list.
+An interface contains directly declared method specifications and embedded
+interface names. Embedded interfaces are prerequisite constraints on the same
+target type. An interface declaration may have type, integer, and Boolean
+parameters, which may occur in its signatures and prerequisite arguments.
+Parameter constraints follow [Type System Specification](semantic.md).
+An interface contains no fields or method bodies.
 
-Two specifications with the same method name are one method when their parameter and result types are identical, including variadic status and the element type of a variadic parameter. Parameter names do not participate in method identity. A variadic parameter `...T` and a non-variadic parameter `[]T` are different parameter types and do not form the same signature. Specifications with the same name and different signatures make the interface declaration invalid. An embedding cycle is a compile-time error. Slice type and parameter rules are defined in [Pointers and Slices](pointers-and-slices.md).
+Each directly declared method name must be unique within its interface. Methods
+belonging to different interfaces retain distinct owners, including when their
+names and signatures coincide. Parameter names do not participate in signature
+matching. Variadic status and element types do participate: `...T` and `[]T`
+have different signatures. Interface methods may declare generic parameters independently of their interface
+parameters;
+a variadic parameter must be last. See [Pointers and Slices](pointers-and-slices.md).
+
+An interface may have no directly declared methods. Its instance body is then
+empty, while its prerequisite instances remain required. An interface with no
+methods or prerequisites is a marker constraint and still requires an explicit
+instance. Embedding cycles are compile-time errors, including cycles through
+aliases or through different instantiations of the same interface declaration.
 
 The current interface method grammar has no `uses` clause, so its required
 exposed algebraic effect bound is empty. A method with a nonempty exposed
@@ -28,7 +47,31 @@ complete signature-matching rules. The lowercase `self` remains an ordinary
 identifier elsewhere, including in method definitions. `Self` may occur in any
 type position within an interface method specification, including later
 parameters and the result. These forms do not make the interface generic.
-Explicitly typed parameters remain valid.
+
+### Generic Interface Methods
+
+A method's generic parameter list is independent of the enclosing interface's
+parameter list. Its type, integer-constant, and Boolean-constant parameters are
+in scope throughout that method's constraints, parameter types, and result
+type. Interface-instance implementations declare the corresponding method
+parameters after the implementation method name. The implementation and
+interface lists must have the same length and parameter kinds. Their names may
+differ; constraints and signatures must agree after positional alpha-renaming,
+interface-argument substitution, and binding `Self` to the instance target.
+
+A method call may provide the complete ordered method argument list after the
+method name. Without an explicit list, the checker infers method arguments from
+the substituted parameter types and expected result under ordinary generic-call
+inference. Every inferred argument must be uniquely determined and satisfy its
+declared constraint. A constraint validates an argument; it does not by itself
+choose an otherwise undetermined argument. Partial explicit method argument
+lists are not defined.
+
+For a call through a symbolic interface constraint, the call requirement
+retains the selected interface method, its method arguments, and the signature
+after method-argument substitution. Concrete specialization resolves that
+requirement to the unique explicit interface instance and applies both the
+instance arguments and method arguments to its implementation.
 
 ```ryo
 type Readable interface {
@@ -72,7 +115,7 @@ func equal_alias[T: Equality[T]](left T, right T) bool {
 }
 ```
 
-An interface declaration introduces a named interface constraint. Its identity is determined by its declaration and, for a parameterized interface, its ordered generic arguments. A parameter may be a type parameter, an integer constant parameter, or a Boolean constant parameter according to its constraint. Every use of a parameterized interface supplies exactly one generic argument for each declared parameter; an interface name or constraint alias is not an argument. Each argument must have the corresponding kind, and type, integer, and Boolean arguments are checked by the rules in [Type System Specification](semantic.md). All arguments are substituted before any parameter constraint is checked. The substituted arguments are then applied recursively to the interface method set and to every embedded interface before method satisfaction is checked.
+An interface declaration introduces a named interface constraint. Its identity is determined by its declaration and, for a parameterized interface, its ordered generic arguments. A parameter may be a type parameter, an integer constant parameter, or a Boolean constant parameter according to its constraint. Every use of a parameterized interface supplies exactly one generic argument for each declared parameter; an interface name or constraint alias is not an argument. Each argument must have the corresponding kind, and type, integer, and Boolean arguments are checked by the rules in [Type System Specification](semantic.md). All arguments are substituted before any parameter constraint is checked. Substitution determines the directly declared signatures and prerequisite interfaces before instance validation.
 
 When checking a type `T`, bind the interface's `Self` to `T` throughout each
 method signature. Thus `Read(self) string` requires `Read(value T) string`.
@@ -85,17 +128,19 @@ Effect operations use ordinary explicitly typed parameters; the interface-only
 `self` forms do not apply to them. Their handler matching rules are defined in
 [Effect System](effect-system.md).
 
-All type parameter names in an interface, function, or parameterized alias are bound before their constraints are resolved. A constraint may refer to any parameter in the same list, including itself, as in `T: Equal[T]`. Constraint checking records each active `(type, constraint)` obligation. Re-encountering the same active obligation does not recursively expand it; the instantiated interface's method set is still checked. A distinct unresolved constraint cycle is a compile-time error. An interface name is used as a compile-time constraint. An interface name may appear as an embedded interface name or as the target of a type alias. A type alias whose target is an interface declaration, an interface instantiation, or another constraint alias remains a constraint alias and cannot be used as a value type, field type, parameter type, result type, or type argument.
+All type parameter names in an interface, function, or parameterized alias are bound before their constraints are resolved. A constraint may refer to any parameter in the same list, including itself, as in `T: Equal[T]`. Constraint checking records each active `(type, constraint)` obligation. Re-encountering the same active obligation does not recursively expand it; the required explicit interface instance is still checked. A distinct unresolved constraint cycle is a compile-time error. An interface name is used as a compile-time constraint. An interface name may appear as an embedded interface name or as the target of a type alias. A type alias whose target is an interface declaration, an interface instantiation, or another constraint alias remains a constraint alias and cannot be used as a value type, field type, parameter type, result type, or type argument.
 
 F-bounded constraints are permitted. A self-reference such as `T: Equal[T]` is valid because `Equal` has no parameter constraint that recursively requires `T: Equal[T]`. The compiler resolves constraints with a finite obligation worklist:
 
 1. Normalize aliases and resolve the interface name and all type arguments.
 2. Check that the number of arguments matches the declared parameter count and that each argument has the declared type, integer-constant, or Boolean-constant kind.
 3. Substitute the complete type-argument list by position, then enqueue each instantiated parameter constraint as an obligation.
-4. Expand embedded interface instantiations recursively and enqueue their parameter constraints and method requirements.
-5. Compare the method set of the type being checked with the resulting substituted method set.
+4. Substitute each embedded interface and enqueue its explicit instance requirement for the same target type.
+5. Resolve the unique instance for each required interface and validate its
+   directly declared methods. Repeated paths to the same canonical interface
+   and target pair reuse that instance.
 
-Each obligation is identified by its resolved value type and instantiated constraint. An obligation already being processed is not expanded a second time. A completed obligation reuses both its successful satisfaction result and the normalized method set produced for that obligation. If processing reaches a non-repeating unresolved obligation, or a required method is absent or has a different signature, satisfaction fails. An interface declaration is invalid when its parameter-constraint expansion forms a cycle in which every participating constraint refers only to other members of the same cycle and the cycle contributes no method requirements:
+Each obligation is identified by its resolved value type and instantiated constraint. An obligation already being processed is not expanded a second time. A completed obligation reuses the selected explicit interface instance and its normalized method set. If processing reaches a non-repeating unresolved obligation, or the required instance is absent, incomplete, or has a method with a different signature, validation fails. An interface declaration is invalid when its parameter-constraint expansion forms a cycle in which every participating constraint refers only to other members of the same cycle and the cycle contributes no method requirements:
 
 ```ryo
 type A[T: B[T]] interface {}
@@ -108,28 +153,76 @@ type D[T: C[T]] interface { Bar(self T); }
 // Valid: the cycle contributes the Foo and Bar method requirements.
 ```
 
-A symbolic type parameter's declared bound supplies method evidence in every
-declaration context, including named types and interfaces. Embedded interfaces
-and substituted parameter constraints on that same type contribute their
-method requirements transitively. In the example above, `C`'s parameter `T`
-has evidence for both `Foo` and `Bar`. For a concrete argument, every required
-method must exist with the substituted signature; revisiting a recursive
-obligation preserves those method requirements.
+A symbolic type parameter's declared bound supplies an interface-instance
+requirement in every declaration context, including named types and
+interfaces. Embedded interfaces and substituted parameter constraints on that
+same type supply their own instance requirements transitively. Each method retains the
+interface that directly declares it as its owner. In the example above,
+`C`'s parameter `T` requires the corresponding explicit instances for `Foo`
+and `Bar`. For a concrete argument, substitution selects each unique instance
+and validates its methods; revisiting a recursive obligation preserves those
+requirements.
 
-## 2. Method Satisfaction
+## 2. Method Owners and Interface Instances
 
-Methods are declared as `func Type.method(...) { ... }`. A named type and its
-methods may be declared in different source files of the same module. Those
-declarations contribute to the same method set. Methods are ordinary functions
-with explicit parameters; `self` is only a conventional parameter name.
-Methods cannot declare their own type parameters or overload another method
-with the same name for the same named type, including across files. An alias
-cannot own a method declaration or create a separate method namespace.
-Pointer types do not acquire their pointee type's method set. A method cannot
-share a name with a field or enum variant of its owning type. Method lookup is
-separate from free-function lookup.
+Ryo has two method owner forms. A **Type-owned method** uses a resolved named
+type declaration as its owner:
 
-For a parameterized owner `Box[T]`, a declaration such as
+```ryo
+func Box.read(self *Box) i32 { return self.value; }
+```
+
+An **Interface-instance method** uses a resolved interface declaration and a
+resolved target type as one owner:
+
+```ryo
+type Hashable interface {
+    hash(self) u64;
+}
+
+instance Hashable for i32 {
+    func hash(self i32) u64 { return u64(self); }
+}
+```
+
+The owner identity of an Interface-instance method is the pair
+`(interface declaration, target type)`, including the complete generic
+arguments of both declarations. The method belongs to that interface instance
+and does not enter the target type's Type-owned method set.
+
+A Type-owned method has exactly one owner declaration with an independent
+nominal identity. A source-defined type and its Type-owned methods may be
+declared in different source files of the same module; those declarations
+contribute to one method set. The module that defines the type authorizes its
+Type-owned methods. An interface declaration or an alias does not create a
+Type-owned method set. A new type has its own Type-owned method set and does not
+inherit methods from its underlying type. A pointer type does not create a
+method owner or a separate method set.
+
+An `instance I for T { ... }` declaration establishes the explicit instance
+`I(T)`. Its methods have that instance as their sole owner. The interface
+definition module or the target type definition module may declare the
+instance. The block contains exactly one implementation for each method
+directly declared by its interface. Prerequisite methods are implemented in their own
+instances. An interface with no directly declared methods uses an empty block.
+
+The pair `(interface declaration, target type)`, including all canonical generic
+arguments, identifies one instance in a compilation. Two declarations whose
+instance pairs can coincide are a compile-time error, including declarations
+in different authorized modules. An alias uses its target's identity for
+instance lookup and authorization. Each method name occurs at most once within
+an owner. Distinct owners may define methods with the same name.
+
+A generic target such as `Box[T]` binds unresolved bare argument names to the
+corresponding target declaration parameters, with their kinds and constraints.
+Those parameters are in scope throughout the instance header and method bodies.
+A resolved argument such as `i32` denotes that concrete type. For example,
+`instance I for Box[T] { ... }` covers the valid instantiations of `Box`, while
+`instance I for Box[i32] { ... }` covers one instantiation. These declarations
+overlap and cannot coexist. Constraints do not establish disjointness between
+otherwise overlapping instance declarations.
+
+For a parameterized Type-owned owner `Box[T]`, a declaration such as
 `func Box[U].get(self Box[U]) U` binds `U` to the owner's parameter by
 position. This binding list has the same length and parameter kinds as the
 owner's complete parameter list, including integer and Boolean constant
@@ -138,71 +231,150 @@ parameters. The method has no additional generic parameter list. A call to
 substitution from the base type. The concrete owner arguments must satisfy the
 owner's constraints and constant-parameter requirements.
 
-Within an ordinary named type's method signature and body, `Self` is bound to
-that method's owner type.
-For `func Box[U].identity(value Self) Self`, it denotes `Box[U]`; in a concrete
-`Box[i64]` call, it denotes `Box[i64]`. `Self` is a type keyword, not a value or
-an implicit parameter. The method still declares every parameter explicitly,
-and its parameter names have no special status. `Self` is unavailable in free
-functions, effect operations, fields, and type declarations outside interface
-method specifications.
+Method implementations use ordinary explicit parameters in both owner forms.
+The `self` name has no implicit type. For example, an implementation for
+`Hashable(i32)` writes `self i32` or `self *i32` as required by the interface
+method signature. In an implementation, `Self` denotes the resolved owner
+type: the Type-owned type in a Type-owned method and the target type in an
+Interface-instance method. The `self` and `*self` shorthands belong only to
+interface method specifications.
 
-A type satisfies an interface when its method set contains every method in the
-instantiated interface method set with an identical name, explicit parameter
-list, result type, and a compatible exposed effect bound. Parameter names do
-not participate. Every parameter,
-including the first, participates in matching. Satisfaction is implicit; no
-implementation declaration is written at the use site. For example, `T`
-satisfies `Equal[T]` when its method set contains `Equal(value T, other T) bool`.
-Likewise, `T` satisfies `Next` when it has `Next(value T) T`. An explicitly
-typed interface parameter such as `Equal(value T, other T) bool` is checked by
-the same signature rules. A value parameter `self` does not match a pointer
-parameter `*T`, and `*self` does not match a value parameter `T`.
+## 3. Explicit Interface Satisfaction
 
-`Type.method(args)` selects an associated method and checks its written
-arguments without hidden adjustments. `value.method(args)` supplies `value`
-as the first argument; when the first parameter is `*T` and `value` is an
-addressable `T`, it supplies `&value` instead. A pointer base is not
-implicitly dereferenced when the first parameter is a value type. Both forms
-resolve to the same method and use its explicit-parameter signature. The base
-expression is evaluated once before the remaining arguments, which are
-evaluated in source order. The value form requires a first parameter. A pointer
-value can use this call form when its type matches that parameter, even though
-the pointer type does not thereby gain the pointee type's method set for
-interface satisfaction. A structure literal is not an addressable base for
-implicit address-taking: `T{}.method()` does not match a first parameter of
-`*T`; `(&T{}).method()` passes the explicitly obtained pointer.
+A type satisfies an interface only through an explicit interface instance.
+For `T` and `I`, the required evidence is the unique instance `I(T)`. Ordinary
+Type-owned methods alone do not establish interface satisfaction.
 
-Method visibility follows the visibility rules for named type members. A
-private method participates in satisfaction only within the module that
-declares it.
+The instance must implement every directly declared method after substitution
+with an identical name, explicit parameter list, result type, variadic status,
+and compatible exposed effect bound. Parameter names do not
+participate. Every parameter, including the first, participates in matching.
+An interface implementation is invalid when a required method is missing, a
+method has a different signature, or an extra method is declared for the
+instance. A value parameter `self` does not match a pointer parameter `*T`, and
+`*self` does not match a value parameter `T`.
 
-## 3. Static Interface Constraints
+### Prerequisite Interfaces
 
-An interface type in a generic constraint requires method-set satisfaction:
+If `ReadWrite` embeds `Readable`, a valid `ReadWrite(T)` instance requires a
+unique, separately declared `Readable(T)` instance. This requirement applies
+even when the instance is unused or the prerequisite interface has no methods.
+Declarations may occur in any source order within the compilation's module
+closure. Declaring an instance creates only its own interface-and-target pair.
 
-A type parameter written as `T: I` requires the argument type to satisfy interface `I`. A parameterized constraint is written as `T: I[A, B]`; its interface arguments are resolved and checked before satisfaction is tested. When an argument is another type parameter, the enclosing declaration's substitutions are applied first and that argument's own constraint must be satisfied at the declaration or use site where `I[A, B]` is instantiated. Instantiating `I[A, B]` also checks `A` and `B` against all constraints declared by `I`, after substituting the complete argument list. Interface satisfaction is checked while the generic declaration and its obligations are analyzed. When a concrete MIR instance is collected, the compiler substitutes the canonical type arguments and materializes the statically selected method call in that instance. The generated code contains no interface value, method table, or interface lookup for this call.
+```ryo
+type Readable interface { read(self) i32; }
+type ReadWrite interface { Readable; write(*self, value i32); }
+type Buffer struct { value i32 }
 
-The compiler rejects a type argument whose method set does not satisfy the
-constraint. After substitution, it compares every explicit parameter and
-result type.
+instance Readable for Buffer {
+    func read(self Self) i32 { return self.value; }
+}
+instance ReadWrite for Buffer {
+    func write(self *Self, value i32) { self.value = value; }
+}
 
-## 4. Required Properties
+func read[T: Readable](value T) i32 { return value.read(); }
+func inspect[T: ReadWrite](value T) i32 { return read(value); }
+```
 
-Calls through a type parameter use only the method requirements supplied by
-its checked constraints. Each concrete instantiation uses the implementing
-method established by satisfaction, with the same argument and effect rules.
+A bound `T: ReadWrite` entails `T: Readable`. This implication permits generic
+calls and method lookup using the prerequisite evidence. It introduces no
+runtime interface representation or value conversion. A method obtained through
+this implication belongs to `Readable(T)`; its explicit call is
+`Readable(T).read(value)`. `ReadWrite(T)` owns only its directly declared methods.
+
+For parameterized interfaces, substitute all type and constant arguments and
+bind `Self` to the target before following a prerequisite. A generic instance
+must establish prerequisite evidence for every target instantiation permitted
+by its parameters and bounds. A prerequisite instance covering only one
+specialization is insufficient for an unrestricted generic instance.
+
+Prerequisites propagate transitively. Repeated and diamond paths to the same
+canonical `(interface, target)` pair provide one piece of evidence and one
+method owner. Different interface instantiations remain distinct owners.
+Two different interfaces may directly declare the same method name, with equal
+or different signatures; lookup diagnoses ambiguity when both owners are
+candidates. A containing interface may also declare that name under its own
+owner, subject to the same lookup rule.
+
+Interface parameter constraints independently require their specified
+instances. Recursive parameter-constraint validation follows Section 1;
+embedding itself must form an acyclic graph of interface declarations.
+
+## 4. Method Lookup and Calls
+
+`Owner.method(args)` explicitly selects the method owner. `value.method(args)`
+is the same call with an owner inferred from the receiver. The checker gathers
+all matching Type-owned methods and available Interface-instance methods. All
+owners have equal priority.
+
+The implicit owner call has three outcomes:
+
+1. One matching owner selects that method.
+2. Multiple matching owners produce an ambiguity error.
+3. No matching owner produces a missing-method error.
+
+For example, if `i32.hash`, `Hashable(i32).hash`, and
+`Identifiable(i32).hash` all match, `value.hash()` is ambiguous. These calls
+select each owner explicitly:
+
+```ryo
+i32.hash(value);
+Hashable(i32).hash(value);
+Identifiable(i32).hash(value);
+```
+
+The selected method then uses the ordinary argument rules. `value.method(args)`
+supplies `value` as the first argument; when that parameter is `*T` and `value`
+is an addressable `T`, it supplies `&value`. A pointer base is not implicitly
+dereferenced for a value parameter. The base expression is evaluated once
+before the remaining arguments in source order. A structure literal is not an
+addressable base for implicit address-taking: `T{}.method()` does not match a
+first parameter of `*T`; `(&T{}).method()` passes the explicit pointer.
+
+Method visibility follows the visibility rules for named members. A private
+Type-owned method is available only within its declaring module. An
+Interface-instance method is available where both its interface instance and
+method declaration are visible. Available interface evidence also supplies its
+transitive prerequisite owners; repeated paths introduce no duplicate
+candidates. Method privacy continues to apply in the declaring module.
+
+## 5. Static Interface Constraints
+
+An interface type in a generic constraint requires explicit interface-instance
+evidence. A type parameter written as `T: I` requires the concrete argument to
+have the unique instance `I(T)`. A parameterized constraint is written as
+`T: I[A, B]`; its interface arguments are resolved and checked before the
+instance is selected. When an argument is another type parameter, enclosing
+substitutions apply first and the resulting interface instance requirement is
+propagated with that parameter. Instantiating `I[A, B]` checks all interface
+parameter constraints after substituting the complete argument list.
+
+Generic calls through a type parameter use the method implementations recorded
+by its explicit interface-instance evidence. When a concrete MIR instance is
+collected, the compiler substitutes the canonical arguments and materializes
+the selected Interface-instance method. The generated code contains no
+interface value, method table, or runtime interface lookup.
+
+## 6. Required Properties
+
+Calls through a type parameter use only the Interface-instance requirements
+supplied by its checked constraints. Each concrete instantiation uses the
+implementation established by the selected explicit instance, with the same
+argument and effect rules.
 The compiler's requirement, substitution, and call representations are defined in
 [Compiler Design](compiler-design.md#expressions).
 
-- Interface satisfaction is implicit and is determined by method sets.
-- Interface embedding is compile-time method-set inclusion.
+- Interface satisfaction is explicit and is determined by unique interface instances.
+- Interface embedding entails explicit prerequisite instances and preserves original method owners.
 - Static interface constraints are compile-time facts and leave no runtime
   interface artifact after concrete MIR instantiation.
 - Generic interface calls use the statically selected method for each concrete
   MIR instance.
-- Interface names are not value types and may appear only in constraint position, embedding position, or as a type-alias target.
-- Parameterized interfaces are instantiated before method-set satisfaction is tested.
+- Interface names may appear in constraints, embeddings, aliases, instance
+  declarations, and explicit instance-owner selectors. They are not value types.
+- Parameterized interfaces are instantiated before their explicit instance is validated.
 - Parameterized interface names and parameterized constraint aliases are not value types or type arguments.
 - F-bounded constraints use the same finite obligation algorithm as all other interface constraints.
 - Selector-call syntax may take the address of an addressable base expression

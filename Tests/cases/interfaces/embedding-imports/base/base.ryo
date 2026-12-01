@@ -1,0 +1,2 @@
+type Readable interface { read(self) i32; }
+instance Readable for i32 { func read(self i32) i32 { return self; } }

@@ -16,7 +16,7 @@ records coverage separately.
 | Parser | Recognize grammar, retain source forms needed later, and perform syntax-local normalization. | Syntax-only AST with explicit forms for ambiguities that name resolution and type checking resolve. |
 | Module loading | Discover compilation units and resolve import paths in the module graph. | Import-to-module bindings separate from the written import declarations. |
 | Name resolution | Bind identifiers to declarations and scopes, applying module visibility. | Resolved declaration identities; unresolved or ambiguous names are errors. |
-| Type checking | Infer expression types and generic type/value arguments, solve constraints, validate definitions, method requirements, and handler uses. | Canonical types, complete kinded generic arguments, resolved call and handler requirements, and source-boundary identities. |
+| Type checking | Infer expression types and generic type/value arguments, solve constraints, validate definitions, method owners and interface instances, and check handler uses. | Canonical types, complete kinded generic arguments, resolved calls and handler requirements, and source-boundary identities. |
 | HIR lowering | Expand forms that require resolved names or types; make semantic operations explicit. | Typed HIR with canonical types and resolved operations, independent of source spelling. |
 | MIR lowering | Normalize control flow and make storage and runtime operations explicit. | Typed MIR whose operations and edges preserve verified HIR semantics. |
 | MIR analysis | Check effect bounds, resume usage, and pointer obligations over the CFG. | Verified summaries with explicit assumptions and unresolved proof obligations. |
@@ -444,11 +444,13 @@ domain and are resolved during checking. The HIR builder translates AST and
 checked annotations into semantic operations, operands, declarations, canonical
 types, and resolved substitutions.
 
-The type checker resolves `Self` to the method owner in method signatures and
-bodies. HIR construction receives the resulting canonical types and preserves
-their established identities. Structure literal checking likewise resolves
-initialized field declarations for HIR construction, including generic
-instances and empty structures.
+The type checker resolves `Self` to the Type-owned owner type or the
+Interface-instance target type in method signatures and bodies. HIR
+construction receives the resulting canonical types and preserves their
+established identities. Interface-instance methods use their explicitly
+declared target type in parameter checking. Structure literal checking
+likewise resolves initialized field declarations for HIR construction,
+including generic instances and empty structures.
 
 #### Rationale: Inference and Generic Requirements
 
@@ -480,6 +482,43 @@ by validating each concrete specialization; the specialization phase retains
 its independent depth and instance-count diagnostics for genuinely unbounded
 type expansion.
 
+### Interface Instance Representation
+
+The parser retains each `instance I for T { ... }` header, including empty
+blocks. Its method declarations share that syntactic owner and use ordinary
+function syntax. Name binding establishes the header's parameter scope from
+the target declaration; type checking resolves the interface and target types,
+authorization, overlap, and complete method signatures.
+
+`InterfaceInstances` stores canonical interface and target patterns, ordered
+instance parameters, method FunctionIds, and source origins. Interface method
+signatures carry a separate ordered method-parameter list; concrete calls carry
+the instance arguments followed by the method arguments. Instance matching
+substitutes fresh inference variables and uses the shared type and constant
+solvers. Selection requires resolved matches; overlap checking asks whether
+two patterns can unify. Generic bounds constrain valid arguments while the
+patterns determine overlap.
+
+Instance method tables index only directly declared methods. The checker
+substitutes embedded interfaces as prerequisite obligations and validates their
+explicit instances, including for unused and generic instance declarations.
+A declaration-identity DFS rejects embedding cycles before constraint closure
+is computed. This also bounds paths through changing generic arguments.
+
+Bound propagation traverses prerequisite interfaces and applicable parameter
+constraints. It deduplicates canonical interface-and-target pairs. Method lookup
+reads each owner's own signatures, so diamonds retain one candidate while
+methods declared by distinct interfaces remain distinct candidates. This
+representation preserves coherence without synthesizing prerequisite instances
+or forwarding implementations.
+
+Type checking selects methods by resolved owner identity. Concrete calls carry
+a FunctionId and ordered arguments; calls through a symbolic interface bound
+carry an interface requirement. HIR and MIR preserve those facts. Concrete
+preparation resolves requirements using the instance table and substitutes the
+selected method's arguments. Concrete MIR verification requires direct calls
+with complete signatures and discharged interface requirements.
+
 ### Array and Constant Generic Representation
 
 The parser represents a bracket application by its base and written arguments.
@@ -495,10 +534,11 @@ An omitted array length records the written `_` marker only. Literal counts
 and initializer types determine its length during type checking.
 
 Each checked generic parameter owns its symbol, kind, and optional bound.
-Symbolic interface satisfaction reads that bound by parameter identity in
-every declaration context. Method lookup traverses embedded interfaces and
-substituted bounds on the subject, deduplicating instantiated constraints.
-This gives declaration checking and call inference the same method evidence.
+Symbolic interface requirements read that bound by parameter identity in every
+declaration context. Method lookup traverses embedded interfaces and
+substituted bounds on the subject, deduplicating instantiated requirements.
+This gives declaration checking and call inference the same interface-instance
+evidence.
 Functions, named types, interfaces, and effects use the ordered argument
 representation defined under [HIR Types](#types).
 `GenericBindings` holds separate type and constant substitutions. Type
@@ -576,10 +616,12 @@ with the backend's object layouts.
 - canonical `TypeId` records;
 - type declarations, fields, variants, aliases, and new types;
 - resolved declarations and their visibility;
-- resolved function signatures and method ownership for lookup and interface checks;
+- resolved function signatures, Type-owned and Interface-instance owners, and
+  explicit interface-instance evidence for lookup and interface checks;
 - function bodies, external symbol declarations, and selected test entries;
 - effect and operation identities, handler declarations and checked handler
-  specializations, interface method requirements, and satisfaction records;
+  specializations, interface method requirements, and explicit instance
+  evidence;
 - lexical scopes, temporary lifetimes, and function/test propagation boundaries;
 - source spans for diagnostics;
 
@@ -726,16 +768,19 @@ is one of the following semantic forms:
 
 ```text
 CallTarget = Direct(FunctionId, generic_arguments)
-           | Requirement(requirement_id, implementing_type,
-                         generic_arguments, satisfaction_id)
+           | Requirement(interface_type, target_type, method_index, signature)
            | Indirect(function_value, function_type)
 ```
 
-`Direct` refers to an ordinary function, method, or external declaration.
-`Requirement` names a resolved interface method requirement and its checked
-satisfaction obligation. It is used when the implementation depends on a
-declared type parameter. Instantiation substitutes the recorded obligation
-and materializes the method selected by its satisfaction relation.
+`Direct` refers to an ordinary function, a Type-owned method, an
+Interface-instance method, or an external declaration. `Requirement` names a
+resolved interface and target types, a position in the interface's directly
+declared methods, and its checked signature. Generic method requirements also
+carry the original method parameter declarations and call-specific arguments;
+their parameter and result types contain the corresponding substitution. A
+Requirement is used when the implementation depends on a declared type
+parameter. Instantiation substitutes the requirement, selects the unique
+matching instance, and materializes its implementation.
 `Indirect` evaluates a typed function value once before the arguments and
 uses that value's checked signature and exposed effect bound. These target
 variants contain the complete semantic callee representation. `FunctionValue`
@@ -765,8 +810,11 @@ The pack's elements are evaluated and copied in order. Its backing temporary
 lasts through the complete call, including synchronous effect suspension.
 
 Method calls use the same target and argument representation as ordinary
-function calls. Method ownership is a declaration fact used for lookup and
-interface checks. The resulting method uses an ordinary resolved call target.
+function calls. The resolved owner is a Type declaration for a Type-owned
+method or an interface-instance identity for an Interface-instance method.
+The resulting method uses an ordinary resolved call target. Interface-instance
+evidence records the canonical interface and target pair required by a
+Requirement target.
 Implicit address-taking occurs only for the value-form selector call and is
 explicit as an `AddressOf` argument before verification.
 
@@ -806,20 +854,24 @@ array type and length inference rules are in [Fixed-Size Arrays](fixed-arrays.md
 
 #### Method Call Normalization
 
-The source form:
+The source forms:
 
 ```text
 Type.method(arguments)
+Interface(Type).method(arguments)
 receiver.method(arguments)
 ```
 
-resolve to the same method declaration. The type-qualified form uses precisely
-its written arguments; it has no implicit address-taking or dereference. The
-instance-call form supplies the base as its first argument:
+resolve to a method declaration. The explicit owner forms use precisely their
+written arguments; they have no implicit address-taking or dereference. The
+instance-call form supplies the base as its first argument. A value-form call
+collects all matching Type-owned and available Interface-instance owners; one
+candidate selects the owner, multiple candidates are ambiguous, and no
+candidate is a missing method:
 
 ```text
 Call(
-    target=Direct(method_id, owner_arguments),
+    target=Direct(method_id, owner_identity),
     arguments=[receiver, ...]
 )
 ```
@@ -834,11 +886,14 @@ normalization; `(&T{}).method()` contains an explicit address-of operation.
 The checker establishes argument compatibility before HIR construction; HIR
 verification confirms that normalization preserves the checked signature.
 The receiver is the first ordinary call argument.
-The type-qualified form obtains generic method arguments from the owner type;
-the instance form obtains them from the base type. Both use the resolved call
-representation defined under [Expressions](#expressions).
-A call through a symbolic interface constraint instead records
-a Requirement target with the same explicit argument rules.
+The Type-owned form obtains generic method arguments from the owner type. The
+Interface-instance form obtains instance arguments from the interface and
+target types, then resolves the method's own generic arguments from an explicit
+list or call-site inference. The value form obtains its owner arguments from
+the selected owner and base type. All forms use the resolved call
+representation defined under [Expressions](#expressions). A call through a
+symbolic interface constraint records a Requirement target whose method
+arguments and parameter/result signature are already substituted.
 
 #### Enum Pattern Normalization
 
@@ -1109,7 +1164,7 @@ only where static analysis leaves a required initialization check unresolved.
 It verifies:
 
 - every referenced type, declaration, template, requirement, operation,
-  satisfaction record, scope, and boundary exists;
+  interface-instance record, scope, and boundary exists;
 - every expression has a canonical result type;
 - every operation has the required operand count and operand form;
 - every expression with category `Location` carries a valid `LocationPath`;
@@ -1351,9 +1406,10 @@ Instance collection proceeds as follows:
    FunctionValue references, and selected handler specializations. FunctionValue
    references retain their target bodies for indirect invocation.
 2. Substitute the caller's already recorded generic arguments into the
-   callee's recorded arguments. Normalize types, constants, and effect sets. Resolve a
-   Requirement target using its recorded satisfaction relation and canonical
-   substitutions.
+   callee's recorded arguments. Normalize types, constants, and effect sets.
+   Resolve a Requirement target by substituting its canonical interface and
+   target types, matching the unique instance pattern, and selecting the
+   recorded method implementation.
 3. Use `(TemplateId, ordered canonical GenericArguments)` as the instance key.
    The key includes normalized constant values as well as TypeIds and effect
    identities, distinguishing arguments by both kind and value.

@@ -19,12 +19,14 @@ namespace. A subdirectory is a separate module and compilation unit. A compile
 command includes the Entry Module and each module in its transitive import
 closure as separate module units; unimported modules are not compiled.
 
-A named type and its `func Type.method(...)` declarations belong to the same
-module, but may be in different source files. A method cannot be declared for
-a type imported from another module. Methods declared across those files are
-collected for the type before method lookup and interface satisfaction. A
-duplicate method name for the same type is a compile-time error even when the
-declarations are in different files.
+A source-defined type and its Type-owned method declarations belong to the
+same module, but may be in different source files. The module that defines the
+type authorizes those methods. An Interface-instance method may be declared by
+the interface definition module or by the target type definition module. Each
+instance block belongs to one authorized module. The compiler resolves owner
+identities before collecting methods and validating instances. Duplicate
+methods within an owner and overlapping interface instances are compile-time
+errors. See [Interfaces](interfaces.md) for instance identity and overlap rules.
 
 The Root Module is the current working directory and is also the import root.
 The compiler does not search parent directories for project configuration. If
@@ -97,14 +99,13 @@ import "std/io";
 import "std/collections/vector";
 ```
 
-An ordinary local import path is a slash-separated sequence of identifier
-components. Each component must satisfy the identifier spelling rules in
-[Syntax](syntax.md) and must not be a reserved keyword. Components use ASCII
-letters, digits, and underscores, begin with a letter or underscore, and
-contain no Unicode characters. Path components are case-sensitive. A local
-path has no leading or trailing slash, `.` or `..` component, file extension,
-or platform-specific separator. The compiler resolves it to a descendant
-directory of the root, never relative to the importing file or module.
+An ordinary local import path is a slash-separated sequence of path
+components. Each component uses ASCII letters, digits, and underscores,
+begins with a letter or underscore, and contains no Unicode characters.
+Components are case-sensitive. A local path has no leading or trailing slash,
+`.` or `..` component, file extension, or platform-specific separator. The
+compiler resolves it to a descendant directory of the root, never relative to
+the importing file or module.
 
 The `std/` prefix is reserved. A path whose first component is exactly `std`
 must have at least one following component and resolves only as a standard

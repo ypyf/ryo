@@ -11,7 +11,7 @@ Module and import semantics are defined in [Modules](modules.md).
 source_file ::= { import_decl ";" } { top_decl }
 import_decl ::= "import" string_lit [ "as" identifier ]
 top_decl   ::= [ "private" ] ( type_decl | function_decl | extern_func_decl | method_decl | handler_decl )
-             | test_decl
+             | instance_decl | test_decl
 test_decl  ::= "test" [ identifier | string_lit ] block
 ```
 
@@ -54,7 +54,7 @@ use `//` or `/* ... */`; block comments do not nest.
 Reserved keywords are:
 
 ```text
-import as private type struct enum interface effect func if else while break continue switch case test
+import as private type struct enum interface instance for effect func if else while break continue switch case test
 return var discard true false nil mut handler with resume uses Self extern
 ```
 
@@ -128,7 +128,7 @@ An imported declaration may be named with `alias.Name`; import qualification
 is defined in [Modules](modules.md).
 
 `Self` is a type expression in interface method specifications and in the
-signature and body of a named type's method. Its binding and validity rules
+signature and body of a method implementation. Its binding and validity rules
 are defined in [Type System Specification](semantic.md) and
 [Interfaces](interfaces.md).
 
@@ -146,7 +146,7 @@ type_params     ::= "[" type_parameter { "," type_parameter } "]"
 type_parameter  ::= identifier [ ":" constraint ]
 constraint      ::= qualified_name [ "[" type_arg_list "]" ]
 interface_spec  ::= method_spec | embedded_interface
-method_spec     ::= identifier "(" [ interface_parameter_list ] ")" [ return_type ] ";"
+method_spec     ::= identifier [ type_params ] "(" [ interface_parameter_list ] ")" [ return_type ] ";"
 interface_parameter_list ::= interface_self_parameter [ "," [ parameter_list ] ]
                            | parameter_list
 interface_self_parameter ::= "self" | "*" "self"
@@ -156,6 +156,19 @@ embedded_interface ::= qualified_name [ "[" type_arg_list "]" ] ";"
 field_decl      ::= [ "private" ] identifier type_expr
 variant_decl    ::= identifier [ "(" type_expr ")" ]
 ```
+
+An embedded interface entry declares a prerequisite constraint on the
+implementing type. Its methods retain their original interface owners;
+[Interfaces](interfaces.md#prerequisite-interfaces) defines satisfaction and lookup.
+
+An interface method may declare its own parameter list between its name and
+parameter list, as in `write[H: Hasher](*self, state *H)`. These parameters
+use the same type and constant parameter forms as other generic declarations
+and are scoped to that method signature. An Interface-instance method repeats
+the corresponding parameter list after its method name. A call may supply the
+complete list after the method name, for example
+`Hashable(i32).hash[StableHasher](value, state)`; omitting it requests ordinary
+call-site inference.
 
 A parameter constraint that resolves to an interface declares a type
 parameter, as in `T: Reader`. A constraint that resolves to a built-in integer
@@ -217,6 +230,11 @@ method_decl     ::= "func" method_owner "." identifier
                     "(" [ parameter_list ] ")" [ return_type ]
                     [ "uses" effect_set ] block
 method_owner    ::= identifier [ "[" identifier { "," identifier } [ "," ] "]" ]
+instance_decl   ::= "instance" named_type "for" type_expr
+                    "{" { instance_method } "}"
+instance_method ::= [ "private" ] "func" identifier [ type_params ]
+                    "(" [ parameter_list ] ")" [ return_type ]
+                    [ "uses" effect_set ] block
 handler_decl    ::= "handler" receiver "{"
                     handler_operation { handler_operation } "}"
 handler_operation ::= identifier [ type_params ]
@@ -237,18 +255,30 @@ function_type   ::= "func" "(" [ type_list ] ")" [ return_type ]
 type_list       ::= type_expr { "," type_expr }
 ```
 
-A method is a top-level declaration written `func Type.method(...) { ... }`.
-The named type before the dot owns the method and must be declared in the same
-module. A method on a parameterized type binds one identifier per owner
+A Type-owned method is a top-level declaration written
+`func Type.method(...) { ... }`. An interface instance is declared as
+`instance I for T { ... }`. Its body contains Interface-instance methods,
+written `func method(...) { ... }`; each method obtains its owner from the
+instance declaration. An empty interface instance has an empty body, as in
+`instance Marker for Foo {}`. The interface may have generic arguments, and
+both the interface and target type may use module qualification.
+
+A Type-owned method on a parameterized type binds one identifier per owner
 parameter, in order, as in `func Box[T].get(...)`. The identifiers bind the
 owner's declared parameters positionally and inherit each parameter's kind;
 they may therefore name an integer or Boolean constant parameter as well as a
 type parameter. They are available in the method signature and body, and are
-not a second list of method type parameters. A method cannot
-declare type parameters after its name. The method has ordinary explicit
-parameters. In method declarations, `self` is an ordinary parameter name.
-Methods can be called as `Type.method(args)` or `value.method(args)`. The value
-form is a contextual shorthand that supplies the value as the first argument.
+not a second list of method type parameters. Type-owned methods use the
+owner binding list; Interface-instance methods may declare an additional
+method parameter list after the method name. The method has ordinary explicit
+parameters. In both method forms, `self` is an ordinary parameter name and
+its type is written explicitly. In an implementation, `Self` denotes the
+resolved owner type; the interface declaration's `self` and `*self` shorthands
+are available only in interface specifications. Methods can be called as
+`Owner.method(args)` or `value.method(args)`. The value form is a contextual
+shorthand that supplies the value as the first argument. An omitted owner is
+resolved from the receiver type and the available interface instances; it is
+valid only when exactly one matching owner exists.
 Selecting the method and any automatic address-taking require semantic
 analysis. The type-qualified form has only its written arguments. Call and
 argument rules are defined in [Type System Specification](semantic.md) and
@@ -470,7 +500,10 @@ parameter in the same position, as in `sizeof(T)`.
 
 The dot selector spells field access, method selection, and qualified enum
 variant selection. Semantic analysis resolves the leftmost expression to
-determine which form applies. For a fixed-array base, `.len` selects the
+determine which form applies. A selector whose left side has the form
+`Interface(Type)` is an explicit Interface-instance owner selector; the
+parenthesized type is an owner argument, not a runtime call argument. For a
+fixed-array base, `.len` selects the
 array's type-level length as a `usize` value; for a slice base, `.len` selects
 the runtime length field.
 

@@ -7,8 +7,8 @@ defaulting are specified in [Integer Constants](integer-constants.md).
 Numeric ranges and conversions are detailed in
 [Primitive Types](primitive-types.md); fixed-size arrays are defined in
 [Fixed-Size Arrays](fixed-arrays.md); pointer and slice rules are in
-[Pointers and Slices](pointers-and-slices.md); interface satisfaction is in
-[Interfaces](interfaces.md); effect bounds are in
+[Pointers and Slices](pointers-and-slices.md); interface instances and
+satisfaction are specified in [Interfaces](interfaces.md); effect bounds are in
 [Effect System](effect-system.md).
 
 ## Type Representation
@@ -50,10 +50,16 @@ handler. See [External Functions](external-functions.md) for native callback
 and ABI rules.
 
 Interfaces are compile-time method-set constraints, not runtime value types.
-Effects are nominal operation sets and are not ordinary value types; their
+An interface constraint is discharged by a unique explicit interface instance
+for its target type, declared with `instance I for T { ... }` as specified in
+[Interfaces](interfaces.md#2-method-owners-and-interface-instances). Effects are nominal operation sets and are not ordinary
+value types; their
 generic arguments and bounds follow [Effect System](effect-system.md).
-`Self` is bound only in interface method declarations and named-type method
-declarations as specified in [Interfaces](interfaces.md).
+An interface bound entails its transitively embedded prerequisite bounds for
+the same target, with generic arguments substituted. Each entailed bound uses
+its separately declared instance and preserves that interface's method owners.
+`Self` is bound in interface method specifications and method implementations
+as specified in [Interfaces](interfaces.md).
 
 ### Values and storage
 
@@ -137,6 +143,14 @@ signature information is solved, a still-unconstrained integer expression
 defaults to `i32` as specified in [Integer Constants](integer-constants.md).
 A type or value parameter left undetermined after literal defaulting and all
 signature inference equations remains an inference error.
+
+The same inference rules apply to generic parameters declared by an
+Interface-instance method. The checker first resolves the interface method
+owner, then infers or validates the method's complete argument list against
+the substituted method signature. Method constraints validate the inferred or
+explicit arguments and remain obligations when their terms contain rigid
+parameters. The method argument list is complete when explicit; partial
+method argument lists are invalid.
 
 Known argument and expected-result types provide exact evidence for an
 inferred type parameter. Integer widening applies after that parameter has
@@ -280,11 +294,14 @@ even when both occur in one generic type such as `[N]T`.
 ### Declared generic constraints
 
 A type parameter may declare an interface constraint such as `T: Reader` or
-`T: Comparable[E]`. The concrete type argument must satisfy the complete
-substituted interface method set, including parameter and result types and
-embedded interfaces. Interface argument inference uses those signatures; a
-method name by itself does not determine a type argument. See
-[Interfaces](interfaces.md#generic-constraints-and-satisfaction).
+`T: Comparable[E]`. The concrete type argument must have the unique explicit
+instance for the fully substituted interface `Comparable[E]`. That instance
+must implement its directly declared methods with the required signatures
+and establish its explicit prerequisite instances. Interface argument inference
+matches canonical interface arguments supplied by instance evidence, including
+entailed prerequisite bounds; a method name by itself does not determine a type
+argument. See
+[Interfaces](interfaces.md#5-static-interface-constraints).
 
 ## Constraint System
 
@@ -519,10 +536,12 @@ follow their specific contextual rules above.
 
 For ordinary calls, each argument must be compatible with the corresponding
 parameter after generic substitution. The result has the substituted result
-type. Methods use the same signature rules; the value-form method call may
-supply its base as the first argument and take its address only when the
-method's first parameter and the base permit it. Full method lookup and
-satisfaction rules are defined in [Interfaces](interfaces.md).
+type. Methods use the same signature rules; an explicit owner selects one
+method, while a value-form call infers an owner only when exactly one matching
+Type-owned method or available Interface-instance method exists. The value
+form may supply its base as the first argument and take its address only when
+the method's first parameter and the base permit it. Full method lookup and
+explicit interface-instance rules are defined in [Interfaces](interfaces.md).
 
 Equality operators use the common integer type for integer operands and
 require equivalent types for other operands. `==` and `!=` also require an equality-capable type; slices and

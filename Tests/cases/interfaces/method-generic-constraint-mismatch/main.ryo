@@ -1,0 +1,16 @@
+type Required interface {}
+type Weaker interface {}
+type Convert interface {
+    convert[T: Required](self Self, value T) T;
+}
+
+type Target struct {}
+instance Convert for Target {
+    func convert[T: Weaker](self Self, value T) T { return value; }
+}
+
+test "interface method generic constraints are part of its signature" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "has an incompatible signature"

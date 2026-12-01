@@ -1,7 +1,7 @@
 type A[T: B[T]] interface { foo(self) i32; }
 type B[T: A[T]] interface { bar(self) i32; }
 type Item struct {}
-func Item.foo(self Item) i32 { return 3; }
+instance A[Item] for Item { func foo(self Item) i32 { return 3; } }
 func need[T: A[T]](value T) {}
 test "recursive interface missing" { need(Item{}); }
 

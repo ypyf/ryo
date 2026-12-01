@@ -141,6 +141,9 @@ struct FieldDecl {
 struct InterfaceMethod {
     bool is_private = false;
     std::string name;
+    std::vector<std::string> generic_parameters;
+    std::vector<SourceSpan> parameter_spans;
+    std::vector<std::optional<TypeExpr>> parameter_constraints;
     std::vector<struct Parameter> parameters;
     std::optional<TypeExpr> return_type;
     SourceSpan span;
@@ -179,9 +182,15 @@ struct TypeDecl {
     SourceSpan span;
 };
 
+struct MethodOwnerSyntax {
+    TypeExpr target;
+    std::optional<TypeExpr> interface;
+    SourceSpan span;
+};
+
 struct FuncDecl {
     bool is_private = false;
-    std::optional<TypeExpr> method_owner;
+    std::shared_ptr<MethodOwnerSyntax> method_owner;
     std::optional<Parameter> receiver;
     std::string name;
     std::vector<std::string> generic_parameters;
@@ -226,6 +235,7 @@ struct SourceFile {
     std::vector<ImportDecl> imports;
     std::vector<TopDecl> declarations;
     std::vector<TestDecl> tests;
+    std::vector<std::shared_ptr<MethodOwnerSyntax>> instances;
 };
 
 struct ParseDiagnostic {

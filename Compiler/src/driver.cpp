@@ -199,14 +199,7 @@ void set_source_location(Diagnostic &diagnostic)
                 || character == '_';
         }))
         return false;
-    const auto lexed = Lexer { }.lex(component);
-    return lexed.diagnostics.empty() && lexed.tokens.size() >= 2
-        && lexed.tokens.front().kind == TokenKind::Identifier
-        && lexed.tokens.front().lexeme == component
-        && std::ranges::all_of(
-            lexed.tokens.begin() + 1, lexed.tokens.end(), [](const Token &token) {
-                return token.kind == TokenKind::EndOfFile || token.kind == TokenKind::Semicolon;
-            });
+    return true;
 }
 
 [[nodiscard]] std::optional<std::string> validate_local_module_path(std::string_view value)
@@ -521,7 +514,8 @@ CompileResult Driver::compile(const CompileOptions &options) const
     }
     const auto entry_key = normalize_entry_module_path(options.entry_module);
     if (!entry_key.has_value()) {
-        result.diagnostics.push_back(error("invalid entry module path", options.entry_module));
+        result.diagnostics.push_back(
+            error("invalid entry module path `" + path_text(options.entry_module) + "`"));
         return result;
     }
     auto entry_directory = root;
@@ -533,9 +527,9 @@ CompileResult Driver::compile(const CompileOptions &options) const
             const auto status = std::filesystem::symlink_status(current, ec);
             if (ec || std::filesystem::is_symlink(status)
                 || !std::filesystem::is_directory(status)) {
-                result.diagnostics.push_back(
-                    error("entry module path is not a safe directory beneath the root",
-                        options.entry_module));
+                result.diagnostics.push_back(error("entry module path `"
+                    + path_text(options.entry_module)
+                    + "` is not a safe directory beneath the root"));
                 return result;
             }
         }
@@ -543,8 +537,8 @@ CompileResult Driver::compile(const CompileOptions &options) const
         if (ec
             || std::mismatch(root.begin(), root.end(), resolved.begin(), resolved.end()).first
                 != root.end()) {
-            result.diagnostics.push_back(
-                error("entry module path escapes the project root", options.entry_module));
+            result.diagnostics.push_back(error("entry module path `"
+                + path_text(options.entry_module) + "` escapes the project root"));
             return result;
         }
         entry_directory = resolved;

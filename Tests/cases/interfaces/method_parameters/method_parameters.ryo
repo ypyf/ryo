@@ -1,6 +1,6 @@
 import "std/testing";
 type Readable interface { Read(value Item) string; }
 type Item struct { value i64 }
-func Item.Read(value Item) string { return "x"; }
+instance Readable for Item { func Read(value Item) string { return "x"; } }
 func use[T: Readable](value T) {}
-test "interfaces compare all explicit method parameters" { item := Item{value: 1}; use[Item](item); testing.expect_eq("x", Item.Read(item)); }
+test "interfaces compare all explicit method parameters" { item := Item{value: 1}; use[Item](item); testing.expect_eq("x", Readable(Item).Read(item)); }

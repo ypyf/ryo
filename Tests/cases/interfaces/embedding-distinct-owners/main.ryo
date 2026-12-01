@@ -1,0 +1,13 @@
+import "std/testing";
+type Number interface { read(self) i32; }
+type Boolean interface { read(self) bool; }
+type Both interface { Number; Boolean; }
+instance Number for i32 { func read(self i32) i32 { return self; } }
+instance Boolean for i32 { func read(self i32) bool { return self != 0; } }
+instance Both for i32 {}
+func number[T: Both](value T) i32 { return Number(T).read(value); }
+func boolean[T: Both](value T) bool { return Boolean(T).read(value); }
+test "prerequisite interfaces retain distinct method signatures and owners" {
+    testing.expect_eq(7, number(7));
+    testing.expect(boolean(7));
+}
