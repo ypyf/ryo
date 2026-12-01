@@ -1,0 +1,3 @@
+type E effect { value() i64; }
+type T struct {}
+private effect E for T { func value(self T) i64 { return 7; } }

@@ -50,62 +50,62 @@ type CheckHandler struct {}
 type InferSource struct {}
 type DeferredFields struct { first i32, second i64 }
 
-handler (Clock) {
-    step() { return resume(); }
+effect Tick for Clock {
+    control step(self Clock) { return resume(); }
 }
-handler (answer Answer) {
-    value() {
+effect Ask for Answer {
+    control value(answer Answer) {
         resumed := resume(answer.number);
         return resumed + 1;
     }
 }
-handler (TailAnswer) {
-    value() { return resume(41); }
+effect TailAsk for TailAnswer {
+    control value(self TailAnswer) { return resume(41); }
 }
-handler (Console) {
-    write(message string) {
+effect Log for Console {
+    control write(self Console, message string) {
         print(message);
         return resume();
     }
 }
-handler (TextRecovery) {
-    stop() { TextOutcome{code: 9, message: "failed"}; }
+effect Halt for TextRecovery {
+    control stop(self TextRecovery) { TextOutcome{code: 9, message: "failed"}; }
 }
-handler (Recover) {
-    finish() { return Outcome{code: 9}; }
+effect Stop for Recover {
+    control finish(self Recover) { return Outcome{code: 9}; }
 }
-handler (NeverRecovery) {
-    stop() { return 9; }
+effect NeverStop for NeverRecovery {
+    control stop(self NeverRecovery) { return 9; }
 }
-handler (query QueryAnswer) {
-    read() { return resume(query.number); }
+effect Query for QueryAnswer {
+    control read(query QueryAnswer) { return resume(query.number); }
 }
-handler (branch BranchAnswer) {
-    read() {
+effect Query for BranchAnswer {
+    control read(branch BranchAnswer) {
         if branch.should_resume {
             return resume(5);
         }
         return 40;
     }
 }
-handler (NestedOuter) {
-    read() { return resume(40); }
+effect Query for NestedOuter {
+    control read(self NestedOuter) { return resume(40); }
 }
-handler (NestedInner) {
-    read() {
+effect Query for NestedInner {
+    control read(self NestedInner) {
         value := Query.read();
         return resume(value + 2);
     }
 }
-handler (answer RecursiveAnswer) {
-    value() {
+effect Ask for RecursiveAnswer {
+    control value(answer RecursiveAnswer) {
         completed := resume(answer.number);
         testing.expect_eq(43, completed);
         return completed + 1;
     }
 }
-handler (CheckHandler) {
-    fail() { return; }
+effect testing.Failure for CheckHandler {
+    control fail(self CheckHandler) { return; }
 }
 
 func identity[T](value T) T { return value; }

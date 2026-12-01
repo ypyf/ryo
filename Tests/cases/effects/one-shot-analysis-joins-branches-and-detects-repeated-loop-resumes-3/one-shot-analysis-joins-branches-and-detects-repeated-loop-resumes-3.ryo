@@ -1,8 +1,8 @@
 
 type Ask effect { value() i64; }
 type Answer struct {}
-handler (Answer) {
-    value() {
+effect Ask for Answer {
+    control value(self Answer) {
         resume(1);
         resume(2);
         panic();
@@ -13,4 +13,4 @@ test "one shot analysis joins branches and detects repeated loop resumes 3" { pr
 
 // RUN: test
 // EXIT: 1
-// STDERR-REGEX: "^[^\\n]*: handler\\ may\\ resume\\ a\\ continuation\\ more\\ than\\ once$"
+// STDERR-REGEX: "^[^\\n]*: control\\ may\\ resume\\ a\\ continuation\\ more\\ than\\ once$"

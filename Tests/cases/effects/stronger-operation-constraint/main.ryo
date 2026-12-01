@@ -1,0 +1,8 @@
+type I interface {}
+type E effect { use[T](value T) T; }
+type H struct {}
+effect E for H { func use[T:I](self H, value T) T { return value; } }
+func main() {}
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "effect implementation member `use` has an incompatible signature"

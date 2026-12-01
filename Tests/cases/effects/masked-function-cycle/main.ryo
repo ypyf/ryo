@@ -1,0 +1,14 @@
+type E effect { e(); }
+type F effect { f(); }
+type A struct {}
+type B struct {}
+effect E for A {
+    func e(self A) uses [F] { F.f(); }
+}
+effect F for B {
+    func f(self B) uses [E] { E.e(); }
+}
+func main() { E.e() with { A{}, B{} }; }
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "effect `E` exceeds uses bound"

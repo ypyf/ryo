@@ -83,100 +83,183 @@ arguments are written after the operation name at the call site, as in
 `E.op[T, 3](value)`. They use the same substitution, constant-expression,
 constraint checking, inference, and monomorphization rules as generic
 functions and methods. The operation's concrete arguments are part of its
-statically resolved signature and are available to its handler. A generic
-handler operation corresponds to the effect operation's parameter list by
-position and kind. Integer constant parameters must have the same declared
-integer type. For each type parameter, every constraint required by the
-handler operation must be implied by the corresponding effect-operation
-constraint; the handler may not impose a stronger requirement on callers.
-After positional substitution, parameter types, result types, and variadic
-status must match exactly.
+statically resolved signature and are available to its handler. Operation
+implementations obey the generic matching rules below.
 
-The following productions extend the Ryo grammar. `type_params`,
-`type_arg_list`, `method_owner`, `parameter_list`, `return_type`, `expression`, and `block`
-have their usual meanings. Handler-group entries are comma-separated with an
-optional trailing comma. Function-call arguments and effect-operation
-parameters use the same optional trailing comma rule. Effect operations end
-with an explicit semicolon.
+## Effect implementations
 
-```ebnf
-effect_decl       ::= "type" identifier [ type_params ] "effect"
-                      "{" effect_operation { effect_operation } "}"
-effect_operation  ::= identifier [ type_params ]
-                      "(" [ parameter_list ] ")"
-                      [ return_type ] ";"
-effect_name       ::= identifier [ "[" type_arg_list "]" ]
-effect_set        ::= "[" [ effect_name { "," effect_name } ] "]"
-effect_call       ::= effect_name "." identifier [ "[" type_arg_list "]" ]
-                      "(" [ argument_list ] ")"
-function_decl     ::= "func" identifier [ type_params ]
-                      "(" [ parameter_list ] ")" [ return_type ]
-                      [ "uses" effect_set ] block
-method_decl       ::= "func" method_owner "." identifier
-                      "(" [ parameter_list ] ")" [ return_type ]
-                      [ "uses" effect_set ] block
-handler_decl      ::= "handler" receiver "{"
-                      handler_operation { handler_operation } "}"
-handler_operation ::= identifier [ type_params ]
-                      "(" [ parameter_list ] ")" block
-function_type     ::= "func" "(" [ type_list ] ")"
-                      [ return_type ] [ "uses" ( effect_set | identifier ) ]
-type_list         ::= type_expr { "," type_expr }
-argument_list     ::= expression { "," expression } [ "," ]
-with_expr         ::= logical_or [ "with" ( logical_or | handler_group ) ]
-                    | result_block "with" ( logical_or | handler_group )
-handler_group     ::= "{" expression { "," expression } [ "," ] "}"
-result_block      ::= "{" { statement } "}"
-resume_expr       ::= "resume" "(" [ expression ] ")"
-```
-
-`with_expr` is a low-precedence expression form. `resume_expr` is a primary
-expression. `effect`, `handler`, `with`, `resume`, and `uses` are reserved words.
-A handler group contains at
-least one value expression. Entries are evaluated once, left to right, under the outer
-handler environment; all entries become active together before the body runs.
-Each evaluated value remains available throughout the handler expression, and
-its handlers use ordinary receiver passing rules. For an operation of `E`, a
-handler entry matches `E` when its static receiver type has handler declarations
-with the same names, parameter types, result types, and variadic status as
-every operation of `E` after effect arguments and operation arguments have
-been substituted. Handler
-matching is structural: a receiver does not name or declare an effect that it
-implements. One receiver can therefore match several nominally distinct
-effects when their required handler operation sets are compatible. This
-structural match does not make those effects interchangeable in effect bounds
-or operation calls. The effect declaration supplies the type of the value
-passed to `resume`; the enclosing `with` supplies the handler body's result
-type. If two entries in one group match the same `E`, compilation fails.
-If none match, resolution continues at the next enclosing handler group. One
-handler declaration may handle operations from multiple effects when their
-names and parameter types match; its body is checked separately for each selected
-operation result type.
-Operations executed while evaluating an entry are handled by the outer
-environment and are not intercepted by the group being constructed.
-The normal result of a `result_block` is its last expression; a normally
-completing block with no final expression has type `()`. A path that exits
-before reaching the end supplies no normal block result. The same result
-rule applies to handler bodies.
-
-A `handler` declaration belongs to an ordinary named receiver type but is not
-an ordinary method. Its block contains one or more operation implementations:
+An `effect E for T { ... }` declaration explicitly provides the operations of
+`E` for handler values of type `T`. `E` must resolve to an effect instantiation
+and `T` to a value type. The declaration introduces an implementation identity,
+while `T` supplies the ordinary value representation and state:
 
 ```ryo
-handler (h Console) {
-    write(message string) {
-        print(message);
-        return resume();
+type Ask effect {
+    value() i64;
+}
+
+type Answer struct {
+    number i64,
+}
+
+effect Ask for Answer {
+    func value(self Answer) i64 {
+        return self.number;
     }
+}
+
+func read() i64 uses [Ask] {
+    return Ask.value();
+}
+
+func main() {
+    provider := Answer{number: 42};
+    result := read() with provider;
+    print(result);
 }
 ```
 
-Each operation implementation is selected by effect matching and cannot be
-called through ordinary value selection. Operation names are unique per
-receiver type, separately from ordinary method names. When selected for `E`,
-its body is checked in the context of that operation and the enclosing
-`with` result type. `return` always exits the handler with its expression's
-value.
+Handler values use ordinary construction, assignment, parameter, result, and
+lifetime rules. A stateless implementation may use an empty structure. Creating
+or copying a value of `T` does not install a handler or capture a continuation;
+`with` installs the value for the duration of its body.
+
+An implementation contains exactly one definition for each operation of `E`,
+using either `func` or `control`. Both forms may occur in the same block.
+Missing, extra, or duplicate operation definitions are compile-time errors.
+The first explicit parameter of each definition has type `T` and receives the
+handler value by value. Its name is arbitrary; `self` is an ordinary parameter
+name. The remaining parameters match the effect operation's parameters.
+`Self` denotes `T` in implementation signatures and bodies. To share mutable
+state, the value may contain pointers governed by ordinary pointer rules.
+
+The implementation owner is the pair `(effect instantiation, target type)`,
+including all canonical generic arguments. Distinct owners may use the same
+operation names. Implementation functions and control bodies are scoped to
+this owner, separately from Type-owned and Interface-instance methods. An
+ordinary function name within that scope denotes the function and obeys normal
+lexical shadowing; `E.op(...)` denotes an effect invocation. Implementation
+members do not enter the target type's ordinary method lookup. A `control`
+definition is callable only through effect dispatch and is not a function value.
+
+Generic target bindings, module authorization, alias identity, and overlap
+checks follow the corresponding rules for
+[interface instances](interfaces.md#2-method-owners-and-interface-instances),
+with the effect definition module taking the role of the interface definition
+module. Thus either the effect definition module or the target type definition
+module may declare an implementation. Two implementations whose owner pairs
+can coincide are a compile-time error. A generic target such as `Cell[T]`
+binds its parameters throughout the header and bodies, allowing
+`effect State[T] for Cell[T] { ... }`. Implementations of two distinct effects
+remain distinct even when their operation signatures are identical.
+
+Each operation implementation repeats the operation's generic parameters by
+position and kind. Integer constant parameters have the same declared integer
+type; implementation constraints must be implied by the operation constraints.
+After substitution, the parameters following the receiver and their variadic
+status match exactly. A `func` result type also matches the operation result
+exactly. A `control` definition uses the operation result as the input type of
+`resume`; its own result is determined at the enclosing `with` use.
+
+### Ordinary function implementations
+
+A `func` definition uses the ordinary function grammar, including its result
+type, generic parameters, and optional `uses` bound. Its body has ordinary
+function semantics: `return` exits that function with an operation result,
+and calls to other functions follow ordinary call and effect-bound rules.
+The definition is checked independently of the enclosing `with` result type.
+`resume` is unavailable in an ordinary function body.
+
+Automatic resumption is a handler-dispatch rule. It applies only when effect
+dispatch selects a `func` implementation to handle a suspended operation.
+Ordinary calls, including calls from other implementation members or through
+function values, retain ordinary call and return semantics and perform no
+automatic resumption.
+
+For `effect E for T { func op(self T, x X) Y { B } }`, let `F` denote the
+ordinary function with signature `(T, X) -> Y`, its declared effect bound, and
+body `B`. Given an evaluated receiver `t`, evaluated operation argument `x`,
+and the suspended continuation `K` at handling boundary `H`, dispatch is
+semantically equivalent to the following specification pseudocode:
+
+```text
+Dispatch(E.op, t, x, K, H):
+    execute under the selected implementation's masked handler environment
+    y = Call(F, t, x)          // ordinary function-return boundary, result Y
+    r = Resume(K, y)           // consume K, restore its saved environment, result R
+    CompleteHandler(H, r)      // complete this invocation with the resumed result
+```
+
+`K`, `H`, and these operations are semantic notation, not source values or
+callable APIs. Generic arguments are substituted before this expansion.
+Operation arguments are evaluated once before dispatch, and the receiver is
+supplied according to the implementation's ordinary value-passing rules.
+For a unit operation result, the call completes with `()` and the next step
+is the equivalent of `resume()`.
+
+Each step runs only after the preceding step completes normally:
+
+- `return y` in `F`, including an early return, exits only `F`. The dispatch
+  then resumes `K` with `y`; it does not complete `H` directly.
+- Panic in `F` terminates execution before automatic resumption. Panic after
+  entry into `K` terminates execution with the resumption right already
+  consumed. Neither path completes the remaining dispatch steps.
+- Calling `E.op` from `F` forwards to an outer active binding because the
+  current binding is masked. That call creates a separate operation invocation
+  and continuation. If the outer handler resumes, execution continues inside
+  `F`; automatic resumption of the original `K` occurs only after `F` returns.
+  If the outer handler abandons the boundary containing this dispatch, it skips
+  the rest of `F` and the automatic Resume of `K`.
+- A nonlocal transfer during resumed execution keeps its checked target.
+  If it exits the handling boundary, Resume supplies no normal `r` and
+  `CompleteHandler` is skipped. A later handler invocation that completes the
+  resumed computation normally can instead supply `r`, under the ordinary
+  [handler execution](#handler-execution) rules.
+
+Thus `Y` is the function and operation result, while `R` is the result of the
+handled computation. The function body retains its own return boundary even
+when the implementation inlines the call.
+
+This dispatch adaptation is semantic shorthand. It requires neither a source
+closure nor a runtime closure allocation.
+Compiler phase ownership is specified in
+[Compiler Design](compiler-design.md#effects-and-handlers).
+
+### Control implementations
+
+A `control` definition explicitly controls the suspended continuation. It has
+ordinary explicit parameters and may declare operation generic parameters;
+its result type is determined by the `with` expression. It has no result-type
+annotation or `uses` clause. Its effect requirements are checked in each
+selected handling context.
+
+A control body may resume at most once or complete without resuming. The
+declaration kind fixes this behavior; the presence or absence of a `resume`
+expression does not change the implementation kind. Return, final-expression,
+and unit-fallthrough rules and an example are specified under
+[Handler execution](#handler-execution).
+The accepted grammar is defined in [Syntax](syntax.md#33-functions-and-methods).
+
+### Handler selection
+
+A handler group contains at least one value expression. Entries are evaluated
+once, left to right, under the outer handler environment; all entries become
+active together before the body runs. Each evaluated value remains available
+throughout the handler expression.
+
+For an operation of effect instantiation `E`, an entry of static type `T`
+matches through a visible explicit `effect E for T` implementation. Matching
+uses canonical effect and target identities, including generic arguments.
+Matching operation names or signatures alone establishes no implementation.
+If two entries in one group provide `E`, compilation fails. If none provide
+`E`, resolution continues at the next enclosing handler group. One target type
+may provide several effects through separate explicit implementation blocks.
+Implementation visibility is defined in [Modules](modules.md#visibility).
+
+Operations executed while evaluating an entry use the outer environment. The
+normal result of a handled block is its final expression, or `()` when it
+falls through without a final expression. A path that exits before the end
+supplies no normal block result.
 
 ## Handler execution
 
@@ -187,7 +270,7 @@ A handler for another instantiation does not intercept them. The handler
 expression has one result type, called `R` below. The normal result of `body`
 and every normally completing selected handler must have that type. Type
 checking solves these constraints together with the expected type at the
-`with` site; `R` is not written in the handler declaration. A body with no
+`with` site; `R` is not written in a `control` definition. A body with no
 normal completion contributes no result constraint, but a handler can still
 produce an `R`. If neither the body nor its handlers can complete normally,
 the expression has no normal result. An undetermined result type is an
@@ -202,8 +285,8 @@ type Ask effect {
 
 type Answer struct {}
 
-handler (h Answer) {
-    value() {
+effect Ask for Answer {
+    control value(self Answer) {
         x := resume(41); // 41 is the i64 result supplied to Ask.value
         return x + 1;    // x has the enclosing with expression's result type R
     }
@@ -212,8 +295,9 @@ handler (h Answer) {
 
 Here `i64` is the operation result type. `resume(41)` has type `R`, the result
 type of the surrounding `with` expression. The handler can be used only at a
-with site where its body type-checks for that `R`; adding a return type to the
-handler declaration would conflate these two types.
+`with` site where its control body type-checks for that `R`. A `func`
+implementation instead declares the operation result and passes it to its
+automatic resumption adapter.
 
 When `E.op(arguments)` executes, its arguments are evaluated before the call
 suspends. The selected handler receives their values. `resume(value)` supplies
@@ -222,7 +306,7 @@ operation with result type `()`, the form is `resume()`. When that computation
 finishes, `resume` itself evaluates to the handler expression's result. The
 handler may then compute the final result.
 
-`resume` has type `operation result -> R` within a handler. A handler may
+`resume` has type `operation result -> R` within a control body. That body may
 resume its associated continuation once or complete without resuming it.
 A normal `return` returns an `R` and exits the handler; it never implicitly
 resumes. Returning before resumption abandons that invocation's suspended
@@ -233,10 +317,10 @@ resulting `R`. A handler may also store the result of `resume(x)`, perform
 additional work, and return an `R` afterward. Completing through a final
 expression or unit fallthrough follows the same rules as an explicit return;
 unit fallthrough is valid only when `R` is `()`.
-The compiler checks a handler body for each concrete `R` at its `with`
+The compiler checks a control body for each concrete `R` at its `with`
 use; an incompatible body makes that use a compile-time error.
 
-`resume` is available only inside a handler declaration. It is not a
+`resume` is available only inside a `control` body. It is not a
 value and cannot be stored, returned, passed to another function, or captured.
 The compiler must prove that no reachable path can execute a second `resume`
 for the same invocation, including paths that later panic or otherwise exit.
@@ -245,6 +329,9 @@ If the compiler cannot prove the rule, it rejects the handler;
 the analysis may conservatively reject a handler that would satisfy the rule
 at runtime. Each nested handler invocation has an independent count. A path
 that calls `panic()` or does not complete normally need not resume.
+The CFG dataflow algorithm, including branch joins, loops, operand evaluation,
+and invocation identities, is defined in
+[Resume Analysis](compiler-design.md#resume-analysis).
 
 The handling boundary belongs to the dynamic invocation of the selected
 `with`, not to the function that performed the operation. Abandonment skips
@@ -267,10 +354,13 @@ outward abandonment skips waiting computations inside the abandoned
 continuation.
 
 A resumption restores the handler environment at the suspended operation.
-While a handler runs, its own effect handler is inactive, so calls to that
-effect reach an outer handler. Other entries in the group remain active,
-including when a handler calls a sibling effect. A sibling's `resume` does
-not reactivate the effect handler of a handler that is still running.
+While an implementation runs, the selected binding for that effect
+instantiation is inactive. Lookup skips inactive bindings and selects the
+nearest active matching binding, including an outer binding of the same
+effect instantiation. The mask covers every operation of the selected binding.
+Bindings for other effects remain active, including those provided by the same
+handler value. A sibling's `resume` does not reactivate the effect binding of
+an implementation that is still running.
 An inner group shadows outer handlers for the effects it lists until it
 finishes. The group and its continuations cease to exist when the handler
 expression completes.
@@ -283,7 +373,7 @@ code after that resumption does not run. Abandonment at an outer handling
 boundary likewise skips any waiting handler computations inside the abandoned
 continuation. Internal handler environments are restored on transfers to
 surviving code, but no source cleanup or resource
-release is inserted. A `return` written in the handler declaration itself
+release is inserted. A `return` written in a `control` body
 still follows the handler-return and at-most-once rules above.
 
 ```ryo
@@ -299,19 +389,18 @@ type Answer struct {
     number i64,
 }
 
-handler (h Answer) {
-    value() {
+effect Ask for Answer {
+    func value(self Answer) i64 uses [Log] {
         Log.write("answering");
-        return resume(h.number);
+        return self.number;
     }
 }
 
 type Console struct {}
 
-handler (Console) {
-    write(message string) {
+effect Log for Console {
+    func write(self Console, message string) {
         print(message);
-        return resume();
     }
 }
 
@@ -330,8 +419,83 @@ func main() {
 ```
 
 Both effects are handled by the same group. `Log.write` in the `Answer` handler
-reaches `Console`. `resume(41)` supplies the result of `Ask.value()`; the
+reaches `Console`. Automatic resumption supplies `41` to `Ask.value()`; the
 suspended addition completes, so the handler expression evaluates to `42`.
+
+### Handler nesting and forwarding
+
+The following example installs two values of the same type for the same
+`Ask` instantiation:
+
+```ryo
+type Ask effect {
+    value() i64;
+}
+
+type Answer struct {
+    number i64,
+}
+
+effect Ask for Answer {
+    func value(self Answer) i64 { return self.number; }
+}
+
+func nested() i64 uses [Ask] {
+    first := Ask.value();
+    return first + Ask.value();
+}
+
+func compute() i64 uses [Ask] {
+    before := Ask.value();
+    inner := Answer{number: 20};
+    result := nested() with inner;
+    after := Ask.value();
+    return before + result + after;
+}
+
+func main() {
+    outer := Answer{number: 10};
+    result := compute() with outer;
+    print(result); // 60: 10 + (20 + 20) + 10
+}
+```
+
+Both operations in `nested` select `inner`. Each automatic Resume restores
+that operation's saved environment, making `inner` available to the next
+operation in the resumed computation. After the inner `with` completes,
+`after` selects `outer` again. Each operation receives a fresh continuation.
+
+A forwarding implementation makes the temporary mask observable. Using the
+same `Ask` and `Answer` declarations:
+
+```ryo
+type Offset struct {
+    amount i64,
+}
+
+effect Ask for Offset {
+    func value(self Offset) i64 uses [Ask] {
+        return Ask.value() + self.amount;
+    }
+}
+
+func forwarded() i64 uses [Ask] {
+    return Ask.value() with Offset{amount: 20};
+}
+
+func forwarding_example() {
+    result := forwarded() with Answer{number: 10};
+    print(result); // 30
+}
+```
+
+The inner operation selects `Offset`. While its function runs, the Offset
+binding is inactive, so its `Ask.value()` selects the outer `Answer`. The
+outer Resume restores the forwarding call's environment, in which Offset is
+still masked. The function receives `10` and returns `30`. Only then does the
+inner dispatch resume its original continuation, restoring the environment
+where Offset was active. Masking is per dynamic binding and effect
+instantiation, not per target type. Other effect bindings remain available.
 
 ## Error handling by abandonment
 
@@ -348,9 +512,9 @@ type Recover struct {
     fallback i64,
 }
 
-handler (h Recover) {
-    fail(code i64) {
-        return h.fallback;
+effect Failure for Recover {
+    control fail(self Recover, code i64) {
+        return self.fallback;
     }
 }
 
@@ -409,22 +573,69 @@ type Selective struct {
     fallback i64,
 }
 
-handler (h Selective) {
-    fail(code i64) {
+effect Failure for Selective {
+    control fail(self Selective, code i64) {
         if code != 1 {
             Failure.fail(code);
         }
-        return h.fallback;
+        return self.fallback;
     }
 }
 ```
 
 If the outer provider resumes, this handler returns its fallback and abandons
 its original continuation. If the outer provider abandons, the return of
-`h.fallback` is skipped. Resuming the original computation instead would
+`self.fallback` is skipped. Resuming the original computation instead would
 require an explicit `resume()` in this handler.
 
 ### Storage and resources
+
+A state handler can hold a pointer to storage owned by its caller:
+
+```ryo
+type StateEffect effect {
+    get() i64;
+    put(value i64);
+}
+
+type State struct {
+    value *i64,
+}
+
+effect StateEffect for State {
+    func get(self State) i64 {
+        return *self.value;
+    }
+
+    func put(self State, value i64) {
+        *self.value = value;
+    }
+}
+
+func main() {
+    var current i64 = 0;
+    provider := State{value: &current};
+    {
+        value := StateEffect.get();
+        StateEffect.put(value + 1);
+    } with provider;
+    print(current); // 1
+}
+```
+
+The example has three distinct lifetimes:
+
+- **Handler value:** `provider` is an ordinary local value. `with` retains its
+  evaluated entry throughout the handled computation. Passing `self` by value
+  copies the pointer, so every operation accesses the same storage.
+- **State storage:** `current` belongs to the caller's scope and remains live
+  after `with` completes. Its storage must remain valid for every access through
+  `State.value`; copying or installing the handler does not extend that lifetime.
+- **Continuation:** each effect invocation has its own suspended continuation.
+  The `func` adapter resumes it once after normal return. It belongs to that
+  invocation within the active `with` boundary, is not stored in `provider`, and
+  cannot escape the boundary. Reusing a handler value creates fresh operation
+  invocations, not reusable continuations.
 
 Suspended locals and temporaries remain live while the handler can still
 resume or use arguments that refer to them. Returning without resuming ends
@@ -445,10 +656,18 @@ expressed on the paths that execute it under the existing allocation rules.
 An operation call contributes its effect instantiation. An ordinary call
 contributes the callee's exposed effect set. Operations in handler entry
 expressions contribute effects under the outer environment. A handler group
-removes its provided effects from its body's unhandled set. Effects used by a
-handler declaration are handled by sibling entries where available; calls to the handler's
-own effect are forwarded to an outer handler. Effects not handled by the group
-remain unhandled. Branches contribute the union of their possible paths.
+checks its body's requirements under the installed bindings. At each `with`
+use, the compiler checks selected implementations in every reachable handler
+environment, preserving the accumulated binding masks through the
+implementation call chain. For `func` implementations, requirements come from
+the function's exposed `uses` bound; for `control` implementations, they come
+from checking the selected body in that environment. Lookup follows
+[Handler execution](#handler-execution). A requirement with no active matching
+binding remains unhandled and contributes to the enclosing function's bound.
+Branches contribute the union of their possible paths. The contextual checking
+algorithm is specified in
+[Compiler Design](compiler-design.md#contextual-effect-checking).
+
 Generic definitions are checked symbolically against their declared bounds.
 When effects depend on type or effect-set parameters, the checker records those
 symbolic bounds and obligations. Concrete substitution validates the recorded

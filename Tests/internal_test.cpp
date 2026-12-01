@@ -113,7 +113,7 @@ TEST_CASE("effect contracts and lexical handler selection reach MIR")
     const auto handler = std::ranges::find_if(mir.functions,
         [&](const auto &function) { return function.id == binding.operations.front().function; });
     REQUIRE(handler != mir.functions.end());
-    CHECK(handler->name == "value");
+    CHECK(handler->is_handler);
 
     CHECK(read->continuation_points.size() == 1);
     CHECK(read->continuation_points.front().effects.size() == 1);

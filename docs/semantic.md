@@ -59,7 +59,10 @@ An interface bound entails its transitively embedded prerequisite bounds for
 the same target, with generic arguments substituted. Each entailed bound uses
 its separately declared instance and preserves that interface's method owners.
 `Self` is bound in interface method specifications and method implementations
-as specified in [Interfaces](interfaces.md).
+as specified in [Interfaces](interfaces.md), and denotes the target type inside
+an effect implementation as specified in [Effect System](effect-system.md).
+A handler supplied to `with` is an ordinary value of its target type; the
+explicit effect implementation determines which operations it provides.
 
 ### Imported symbols
 

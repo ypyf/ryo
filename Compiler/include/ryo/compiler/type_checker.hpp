@@ -2,9 +2,11 @@
 
 #include <cstddef>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -81,21 +83,33 @@ private:
         std::size_t file_index = 0;
     };
 
-    struct HandlerEntry {
-        const Expr *expression = nullptr;
-        HIRType type;
+    struct HandlerScope {
+        std::vector<HIRType> entries;
+        std::shared_ptr<CheckedHandlerScope> checked;
+        std::optional<HIRType> result;
+        std::vector<GenericParameter> parameters;
+        std::unordered_map<const TypeExpr *, TypeId> types;
     };
 
-    struct HandlerScope {
-        const Expr *expression = nullptr;
-        std::vector<HandlerEntry> entries;
+    struct EffectImplementation {
+        const EffectImplementationSyntax *syntax = nullptr;
+        const EffectDecl *effect = nullptr;
+        std::size_t file = 0;
+        TypeId effect_type = 0;
+        TypeId target_type = 0;
+        std::vector<GenericParameter> parameters;
+        std::unordered_map<std::string, FunctionRef> members;
     };
 
     struct HandlerSelection {
-        const Expr *owner = nullptr;
+        std::shared_ptr<HandlerScope> owner;
         HIRType effect;
         const EffectDecl *declaration = nullptr;
         std::size_t entry = 0;
+        std::size_t implementation = 0;
+        std::vector<GenericArgument> arguments;
+        std::vector<std::shared_ptr<HandlerScope>> environment;
+        std::vector<std::pair<const CheckedHandlerScope *, std::string>> masks;
     };
 
     struct VariantRef {
@@ -120,6 +134,8 @@ private:
     };
 
     void report(std::size_t file_index, std::string message, SourceSpan span = { });
+    const FunctionRef *effect_member(std::string_view name) const;
+    const FunctionRef *lookup_function(std::string_view name, std::size_t file) const;
     [[nodiscard]] std::string symbol_key(std::string_view name, std::size_t file_index) const;
     [[nodiscard]] std::string local_symbol_key(std::string_view name, std::size_t file_index) const;
     [[nodiscard]] std::string module_key(std::size_t file_index) const;
@@ -128,6 +144,10 @@ private:
     [[nodiscard]] MemberKey member_key(const HIRType &receiver, std::string_view name) const;
     void collect_methods();
     void validate_instances();
+    void collect_effect_implementations();
+    void validate_effect_implementations();
+    std::optional<std::vector<GenericArgument>> match_effect_implementation(
+        const EffectImplementation &implementation, TypeId effect, TypeId target);
     std::vector<SemanticMethod> interface_methods(
         const HIRType &interface, const HIRType &target) const;
     std::vector<HIRType> interface_prerequisites(
@@ -155,7 +175,6 @@ private:
     [[nodiscard]] const TypeRef *type_ref(const HIRType &type) const;
     void collect_declarations();
     void validate_imports();
-    std::string receiver_base_name(const HIRType &type) const;
     void validate_declarations();
     void validate_type_cycles();
     void bind_type_syntax();
@@ -239,6 +258,12 @@ private:
         const std::vector<GenericArgumentSyntax> &generic_syntax,
         const std::vector<const Expr *> &arguments);
     std::optional<HIRType> infer_handle(const Expr &expression, const HIRType *expected);
+    void check_handler_body(const std::vector<StmtPtr> &body, const HIRType *result_type);
+    std::tuple<CheckedEffectDispatch, std::vector<HIRType>, bool> check_control(
+        const HandlerSelection &selection, const InterfaceMethod &operation,
+        const FunctionRef &member, const HIRType *result_type,
+        const CheckedExpressions *previous = nullptr);
+    void check_handler_dispatches();
     std::optional<HIRType> infer_resume(const Expr &expression);
     void require_effect(const HIRType &effect, SourceSpan span);
     std::optional<HIRType> infer_field(const Expr &expression);
@@ -250,9 +275,7 @@ private:
     std::optional<HIRType> check_variant_call(const VariantRef &reference,
         const std::vector<GenericArgument> &generic_arguments,
         const std::vector<const Expr *> &arguments, const HIRType *expected);
-    bool same_receiver(const HIRType &receiver, const HIRType &value) const;
-    [[nodiscard]] bool implements_effect(const HIRType &provider, const EffectDecl &effect,
-        const std::vector<GenericArgument> &arguments) const;
+
     [[nodiscard]] std::optional<HandlerSelection> select_handler(
         const HIRType &effect, SourceSpan span);
 
@@ -298,7 +321,7 @@ private:
     std::unordered_set<std::string> user_function_names_;
     std::unordered_set<std::string> user_effect_names_;
     std::map<MemberKey, FunctionRef> methods_;
-    std::map<MemberKey, FunctionRef> handlers_;
+    std::vector<EffectImplementation> effect_implementations_;
     const TypeDecl *default_integer_type_ = nullptr;
     const TypeDecl *bool_type_ = nullptr;
     const TypeDecl *string_type_ = nullptr;
@@ -311,8 +334,8 @@ private:
     std::size_t current_file_ = 0;
     const FuncDecl *current_function_ = nullptr;
     std::vector<std::unordered_map<std::string, TypeId>> scopes_;
-    std::vector<HandlerScope> handler_scopes_;
-    std::vector<std::pair<const Expr *, std::string>> disabled_handlers_;
+    std::vector<std::shared_ptr<HandlerScope>> handler_scopes_;
+    std::vector<std::pair<const CheckedHandlerScope *, std::string>> disabled_handlers_;
     std::optional<HIRType> handler_result_type_;
     std::optional<HIRType> resume_argument_type_;
     bool inferring_handler_result_ = false;
@@ -324,26 +347,18 @@ private:
     std::unordered_map<const Expr *, std::vector<GenericArgument>> solved_call_arguments_;
     std::unordered_map<const Expr *, std::vector<GenericArgument>> solved_method_arguments_;
     SourceSpan active_span_;
-    std::unordered_map<const Expr *, TypeId> expression_types_;
-    std::unordered_map<const Expr *, BigInt> integer_constants_;
-    std::unordered_map<const Expr *, bool> boolean_constants_;
-    std::unordered_map<const Expr *, std::vector<GenericArgument>> expression_generic_arguments_;
-    std::unordered_map<const Expr *, TypeId> implicit_conversions_;
-    std::unordered_map<const Expr *, TypeId> implicit_conversion_sources_;
-    std::unordered_map<const Expr *, ResolvedExpression> resolved_expressions_;
-    std::unordered_map<const EnumPattern *, const VariantDecl *> resolved_patterns_;
-    std::unordered_map<const EnumPattern *, TypeId> resolved_pattern_payloads_;
     std::unordered_map<const FuncDecl *, std::unordered_set<std::string>> direct_effects_;
     std::unordered_map<std::string, TypeId> effect_types_;
-    std::unordered_map<const Expr *, EffectOperationCall> effect_calls_;
-    std::unordered_map<const Expr *, std::vector<HandlerSelection>> handle_selections_;
-    std::unordered_map<const FuncDecl *, TypeId> handler_result_types_;
+    std::vector<HandlerSelection> handler_checks_;
+    CheckedExpressions facts_;
+    GenericBindings effect_arguments_;
+    std::vector<GenericParameter> active_generic_parameters_;
+    std::vector<CheckedEffectDispatch> effect_dispatches_;
     std::unordered_map<const FuncDecl *, TypeConstraints> type_constraints_;
     std::unordered_map<const FuncDecl *, ConstantConstraints> constant_constraints_;
     std::unordered_map<const FuncDecl *, std::vector<GenericCallEdge>> generic_call_edges_;
     std::unordered_set<const Expr *> enum_variant_expressions_;
     std::unordered_set<const Expr *> local_value_expressions_;
-    std::unordered_map<const TypeExpr *, TypeId> checked_type_expressions_;
     std::unordered_map<const GenericArgumentSyntax *, GenericArgument> checked_generic_arguments_;
 };
 

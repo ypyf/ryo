@@ -90,7 +90,7 @@ provided to the hasher.
 ## `std/mem`
 
 This module exports the byte-level `Alloc` effect, the `HeapAlloc` handler
-value, the `AllocationError` enum, and the generic `alloc` and `free`
+type, the `AllocationError` enum, and the generic `alloc` and `free`
 functions:
 
 ```ryo
@@ -112,8 +112,8 @@ overflow as `result.Result.Err(AllocationError.Overflow)`; callers choose how
 to handle the error. `checked_mul(a usize, b usize)` returns `Ok(a * b)` when
 the product fits in `usize` and `Err(())` otherwise.
 
-`HeapAlloc` provides the process-wide default heap allocator and implements
-the same `Alloc` contract as any user handler. Allocation sizes, alignment,
+`HeapAlloc` values provide the process-wide default heap allocator through
+the explicit `Alloc` implementation for that type. Allocation sizes, alignment,
 zero-sized element handling, release requirements, failure behavior, and
 runtime ABI are specified in [Allocation](allocation.md). Slice construction
 and pointer validity are specified in [Pointers and Slices](pointers-and-slices.md).

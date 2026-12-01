@@ -1,0 +1,10 @@
+type E effect { a(); }
+type F effect { a(); }
+type T struct {}
+effect E for T { func a(self T) {} }
+func missing() { F.a() with T{}; }
+func main() {}
+
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "effect `F` exceeds uses bound"

@@ -1,0 +1,6 @@
+// PROJECT: .
+import { E, T } from "provider";
+func main() { E.value() with T{}; }
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "effect `E` exceeds uses bound"

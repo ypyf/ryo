@@ -17,9 +17,9 @@ type Readable interface {
     Read(value i32,) string;
 }
 type Answer struct { number i64 }
-handler (answer Answer) {
-    put(value i64) { return resume(); }
-    value() { return resume(answer.number); }
+effect Ask for Answer {
+    control put(answer Answer, value i64) { return resume(); }
+    control value(answer Answer) { return resume(answer.number); }
 }
 func compute() i64 uses [Ask] {
     Ask.put(1,);

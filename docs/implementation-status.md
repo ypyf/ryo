@@ -14,7 +14,7 @@ Repository test organization and execution are documented in
 
 - C++ compiler build and `ryo build`/`ryo compile`/`ryo run` command-line interface.
 - Lexing, parsing, source spans, package discovery, visibility, aliases, new named types, methods, generic enum construction, and type checking.
-- Explicit `instance I for T { ... }` declarations, including empty interfaces,
+- Explicit interface `instance I for T { ... }` declarations, including empty interfaces,
   generic target parameters, instance overlap and module authorization checks,
   prerequisite-instance validation and transitive bound propagation,
   equal-priority method owner selection, and static specialization of calls
@@ -123,11 +123,28 @@ The provisional `string` design is recorded separately and is not a stable ABI
 commitment. These gaps must not be read as conformance established by the
 storage and verifier checks listed above.
 
+### Effect implementations
+
+The compiler implements `effect E for T` with nominal owner-pair matching,
+module authorization, overlap and operation-signature validation, and
+module-local `private effect` implementations. Ordinary `func` members keep
+their function bodies and receive HIR dispatch adapters for automatic
+resumption. `control` bodies have separate checked specializations for each
+handling result and generic context. Generic effect, target, and operation
+arguments survive checking and dispatch specialization. The standard library
+and compiler fixtures use this syntax.
+
+One-shot analysis runs on the verified generic MIR CFG using the fixed-point
+algorithm in [Resume Analysis](compiler-design.md#resume-analysis). Dispatch
+masks the selected effect binding, preserving sibling effects and outer
+bindings. Continuations retain both the suspended computation and the
+handling boundary's completion route.
+
 ### Effect abandonment
 
-The type checker accepts handlers that normally complete without resuming,
-checks zero-or-one resume usage, and checks the handler result against the
-`with` result. Tests cover direct abandonment, final-expression aggregate
+The type checker accepts control bodies that normally complete without
+resuming and checks their result against the `with` result. MIR verifies
+zero-or-one resumption per invocation. Tests cover direct abandonment, final-expression aggregate
 results, an expected result for a body with no normal completion, mixed
 resume/abandon branches, inferred results for an inline body with no normal
 completion, underdetermined and conflicting handler results, and rejection of
@@ -138,9 +155,6 @@ to the value consumed after `with`.
 This is not full conformance to the effect contract in
 [Effect System](effect-system.md):
 
-- HIR stores one body and result type per handler declaration. It cannot yet
-  represent separate checked specializations for the same declaration at
-  distinct handling result types. Such a use is diagnosed rather than emitted.
 - Completion routing, nonlocal exits across callbacks, operation-result
   initialization, frame lifetimes, and generated-helper verification have not
   been exhaustively verified for recursive, indirect, nested, or aggregate

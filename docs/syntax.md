@@ -14,14 +14,14 @@ qualified_import ::= "import" string_lit [ "as" identifier ]
 named_import ::= "import" "{" import_item { "," import_item } [ "," ] "}" "from" string_lit
 import_item ::= import_name [ "as" identifier ]
 import_name ::= identifier { "." identifier }
-top_decl   ::= [ "private" ] ( type_decl | function_decl | extern_func_decl | method_decl | handler_decl )
+top_decl   ::= [ "private" ] ( type_decl | function_decl | extern_func_decl | method_decl | effect_impl_decl )
              | instance_decl | test_decl
 test_decl  ::= "test" [ identifier | string_lit ] block
 ```
 
 `private` may precede a type (including an enum), type alias, ordinary or extern
-function, method, handler, or structure field declaration. It cannot precede an enum
-variant. Its visibility is defined in
+function, method, effect implementation, or structure field declaration. It
+cannot precede an enum variant. Its visibility is defined in
 [Modules](modules.md).
 
 `qualified_import` binds a module qualifier. `named_import` binds each listed
@@ -66,7 +66,7 @@ Reserved keywords are:
 
 ```text
 import as from private type struct enum interface instance for effect func if else while break continue switch case test
-return var discard true false nil mut handler with resume uses Self extern
+return var discard true false nil mut control with resume uses Self extern
 ```
 
 `&`, `*`, `:=`, `=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `+`, `-`, `!`, `~`, `/`, `%`, `<<`, `>>`, `|`, `^`, `:`, `.`, `...`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
@@ -140,7 +140,7 @@ is defined in [Modules](modules.md). A symbol selected by a named import is
 written directly with its local binding name.
 
 `Self` is a type expression in interface method specifications and in the
-signature and body of a method implementation. Its binding and validity rules
+signature and body of a method or effect implementation. Its binding and validity rules
 are defined in [Type System Specification](semantic.md) and
 [Interfaces](interfaces.md).
 
@@ -247,12 +247,11 @@ instance_decl   ::= "instance" named_type "for" type_expr
 instance_method ::= [ "private" ] "func" identifier [ type_params ]
                     "(" [ parameter_list ] ")" [ return_type ]
                     [ "uses" effect_set ] block
-handler_decl    ::= "handler" receiver "{"
-                    handler_operation { handler_operation } "}"
-handler_operation ::= identifier [ type_params ]
-                      "(" [ parameter_list ] ")" block
-receiver        ::= "(" identifier type_expr ")"
-                  | "(" type_expr ")"
+effect_impl_decl ::= "effect" named_type "for" type_expr
+                     "{" effect_impl_member { effect_impl_member } "}"
+effect_impl_member ::= function_decl | control_decl
+control_decl    ::= "control" identifier [ type_params ]
+                    "(" [ parameter_list ] ")" block
 parameter_list  ::= parameter_list_fixed | parameter_list_variadic
 parameter_list_fixed ::= parameter { "," parameter } [ "," ]
 parameter_list_variadic ::= [ parameter { "," parameter } "," ]
@@ -310,14 +309,15 @@ explicit forms `self Self` and `self *Self`, respectively. In every other
 parameter position, `self` is an ordinary identifier and needs an explicit
 type. The forms `self T` and `self *T` are ordinary explicitly typed
 parameters; `Self` adds no implicit method parameter.
-Handler declarations contain one or more operation implementations. Each
-operation uses the same parameter syntax; its result type is checked against
-the enclosing `with` expression's result type. A handler receiver may be
-written with or without a variable name and is passed by value. Handler bodies
-use ordinary `return`, final expressions, and unit fallthrough; none inserts
-an implicit `resume`. The result constraints and at-most-once resumption rule
-are defined in
-[Effect System](effect-system.md).
+An effect implementation is declared as `effect E for T { ... }`. Its members
+use ordinary `function_decl` syntax or `control name(...) { ... }`. Both forms
+write the receiver as their first explicit parameter; `Self` denotes `T` in
+these definitions. A `func` implementation retains ordinary function-return
+semantics and is adapted to resume automatically when invoked by effect
+dispatch. This adaptation is semantic shorthand, established after name and
+type resolution. A `control` implementation may explicitly use `resume` and has
+no written result type or `uses` clause. Implementation matching, adaptation,
+and control-body result rules are defined in [Effect System](effect-system.md).
 Omitting `uses` on a function, method, or function type and writing `uses []`
 are equivalent: both declare an empty effect bound.
 
@@ -476,7 +476,7 @@ value or group.
 The fields in a structure declaration and the variants in an enum declaration
 are separated by commas. Their final comma is optional. Structure literal
 fields, handler-group entries, function-call argument lists, and function,
-method, interface, handler, and effect-operation parameter lists use the same
+method, interface, control, and effect-operation parameter lists use the same
 optional-final-comma rule. A comma may not replace the explicit
 semicolon required by a statement, import, interface specification, effect
 operation declaration, or declaration without a body.

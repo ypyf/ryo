@@ -1,6 +1,8 @@
 import "std/testing";
 type Recover struct {}
-handler (Recover) { fail() { resume(); } }
+effect testing.Failure for Recover {
+    control fail(self Recover) { resume(); }
+}
 func check() uses [testing.Failure] { testing.expect_eq(i64(-1), i64(2)); }
 func main() { check() with Recover{}; }
 

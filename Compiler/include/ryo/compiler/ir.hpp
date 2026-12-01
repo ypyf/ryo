@@ -143,6 +143,9 @@ struct HandlerBinding {
     struct Operation {
         std::string name;
         FunctionId function = 0;
+        std::vector<GenericArgument> arguments;
+        std::size_t operation_parameter_count = 0;
+        std::vector<GenericArgument> operation_arguments;
     };
     TypeId effect_type = 0;
     std::size_t entry = 0;
@@ -152,7 +155,7 @@ struct HandlerBinding {
 struct ResolvedHandlerSelection {
     struct Operation {
         std::string name;
-        const FuncDecl *handler = nullptr;
+        std::size_t dispatch = 0;
     };
     TypeId effect = 0;
     std::size_t entry = 0;
@@ -182,6 +185,7 @@ struct HIRExpression {
     std::vector<NodeId> handler_entries;
     std::vector<HandlerBinding> handler_bindings;
     std::vector<NodeId> body;
+    std::vector<GenericArgument> effect_operation_arguments;
     std::optional<std::string> effect_operation;
     std::optional<TypeId> effect_type;
     std::optional<TypeId> continuation_result_type;
@@ -523,29 +527,49 @@ struct ResolvedExpression {
 struct EffectOperationCall {
     TypeId effect_type = 0;
     std::string operation;
+    std::vector<GenericArgument> arguments;
+};
+
+struct CheckedHandlerScope {
+    std::vector<ResolvedHandlerSelection> bindings;
+};
+
+struct CheckedExpressions {
+    std::unordered_map<const Expr *, TypeId> expression_types;
+    std::unordered_map<const Expr *, BigInt> integer_constants;
+    std::unordered_map<const Expr *, bool> boolean_constants;
+    std::unordered_map<const Expr *, std::vector<GenericArgument>> expression_generic_arguments;
+    std::unordered_map<const Expr *, TypeId> implicit_conversions;
+    std::unordered_map<const Expr *, TypeId> implicit_conversion_sources;
+    std::unordered_map<const Expr *, ResolvedExpression> resolved_expressions;
+    std::unordered_map<const EnumPattern *, const VariantDecl *> resolved_patterns;
+    std::unordered_map<const EnumPattern *, TypeId> resolved_pattern_payloads;
+    std::unordered_map<const Expr *, EffectOperationCall> effect_calls;
+    std::unordered_map<const TypeExpr *, TypeId> checked_type_expressions;
+    std::unordered_map<const Expr *, HIRValueCategory> expression_categories;
+    std::unordered_map<const Expr *, std::shared_ptr<CheckedHandlerScope>> handler_selections;
+};
+
+struct CheckedEffectDispatch {
+    const FuncDecl *function = nullptr;
+    std::size_t file = 0;
+    TypeId result = 0;
+    std::vector<GenericArgument> arguments;
+    std::size_t operation_parameter_count = 0;
+    CheckedExpressions body;
+    TypeConstraints type_constraints;
+    ConstantConstraints constant_constraints;
+    std::vector<GenericParameter> generic_parameters;
 };
 
 [[nodiscard]] HIRProgram make_hir_program(HIRTypeTable types, const std::vector<SourceFile> &files,
-    const std::unordered_map<const Expr *, TypeId> &expression_types,
-    const std::unordered_map<const Expr *, BigInt> &integer_constants,
-    const std::unordered_map<const Expr *, bool> &boolean_constants,
-    const std::unordered_map<const Expr *, HIRValueCategory> &expression_categories,
-    const std::unordered_map<const Expr *, std::vector<GenericArgument>>
-        &expression_generic_arguments,
-    const std::unordered_map<const Expr *, TypeId> &implicit_conversions,
-    const std::unordered_map<const Expr *, TypeId> &implicit_conversion_sources,
-    const std::unordered_map<const Expr *, ResolvedExpression> &resolved_expressions,
-    const std::unordered_map<const EnumPattern *, const VariantDecl *> &resolved_patterns,
-    const std::unordered_map<const EnumPattern *, TypeId> &resolved_pattern_payloads,
-    const SourceBindings &symbols,
-    const std::unordered_map<const TypeExpr *, TypeId> &checked_type_expressions,
-    const std::unordered_map<const Expr *, EffectOperationCall> &effect_calls,
-    const std::unordered_map<const Expr *, std::vector<ResolvedHandlerSelection>>
-        &handler_selections,
-    const std::unordered_map<const FuncDecl *, TypeId> &handler_result_types,
+    const CheckedExpressions &facts, const SourceBindings &symbols,
+    const std::vector<CheckedEffectDispatch> &dispatches,
     const std::unordered_map<const FuncDecl *, TypeConstraints> &type_constraints,
     const std::unordered_map<const FuncDecl *, ConstantConstraints> &constant_constraints,
     bool test_mode = false);
+
+[[nodiscard]] MirVerificationResult verify_one_shot_continuations(const MirProgram &program);
 
 class MirVerifier {
 public:

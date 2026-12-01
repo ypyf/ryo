@@ -289,15 +289,39 @@ private:
             source.declarations.push_back(TopDecl { std::move(*function) });
             return true;
         }
-        if (at("handler")) {
-            auto functions = parse_handler_decl(is_private);
-            if (!functions.has_value())
+        if (consume("effect")) {
+            const auto start = tokens_[position_ - 1];
+            auto effect = parse_named_type();
+            if (!effect || !expect("for"))
                 return false;
-            for (auto &function : *functions)
-                source.declarations.push_back(TopDecl { std::move(function) });
+            auto target = parse_type();
+            if (!target || !expect("{"))
+                return false;
+            auto owner = std::make_shared<EffectImplementationSyntax>(EffectImplementationSyntax {
+                std::move(*effect), std::move(*target), is_private, span_from(start) });
+            while (!at("}") && !at_end()) {
+                const bool control = at("control");
+                if (!control && !at("func")) {
+                    report("expected func or control effect implementation member");
+                    return false;
+                }
+                auto member = parse_func_decl(is_private, false, control);
+                if (!member)
+                    return false;
+                if (member->method_owner) {
+                    report("effect implementation members use their enclosing owner");
+                    return false;
+                }
+                member->effect_owner = owner;
+                source.declarations.push_back(TopDecl { std::move(*member) });
+            }
+            if (!expect("}"))
+                return false;
+            owner->span = span_from(start);
+            source.effect_implementations.push_back(std::move(owner));
             return true;
         }
-        report("expected type, func, handler, or test declaration");
+        report("expected type, func, instance, effect, or test declaration");
         return false;
     }
 
@@ -334,9 +358,33 @@ private:
             const auto member_start = current();
             InterfaceMethod operation;
             auto operation_name = take_name(true);
-            if (!operation_name.has_value() || !expect("("))
+            if (!operation_name)
                 return std::nullopt;
             operation.name = std::move(*operation_name);
+            if (consume("[")) {
+                while (!at("]") && !at_end()) {
+                    const auto parameter_span
+                        = SourceSpan { 0, current().begin_offset, current().end_offset };
+                    auto parameter_name = take_name(true);
+                    if (!parameter_name)
+                        return std::nullopt;
+                    std::optional<TypeExpr> constraint;
+                    if (consume(":")) {
+                        constraint = parse_type();
+                        if (!constraint)
+                            return std::nullopt;
+                    }
+                    operation.generic_parameters.push_back(std::move(*parameter_name));
+                    operation.parameter_spans.push_back(parameter_span);
+                    operation.parameter_constraints.push_back(std::move(constraint));
+                    if (!consume(","))
+                        break;
+                }
+                if (!expect("]"))
+                    return std::nullopt;
+            }
+            if (!expect("("))
+                return std::nullopt;
             if (!at(")")) {
                 do {
                     auto parameter = parse_parameter();
@@ -490,8 +538,7 @@ private:
                             break;
                         }
                     }
-                    method_declaration
-                        = cursor < tokens_.size() && tokens_[cursor].lexeme == "(";
+                    method_declaration = cursor < tokens_.size() && tokens_[cursor].lexeme == "(";
                 }
                 if (method_declaration) {
                     auto member_name = take_name(true);
@@ -605,11 +652,13 @@ private:
         return declaration;
     }
 
-    std::optional<FuncDecl> parse_func_decl(bool is_private, bool external = false)
+    std::optional<FuncDecl> parse_func_decl(
+        bool is_private, bool external = false, bool control = false)
     {
         const auto start = current();
-        expect("func");
+        expect(control ? "control" : "func");
         FuncDecl declaration;
+        declaration.is_control = control;
         declaration.is_private = is_private;
         auto name = take_name(true);
         if (!name.has_value()) {
@@ -753,84 +802,6 @@ private:
         }
         declaration.span = span_from(start);
         return declaration;
-    }
-
-    std::optional<Parameter> parse_receiver()
-    {
-        const auto receiver_start = current();
-        if (!expect("("))
-            return std::nullopt;
-        if (at("*")) {
-            auto type = parse_type();
-            if (!type.has_value() || !expect(")"))
-                return std::nullopt;
-            return Parameter { "self", std::move(*type), false, span_from(receiver_start) };
-        }
-        auto first = take_name(true);
-        if (!first.has_value())
-            return std::nullopt;
-        if (consume(")")) {
-            TypeExpr type;
-            type.kind = TypeExpr::Kind::Named;
-            type.name = std::move(*first);
-            type.span = span_from(receiver_start);
-            return Parameter { "self", std::move(type), false, span_from(receiver_start) };
-        }
-        auto type = parse_type();
-        if (!type.has_value() || !expect(")"))
-            return std::nullopt;
-        return Parameter { std::move(*first), std::move(*type), false, span_from(receiver_start) };
-    }
-
-    std::optional<std::vector<FuncDecl>> parse_handler_decl(bool is_private)
-    {
-        consume("handler");
-        auto receiver = parse_receiver();
-        if (!receiver.has_value() || !expect("{"))
-            return std::nullopt;
-        std::vector<FuncDecl> functions;
-        while (!at("}") && !at_end()) {
-            auto operation_start = current();
-            auto name = take_name(true);
-            if (!name.has_value() || !expect("("))
-                return std::nullopt;
-            FuncDecl declaration;
-            declaration.is_private = is_private;
-            declaration.is_handler = true;
-            declaration.receiver = *receiver;
-            declaration.name = std::move(*name);
-            if (!at(")")) {
-                while (true) {
-                    auto parameter = parse_parameter();
-                    if (!parameter.has_value())
-                        return std::nullopt;
-                    declaration.parameters.push_back(std::move(*parameter));
-                    if (!consume(","))
-                        break;
-                    if (at(")"))
-                        break;
-                    if (declaration.parameters.back().variadic) {
-                        report("variadic parameter must be last");
-                        return std::nullopt;
-                    }
-                }
-            }
-            if (!expect(")"))
-                return std::nullopt;
-            auto body = parse_block();
-            if (!body.has_value())
-                return std::nullopt;
-            declaration.body = std::move(*body);
-            declaration.span = span_from(operation_start);
-            functions.push_back(std::move(declaration));
-        }
-        if (!expect("}"))
-            return std::nullopt;
-        if (functions.empty()) {
-            report("handler requires at least one operation");
-            return std::nullopt;
-        }
-        return functions;
     }
 
     std::optional<Parameter> parse_parameter()

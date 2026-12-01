@@ -1,9 +1,11 @@
 
 type Stop effect { stop(); }
 type Recover struct {}
-handler (Recover) { stop() { return resume(); } }
+effect Stop for Recover {
+    control stop(self Recover) { return resume(); }
+}
 test "handler results infer a handle type when its body never completes 2" { print({ Stop.stop(); panic(); } with Recover{}); }
 
 // RUN: test
 // EXIT: 1
-// STDERR-REGEX: "^[^\\n]*: cannot\\ infer\\ with\\ result\\ type\\ from\\ handler\\ results$"
+// STDERR-REGEX: "^[^\\n]*: cannot\\ infer\\ with\\ result\\ type\\ from\\ control\\ results$"

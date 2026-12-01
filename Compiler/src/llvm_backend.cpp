@@ -152,33 +152,42 @@ LlvmBackendResult LlvmBackend::lower()
     return result_;
 }
 
-std::string LlvmBackend::dispatch_key(TypeId effect, std::string_view operation) const
+std::string LlvmBackend::dispatch_key(
+    TypeId effect, std::string_view operation, const std::vector<GenericArgument> &arguments) const
 {
-    return std::to_string(effect) + ":" + std::string(operation);
+    auto key = std::to_string(effect) + ":" + std::string(operation);
+    for (const auto &argument : arguments)
+        key += argument.is_type() ? ":t" + std::to_string(argument.type_id())
+                                  : ":c" + argument.constant().canonical();
+    return key;
 }
 
-std::size_t LlvmBackend::dispatch_slot(TypeId effect, std::string_view operation) const
+std::size_t LlvmBackend::dispatch_slot(
+    TypeId effect, std::string_view operation, const std::vector<GenericArgument> &arguments) const
 {
-    const auto found = effect_dispatch_slots_.find(dispatch_key(effect, operation));
+    const auto found = effect_dispatch_slots_.find(dispatch_key(effect, operation, arguments));
     return found == effect_dispatch_slots_.end() ? std::numeric_limits<std::size_t>::max()
                                                  : found->second;
 }
 
 void LlvmBackend::initialize_effect_dispatch()
 {
-    std::vector<std::string> keys;
+    std::vector<std::pair<TypeId, std::string>> keys;
     for (const auto &function : program_.functions) {
         for (const auto &block : function.blocks) {
             for (const auto &instruction : block.instructions) {
                 if (instruction.opcode == MirOpcode::Perform && instruction.effect_type.has_value()
                     && instruction.effect_operation.has_value()) {
-                    keys.push_back(
-                        dispatch_key(*instruction.effect_type, *instruction.effect_operation));
+                    keys.emplace_back(*instruction.effect_type,
+                        dispatch_key(*instruction.effect_type, *instruction.effect_operation,
+                            instruction.generic_arguments));
                 }
                 if (instruction.opcode == MirOpcode::HandleBegin) {
                     for (const auto &binding : instruction.handler_bindings) {
                         for (const auto &operation : binding.operations)
-                            keys.push_back(dispatch_key(binding.effect_type, operation.name));
+                            keys.emplace_back(binding.effect_type,
+                                dispatch_key(binding.effect_type, operation.name,
+                                    operation.operation_arguments));
                     }
                 }
             }
@@ -186,17 +195,22 @@ void LlvmBackend::initialize_effect_dispatch()
     }
     std::sort(keys.begin(), keys.end());
     keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
-    for (std::size_t index = 0; index < keys.size(); ++index)
-        effect_dispatch_slots_.emplace(keys[index], index);
+    for (std::size_t index = 0; index < keys.size(); ++index) {
+        effect_dispatch_slots_.emplace(keys[index].second, index);
+        effect_dispatch_groups_[keys[index].first].push_back(index);
+    }
 
     effect_dispatch_entry_type_ = StructType::create(context_, "ryo.effect.dispatch.entry");
     effect_dispatch_entry_type_->setBody(
         { PointerType::getUnqual(context_), PointerType::getUnqual(context_),
             PointerType::getUnqual(context_), PointerType::getUnqual(context_),
-            PointerType::getUnqual(context_), Type::getInt64Ty(context_) },
+            PointerType::getUnqual(context_), Type::getInt64Ty(context_),
+            PointerType::getUnqual(context_), PointerType::getUnqual(context_) },
         false);
-    effect_dispatch_context_type_ = ArrayType::get(
-        effect_dispatch_entry_type_, static_cast<unsigned>(std::max<std::size_t>(1, keys.size())));
+    effect_dispatch_context_type_ = StructType::create(context_, "ryo.effect.context");
+    effect_dispatch_context_type_->setBody({ PointerType::getUnqual(context_),
+        ArrayType::get(effect_dispatch_entry_type_,
+            static_cast<unsigned>(std::max<std::size_t>(1, keys.size()))) });
 }
 
 Function *LlvmBackend::handler_wrapper(FunctionId handler)
@@ -223,7 +237,7 @@ Function *LlvmBackend::handler_wrapper(FunctionId handler)
     Value *arguments_pointer = &*argument_iterator++;
     Value *invocation = &*argument_iterator++;
     Value *effect_context = &*argument_iterator++;
-    auto *invocation_type = ArrayType::get(pointer, program_.test_mode ? 7 : 6);
+    auto *invocation_type = ArrayType::get(pointer, program_.test_mode ? 9 : 8);
     auto *handler_result_field = builder.CreateInBoundsGEP(
         invocation_type, invocation, { builder.getInt32(0), builder.getInt32(4) });
     auto *status_field = builder.CreateInBoundsGEP(
@@ -234,7 +248,7 @@ Function *LlvmBackend::handler_wrapper(FunctionId handler)
         ConstantPointerNull::get(pointer), ConstantPointerNull::get(pointer), status };
     if (abi.caller_metadata) {
         auto *field = builder.CreateInBoundsGEP(
-            invocation_type, invocation, { builder.getInt32(0), builder.getInt32(6) });
+            invocation_type, invocation, { builder.getInt32(0), builder.getInt32(8) });
         auto *metadata = builder.CreateLoad(pointer, field);
         call_arguments.push_back(metadata);
         if (source->is_test_failure_handler)
@@ -2197,10 +2211,16 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                 module_.getDataLayout().getTypeAllocSize(effect_dispatch_context_type_), Align(8));
             builder_.CreateBr(ready);
             builder_.SetInsertPoint(ready);
+            auto *boundary_field
+                = builder_.CreateStructGEP(effect_dispatch_context_type_, context, 0);
+            auto *boundary = create_alloca(PointerType::getUnqual(context_), 8, "effect.boundary");
+            builder_.CreateStore(
+                builder_.CreateLoad(PointerType::getUnqual(context_), boundary_field), boundary);
+            builder_.CreateStore(boundary, boundary_field);
             builder_.CreateStore(context, effect_context_slot_);
             if (const auto found = handle_context_slots_.find(scope);
                 found != handle_context_slots_.end())
-                builder_.CreateStore(context, found->second);
+                builder_.CreateStore(boundary, found->second);
             auto *handle_result = handle_results_.at(scope);
 
             for (const auto &binding : instruction.handler_bindings) {
@@ -2217,14 +2237,16 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                     coerce(typed_value(provider_value, provider_type), storage_type(provider_type)),
                     provider_storage);
                 for (const auto &operation : binding.operations) {
-                    const auto slot = dispatch_slot(binding.effect_type, operation.name);
+                    const auto slot = dispatch_slot(
+                        binding.effect_type, operation.name, operation.operation_arguments);
                     auto *wrapper = handler_wrapper(operation.function);
                     if (slot == std::numeric_limits<std::size_t>::max() || wrapper == nullptr)
                         continue;
-                    auto *entry_pointer = builder_.CreateInBoundsGEP(effect_dispatch_context_type_,
-                        context,
-                        { builder_.getInt32(0), builder_.getInt32(static_cast<unsigned>(slot)) },
-                        "effect.dispatch.entry");
+                    auto *entry_pointer
+                        = builder_.CreateInBoundsGEP(effect_dispatch_context_type_, context,
+                            { builder_.getInt32(0), builder_.getInt32(1),
+                                builder_.getInt32(static_cast<unsigned>(slot)) },
+                            "effect.dispatch.entry");
                     auto *parent_entry = create_alloca(effect_dispatch_entry_type_,
                         module_.getDataLayout()
                             .getABITypeAlign(effect_dispatch_entry_type_)
@@ -2245,10 +2267,26 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                         effect_dispatch_entry_type_, entry_pointer, 4, "effect.dispatch.result");
                     auto *result_size_field = builder_.CreateStructGEP(effect_dispatch_entry_type_,
                         entry_pointer, 5, "effect.dispatch.result.size");
+                    const MirContinuationPoint *completion = nullptr;
+                    for (const auto &block : current_mir_->blocks)
+                        for (const auto &end : block.instructions)
+                            if (end.opcode == MirOpcode::HandleEnd
+                                && end.handler_scope == instruction.handler_scope)
+                                if (const auto point = current_points_.find(end.id);
+                                    point != current_points_.end())
+                                    completion = point->second;
+                    auto *completion_function
+                        = builder_.CreateStructGEP(effect_dispatch_entry_type_, entry_pointer, 6);
+                    auto *completion_site
+                        = builder_.CreateStructGEP(effect_dispatch_entry_type_, entry_pointer, 7);
+                    builder_.CreateStore(
+                        continuation_functions_.at(current_mir_->id), completion_function);
+                    assert(completion != nullptr);
+                    builder_.CreateStore(continuation_site(*completion), completion_site);
                     builder_.CreateStore(provider_storage, receiver_field);
                     builder_.CreateStore(wrapper, operation_field);
                     builder_.CreateStore(parent_entry, parent_field);
-                    builder_.CreateStore(context, scope_field);
+                    builder_.CreateStore(boundary, scope_field);
                     builder_.CreateStore(handle_result, result_field);
                     builder_.CreateStore(builder_.getInt64(module_.getDataLayout()
                                                  .getTypeAllocSize(argument_type(instruction.type))
@@ -2301,7 +2339,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             builder_.CreateRetVoid();
             builder_.SetInsertPoint(proceed);
         }
-        if (effect_context_slot_ != nullptr && !lowering_continuation_) {
+        if (effect_context_slot_ != nullptr) {
             const auto scope = instruction.handler_scope.value_or(instruction.id);
             if (const auto found = saved_effect_contexts_.find(scope);
                 found != saved_effect_contexts_.end()) {
@@ -2375,8 +2413,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             break;
         }
         {
-            const auto slot
-                = dispatch_slot(*instruction.effect_type, *instruction.effect_operation);
+            const auto slot = dispatch_slot(*instruction.effect_type, *instruction.effect_operation,
+                instruction.generic_arguments);
             if (slot == std::numeric_limits<std::size_t>::max()) {
                 result = undef(argument_type(instruction.type));
                 break;
@@ -2394,7 +2432,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             builder_.CreateUnreachable();
             builder_.SetInsertPoint(invoke);
             auto *entry_pointer = builder_.CreateInBoundsGEP(effect_dispatch_context_type_, context,
-                { builder_.getInt32(0), builder_.getInt32(static_cast<unsigned>(slot)) },
+                { builder_.getInt32(0), builder_.getInt32(1),
+                    builder_.getInt32(static_cast<unsigned>(slot)) },
                 "effect.dispatch.entry");
             auto *receiver_field = builder_.CreateStructGEP(
                 effect_dispatch_entry_type_, entry_pointer, 0, "effect.dispatch.receiver");
@@ -2435,15 +2474,18 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                 = create_alloca(effect_dispatch_context_type_, 8, "effect.context.masked");
             builder_.CreateMemCpy(masked_context, Align(8), context, Align(8),
                 module_.getDataLayout().getTypeAllocSize(effect_dispatch_context_type_));
-            auto *masked_entry
-                = builder_.CreateInBoundsGEP(effect_dispatch_context_type_, masked_context,
-                    { builder_.getInt32(0), builder_.getInt32(static_cast<unsigned>(slot)) });
-            auto *parent_field
-                = builder_.CreateStructGEP(effect_dispatch_entry_type_, masked_entry, 2);
-            auto *parent_entry
-                = builder_.CreateLoad(PointerType::getUnqual(context_), parent_field);
-            builder_.CreateStore(
-                builder_.CreateLoad(effect_dispatch_entry_type_, parent_entry), masked_entry);
+            for (const auto operation_slot : effect_dispatch_groups_.at(*instruction.effect_type)) {
+                auto *masked_entry
+                    = builder_.CreateInBoundsGEP(effect_dispatch_context_type_, masked_context,
+                        { builder_.getInt32(0), builder_.getInt32(1),
+                            builder_.getInt32(static_cast<unsigned>(operation_slot)) });
+                auto *parent_field
+                    = builder_.CreateStructGEP(effect_dispatch_entry_type_, masked_entry, 2);
+                auto *parent_entry
+                    = builder_.CreateLoad(PointerType::getUnqual(context_), parent_field);
+                builder_.CreateStore(
+                    builder_.CreateLoad(effect_dispatch_entry_type_, parent_entry), masked_entry);
+            }
             const auto argument_count = instruction.operands.size();
             auto *argv_type = ArrayType::get(PointerType::getUnqual(context_),
                 static_cast<unsigned>(std::max<std::size_t>(1, argument_count)));
@@ -2463,7 +2505,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                 builder_.CreateStore(argument_storage, argument_pointer);
             }
             auto *invocation_type
-                = ArrayType::get(PointerType::getUnqual(context_), program_.test_mode ? 7 : 6);
+                = ArrayType::get(PointerType::getUnqual(context_), program_.test_mode ? 9 : 8);
             auto *invocation = create_alloca(invocation_type, 8, "effect.invocation");
             const auto store_invocation = [&](unsigned index, Value *item) {
                 auto *field = builder_.CreateInBoundsGEP(invocation_type, invocation,
@@ -2484,7 +2526,13 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             store_invocation(4, handler_result);
             store_invocation(5, suspension_status_);
             if (program_.test_mode)
-                store_invocation(6, diagnostic_metadata(instruction));
+                store_invocation(8, diagnostic_metadata(instruction));
+            store_invocation(6,
+                builder_.CreateLoad(PointerType::getUnqual(context_),
+                    builder_.CreateStructGEP(effect_dispatch_entry_type_, entry_pointer, 6)));
+            store_invocation(7,
+                builder_.CreateLoad(PointerType::getUnqual(context_),
+                    builder_.CreateStructGEP(effect_dispatch_entry_type_, entry_pointer, 7)));
             auto *wrapper_type = FunctionType::get(Type::getVoidTy(context_),
                 { PointerType::getUnqual(context_), PointerType::getUnqual(context_),
                     PointerType::getUnqual(context_), PointerType::getUnqual(context_) },
@@ -2542,7 +2590,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         }
         {
             auto *pointer = PointerType::getUnqual(context_);
-            auto *invocation_type = ArrayType::get(pointer, program_.test_mode ? 7 : 6);
+            auto *invocation_type = ArrayType::get(pointer, program_.test_mode ? 9 : 8);
             Value *invocation
                 = current_function_->getArg(function_abis_.at(current_mir_->id).has_sret ? 2 : 1);
             if (lowering_continuation_) {
@@ -2574,6 +2622,16 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                 Type::getVoidTy(context_), { pointer, pointer, pointer, pointer }, false);
             builder_.CreateCall(callback_type, load_invocation(0),
                 { load_invocation(1), operation_result, resume_result, load_invocation(2) });
+            auto *status_type = StructType::get(Type::getInt1Ty(context_), pointer);
+            auto *suspended = builder_.CreateLoad(
+                builder_.getInt1Ty(), builder_.CreateStructGEP(status_type, suspension_status_, 0));
+            auto *unwind = BasicBlock::Create(context_, "effect.resume.unwind", current_function_);
+            auto *proceed
+                = BasicBlock::Create(context_, "effect.resume.proceed", current_function_);
+            builder_.CreateCondBr(suspended, unwind, proceed);
+            builder_.SetInsertPoint(unwind);
+            propagate_suspension();
+            builder_.SetInsertPoint(proceed);
             result = builder_.CreateLoad(resume_type, resume_result);
         }
         break;
@@ -2782,7 +2840,7 @@ void LlvmBackend::lower_terminator(const MirTerminator &terminator)
             builder_.SetInsertPoint(finish);
             if (current_mir_->is_handler) {
                 auto *invocation = load_parent(4);
-                auto *invocation_type = ArrayType::get(pointer, program_.test_mode ? 7 : 6);
+                auto *invocation_type = ArrayType::get(pointer, program_.test_mode ? 9 : 8);
                 auto *handler_result_field = builder_.CreateInBoundsGEP(
                     invocation_type, invocation, { builder_.getInt32(0), builder_.getInt32(4) });
                 auto *handler_result = builder_.CreateLoad(pointer, handler_result_field);
@@ -2790,6 +2848,58 @@ void LlvmBackend::lower_terminator(const MirTerminator &terminator)
                     module_.getDataLayout().getABITypeAlign(returned_type), returned,
                     module_.getDataLayout().getABITypeAlign(returned_type),
                     module_.getDataLayout().getTypeAllocSize(returned_type));
+                const auto invocation_field = [&](unsigned index) {
+                    return builder_.CreateLoad(pointer,
+                        builder_.CreateInBoundsGEP(invocation_type, invocation,
+                            { builder_.getInt32(0), builder_.getInt32(index) }));
+                };
+                auto *complete = BasicBlock::Create(
+                    context_, "handler.continuation.complete", current_function_);
+                auto *outward = BasicBlock::Create(
+                    context_, "handler.continuation.outward", current_function_);
+                builder_.CreateCondBr(
+                    builder_.CreateICmpEQ(invocation_field(2), current_function_->getArg(3)),
+                    complete, outward);
+                builder_.SetInsertPoint(outward);
+                // A completion outside the waiting continuation's delimiter abandons
+                // that continuation; only inward completion follows boundary callbacks.
+                auto *selected_boundary = invocation_field(2);
+                auto *search
+                    = BasicBlock::Create(context_, "handler.boundary.search", current_function_);
+                auto *inspect
+                    = BasicBlock::Create(context_, "handler.boundary.inspect", current_function_);
+                auto *parent
+                    = BasicBlock::Create(context_, "handler.boundary.parent", current_function_);
+                auto *abandon
+                    = BasicBlock::Create(context_, "handler.boundary.abandon", current_function_);
+                auto *forward_boundary
+                    = BasicBlock::Create(context_, "handler.boundary.forward", current_function_);
+                builder_.CreateBr(search);
+                builder_.SetInsertPoint(search);
+                auto *boundary = builder_.CreatePHI(pointer, 2);
+                boundary->addIncoming(current_function_->getArg(3), outward);
+                builder_.CreateCondBr(
+                    builder_.CreateICmpEQ(boundary, ConstantPointerNull::get(pointer)),
+                    forward_boundary, inspect);
+                builder_.SetInsertPoint(inspect);
+                builder_.CreateCondBr(
+                    builder_.CreateICmpEQ(boundary, selected_boundary), abandon, parent);
+                builder_.SetInsertPoint(parent);
+                boundary->addIncoming(builder_.CreateLoad(pointer, boundary), parent);
+                builder_.CreateBr(search);
+                builder_.SetInsertPoint(abandon);
+                auto *status_type = StructType::get(Type::getInt1Ty(context_), pointer);
+                builder_.CreateStore(builder_.getTrue(),
+                    builder_.CreateStructGEP(status_type, suspension_status_, 0));
+                builder_.CreateStore(selected_boundary,
+                    builder_.CreateStructGEP(status_type, suspension_status_, 1));
+                builder_.CreateRetVoid();
+                builder_.SetInsertPoint(forward_boundary);
+                builder_.CreateCall(callback_type, invocation_field(6),
+                    { invocation_field(7), returned, current_function_->getArg(2),
+                        current_function_->getArg(3) });
+                builder_.CreateRetVoid();
+                builder_.SetInsertPoint(complete);
             }
             builder_.CreateMemCpy(current_function_->getArg(2),
                 module_.getDataLayout().getABITypeAlign(returned_type), returned,
@@ -3119,6 +3229,12 @@ void LlvmBackend::lower_continuation(const MirFunction &function)
         for (const auto &block : function.blocks)
             for (const auto &instruction : block.instructions)
                 if (instruction.id == point.instruction && instruction.result.has_value()) {
+                    if (instruction.opcode == MirOpcode::HandleEnd) {
+                        const auto scope = instruction.handler_scope.value_or(instruction.id);
+                        builder_.CreateStore(
+                            builder_.CreateLoad(pointer, saved_effect_contexts_.at(scope)),
+                            effect_context_slot_);
+                    }
                     auto *destination = value_slots_.at(*instruction.result);
                     auto *type = argument_type(instruction.type);
                     builder_.CreateStore(

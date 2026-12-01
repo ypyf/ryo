@@ -1,8 +1,8 @@
 import "std/testing";
 type Ask effect { value() i64; }
 type Answer struct {}
-handler (Answer) {
-    value() {
+effect Ask for Answer {
+    control value(self Answer) {
     completed := resume(2);
     return completed;
     }

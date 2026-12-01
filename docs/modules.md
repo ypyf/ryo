@@ -27,6 +27,8 @@ instance block belongs to one authorized module. The compiler resolves owner
 identities before collecting methods and validating instances. Duplicate
 methods within an owner and overlapping interface instances are compile-time
 errors. See [Interfaces](interfaces.md) for instance identity and overlap rules.
+Explicit `effect E for T` implementations follow the ownership and overlap
+requirements in [Effect System](effect-system.md#effect-implementations).
 
 The Root Module is the current working directory and is also the import root.
 The compiler does not search parent directories for project configuration. If
@@ -207,11 +209,11 @@ effect remains a separate binding.
 Type-owned and Interface-instance methods belong to their respective owners
 and are not named-import targets. Calls select them through ordinary method
 lookup using an explicit owner or a receiver, subject to visibility and
-interface-instance availability. Effect handler declarations and their handler
-operation implementations are selected by handler-group matching for an effect
-instance and are not named-import targets. Importing a public receiver type,
-when applicable, creates only that type binding and does not import its handler
-implementation.
+interface-instance availability. Effect implementation blocks and their
+`func` or `control` members are not named-import targets. Handler selection
+uses visible explicit implementations for the effect and target type. Importing
+a public receiver type introduces its type binding; implementation visibility
+is governed separately by the rules below.
 
 For example, `import { Option.Some } from "std/option"` binds `Some` for
 construction and patterns as the variant declared by `option.Option`. Imports
@@ -267,6 +269,13 @@ module and inaccessible from other modules. Enum variants cannot be declared
 variants. Visibility of a member is checked after its containing type is
 resolved.
 Method ownership and signatures follow [Interfaces](interfaces.md).
+
+An effect implementation is public by default; `private effect E for T` makes
+it available only within its declaring module. Public implementations in the
+compilation's module dependency graph participate in handler selection when
+their effect and target identities match. An import binds names independently
+of this implementation lookup. The effect and target names in an implementation
+header obey ordinary name resolution and visibility rules.
 
 Importing a module does not expose that module's own imports. A symbol must be
 imported directly from the module in which it is declared; each source file

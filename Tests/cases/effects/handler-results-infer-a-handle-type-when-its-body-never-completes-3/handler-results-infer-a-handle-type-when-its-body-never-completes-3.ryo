@@ -2,9 +2,11 @@
 type Left effect { left(); }
 type Right effect { right(); }
 type Recovery struct {}
-handler (Recovery) {
-    left() { return 9; }
-    right() { return true; }
+effect Left for Recovery {
+    control left(self Recovery) { return 9; }
+}
+effect Right for Recovery {
+    control right(self Recovery) { return true; }
 }
 test "handler results infer a handle type when its body never completes 3" {
     print({ Left.left(); Right.right(); panic(); } with Recovery{});
@@ -12,4 +14,4 @@ test "handler results infer a handle type when its body never completes 3" {
 
 // RUN: test
 // EXIT: 1
-// STDERR-REGEX: "^[^\\n]*: handler\\ results\\ do\\ not\\ determine\\ one\\ with\\ result\\ type$"
+// STDERR-REGEX: "^[^\\n]*: control\\ results\\ do\\ not\\ determine\\ one\\ with\\ result\\ type$"

@@ -1,8 +1,8 @@
 type Ask effect { value() i64; }
 type Answer struct { number i64 }
 
-handler (h Answer) {
-    value() {
+effect Ask for Answer {
+    control value(h Answer) {
     return resume(h.number);
     }
 }

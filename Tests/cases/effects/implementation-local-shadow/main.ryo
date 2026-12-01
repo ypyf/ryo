@@ -1,0 +1,7 @@
+type E effect { a() i64; b() i64; }
+type H struct {}
+effect E for H { func a(self H) i64 { return 7; } func b(self H) i64 { a := 1; return a(self); } }
+func main() {}
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "value `a` is not callable"

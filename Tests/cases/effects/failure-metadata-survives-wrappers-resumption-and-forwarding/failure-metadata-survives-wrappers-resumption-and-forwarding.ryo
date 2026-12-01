@@ -1,8 +1,12 @@
 import "std/testing";
 type Recover struct {}
-handler (Recover) { fail() { resume(); } }
+effect testing.Failure for Recover {
+    control fail(self Recover) { resume(); }
+}
 type Forward struct {}
-handler (Forward) { fail() { testing.Failure.fail(); } }
+effect testing.Failure for Forward {
+    control fail(self Forward) { testing.Failure.fail(); }
+}
 func inner() uses [testing.Failure] {
     testing.expect(false) with Recover{};
     testing.expect_eq(i64(-1), i64(2));
@@ -34,10 +38,10 @@ test "continues" {
 
 // RUN: test --opt-level=0
 // EXIT: 1
-// STDOUT-EXACT: "FAIL failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:14 direct\n  at failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:16:5\nFAIL failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:19\n  at failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:20:5\nFAIL failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:22 forward\n  at failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:23:5\nFAIL failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:26 recovered\n  at failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:28:5\nFAIL failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:30 ordinary\n  at failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:30:19\nPASS failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:31 continues\n"
+// STDOUT-EXACT: "FAIL failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:18 direct\n  at failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:20:5\nFAIL failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:23\n  at failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:24:5\nFAIL failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:26 forward\n  at failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:27:5\nFAIL failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:30 recovered\n  at failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:32:5\nFAIL failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:34 ordinary\n  at failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:34:19\nPASS failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:35 continues\n"
 // RUN: test --opt-level=3
 // EXIT: 1
-// STDOUT-EXACT: "FAIL failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:14 direct\n  at failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:16:5\nFAIL failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:19\n  at failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:20:5\nFAIL failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:22 forward\n  at failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:23:5\nFAIL failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:26 recovered\n  at failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:28:5\nFAIL failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:30 ordinary\n  at failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:30:19\nPASS failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:31 continues\n"
+// STDOUT-EXACT: "FAIL failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:18 direct\n  at failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:20:5\nFAIL failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:23\n  at failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:24:5\nFAIL failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:26 forward\n  at failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:27:5\nFAIL failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:30 recovered\n  at failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:32:5\nFAIL failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:34 ordinary\n  at failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:34:19\nPASS failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:35 continues\n"
 // RUN: test --emit=llvm-ir --target=x86_64-unknown-linux-gnu
 // STDOUT-ABSENT: "PASS failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:"
 // STDOUT-ABSENT: "FAIL failure-metadata-survives-wrappers-resumption-and-forwarding.ryo:"
