@@ -14,7 +14,7 @@ records coverage separately.
 | Phase | Responsibility | Output requirement |
 | --- | --- | --- |
 | Parser | Recognize grammar, retain source forms needed later, and perform syntax-local normalization. | Syntax-only AST with explicit forms for ambiguities that name resolution and type checking resolve. |
-| Module loading | Discover compilation units and resolve import paths in the module graph. | Import-to-module bindings separate from the written import declarations. |
+| Module loading | Resolve module paths and construct the deduplicated dependency graph. | Module identities and dependency edges separate from symbol-import declarations. |
 | Name resolution | Bind identifiers to declarations and scopes, applying module visibility. | Resolved declaration identities; unresolved or ambiguous names are errors. |
 | Type checking | Infer expression types and generic type/value arguments, solve constraints, validate definitions, method owners and interface instances, and check handler uses. | Canonical types, complete kinded generic arguments, resolved calls and handler requirements, and source-boundary identities. |
 | HIR lowering | Expand forms that require resolved names or types; make semantic operations explicit. | Typed HIR with canonical types and resolved operations, independent of source spelling. |
@@ -59,7 +59,13 @@ operations, effect results, and storage or layout decisions belong to separate
 compilation-owned results. They must not be cached in AST fields, including
 `mutable` fields. Rechecking the same syntax with a different module environment
 must not reuse bindings from an earlier check. Import declarations retain the
-written path and alias; the module loader owns their resolved destinations.
+written form, path, module alias, and named-import items; module loading owns
+resolved module identities and deduplicated dependency edges, and name
+resolution owns the selected declaration identities and local binding names. A
+named import is resolved against the exporting module and becomes an ordinary
+unqualified declaration binding for checking. Repeated imports retain their
+independent symbol bindings while equal dependency edges are merged. Neither
+import form adds a runtime value or stores unresolved source names in HIR.
 Primitive identity is the declaration identity registered by the core
 environment. Consumers recognize primitives through that registry.
 

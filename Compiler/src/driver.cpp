@@ -413,7 +413,7 @@ void lower_test_declarations(std::vector<SourceFile> &sources, const std::vector
             if (source.module_path != "std/testing") {
                 const auto imported = std::ranges::find_if(source.imports,
                     [](const ImportDecl &import) { return import.path == "std/testing"; });
-                failure_name = imported->alias.value_or("testing") + ".Failure";
+                failure_name = imported->module_alias.value_or("testing") + ".Failure";
             }
             body_function.uses
                 = std::vector<TypeExpr> { generated_named_type(failure_name, test.span) };
@@ -543,7 +543,7 @@ CompileResult Driver::compile(const CompileOptions &options) const
         }
         entry_directory = resolved;
     }
-    ImportBindings import_bindings;
+    ModuleBindings module_bindings;
     std::map<std::string, path> module_directories { { *entry_key, entry_directory } };
     std::map<std::string, std::vector<std::string>> module_edges;
     std::unordered_set<std::string> scanned_modules;
@@ -601,12 +601,9 @@ CompileResult Driver::compile(const CompileOptions &options) const
                 && std::ranges::none_of(parsed.source->imports,
                     [](const ImportDecl &import) { return import.path == "std/testing"; })) {
                 parsed.source->imports.push_back(
-                    { "std/testing", "__RyoTesting", parsed.source->tests.front().span });
+                    { "std/testing", "__RyoTesting", { }, parsed.source->tests.front().span });
             }
 
-            std::unordered_set<std::string> aliases;
-            std::unordered_set<std::string> imported_paths;
-            std::unordered_set<std::string> imported_resolved_paths;
             for (auto &import : parsed.source->imports) {
                 if (import.path == "std" || import.path.starts_with("std/")) {
                     const auto normalized = validate_local_module_path(import.path);
@@ -618,17 +615,6 @@ CompileResult Driver::compile(const CompileOptions &options) const
                                 file, 0, 0, source_text, import.span));
                         continue;
                     }
-                    if (!imported_paths.insert(*normalized).second) {
-                        result.diagnostics.push_back(error(
-                            "module imported more than once in this file: `" + *normalized + "`",
-                            file, 0, 0, source_text, import.span));
-                        continue;
-                    }
-                    const auto alias = import.alias.value_or(
-                        normalized->substr(normalized->find_last_of('/') + 1));
-                    if (!aliases.insert(alias).second)
-                        result.diagnostics.push_back(error("duplicate import alias `" + alias + "`",
-                            file, 0, 0, source_text, import.span));
                     std::error_code standard_ec;
                     const auto standard_root
                         = std::filesystem::canonical(*standard_library, standard_ec);
@@ -659,13 +645,7 @@ CompileResult Driver::compile(const CompileOptions &options) const
                         continue;
                     }
                     const auto &actual_key = *normalized;
-                    import_bindings.emplace(&import, actual_key);
-                    if (!imported_resolved_paths.insert(actual_key).second) {
-                        result.diagnostics.push_back(error(
-                            "module imported more than once in this file: `" + actual_key + "`",
-                            file, 0, 0, source_text, import.span));
-                        continue;
-                    }
+                    module_bindings.emplace(&import, actual_key);
                     module_edges[module_key].push_back(actual_key);
                     const auto [found, inserted] = module_directories.emplace(actual_key, resolved);
                     if (!inserted && found->second != resolved)
@@ -680,19 +660,6 @@ CompileResult Driver::compile(const CompileOptions &options) const
                             source_text, import.span));
                     continue;
                 }
-                if (!imported_paths.insert(*normalized).second) {
-                    result.diagnostics.push_back(
-                        error("module imported more than once in this file: `" + *normalized + "`",
-                            file, 0, 0, source_text, import.span));
-                    continue;
-                }
-                const auto alias = import.alias.value_or(
-                    normalized->substr(normalized->find_last_of('/') == std::string::npos
-                            ? 0
-                            : normalized->find_last_of('/') + 1));
-                if (!aliases.insert(alias).second)
-                    result.diagnostics.push_back(error("duplicate import alias `" + alias + "`",
-                        file, 0, 0, source_text, import.span));
                 const auto &target_key = *normalized;
                 auto target = root / path(target_key);
                 auto current = root;
@@ -726,13 +693,7 @@ CompileResult Driver::compile(const CompileOptions &options) const
                     continue;
                 }
                 const auto actual_key = resolved.lexically_relative(root).generic_string();
-                import_bindings.emplace(&import, actual_key);
-                if (!imported_resolved_paths.insert(actual_key).second) {
-                    result.diagnostics.push_back(
-                        error("module imported more than once in this file: `" + actual_key + "`",
-                            file, 0, 0, source_text, import.span));
-                    continue;
-                }
+                module_bindings.emplace(&import, actual_key);
                 module_edges[module_key].push_back(actual_key);
                 const auto [found, inserted] = module_directories.emplace(actual_key, resolved);
                 if (!inserted && found->second != resolved) {
@@ -860,7 +821,7 @@ CompileResult Driver::compile(const CompileOptions &options) const
               return entry;
           };
     const auto semantic
-        = TypeChecker { parsed_files, std::move(import_bindings), options.test_mode }.check();
+        = TypeChecker { parsed_files, std::move(module_bindings), options.test_mode }.check();
     if (options.emit_hir)
         result.debug_output = dump_hir(semantic.hir_program);
     for (const auto &diagnostic : semantic.diagnostics) {

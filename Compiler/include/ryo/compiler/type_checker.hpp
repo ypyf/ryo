@@ -30,7 +30,7 @@ struct TypeCheckResult {
 class TypeChecker {
 public:
     explicit TypeChecker(
-        const std::vector<SourceFile> &files, ImportBindings imports = { }, bool test_mode = false);
+        const std::vector<SourceFile> &files, ModuleBindings imports = { }, bool test_mode = false);
     [[nodiscard]] TypeCheckResult check();
 
 private:
@@ -104,6 +104,7 @@ private:
 
     void report(std::size_t file_index, std::string message, SourceSpan span = { });
     [[nodiscard]] std::string symbol_key(std::string_view name, std::size_t file_index) const;
+    [[nodiscard]] std::string local_symbol_key(std::string_view name, std::size_t file_index) const;
     [[nodiscard]] std::string module_key(std::size_t file_index) const;
     [[nodiscard]] std::string type_declaration_key(const TypeDecl *declaration) const;
     using MemberKey = std::pair<SymbolId, std::string>;
@@ -136,6 +137,7 @@ private:
     [[nodiscard]] const TypeRef *lookup_type(std::string_view name, std::size_t file) const;
     [[nodiscard]] const TypeRef *type_ref(const HIRType &type) const;
     void collect_declarations();
+    void validate_imports();
     std::string receiver_base_name(const HIRType &type) const;
     void validate_declarations();
     void validate_type_cycles();
@@ -258,7 +260,7 @@ private:
     [[nodiscard]] std::string type_key(const HIRType &type) const;
 
     const std::vector<SourceFile> &files_;
-    ImportBindings imports_;
+    ModuleBindings modules_;
     bool test_mode_ = false;
     SourceBindings symbols_;
     mutable HIRTypeTable type_table_;

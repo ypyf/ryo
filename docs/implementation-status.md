@@ -69,6 +69,12 @@ Repository test organization and execution are documented in
   dependent compiler and test targets, so changed library sources do not require
   a separate CMake reconfiguration.
 
+Named imports (`import { Name } from "module"`) are implemented for public
+top-level types, effects, and functions. Repeated symbol imports are retained
+as independent bindings while module dependencies are deduplicated by resolved
+module identity. Coverage includes qualified and named standard-library
+imports, repeated imports, and mixed qualified/named use.
+
 ## Runtime and Output
 
 - The distributed runtime source implements `ryo_alloc`, `ryo_release`,

@@ -5,8 +5,9 @@ toolchain. A source file must import a module before using its declarations.
 Standard library modules use the ordinary type, function, enum, effect, and
 visibility rules.
 
-The examples below use the default qualifier derived from each module's final
-path component. An explicit alias may be used instead.
+The examples below use qualified imports unless a named import demonstrates
+the direct form. A qualified import supplies the default qualifier derived
+from the module's final path component; an explicit alias may be used instead.
 
 ## `std/result`
 
@@ -20,9 +21,21 @@ type Result[T, E] enum {
 }
 ```
 
-The declaration is referred to as `result.Result`. Its `Ok` and `Err` variants
-represent successful values and errors, respectively, and follow the ordinary
-generic enum semantics.
+The declaration is referred to as `result.Result` after
+`import "std/result"`. A named import selects the same declaration without
+introducing `result`:
+
+```ryo
+import { Result } from "std/result";
+
+func decode() Result[i32, string] {
+    return Result.Ok(1);
+}
+```
+
+The `Ok` and `Err` variants represent successful values and errors,
+respectively, and follow the ordinary generic enum semantics. A source file
+that needs both spellings declares both import forms explicitly.
 
 ## `std/option`
 
@@ -37,8 +50,10 @@ type Option[T] enum {
 ```
 
 The declaration is referred to as `option.Option`; its variants are
-`option.Option.Some(value)` and `option.Option.None`. Programs may declare a
-separate type with another name, but that type is not the standard `Option`.
+`option.Option.Some(value)` and `option.Option.None`. A named import such as
+`import { Option } from "std/option"` binds `Option` directly and leaves the
+`option` qualifier unavailable. Programs may declare a separate type with
+another name, but that type is not the standard `Option`.
 
 ## `std/vec`
 

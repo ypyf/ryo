@@ -243,9 +243,9 @@ ResumeFlow analyze_resumes(const std::vector<StmtPtr> &statements, unsigned init
 } // namespace
 
 TypeChecker::TypeChecker(
-    const std::vector<SourceFile> &files, ImportBindings imports, bool test_mode)
+    const std::vector<SourceFile> &files, ModuleBindings imports, bool test_mode)
     : files_(files)
-    , imports_(std::move(imports))
+    , modules_(std::move(imports))
     , test_mode_(test_mode)
 {
     const auto &core = core_declarations();
@@ -274,6 +274,9 @@ TypeChecker::TypeChecker(
 TypeCheckResult TypeChecker::check()
 {
     collect_declarations();
+    validate_imports();
+    if (!diagnostics_.empty())
+        return TypeCheckResult { std::move(diagnostics_), { } };
     bind_type_syntax();
     if (!diagnostics_.empty())
         return TypeCheckResult { std::move(diagnostics_), { } };
@@ -735,7 +738,8 @@ void TypeChecker::bind_type_syntax()
             const auto *function = std::get_if<FuncDecl>(&top.value);
             if (!function || !function->method_owner || function->method_owner->interface)
                 continue;
-            const auto owner = types_.find(symbol_key(function->method_owner->target.name, file));
+            const auto owner
+                = types_.find(local_symbol_key(function->method_owner->target.name, file));
             if (owner == types_.end())
                 continue;
             const auto &owner_ids = symbols_.parameters.at(owner->second.declaration);
@@ -1196,14 +1200,35 @@ std::string TypeChecker::symbol_key(std::string_view name, std::size_t file_inde
                 const auto path = item.path;
                 const auto default_alias = path.substr(
                     path.find_last_of('/') == std::string::npos ? 0 : path.find_last_of('/') + 1);
-                return item.alias.value_or(default_alias) == alias;
+                return item.items.empty() && item.module_alias.value_or(default_alias) == alias;
             });
         if (imported != files_[file_index].imports.end()) {
-            const auto binding = imports_.find(&*imported);
-            owner = binding == imports_.end() ? imported->path : binding->second;
+            const auto binding = modules_.find(&*imported);
+            owner = binding == modules_.end() ? imported->path : binding->second;
             return "@" + owner + "::" + std::string(name.substr(separator + 1));
         }
     }
+    if (separator == std::string_view::npos && file_index < files_.size()) {
+        for (const auto &import : files_[file_index].imports) {
+            if (import.items.empty())
+                continue;
+            const auto binding = modules_.find(&import);
+            const auto imported_owner = binding == modules_.end() ? import.path : binding->second;
+            for (const auto &item : import.items) {
+                if (item.alias.value_or(item.name) == name)
+                    return "@" + imported_owner + "::" + item.name;
+            }
+        }
+    }
+    return owner.empty() ? std::string(name) : "@" + owner + "::" + std::string(name);
+}
+
+std::string TypeChecker::local_symbol_key(std::string_view name, std::size_t file_index) const
+{
+    const auto separator = name.find('.');
+    if (separator != std::string_view::npos)
+        return symbol_key(name, file_index);
+    const auto owner = module_key(file_index);
     return owner.empty() ? std::string(name) : "@" + owner + "::" + std::string(name);
 }
 
@@ -1315,7 +1340,7 @@ void TypeChecker::collect_declarations()
         for (const auto &top : files_[file_index].declarations) {
             if (const auto *type = std::get_if<TypeDecl>(&top.value)) {
                 symbols_.add(type);
-                const auto key = symbol_key(type->name, file_index);
+                const auto key = local_symbol_key(type->name, file_index);
                 if (user_type_names_.contains(key) || user_function_names_.contains(key)
                     || user_effect_names_.contains(key)) {
                     report(file_index, "duplicate top-level declaration `" + type->name + "`");
@@ -1329,7 +1354,7 @@ void TypeChecker::collect_declarations()
 
             if (const auto *effect = std::get_if<EffectDecl>(&top.value)) {
                 symbols_.add(effect);
-                const auto key = symbol_key(effect->name, file_index);
+                const auto key = local_symbol_key(effect->name, file_index);
                 if (user_type_names_.contains(key) || user_function_names_.contains(key)
                     || user_effect_names_.contains(key)) {
                     report(file_index, "duplicate top-level declaration `" + effect->name + "`",
@@ -1352,7 +1377,7 @@ void TypeChecker::collect_declarations()
                     report(file_index, "handler requires a receiver", function->span);
                     continue;
                 }
-                const auto key = symbol_key(function->name, file_index);
+                const auto key = local_symbol_key(function->name, file_index);
                 if (user_function_names_.contains(key) || user_type_names_.contains(key)
                     || user_effect_names_.contains(key)) {
                     report(file_index, "duplicate top-level declaration `" + function->name + "`");
@@ -1366,6 +1391,69 @@ void TypeChecker::collect_declarations()
                     }
                     ++main_count_;
                 }
+            }
+        }
+    }
+}
+
+void TypeChecker::validate_imports()
+{
+    for (std::size_t file = 0; file < files_.size(); ++file) {
+        std::unordered_map<std::string, std::string> bindings;
+        for (const auto &import : files_[file].imports) {
+            const auto resolved = modules_.find(&import);
+            const auto owner = resolved == modules_.end() ? import.path : resolved->second;
+            const auto module_name = [&](std::string_view name) {
+                return owner.empty() ? std::string(name) : "@" + owner + "::" + std::string(name);
+            };
+            if (import.items.empty()) {
+                const auto path = import.path;
+                const auto default_alias = path.substr(
+                    path.find_last_of('/') == std::string::npos ? 0 : path.find_last_of('/') + 1);
+                const auto alias = import.module_alias.value_or(default_alias);
+                const auto identity = "module:" + owner;
+                if (const auto found = bindings.find(alias); found != bindings.end()
+                    && found->second != identity) {
+                    report(file, "conflicting import binding `" + alias + "`", import.span);
+                } else {
+                    bindings.emplace(alias, identity);
+                }
+                continue;
+            }
+            for (const auto &item : import.items) {
+                const auto local = item.alias.value_or(item.name);
+                const auto key = module_name(item.name);
+                const auto found_type = types_.find(key);
+                const auto found_effect = effects_.find(key);
+                const auto found_function = functions_.find(key);
+                std::string identity;
+                bool is_private = false;
+                if (found_type != types_.end()) {
+                    identity = "type:" + key;
+                    is_private = found_type->second.declaration->is_private;
+                } else if (found_effect != effects_.end()) {
+                    identity = "effect:" + key;
+                    is_private = found_effect->second.declaration->is_private;
+                } else if (found_function != functions_.end()) {
+                    identity = "function:" + key;
+                    is_private = found_function->second.declaration->is_private;
+                } else {
+                    report(file, "unknown imported declaration `" + item.name + "`", item.span);
+                    continue;
+                }
+                if (is_private && owner != module_key(file))
+                    report(file, "private declaration cannot be imported", item.span);
+                const auto local_key = local_symbol_key(local, file);
+                if (types_.contains(local_key) || effects_.contains(local_key)
+                    || functions_.contains(local_key))
+                    report(file, "imported name conflicts with a top-level declaration `" + local
+                            + "`",
+                        item.span);
+                if (const auto found = bindings.find(local); found != bindings.end()
+                    && found->second != identity)
+                    report(file, "conflicting import binding `" + local + "`", item.span);
+                else
+                    bindings.emplace(local, identity);
             }
         }
     }
@@ -1780,7 +1868,8 @@ void TypeChecker::validate_func_decl(const FuncDecl &function, std::size_t file_
         const auto receiver = type_of(function.receiver->type);
         if (receiver.kind == HIRType::Kind::Unit)
             report(file_index, "method receiver must be a named or pointer type");
-        const auto found = types_.find(symbol_key(receiver_base_name(receiver), file_index));
+        const auto found
+            = types_.find(local_symbol_key(receiver_base_name(receiver), file_index));
         if (found != types_.end()) {
             if (found->second.declaration->kind == TypeDecl::Kind::Alias) {
                 report(file_index, "a type alias cannot be a method receiver");
@@ -4212,8 +4301,8 @@ bool TypeChecker::instance_visible(const InterfaceInstance &instance) const
     if (definition_module == module_key(current_file_))
         return true;
     for (const auto &import : files_[current_file_].imports) {
-        const auto binding = imports_.find(&import);
-        if ((binding == imports_.end() ? import.path : binding->second) == definition_module)
+        const auto binding = modules_.find(&import);
+        if ((binding == modules_.end() ? import.path : binding->second) == definition_module)
             return true;
     }
     return false;

@@ -7,7 +7,10 @@ standard library `alloc` and `free` functions, whose slice contract is defined i
 [Pointers and Slices](pointers-and-slices.md).
 
 These declarations are exported by `std/mem`; source code using them imports
-that module and refers to its declarations through the `mem` qualifier.
+that module and may refer to its declarations through the `mem` qualifier.
+`import { alloc, AllocationError } from "std/mem"` binds selected declarations
+directly; it does not create `mem`. A separate qualified import is required
+when a source file uses `mem.alloc` or another `mem`-qualified name.
 
 Ryo does not insert heap allocation or release implicitly.
 
