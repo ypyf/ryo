@@ -66,7 +66,7 @@ Reserved keywords are:
 
 ```text
 import as from private type struct enum interface instance for effect func if else while break continue switch case test
-return var discard true false nil mut control with resume uses Self extern
+return var true false nil mut control with resume uses Self extern
 ```
 
 `&`, `*`, `:=`, `=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `+`, `-`, `!`, `~`, `/`, `%`, `<<`, `>>`, `|`, `^`, `:`, `.`, `...`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
@@ -400,12 +400,14 @@ return_stmt        ::= "return" [ expression ]
 switch_stmt        ::= "switch" expression "{" { case_clause } "}"
 case_clause        ::= "case" enum_pattern ":" { statement }
 enum_pattern       ::= enum_variant_ref
-                        [ "(" ( identifier | "discard" ) ")" ]
+                        [ "(" ( identifier | "_" ) ")" ]
 enum_variant_ref   ::= named_type "." identifier | identifier
 ```
 
 The grammar has no `default` case or fallthrough statement. Patterns are not
 general expressions.
+Within an enum payload pattern, `_` denotes the ignore pattern; every other
+identifier denotes a payload binding.
 
 `var name = expression` is the standard inferred local declaration. Its type
 is inferred from the initializer under the ordinary inference and defaulting
@@ -569,7 +571,7 @@ alias determines them; otherwise they must be supplied on the type name, as in
 `Option[Item].None`. A bare variant name in a pattern follows ordinary name
 resolution, so a named import can provide the direct binding. Payloadless
 variants are values, while payload variants require either a binding or the
-explicit `discard` pattern. A payloadless variant must not have either form.
+explicit `_` pattern. A payloadless variant must not have either form.
 
 An `if case` statement tests one enum variant and makes its payload binding
 available only in the success block. The optional `else` block runs when the

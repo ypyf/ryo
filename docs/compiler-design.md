@@ -914,14 +914,15 @@ arguments and parameter/result signature are already substituted.
 
 #### Enum Pattern Normalization
 
-The parser records an enum pattern as `(enum_type, variant, binding|discard?)`.
+The parser records an enum pattern as `(enum_type, variant, binding|discard?)`,
+representing `_` with the discard flag and no binding name.
 Semantic analysis validates it and resolves its payload type. HIR represents
 pattern statements as `Switch` cases with resolved variant and binding or
 discard information. `switch` is exhaustive; `if case` has a success case and
 failure cases for its optional `else` body.
 
 Tag dispatch reads the scrutinee without consuming it. A successful payload
-binding creates a value copy of the payload. `discard` ignores the selected
+binding creates a value copy of the payload. The discard flag ignores the selected
 payload.
 
 #### Intrinsic Operations

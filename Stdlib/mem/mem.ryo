@@ -46,7 +46,7 @@ func alloc[T](count usize) Result[[]T, AllocationError] uses [Alloc] {
     case Ok(byte_count):
         pointer := Alloc.alloc(byte_count, alignof(T));
         return Ok([]T(ptr_cast[*T](pointer), count));
-    case Err(discard):
+    case Err(_):
         return Err(AllocationError.Overflow);
     }
 }
