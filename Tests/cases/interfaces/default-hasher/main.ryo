@@ -1,0 +1,19 @@
+import "std/hash";
+import "std/testing";
+
+test "default hasher follows 64-bit FNV-1a" {
+    var empty = hash.DefaultHasher.new();
+    testing.expect_eq(u64(14695981039346656037), empty.finish());
+
+    var one_byte = hash.DefaultHasher.new();
+    one_byte.write(&[_]u8{97});
+    testing.expect_eq(u64(0xaf63dc4c8601ec8c), one_byte.finish());
+
+    var chunks = hash.DefaultHasher.new();
+    chunks.write(&[_]u8{97});
+    chunks.write(&[_]u8{98});
+
+    var combined = hash.DefaultHasher.new();
+    combined.write(&[_]u8{97, 98});
+    testing.expect_eq(chunks.finish(), combined.finish());
+}

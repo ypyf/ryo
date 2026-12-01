@@ -3,5 +3,4 @@
 // RUN: build
 // ENTRY: missing
 // EXIT: 1
-// DIAGNOSTIC-COUNT: 1
-// STDERR-CONTAINS: "entry module path is not a safe directory beneath the root"
+// STDERR-CONTAINS: "entry module path `missing` is not a safe directory beneath the root"

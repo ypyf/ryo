@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ryo/compiler/hir_types.hpp>
+#include <ryo/compiler/interface_instances.hpp>
 
 namespace ryo::compiler {
 
@@ -14,6 +15,8 @@ struct SourceBindings {
     std::unordered_map<const void *, std::vector<SymbolId>> parameters;
     std::unordered_map<const void *, std::unordered_map<std::string, SymbolId>> scopes;
     std::unordered_map<SymbolId, GenericParameter> generic_parameters;
+    std::unordered_map<const FuncDecl *, FunctionId> functions;
+    InterfaceInstances instances;
     SymbolId next = 1;
 
     SymbolId add(const TypeDecl *source)

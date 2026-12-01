@@ -1,0 +1,6 @@
+import "contract";
+type Item struct { value i32 }
+instance contract.Read for Item {
+    func read(self Self) i32 { return self.value; }
+}
+func read[T: contract.Read](value T) i32 { return value.read(); }

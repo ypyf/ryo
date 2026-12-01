@@ -1,0 +1,98 @@
+import "std/testing";
+
+type Marker interface {}
+type Read[T] interface { read(self) T; }
+type Increment interface { increment(*self, amount i32) i32; }
+type Box[T, N: usize, B: bool] struct { value T }
+type IntBox = Box[i32, 3, true];
+instance Marker for Box[T, N, B] {}
+instance Read[T] for Box[T, N, B] {
+    func read(self Self) T { return self.value; }
+}
+instance Increment for Box[i32, 3, true] {
+    func increment(self *Self, amount i32) i32 {
+        self.value = self.value + amount;
+        return self.value;
+    }
+}
+func read[T, S: Read[T]](source S) T { return source.read(); }
+func marker[T: Marker](value T) T { return value; }
+func increment[T: Increment](value *T) i32 { return value.increment(2); }
+
+type First interface { code(self) i32; }
+type Second interface { code(self) i32; }
+type Item struct {}
+func Item.code(self Self) i32 { return 0; }
+instance First for Item { func code(self Self) i32 { return 1; } }
+instance Second for Item { func code(self Self) i32 { return 2; } }
+func first[T: First](value T) i32 { return value.code(); }
+
+test "generic instance target binds type integer and boolean parameters" {
+    var box = IntBox{value: 7};
+    testing.expect_eq(7, box.read());
+    testing.expect_eq(7, read(box));
+    testing.expect_eq(7, Read[i32](IntBox).read(box));
+    testing.expect_eq(7, marker(box).value);
+    testing.expect_eq(9, box.increment(2));
+    testing.expect_eq(11, (&box).increment(2));
+    testing.expect_eq(13, increment(&box));
+}
+
+test "explicit owners and generic bounds select their own implementations" {
+    var value = Item{};
+    testing.expect_eq(0, Item.code(value));
+    testing.expect_eq(1, First(Item).code(value));
+    testing.expect_eq(2, Second(Item).code(value));
+    testing.expect_eq(1, first(value));
+}
+
+type Wrapped[T: First] struct { value T }
+instance First for Wrapped[T] {
+    func code(self Self) i32 { return self.value.code(); }
+}
+type Flagged[T, N: u8, Enabled: bool] struct { value T }
+instance First for Flagged[T, N, Enabled] {
+    func code(self Self) i32 {
+        if Enabled { return i32(N); }
+        return 0;
+    }
+}
+type HasFirst[T: First] struct { value T }
+instance Marker for HasFirst[T] {}
+
+test "instance methods inherit target constraints and constant bounds" {
+    var value = Wrapped[Item]{value: Item{}};
+    testing.expect_eq(1, first(value));
+    testing.expect_eq(3, first(Flagged[i32, 3, true]{value: 0}));
+    testing.expect_eq(0, first(Flagged[i32, 7, false]{value: 0}));
+    marker(HasFirst[Item]{value: Item{}});
+}
+
+type Tagged[A, B] interface {}
+instance Tagged[i32, bool] for Item {}
+instance Tagged[bool, i32] for Item {}
+type Witness[T] struct {}
+func infer_tag[O, T: Tagged[i32, O]](value T) Witness[O] { return Witness[O]{}; }
+test "known interface arguments select the unique inference candidate" {
+    var witness Witness[bool] = infer_tag(Item{});
+    testing.expect_eq(Witness[bool]{}, witness);
+}
+
+type PointerRead interface { pointer_read(self) i32; }
+instance PointerRead for *i32 {
+    func pointer_read(self *i32) i32 { return *self; }
+}
+func pointer_read[T: PointerRead](value T) i32 { return value.pointer_read(); }
+test "interface instances preserve pointer target identity" {
+    var value i32 = 8;
+    testing.expect_eq(8, (&value).pointer_read());
+    testing.expect_eq(8, pointer_read(&value));
+    testing.expect_eq(8, PointerRead(*i32).pointer_read(&value));
+}
+
+type Choose interface { choose(self, other Self) Self; }
+instance Choose for Item { func choose(self Self, other Self) Self { return other; } }
+func choose[A: Choose, B](a A, b B) A { return a.choose(b); }
+test "interface calls retain generic argument compatibility constraints" {
+    testing.expect_eq(Item{}, choose(Item{}, Item{}));
+}

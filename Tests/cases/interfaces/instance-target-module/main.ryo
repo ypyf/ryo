@@ -1,0 +1,10 @@
+import "std/testing";
+import "model";
+import "contract";
+test "target module may implement an imported interface" {
+    var item = model.Item{value: 7};
+    testing.expect_eq(7, item.read());
+    testing.expect_eq(7, contract.Read(model.Item).read(item));
+    testing.expect_eq(7, model.read(item));
+}
+// PROJECT: .

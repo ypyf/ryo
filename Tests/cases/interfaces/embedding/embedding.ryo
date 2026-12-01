@@ -1,0 +1,56 @@
+import "std/testing";
+type Readable interface { read(self) i32; }
+type Writable interface { write(*self, value i32); }
+type ReadWrite interface { Readable; Writable; reset(*self); }
+type Left interface { ReadWrite; }
+type Right interface { ReadWrite; }
+type Diamond interface { Left; Right; }
+type Buffer struct { value i32 }
+// Instance declarations may precede their prerequisites in source order.
+instance Diamond for Buffer {}
+instance Left for Buffer {}
+instance Right for Buffer {}
+instance ReadWrite for Buffer { func reset(self *Self) { self.write(0); } }
+instance Readable for Buffer { func read(self Self) i32 { return self.value; } }
+instance Writable for Buffer { func write(self *Self, value i32) { self.value = value; } }
+func read[T: Readable](value T) i32 { return value.read(); }
+func via_diamond[T: Diamond](value T) i32 { return read(value) + value.read(); }
+func write[T: Diamond](value *T) { value.write(9); }
+test "diamond constraints reuse original owners and explicit prerequisite instances" {
+    var buffer = Buffer{value: 7};
+    testing.expect_eq(7, buffer.read());
+    testing.expect_eq(14, via_diamond(buffer));
+    write(&buffer);
+    testing.expect_eq(9, buffer.read());
+    buffer.reset();
+    testing.expect_eq(0, buffer.read());
+}
+
+type ReadAs[R] interface { get(self) R; }
+type Outer[R] interface { ReadAs[R]; }
+type Box[T] struct { value T }
+instance Outer[T] for Box[T] {}
+instance ReadAs[T] for Box[T] { func get(self Self) T { return self.value; } }
+func get[R, T: ReadAs[R]](value T) R { return value.get(); }
+func inherited[R, T: Outer[R]](value T) R { return get(value); }
+type Tag[N: u8, B: bool] interface {}
+type Tagged[N: u8, B: bool] interface { Tag[N, B]; }
+type Token[N: u8, B: bool] struct {}
+instance Tagged[N, B] for Token[N, B] {}
+instance Tag[N, B] for Token[N, B] {}
+func tag[N: u8, B: bool, T: Tag[N, B]](value T) u8 { return N; }
+func inherited_tag[N: u8, B: bool, T: Tagged[N, B]](value T) u8 { return tag(value); }
+test "prerequisite substitution preserves type and constant arguments" {
+    testing.expect_eq(7, inherited(Box[i32]{value: 7}));
+    testing.expect_eq(true, inherited(Box[bool]{value: true}));
+    testing.expect_eq(3, inherited_tag(Token[3, true]{}));
+}
+
+type Identity interface { ReadAs[Self]; }
+type IdentityBox[T] struct { value T }
+instance Identity for IdentityBox[T] {}
+instance ReadAs[IdentityBox[T]] for IdentityBox[T] { func get(self Self) Self { return self; } }
+func identity[T: Identity](value T) T { return ReadAs[T](T).get(value); }
+test "Self in a prerequisite denotes the same implementing target" {
+    testing.expect_eq(7, identity(IdentityBox[i32]{value: 7}).value);
+}

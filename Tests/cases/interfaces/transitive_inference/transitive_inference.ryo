@@ -3,8 +3,8 @@ type ReadAs[T] interface { read() T; }
 type Source struct {}
 type Holder struct {}
 type Witness[T] struct {}
-func Source.read() i32 { return 7; }
-func Holder.read() Source { return Source{}; }
+instance ReadAs[i32] for Source { func read() i32 { return 7; } }
+instance ReadAs[Source] for Holder { func read() Source { return Source{}; } }
 func chain[O, C: ReadAs[O], S: ReadAs[C]](value S) Witness[O] {
     return Witness[O]{};
 }

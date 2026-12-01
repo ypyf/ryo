@@ -31,6 +31,7 @@ struct HIRVariant {
 
 struct HIRInterfaceMethod {
     std::string name;
+    std::vector<GenericParameter> generic_parameters;
     std::vector<TypeId> parameter_types;
     std::vector<bool> variadic;
     std::optional<TypeId> return_type;

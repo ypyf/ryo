@@ -57,6 +57,41 @@ func byte_count(bytes vec.Vec[u8]) usize {
 structure and pointer rules. No constructors, methods, or string conversions
 are defined for it here.
 
+## `std/hash`
+
+This module exports the `Hash` and `Hasher` interfaces and the concrete
+`DefaultHasher` implementation:
+
+```ryo
+type Hasher interface {
+    finish(*self) u64;
+    write(*self, bytes []u8);
+}
+
+type Hash interface {
+    hash[H: Hasher](*self, state *H);
+}
+
+type DefaultHasher struct { private state u64 }
+func DefaultHasher.new() Self;
+```
+
+`DefaultHasher.new()` initializes a 64-bit FNV-1a state. `write` processes
+bytes in order, XORing each byte into the state and multiplying by the FNV
+prime modulo 2^64. `finish` returns the current state without modifying it;
+writing additional bytes continues from that state. The empty input therefore
+produces the FNV offset basis `14695981039346656037`.
+
+`Hash` instances are provided for `bool`, `i8`, `i16`, `i32`, `i64`, `u8`,
+`u16`, `u32`, `u64`, `isize`, and `usize`. A Boolean writes one byte with
+value `0` or `1`. Integer values write their fixed-width two's-complement or
+unsigned representation in little-endian byte order. `isize` and `usize` write
+the target-width representation in little-endian byte order.
+
+FNV-1a is a non-cryptographic hash. It is intended for ordinary hash-table
+work, not collision-resistant security. Hash output reflects the byte sequence
+provided to the hasher.
+
 ## `std/mem`
 
 This module exports the byte-level `Alloc` effect, the `HeapAlloc` handler

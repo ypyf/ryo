@@ -130,6 +130,20 @@ std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
                     }
                     instruction.constant.reset();
                 }
+                if (instruction.requirement) {
+                    auto &requirement = *instruction.requirement;
+                    requirement.interface_type = substitution.apply(requirement.interface_type);
+                    requirement.target_type = substitution.apply(requirement.target_type);
+                    requirement.return_type = substitution.apply(requirement.return_type);
+                    for (auto &parameter : requirement.parameter_types)
+                        parameter = substitution.apply(parameter);
+                    for (auto &argument : requirement.generic_arguments) {
+                        if (argument.is_type())
+                            argument = GenericArgument { substitution.apply(argument.type_id()) };
+                        else
+                            argument = GenericArgument { substitution.constant(argument.constant()) };
+                    }
+                }
                 instruction.type = substitution.apply(instruction.type);
                 if (instruction.print_type.has_value()) {
                     instruction.print_type = substitution.apply(*instruction.print_type);
@@ -185,6 +199,24 @@ std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
                 }
                 if (instruction.opcode != MirOpcode::Call)
                     continue;
+                if (instruction.requirement) {
+                    const auto requirement = *instruction.requirement;
+                    const auto matches = program.instances.find(
+                        program.types, requirement.interface_type, requirement.target_type);
+                    if (matches.size() != 1
+                        || requirement.method
+                            >= program.instances.entries[matches.front().instance].methods.size()) {
+                        diagnostics.push_back({ source_id, block.id, instruction.span,
+                            "interface requirement has no unique concrete instance" });
+                        continue;
+                    }
+                    instruction.callee = program.instances.entries[matches.front().instance]
+                                             .methods[requirement.method];
+                    instruction.generic_arguments = matches.front().arguments;
+                    instruction.generic_arguments.insert(instruction.generic_arguments.end(),
+                        requirement.generic_arguments.begin(), requirement.generic_arguments.end());
+                    instruction.requirement.reset();
+                }
                 if (!instruction.callee.has_value())
                     continue;
                 const auto target_it = by_id.find(*instruction.callee);

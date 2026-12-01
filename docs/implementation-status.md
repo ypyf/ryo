@@ -14,6 +14,11 @@ Repository test organization and execution are documented in
 
 - C++ compiler build and `ryo build`/`ryo compile`/`ryo run` command-line interface.
 - Lexing, parsing, source spans, package discovery, visibility, aliases, new named types, methods, generic enum construction, and type checking.
+- Explicit `instance I for T { ... }` declarations, including empty interfaces,
+  generic target parameters, instance overlap and module authorization checks,
+  prerequisite-instance validation and transitive bound propagation,
+  equal-priority method owner selection, and static specialization of calls
+  through interface constraints.
 - Typed HIR construction and HIR verification.
 - MIR construction with CFG blocks, Slots, typed instructions, terminators, loop edges, switch edges, and source spans.
 - Effect declarations, effect inference and bounds, lexical `with` provider

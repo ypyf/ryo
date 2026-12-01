@@ -34,6 +34,9 @@ std::vector<std::string> HIRTypeTable::validate() const
         for (const auto embedded : type.embedded_interfaces)
             reference(embedded);
         for (const auto &method : type.interface_methods) {
+            for (const auto &parameter : method.generic_parameters)
+                if (parameter.constraint)
+                    reference(*parameter.constraint);
             for (const auto parameter : method.parameter_types)
                 if (parameter >= records.size())
                     errors.push_back("type method has an unknown parameter type");
@@ -349,6 +352,9 @@ void HIRTypeTable::complete_instances()
             if (variant.payload.has_value())
                 variant.payload = substitution.apply(*variant.payload);
         for (auto &method : instance.interface_methods) {
+            for (auto &parameter : method.generic_parameters)
+                if (parameter.constraint)
+                    parameter.constraint = substitution.apply(*parameter.constraint);
             for (auto &parameter : method.parameter_types)
                 parameter = substitution.apply(parameter);
             if (method.return_type.has_value())

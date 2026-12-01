@@ -650,3 +650,56 @@ TEST_CASE("driver rejects a missing project directory")
     REQUIRE(result.diagnostics.size() == 1);
     CHECK(result.diagnostics.front().message == "project directory does not exist");
 }
+
+TEST_CASE("interface requirement verification guards generic and concrete IR")
+{
+    using namespace ryo::compiler;
+    const auto source = read_fixture("interface_instances.ryo");
+    auto parsed = parse(Lexer { }.lex(source).tokens);
+    REQUIRE(parsed.source.has_value());
+    std::vector<SourceFile> files;
+    files.push_back(std::move(*parsed.source));
+    auto checked = TypeChecker { files }.check();
+    REQUIRE(checked.diagnostics.empty());
+    auto &hir = checked.hir_program;
+    const auto verified = verify_hir(hir);
+    REQUIRE(verified.valid());
+    auto mir = MirBuilder { }.lower(*verified.verified);
+    REQUIRE(MirVerifier { }.verify(mir).valid());
+    auto call = std::ranges::find_if(hir.expressions, [](const auto &expression) {
+        return expression.resolved_call && expression.resolved_call->requirement;
+    });
+    REQUIRE(call != hir.expressions.end());
+    SUBCASE("invalid requirement signature")
+    {
+        call->resolved_call->requirement->parameter_types.clear();
+        CHECK_FALSE(verify_hir(hir).valid());
+    }
+    SUBCASE("invalid instance implementation")
+    {
+        hir.instances.entries.front().methods.front() = 999999;
+        CHECK_FALSE(verify_hir(hir).valid());
+    }
+    SUBCASE("requirements must be calls and resolve before concrete verification")
+    {
+        for (auto &function : mir.functions)
+            for (auto &block : function.blocks)
+                for (auto &instruction : block.instructions)
+                    if (instruction.requirement) {
+                        instruction.opcode = MirOpcode::Constant;
+                        CHECK_FALSE(MirVerifier { }.verify(mir).valid());
+                        CHECK_FALSE(verify_mir_analysis(mir, true, false).valid());
+                        return;
+                    }
+        FAIL("expected a symbolic interface requirement");
+    }
+    SUBCASE("monomorphization resolves requirements")
+    {
+        REQUIRE(collect_monomorphized_mir(mir).empty());
+        for (const auto &function : mir.functions)
+            for (const auto &block : function.blocks)
+                for (const auto &instruction : block.instructions)
+                    CHECK_FALSE(instruction.requirement.has_value());
+        CHECK(MirVerifier { }.verify(mir).valid());
+    }
+}

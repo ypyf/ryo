@@ -1,0 +1,8 @@
+type Readable interface { read(self) i32; }
+type ReadWrite interface { Readable; }
+instance ReadWrite for i32 {}
+test "unused instance still requires its prerequisite" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "interface instance requires prerequisite `Readable` for `i32`"

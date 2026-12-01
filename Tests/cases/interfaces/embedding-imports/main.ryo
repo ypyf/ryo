@@ -1,0 +1,9 @@
+import "std/testing";
+import "composite";
+func read[T: composite.ReadWrite](value T) i32 { return value.read(); }
+test "imported composites expose original prerequisite owners once" {
+    var value i32 = 7;
+    testing.expect_eq(7, value.read());
+    testing.expect_eq(7, read(value));
+}
+// PROJECT: .

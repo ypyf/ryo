@@ -1,0 +1,8 @@
+type Marker interface {}
+type Tagged interface { Marker; }
+instance Tagged for i32 {}
+test "empty prerequisite requires explicit evidence" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "interface instance requires prerequisite"

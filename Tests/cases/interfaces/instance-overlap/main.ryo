@@ -1,0 +1,9 @@
+type Marker interface {}
+type Box[T] struct { value T }
+instance Marker for Box[T] {}
+instance Marker for Box[i32] {}
+test "instance declaration validation" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "overlapping interface instances"

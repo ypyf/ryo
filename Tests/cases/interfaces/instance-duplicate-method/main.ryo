@@ -1,0 +1,10 @@
+type Read interface { read(self) i32; }
+instance Read for i32 {
+    func read(self i32) i32 { return self; }
+    func read(self i32) i32 { return self; }
+}
+test "interface validation" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "duplicate instance method"

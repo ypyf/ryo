@@ -29,6 +29,8 @@ namespace {
         "struct",
         "enum",
         "interface",
+        "instance",
+        "for",
         "func",
         "effect",
         "uses",

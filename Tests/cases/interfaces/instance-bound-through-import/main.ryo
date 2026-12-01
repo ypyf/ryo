@@ -1,0 +1,6 @@
+import "std/testing";
+import "model";
+test "imported generic signatures retain their resolved interface bounds" {
+    testing.expect_eq(7, model.read(model.Item{value: 7}));
+}
+// PROJECT: .

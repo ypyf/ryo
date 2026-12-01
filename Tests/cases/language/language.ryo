@@ -134,9 +134,10 @@ func require_copy[T: Copyable](value T) T { return value; }
 func require_pointer[T: PointerCopyable](value T) T { return value; }
 func require_combined[T: CombinedCopyable](value T) T { return value; }
 func Source.read(self Source) i32 { return 7; }
-func InferSource.read() i32 { return 7; }
-func Box.copy(value Self) Self { return value; }
-func Box.pointer(value *Self) *Self { return ptr_cast[*Self](value); }
+instance ReadAs[i32] for InferSource { func read() i32 { return 7; } }
+instance Copyable for Box { func copy(value Self) Self { return value; } }
+instance PointerCopyable for Box { func pointer(value *Self) *Self { return ptr_cast[*Self](value); } }
+instance CombinedCopyable for Box {}
 func Box.make() Self { return Self{value: 42}; }
 func Generic[T].identity(value T) T { return value; }
 func Generic[T].make(value T) Self { return Self{value: value}; }
@@ -297,11 +298,11 @@ test "layout queries" {
 
 test "methods and interface Self" {
     box := Box.make();
-    copied := require_copy(box).copy();
-    pointer := copied.pointer();
+    copied := Copyable(Box).copy(require_copy(box));
+    pointer := PointerCopyable(Box).pointer(&copied);
     testing.expect_eq(42, pointer.value);
     require_pointer(box);
-    testing.expect_eq(42, require_combined(box).copy().value);
+    testing.expect_eq(42, Copyable(Box).copy(require_combined(box)).value);
     item := Item.copy(Item{value: 7});
     testing.expect_eq(7, item.value);
     source := Source{};

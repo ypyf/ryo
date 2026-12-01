@@ -2,7 +2,7 @@
 type Value interface { access(self) i32; }
 type Pointer interface { access(*self) i32; }
 type Box struct {}
-func Box.access(value *Self) i32 { return 1; }
+instance Pointer for Box { func access(value *Self) i32 { return 1; } }
 func need_value[T: Value](value T) {}
 func need_pointer[T: Pointer](value T) {}
 test "interface self keeps value and pointer signatures distinct" {

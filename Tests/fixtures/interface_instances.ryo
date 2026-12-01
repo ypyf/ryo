@@ -1,0 +1,6 @@
+type Value interface { get(self) i32; }
+instance Value for i32 { func get(self i32) i32 { return self; } }
+type Extended interface { Value; }
+instance Extended for i32 {}
+func get[T: Extended](value T) i32 { return value.get(); }
+func main() { get(7); }

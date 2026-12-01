@@ -1,0 +1,12 @@
+type A interface { read(self) i32; }
+type B interface { read(self) bool; }
+type Both interface { A; B; }
+instance A for i32 { func read(self i32) i32 { return self; } }
+instance B for i32 { func read(self i32) bool { return true; } }
+instance Both for i32 {}
+func read[T: Both](value T) { value.read(); }
+test "different prerequisite owners remain ambiguous" { read(1); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "ambiguous method owner"

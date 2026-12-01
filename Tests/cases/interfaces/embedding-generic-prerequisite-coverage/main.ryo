@@ -1,0 +1,10 @@
+type A interface {}
+type B interface { A; }
+type Box[T] struct { value T }
+instance A for Box[i32] {}
+instance B for Box[T] {}
+test "generic instance requires prerequisite coverage for every argument" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "interface instance requires prerequisite"

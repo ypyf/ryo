@@ -19,6 +19,7 @@ add_library(compiler
         src/storage_layout.cpp
         src/hir_types.cpp
         src/type_checker.cpp
+        src/interface_instances.cpp
         src/type_solver.cpp
         src/type_constraints.cpp
         src/mir_control_flow.cpp

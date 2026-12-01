@@ -1,0 +1,17 @@
+type Marker interface { mark(self); }
+type Apply interface { apply[T: Marker](self Self, value T) i32; }
+type Target struct {}
+instance Apply for Target {
+    func apply[T: Marker](self Self, value T) i32 { return 0; }
+}
+type MissingMarker struct {}
+
+test "interface method arguments must satisfy their declared bounds" {
+    var target Target;
+    var missing MissingMarker;
+    Apply(Target).apply[MissingMarker](target, missing);
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "does not satisfy its interface constraint"
