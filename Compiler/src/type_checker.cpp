@@ -999,8 +999,8 @@ void TypeChecker::bind_type_syntax()
                 = [&](const Stmt &node, const auto &self, const auto &expression) -> void {
                 if (node.declared_type.has_value())
                     bind(*node.declared_type, bind);
-                if (node.pattern.has_value())
-                    bind(node.pattern->enum_type, bind);
+                if (node.pattern.has_value() && node.pattern->enum_type.has_value())
+                    bind(*node.pattern->enum_type, bind);
                 if (node.expression)
                     expression(*node.expression, expression, self);
                 if (node.second_expression)
@@ -1010,7 +1010,8 @@ void TypeChecker::bind_type_syntax()
                 for (const auto &body : node.else_body)
                     self(*body, self, expression);
                 for (const auto &clause : node.cases) {
-                    bind(clause.pattern.enum_type, bind);
+                    if (clause.pattern.enum_type.has_value())
+                        bind(*clause.pattern.enum_type, bind);
                     for (const auto &body : clause.body)
                         self(*body, self, expression);
                 }
@@ -1191,43 +1192,30 @@ std::string TypeChecker::module_key(std::size_t file_index) const
 
 std::string TypeChecker::symbol_key(std::string_view name, std::size_t file_index) const
 {
-    std::string owner = module_key(file_index);
+    if (file_index < imported_symbols_.size()) {
+        if (const auto found = imported_symbols_[file_index].find(std::string(name));
+            found != imported_symbols_[file_index].end()) {
+            if (!std::holds_alternative<ImportedVariant>(found->second.target)
+                && !std::holds_alternative<ImportedEffectOperation>(found->second.target))
+                return found->second.key;
+            return local_symbol_key(name, file_index);
+        }
+    }
     const auto separator = name.find('.');
-    if (separator != std::string_view::npos && file_index < files_.size()) {
-        const auto alias = name.substr(0, separator);
-        const auto imported = std::find_if(files_[file_index].imports.begin(),
-            files_[file_index].imports.end(), [&](const ImportDecl &item) {
-                const auto path = item.path;
-                const auto default_alias = path.substr(
-                    path.find_last_of('/') == std::string::npos ? 0 : path.find_last_of('/') + 1);
-                return item.items.empty() && item.module_alias.value_or(default_alias) == alias;
-            });
-        if (imported != files_[file_index].imports.end()) {
-            const auto binding = modules_.find(&*imported);
-            owner = binding == modules_.end() ? imported->path : binding->second;
-            return "@" + owner + "::" + std::string(name.substr(separator + 1));
+    if (separator != std::string_view::npos && file_index < module_aliases_.size()) {
+        const auto alias = std::string(name.substr(0, separator));
+        if (const auto found = module_aliases_[file_index].find(alias);
+            found != module_aliases_[file_index].end()) {
+            return found->second.empty()
+                ? std::string(name.substr(separator + 1))
+                : "@" + found->second + "::" + std::string(name.substr(separator + 1));
         }
     }
-    if (separator == std::string_view::npos && file_index < files_.size()) {
-        for (const auto &import : files_[file_index].imports) {
-            if (import.items.empty())
-                continue;
-            const auto binding = modules_.find(&import);
-            const auto imported_owner = binding == modules_.end() ? import.path : binding->second;
-            for (const auto &item : import.items) {
-                if (item.alias.value_or(item.name) == name)
-                    return "@" + imported_owner + "::" + item.name;
-            }
-        }
-    }
-    return owner.empty() ? std::string(name) : "@" + owner + "::" + std::string(name);
+    return local_symbol_key(name, file_index);
 }
 
 std::string TypeChecker::local_symbol_key(std::string_view name, std::size_t file_index) const
 {
-    const auto separator = name.find('.');
-    if (separator != std::string_view::npos)
-        return symbol_key(name, file_index);
     const auto owner = module_key(file_index);
     return owner.empty() ? std::string(name) : "@" + owner + "::" + std::string(name);
 }
@@ -1398,6 +1386,8 @@ void TypeChecker::collect_declarations()
 
 void TypeChecker::validate_imports()
 {
+    imported_symbols_.assign(files_.size(), { });
+    module_aliases_.assign(files_.size(), { });
     for (std::size_t file = 0; file < files_.size(); ++file) {
         std::unordered_map<std::string, std::string> bindings;
         for (const auto &import : files_[file].imports) {
@@ -1406,7 +1396,10 @@ void TypeChecker::validate_imports()
             const auto module_name = [&](std::string_view name) {
                 return owner.empty() ? std::string(name) : "@" + owner + "::" + std::string(name);
             };
-            if (import.items.empty()) {
+            const auto binding_identity = [&](std::string_view local) {
+                return std::string("symbol:") + std::string(local);
+            };
+            if (import.kind == ImportDecl::Kind::Module) {
                 const auto path = import.path;
                 const auto default_alias = path.substr(
                     path.find_last_of('/') == std::string::npos ? 0 : path.find_last_of('/') + 1);
@@ -1417,32 +1410,77 @@ void TypeChecker::validate_imports()
                     report(file, "conflicting import binding `" + alias + "`", import.span);
                 } else {
                     bindings.emplace(alias, identity);
+                    module_aliases_[file].insert_or_assign(alias, owner);
                 }
                 continue;
             }
             for (const auto &item : import.items) {
-                const auto local = item.alias.value_or(item.name);
-                const auto key = module_name(item.name);
-                const auto found_type = types_.find(key);
-                const auto found_effect = effects_.find(key);
-                const auto found_function = functions_.find(key);
+                if (item.path.empty()) {
+                    report(file, "imported symbol path is empty", item.span);
+                    continue;
+                }
+                const auto local = item.alias.value_or(item.path.back());
+                const auto source_name = [&] {
+                    std::string result = item.path.front();
+                    for (std::size_t index = 1; index < item.path.size(); ++index)
+                        result += "." + item.path[index];
+                    return result;
+                }();
+                const auto key = module_name(item.path.front());
                 std::string identity;
                 bool is_private = false;
-                if (found_type != types_.end()) {
-                    identity = "type:" + key;
-                    is_private = found_type->second.declaration->is_private;
-                } else if (found_effect != effects_.end()) {
-                    identity = "effect:" + key;
-                    is_private = found_effect->second.declaration->is_private;
-                } else if (found_function != functions_.end()) {
-                    identity = "function:" + key;
-                    is_private = found_function->second.declaration->is_private;
-                } else {
-                    report(file, "unknown imported declaration `" + item.name + "`", item.span);
+                std::optional<ImportedSymbol> target;
+                if (item.path.size() == 1) {
+                    if (const auto found = types_.find(key); found != types_.end()) {
+                        identity = binding_identity(key);
+                        is_private = found->second.declaration->is_private;
+                        target = ImportedSymbol { key, found->second };
+                    } else if (const auto found = effects_.find(key); found != effects_.end()) {
+                        identity = binding_identity(key);
+                        is_private = found->second.declaration->is_private;
+                        target = ImportedSymbol { key, found->second };
+                    } else if (const auto found = functions_.find(key); found != functions_.end()) {
+                        identity = binding_identity(key);
+                        is_private = found->second.declaration->is_private;
+                        target = ImportedSymbol { key, found->second };
+                    }
+                } else if (item.path.size() == 2) {
+                    const auto found = types_.find(key);
+                    if (found != types_.end()) {
+                        const auto *enum_type
+                            = find_enum(builtin_type(found->second.declaration, item.path.front()));
+                        const auto member = enum_type == nullptr
+                            ? std::vector<VariantDecl>::const_iterator { }
+                            : std::ranges::find(
+                                  enum_type->variants, item.path[1], &VariantDecl::name);
+                        if (enum_type != nullptr && member != enum_type->variants.end()) {
+                            identity
+                                = "variant:" + type_declaration_key(enum_type) + "." + member->name;
+                            is_private = found->second.declaration->is_private;
+                            target = ImportedSymbol { "", ImportedVariant { enum_type, &*member } };
+                        }
+                    }
+                    if (identity.empty()) {
+                        const auto effect = effects_.find(key);
+                        if (effect != effects_.end()) {
+                            const auto &declaration = *effect->second.declaration;
+                            const auto operation = std::ranges::find(
+                                declaration.operations, item.path[1], &InterfaceMethod::name);
+                            if (operation != declaration.operations.end()) {
+                                identity = "effect-operation:" + key + "." + operation->name;
+                                is_private = declaration.is_private || operation->is_private;
+                                target = ImportedSymbol { "",
+                                    ImportedEffectOperation { effect->second, &*operation } };
+                            }
+                        }
+                    }
+                }
+                if (identity.empty()) {
+                    report(file, "unknown imported symbol `" + source_name + "`", item.span);
                     continue;
                 }
                 if (is_private && owner != module_key(file))
-                    report(file, "private declaration cannot be imported", item.span);
+                    report(file, "private symbol cannot be imported", item.span);
                 const auto local_key = local_symbol_key(local, file);
                 if (types_.contains(local_key) || effects_.contains(local_key)
                     || functions_.contains(local_key))
@@ -1452,8 +1490,10 @@ void TypeChecker::validate_imports()
                 if (const auto found = bindings.find(local); found != bindings.end()
                     && found->second != identity)
                     report(file, "conflicting import binding `" + local + "`", item.span);
-                else
+                else {
                     bindings.emplace(local, identity);
+                    imported_symbols_[file].insert_or_assign(local, *target);
+                }
             }
         }
     }
@@ -2304,10 +2344,11 @@ void TypeChecker::check_statement(const Stmt &statement)
     SpanScope span_scope { active_span_, active_span_ };
     active_span_ = statement.span;
     active_span_.file_index = current_file_;
-    if (statement.pattern)
-        refresh_type_syntax(statement.pattern->enum_type);
+    if (statement.pattern && statement.pattern->enum_type.has_value())
+        refresh_type_syntax(*statement.pattern->enum_type);
     for (const auto &clause : statement.cases)
-        refresh_type_syntax(clause.pattern.enum_type);
+        if (clause.pattern.enum_type.has_value())
+            refresh_type_syntax(*clause.pattern.enum_type);
     switch (statement.kind) {
     case Stmt::Kind::Local: {
         if (statement.declared_type)
@@ -2519,22 +2560,40 @@ std::optional<TypeChecker::EnumPatternInfo> TypeChecker::check_enum_pattern(
     const EnumPattern &pattern, const HIRType &inspected, const TypeDecl &enum_type,
     std::string_view context)
 {
-    const auto matched_type = type_of(pattern.enum_type);
-    const auto *matched_ref = type_ref(matched_type);
-    if (matched_ref != nullptr && matched_ref->declaration->is_private
-        && module_key(matched_ref->file_index) != module_key(current_file_)) {
-        report(current_file_, "private type cannot be referenced from another module",
-            matched_type.span);
-        return std::nullopt;
+    const VariantDecl *variant = nullptr;
+    if (pattern.enum_type.has_value()) {
+        const auto matched_type = type_of(*pattern.enum_type);
+        const auto *matched_ref = type_ref(matched_type);
+        if (matched_ref != nullptr && matched_ref->declaration->is_private
+            && module_key(matched_ref->file_index) != module_key(current_file_)) {
+            report(current_file_, "private type cannot be referenced from another module",
+                matched_type.span);
+            return std::nullopt;
+        }
+        if (is_local_name(pattern.enum_type->name) || find_enum(matched_type) != &enum_type
+            || (!matched_type.arguments.empty()
+                && !same_type(resolve_alias(matched_type), inspected))) {
+            report(current_file_,
+                std::string(context) + " enum type does not match the matched value",
+                matched_type.span);
+            return std::nullopt;
+        }
+        variant = find_variant(enum_type, pattern.variant);
+    } else if (current_file_ < imported_symbols_.size()) {
+        const auto found = imported_symbols_[current_file_].find(pattern.variant);
+        const auto *imported = found == imported_symbols_[current_file_].end()
+            ? nullptr
+            : std::get_if<ImportedVariant>(&found->second.target);
+        if (imported != nullptr) {
+            if (imported->enum_declaration != &enum_type) {
+                report(current_file_,
+                    std::string(context) + " variant does not match the matched value",
+                    pattern.variant_span);
+                return std::nullopt;
+            }
+            variant = imported->variant;
+        }
     }
-    if (is_local_name(pattern.enum_type.name) || find_enum(matched_type) != &enum_type
-        || (!matched_type.arguments.empty()
-            && !same_type(resolve_alias(matched_type), inspected))) {
-        report(current_file_, std::string(context) + " enum type does not match the matched value",
-            matched_type.span);
-        return std::nullopt;
-    }
-    const auto *variant = find_variant(enum_type, pattern.variant);
     if (variant == nullptr) {
         report(current_file_,
             "unknown " + std::string(context) + " variant `" + pattern.variant + "`",
@@ -3119,6 +3178,29 @@ private:
             break;
         }
         case Expr::Kind::Name:
+            if (checker_.current_file_ < checker_.imported_symbols_.size()) {
+                const auto found
+                    = checker_.imported_symbols_[checker_.current_file_].find(expression.value);
+                const auto *imported
+                    = found == checker_.imported_symbols_[checker_.current_file_].end()
+                    ? nullptr
+                    : std::get_if<ImportedVariant>(&found->second.target);
+                if (imported != nullptr && !imported->variant->payload.has_value()) {
+                    std::vector<GenericArgument> arguments;
+                    const auto &parameters
+                        = checker_.symbols_.parameters.at(imported->enum_declaration);
+                    for (std::size_t index = 0; index < parameters.size(); ++index) {
+                        arguments.push_back(index < expression.generic_arguments.size()
+                                ? supplied_argument(
+                                      parameters[index], expression.generic_arguments[index])
+                                : parameter_variable(parameters[index]));
+                    }
+                    equal(instance(symbol_id(checker_.builtin_type(imported->enum_declaration,
+                                       imported->enum_declaration->name)),
+                        std::move(arguments)));
+                    break;
+                }
+            }
             if (!checker_.is_local_name(expression.value) && checker_.current_function_) {
                 const auto &scope = checker_.symbols_.scopes.at(checker_.current_function_);
                 if (const auto found = scope.find(expression.value); found != scope.end()) {
@@ -3309,6 +3391,69 @@ private:
         std::vector<TypeId> actuals;
         for (std::size_t index = 1; index < expression.children.size(); ++index)
             actuals.push_back(collect(*expression.children[index]));
+        if (callee.kind == Expr::Kind::Name
+            && checker_.current_file_ < checker_.imported_symbols_.size()) {
+            const auto found
+                = checker_.imported_symbols_[checker_.current_file_].find(callee.value);
+            const auto *imported = found == checker_.imported_symbols_[checker_.current_file_].end()
+                ? nullptr
+                : std::get_if<ImportedVariant>(&found->second.target);
+            if (imported != nullptr) {
+                const auto &declaration = *imported->enum_declaration;
+                std::unordered_map<SymbolId, GenericArgument> parameters;
+                std::vector<GenericArgument> arguments;
+                for (std::size_t index = 0; index < declaration.parameters.size(); ++index) {
+                    const auto parameter = checker_.symbols_.parameters.at(&declaration)[index];
+                    auto term = index < callee_syntax.generic_arguments.size()
+                        ? supplied_argument(parameter, callee_syntax.generic_arguments[index])
+                        : parameter_variable(parameter);
+                    parameters.emplace(parameter, term);
+                    arguments.push_back(std::move(term));
+                }
+                if (imported->variant->payload.has_value() && actuals.size() == 1)
+                    solver_.coerce(actuals.front(),
+                        from_type(checker_.type_of(*imported->variant->payload), parameters,
+                            checker_.type_decl_file(declaration)),
+                        origin(expression.span));
+                solver_.equate(result,
+                    instance(symbol_id(checker_.builtin_type(&declaration, declaration.name)),
+                        std::move(arguments)),
+                    origin(expression.span));
+                return;
+            }
+            const auto *operation
+                = found == checker_.imported_symbols_[checker_.current_file_].end()
+                ? nullptr
+                : std::get_if<ImportedEffectOperation>(&found->second.target);
+            if (operation != nullptr) {
+                const auto &declaration = *operation->effect.declaration;
+                std::unordered_map<SymbolId, GenericArgument> parameters;
+                std::vector<GenericArgument> arguments;
+                const auto &ids = checker_.symbols_.parameters.at(&declaration);
+                for (std::size_t index = 0; index < ids.size(); ++index) {
+                    auto argument = index < callee_syntax.generic_arguments.size()
+                        ? supplied_argument(ids[index], callee_syntax.generic_arguments[index])
+                        : parameter_variable(ids[index]);
+                    parameters.emplace(ids[index], argument);
+                    arguments.push_back(std::move(argument));
+                }
+                calls_.emplace(&expression, Call { nullptr, arguments, parameters });
+                for (std::size_t index = 0;
+                    index < std::min(actuals.size(), operation->operation->parameters.size());
+                    ++index)
+                    solver_.coerce(actuals[index],
+                        from_type(checker_.type_of(operation->operation->parameters[index].type),
+                            parameters, operation->effect.file_index),
+                        origin(expression.span));
+                solver_.equate(result,
+                    operation->operation->return_type.has_value()
+                        ? from_type(checker_.type_of(*operation->operation->return_type),
+                              parameters, operation->effect.file_index)
+                        : constructed(HIRType::Kind::Unit),
+                    origin(expression.span));
+                return;
+            }
+        }
         if (callee.kind == Expr::Kind::TypeConstructor && callee.type_expression.has_value()) {
             const auto target = checker_.type_of(*callee.type_expression);
             solver_.equate(result, from_type(target), origin(expression.span));
@@ -3732,7 +3877,17 @@ std::optional<HIRType> TypeChecker::check_expression(
         result = unit_type();
         break;
     case Expr::Kind::Name:
-        result = infer_name(expression.value);
+        result = infer_name(expression.value, expected, expression.generic_arguments);
+        if (result.has_value() && current_file_ < imported_symbols_.size()) {
+            const auto found = imported_symbols_[current_file_].find(expression.value);
+            const auto *imported = found == imported_symbols_[current_file_].end()
+                ? nullptr
+                : std::get_if<ImportedVariant>(&found->second.target);
+            if (imported != nullptr) {
+                resolved_expressions_[&expression].variant = imported->variant;
+                enum_variant_expressions_.insert(&expression);
+            }
+        }
         if (result && !is_local_name(expression.value) && current_function_) {
             const auto &scope = symbols_.scopes.at(current_function_);
             if (const auto found = scope.find(expression.value); found != scope.end()
@@ -4073,7 +4228,8 @@ std::optional<HIRType> TypeChecker::infer_resume(const Expr &expression)
     return *handler_result_type_;
 }
 
-std::optional<HIRType> TypeChecker::infer_name(const std::string &name)
+std::optional<HIRType> TypeChecker::infer_name(const std::string &name, const HIRType *expected,
+    const std::vector<GenericArgumentSyntax> &generic_syntax)
 {
     for (auto scope = scopes_.rbegin(); scope != scopes_.rend(); ++scope) {
         const auto found = scope->find(name);
@@ -4097,6 +4253,21 @@ std::optional<HIRType> TypeChecker::infer_name(const std::string &name)
                     return type_table_.records[*kind->second.constraint];
                 }
             }
+        }
+    }
+    if (current_file_ < imported_symbols_.size()) {
+        const auto found = imported_symbols_[current_file_].find(name);
+        const auto *imported = found == imported_symbols_[current_file_].end()
+            ? nullptr
+            : std::get_if<ImportedVariant>(&found->second.target);
+        if (imported != nullptr) {
+            const VariantRef reference { imported->enum_declaration, imported->variant };
+            if (reference.variant->payload.has_value()) {
+                report(current_file_, "variant constructor requires one payload");
+                return std::nullopt;
+            }
+            return check_variant_call(
+                reference, generic_arguments_of(generic_syntax), { }, expected);
         }
     }
     report(current_file_, "unknown value `" + name + "`");
@@ -5030,6 +5201,58 @@ std::optional<HIRType> TypeChecker::infer_type_constructor_call(
     return target;
 }
 
+std::optional<HIRType> TypeChecker::check_effect_operation_call(const Expr &expression,
+    const EffectRef &effect, std::string_view operation_name,
+    const std::vector<GenericArgumentSyntax> &generic_syntax,
+    const std::vector<const Expr *> &arguments)
+{
+    const auto &declaration = *effect.declaration;
+    const auto operation
+        = std::ranges::find(declaration.operations, operation_name, &InterfaceMethod::name);
+    if (operation == declaration.operations.end()) {
+        report(current_file_, "unknown effect operation `" + std::string(operation_name) + "`",
+            expression.span);
+        return std::nullopt;
+    }
+    if (declaration.is_private && module_key(effect.file_index) != module_key(current_file_))
+        report(
+            current_file_, "private effect cannot be called from another module", expression.span);
+    if (operation->is_private && module_key(effect.file_index) != module_key(current_file_))
+        report(current_file_, "private effect operation cannot be called from another module",
+            expression.span);
+    auto effect_arguments = generic_arguments_of(generic_syntax);
+    if (effect_arguments.empty())
+        if (const auto found = solved_call_arguments_.find(&expression);
+            found != solved_call_arguments_.end())
+            effect_arguments = found->second;
+    if (effect_arguments.size() != declaration.parameters.size()) {
+        report(current_file_, "cannot determine effect generic arguments", expression.span);
+        return std::nullopt;
+    }
+    check_generic_arguments(
+        symbols_.parameters.at(&declaration), effect_arguments, expression.span);
+
+    auto instantiated = named_type(declaration.name);
+    instantiated.arguments = effect_arguments;
+    instantiated.effect_declaration = symbols_.id(&declaration);
+    effect_calls_[&expression]
+        = EffectOperationCall { type_table_.intern(instantiated), operation->name };
+    check_argument_count(arguments, operation->parameters.size());
+    TypeSubstitution substitution(
+        type_table_, symbols_.parameters.at(&declaration), effect_arguments);
+    for (std::size_t index = 0; index < std::min(arguments.size(), operation->parameters.size());
+        ++index) {
+        const auto parameter = substitution.apply(type_of(operation->parameters[index].type));
+        const auto actual = infer_expression(*arguments[index], &parameter);
+        if (actual.has_value() && !same_or_deferred_type(*actual, parameter))
+            report(current_file_, "effect operation argument type does not match",
+                arguments[index]->span);
+    }
+    require_effect(instantiated, expression.span);
+    return operation->return_type.has_value() ? substitution.apply(type_of(*operation->return_type))
+                                              : unit_type();
+}
+
 std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIRType *expected)
 {
     if (expression.children.empty()) {
@@ -5112,36 +5335,53 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
         }
     }
 
+    if (callee.kind == Expr::Kind::Name && current_file_ < imported_symbols_.size()) {
+        const auto found = imported_symbols_[current_file_].find(callee.value);
+        const auto *imported = found == imported_symbols_[current_file_].end()
+            ? nullptr
+            : std::get_if<ImportedVariant>(&found->second.target);
+        if (imported != nullptr) {
+            resolved_expressions_[&callee].variant = imported->variant;
+            return check_variant_call({ imported->enum_declaration, imported->variant },
+                generic_arguments_of(callee_syntax.generic_arguments), arguments, expected);
+        }
+        const auto *operation = found == imported_symbols_[current_file_].end()
+            ? nullptr
+            : std::get_if<ImportedEffectOperation>(&found->second.target);
+        if (operation != nullptr)
+            return check_effect_operation_call(expression, operation->effect,
+                operation->operation->name, callee_syntax.generic_arguments, arguments);
+    }
+
     // A built-in operation participates only when no source declaration
     // occupies the same name in the source namespace.
     if (callee.kind == Expr::Kind::Name) {
-        const auto function = functions_.find(symbol_key(callee.value, current_file_));
-        if (function != functions_.end()) {
-            if (function->second.declaration->is_private
-                && module_key(function->second.file_index) != module_key(current_file_)) {
+        const auto found = functions_.find(symbol_key(callee.value, current_file_));
+        if (found != functions_.end()) {
+            const auto *function = &found->second;
+            if (function->declaration->is_private
+                && module_key(function->file_index) != module_key(current_file_)) {
                 report(current_file_, "private function cannot be called from another module");
                 return std::nullopt;
             }
-            resolved_expressions_[&callee].function = function->second.declaration;
-            auto generic_arguments
-                = infer_function_arguments(expression, *function->second.declaration, arguments,
-                    generic_arguments_of(callee_syntax.generic_arguments), expected);
+            resolved_expressions_[&callee].function = function->declaration;
+            auto generic_arguments = infer_function_arguments(expression, *function->declaration,
+                arguments, generic_arguments_of(callee_syntax.generic_arguments), expected);
             if (!generic_arguments.has_value())
                 return std::nullopt;
             const auto result
-                = check_function_call(*function->second.declaration, arguments, *generic_arguments);
-            if (generic_arguments->size()
-                == symbols_.parameters.at(function->second.declaration).size()) {
+                = check_function_call(*function->declaration, arguments, *generic_arguments);
+            if (generic_arguments->size() == symbols_.parameters.at(function->declaration).size()) {
                 expression_generic_arguments_[&expression] = *generic_arguments;
             }
-            if (function->second.declaration->uses.has_value()
+            if (function->declaration->uses.has_value()
                 && generic_arguments->size()
-                    == symbols_.parameters.at(function->second.declaration).size()) {
-                for (const auto &effect : *function->second.declaration->uses)
-                    require_effect(TypeSubstitution(type_table_,
-                                       symbols_.parameters.at(function->second.declaration),
-                                       *generic_arguments)
-                                       .apply(type_of(effect)),
+                    == symbols_.parameters.at(function->declaration).size()) {
+                for (const auto &effect : *function->declaration->uses)
+                    require_effect(
+                        TypeSubstitution(type_table_, symbols_.parameters.at(function->declaration),
+                            *generic_arguments)
+                            .apply(type_of(effect)),
                         expression.span);
             }
             return result;
@@ -5236,52 +5476,8 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
             if (effect != effects_.end()) {
                 if (&base_syntax != &base)
                     resolved_expressions_[&base_syntax].applied_reference = &base;
-                const auto &declaration = *effect->second.declaration;
-                if (declaration.is_private
-                    && module_key(effect->second.file_index) != module_key(current_file_))
-                    report(current_file_, "private effect cannot be called from another module",
-                        expression.span);
-                auto effect_arguments = generic_arguments_of(base_syntax.generic_arguments);
-                if (effect_arguments.empty())
-                    if (const auto found = solved_call_arguments_.find(&expression);
-                        found != solved_call_arguments_.end())
-                        effect_arguments = found->second;
-                if (effect_arguments.size() != declaration.parameters.size()) {
-                    report(current_file_, "cannot determine effect generic arguments", base.span);
-                    return std::nullopt;
-                }
-                check_generic_arguments(
-                    symbols_.parameters.at(&declaration), effect_arguments, base.span);
-                const auto operation = std::find_if(declaration.operations.begin(),
-                    declaration.operations.end(), [&](const InterfaceMethod &candidate) {
-                        return candidate.name == callee.value;
-                    });
-                if (operation == declaration.operations.end()) {
-                    report(current_file_, "unknown effect operation `" + callee.value + "`",
-                        callee.span);
-                    return std::nullopt;
-                }
-                auto instantiated = named_type(declaration.name);
-                instantiated.arguments = effect_arguments;
-                instantiated.effect_declaration = symbols_.id(&declaration);
-                effect_calls_[&expression] = type_table_.intern(instantiated);
-                check_argument_count(arguments, operation->parameters.size());
-                for (std::size_t index = 0;
-                    index < std::min(arguments.size(), operation->parameters.size()); ++index) {
-                    const auto parameter = TypeSubstitution(
-                        type_table_, symbols_.parameters.at(&declaration), effect_arguments)
-                                               .apply(type_of(operation->parameters[index].type));
-                    const auto actual = infer_expression(*arguments[index], &parameter);
-                    if (actual.has_value() && !same_or_deferred_type(*actual, parameter))
-                        report(current_file_, "effect operation argument type does not match",
-                            arguments[index]->span);
-                }
-                require_effect(instantiated, expression.span);
-                return operation->return_type.has_value()
-                    ? TypeSubstitution(
-                          type_table_, symbols_.parameters.at(&declaration), effect_arguments)
-                          .apply(type_of(*operation->return_type))
-                    : unit_type();
+                return check_effect_operation_call(expression, effect->second, callee.value,
+                    base_syntax.generic_arguments, arguments);
             }
         }
         std::string enum_name;

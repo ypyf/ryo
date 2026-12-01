@@ -1,13 +1,8 @@
 # Ryo Standard Library
 
-The standard library is a set of modules supplied by the active Ryo
-toolchain. A source file must import a module before using its declarations.
-Standard library modules use the ordinary type, function, enum, effect, and
-visibility rules.
-
-The examples below use qualified imports unless a named import demonstrates
-the direct form. A qualified import supplies the default qualifier derived
-from the module's final path component; an explicit alias may be used instead.
+The standard library is a set of modules supplied by the active Ryo toolchain.
+This document lists their exported declarations and behavior. Standard library
+modules use the ordinary type, function, enum, effect, and visibility rules.
 
 ## `std/result`
 
@@ -21,21 +16,8 @@ type Result[T, E] enum {
 }
 ```
 
-The declaration is referred to as `result.Result` after
-`import "std/result"`. A named import selects the same declaration without
-introducing `result`:
-
-```ryo
-import { Result } from "std/result";
-
-func decode() Result[i32, string] {
-    return Result.Ok(1);
-}
-```
-
 The `Ok` and `Err` variants represent successful values and errors,
-respectively, and follow the ordinary generic enum semantics. A source file
-that needs both spellings declares both import forms explicitly.
+respectively, and follow the ordinary generic enum semantics.
 
 ## `std/option`
 
@@ -49,21 +31,19 @@ type Option[T] enum {
 }
 ```
 
-The declaration is referred to as `option.Option`; its variants are
-`option.Option.Some(value)` and `option.Option.None`. A named import such as
-`import { Option } from "std/option"` binds `Option` directly and leaves the
-`option` qualifier unavailable. Programs may declare a separate type with
-another name, but that type is not the standard `Option`.
+The declaration is `option.Option`; its variants are
+`option.Option.Some(value)` and `option.Option.None`. Programs may declare a
+separate type with another name, but that type is not the standard `Option`.
 
 ## `std/vec`
 
 This module exports `Vec[T]`:
 
 ```ryo
-import "std/vec";
-
-func byte_count(bytes vec.Vec[u8]) usize {
-    return bytes.len;
+type Vec[T] struct {
+    ptr *T,
+    len usize,
+    cap usize,
 }
 ```
 
@@ -114,8 +94,6 @@ value, the `AllocationError` enum, and the generic `alloc` and `free`
 functions:
 
 ```ryo
-import "std/result";
-
 type Alloc effect {
     alloc(size usize, alignment usize) *u8;
     free(pointer *u8);
@@ -158,6 +136,6 @@ reporting are specified in [Testing](testing.md).
 
 ## Module Availability
 
-An unavailable `std/...` import is a compile-time error. Standard library
+An unavailable `std/...` module is a compile-time error. Standard library
 modules may use compiler or runtime facilities internally, but their public
 declarations obey the same module and visibility rules as user modules.

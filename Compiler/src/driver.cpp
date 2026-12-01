@@ -411,8 +411,11 @@ void lower_test_declarations(std::vector<SourceFile> &sources, const std::vector
             body_function.span = test.span;
             std::string failure_name = "Failure";
             if (source.module_path != "std/testing") {
-                const auto imported = std::ranges::find_if(source.imports,
-                    [](const ImportDecl &import) { return import.path == "std/testing"; });
+                const auto imported
+                    = std::ranges::find_if(source.imports, [](const ImportDecl &import) {
+                          return import.kind == ImportDecl::Kind::Module
+                              && import.path == "std/testing";
+                      });
                 failure_name = imported->module_alias.value_or("testing") + ".Failure";
             }
             body_function.uses
@@ -598,10 +601,15 @@ CompileResult Driver::compile(const CompileOptions &options) const
             parsed.source->is_entry_module = module_key == *entry_key;
             files.push_back(file);
             if (options.test_mode && !parsed.source->tests.empty() && module_key != "std/testing"
-                && std::ranges::none_of(parsed.source->imports,
-                    [](const ImportDecl &import) { return import.path == "std/testing"; })) {
-                parsed.source->imports.push_back(
-                    { "std/testing", "__RyoTesting", { }, parsed.source->tests.front().span });
+                && std::ranges::none_of(parsed.source->imports, [](const ImportDecl &import) {
+                       return import.kind == ImportDecl::Kind::Module
+                           && import.path == "std/testing";
+                   })) {
+                ImportDecl testing_import;
+                testing_import.path = "std/testing";
+                testing_import.module_alias = "__RyoTesting";
+                testing_import.span = parsed.source->tests.front().span;
+                parsed.source->imports.push_back(std::move(testing_import));
             }
 
             for (auto &import : parsed.source->imports) {

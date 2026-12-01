@@ -520,6 +520,11 @@ struct ResolvedExpression {
     std::vector<const FieldDecl *> fields;
 };
 
+struct EffectOperationCall {
+    TypeId effect_type = 0;
+    std::string operation;
+};
+
 [[nodiscard]] HIRProgram make_hir_program(HIRTypeTable types, const std::vector<SourceFile> &files,
     const std::unordered_map<const Expr *, TypeId> &expression_types,
     const std::unordered_map<const Expr *, BigInt> &integer_constants,
@@ -534,7 +539,7 @@ struct ResolvedExpression {
     const std::unordered_map<const EnumPattern *, TypeId> &resolved_pattern_payloads,
     const SourceBindings &symbols,
     const std::unordered_map<const TypeExpr *, TypeId> &checked_type_expressions,
-    const std::unordered_map<const Expr *, TypeId> &effect_calls,
+    const std::unordered_map<const Expr *, EffectOperationCall> &effect_calls,
     const std::unordered_map<const Expr *, std::vector<ResolvedHandlerSelection>>
         &handler_selections,
     const std::unordered_map<const FuncDecl *, TypeId> &handler_result_types,

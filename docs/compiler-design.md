@@ -61,11 +61,13 @@ compilation-owned results. They must not be cached in AST fields, including
 must not reuse bindings from an earlier check. Import declarations retain the
 written form, path, module alias, and named-import items; module loading owns
 resolved module identities and deduplicated dependency edges, and name
-resolution owns the selected declaration identities and local binding names. A
+resolution owns the selected symbol identities and local binding names. A
 named import is resolved against the exporting module and becomes an ordinary
-unqualified declaration binding for checking. Repeated imports retain their
-independent symbol bindings while equal dependency edges are merged. Neither
-import form adds a runtime value or stores unresolved source names in HIR.
+local symbol binding for checking. Repeated imports retain independent local
+bindings while equal dependency edges are merged. HIR stores the resolved
+symbol identity, including the owner and member identity of imported variants
+and effect operations. It stores no import-specific semantic copy or
+unresolved import spelling, and imports add no runtime values.
 Primitive identity is the declaration identity registered by the core
 environment. Consumers recognize primitives through that registry.
 

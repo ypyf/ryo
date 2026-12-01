@@ -1,0 +1,22 @@
+import "std/testing";
+import { Option } from "std/option";
+import { Option.Some } from "std/option";
+import { Option.Some as Some } from "std/option";
+import { Option.None as Empty } from "std/option";
+
+func value_of(value Option[i32]) i32 {
+    switch value {
+    case Some(item): return item;
+    case Empty: return 0;
+    }
+}
+
+test "named enum variants resolve as their original symbols" {
+    testing.expect_eq(42, value_of(Some[i32](42)));
+    testing.expect_eq(0, value_of(Empty));
+    if Some(73) case Some(item) {
+        testing.expect_eq(73, item);
+    } else {
+        testing.expect(false);
+    }
+}

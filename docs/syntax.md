@@ -12,7 +12,8 @@ source_file ::= { import_decl ";" } { top_decl }
 import_decl ::= qualified_import | named_import
 qualified_import ::= "import" string_lit [ "as" identifier ]
 named_import ::= "import" "{" import_item { "," import_item } [ "," ] "}" "from" string_lit
-import_item ::= identifier [ "as" identifier ]
+import_item ::= import_name [ "as" identifier ]
+import_name ::= identifier { "." identifier }
 top_decl   ::= [ "private" ] ( type_decl | function_decl | extern_func_decl | method_decl | handler_decl )
              | instance_decl | test_decl
 test_decl  ::= "test" [ identifier | string_lit ] block
@@ -24,8 +25,9 @@ variant. Its visibility is defined in
 [Modules](modules.md).
 
 `qualified_import` binds a module qualifier. `named_import` binds each listed
-public top-level declaration to an unqualified name; an `as` clause changes the
-local binding name. The two import forms may be used together. The `from`
+module-exported symbol to an unqualified name; an `as` clause changes the local
+binding name. An import name may select a member such as `Option.Some` within
+the exporting module. The two import forms may be used together. The `from`
 keyword belongs only to `named_import` and is reserved throughout the source
 language.
 
@@ -133,9 +135,9 @@ See [Type System Specification](semantic.md) and
 built-in names are listed in
 [Core Environment](core-environment.md); standard library types are exported
 by the modules listed in [Standard Library](standard-library.md).
-An imported declaration may be named with `alias.Name`; import qualification
-is defined in [Modules](modules.md). A declaration selected by a named import
-is written directly with its local binding name.
+An imported symbol may be referenced with `alias.Name`; import qualification
+is defined in [Modules](modules.md). A symbol selected by a named import is
+written directly with its local binding name.
 
 `Self` is a type expression in interface method specifications and in the
 signature and body of a method implementation. Its binding and validity rules
@@ -397,8 +399,9 @@ while_stmt         ::= "while" expression block
 return_stmt        ::= "return" [ expression ]
 switch_stmt        ::= "switch" expression "{" { case_clause } "}"
 case_clause        ::= "case" enum_pattern ":" { statement }
-enum_pattern       ::= named_type "." identifier
+enum_pattern       ::= enum_variant_ref
                         [ "(" ( identifier | "discard" ) ")" ]
+enum_variant_ref   ::= named_type "." identifier | identifier
 ```
 
 The grammar has no `default` case or fallthrough statement. Patterns are not
@@ -559,12 +562,14 @@ func find(id i32) Option[Item] {
 }
 ```
 
-An enum variant is selected through its enum type name. Type arguments may be
-omitted when the expected enum type, the payload, or a type alias determines
-them; otherwise they must be supplied on the type name, as in `Option[Item].None`.
-Payloadless variants are values, while payload variants require either a
-binding or the explicit `discard` pattern. A payloadless variant must not have
-either form.
+An enum variant may be selected through its enum type name or through a direct
+variant binding. Both forms resolve to the same variant identity. Type
+arguments may be omitted when the expected enum type, the payload, or a type
+alias determines them; otherwise they must be supplied on the type name, as in
+`Option[Item].None`. A bare variant name in a pattern follows ordinary name
+resolution, so a named import can provide the direct binding. Payloadless
+variants are values, while payload variants require either a binding or the
+explicit `discard` pattern. A payloadless variant must not have either form.
 
 An `if case` statement tests one enum variant and makes its payload binding
 available only in the success block. The optional `else` block runs when the

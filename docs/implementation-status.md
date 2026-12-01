@@ -69,11 +69,11 @@ Repository test organization and execution are documented in
   dependent compiler and test targets, so changed library sources do not require
   a separate CMake reconfiguration.
 
-Named imports (`import { Name } from "module"`) are implemented for public
-top-level types, effects, and functions. Repeated symbol imports are retained
-as independent bindings while module dependencies are deduplicated by resolved
-module identity. Coverage includes qualified and named standard-library
-imports, repeated imports, and mixed qualified/named use.
+Named imports bind public types, effects, functions, enum variants, and effect
+operations to their original symbols. Repeated import declarations contribute
+independent local bindings while the compiler deduplicates module dependencies
+by resolved identity. Coverage includes repeated imports, aliases, mixed
+qualified and named imports, and direct member imports.
 
 ## Runtime and Output
 

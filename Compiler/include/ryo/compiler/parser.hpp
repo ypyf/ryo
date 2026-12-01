@@ -95,7 +95,7 @@ using StmtPtr = std::unique_ptr<Stmt>;
 using ExprPtr = std::unique_ptr<Expr>;
 
 struct EnumPattern {
-    TypeExpr enum_type;
+    std::optional<TypeExpr> enum_type;
     std::string variant;
     std::optional<std::string> binding;
     bool discard = false;
@@ -219,12 +219,16 @@ struct EffectDecl {
 };
 
 struct ImportItem {
-    std::string name;
+    std::vector<std::string> path;
     std::optional<std::string> alias;
     SourceSpan span;
 };
 
 struct ImportDecl {
+    enum class Kind {
+        Module,
+        Symbols,
+    } kind = Kind::Module;
     std::string path;
     std::optional<std::string> module_alias;
     std::vector<ImportItem> items;

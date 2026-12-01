@@ -59,8 +59,8 @@ app/
             vector.ryo
 ```
 
-`import "math"` loads the `app/math` module, and
-`import "collections/vector"` loads `app/collections/vector`.
+`"math"` resolves to the `app/math` module, and
+`"collections/vector"` resolves to `app/collections/vector`.
 
 Module identity is determined by its directory, not by a declaration in its
 source files. The files directly contained in one module directory share one
@@ -80,10 +80,10 @@ function in any other module is an ordinary function and is referenced through
 its module qualifier. If that module is selected as the Entry Module, its
 `main` function is the entry function for that invocation.
 
-Compilation starts at the Entry Module and checks its transitive import
-closure. The Root Module supplies the import base and path-security boundary;
-it is not added to the compilation graph unless it is the Entry Module or is
-imported by a module in that graph.
+Compilation starts at the Entry Module and checks the modules referenced by
+its transitive import paths. The Root Module supplies the import base and
+path-security boundary; it joins the compilation graph when it is the Entry
+Module or is referenced by a module in that graph.
 
 ## Imports
 
@@ -99,21 +99,20 @@ import "std/io";
 import "std/collections/vector";
 import { Result } from "std/result";
 import { Vec as Buffer } from "std/vec";
+import { Option.Some } from "std/option";
 ```
 
-The first four declarations are qualified imports. The last two are named
-imports: they bind `Result` and `Buffer` directly in the importing file. A
-named import introduces the selected declaration and does not create a module
-qualifier. Thus `Result` is available after the first named import, while
-`result.Result` requires a separate `import "std/result"`. The optional item
-alias changes only the unqualified binding name. These declarations introduce
-symbols; they are independent of the compiler's module-dependency records.
+The first four declarations bind module qualifiers. The remaining declarations
+bind exported symbols directly: `Result`, `Buffer`, and `Some`. A named import
+does not introduce a module qualifier. Each import declaration independently
+adds its qualifier or symbol bindings to the source file; the module path also
+contributes a reference to dependency-graph construction.
 
-An `import` declaration is a symbol-import declaration. It records the source
-module and the qualifier or declarations introduced into the importing file;
-it does not itself define module loading, initialization, or dependency
-identity. Module dependency construction separately resolves all import paths,
-deduplicates equal module identities, and checks the resulting graph.
+Without `as`, a named import uses the final path component as its local name.
+Thus `import { Result.Ok } from "std/result"` and
+`import { Result.Ok as Ok } from "std/result"` bind the same symbol under the
+same name. Module identity and dependency deduplication are computed separately
+from these local bindings.
 
 An ordinary local import path is a slash-separated sequence of path
 components. Each component uses ASCII letters, digits, and underscores,
@@ -196,56 +195,40 @@ component as an import alias. A local declaration in any nested lexical scope
 may shadow an import alias under ordinary lexical-scope rules; separate scopes
 may independently shadow the same alias.
 
-A named import item selects one public top-level declaration from its source
-module. Its local binding name is the item name unless an `as` alias is
-present. Named-import bindings form the file's direct-import namespace. A
-binding conflicts with another binding only when the local name resolves to a
-different declaration identity or to a qualified-import namespace; repeated
-bindings of the same declaration are equivalent. A top-level declaration in
-the importing module also conflicts with a named-import binding. A nested lexical
-declaration may shadow a named-import binding under ordinary lexical-scope
-rules. Direct lookup checks nested lexical declarations, named-import
-bindings, the importing module's top-level declarations, and then the core
-environment in that order. A named import can therefore be used wherever the
-selected declaration's kind is valid, including `Result[T, E]`, `alloc(value)`,
-or an effect name.
+A named-import item selects an exported module symbol or an importable public
+member of an exported type or effect, such as an enum variant or an effect
+operation. Its local name resolves to that selected symbol in each valid
+context, including type, call, construction, `switch`, and `if case` contexts.
+The path components before the final component identify the member owner during
+import resolution; they do not create local bindings. Enum variants and effect
+operations may therefore be introduced directly, while the owning type or
+effect remains a separate binding.
 
-An item must name a public declaration that exists in the source module. A
-private declaration, an enum variant, a method, or an instance is not a valid
-named-import target. A named import does not re-export the declaration to
-other files or modules, and it does not expose the source module's own imports.
+Type-owned and Interface-instance methods belong to their respective owners
+and are not named-import targets. Calls select them through ordinary method
+lookup using an explicit owner or a receiver, subject to visibility and
+interface-instance availability. Effect handler declarations and their handler
+operation implementations are selected by handler-group matching for an effect
+instance and are not named-import targets. Importing a public receiver type,
+when applicable, creates only that type binding and does not import its handler
+implementation.
 
-The same module may be imported any number of times in one source file. Each
-import declaration is an independent symbol-import declaration: a qualified
-import contributes its qualifier, and each named-import item contributes its
-own local binding. This combination is the explicit way to use both forms, for
-example:
+For example, `import { Option.Some } from "std/option"` binds `Some` for
+construction and patterns as the variant declared by `option.Option`. Imports
+are file-local and do not re-export symbols or the source module's imports.
+Lexical declarations take precedence over imported names, which take precedence
+over declarations in the importing module and the core environment.
 
-```ryo
-import "std/result";
-import { Result } from "std/result";
+A named import declaration may list several items, and qualified or named
+imports may be repeated any number of times. Repeated imports with the same
+local name and symbol resolve to one binding; a local name that selects
+different symbols is a compile-time error. The compiler resolves import paths
+to canonical module identities, merges repeated identities into one dependency
+node, and checks cycles in that graph. Aliases and repeated symbol bindings do
+not change module identity.
 
-func decode() result.Result[i32, string] {
-    return Result.Ok(1);
-}
-```
-
-A named declaration may list several items. Repeating a qualified import,
-named-import item, or local binding is permitted. Repeated bindings with the
-same local name are one lookup result when they resolve to the same declaration
-identity; a local name that resolves to different declaration identities is
-ambiguous and is a compile-time error. Symbol-import declarations do not
-determine module identity or loading order. The compiler resolves every
-referenced module, merges equal module identities into one dependency node, and
-performs cycle checks on that deduplicated dependency graph.
-
-For a standard library import, the module is identified by its canonical
-`std/...` path, independent of import aliases. Repeated imports of the same
-standard library module follow the symbol-import and dependency-deduplication
-rules above.
-
-An import qualifier is a namespace, not a runtime value. A module's public
-declarations are referenced through that qualifier:
+An import qualifier is a namespace, not a runtime value. A module's exported
+symbols are referenced through that qualifier:
 
 ```ryo
 import "math";
@@ -257,20 +240,20 @@ func main() {
 }
 ```
 
-Qualified references have exactly two components: `module_alias.member`.
-The first component is an import alias and the second is a public top-level
-declaration in that module. A name such as `math.geometry.Point` is not a
-module-qualified name; import `math/geometry` with an alias such as
-`geometry`, then refer to `geometry.Point`. A named import supplies the
-unqualified form, while a qualified form remains unavailable until a
-qualified import for that module is declared.
+Qualified references start with `module_alias.member`. The first component is
+an import alias and the next component selects an exported symbol within that
+module. Further components use ordinary member lookup. A name such as
+`math.geometry.Point` is not a module-qualified name; import
+`math/geometry` with an alias such as `geometry`, then refer to
+`geometry.Point`. A named import supplies another local spelling for the same
+resolved symbol; it does not create a new declaration or alter the symbol's
+member semantics.
 
-Module qualification ends at the public top-level declaration. If that
-member is a type, subsequent selectors use the type's ordinary field, method,
-or enum-variant rules. Thus `math.Point` names a module member, while
+The module qualifier selects the first exported symbol. If that symbol is a
+type, subsequent selectors use the type's ordinary field, method, or
+enum-variant rules. Thus `math.Point` names a module symbol, while
 `math.Point.x` resolves `x` under the rules for `Point`, and
-`math.Color.Red` resolves `Red` under the rules for `Color`. The module system
-does not define type members.
+`math.Color.Red` resolves `Red` under the rules for `Color`.
 
 ## Visibility
 
@@ -285,9 +268,9 @@ variants. Visibility of a member is checked after its containing type is
 resolved.
 Method ownership and signatures follow [Interfaces](interfaces.md).
 
-Importing a module does not expose that module's own imports. A declaration
-must be imported directly from the module in which it is declared; each source
-file that uses it declares either a qualified or named import for that module.
+Importing a module does not expose that module's own imports. A symbol must be
+imported directly from the module in which it is declared; each source file
+that uses it declares either a qualified or named import for that module.
 
 ## Standard Library Modules
 
@@ -312,7 +295,7 @@ toolchain. Its public modules and APIs are defined by the standard library
 specification. This module specification does not require a physical source
 directory layout or separate compiled artifacts. Toolchain implementations
 may use source files, compiler-supported implementations, or runtime support,
-provided imported declarations obey the module's public interface.
+provided imported symbols obey the module's public interface.
 
 Language built-ins are available without an import and are defined by the
 language specification. Standard library declarations are imported explicitly
@@ -356,20 +339,20 @@ Requirements.
 
 In type and declaration-name contexts, an explicit qualified name resolves the
 first name as a qualified import alias in the source file where the reference
-occurs, then resolves the following name as a public declaration in that
-module. An unqualified name first checks lexical declarations, then named
-imports, then declarations in the importing module, and finally the core
-environment. Type arguments and ordinary declaration checks apply after name
-resolution. A name that does not resolve, or that names a private declaration,
-is a compile-time error.
+occurs, then resolves the following name as an exported module symbol. Later
+selectors use ordinary member lookup. An unqualified name first checks lexical
+declarations, then named-import bindings, then declarations in the importing
+module, and finally the core environment. Type arguments and ordinary
+declaration checks apply after name resolution. A name that does not resolve,
+or that names a private declaration, is a compile-time error.
 
 In an expression such as `value.field`, the compiler first resolves `value`
 using lexical declarations, named-import bindings, qualified import aliases,
 module declarations, and the core environment, in that order. If it resolves to
-a qualified import alias, the next name is the module's public top-level
-declaration. If it resolves to a named-import binding, the selector follows
-the selected declaration's ordinary rules, such as enum-variant selection or
-a type-owned method. Otherwise ordinary value selector rules apply. A local
+a qualified import alias, the next name selects an exported module symbol. If
+it resolves to a named-import binding, the selector follows the selected
+symbol's ordinary rules, such as enum-variant selection or a type-owned method.
+Otherwise ordinary value selector rules apply. A local
 declaration may therefore shadow either kind of import binding.
 
 The externally observable result of compilation does not depend on filesystem
