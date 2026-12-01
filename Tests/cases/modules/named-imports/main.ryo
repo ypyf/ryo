@@ -1,0 +1,13 @@
+import { Result } from "std/result";
+import { Result as OtherResult } from "std/result";
+import "std/testing";
+import { expect_eq } from "std/testing";
+
+func make() Result[i32, string] {
+    return OtherResult.Ok(7);
+}
+
+test "named imports bind declarations without a module qualifier" {
+    value := make();
+    expect_eq(Result[i32, string].Ok(7), value);
+}

@@ -115,6 +115,36 @@ private:
         while (at("import")) {
             const auto start = current();
             consume("import");
+            ImportDecl import;
+            import.span = span_from(start);
+            if (consume("{")) {
+                if (at("}")) {
+                    report("expected imported name");
+                    return std::nullopt;
+                }
+                while (true) {
+                    const auto item_start = current();
+                    auto name = take_name(true);
+                    if (!name.has_value())
+                        return std::nullopt;
+                    ImportItem item { std::move(*name), std::nullopt, span_from(item_start) };
+                    if (consume("as")) {
+                        auto alias = take_name(true);
+                        if (!alias.has_value())
+                            return std::nullopt;
+                        item.alias = std::move(*alias);
+                    }
+                    import.items.push_back(std::move(item));
+                    if (!consume(","))
+                        break;
+                    if (at("}"))
+                        break;
+                }
+                if (!expect("}"))
+                    return std::nullopt;
+                if (!expect("from"))
+                    return std::nullopt;
+            }
             if (!at(TokenKind::String)) {
                 report("expected import path string");
                 return std::nullopt;
@@ -123,12 +153,12 @@ private:
             if (path.size() >= 2 && path.front() == '"' && path.back() == '"')
                 path = path.substr(1, path.size() - 2);
             ++position_;
-            ImportDecl import { std::move(path), std::nullopt, span_from(start) };
-            if (consume("as")) {
+            import.path = std::move(path);
+            if (import.items.empty() && consume("as")) {
                 auto alias = take_name(true);
                 if (!alias.has_value())
                     return std::nullopt;
-                import.alias = std::move(*alias);
+                import.module_alias = std::move(*alias);
             }
             if (!expect(";"))
                 return std::nullopt;

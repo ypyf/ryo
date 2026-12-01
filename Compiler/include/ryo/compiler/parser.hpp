@@ -218,9 +218,16 @@ struct EffectDecl {
     SourceSpan span;
 };
 
+struct ImportItem {
+    std::string name;
+    std::optional<std::string> alias;
+    SourceSpan span;
+};
+
 struct ImportDecl {
     std::string path;
-    std::optional<std::string> alias;
+    std::optional<std::string> module_alias;
+    std::vector<ImportItem> items;
     SourceSpan span;
 };
 

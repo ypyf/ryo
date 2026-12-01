@@ -37,7 +37,7 @@ struct SourceBindings {
     SymbolId id(const EffectDecl *source) const { return effects.at(source); }
 };
 
-// Module loading resolves imports separately from their written AST paths.
-using ImportBindings = std::unordered_map<const ImportDecl *, std::string>;
+// Module loading resolves each symbol-import path to a canonical module identity.
+using ModuleBindings = std::unordered_map<const ImportDecl *, std::string>;
 
 } // namespace ryo::compiler

@@ -24,6 +24,7 @@ namespace {
     constexpr std::array keywords {
         "import",
         "as",
+        "from",
         "private",
         "type",
         "struct",

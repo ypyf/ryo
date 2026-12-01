@@ -9,7 +9,10 @@ Module and import semantics are defined in [Modules](modules.md).
 
 ```ebnf
 source_file ::= { import_decl ";" } { top_decl }
-import_decl ::= "import" string_lit [ "as" identifier ]
+import_decl ::= qualified_import | named_import
+qualified_import ::= "import" string_lit [ "as" identifier ]
+named_import ::= "import" "{" import_item { "," import_item } [ "," ] "}" "from" string_lit
+import_item ::= identifier [ "as" identifier ]
 top_decl   ::= [ "private" ] ( type_decl | function_decl | extern_func_decl | method_decl | handler_decl )
              | instance_decl | test_decl
 test_decl  ::= "test" [ identifier | string_lit ] block
@@ -19,6 +22,12 @@ test_decl  ::= "test" [ identifier | string_lit ] block
 function, method, handler, or structure field declaration. It cannot precede an enum
 variant. Its visibility is defined in
 [Modules](modules.md).
+
+`qualified_import` binds a module qualifier. `named_import` binds each listed
+public top-level declaration to an unqualified name; an `as` clause changes the
+local binding name. The two import forms may be used together. The `from`
+keyword belongs only to `named_import` and is reserved throughout the source
+language.
 
 ## 2. Lexical Forms
 
@@ -54,7 +63,7 @@ use `//` or `/* ... */`; block comments do not nest.
 Reserved keywords are:
 
 ```text
-import as private type struct enum interface instance for effect func if else while break continue switch case test
+import as from private type struct enum interface instance for effect func if else while break continue switch case test
 return var discard true false nil mut handler with resume uses Self extern
 ```
 
@@ -125,7 +134,8 @@ built-in names are listed in
 [Core Environment](core-environment.md); standard library types are exported
 by the modules listed in [Standard Library](standard-library.md).
 An imported declaration may be named with `alias.Name`; import qualification
-is defined in [Modules](modules.md).
+is defined in [Modules](modules.md). A declaration selected by a named import
+is written directly with its local binding name.
 
 `Self` is a type expression in interface method specifications and in the
 signature and body of a method implementation. Its binding and validity rules

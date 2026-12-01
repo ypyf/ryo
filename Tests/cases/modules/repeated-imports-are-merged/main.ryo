@@ -1,0 +1,9 @@
+// PROJECT: .
+import "data" as first;
+import "data" as second;
+import "std/testing";
+test "repeated imports are merged" {}
+
+// RUN: test
+// EXIT: 0
+// DIAGNOSTIC-COUNT: 0

@@ -61,6 +61,24 @@ its separately declared instance and preserves that interface's method owners.
 `Self` is bound in interface method specifications and method implementations
 as specified in [Interfaces](interfaces.md).
 
+### Imported declarations
+
+An explicit qualified import binds a module qualifier, and a named import binds
+selected public top-level declarations to direct names in the importing file.
+Name resolution establishes the declaration identity before type arguments,
+calls, selectors, effect bounds, or visibility checks are applied. A named
+import therefore has the same type identity and generic signature as the
+declaration reached through a module qualifier. The import form changes only
+the source spelling and the available binding.
+
+The named form supplies no module qualifier. A reference using the source
+module's default or explicit qualifier requires a separate qualified import.
+Named imports are file-local bindings; they do not modify the exporting module,
+re-export declarations, or expose the exporting module's imports. Conflicting
+bindings and targets that are private, absent, or not public top-level
+declarations are compile-time errors. Complete lookup and import-graph rules
+are specified in [Modules](modules.md#imports).
+
 ### Values and storage
 
 Values stored in variables, fields, and enum payloads have their declared
