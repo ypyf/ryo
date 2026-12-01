@@ -157,7 +157,7 @@ func exercise_allocation() uses [mem.Alloc, testing.Failure] {
         testing.expect_eq(2, items.len);
         testing.expect_eq(42, items[0] + items[1]);
         mem.free(items);
-    case result.Result.Err(discard):
+    case result.Result.Err(_):
         testing.expect(false);
     }
 }
@@ -512,15 +512,21 @@ test "enum matching retains values across branches" {
     } else if choice case Option.None {
         testing.expect(false);
     }
+    _ := 7;
+    if choice case Option.Some(_) {
+        testing.expect_eq(7, _);
+    } else {
+        testing.expect(false);
+    }
     switch choice {
-    case Option.Some(discard):
-        testing.expect(true);
+    case Option.Some(_):
+        testing.expect_eq(7, _);
     case Option.None:
         testing.expect(false);
     }
     var absent Option[User] = Option.None;
     switch absent {
-    case Option.Some(discard):
+    case Option.Some(_):
         testing.expect(false);
     case Option.None:
         testing.expect(true);
@@ -564,14 +570,14 @@ test "allocation handles empty and overflow requests" {
         switch empty {
         case result.Result.Ok(items):
             testing.expect_eq(0, items.len);
-        case result.Result.Err(discard):
+        case result.Result.Err(_):
             testing.expect(false);
         }
         overflow := mem.alloc[u64](~usize(0));
         switch overflow {
-        case result.Result.Ok(discard):
+        case result.Result.Ok(_):
             testing.expect(false);
-        case result.Result.Err(discard):
+        case result.Result.Err(_):
             testing.expect(true);
         }
         wide := mem.alloc[u8](256);
@@ -580,7 +586,7 @@ test "allocation handles empty and overflow requests" {
             items[200] = 42;
             testing.expect_eq(u8(42), items[200]);
             mem.free(items);
-        case result.Result.Err(discard):
+        case result.Result.Err(_):
             testing.expect(false);
         }
     } with mem.HeapAlloc{};
@@ -605,21 +611,21 @@ test "qualified variants and local selectors resolve predictably" {
     switch none {
     case IntMaybe.None:
         testing.expect(true);
-    case IntMaybe.Some(discard):
+    case IntMaybe.Some(_):
         testing.expect(false);
     }
     generic_none := GenericMaybe[i64].None;
     switch generic_none {
     case LocalMaybe.None:
         testing.expect(true);
-    case LocalMaybe.Some(discard):
+    case LocalMaybe.Some(_):
         testing.expect(false);
     }
     expected_none := make_none();
     switch expected_none {
     case LocalMaybe.None:
         testing.expect(true);
-    case LocalMaybe.Some(discard):
+    case LocalMaybe.Some(_):
         testing.expect(false);
     }
 }

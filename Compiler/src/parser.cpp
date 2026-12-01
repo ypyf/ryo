@@ -1257,7 +1257,7 @@ private:
         std::optional<std::string> binding;
         bool discard = false;
         if (consume("(")) {
-            if (consume("discard")) {
+            if (consume("_")) {
                 discard = true;
             } else {
                 auto name = take_name(true);

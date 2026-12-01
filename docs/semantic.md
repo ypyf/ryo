@@ -96,6 +96,10 @@ copy the objects or storage they reference. See [Fixed-Size Arrays](fixed-arrays
 and [Pointers and Slices](pointers-and-slices.md). The language does not
 implicitly allocate or release heap storage.
 
+In `switch` and `if case`, a payload pattern `_` matches the selected variant
+without introducing a name or copying its payload into a local binding. The
+scrutinee remains usable after the match.
+
 Array representation, inferred-length syntax, initialization, indexing,
 `.len`, and array-specific constant requirements are specified in
 [Fixed-Size Arrays](fixed-arrays.md).
