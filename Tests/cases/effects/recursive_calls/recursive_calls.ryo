@@ -2,8 +2,8 @@ import "std/testing";
 type Ask effect { value() i64; }
 type Answer struct { number i64 }
 
-handler (a Answer) {
-    value() {
+effect Ask for Answer {
+    control value(a Answer) {
     completed := resume(a.number);
     testing.expect_eq(43, completed);
     return completed + 1;

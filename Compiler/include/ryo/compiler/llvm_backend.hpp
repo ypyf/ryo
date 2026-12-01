@@ -150,14 +150,15 @@ private:
 
     void initialize_effect_dispatch();
 
-    [[nodiscard]] std::string dispatch_key(TypeId effect, std::string_view operation) const;
+    [[nodiscard]] std::string dispatch_key(TypeId effect, std::string_view operation,
+        const std::vector<GenericArgument> &arguments = { }) const;
 
-    [[nodiscard]] std::size_t dispatch_slot(TypeId effect, std::string_view operation) const;
+    [[nodiscard]] std::size_t dispatch_slot(TypeId effect, std::string_view operation,
+        const std::vector<GenericArgument> &arguments = { }) const;
 
     Function *handler_wrapper(FunctionId handler);
 
-    Value *constant(TypeId id, std::string_view text,
-        const std::optional<BigInt> &integer_value);
+    Value *constant(TypeId id, std::string_view text, const std::optional<BigInt> &integer_value);
 
     Value *value(ValueId id, TypeId fallback_type);
 
@@ -279,7 +280,7 @@ private:
 
     StructType *effect_dispatch_entry_type_ = nullptr;
 
-    ArrayType *effect_dispatch_context_type_ = nullptr;
+    StructType *effect_dispatch_context_type_ = nullptr;
 
     Value *effect_context_slot_ = nullptr;
 
@@ -305,6 +306,7 @@ private:
     std::unordered_map<NodeId, BlockId> handle_end_blocks_;
 
     std::unordered_map<std::string, std::size_t> effect_dispatch_slots_;
+    std::unordered_map<TypeId, std::vector<std::size_t>> effect_dispatch_groups_;
 
     std::unordered_map<FunctionId, Function *> handler_wrappers_;
 

@@ -1,0 +1,8 @@
+type E effect { a(); b(); }
+type T struct {}
+effect E for T { control a(self T) {} func b(self T) { a(self); } }
+func main() {}
+
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "control implementation is callable only through effect dispatch"

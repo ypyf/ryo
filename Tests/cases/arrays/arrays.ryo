@@ -94,8 +94,8 @@ func forward_array_read[N: usize](values [N]i32) i32 uses [ArrayRead[N]] {
     return ArrayRead.read(values);
 }
 type ArrayReader struct {}
-handler (ArrayReader) {
-    read(values [2]i32) { return resume(values[1]); }
+effect ArrayRead[2] for ArrayReader {
+    control read(self ArrayReader, values [2]i32) { return resume(values[1]); }
 }
 
 test "nominal value parameters preserve kinds and infer structurally" {

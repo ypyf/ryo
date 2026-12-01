@@ -93,20 +93,18 @@ allocator:
 ```ryo
 type Forward struct {}
 
-handler (Forward) {
-    alloc(size usize, alignment usize) {
-        ptr := Alloc.alloc(size, alignment);
-        return resume(ptr);
+effect Alloc for Forward {
+    func alloc(self Forward, size usize, alignment usize) *u8 uses [Alloc] {
+        return Alloc.alloc(size, alignment);
     }
 
-    free(pointer *u8) {
+    func free(self Forward, pointer *u8) uses [Alloc] {
         Alloc.free(pointer);
-        return resume();
     }
 }
 ```
 
-`HeapAlloc` is the standard library handler value for the process-wide default
+`HeapAlloc` is the standard library handler type for the process-wide default
 heap allocator. It obeys the same `Alloc` contract as a user handler. For a valid
 request it calls the runtime allocator with the requested byte count and
 alignment. Allocation failure is runtime-fatal termination and does not resume

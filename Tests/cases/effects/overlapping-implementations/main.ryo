@@ -1,0 +1,9 @@
+type E effect { a(); }
+type T[A] struct {value A}
+effect E for T[A] { func a(self T[A]) {} }
+effect E for T[i64] { func a(self T[i64]) {} }
+func main() {}
+
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "overlapping effect implementations"

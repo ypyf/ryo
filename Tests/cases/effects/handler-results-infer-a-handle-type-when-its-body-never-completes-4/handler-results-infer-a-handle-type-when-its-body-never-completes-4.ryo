@@ -1,7 +1,9 @@
 
 type Stop effect { stop(); }
 type Recover struct {}
-handler (Recover) { stop() { panic(); } }
+effect Stop for Recover {
+    control stop(self Recover) { panic(); }
+}
 test "handler results infer a handle type when its body never completes" {
     { Stop.stop(); panic(); } with Recover{};
 }

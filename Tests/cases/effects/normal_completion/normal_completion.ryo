@@ -1,6 +1,8 @@
 import "std/testing";
 type Ask effect { value() i64; }
 type Answer struct {}
-handler (Answer) { value() { return 41 ;} }
+effect Ask for Answer {
+    control value(self Answer) { return 41 ;}
+}
 func read() i64 uses [Ask] { return Ask.value() ;}
 test "a normally completing handler may abandon its continuation 1" { testing.expect_eq(41, read() with { Answer{} }); }

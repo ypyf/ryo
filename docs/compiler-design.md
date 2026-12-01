@@ -16,7 +16,7 @@ records coverage separately.
 | Parser | Recognize grammar, retain source forms needed later, and perform syntax-local normalization. | Syntax-only AST with explicit forms for ambiguities that name resolution and type checking resolve. |
 | Module loading | Resolve module paths and construct the deduplicated dependency graph. | Module identities and dependency edges separate from symbol-import declarations. |
 | Name resolution | Bind identifiers to declarations and scopes, applying module visibility. | Resolved declaration identities; unresolved or ambiguous names are errors. |
-| Type checking | Infer expression types and generic type/value arguments, solve constraints, validate definitions, method owners and interface instances, and check handler uses. | Canonical types, complete kinded generic arguments, resolved calls and handler requirements, and source-boundary identities. |
+| Type checking | Infer expression types and generic type/value arguments, solve constraints, validate definitions, method owners, interface instances and effect implementations, and check handler uses. | Canonical types, complete kinded generic arguments, resolved calls and handler requirements, and source-boundary identities. |
 | HIR lowering | Expand forms that require resolved names or types; make semantic operations explicit. | Typed HIR with canonical types and resolved operations, independent of source spelling. |
 | MIR lowering | Normalize control flow and make storage and runtime operations explicit. | Typed MIR whose operations and edges preserve verified HIR semantics. |
 | MIR analysis | Check effect bounds, resume usage, and pointer obligations over the CFG. | Verified summaries with explicit assumptions and unresolved proof obligations. |
@@ -68,6 +68,15 @@ bindings while equal dependency edges are merged. HIR stores the resolved
 symbol identity, including the owner and member identity of imported variants
 and effect operations. It stores no import-specific semantic copy or
 unresolved import spelling, and imports add no runtime values.
+
+An effect implementation AST retains its effect and target type syntax and
+its member declaration kinds. `func` members retain ordinary function bodies;
+`control` members retain explicit control bodies. The parser preserves these
+forms without resolving owners or inserting resumption. Name resolution binds
+the effect, target, and member identities; type checking validates the explicit
+implementation and records the selected member kind at handler uses. HIR
+lowering consumes those facts to make automatic resumption explicit.
+
 Primitive identity is the declaration identity registered by the core
 environment. Consumers recognize primitives through that registry.
 
@@ -627,9 +636,9 @@ with the backend's object layouts.
 - resolved function signatures, Type-owned and Interface-instance owners, and
   explicit interface-instance evidence for lookup and interface checks;
 - function bodies, external symbol declarations, and selected test entries;
-- effect and operation identities, handler declarations and checked handler
-  specializations, interface method requirements, and explicit instance
-  evidence;
+- effect and operation identities, explicit effect implementation owners and
+  their member kinds, checked control specializations and function adapters,
+  interface method requirements, and explicit instance evidence;
 - lexical scopes, temporary lifetimes, and function/test propagation boundaries;
 - source spans for diagnostics;
 
@@ -1087,19 +1096,41 @@ function value uses its declared effect bound, independently of whether the
 implementation is known.
 
 Handle records handler entry expressions in evaluation order, the body,
-handler-scope identity, and checked bindings from effect instances to entries
-and handler operation specializations. Entries are evaluated once under the
-outer environment and become active together before body evaluation begins.
+handler-scope identity, and checked bindings from effect instances to entries,
+explicit effect implementation identities, and operation specializations.
+Entries are evaluated once under the outer environment and become active
+together before body evaluation begins.
 A provider supplied by a caller is represented by an effect-context
-requirement.
+requirement. Each effect binding has its own masking identity even when one
+entry provides several effects.
 
-A handler specialization identifies the handler declaration, receiver type,
-selected effect and operation arguments, operation result type, and enclosing
-Handle result type R. Type checking establishes its body in that context,
-symbolically where these types contain declared parameters. A use that needs
-another R is a distinct checked specialization. Unselected handler syntax does
-not stand for a universally checked function body. Later stages consume each
-specialization's checked body through its stable identity.
+A control specialization identifies the explicit effect implementation,
+operation member, target type, complete effect and operation arguments,
+operation result type, and enclosing Handle result type R. Type checking
+establishes its body in that context, symbolically where the types contain
+declared parameters. A use that needs another R is a distinct checked
+specialization. Unselected control syntax does not stand for a universally
+checked function body. Later stages consume each specialization's checked
+body through its stable identity.
+
+A `func` member has an ordinary FunctionId, signature, declared effect bound,
+and checked body independent of R. When it is selected as a handler, HIR
+lowering establishes a handler adapter that calls that function with the
+receiver and operation arguments, resumes with its normal result, and returns
+the resumption's R. Unit results feed a unit value to Resume. The function's
+Return targets its function boundary; the adapter's Return targets its handler
+boundary. Paths that do not return normally from the call never reach Resume.
+The adapter executes under the same handler masking and sibling environment
+as a control implementation. Ordinary calls to the function use its original
+signature and body.
+
+The adapter identity includes the selected implementation and function,
+complete generic arguments, and R. HIR records the resolved call, Resume, and
+return boundaries explicitly. MIR lowers these operations through the normal
+call and handler paths; LLVM consumes the prepared operations and ABI. No
+phase infers the member kind from the presence of `resume` or rewrites ordinary
+function returns into handler returns. A source closure or heap allocation is
+not required by the adaptation.
 
 Type checking solves R from the expected Handle type and the normal results
 of the body and selected handlers. A Never body contributes no normal result
@@ -1115,11 +1146,42 @@ the identity and types; CFG analysis proves its usage count and non-escape.
 Bindings preserve self-handler masking, sibling availability, and the suspended
 handler environment required by the effect semantics.
 
-A handler Return or implicit normal completion supplies R after zero or one
-resumption. Ordinary Perform signatures remain resumable, including
-unit-result error operations. Abandonment inferred for a selected
-specialization is an analysis fact for preparation, not a change to the
+A control Return or implicit normal completion supplies R after zero or one
+resumption; an automatically resuming adapter returns the resumed result.
+Ordinary Perform signatures remain resumable, including unit-result error
+operations. Abandonment inferred for a selected specialization is an analysis fact for preparation, not a change to the
 operation's checked type.
+
+##### Contextual Effect Checking
+
+Type checking owns a worklist of selected bindings and their invocation
+contexts. A binding identity combines a handler installation with an exact
+effect instantiation. Each context retains the ordered handler environment
+and the set of inactive bindings.
+
+1. A requirement selects the nearest active matching binding. The checker
+   records that selection together with its invocation context. An unmatched
+   requirement contributes to the enclosing function's unhandled effects.
+2. To check a selection, the checker restores its recorded environment and
+   adds the selected binding to the inactive set. It checks each `control`
+   body using the operation and Handle result types, and each `func` adapter
+   using its function's substituted `uses` bound.
+3. Requirements discovered during this check enqueue further selections with
+   the accumulated masks. Nested Handle expressions install fresh bindings;
+   outward dispatch retains the other active bindings at the operation site.
+4. The checker drains the worklist after the enclosing function body has
+   established its Handle result types. Selections discovered for an already
+   visited Handle remain part of the worklist. Result-inference probes use
+   temporary worklist entries; completed result types govern final checks.
+5. Worklist deduplication includes the selected binding, ordered environment,
+   and inactive-binding set. The checker retains one operation specialization
+   per selected binding and type context. Its nested Handle binding records
+   accumulate selections from every checked invocation context before HIR
+   construction.
+
+For example, dispatch from binding E to sibling F and back to E retains E's
+mask while checking F. The final requirement selects an outer E binding or
+remains unhandled.
 
 #### Print
 
@@ -1205,8 +1267,9 @@ It verifies:
   translation, including external declarations and selected test entries;
 - every ordinary generic declaration is represented and checked using its declared
   symbolic parameters and constraints, without depending on a concrete call
-  site; each selected handler body is checked in its recorded operation/result
-  context, and no unresolved inference variables remain;
+  site; each selected control body is checked in its recorded operation/result
+  context and each function adapter preserves its checked function call; no
+  unresolved inference variables remain;
 - synthetic scopes and origins preserve source lifetime and diagnostic
   boundaries instead of changing them during normalization;
 
@@ -1421,10 +1484,10 @@ Instance collection proceeds as follows:
 3. Use `(TemplateId, ordered canonical GenericArguments)` as the instance key.
    The key includes normalized constant values as well as TypeIds and effect
    identities, distinguishing arguments by both kind and value.
-   Ordinary body templates are identified by FunctionId. A checked handler
-   template additionally identifies its declaration, receiver, effect/operation
-   context, and enclosing result type; symbolic parts are substituted in the
-   key. Runtime receiver values are operands, not specialization keys.
+   Ordinary body templates are identified by FunctionId. A checked control or
+   function-adapter template additionally identifies its explicit effect
+   implementation, operation member, receiver, effect/operation context, and
+   enclosing result type; symbolic parts are substituted in the key. Runtime receiver values are operands, not specialization keys.
 4. Reserve the key before expanding the body. Substitute types, constants, and effect sets,
    method targets, and summary facts, remap local IDs, and enqueue newly
    referenced bodies. External declarations resolve directly to their recorded
@@ -1526,13 +1589,71 @@ lifetime or restoring internal handler state is distinct from calling Alloc.free
 
 #### Resume Analysis
 
-Generic CFG analysis implements the at-most-once and non-escape rules in
-[Handler execution](effect-system.md#handler-execution). It tracks zero, one,
-and more-than-one resume counts across joins, iterates over loops to a fixed
-point, and tracks nested invocations independently. The transfer function
-consumes the right to resume on entry to Resume. Analysis checks all reachable
-paths, including panic and nonlocal exits, and records its results in the
-verified generic summary.
+Resume analysis runs on the verified generic MIR CFG for each control
+specialization and automatic-resumption adapter, before continuation lowering.
+It implements the source contract in
+[Handler execution](effect-system.md#handler-execution). The baseline algorithm
+is forward, flow-sensitive, and path-insensitive: it respects CFG edges and
+instruction order but merges predecessor facts without retaining branch
+predicates. It must include handler-completion and nonlocal-exit edges from
+[Function and Control-Flow Representation](#function-and-control-flow-representation),
+not just ordinary fallthrough edges.
+
+For the current invocation's continuation identity, the abstract state is a
+subset of `{0, 1, many}`: the possible numbers of resumptions so far, with
+`many` meaning at least two. The empty set means unreachable. Initialize the
+entry to `{0}` and other block inputs to the empty set. Join predecessor
+outputs by set union and process changed blocks with a worklist until no input
+or output changes. The finite lattice guarantees convergence, including loops.
+
+| Operation | Transfer and check |
+| --- | --- |
+| Ordinary instruction or normally returning call | Preserve the current invocation's count. |
+| `Resume` for the current identity | Map `0` to `1`, `1` to `many`, and `many` to `many`; reject if the result contains `many`. |
+| Conditional branch or enum dispatch | Propagate to every feasible successor; join incoming states by union. |
+| `Return`, panic, or an exit leaving this invocation | Record the exit state and terminate that path; prior invalid resumptions remain errors. |
+
+Resume operands are evaluated before the Resume instruction. The transfer
+consumes the right to resume immediately before entering the suspended
+computation, even when that computation subsequently panics or abandons an
+outer boundary. Normal return from Resume preserves the consumed state.
+For example, an inner `resume` in the operand of another `resume` consumes the
+right first; reaching the outer Resume is a second use. If operand evaluation
+exits before reaching any Resume, that Resume consumes nothing.
+
+An `if` or `switch` with one Resume in each exclusive arm joins to `{1}`, not
+`many`. An arm that resumes and an arm that does not join to `{0, 1}`; a later
+Resume is rejected because one incoming path has consumed the continuation.
+Early return, panic, and outward abandonment remove only their own subsequent
+paths. A second Resume followed by panic is still rejected.
+
+Loop headers join entry and back-edge states to a fixed point. A reachable
+Resume whose normal successor can reach itself through a back edge is rejected. `continue`
+propagates to the loop header; `break` propagates to the loop exit. A loop may
+contain Resume when every path after it leaves the loop before another
+iteration, provided later code also respects the consumed state. The baseline
+does not prove iteration counts or correlations between repeated conditions.
+An implementation may refine feasibility with sound constant or predicate
+proofs; every removed edge must be justified, and unknown conditions retain
+all successors. This permits conservative rejection of safe correlated paths
+without making source acceptance depend on backend optimization level.
+
+Source binding restricts `resume` to its enclosing control body; an ordinary
+function, including a nested function if supported, cannot capture or indirectly
+invoke that body's continuation. A nested control body binds its own identity.
+Calls and Perform may invoke other handlers, but those dynamic invocations
+start at `{0}` independently, including recursive calls to the same control
+specialization. Their resumptions never increment the caller's count. A call's
+possible normal return preserves that count; a proven outward exit terminates
+the relevant path. Unknown call behavior retains the possible normal successor.
+Generated callbacks that represent pieces of one invocation preserve its
+original identity and must not reset its count.
+
+Record the proof, exit states, reachability assumptions, and source origins in
+the verified generic summary. Apply the same verification to synthesized
+adapters: their ordinary function call preserves `{0}`, and their normal-return
+path performs one Resume. Non-escape follows from source binding plus HIR/MIR
+checks that continuation identities occur only in their permitted operations.
 
 Summaries also record whether a checked handler can resume and whether it can
 normally return without resuming. These facts are tied to the specialization
@@ -1564,9 +1685,20 @@ using the resolved effect identity and fixed dispatch layout. The adapter
 supplies the operation arguments, receiver, continuation, and checked result
 context to the selected handler specialization.
 
-While that handler runs, its own binding is masked and sibling/outer bindings
-remain available as required by the recorded environment. Resume invokes the
-saved continuation under the suspended environment. Context restoration
+Dispatch distinguishes the environment saved at the operation site from the
+environment used to execute its selected implementation. The latter masks the
+selected dynamic binding while preserving existing masks and the required
+sibling/outer bindings. Lookup uses the complete effect instantiation identity
+and selects the nearest active binding. Two installations of the same target
+type remain distinct bindings with distinct receiver values and boundaries.
+Forwarding performs a new lookup in the implementation environment; it does
+not reuse the masked provider.
+
+Resume invokes the saved continuation under the operation-site environment.
+Its normal return restores the implementation environment, including that
+implementation's mask. For the observable nesting and forwarding trace, see
+[Handler nesting and forwarding](effect-system.md#handler-nesting-and-forwarding).
+Context restoration
 occurs on each actual exit, including forwarding through another handler and
 completion paths that bypass Resume. Internal restoration does not call user
 cleanup operations.
@@ -1577,9 +1709,21 @@ The completion representation implements the distinction between normal
 resumption completion and outward abandonment defined in
 [Handler execution](effect-system.md#handler-execution). Routing records the
 dynamic invocation identity, checked handling target, completion kind, and
-typed payload. A normal completion selects the waiting Resume's successor;
+typed payload. Dynamic handling boundaries retain their parent boundary,
+independently of the effect lookup slots and their masks. Each invocation also
+retains the completion callback and frame
+for its handling boundary. When a handler finishes inside an outer resumed
+computation, this route continues after the inner boundary toward the outer
+delimiter. A normal completion selects the waiting Resume's successor;
 an outward transfer selects the target boundary's completion entry and
 bypasses the abandoned continuation.
+
+If the completed handler's boundary encloses the waiting continuation's
+delimiter, completion transfers outward to that boundary and abandons the
+waiting continuation. The completed result is stored before unwinding;
+execution after the target boundary occurs once. This includes an outer
+handler invoking an active inner sibling whose resumption completes the outer
+handler.
 
 Nonlocal Return, Break, and Continue exits preserve their lexical targets
 across generated callback boundaries. Handler completion without resumption

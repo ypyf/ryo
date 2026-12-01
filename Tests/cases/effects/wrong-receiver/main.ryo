@@ -1,0 +1,8 @@
+type E effect { a(); }
+type T struct {}
+effect E for T { func a(self *T) {} }
+func main() {}
+
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "effect implementation member `a` has an incompatible signature"

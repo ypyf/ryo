@@ -1,0 +1,7 @@
+// PROJECT: .
+import { Read, Provider, local } from "provider";
+import "std/testing";
+test "public implementations are available independently of member imports" {
+    testing.expect_eq(42, Read.read() with Provider{value:42});
+    testing.expect_eq(7, local());
+}

@@ -14,14 +14,12 @@ type HeapAlloc struct {}
 private extern func ryo_alloc(size usize, alignment usize) *u8;
 private extern func ryo_release(pointer *u8);
 
-handler (HeapAlloc) {
-    alloc(size usize, alignment usize) {
-        return resume(ryo_alloc(size, alignment));
+effect Alloc for HeapAlloc {
+    func alloc(self HeapAlloc, size usize, alignment usize) *u8 {
+        return ryo_alloc(size, alignment);
     }
-
-    free(pointer *u8) {
+    func free(self HeapAlloc, pointer *u8) {
         ryo_release(pointer);
-        return resume();
     }
 }
 

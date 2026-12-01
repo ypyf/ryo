@@ -2,7 +2,9 @@ import "std/testing";
 type Cell struct { value i64 }
 type Tick effect { step(); }
 type Clock struct {}
-handler (Clock) { step() { return resume(); } }
+effect Tick for Clock {
+    control step(self Clock) { return resume(); }
+}
 func remember(first **Cell, current *Cell) bool uses [testing.Failure] {
     if *first == nil { *first = current; }
     testing.expect_eq(0, (*first).value);

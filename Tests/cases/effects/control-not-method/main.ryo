@@ -1,0 +1,9 @@
+type E effect { a(); }
+type T struct {}
+effect E for T { control a(self T) {} }
+func wrong() { T{}.a(); }
+func main() {}
+
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "unknown function, method, or variant constructor"

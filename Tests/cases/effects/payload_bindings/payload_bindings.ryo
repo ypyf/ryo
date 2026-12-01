@@ -3,8 +3,8 @@ type Choice[T] enum { Some(T), None }
 type Ask effect { value() i64; }
 type Answer struct {}
 
-handler (h Answer) {
-    value() {
+effect Ask for Answer {
+    control value(h Answer) {
     return resume(1);
     }
 }

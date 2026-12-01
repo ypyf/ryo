@@ -5,8 +5,8 @@ import { Store.put as put } from "store";
 
 type Answer struct {}
 
-handler (answer Answer) {
-    put(value i32) { return resume(); }
+effect Store[i32] for Answer {
+    control put(answer Answer, value i32) { return resume(); }
 }
 
 func save(value i32) uses [Store[i32]] { put(value); }

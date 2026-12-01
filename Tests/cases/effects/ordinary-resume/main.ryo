@@ -1,0 +1,8 @@
+type E effect { a() i64; }
+type T struct {}
+effect E for T { func a(self T) i64 { return resume(1); } }
+func main() {}
+
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "resume is only valid in a control implementation"

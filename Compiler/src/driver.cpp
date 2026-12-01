@@ -389,11 +389,17 @@ void lower_test_declarations(std::vector<SourceFile> &sources, const std::vector
 
             FuncDecl failure_handler;
             failure_handler.is_private = true;
-            failure_handler.is_handler = true;
+            failure_handler.is_control = true;
             failure_handler.is_test_failure_handler = true;
             failure_handler.test_name = display_name;
-            failure_handler.receiver = Parameter { "state",
-                generated_named_type(handler_name, test.span), false, test.span };
+            failure_handler.parameters.push_back(Parameter {
+                "state", generated_named_type(handler_name, test.span), false, test.span });
+            auto effect_owner = std::make_shared<EffectImplementationSyntax>();
+            effect_owner->target = generated_named_type(handler_name, test.span);
+            effect_owner->is_private = true;
+            effect_owner->span = test.span;
+            failure_handler.effect_owner = effect_owner;
+            source.effect_implementations.push_back(effect_owner);
             failure_handler.name = "fail";
             auto failure_return = std::make_unique<Stmt>();
             failure_return->kind = Stmt::Kind::Return;
@@ -418,6 +424,7 @@ void lower_test_declarations(std::vector<SourceFile> &sources, const std::vector
                       });
                 failure_name = imported->module_alias.value_or("testing") + ".Failure";
             }
+            effect_owner->effect = generated_named_type(failure_name, test.span);
             body_function.uses
                 = std::vector<TypeExpr> { generated_named_type(failure_name, test.span) };
             auto body_call = std::make_unique<Expr>();
@@ -530,9 +537,9 @@ CompileResult Driver::compile(const CompileOptions &options) const
             const auto status = std::filesystem::symlink_status(current, ec);
             if (ec || std::filesystem::is_symlink(status)
                 || !std::filesystem::is_directory(status)) {
-                result.diagnostics.push_back(error("entry module path `"
-                    + path_text(options.entry_module)
-                    + "` is not a safe directory beneath the root"));
+                result.diagnostics.push_back(
+                    error("entry module path `" + path_text(options.entry_module)
+                        + "` is not a safe directory beneath the root"));
                 return result;
             }
         }
@@ -908,6 +915,14 @@ CompileResult Driver::compile(const CompileOptions &options) const
         return result;
     }
 
+    for (const auto &diagnostic : verify_one_shot_continuations(mir).diagnostics)
+        result.diagnostics.push_back(
+            located_diagnostic(diagnostic.message, diagnostic.span, diagnostic.related_origins));
+    if (!result.diagnostics.empty()) {
+        error_stage("one-shot-continuations");
+        return result;
+    }
+
     for (const auto &diagnostic : collect_monomorphized_mir(mir)) {
         result.diagnostics.push_back(
             located_diagnostic(diagnostic.message, diagnostic.span, diagnostic.related_origins));
@@ -986,7 +1001,7 @@ CompileResult Driver::compile(const CompileOptions &options) const
     const auto target_root = options.target_directory.empty()
         ? current_directory / "target"
         : (options.target_directory.is_absolute() ? options.target_directory
-                                                   : current_directory / options.target_directory);
+                                                  : current_directory / options.target_directory);
     const auto target_directory = target_root / target_directory_name(triple)
         / ("O" + std::to_string(static_cast<int>(options.opt_level)));
     if (!std::filesystem::create_directories(target_directory, ec) && ec) {

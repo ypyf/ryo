@@ -1,0 +1,7 @@
+// PROJECT: .
+import { E, T } from "api";
+effect E for T { func value(self T) {} }
+func main() {}
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "effect implementation must be declared in the effect or target type definition module"

@@ -141,7 +141,8 @@ std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
                         if (argument.is_type())
                             argument = GenericArgument { substitution.apply(argument.type_id()) };
                         else
-                            argument = GenericArgument { substitution.constant(argument.constant()) };
+                            argument
+                                = GenericArgument { substitution.constant(argument.constant()) };
                     }
                 }
                 instruction.type = substitution.apply(instruction.type);
@@ -162,8 +163,14 @@ std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
                 if (instruction.continuation_result_type.has_value())
                     instruction.continuation_result_type
                         = substitution.apply(*instruction.continuation_result_type);
-                for (auto &handler : instruction.handler_bindings)
+                for (auto &handler : instruction.handler_bindings) {
                     handler.effect_type = substitution.apply(handler.effect_type);
+                    for (auto &operation : handler.operations)
+                        for (auto &argument : operation.arguments)
+                            argument = argument.is_type()
+                                ? GenericArgument { substitution.apply(argument.type_id()) }
+                                : GenericArgument { substitution.constant(argument.constant()) };
+                }
             }
         }
         const auto id = instance.id;
@@ -176,7 +183,60 @@ std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
         return id;
     };
 
-    while (!worklist.empty() && diagnostics.empty()) {
+    struct OperationUse {
+        TypeId effect;
+        std::string name;
+        std::vector<GenericArgument> arguments;
+    };
+    std::vector<OperationUse> operations;
+    struct PendingDispatch {
+        FunctionId owner;
+        NodeId instruction;
+        TypeId effect;
+        HandlerBinding::Operation operation;
+        SourceSpan span;
+        std::size_t visited = 0;
+    };
+    std::vector<PendingDispatch> pending;
+    while (diagnostics.empty()) {
+        if (worklist.empty()) {
+            for (auto &dispatch : pending) {
+                while (dispatch.visited < operations.size()) {
+                    const auto &operation = operations[dispatch.visited++];
+                    if (operation.effect != dispatch.effect
+                        || operation.name != dispatch.operation.name)
+                        continue;
+                    auto arguments = dispatch.operation.arguments;
+                    arguments.insert(
+                        arguments.end(), operation.arguments.begin(), operation.arguments.end());
+                    const auto *target = by_id.at(dispatch.operation.function);
+                    if (arguments.size() != target->generic_parameters.size()) {
+                        diagnostics.push_back({ dispatch.owner, std::nullopt, dispatch.span,
+                            "effect operation dispatch has incomplete generic arguments" });
+                        break;
+                    }
+                    const auto id = instantiate(*target, arguments, dispatch.owner, dispatch.span);
+                    if (!id)
+                        break;
+                    for (auto &function : concrete)
+                        if (function.id == dispatch.owner)
+                            for (auto &block : function.blocks)
+                                for (auto &instruction : block.instructions)
+                                    if (instruction.id == dispatch.instruction)
+                                        for (auto &binding : instruction.handler_bindings)
+                                            if (binding.effect_type == dispatch.effect) {
+                                                auto resolved = dispatch.operation;
+                                                resolved.function = *id;
+                                                resolved.arguments.clear();
+                                                resolved.operation_parameter_count = 0;
+                                                resolved.operation_arguments = operation.arguments;
+                                                binding.operations.push_back(std::move(resolved));
+                                            }
+                }
+            }
+            if (worklist.empty() || !diagnostics.empty())
+                break;
+        }
         const auto source_id = worklist.front();
         worklist.pop_front();
         const auto source_entry = by_id.find(source_id);
@@ -192,10 +252,49 @@ std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
         auto function = *source;
         for (auto &block : function.blocks) {
             for (auto &instruction : block.instructions) {
+                if (instruction.opcode == MirOpcode::Perform && instruction.effect_type
+                    && instruction.effect_operation) {
+                    OperationUse use { *instruction.effect_type, *instruction.effect_operation,
+                        instruction.generic_arguments };
+                    if (std::ranges::none_of(operations, [&](const auto &existing) {
+                            return existing.effect == use.effect && existing.name == use.name
+                                && existing.arguments == use.arguments;
+                        }))
+                        operations.push_back(std::move(use));
+                }
                 if (instruction.opcode == MirOpcode::HandleBegin) {
-                    for (const auto &binding : instruction.handler_bindings)
-                        for (const auto &operation : binding.operations)
-                            enqueue_root(operation.function);
+                    for (auto &binding : instruction.handler_bindings) {
+                        std::erase_if(binding.operations, [&](const auto &operation) {
+                            if (!operation.operation_parameter_count)
+                                return false;
+                            pending.push_back({ source_id, instruction.id, binding.effect_type,
+                                operation, instruction.span });
+                            return true;
+                        });
+                    }
+                    for (auto &binding : instruction.handler_bindings)
+                        for (auto &operation : binding.operations) {
+                            const auto target = by_id.find(operation.function);
+                            if (target == by_id.end() || !target->second) {
+                                enqueue_root(operation.function);
+                                continue;
+                            }
+                            if (target->second->generic_parameters.empty()) {
+                                enqueue_root(operation.function);
+                                continue;
+                            }
+                            if (operation.arguments.size()
+                                != target->second->generic_parameters.size()) {
+                                diagnostics.push_back({ source_id, block.id, instruction.span,
+                                    "effect dispatch has incomplete generic arguments" });
+                                continue;
+                            }
+                            if (const auto id = instantiate(*target->second, operation.arguments,
+                                    source_id, instruction.span)) {
+                                operation.function = *id;
+                                operation.arguments.clear();
+                            }
+                        }
                 }
                 if (instruction.opcode != MirOpcode::Call)
                     continue;
@@ -252,6 +351,14 @@ std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
                 instruction.generic_arguments.clear();
             }
         }
+        for (auto &block : function.blocks)
+            for (auto &instruction : block.instructions)
+                if (instruction.static_handler) {
+                    const auto target = by_id.find(*instruction.static_handler);
+                    if (target != by_id.end() && target->second
+                        && !target->second->generic_parameters.empty())
+                        instruction.static_handler.reset();
+                }
         const auto existing = std::find_if(concrete.begin(), concrete.end(),
             [&](const MirFunction &candidate) { return candidate.id == function.id; });
         if (existing == concrete.end())

@@ -188,10 +188,17 @@ struct MethodOwnerSyntax {
     SourceSpan span;
 };
 
+struct EffectImplementationSyntax {
+    TypeExpr effect;
+    TypeExpr target;
+    bool is_private = false;
+    SourceSpan span;
+};
+
 struct FuncDecl {
     bool is_private = false;
     std::shared_ptr<MethodOwnerSyntax> method_owner;
-    std::optional<Parameter> receiver;
+    std::shared_ptr<EffectImplementationSyntax> effect_owner;
     std::string name;
     std::vector<std::string> generic_parameters;
     std::vector<SourceSpan> parameter_spans;
@@ -199,7 +206,14 @@ struct FuncDecl {
     std::vector<Parameter> parameters;
     std::optional<TypeExpr> return_type;
     std::vector<StmtPtr> body;
-    bool is_handler = false;
+    const TypeExpr *owner_target() const
+    {
+        return effect_owner ? &effect_owner->target
+            : method_owner  ? &method_owner->target
+                            : nullptr;
+    }
+
+    bool is_control = false;
     bool is_test_body = false;
     bool is_test_entry = false;
     bool is_test_failure_handler = false;
@@ -247,6 +261,7 @@ struct SourceFile {
     std::vector<TopDecl> declarations;
     std::vector<TestDecl> tests;
     std::vector<std::shared_ptr<MethodOwnerSyntax>> instances;
+    std::vector<std::shared_ptr<EffectImplementationSyntax>> effect_implementations;
 };
 
 struct ParseDiagnostic {

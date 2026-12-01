@@ -1,7 +1,9 @@
 import "std/testing";
 type Failure effect { stop(); }
 type Recover struct {}
-handler (Recover) { stop() { return 9; } }
+effect Failure for Recover {
+    control stop(self Recover) { return 9; }
+}
 func fail() i64 uses [Failure] {
     Failure.stop();
     panic();

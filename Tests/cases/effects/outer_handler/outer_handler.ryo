@@ -2,9 +2,11 @@ import "std/testing";
 type Ask effect { value() i64; }
 type Outer struct {}
 type Inner struct {}
-handler (Outer) { value() { return resume(40) ;} }
-handler (Inner) {
-    value() {
+effect Ask for Outer {
+    control value(self Outer) { return resume(40) ;}
+}
+effect Ask for Inner {
+    control value(self Inner) {
     supplied := Ask.value();
     return resume(supplied + 2);
     }

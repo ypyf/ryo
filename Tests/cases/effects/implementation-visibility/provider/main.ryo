@@ -1,0 +1,10 @@
+type Read effect { read() i64; }
+type Provider struct {value i64}
+effect Read for Provider {
+    func read(self Provider) i64 { return self.value; }
+}
+type Local struct {}
+private effect Read for Local {
+    func read(self Local) i64 { return 7; }
+}
+func local() i64 { return Read.read() with Local{}; }
