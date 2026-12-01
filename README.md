@@ -1,8 +1,126 @@
 # Ryo
 
-Ryo is a compiler for the Ryo programming language. It lowers source files
-through HIR and MIR to LLVM, then produces LLVM IR, an object file, or an
-executable.
+**A native systems language. Control the effects. Own the memory.**
+
+Ryo is a statically typed programming language that combines algebraic effects,
+explicit memory management, and generics with native compilation through LLVM.
+
+[Features](#features) · [A Taste of Ryo](#a-taste-of-ryo) ·
+[Get Started](#get-started) · [Documentation](#documentation)
+
+## Features
+
+- **Algebraic Effects**
+- **Explicit Memory Management**
+- **Const Generics**
+- **Algebraic Data Types & Pattern Matching**
+- **Built-in Testing**
+- **Static Interfaces**
+- **Native Compilation & Interop**
+
+Ryo is under active development. See [Implementation Status](docs/implementation-status.md)
+for current coverage and limitations.
+
+## A Taste of Ryo
+
+### One computation, different handlers
+
+A handler can supply a value, wrap the rest of a computation, or stop it at
+an effect call. The same `compute()` works with all three:
+
+```ryo
+type Ask effect {
+    value() i64;
+}
+
+type Answer struct { number i64 }
+
+effect Ask for Answer {
+    func value(self Answer) i64 {
+        return self.number;
+    }
+}
+
+type Amplify struct {}
+
+effect Ask for Amplify {
+    control value(self Amplify) {
+        result := resume(41); // Run the rest of compute(): 41 + 1 = 42.
+        return result * 10;   // Transform the whole computation's result.
+    }
+}
+
+type Stop struct {}
+
+effect Ask for Stop {
+    control value(self Stop) {
+        return -1; // Skip the rest of compute(), including its print.
+    }
+}
+
+func compute() i64 uses [Ask] {
+    number := Ask.value();
+    print("computation continued");
+    return number + 1;
+}
+
+func main() {
+    print(compute() with Answer{number: 41}); // 42
+    print(compute() with Amplify{});         // 420
+    print(compute() with Stop{});            // -1
+}
+```
+
+Output:
+
+```text
+computation continued
+42
+computation continued
+420
+-1
+```
+
+`func` resumes automatically with its return value. `control` chooses whether
+and when to resume, then can act on the result of the resumed computation.
+Returning without `resume` completes the `with` expression immediately.
+
+Handlers are ordinary values. They can carry state, be passed to functions,
+and be installed in nested scopes. The same mechanism powers the standard
+library's allocation and test-failure handling.
+
+### Types and sizes, inferred together
+
+Array lengths participate in generic signatures. This function works for any
+element type and array length:
+
+```ryo
+import "std/testing";
+
+func length[T, N: usize](items [N]T) usize {
+    return N;
+}
+
+test "array lengths are part of their types" {
+    values := [_]i64{10, 20, 30};
+    testing.expect_eq(3, length(values));
+}
+```
+
+## Get Started
+
+Build the compiler using the instructions below, then put its `bin` directory
+on your `PATH`. Save the first example as `main.ryo` in an empty directory.
+From that directory:
+
+```sh
+ryo run      # Compile and run
+ryo build    # Produce a native executable
+ryo test     # Run test blocks
+```
+
+A directory is a module. You can start with a single `.ryo` file; project
+metadata in `ryo.toml` is optional. Use `ryo --help` for command-line options.
 
 ## Requirements
 
@@ -59,7 +177,12 @@ location and compiles it for the selected target and optimization level.
 There is no prebuilt host runtime library to install. `clang` and any target
 SDK remain external toolchain requirements.
 
-For compiler commands and options, see `ryo --help`,
-[Modules](docs/modules.md), and [Compiler Design](docs/compiler-design.md).
-The standard library modules are described in the
-[Standard Library](docs/standard-library.md) specification.
+## Documentation
+
+- [Syntax](docs/syntax.md) and [Semantics](docs/semantic.md) — the language reference.
+- [Effect System](docs/effect-system.md) — operations, handlers, and continuations.
+- [Interfaces](docs/interfaces.md) — static contracts and explicit instances.
+- [Allocation](docs/allocation.md) and [Pointers and Slices](docs/pointers-and-slices.md) — memory and storage.
+- [Modules](docs/modules.md) and [Standard Library](docs/standard-library.md) — organizing and reusing code.
+- [Testing](docs/testing.md) — test blocks and assertions.
+- [Compiler Design](docs/compiler-design.md) and [Implementation Status](docs/implementation-status.md) — architecture and current progress.
