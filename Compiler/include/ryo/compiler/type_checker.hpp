@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <ryo/compiler/ir.hpp>
@@ -100,6 +101,22 @@ private:
     struct VariantRef {
         const TypeDecl *enum_declaration = nullptr;
         const VariantDecl *variant = nullptr;
+    };
+
+    struct ImportedVariant {
+        const TypeDecl *enum_declaration = nullptr;
+        const VariantDecl *variant = nullptr;
+    };
+
+    struct ImportedEffectOperation {
+        EffectRef effect;
+        const InterfaceMethod *operation = nullptr;
+    };
+
+    struct ImportedSymbol {
+        std::string key;
+        std::variant<TypeRef, EffectRef, FunctionRef, ImportedVariant, ImportedEffectOperation>
+            target;
     };
 
     void report(std::size_t file_index, std::string message, SourceSpan span = { });
@@ -197,7 +214,8 @@ private:
     std::optional<HIRType> infer_expression(
         const Expr &expression, const HIRType *expected = nullptr);
     std::optional<HIRType> check_expression(const Expr &expression, const HIRType *expected);
-    std::optional<HIRType> infer_name(const std::string &name);
+    std::optional<HIRType> infer_name(const std::string &name, const HIRType *expected = nullptr,
+        const std::vector<GenericArgumentSyntax> &generic_syntax = { });
     [[nodiscard]] bool is_local_name(const std::string &name) const;
     [[nodiscard]] bool is_location(const Expr &expression) const;
     [[nodiscard]] bool is_conversion_name(const std::string &name) const;
@@ -216,6 +234,10 @@ private:
     std::optional<HIRType> infer_binary(const Expr &expression);
     std::optional<HIRType> infer_call(const Expr &expression, const HIRType *expected);
     std::optional<HIRType> infer_type_constructor_call(const Expr &call, const Expr &constructor);
+    std::optional<HIRType> check_effect_operation_call(const Expr &expression,
+        const EffectRef &effect, std::string_view operation_name,
+        const std::vector<GenericArgumentSyntax> &generic_syntax,
+        const std::vector<const Expr *> &arguments);
     std::optional<HIRType> infer_handle(const Expr &expression, const HIRType *expected);
     std::optional<HIRType> infer_resume(const Expr &expression);
     void require_effect(const HIRType &effect, SourceSpan span);
@@ -282,6 +304,8 @@ private:
     const TypeDecl *string_type_ = nullptr;
     std::unordered_set<const TypeDecl *> scalar_types_;
     std::unordered_map<std::string, std::size_t> generic_parameter_counts_;
+    std::vector<std::unordered_map<std::string, ImportedSymbol>> imported_symbols_;
+    std::vector<std::unordered_map<std::string, std::string>> module_aliases_;
     std::size_t main_count_ = 0;
     std::size_t main_file_ = 0;
     std::size_t current_file_ = 0;
@@ -311,7 +335,7 @@ private:
     std::unordered_map<const EnumPattern *, TypeId> resolved_pattern_payloads_;
     std::unordered_map<const FuncDecl *, std::unordered_set<std::string>> direct_effects_;
     std::unordered_map<std::string, TypeId> effect_types_;
-    std::unordered_map<const Expr *, TypeId> effect_calls_;
+    std::unordered_map<const Expr *, EffectOperationCall> effect_calls_;
     std::unordered_map<const Expr *, std::vector<HandlerSelection>> handle_selections_;
     std::unordered_map<const FuncDecl *, TypeId> handler_result_types_;
     std::unordered_map<const FuncDecl *, TypeConstraints> type_constraints_;

@@ -1,0 +1,16 @@
+// PROJECT: .
+import "store";
+import { Store } from "store";
+import { Store.put as put } from "store";
+
+type Answer struct {}
+
+handler (answer Answer) {
+    put(value i32) { return resume(); }
+}
+
+func save(value i32) uses [Store[i32]] { put(value); }
+
+test "named effect operation imports resolve generic operations" {
+    save(42) with Answer{};
+}

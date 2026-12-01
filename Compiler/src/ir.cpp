@@ -1160,7 +1160,7 @@ public:
         const std::unordered_map<const EnumPattern *, TypeId> &resolved_pattern_payloads,
         const SourceBindings &symbols,
         const std::unordered_map<const TypeExpr *, TypeId> &checked_type_expressions,
-        const std::unordered_map<const Expr *, TypeId> &effect_calls,
+        const std::unordered_map<const Expr *, EffectOperationCall> &effect_calls,
         const std::unordered_map<const Expr *, std::vector<ResolvedHandlerSelection>>
             &handler_selections,
         const std::unordered_map<const FuncDecl *, TypeId> &handler_result_types,
@@ -1343,7 +1343,7 @@ private:
     const std::unordered_map<const EnumPattern *, TypeId> &resolved_pattern_payloads_;
     const SourceBindings &symbols_;
     const std::unordered_map<const TypeExpr *, TypeId> &checked_type_expressions_;
-    const std::unordered_map<const Expr *, TypeId> &effect_calls_;
+    const std::unordered_map<const Expr *, EffectOperationCall> &effect_calls_;
     const std::unordered_map<const Expr *, std::vector<ResolvedHandlerSelection>>
         &handler_selections_;
     const std::unordered_map<const FuncDecl *, TypeId> &handler_result_types_;
@@ -1871,8 +1871,8 @@ private:
         }
         if (const auto effect = effect_calls_.find(&source); effect != effect_calls_.end()) {
             typed.kind = HIRExpressionKind::Perform;
-            typed.effect_type = register_type(effect->second);
-            typed.effect_operation = source.children.front()->value;
+            typed.effect_type = register_type(effect->second.effect_type);
+            typed.effect_operation = effect->second.operation;
             for (std::size_t index = 1; index < source.children.size(); ++index) {
                 const auto argument = build_expression(*source.children[index]);
                 typed.arguments.push_back({ argument, program_.expressions[argument].type });
@@ -1953,7 +1953,14 @@ private:
             }
         }
         if (source.kind == Expr::Kind::Name) {
-            if (resolution.function != nullptr) {
+            if (resolution.variant != nullptr) {
+                const auto found = variant_declarations_.find(resolution.variant);
+                if (found != variant_declarations_.end()) {
+                    typed.declaration = found->second;
+                    typed.variant = found->second;
+                    typed.kind = HIRExpressionKind::ConstructEnum;
+                }
+            } else if (resolution.function != nullptr) {
                 const auto found = function_declarations_.find(resolution.function);
                 if (found != function_declarations_.end())
                     typed.declaration = found->second;
@@ -2288,7 +2295,7 @@ HIRProgram make_hir_program(HIRTypeTable types, const std::vector<SourceFile> &f
     const std::unordered_map<const EnumPattern *, TypeId> &resolved_pattern_payloads,
     const SourceBindings &symbols,
     const std::unordered_map<const TypeExpr *, TypeId> &checked_type_expressions,
-    const std::unordered_map<const Expr *, TypeId> &effect_calls,
+    const std::unordered_map<const Expr *, EffectOperationCall> &effect_calls,
     const std::unordered_map<const Expr *, std::vector<ResolvedHandlerSelection>>
         &handler_selections,
     const std::unordered_map<const FuncDecl *, TypeId> &handler_result_types,

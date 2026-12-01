@@ -118,16 +118,23 @@ private:
             ImportDecl import;
             import.span = span_from(start);
             if (consume("{")) {
+                import.kind = ImportDecl::Kind::Symbols;
                 if (at("}")) {
                     report("expected imported name");
                     return std::nullopt;
                 }
                 while (true) {
                     const auto item_start = current();
-                    auto name = take_name(true);
-                    if (!name.has_value())
+                    auto first = take_name(true);
+                    if (!first.has_value())
                         return std::nullopt;
-                    ImportItem item { std::move(*name), std::nullopt, span_from(item_start) };
+                    ImportItem item { { std::move(*first) }, std::nullopt, span_from(item_start) };
+                    while (consume(".")) {
+                        auto member = take_name(true);
+                        if (!member.has_value())
+                            return std::nullopt;
+                        item.path.push_back(std::move(*member));
+                    }
                     if (consume("as")) {
                         auto alias = take_name(true);
                         if (!alias.has_value())
@@ -154,7 +161,7 @@ private:
                 path = path.substr(1, path.size() - 2);
             ++position_;
             import.path = std::move(path);
-            if (import.items.empty() && consume("as")) {
+            if (import.kind == ImportDecl::Kind::Module && consume("as")) {
                 auto alias = take_name(true);
                 if (!alias.has_value())
                     return std::nullopt;
@@ -1220,48 +1227,62 @@ private:
     std::optional<EnumPattern> parse_enum_pattern()
     {
         const auto start = current();
-        auto type_name = take_name();
-        if (!type_name.has_value())
+        auto first_name = take_name();
+        if (!first_name.has_value())
             return std::nullopt;
-        TypeExpr enum_type;
-        enum_type.kind = TypeExpr::Kind::Named;
-        enum_type.name = std::move(*type_name);
-
-        bool has_qualified_type_name = false;
-        std::optional<std::string> first_member;
+        std::optional<TypeExpr> enum_type;
+        std::string variant = std::move(*first_name);
         if (consume(".")) {
-            first_member = take_name();
-            if (!first_member.has_value())
+            TypeExpr type;
+            type.kind = TypeExpr::Kind::Named;
+            type.name = variant;
+            auto member = take_name();
+            if (!member.has_value())
                 return std::nullopt;
             if (at("[") || at(".")) {
-                enum_type.name += "." + *first_member;
-                has_qualified_type_name = true;
+                type.name += "." + *member;
+                if (consume("[")) {
+                    while (!at("]") && !at_end()) {
+                        auto argument = parse_generic_argument();
+                        if (!argument.has_value())
+                            return std::nullopt;
+                        type.generic_arguments.push_back(std::move(*argument));
+                        if (!consume(","))
+                            break;
+                    }
+                    if (!expect("]"))
+                        return std::nullopt;
+                }
+                if (!expect("."))
+                    return std::nullopt;
+                member = take_name();
+                if (!member.has_value())
+                    return std::nullopt;
             }
-        }
-
-        if ((has_qualified_type_name || !first_member.has_value()) && consume("[")) {
+            enum_type = std::move(type);
+            variant = std::move(*member);
+        } else if (consume("[")) {
+            TypeExpr type;
+            type.kind = TypeExpr::Kind::Named;
+            type.name = variant;
             while (!at("]") && !at_end()) {
                 auto argument = parse_generic_argument();
                 if (!argument.has_value())
                     return std::nullopt;
-                enum_type.generic_arguments.push_back(std::move(*argument));
+                type.generic_arguments.push_back(std::move(*argument));
                 if (!consume(","))
                     break;
             }
             if (!expect("]"))
                 return std::nullopt;
-        }
-
-        std::optional<std::string> variant;
-        if (!has_qualified_type_name && first_member.has_value()) {
-            variant = std::move(first_member);
-        } else {
             if (!expect("."))
                 return std::nullopt;
-            variant = take_name();
+            auto member = take_name();
+            if (!member.has_value())
+                return std::nullopt;
+            enum_type = std::move(type);
+            variant = std::move(*member);
         }
-        if (!variant.has_value())
-            return std::nullopt;
         std::optional<std::string> binding;
         bool discard = false;
         if (consume("(")) {
@@ -1277,7 +1298,7 @@ private:
                 return std::nullopt;
         }
         const auto end = position_ == 0 ? start.end_offset : tokens_[position_ - 1].end_offset;
-        return EnumPattern { std::move(enum_type), std::move(*variant), std::move(binding), discard,
+        return EnumPattern { std::move(enum_type), std::move(variant), std::move(binding), discard,
             { 0, start.begin_offset, end }, { 0, start.begin_offset, end } };
     }
 
