@@ -1,0 +1,20 @@
+import { Variant.First, Variant.Empty } from "variants";
+import "variants";
+
+func identity[T](value T) T { return value; }
+
+func main() {
+    first := identity(variants.Variant.First("hello"));
+    second := identity(variants.Variant.Second(true));
+    named := First("hello");
+    empty := variants.Variant.Empty;
+    named_empty := Empty;
+}
+// RUN: build
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 5
+// STDERR-CONTAINS: "main.ryo:7:23: cannot infer generic arguments for enum `Variant`: undetermined parameters `C`; provide explicit generic arguments or an expected enum type"
+// STDERR-CONTAINS: "main.ryo:8:24: cannot infer generic arguments for enum `Variant`: undetermined parameters `B`; provide explicit generic arguments or an expected enum type"
+// STDERR-CONTAINS: "main.ryo:9:14: cannot infer generic arguments for enum `Variant`: undetermined parameters `C`"
+// STDERR-CONTAINS: "main.ryo:10:14: cannot infer generic arguments for enum `Variant`: undetermined parameters `B`, `C`"
+// STDERR-CONTAINS: "main.ryo:11:20: cannot infer generic arguments for enum `Variant`: undetermined parameters `B`, `C`"

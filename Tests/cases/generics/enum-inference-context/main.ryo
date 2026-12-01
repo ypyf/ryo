@@ -1,0 +1,26 @@
+import "std/testing";
+
+type Option[T] enum { Some(T), None, }
+type Variant[B, C] enum { First(B), Second(C), }
+func identity[T](value T) T { return value; }
+func retain[B, C](value Variant[B, C]) Variant[B, C] { return value; }
+
+test "enum arguments combine payload and expression context" {
+    inferred := Option.Some("hello");
+    if inferred case Option.Some(value) {
+        testing.expect_eq("hello", value);
+    } else {
+        testing.expect(false);
+    }
+    explicit_enum := identity(Variant[string, bool].First("hello"));
+    var expected Variant[string, bool] = identity(Variant.First("hello"));
+    explicit_function := retain[string, bool](Variant.First("hello"));
+    testing.expect_eq(explicit_enum, expected);
+    testing.expect_eq(explicit_enum, explicit_function);
+    var second Variant[string, bool] = identity(Variant.Second(true));
+    if second case Variant.Second(value) {
+        testing.expect(value);
+    } else {
+        testing.expect(false);
+    }
+}
