@@ -1,0 +1,5 @@
+type Variant[B, C] enum {
+    First(B),
+    Second(C),
+    Empty,
+}

@@ -114,14 +114,21 @@ accepted. An expected type is required for expressions such as `nil` and
 payloadless generic enum variants when their type cannot be inferred from
 other expressions.
 
-A generic enum variant constructor may omit the enum's type arguments when
-the enclosing expression supplies an expected instance of that same enum.
-The expected instance determines all enum type arguments before the variant
-payload is checked. For example, a `return result.Result.Err(error);` inside a
-function returning `result.Result[[]T, AllocationError]` infers the enum
-arguments as `[[]T, AllocationError]`. If no matching expected enum type is
-available, the constructor must provide enough explicit type arguments; the
-payload alone does not currently infer missing enum arguments.
+A generic enum variant constructor may omit the enum's generic arguments when
+its payload and expression context together uniquely determine every argument.
+For `Option[T]` with a variant `Some(T)`, `Option.Some("hello")` determines
+`T = string`. An expected enum type can supply arguments absent from the
+selected payload: returning `result.Result.Err(error)` from a function with
+result type `result.Result[[]T, AllocationError]` determines both arguments.
+Function parameter types, explicit function generic arguments, and an expected
+call result type contribute through the same expression inference rules.
+
+For `Variant[B, C]` with variants `First(B)` and `Second(C)`,
+`Variant.First("hello")` determines `B = string` and leaves `C` undetermined.
+`Variant.Second(true)` determines `C = bool` and leaves `B` undetermined.
+Each construction needs additional context or a complete explicit argument
+list, such as `Variant[string, bool].First("hello")`. Separate statements do
+not share inference variables.
 
 Integer literal typing, exact constant evaluation, contextual conversion,
 generic inference, and defaulting to `i32` follow

@@ -3025,6 +3025,30 @@ public:
                 : "pointer type cannot be inferred";
             errors.push_back({ span.file_index, span, std::move(message), related });
         }
+        if (errors.empty()) {
+            for (const auto &[expression, declaration] : enum_constructors_) {
+                const auto type = solution.resolve(nodes_.at(expression));
+                const auto arguments = checker_.type_table_.records[type].arguments;
+                std::string missing;
+                for (std::size_t i = 0; i < arguments.size(); ++i) {
+                    const auto &argument = arguments[i];
+                    const bool unresolved = argument.is_type()
+                        ? !to_type(argument.type_id()).has_value()
+                        : has_inference_variable(argument.constant());
+                    if (!unresolved)
+                        continue;
+                    if (!missing.empty())
+                        missing += ", ";
+                    missing += "`" + declaration->parameters[i] + "`";
+                }
+                if (!missing.empty())
+                    checker_.report(checker_.current_file_,
+                        "cannot infer generic arguments for enum `" + declaration->name
+                            + "`: undetermined parameters " + missing
+                            + "; provide explicit generic arguments or an expected enum type",
+                        expression->span);
+            }
+        }
         return errors;
     }
 
@@ -3226,9 +3250,11 @@ private:
                     ? nullptr
                     : std::get_if<ImportedVariant>(&found->second.target);
                 if (imported != nullptr && !imported->variant->payload.has_value()) {
+                    enum_constructors_.emplace_back(&expression, imported->enum_declaration);
                     std::vector<GenericArgument> arguments;
                     const auto &parameters
                         = checker_.symbols_.parameters.at(imported->enum_declaration);
+                    arguments.reserve(parameters.size());
                     for (std::size_t index = 0; index < parameters.size(); ++index) {
                         arguments.push_back(index < expression.generic_arguments.size()
                                 ? supplied_argument(
@@ -3394,6 +3420,7 @@ private:
                 const auto &declaration = *found->second.declaration;
                 if (declaration.kind == TypeDecl::Kind::Enum
                     && checker_.find_variant(declaration, expression.value) != nullptr) {
+                    enum_constructors_.emplace_back(&expression, &declaration);
                     std::vector<GenericArgument> types;
                     types.reserve(declaration.parameters.size());
                     for (std::size_t index = 0; index < declaration.parameters.size(); ++index)
@@ -3439,6 +3466,7 @@ private:
                 : std::get_if<ImportedVariant>(&found->second.target);
             if (imported != nullptr) {
                 const auto &declaration = *imported->enum_declaration;
+                enum_constructors_.emplace_back(&expression, &declaration);
                 std::unordered_map<SymbolId, GenericArgument> parameters;
                 std::vector<GenericArgument> arguments;
                 for (std::size_t index = 0; index < declaration.parameters.size(); ++index) {
@@ -3668,6 +3696,7 @@ private:
                     const auto &declaration = *found->second.declaration;
                     const auto *variant = checker_.find_variant(declaration, callee.value);
                     if (variant != nullptr) {
+                        enum_constructors_.emplace_back(&expression, &declaration);
                         std::unordered_map<SymbolId, GenericArgument> parameters;
                         std::vector<GenericArgument> arguments;
                         for (std::size_t index = 0; index < declaration.parameters.size();
@@ -3818,6 +3847,7 @@ private:
     ConstantConstraints constant_requirements_;
     std::unordered_map<const Expr *, TypeId> checked_;
     std::unordered_map<const Expr *, TypeId> nodes_;
+    std::vector<std::pair<const Expr *, const TypeDecl *>> enum_constructors_;
     std::unordered_map<const Expr *, TypeId> fields_;
     std::unordered_map<const Expr *, TypeId> indices_;
     struct Call {
@@ -5370,9 +5400,9 @@ std::optional<HIRType> TypeChecker::check_effect_operation_call(const Expr &expr
         return std::nullopt;
     }
     std::vector<GenericArgument> effect_arguments(
-        inferred.begin(), inferred.begin() + effect_ids.size());
+        inferred.begin(), inferred.begin() + static_cast<long>(effect_ids.size()));
     std::vector<GenericArgument> operation_arguments(
-        inferred.begin() + effect_ids.size(), inferred.end());
+        inferred.begin() + static_cast<long>(effect_ids.size()), inferred.end());
     auto ids = effect_ids;
     ids.insert(ids.end(), operation_ids.begin(), operation_ids.end());
     check_generic_arguments(ids, inferred, expression.span);

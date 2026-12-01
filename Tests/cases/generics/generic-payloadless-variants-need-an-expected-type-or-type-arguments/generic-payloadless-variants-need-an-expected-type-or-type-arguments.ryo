@@ -3,4 +3,4 @@ test "generic payloadless variants need an expected type or type arguments" { va
 
 // RUN: test
 // EXIT: 1
-// STDERR-REGEX: "^[^\\n]*: cannot\\ infer\\ enum\\ type\\ arguments$"
+// STDERR-CONTAINS: "cannot infer generic arguments for enum `Maybe`: undetermined parameters `T`; provide explicit generic arguments or an expected enum type"
