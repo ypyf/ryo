@@ -1,0 +1,88 @@
+import "std/random";
+import "std/testing";
+
+test "SplitMix64 matches the reference sequence for seed zero" {
+    rng := random.SplitMix64.new(0);
+    expected := [_]u64{
+        0xe220a8397b1dcdaf,
+        0x6e789e6aa1b965f4,
+        0x06c45d188009454f,
+        0xf88bb8a8724c81ec,
+    };
+    var index usize = 0;
+    while index < expected.len {
+        testing.expect_eq(expected[index], random.Random.next_u64() with rng);
+        index += 1;
+    }
+}
+
+test "seeds state copies and reinstalls reproduce independent streams" {
+    first := random.SplitMix64{state: 123};
+    second := random.SplitMix64.new(123);
+    other := random.SplitMix64.new(456);
+    initial := random.Random.next_u64() with first;
+    testing.expect_eq(initial, random.Random.next_u64() with second);
+    testing.expect(initial != (random.Random.next_u64() with other));
+    saved := first.state;
+    copy := first;
+    next := random.Random.next_u64() with first;
+    testing.expect_eq(saved, copy.state);
+    testing.expect_eq(next, random.Random.next_u64() with &copy);
+    first.state = saved;
+    testing.expect_eq(next, random.Random.next_u64() with first);
+    first = random.SplitMix64.new(123);
+    testing.expect_eq(initial, random.Random.next_u64() with first);
+}
+
+test "SplitMix64 wraps its state modulo two to the power of 64" {
+    rng := random.SplitMix64.new(0x61c8864680b583eb);
+    testing.expect_eq(0, random.Random.next_u64() with rng);
+    testing.expect_eq(0, rng.state);
+    testing.expect_eq(u64(0xe220a8397b1dcdaf), random.Random.next_u64() with rng);
+}
+
+type Sequence struct {
+    values []u64,
+    index usize,
+}
+
+effect random.Random for Sequence {
+    func next_u64(self *Self) u64 {
+        value := self.values[self.index];
+        self.index += 1;
+        return value;
+    }
+}
+
+test "boolean and u32 helpers consume one word and use its low bits" {
+    source := Sequence{values: &[_]u64{0xfffffffffffffffe, 3, 0x123456789abcdef0, ~u64(0)}, index: 0};
+    {
+        testing.expect(!random.random_bool());
+        testing.expect(random.random_bool());
+        testing.expect_eq(u32(0x9abcdef0), random.random_u32());
+        testing.expect_eq(~u32(0), random.random_u32());
+    } with source;
+    testing.expect_eq(4, source.index);
+}
+
+test "bounded sampling rejects the incomplete prefix and preserves every residue" {
+    source := Sequence{values: &[_]u64{0, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, index: 0};
+    var index u64 = 0;
+    while index < 10 {
+        testing.expect_eq((index + 6) % 10, random.random_bounded(10) with source);
+        testing.expect_eq(index + 3, source.index);
+        index += 1;
+    }
+}
+
+test "bounded sampling handles unit power of two and maximum bounds" {
+    source := Sequence{values: &[_]u64{0, 1, ~u64(0), 0, ~u64(0), ~u64(0) - 1}, index: 0};
+    {
+        testing.expect_eq(0, random.random_bounded(1));
+        testing.expect_eq(1, random.random_bounded(8));
+        testing.expect_eq(u64(0x7fffffffffffffff), random.random_bounded(0x8000000000000000));
+        testing.expect_eq(0, random.random_bounded(~u64(0)));
+        testing.expect_eq(~u64(0) - 1, random.random_bounded(~u64(0)));
+    } with source;
+    testing.expect_eq(6, source.index);
+}

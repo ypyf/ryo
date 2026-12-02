@@ -33,7 +33,7 @@ project. Ordinary tests need no directives and run with `ryo test
 
 Current subject directories are `arrays`, `backend`, `cli`, `effects`, `ffi`,
 `generics`, `integers`, `interfaces`, `methods`, `modules`, `names`,
-`output`, `pointers`, `slices`, `storage`, `syntax`, `testing`, `types`, and
+`output`, `pointers`, `random`, `slices`, `storage`, `syntax`, `testing`, `types`, and
 `values`.
 
 Multi-file tests use `// PROJECT: .` to select the annotated source's existing
