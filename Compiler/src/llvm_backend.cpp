@@ -696,6 +696,16 @@ AllocaInst *LlvmBackend::create_alloca(Type *type, std::uint64_t alignment, cons
     return allocation;
 }
 
+AllocaInst *LlvmBackend::create_frame_alloca(Type *type, std::uint64_t alignment, const Twine &name)
+{
+    auto &entry = current_function_->getEntryBlock();
+    IRBuilder<> frame_builder(&entry, entry.begin());
+    auto *allocation = frame_builder.CreateAlloca(type, nullptr, name);
+    if (alignment > 1)
+        allocation->setAlignment(Align(alignment));
+    return allocation;
+}
+
 Value *LlvmBackend::coerce(Value *value, Type *expected)
 {
     if (value == nullptr || expected == nullptr || expected->isVoidTy())
@@ -2273,7 +2283,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             builder_.SetInsertPoint(ready);
             auto *boundary_field
                 = builder_.CreateStructGEP(effect_dispatch_context_type_, context, 0);
-            auto *boundary = create_alloca(PointerType::getUnqual(context_), 8, "effect.boundary");
+            auto *boundary
+                = create_frame_alloca(PointerType::getUnqual(context_), 8, "effect.boundary");
             builder_.CreateStore(
                 builder_.CreateLoad(PointerType::getUnqual(context_), boundary_field), boundary);
             builder_.CreateStore(boundary, boundary_field);
@@ -2286,7 +2297,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             std::vector<Value *> providers;
             for (const auto value : instruction.operands) {
                 const auto type = value_type_ids_.at(value);
-                auto *storage = create_alloca(storage_type(type),
+                auto *storage = create_frame_alloca(storage_type(type),
                     module_.getDataLayout().getABITypeAlign(storage_type(type)).value(),
                     "effect.handler.value");
                 builder_.CreateStore(coerce(typed_value(value, type), storage_type(type)), storage);
@@ -2304,7 +2315,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                             { builder_.getInt32(0), builder_.getInt32(1),
                                 builder_.getInt32(static_cast<unsigned>(slot)) },
                             "effect.dispatch.entry");
-                    auto *parent_entry = create_alloca(effect_dispatch_entry_type_,
+                    auto *parent_entry = create_frame_alloca(effect_dispatch_entry_type_,
                         module_.getDataLayout()
                             .getABITypeAlign(effect_dispatch_entry_type_)
                             .value(),
@@ -2524,11 +2535,11 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             }
             builder_.SetInsertPoint(available);
             auto *operation_result_type = argument_type(instruction.type);
-            auto *result_storage = create_alloca(operation_result_type,
+            auto *result_storage = create_frame_alloca(operation_result_type,
                 module_.getDataLayout().getABITypeAlign(operation_result_type).value(),
                 "effect.result");
             auto *masked_context
-                = create_alloca(effect_dispatch_context_type_, 8, "effect.context.masked");
+                = create_frame_alloca(effect_dispatch_context_type_, 8, "effect.context.masked");
             builder_.CreateMemCpy(masked_context, Align(8), context, Align(8),
                 module_.getDataLayout().getTypeAllocSize(effect_dispatch_context_type_));
             for (const auto operation_slot : effect_dispatch_groups_.at(*instruction.effect_type)) {
@@ -2546,13 +2557,13 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             const auto argument_count = instruction.operands.size();
             auto *argv_type = ArrayType::get(PointerType::getUnqual(context_),
                 static_cast<unsigned>(std::max<std::size_t>(1, argument_count)));
-            auto *argv = create_alloca(argv_type, 8, "effect.arguments");
+            auto *argv = create_frame_alloca(argv_type, 8, "effect.arguments");
             for (std::size_t index = 0; index < argument_count; ++index) {
                 const auto value_id = instruction.operands[index];
                 const auto type_id = value_type_ids_.contains(value_id)
                     ? value_type_ids_.at(value_id)
                     : instruction.type;
-                auto *argument_storage = create_alloca(storage_type(type_id),
+                auto *argument_storage = create_frame_alloca(storage_type(type_id),
                     module_.getDataLayout().getABITypeAlign(storage_type(type_id)).value(),
                     "effect.argument");
                 builder_.CreateStore(coerce(typed_value(value_id, type_id), storage_type(type_id)),
@@ -2563,7 +2574,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             }
             auto *invocation_type
                 = ArrayType::get(PointerType::getUnqual(context_), program_.test_mode ? 9 : 8);
-            auto *invocation = create_alloca(invocation_type, 8, "effect.invocation");
+            auto *invocation = create_frame_alloca(invocation_type, 8, "effect.invocation");
             const auto store_invocation = [&](unsigned index, Value *item) {
                 auto *field = builder_.CreateInBoundsGEP(invocation_type, invocation,
                     { builder_.getInt32(0), builder_.getInt32(index) });
@@ -2680,7 +2691,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                     operation_result);
             }
             auto *resume_type = argument_type(instruction.type);
-            auto *resume_result = create_alloca(resume_type,
+            auto *resume_result = create_frame_alloca(resume_type,
                 module_.getDataLayout().getABITypeAlign(resume_type).value(),
                 "effect.resume.result");
             auto *callback_type = FunctionType::get(
@@ -3399,7 +3410,7 @@ Value *LlvmBackend::continuation_site(const MirContinuationPoint &point)
 {
     auto *pointer = PointerType::getUnqual(context_);
     auto *site_type = ArrayType::get(pointer, 2);
-    auto *site = create_alloca(
+    auto *site = create_frame_alloca(
         site_type, module_.getDataLayout().getABITypeAlign(pointer).value(), "continuation.site");
     auto *frame = builder_.CreateInBoundsGEP(
         site_type, site, { builder_.getInt32(0), builder_.getInt32(0) });
