@@ -1,0 +1,27 @@
+import "std/testing";
+test "compound operators use ordinary integer semantics" {
+    var value i64 = 20;
+    value += 2;
+    testing.expect_eq(22, value);
+    value -= 4;
+    testing.expect_eq(18, value);
+    value *= 3;
+    testing.expect_eq(54, value);
+    value /= 6;
+    testing.expect_eq(9, value);
+    value %= 5;
+    testing.expect_eq(4, value);
+    value |= 8;
+    testing.expect_eq(12, value);
+    value &= 10;
+    testing.expect_eq(8, value);
+    value ^= 3;
+    testing.expect_eq(11, value);
+    value <<= u8(2);
+    testing.expect_eq(44, value);
+    value >>= u32(1);
+    testing.expect_eq(22, value);
+    value = -8;
+    value >>= 1;
+    testing.expect_eq(-4, value);
+}

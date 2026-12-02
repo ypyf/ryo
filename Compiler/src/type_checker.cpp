@@ -2110,11 +2110,6 @@ void TypeChecker::validate_type(const HIRType &type, std::size_t file_index,
     return *current;
 }
 
-[[nodiscard]] TypeDecl::Kind TypeChecker::representation_kind(const TypeDecl &type) const
-{
-    return representation_decl(type).kind;
-}
-
 [[nodiscard]] bool TypeChecker::representation_has_field(
     const TypeDecl &type, std::string_view field_name) const
 {
@@ -2201,14 +2196,13 @@ void TypeChecker::validate_function_bodies()
                             return candidate == function;
                         });
                     });
-                    report(file == files_.end() ? 0
-                                                : static_cast<std::size_t>(file - files_.begin()),
+                    report(
+                        file == files_.end() ? 0 : static_cast<std::size_t>(file - files_.begin()),
                         "effect inference did not converge for `" + function->name + "`",
                         function->span);
                 }
         }
     }
-
 }
 
 void TypeChecker::record_generic_call_edge(const FuncDecl &caller, const FuncDecl &callee,
@@ -2369,17 +2363,17 @@ void TypeChecker::validate_effect_contracts()
             if (!function->uses.has_value() && function->name == "main"
                 && files_[file_index].is_entry_module) {
                 for (const auto &effect : effects)
-                    report(file_index,
-                        "entry `main` leaves effect `" + effect.name + "` unhandled",
+                    report(file_index, "entry `main` leaves effect `" + effect.name + "` unhandled",
                         function->span);
             }
         }
     }
     for (const auto &instance : symbols_.instances.entries) {
-        const auto requirements = interface_methods(
-            type_table_.records[instance.interface_type], type_table_.records[instance.target_type]);
+        const auto requirements = interface_methods(type_table_.records[instance.interface_type],
+            type_table_.records[instance.target_type]);
         const auto &methods = instance.methods;
-        for (std::size_t index = 0; index < std::min(requirements.size(), methods.size()); ++index) {
+        for (std::size_t index = 0; index < std::min(requirements.size(), methods.size());
+            ++index) {
             const auto source = function_sources_.find(methods[index]);
             if (source == function_sources_.end() || source->second.declaration->uses.has_value())
                 continue;
@@ -2392,7 +2386,8 @@ void TypeChecker::validate_effect_contracts()
             GenericBindings alpha;
             for (std::size_t parameter = 0;
                 parameter < requirements[index].generic_parameters.size(); ++parameter) {
-                const auto &implementation = symbols_.generic_parameters.at(function_ids[offset + parameter]);
+                const auto &implementation
+                    = symbols_.generic_parameters.at(function_ids[offset + parameter]);
                 const auto &contract = requirements[index].generic_parameters[parameter];
                 if (implementation.kind == GenericParameter::Kind::Type) {
                     HIRType type;
@@ -2414,8 +2409,8 @@ void TypeChecker::validate_effect_contracts()
                     continue;
                 const auto implementation_bound
                     = resolve_alias(substitution.apply(type_table_.records[effect->second]));
-                if (std::ranges::none_of(requirements[index].effect_bounds,
-                        [&](const HIRType &bound) {
+                if (std::ranges::none_of(
+                        requirements[index].effect_bounds, [&](const HIRType &bound) {
                             return same_type(implementation_bound, resolve_alias(bound));
                         }))
                     report(source->second.file_index,
@@ -2586,6 +2581,18 @@ void TypeChecker::check_statement(const Stmt &statement)
         break;
     }
     case Stmt::Kind::Assignment: {
+        if (statement.assignment_operator != "=") {
+            const auto operation = std::string_view(statement.assignment_operator)
+                                       .substr(0, statement.assignment_operator.size() - 1);
+            infer_binary(operation, *statement.expression, *statement.second_expression,
+                statement.span, true);
+            if (!is_location(*statement.expression))
+                report(current_file_, "assignment target is not a location",
+                    statement.expression->span);
+            facts_.assignment_operators.insert_or_assign(
+                &statement, resolve_scalar_operator(operation, false));
+            break;
+        }
         const auto left = infer_expression(*statement.expression);
         if (!is_location(*statement.expression)) {
             report(current_file_, "assignment target is not a location");
@@ -4168,7 +4175,8 @@ std::optional<HIRType> TypeChecker::check_expression(
         result = infer_unary(expression);
         break;
     case Expr::Kind::Binary:
-        result = infer_binary(expression);
+        result = infer_binary(
+            expression.value, *expression.children[0], *expression.children[1], expression.span);
         break;
     case Expr::Kind::Call:
         result = infer_call(expression, expected);
@@ -5227,7 +5235,7 @@ std::optional<HIRType> TypeChecker::infer_struct_literal(const Expr &expression)
     const auto type_name = self_owner.has_value() ? self_owner->name : expression.value;
     const auto *reference
         = self_owner ? type_ref(*self_owner) : lookup_type(type_name, current_file_);
-    if (!reference || representation_kind(*reference->declaration) != TypeDecl::Kind::Struct) {
+    if (!reference || representation_decl(*reference->declaration).kind != TypeDecl::Kind::Struct) {
         report(
             current_file_, "structure type not found: `" + expression.value + "`", expression.span);
         return std::nullopt;
@@ -5392,11 +5400,10 @@ std::optional<HIRType> TypeChecker::infer_unary(const Expr &expression)
     return std::nullopt;
 }
 
-std::optional<HIRType> TypeChecker::infer_binary(const Expr &expression)
+std::optional<HIRType> TypeChecker::infer_binary(std::string_view operation,
+    const Expr &left_expression, const Expr &right_expression, SourceSpan span, bool assignment)
 {
-    if (expression.value == "==" || expression.value == "!=") {
-        const auto &left_expression = *expression.children[0];
-        const auto &right_expression = *expression.children[1];
+    if (operation == "==" || operation == "!=") {
         if (left_expression.kind == Expr::Kind::Null && right_expression.kind != Expr::Kind::Null) {
             const auto right = infer_expression(right_expression);
             const auto left = right.has_value()
@@ -5424,8 +5431,8 @@ std::optional<HIRType> TypeChecker::infer_binary(const Expr &expression)
             return builtin_type(bool_type_, bool_type_->name);
         }
     }
-    const auto left_constant_value = evaluate(*expression.children[0]);
-    const auto right_constant_value = evaluate(*expression.children[1]);
+    const auto left_constant_value = evaluate(left_expression);
+    const auto right_constant_value = evaluate(right_expression);
     const bool left_constant
         = left_constant_value.has_value() && std::holds_alternative<BigInt>(*left_constant_value);
     const bool right_constant
@@ -5433,70 +5440,79 @@ std::optional<HIRType> TypeChecker::infer_binary(const Expr &expression)
     std::optional<HIRType> left;
     std::optional<HIRType> right;
     if (left_constant && !right_constant) {
-        right = infer_expression(*expression.children[1]);
-        left = infer_expression(*expression.children[0],
+        right = infer_expression(right_expression);
+        left = infer_expression(left_expression,
             right.has_value() && integer_or_deferred_type(*right) ? &*right : nullptr);
     } else {
-        left = infer_expression(*expression.children[0]);
-        right = infer_expression(*expression.children[1],
+        left = infer_expression(left_expression);
+        right = infer_expression(right_expression,
             left.has_value() && right_constant && integer_or_deferred_type(*left)
-                    && expression.value != "<<" && expression.value != ">>"
+                    && operation != "<<" && operation != ">>"
                 ? &*left
                 : nullptr);
     }
     if (!left.has_value() || !right.has_value()) {
         return std::nullopt;
     }
-    if (expression.value == "&&" || expression.value == "||") {
+    if (operation == "&&" || operation == "||") {
         if ((left->kind != HIRType::Kind::Never && !boolean_or_deferred_type(*left))
             || (right->kind != HIRType::Kind::Never && !boolean_or_deferred_type(*right))) {
             report(current_file_, "logical operators require `bool` operands");
         }
         return builtin_type(bool_type_, bool_type_->name);
     }
-    const bool shift = expression.value == "<<" || expression.value == ">>";
+    const bool shift = operation == "<<" || operation == ">>";
     std::optional<HIRType> common;
     if (!shift) {
         const auto id
             = type_table_.common_type(type_table_.intern(*left), type_table_.intern(*right));
         common = type_table_.records[id];
         if (common->kind == HIRType::Kind::Common && !contains_current_type_parameter(*common)) {
-            report(current_file_, type_table_.common_type_error(id), expression.span);
+            report(current_file_, type_table_.common_type_error(id), span);
             return std::nullopt;
         }
-        convert_expression(*expression.children[0], *left, *common);
-        convert_expression(*expression.children[1], *right, *common);
+        if (assignment) {
+            const HIRTypeConstraint constraint { HIRTypeConstraint::Kind::Convertible,
+                type_table_.intern(*common), type_table_.intern(*left), { } };
+            const auto valid = constraint.satisfied(type_table_);
+            if (!valid)
+                record_type_constraint(constraint.kind, *common, *left, span);
+            else if (!*valid)
+                report(current_file_, "compound assignment result does not match destination type",
+                    span);
+        } else {
+            convert_expression(left_expression, *left, *common);
+        }
+        convert_expression(right_expression, *right, *common);
     }
-    if (expression.value == "+" || expression.value == "-" || expression.value == "*"
-        || expression.value == "/" || expression.value == "%" || expression.value == "&"
-        || expression.value == "|" || expression.value == "^") {
+    if (operation == "+" || operation == "-" || operation == "*" || operation == "/"
+        || operation == "%" || operation == "&" || operation == "|" || operation == "^") {
         if (!integer_or_deferred_type(*common))
             report(current_file_, "arithmetic operands require a common integer type");
         return *common;
     }
-    if (expression.value == "<<" || expression.value == ">>") {
+    if (operation == "<<" || operation == ">>") {
         if ((left->kind != HIRType::Kind::Never && !integer_or_deferred_type(*left))
             || (right->kind != HIRType::Kind::Never && !integer_or_deferred_type(*right)))
             report(current_file_, "shift operands must be integers");
-        if (const auto count = evaluate(*expression.children[1]); count.has_value()) {
+        if (const auto count = evaluate(right_expression); count.has_value()) {
             if (const auto *integer = std::get_if<BigInt>(&*count);
                 integer != nullptr && integer->is_negative())
                 report(current_file_, "shift count cannot be negative");
         }
         return *left;
     }
-    if (expression.value == "==" || expression.value == "!=") {
+    if (operation == "==" || operation == "!=") {
         const HIRTypeConstraint constraint { HIRTypeConstraint::Kind::EqualityComparable,
             type_table_.intern(*common), std::nullopt, { } };
         const auto valid = constraint.satisfied(type_table_);
         if (!valid)
             record_type_constraint(constraint.kind, *common, std::nullopt, active_span_);
         else if (!*valid)
-            report(current_file_, "equality requires an equality-comparable type", expression.span);
+            report(current_file_, "equality requires an equality-comparable type", span);
         return builtin_type(bool_type_, bool_type_->name);
     }
-    if (expression.value == "<" || expression.value == "<=" || expression.value == ">"
-        || expression.value == ">=") {
+    if (operation == "<" || operation == "<=" || operation == ">" || operation == ">=") {
         if (!integer_or_deferred_type(*common))
             report(current_file_, "ordering operands require a common integer type");
         return builtin_type(bool_type_, bool_type_->name);
@@ -6026,8 +6042,8 @@ void TypeChecker::require_effect(const HIRType &effect, SourceSpan span)
     }
 }
 
-void TypeChecker::require_function_effects(const FuncDecl &function,
-    const std::vector<GenericArgument> &arguments, SourceSpan span)
+void TypeChecker::require_function_effects(
+    const FuncDecl &function, const std::vector<GenericArgument> &arguments, SourceSpan span)
 {
     const auto &parameters = symbols_.parameters.at(&function);
     if (parameters.size() != arguments.size())
@@ -6309,7 +6325,7 @@ std::optional<HIRType> TypeChecker::check_variant_call(const VariantRef &referen
 {
     const auto *reference = type_ref(type);
     if (reference == nullptr
-        || representation_kind(*reference->declaration) != TypeDecl::Kind::Struct) {
+        || representation_decl(*reference->declaration).kind != TypeDecl::Kind::Struct) {
         return nullptr;
     }
     return &representation_decl(*reference->declaration);
@@ -6323,7 +6339,7 @@ std::optional<HIRType> TypeChecker::check_variant_call(const VariantRef &referen
     }
     const auto *reference = type_ref(normalized);
     if (reference == nullptr
-        || representation_kind(*reference->declaration) != TypeDecl::Kind::Enum) {
+        || representation_decl(*reference->declaration).kind != TypeDecl::Kind::Enum) {
         return nullptr;
     }
     return &representation_decl(*reference->declaration);

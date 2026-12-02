@@ -229,6 +229,14 @@ LexResult Lexer::lex(std::string_view source) const
         const auto two_character
             = position + 1 < source.size() ? source.substr(position, 2) : std::string_view { };
         constexpr std::array two_character_operators {
+            std::string_view { "+=" },
+            std::string_view { "-=" },
+            std::string_view { "*=" },
+            std::string_view { "/=" },
+            std::string_view { "%=" },
+            std::string_view { "&=" },
+            std::string_view { "|=" },
+            std::string_view { "^=" },
             std::string_view { ":=" },
             std::string_view { "==" },
             std::string_view { "!=" },
@@ -239,7 +247,8 @@ LexResult Lexer::lex(std::string_view source) const
             std::string_view { "<<" },
             std::string_view { ">>" },
         };
-        if (source.substr(position).starts_with("...")) {
+        if (source.substr(position).starts_with("...") || source.substr(position).starts_with("<<=")
+            || source.substr(position).starts_with(">>=")) {
             advance(source[position]);
             advance(source[position]);
             advance(source[position]);

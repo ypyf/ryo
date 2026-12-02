@@ -1,0 +1,19 @@
+import "std/testing";
+type Ask effect { value() i64; }
+type Provider struct { target *i64, stop bool, }
+effect Ask for Provider {
+    control value(self Provider) {
+        *self.target = 100;
+        if self.stop { return; }
+        resume(5);
+    }
+}
+func work(value *i64) uses [Ask] { *value += Ask.value(); }
+test "compound assignment preserves its old value across resumption and skips abandoned writes" {
+    var value i64 = 10;
+    work(&value) with Provider{target: &value, stop: false};
+    testing.expect_eq(15, value);
+    value = 10;
+    work(&value) with Provider{target: &value, stop: true};
+    testing.expect_eq(100, value);
+}

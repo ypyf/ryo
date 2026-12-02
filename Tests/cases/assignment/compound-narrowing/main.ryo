@@ -1,0 +1,4 @@
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "compound assignment result does not match destination type"
+func main() { var value i8 = 1; value += i64(2); }

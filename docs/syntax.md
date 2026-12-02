@@ -69,7 +69,7 @@ import as from private type struct enum interface instance for effect func if el
 return var true false nil mut control with resume uses Self extern defer
 ```
 
-`&`, `*`, `:=`, `=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `+`, `-`, `!`, `~`, `/`, `%`, `<<`, `>>`, `|`, `^`, `:`, `.`, `...`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
+`&`, `*`, `:=`, `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `+`, `-`, `!`, `~`, `/`, `%`, `<<`, `>>`, `|`, `^`, `:`, `.`, `...`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
 
 The lexer recognizes `;` as an explicit semicolon token. Line breaks are
 whitespace and never create tokens or terminate productions. The lexer never
@@ -399,7 +399,9 @@ local_decl         ::= identifier ":=" expression
 var_decl           ::= "var" identifier type_expr [ "=" expression ]
                      | "var" identifier "=" expression
                      | "var" identifier inferred_array_type "=" expression
-assignment         ::= expression "=" expression
+assignment         ::= expression assign_op expression
+assign_op          ::= "=" | "+=" | "-=" | "*=" | "/=" | "%="
+                     | "&=" | "|=" | "^=" | "<<=" | ">>="
 if_stmt            ::= "if" expression [ "case" enum_pattern ] block
                        [ "else" ( if_stmt | block ) ]
 while_stmt         ::= "while" expression block
@@ -437,6 +439,10 @@ The assignment grammar parses an expression on the left; semantic checking
 requires an assignable location, including a variable, field, pointer
 dereference, or slice element. Parsing does not determine addressability from
 a restricted spelling of the left operand.
+Compound assignments are syntactic sugar for reading a location, applying the
+corresponding binary operator, and assigning the result to that same location.
+The location is evaluated once. Evaluation order and type requirements are
+defined in [Assignment](semantic.md#assignment).
 
 ## 5. Expressions
 

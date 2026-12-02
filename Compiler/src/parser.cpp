@@ -1123,8 +1123,11 @@ private:
         if (!expression) {
             return std::nullopt;
         }
-        if (consume("=")) {
+        if (at("=") || at("+=") || at("-=") || at("*=") || at("/=") || at("%=") || at("&=")
+            || at("|=") || at("^=") || at("<<=") || at(">>=")) {
             auto statement = std::make_unique<Stmt>();
+            statement->assignment_operator = current().lexeme;
+            ++position_;
             statement->kind = Stmt::Kind::Assignment;
             const auto begin = expression->span.begin_offset;
             statement->expression = std::move(expression);

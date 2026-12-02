@@ -1143,9 +1143,18 @@ private:
                 : std::nullopt;
             if (!destination.has_value() || !statement.second_expression.has_value())
                 return;
-            const auto value = lower_expression(*statement.second_expression, true);
+            const auto previous = statement.assignment_operator != ScalarOperator::None
+                ? load_slot(*destination, false)
+                : std::nullopt;
+            auto value = lower_expression(*statement.second_expression, true);
             if (!value.has_value())
                 return;
+            if (previous) {
+                value = emit(MirOpcode::Binary, mir_.slots[*destination].type, { },
+                    { previous->id, value->id });
+                mir_.blocks[current_].instructions.back().scalar_operator
+                    = statement.assignment_operator;
+            }
             emit(MirOpcode::Assign, mir_.slots[*destination].type, { }, { value->id }, { },
                 *destination, false);
             return;
@@ -1891,6 +1900,9 @@ private:
                 typed.kind = HIRStatementKind::Switch;
                 typed.is_if_case = true;
             }
+            if (const auto operation = facts_->assignment_operators.find(source.get());
+                operation != facts_->assignment_operators.end())
+                typed.assignment_operator = operation->second;
             typed.name = source->name;
             typed.span = source->span;
             typed.span.file_index = current_file_;
@@ -1903,8 +1915,9 @@ private:
                 typed.expression = build_expression(*source->expression, expected);
             }
             if (source->second_expression != nullptr) {
-                const auto expected
-                    = source->kind == Stmt::Kind::Assignment && typed.expression.has_value()
+                const auto expected = source->kind == Stmt::Kind::Assignment
+                        && typed.expression.has_value()
+                        && typed.assignment_operator == ScalarOperator::None
                     ? std::optional<TypeId> { program_.expressions[*typed.expression].type }
                     : std::nullopt;
                 typed.second_expression = build_expression(*source->second_expression, expected);
@@ -2756,6 +2769,17 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
         }
     }
     for (const auto &statement : program.statements) {
+        if (statement.assignment_operator != ScalarOperator::None) {
+            if (statement.kind != HIRStatementKind::Assignment
+                || statement.assignment_operator < ScalarOperator::Add
+                || statement.assignment_operator > ScalarOperator::ShiftRight
+                || !statement.expression || !statement.second_expression
+                || *statement.expression >= program.expressions.size()
+                || *statement.second_expression >= program.expressions.size())
+                fail("HIR compound assignment has invalid operands or operator");
+            else if (program.expressions[*statement.expression].category == HIRValueCategory::Value)
+                fail("HIR compound assignment requires a location destination");
+        }
         if (statement.kind != HIRStatementKind::Defer)
             continue;
         if (!statement.expression || *statement.expression >= program.expressions.size()) {

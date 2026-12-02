@@ -27,6 +27,8 @@ Repository test organization and execution are documented in
   compiler's ordinary indirect-call implementation coverage.
 - Typed HIR construction and HIR verification.
 - MIR construction with CFG blocks, Slots, typed instructions, terminators, loop edges, switch edges, and source spans.
+- Compound assignment for arithmetic, bitwise, and shift operators, with one
+  destination evaluation, shared binary type rules, and generic constraints.
 - Effect declarations, effect inference and bounds, lexical `with` provider
   resolution, at-most-once `resume` checking, continuation lowering, and
   static handler-wrapper calls when the provider is known at the operation site.

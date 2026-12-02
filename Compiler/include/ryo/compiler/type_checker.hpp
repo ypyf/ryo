@@ -206,7 +206,6 @@ private:
     void validate_type(const HIRType &type, std::size_t file_index,
         const std::vector<std::string> &parameters, bool constraint_position = false);
     [[nodiscard]] const TypeDecl &representation_decl(const TypeDecl &type) const;
-    [[nodiscard]] TypeDecl::Kind representation_kind(const TypeDecl &type) const;
     [[nodiscard]] bool representation_has_field(
         const TypeDecl &type, std::string_view field_name) const;
 
@@ -253,7 +252,8 @@ private:
     std::optional<HIRType> infer_struct_literal(const Expr &expression);
     std::optional<HIRType> infer_array_literal(const Expr &expression, const HIRType *expected);
     std::optional<HIRType> infer_unary(const Expr &expression);
-    std::optional<HIRType> infer_binary(const Expr &expression);
+    std::optional<HIRType> infer_binary(std::string_view operation, const Expr &left_expression,
+        const Expr &right_expression, SourceSpan span, bool assignment = false);
     std::optional<HIRType> infer_call(const Expr &expression, const HIRType *expected);
     std::optional<HIRType> infer_type_constructor_call(const Expr &call, const Expr &constructor);
     std::optional<HIRType> check_effect_operation_call(const Expr &expression,

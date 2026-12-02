@@ -1268,7 +1268,7 @@ HIR statements contain semantic operands and structured bodies:
 
 ```text
 Local(name, declaration, initializer)
-Assign(destination_location, value)
+Assign(destination_location, value, optional_binary_operator)
 Expression(value)
 Block(body)
 Defer(checked_call)
@@ -1280,7 +1280,18 @@ Continue(loop_id)
 Return(boundary_id, value)
 ```
 
-Each local statement stores its resolved declaration and canonical type. Each assignment stores a verified Location-category destination with its `LocationPath` and a value whose type is already checked against the destination type. Each switch case stores the resolved variant declaration and optional payload binding or discard information.
+Each local statement stores its resolved declaration and canonical type. Each assignment stores a verified Location-category destination with its `LocationPath` and a checked right-hand operand. The stored result satisfies the destination type. Each switch case stores the resolved variant declaration and optional payload binding or discard information.
+
+The parser retains the written assignment operator and both operands. Type
+checking shares binary-operator rules between binary expressions and compound
+assignments, checks assignment-result compatibility, and records the resolved
+scalar operator outside the AST. HIR carries that operator and checked operand
+conversions; shift counts preserve their independently checked integer type.
+MIR lowering evaluates the destination once and emits its Read before lowering
+the right operand, followed by Binary and Assign to the same Slot. Ordinary
+assignment emits no initial Read. Existing continuation and storage analyses
+preserve the evaluated location and old value across suspension. LLVM consumes
+these ordinary MIR operations.
 
 Statement bodies remain structured in HIR and have lexical scope identities.
 Return identifies the ordinary function or handler body it exits. Resume

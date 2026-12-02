@@ -615,6 +615,29 @@ constraint is validated.
 Local initialization state and uninitialized-read behavior are specified in
 [Undefined Behavior and Optimization](undefined-behavior-and-optimization.md).
 
+### Assignment
+
+An assignment evaluates its destination location before its right-hand value,
+then stores the value in that location. Compound assignment `target op= value`
+evaluates the destination location once, reads its current value, evaluates the
+right-hand expression once, applies `op`, and stores the result in the saved
+location. Side effects in a base, pointer, or index expression occur once;
+changes made by the right-hand expression do not replace the saved location or
+the already-read left operand.
+
+Compound assignments use the corresponding binary operator's type, conversion,
+overflow, and shift rules. The result must be implicitly convertible to the
+destination type; compound assignment introduces no implicit narrowing.
+Shift counts retain their own integer type. Generic bodies propagate these
+requirements for validation after substitution. The initial read requires an
+initialized value under the ordinary storage rules. Assignment is a statement
+and produces no value.
+
+Suspension preserves the saved destination and left operand. Resumption
+continues evaluation from the suspension point. A transfer that abandons the
+assignment skips its remaining computation and store; already-performed side
+effects remain observable.
+
 ### Type errors
 
 A type error occurs when known types conflict, a required type cannot be
