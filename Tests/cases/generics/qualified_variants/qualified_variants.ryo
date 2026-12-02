@@ -4,3 +4,23 @@ func value() option.Option[i32] { return option.Option.None; }
 test "qualified generic enum payloadless variants use contextual type arguments" {
     testing.expect_eq(option.Option[i32].None, value());
 }
+
+type IntMaybe = option.Option[i64];
+type GenericMaybe[T] = option.Option[T];
+
+test "enum aliases preserve variant construction and matching" {
+    none := IntMaybe.None;
+    switch none {
+    case IntMaybe.None:
+        testing.expect(true);
+    case IntMaybe.Some(_):
+        testing.expect(false);
+    }
+    generic_none := GenericMaybe[i64].None;
+    switch generic_none {
+    case option.Option.None:
+        testing.expect(true);
+    case option.Option.Some(_):
+        testing.expect(false);
+    }
+}

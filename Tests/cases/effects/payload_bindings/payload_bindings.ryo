@@ -26,3 +26,26 @@ test "a resumed effect preserves if case payload bindings" {
         testing.expect(false);
     }
 }
+
+type User struct { id i64, name string }
+type Log effect { write(message string); }
+type Console struct {}
+effect Log for Console {
+    control write(self Console, message string) {
+        testing.expect_eq("Mark Wang", message);
+        return resume();
+    }
+}
+func check_user_name(user *User) uses [Log] {
+    Log.write(user.name);
+}
+
+test "effect dispatch through a pointer and generic enum match" {
+    user := Choice.Some(User{id: 42, name: "Mark Wang"});
+    if user case Choice.Some(value) {
+        check_user_name(&value) with Console{};
+        testing.expect_eq("Mark Wang", value.name);
+    } else {
+        testing.expect(false);
+    }
+}

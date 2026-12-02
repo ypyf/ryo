@@ -4,3 +4,11 @@ type Marker struct { value bool }
 func print(value i64) bool { return value.value; }
 func panic(value i64) bool { return value.value; }
 test "source declarations shadow core type and operation names" { value := i64{value: true}; marker := Marker{value: false}; testing.expect(print(value)); testing.expect(!panic(i64{value: false})); testing.expect(!marker.value); }
+
+type NumberChoice enum { Number(i32), EmptyNumber }
+type SelectorBox struct { Value i32 }
+
+test "a local name shadows a type in a selector" {
+    NumberChoice := SelectorBox{Value: 9};
+    testing.expect_eq(9, NumberChoice.Value);
+}

@@ -1,0 +1,23 @@
+import "std/testing";
+
+type Item struct { value i32 }
+
+test "pointer casts preserve the referenced storage" {
+    value := i64(7);
+    bytes := ptr_cast[*u8](&value);
+    restored := ptr_cast[*i64](bytes);
+    *restored = 42;
+    testing.expect_eq(42, value);
+}
+
+test "pointer addresses and nested field selection preserve storage" {
+    item := Item{value: 7};
+    pointer := &item;
+    nested := &pointer;
+    testing.expect(pointer == *nested);
+    pointer.value = 12;
+    testing.expect_eq(12, item.value);
+    temporary := &Item{value: 21};
+    temporary.value = 22;
+    testing.expect_eq(22, (*temporary).value);
+}

@@ -96,3 +96,18 @@ func choose[A: Choose, B](a A, b B) A { return a.choose(b); }
 test "interface calls retain generic argument compatibility constraints" {
     testing.expect_eq(Item{}, choose(Item{}, Item{}));
 }
+
+type CopyBox struct { value i32 }
+type Copyable interface { copy(self) Self; }
+type PointerCopyable interface { pointer(*self) *Self; }
+instance Copyable for CopyBox { func copy(value Self) Self { return value; } }
+instance PointerCopyable for CopyBox { func pointer(value *Self) *Self { return ptr_cast[*Self](value); } }
+func require_copy[T: Copyable](value T) T { return value; }
+
+test "interface Self results preserve value and pointer identity" {
+    box := CopyBox{value: 42};
+    copied := Copyable(CopyBox).copy(require_copy(box));
+    pointer := PointerCopyable(CopyBox).pointer(&copied);
+    testing.expect_eq(42, pointer.value);
+    testing.expect(pointer == &copied);
+}

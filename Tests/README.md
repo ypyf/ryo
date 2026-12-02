@@ -32,7 +32,7 @@ project. Ordinary tests need no directives and run with `ryo test
 --opt-level=0` and `--opt-level=3`.
 
 Current subject directories are `arrays`, `backend`, `cli`, `effects`, `ffi`,
-`generics`, `integers`, `interfaces`, `language`, `methods`, `modules`, `names`,
+`generics`, `integers`, `interfaces`, `methods`, `modules`, `names`,
 `output`, `pointers`, `slices`, `storage`, `syntax`, `testing`, `types`, and
 `values`.
 

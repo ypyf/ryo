@@ -6,3 +6,10 @@ effect Ask for Answer {
 }
 func read() i64 uses [Ask] { return Ask.value() ;}
 test "a normally completing handler may abandon its continuation 1" { testing.expect_eq(41, read() with { Answer{} }); }
+
+type Empty struct {}
+
+test "with preserves a normally completed body result" {
+    value := 42 with Empty{};
+    testing.expect_eq(42, value);
+}

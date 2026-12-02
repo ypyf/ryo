@@ -14,3 +14,12 @@ test "generic identities survive aliases pointers and separate parameter scopes"
     testing.expect_eq(42, identity(number) + 1);
     testing.expect(shadow(true));
 }
+
+test "generic inference preserves constructed pointer and slice types" {
+    value := i32(17);
+    values := identity([]i32(&value, 1));
+    testing.expect_eq(17, values[0]);
+    bytes := identity(ptr_cast[*u8](&value));
+    restored := ptr_cast[*i32](bytes);
+    testing.expect_eq(17, *restored);
+}

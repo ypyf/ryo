@@ -3,8 +3,14 @@ test "passes" { testing.expect_eq(2 + 2, 4); }
 test "fails" { testing.expect(false); print("unreachable"); }
 test "continues" { testing.expect(true); }
 
+test "return exits a test body normally" {
+    return;
+    testing.expect(false);
+}
+
 // RUN: test
 // EXIT: 1
 // STDOUT-CONTAINS: "PASS test-blocks-run-independently-and-assertion-failures-do-not-stop-later-tests.ryo:2 passes\n"
 // STDOUT-CONTAINS: "FAIL test-blocks-run-independently-and-assertion-failures-do-not-stop-later-tests.ryo:3 fails\n"
 // STDOUT-CONTAINS: "PASS test-blocks-run-independently-and-assertion-failures-do-not-stop-later-tests.ryo:4 continues\n"
+// STDOUT-CONTAINS: "PASS test-blocks-run-independently-and-assertion-failures-do-not-stop-later-tests.ryo:6 return exits a test body normally\n"
