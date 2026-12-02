@@ -1125,8 +1125,16 @@ implementation is known.
 Handle records handler entry expressions in evaluation order, the body,
 handler-scope identity, and checked bindings from effect instances to entries,
 explicit effect implementation identities, and operation specializations.
-Entries are evaluated once under the outer environment and become active
-together before body evaluation begins.
+Type checking resolves the named implementation owner separately from each
+member's explicit receiver and applies the same address conversion as ordinary
+method calls. Checked bindings record each operation's receiver capture.
+HIR represents implicit receiver addresses as AddressOf expressions and marks
+value snapshots needed when an entry also supplies pointer receivers.
+MIR evaluates each entry once under the outer environment, creates its value
+snapshots before evaluating the next entry, and assigns each operation an
+explicit receiver operand. All bindings become active together before body
+evaluation begins. LLVM dispatch consumes these operands without inferring
+receiver conversions from types or source spelling.
 A provider supplied by a caller is represented by an effect-context
 requirement. Each effect binding has its own masking identity even when one
 entry provides several effects.

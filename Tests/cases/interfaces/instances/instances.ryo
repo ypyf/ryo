@@ -78,16 +78,16 @@ test "known interface arguments select the unique inference candidate" {
     testing.expect_eq(Witness[bool]{}, witness);
 }
 
-type PointerRead interface { pointer_read(self) i32; }
-instance PointerRead for *i32 {
+type PointerRead interface { pointer_read(*self) i32; }
+instance PointerRead for i32 {
     func pointer_read(self *i32) i32 { return *self; }
 }
-func pointer_read[T: PointerRead](value T) i32 { return value.pointer_read(); }
-test "interface instances preserve pointer target identity" {
+func pointer_read[T: PointerRead](value *T) i32 { return value.pointer_read(); }
+test "interface instances use explicitly declared pointer receivers" {
     var value i32 = 8;
     testing.expect_eq(8, (&value).pointer_read());
     testing.expect_eq(8, pointer_read(&value));
-    testing.expect_eq(8, PointerRead(*i32).pointer_read(&value));
+    testing.expect_eq(8, PointerRead(i32).pointer_read(&value));
 }
 
 type Choose interface { choose(self, other Self) Self; }

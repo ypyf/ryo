@@ -1,0 +1,146 @@
+import "std/testing";
+
+type Count effect { next() i64; }
+type Counter struct { value i64 }
+type CounterPointer = *Counter;
+effect Count for Counter {
+    func next(state *Self) i64 {
+        state.value += 1;
+        return state.value;
+    }
+}
+
+test "pointer receivers update installed locations and explicit pointers" {
+    counter := Counter{value: 10};
+    {
+        testing.expect_eq(11, Count.next());
+        testing.expect_eq(12, Count.next());
+    } with counter;
+    testing.expect_eq(12, counter.value);
+    testing.expect_eq(13, Count.next() with &counter);
+    testing.expect_eq(13, counter.value);
+    var pointer CounterPointer = &counter;
+    testing.expect_eq(14, Count.next() with pointer);
+    testing.expect_eq(14, counter.value);
+    testing.expect_eq(1, Count.next() with &Counter{value: 0});
+    other := Counter{value: 30};
+    testing.expect_eq(31, Count.next() with other);
+    testing.expect_eq(14, counter.value);
+}
+
+type Controlled struct { value i64 }
+effect Count for Controlled {
+    control next(state *Controlled) {
+        state.value += 1;
+        result := resume(state.value);
+        state.value += 10;
+        return result + 1;
+    }
+}
+
+test "control pointer receivers retain their original storage across resume" {
+    counter := Controlled{value: 5};
+    result := (Count.next() * 2) with counter;
+    testing.expect_eq(13, result);
+    testing.expect_eq(16, counter.value);
+}
+
+type Read[T] effect { read() T; }
+type Box[T] struct { value T }
+effect Read[T] for Box[T] {
+    func read(self *Self) T { return self.value; }
+}
+func read_box[T](box *Box[T]) T { return Read[T].read() with box; }
+
+test "generic owners retain identity with pointer receivers" {
+    box := Box{value: 42};
+    testing.expect_eq(42, Read[i32].read() with box);
+    testing.expect_eq(42, read_box(&box));
+    text := Box{value: "hello"};
+    testing.expect_eq("hello", read_box(&text));
+}
+
+type Observe effect { initial() i64; }
+effect Observe for Counter {
+    func initial(self Counter) i64 { return self.value; }
+}
+type Mixed effect { initial() i64; next() i64; }
+effect Mixed for Counter {
+    func initial(self Counter) i64 { return self.value; }
+    func next(self *Counter) i64 {
+        self.value += 1;
+        return self.value;
+    }
+}
+
+test "value receivers snapshot values while pointer receivers retain locations" {
+    counter := Counter{value: 4};
+    {
+        testing.expect_eq(5, Count.next());
+        testing.expect_eq(4, Observe.initial());
+        testing.expect_eq(6, Mixed.next());
+        testing.expect_eq(4, Mixed.initial());
+    } with counter;
+    testing.expect_eq(6, counter.value);
+    {
+        counter.value = 20;
+        testing.expect_eq(6, Observe.initial());
+    } with counter;
+    testing.expect_eq(20, counter.value);
+}
+
+func next_index(index *usize) usize {
+    old := *index;
+    *index += 1;
+    return old;
+}
+type Other struct {}
+func change(counter *Counter) Other {
+    counter.value = 30;
+    return Other{};
+}
+
+test "handler locations are evaluated once and snapshots precede later entries" {
+    counters := [2]Counter{Counter{value: 1}, Counter{value: 10}};
+    var index usize = 0;
+    {
+        testing.expect_eq(1, Observe.initial());
+        testing.expect_eq(31, Count.next());
+        testing.expect_eq(32, Count.next());
+    } with { counters[next_index(&index)], change(&counters[0]) };
+    testing.expect_eq(1, index);
+    testing.expect_eq(32, counters[0].value);
+    testing.expect_eq(10, counters[1].value);
+}
+
+type Forward struct { calls i64 }
+effect Count for Forward {
+    control next(self *Forward) uses [Count] {
+        self.calls += 1;
+        return resume(Count.next() + 10);
+    }
+}
+
+test "pointer receivers preserve masking and forwarding to outer bindings" {
+    outer := Counter{value: 1};
+    inner := Forward{calls: 0};
+    result := { Count.next() with inner; } with outer;
+    testing.expect_eq(12, result);
+    testing.expect_eq(2, outer.value);
+    testing.expect_eq(1, inner.calls);
+}
+
+type AbortCounter struct { calls i64 }
+effect Count for AbortCounter {
+    control next(self *Self) {
+        self.calls += 1;
+        return 40;
+    }
+}
+
+test "abandonment preserves mutations through pointer receivers" {
+    counter := AbortCounter{calls: 0};
+    result := { Count.next(); panic(); } with counter;
+    testing.expect_eq(40, result);
+    testing.expect_eq(1, counter.calls);
+}

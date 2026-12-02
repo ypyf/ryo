@@ -2283,19 +2283,16 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                 builder_.CreateStore(boundary, found->second);
             auto *handle_result = handle_results_.at(scope);
 
-            for (const auto &binding : instruction.handler_bindings) {
-                if (binding.entry >= instruction.operands.size())
-                    continue;
-                const auto provider_value = instruction.operands[binding.entry];
-                if (!value_type_ids_.contains(provider_value))
-                    continue;
-                const auto provider_type = value_type_ids_.at(provider_value);
-                auto *provider_storage = create_alloca(storage_type(provider_type),
-                    module_.getDataLayout().getABITypeAlign(storage_type(provider_type)).value(),
+            std::vector<Value *> providers;
+            for (const auto value : instruction.operands) {
+                const auto type = value_type_ids_.at(value);
+                auto *storage = create_alloca(storage_type(type),
+                    module_.getDataLayout().getABITypeAlign(storage_type(type)).value(),
                     "effect.handler.value");
-                builder_.CreateStore(
-                    coerce(typed_value(provider_value, provider_type), storage_type(provider_type)),
-                    provider_storage);
+                builder_.CreateStore(coerce(typed_value(value, type), storage_type(type)), storage);
+                providers.push_back(storage);
+            }
+            for (const auto &binding : instruction.handler_bindings) {
                 for (const auto &operation : binding.operations) {
                     const auto slot = dispatch_slot(
                         binding.effect_type, operation.name, operation.operation_arguments);
@@ -2343,7 +2340,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                         continuation_functions_.at(current_mir_->id), completion_function);
                     assert(completion != nullptr);
                     builder_.CreateStore(continuation_site(*completion), completion_site);
-                    builder_.CreateStore(provider_storage, receiver_field);
+                    builder_.CreateStore(providers[operation.entry], receiver_field);
                     builder_.CreateStore(wrapper, operation_field);
                     builder_.CreateStore(parent_entry, parent_field);
                     builder_.CreateStore(boundary, scope_field);

@@ -85,6 +85,9 @@ private:
     };
 
     struct HandlerScope {
+        const Expr *expression = nullptr;
+        std::size_t file = 0;
+        std::vector<bool> addressable;
         std::vector<HIRType> entries;
         std::shared_ptr<CheckedHandlerScope> checked;
         std::optional<HIRType> result;
@@ -145,6 +148,7 @@ private:
     [[nodiscard]] MemberKey member_key(const HIRType &receiver, std::string_view name) const;
     void collect_methods();
     void validate_instances();
+    bool receiver_needs_address(const HIRType &parameter, const HIRType &argument, bool location);
     void collect_effect_implementations();
     void validate_effect_implementations();
     std::optional<std::vector<GenericArgument>> match_effect_implementation(

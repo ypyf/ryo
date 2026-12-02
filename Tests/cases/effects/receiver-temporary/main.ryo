@@ -1,0 +1,13 @@
+type Count effect { next() i64; }
+type Counter struct { value i64 }
+effect Count for Counter {
+    func next(self *Counter) i64 { self.value += 1; return self.value; }
+}
+test "pointer receivers require an addressable handler entry" {
+    Count.next() with Counter{value: 0};
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "handler entry does not match the explicit receiver of `next`"
+// DIAGNOSTIC-COUNT: 1

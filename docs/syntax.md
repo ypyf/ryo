@@ -243,12 +243,12 @@ method_decl     ::= "func" method_owner "." identifier
                     "(" [ parameter_list ] ")" [ return_type ]
                     [ "uses" effect_set ] block
 method_owner    ::= identifier [ "[" identifier { "," identifier } [ "," ] "]" ]
-instance_decl   ::= "instance" named_type "for" type_expr
+instance_decl   ::= "instance" named_type "for" named_type
                     "{" { instance_method } "}"
 instance_method ::= [ "private" ] "func" identifier [ type_params ]
                     "(" [ parameter_list ] ")" [ return_type ]
                     [ "uses" effect_set ] block
-effect_impl_decl ::= "effect" named_type "for" type_expr
+effect_impl_decl ::= "effect" named_type "for" named_type
                      "{" effect_impl_member { effect_impl_member } "}"
 effect_impl_member ::= function_decl | control_decl
 control_decl    ::= "control" identifier [ type_params ]
@@ -273,7 +273,9 @@ A Type-owned method is a top-level declaration written
 written `func method(...) { ... }`; each method obtains its owner from the
 instance declaration. An empty interface instance has an empty body, as in
 `instance Marker for Foo {}`. The interface may have generic arguments, and
-both the interface and target type may use module qualification.
+both the interface and target type may use module qualification. The target
+names the implementation owner; member parameters explicitly declare value
+or pointer receivers.
 
 A Type-owned method on a parameterized type binds one identifier per owner
 parameter, in order, as in `func Box[T].get(...)`. The identifiers bind the
@@ -312,9 +314,12 @@ type. The forms `self T` and `self *T` are ordinary explicitly typed
 parameters; `Self` adds no implicit method parameter.
 An effect implementation is declared as `effect E for T { ... }`. Its members
 use ordinary `function_decl` syntax or `control name(...) { ... }`. Both forms
-write the receiver as their first explicit parameter; `Self` denotes `T` in
-these definitions. A `func` implementation retains ordinary function-return
-semantics and is adapted to resume automatically when invoked by effect
+write the receiver as their first explicit parameter, using `self T` or
+`self *T` (or another parameter name); `Self` denotes the named owner `T`.
+An addressable `with` entry may supply a pointer receiver through the same
+implicit address conversion as an ordinary method call. This conversion is
+resolved during type checking. A `func` implementation retains ordinary
+function-return semantics and is adapted to resume automatically when invoked by effect
 dispatch. This adaptation is semantic shorthand, established after name and
 type resolution. A `control` implementation may explicitly use `resume`, has
 no written result type, and may declare a `uses` bound. A function definition
