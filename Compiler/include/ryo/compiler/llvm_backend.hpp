@@ -221,6 +221,7 @@ private:
     Value *continuation_site(const MirContinuationPoint &point);
 
     void propagate_suspension();
+    void route_suspension();
 
     const MirProgram &program_;
 

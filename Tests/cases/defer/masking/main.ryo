@@ -1,0 +1,21 @@
+// RUN: run --opt-level=0
+// STDOUT-EXACT: "10\n20\n30\n"
+// RUN: run --opt-level=3
+// STDOUT-EXACT: "10\n20\n30\n"
+type Log effect { write(value i64); }
+type Inner struct {}
+type Outer struct {}
+effect Log for Outer { func write(self Outer, value i64) { print(value); } }
+effect Log for Inner {
+    control write(self Inner, value i64) uses [Log] {
+        defer Log.write(20);
+        Log.write(value);
+        return resume();
+    }
+}
+func main() {
+    {
+        { Log.write(10); } with Inner{};
+        print(30);
+    } with Outer{};
+}

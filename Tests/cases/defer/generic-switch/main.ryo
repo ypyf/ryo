@@ -1,0 +1,20 @@
+// RUN: run --opt-level=0
+// STDOUT-EXACT: "11\n12\n20\n30\n"
+// RUN: run --opt-level=3
+// STDOUT-EXACT: "11\n12\n20\n30\n"
+type Choice enum { First, Second, }
+func show[T](value T) { print(value); }
+func work[T](value T, choice Choice) {
+    defer show(value);
+    switch choice {
+        case Choice.First:
+            defer show(11);
+        case Choice.Second:
+            defer show(99);
+    }
+    print(12);
+}
+func main() {
+    work(20, Choice.First);
+    print(30);
+}

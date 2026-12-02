@@ -1,0 +1,17 @@
+// RUN: run --opt-level=0
+// STDOUT-EXACT: "1\n3\n7\n"
+// RUN: run --opt-level=3
+// STDOUT-EXACT: "1\n3\n7\n"
+type Stop effect { value() i64; }
+type Provider struct {}
+effect Stop for Provider { control value(self Provider) { return 7; } }
+func first() i64 { print(1); return 1; }
+func call(a i64, b i64) { print(100); }
+func main() {
+    result := {
+        defer print(3);
+        defer call(first(), Stop.value());
+        9;
+    } with Provider{};
+    print(result);
+}

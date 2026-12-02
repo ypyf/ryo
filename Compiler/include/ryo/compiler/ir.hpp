@@ -99,6 +99,8 @@ enum class HIRStatementKind {
     Local,
     Assignment,
     Expression,
+    Defer,
+    Block,
     If,
     While,
     Switch,
@@ -318,6 +320,8 @@ struct MirSlot {
 };
 
 enum class MirOpcode {
+    CleanupTest,
+    CleanupEnter,
     Constant,
     Read,
     Initialize,
@@ -379,6 +383,7 @@ enum class MirTerminatorKind {
     Switch,
     Panic,
     Return,
+    Unwind,
     Abort,
     Unreachable,
 };
@@ -448,6 +453,12 @@ struct MirScope {
     std::optional<ScopeId> parent;
 };
 
+struct MirCleanup {
+    SlotId pending = 0;
+    ScopeId scope = 0;
+    std::vector<NodeId> handlers;
+};
+
 struct MirFunction {
     FunctionId id = 0;
     DeclarationId declaration = 0;
@@ -473,6 +484,11 @@ struct MirFunction {
     std::vector<MirBlock> blocks;
     std::vector<MirPointerFact> pointer_facts;
     std::vector<MirContinuationPoint> continuation_points;
+    std::vector<MirCleanup> cleanups;
+    std::optional<BlockId> unwind_entry;
+    std::optional<SlotId> unwind_target;
+    std::optional<SlotId> unwind_result;
+    std::optional<SlotId> unwind_result_size;
 };
 
 struct MirProgram {

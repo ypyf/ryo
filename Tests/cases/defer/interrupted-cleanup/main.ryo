@@ -1,0 +1,28 @@
+// RUN: run --opt-level=0
+// STDOUT-EXACT: "1\n2\n3\n8\n"
+// RUN: run --opt-level=3
+// STDOUT-EXACT: "1\n2\n3\n8\n"
+type Stop effect { stop(); }
+type OuterStop effect { stop(); }
+type Provider struct {}
+effect Stop for Provider { control stop(self Provider) { return 7; } }
+type Outer struct {}
+effect OuterStop for Outer { control stop(self Outer) { return 8; } }
+func interrupt() uses [OuterStop] {
+    print(1);
+    OuterStop.stop();
+    print(100);
+}
+func work() i64 uses [Stop, OuterStop] {
+    defer print(2);
+    defer interrupt();
+    Stop.stop();
+    return 9;
+}
+func main() {
+    value := {
+        defer print(3);
+        work() with Provider{};
+    } with Outer{};
+    print(value);
+}

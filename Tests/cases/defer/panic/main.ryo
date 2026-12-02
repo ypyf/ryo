@@ -1,0 +1,9 @@
+// RUN: build
+// RUN: execute
+// EXIT: failure
+// STDOUT-EXACT: "1\n"
+func main() {
+    defer print(2);
+    print(1);
+    panic();
+}

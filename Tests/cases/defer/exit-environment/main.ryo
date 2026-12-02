@@ -1,0 +1,20 @@
+// RUN: run --opt-level=0
+// STDOUT-EXACT: "101\n2\n3\n"
+// RUN: run --opt-level=3
+// STDOUT-EXACT: "101\n2\n3\n"
+type Log effect { write(value i64); }
+type Logger struct { offset i64, }
+effect Log for Logger {
+    func write(self Logger, value i64) { print(self.offset + value); }
+}
+func work() uses [Log] {
+    defer Log.write(2);
+    {
+        defer Log.write(1);
+        return;
+    } with Logger{offset: 100};
+}
+func main() {
+    { work(); } with Logger{offset: 0};
+    print(3);
+}

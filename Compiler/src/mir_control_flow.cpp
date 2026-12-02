@@ -28,6 +28,17 @@ MirControlFlow::MirControlFlow(const MirFunction &function)
         if (block.terminator)
             for (const auto &successor : block.terminator->successors)
                 edge(block.id, successor.target);
+        if (function.unwind_entry)
+            for (const auto &instruction : block.instructions)
+                if (instruction.opcode == MirOpcode::Call
+                    || instruction.opcode == MirOpcode::Perform
+                    || instruction.opcode == MirOpcode::Resume)
+                    edge(block.id, *function.unwind_entry);
+        if (block.terminator && block.terminator->kind == MirTerminatorKind::Unwind)
+            for (const auto &end : function.blocks)
+                for (const auto &instruction : end.instructions)
+                    if (instruction.opcode == MirOpcode::HandleEnd)
+                        edge(block.id, end.id);
         for (const auto &instruction : block.instructions)
             if (instruction.opcode == MirOpcode::HandleEnd && instruction.handler_scope)
                 if (const auto begin = begins.find(*instruction.handler_scope);

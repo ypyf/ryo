@@ -1,0 +1,4 @@
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "defer requires an executable call"
+func main() { defer i64(1); }

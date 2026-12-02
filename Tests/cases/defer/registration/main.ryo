@@ -1,0 +1,19 @@
+// RUN: run --opt-level=0
+// STDOUT-EXACT: "1\n2\n3\n12\n4\n"
+// RUN: run --opt-level=3
+// STDOUT-EXACT: "1\n2\n3\n12\n4\n"
+func argument(x i64) i64 { print(x); return x; }
+func combine(a i64, b i64) { print(a * 10 + b); }
+func change(value *i64) { *value = 99; }
+func result() i64 {
+    var value i64 = 4;
+    defer change(&value);
+    return value;
+}
+func main() {
+    {
+        defer combine(argument(1), argument(2));
+        print(3);
+    }
+    print(result());
+}

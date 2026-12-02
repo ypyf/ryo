@@ -1,0 +1,14 @@
+// RUN: run --opt-level=0
+// STDOUT-EXACT: "2\n1\n3\n0\n"
+// RUN: run --opt-level=3
+// STDOUT-EXACT: "2\n1\n3\n0\n"
+func main() {
+    defer print(0);
+    {
+        defer print(1);
+        {
+            defer print(2);
+        }
+    }
+    print(3);
+}

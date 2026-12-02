@@ -104,6 +104,9 @@ Array representation, inferred-length syntax, initialization, indexing,
 `.len`, and array-specific constant requirements are specified in
 [Fixed-Size Arrays](fixed-arrays.md).
 
+Deferred calls use ordinary argument-passing rules at registration and execute
+on lexical scope exit, as specified in [Defer](defer.md).
+
 ## Type Inference
 
 Inference is local to an expression and its enclosing statement. Operand

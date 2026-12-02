@@ -1219,6 +1219,45 @@ remains unhandled.
 temporary that remains live through printing.
 Its result type is fixed by [Print](print.md).
 
+#### Deferred Calls
+
+The parser retains `defer` as a statement with its written expression. Name
+resolution and type checking resolve the call, receiver conversions, generic
+arguments, and argument types using ordinary call rules. Constructors,
+conversions, and Resume are invalid deferred targets. Registration checks
+operand effects; the invocation bound is checked in the owning scope's exit
+environment with the existing contextual handler checks. Every possible exit
+context must satisfy the bound, and unhandled requirements are unioned.
+
+HIR Defer retains the resolved executable operation and typed operand
+expressions. MIR lowering evaluates those operands at registration and saves
+them in invocation storage. Each registration has a pending bit, its lexical
+scope identity, and the enclosing handler-region identities. The bit becomes
+true only after all operands finish evaluation. Loop-body exits consume each
+iteration's registration before the next iteration can register again.
+
+Normal exit edges invoke pending calls in reverse order after establishing any
+result value. CleanupEnter restores handler environments crossed before reaching
+the registration's owning scope. Each pending bit is cleared before invoking
+its saved call. Calls retain ordinary Call, Perform, Print, or Panic semantics.
+
+Each function with defers has a completion-unwind entry. CleanupTest combines
+the pending bit with the dynamic transfer target: a local handling boundary
+exits only registrations inside that boundary; a transfer out of the function
+exits all remaining registrations. The Unwind terminator resumes completion
+routing after those calls. Cleanup operand storage belongs to the invocation
+frame while its pending lifetime belongs to the source scope; referenced user
+storage retains its ordinary lifetime obligations.
+
+Continuation callbacks share registration storage with the original invocation.
+Completion targets and payload storage remain available while cleanup calls
+suspend. A new abandonment replaces the pending transfer, preserves remaining
+registrations, and bypasses consumed calls. CFG analyses include exceptional
+edges to cleanup and handler completion entries. LLVM consumes these resolved
+operations and scope identities without inspecting source syntax. Panic bypasses
+cleanup routing. A Never result alone does not justify LLVM `noreturn` for a
+handler or resumable function: its native ABI can return a completion transfer.
+
 #### Panic
 
 `panic()` becomes the HIR `Panic` operation with result type Never. It has no arguments and no normal result.
@@ -1231,6 +1270,8 @@ HIR statements contain semantic operands and structured bodies:
 Local(name, declaration, initializer)
 Assign(destination_location, value)
 Expression(value)
+Block(body)
+Defer(checked_call)
 If(condition, then_body, else_body)
 While(condition, body)
 Switch(value, cases)
@@ -1792,8 +1833,8 @@ and slice payloads retain their referent obligations when their descriptors
 are copied into completion records.
 
 Frame lifetime ends occur on each actual exit, including forwarding and
-completion paths that bypass Resume. Ending a frame lifetime does not call
-user cleanup operations.
+completion paths that bypass Resume. Deferred calls execute before the
+corresponding exited source scopes and frame storage become invalid.
 
 #### Prepared Output
 

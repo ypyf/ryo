@@ -47,6 +47,7 @@ namespace {
         "switch",
         "case",
         "return",
+        "defer",
         "var",
         "true",
         "false",
