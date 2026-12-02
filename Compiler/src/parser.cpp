@@ -980,6 +980,27 @@ private:
 
     std::optional<StmtPtr> parse_statement()
     {
+        if (at("{")) {
+            const auto start = current();
+            auto body = parse_block();
+            if (!body)
+                return std::nullopt;
+            auto statement = std::make_unique<Stmt>();
+            if (consume("with")) {
+                statement->expression = std::make_unique<Expr>();
+                auto &handle = *statement->expression;
+                handle.kind = Expr::Kind::Handle;
+                handle.body = std::move(*body);
+                if (!parse_handler_values(handle) || !expect(";"))
+                    return std::nullopt;
+                handle.span = span_from(start);
+            } else {
+                statement->kind = Stmt::Kind::Block;
+                statement->body = std::move(*body);
+            }
+            statement->span = span_from(start);
+            return statement;
+        }
         if (at("if")) {
             auto statement = parse_if_statement();
             if (!statement.has_value())
@@ -1017,6 +1038,17 @@ private:
             }
             auto statement = std::make_unique<Stmt>();
             statement->kind = Stmt::Kind::Continue;
+            statement->span = span_from(start);
+            return statement;
+        }
+        if (at("defer")) {
+            const auto start = current();
+            consume("defer");
+            auto statement = std::make_unique<Stmt>();
+            statement->kind = Stmt::Kind::Defer;
+            statement->expression = parse_expression();
+            if (!statement->expression || !expect(";"))
+                return std::nullopt;
             statement->span = span_from(start);
             return statement;
         }

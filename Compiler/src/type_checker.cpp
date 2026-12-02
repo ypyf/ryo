@@ -2597,6 +2597,24 @@ void TypeChecker::check_statement(const Stmt &statement)
         }
         break;
     }
+    case Stmt::Kind::Block:
+        check_block(statement.body, true);
+        break;
+    case Stmt::Kind::Defer: {
+        const auto &call = *statement.expression;
+        infer_expression(call);
+        const auto resolved = facts_.resolved_expressions.find(
+            call.children.empty() ? &call : &call.children.front()->reference());
+        const bool function = resolved != facts_.resolved_expressions.end()
+            && (resolved->second.function || resolved->second.requirement);
+        const bool builtin = call.kind == Expr::Kind::Call && !call.children.empty()
+            && call.children.front()->kind == Expr::Kind::Name
+            && (call.children.front()->value == "print" || call.children.front()->value == "panic");
+        if (call.kind != Expr::Kind::Call
+            || (!function && !builtin && !facts_.effect_calls.contains(&call)))
+            report(current_file_, "defer requires an executable call", call.span);
+        break;
+    }
     case Stmt::Kind::Expression:
         infer_expression(*statement.expression);
         break;
@@ -2662,6 +2680,18 @@ void TypeChecker::check_statement(const Stmt &statement)
             }
         }
         return false;
+    case Stmt::Kind::Block:
+        return block_can_fall_through(statement.body);
+    case Stmt::Kind::Defer:
+        // The deferred invocation does not execute at registration.
+        for (std::size_t i = 1; i < statement.expression->children.size(); ++i) {
+            const auto found
+                = facts_.expression_types.find(statement.expression->children[i].get());
+            if (found != facts_.expression_types.end()
+                && type_table_.records[found->second].kind == HIRType::Kind::Never)
+                return false;
+        }
+        return true;
     case Stmt::Kind::While:
     case Stmt::Kind::Local:
     case Stmt::Kind::Assignment:

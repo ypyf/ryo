@@ -19,6 +19,12 @@ Repository test organization and execution are documented in
   prerequisite-instance validation and transitive bound propagation,
   equal-priority method owner selection, and static specialization of calls
   through interface constraints.
+- Lexical-block `defer` for supported direct function, method, generic,
+  effect-operation, print, and panic calls. Operands are saved at registration;
+  scope exits and continuation abandonment consume pending calls in LIFO order.
+  Tests cover loop exits, nested handlers, resumption, interrupted cleanup,
+  argument evaluation, and panic. Function-value calls remain subject to the
+  compiler's ordinary indirect-call implementation coverage.
 - Typed HIR construction and HIR verification.
 - MIR construction with CFG blocks, Slots, typed instructions, terminators, loop edges, switch edges, and source spans.
 - Effect declarations, effect inference and bounds, lexical `with` provider

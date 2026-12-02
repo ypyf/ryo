@@ -1,0 +1,25 @@
+// RUN: run --opt-level=0
+// STDOUT-EXACT: "1\n2\n3\n4\n5\n6\n"
+// RUN: run --opt-level=3
+// STDOUT-EXACT: "1\n2\n3\n4\n5\n6\n"
+type Ask effect { value() i64; }
+type Provider struct {}
+effect Ask for Provider {
+    control value(self Provider) {
+        defer print(5);
+        print(1);
+        value := resume(10);
+        print(4);
+        return value;
+    }
+}
+func work() i64 uses [Ask] {
+    defer print(3);
+    value := Ask.value();
+    print(2);
+    return value;
+}
+func main() {
+    value := work() with Provider{};
+    print(6);
+}

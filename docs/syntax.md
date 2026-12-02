@@ -66,7 +66,7 @@ Reserved keywords are:
 
 ```text
 import as from private type struct enum interface instance for effect func if else while break continue switch case test
-return var true false nil mut control with resume uses Self extern
+return var true false nil mut control with resume uses Self extern defer
 ```
 
 `&`, `*`, `:=`, `=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `+`, `-`, `!`, `~`, `/`, `%`, `<<`, `>>`, `|`, `^`, `:`, `.`, `...`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
@@ -386,12 +386,15 @@ statement          ::= local_decl ";"
                      | var_decl ";"
                      | assignment ";"
                      | expression ";"
+                     | defer_stmt
+                     | block
                      | if_stmt
                      | while_stmt
                      | switch_stmt
                      | "break" ";"
                      | "continue" ";"
                      | return_stmt ";"
+defer_stmt         ::= "defer" expression ";"
 local_decl         ::= identifier ":=" expression
 var_decl           ::= "var" identifier type_expr [ "=" expression ]
                      | "var" identifier "=" expression
@@ -407,6 +410,12 @@ enum_pattern       ::= enum_variant_ref
                         [ "(" ( identifier | "_" ) ")" ]
 enum_variant_ref   ::= named_type "." identifier | identifier
 ```
+
+A standalone block introduces a lexical scope and ends at its closing `}`.
+`defer` requires a call expression after removing grouping parentheses. Name
+resolution and type checking establish whether that expression denotes an
+executable call. Deferred calls are primitive statements, with registration
+and scope-exit semantics defined in [Defer](defer.md).
 
 The grammar has no `default` case or fallthrough statement. Patterns are not
 general expressions.

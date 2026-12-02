@@ -1,0 +1,27 @@
+// RUN: run --opt-level=0
+// STDOUT-EXACT: "3\n2\n1\n7\n0\n"
+// RUN: run --opt-level=3
+// STDOUT-EXACT: "3\n2\n1\n7\n0\n"
+type Stop effect { stop(); }
+type Recover struct {}
+effect Stop for Recover {
+    control stop(self Recover) { return 7; }
+}
+func leaf() uses [Stop] {
+    defer print(3);
+    Stop.stop();
+    print(100);
+}
+func middle() uses [Stop] {
+    defer print(2);
+    leaf();
+}
+func main() {
+    defer print(0);
+    value := {
+        defer print(1);
+        middle();
+        9;
+    } with Recover{};
+    print(value);
+}

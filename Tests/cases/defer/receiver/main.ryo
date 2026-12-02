@@ -1,0 +1,13 @@
+// RUN: run --opt-level=0
+// STDOUT-EXACT: "23\n13\n"
+// RUN: run --opt-level=3
+// STDOUT-EXACT: "23\n13\n"
+type Item struct { value i64, }
+func Item.show(self Item, x i64) { print(self.value + x); }
+func Item.show_ptr(self *Item, x i64) { print(self.value + x); }
+func main() {
+    item := Item{value: 10};
+    defer item.show(3);
+    defer item.show_ptr(3);
+    item.value = 20;
+}

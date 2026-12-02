@@ -1026,7 +1026,8 @@ Function *LlvmBackend::declare_function(const MirFunction &function)
             abi.external ? GlobalValue::ExternalLinkage : GlobalValue::InternalLinkage,
             abi.external ? *function.external_symbol : "ryo_fn_" + std::to_string(function.id),
             module_);
-    if (program_.types.records[function.return_type].kind == HIRType::Kind::Never)
+    if (program_.types.records[function.return_type].kind == HIRType::Kind::Never
+        && !function.has_continuation && !function.is_handler)
         llvm_function->addFnAttr(Attribute::NoReturn);
     unsigned parameter_index = 0;
     if (abi.has_sret) {
@@ -1897,6 +1898,65 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         return value(id, value_type_ids_.at(id));
     };
     switch (instruction.opcode) {
+    case MirOpcode::CleanupEnter: {
+        const auto &cleanup
+            = *std::find_if(current_mir_->cleanups.begin(), current_mir_->cleanups.end(),
+                [&](const auto &item) { return item.pending == instruction.slots.front(); });
+        if (effect_dispatch_context_type_ == nullptr || handle_context_slots_.empty())
+            break;
+        auto *pointer = PointerType::getUnqual(context_);
+        auto *search = BasicBlock::Create(context_, "cleanup.context.search", current_function_);
+        auto *inspect = BasicBlock::Create(context_, "cleanup.context.inspect", current_function_);
+        auto *done = BasicBlock::Create(context_, "cleanup.context.ready", current_function_);
+        builder_.CreateBr(search);
+        builder_.SetInsertPoint(search);
+        auto *context = builder_.CreateLoad(pointer, effect_context_slot_);
+        builder_.CreateCondBr(
+            builder_.CreateICmpEQ(context, ConstantPointerNull::get(pointer)), done, inspect);
+        builder_.SetInsertPoint(inspect);
+        auto *boundary = builder_.CreateLoad(
+            pointer, builder_.CreateStructGEP(effect_dispatch_context_type_, context, 0));
+        for (const auto &[scope, slot] : handle_context_slots_) {
+            if (std::ranges::find(cleanup.handlers, scope) != cleanup.handlers.end())
+                continue;
+            auto *local = builder_.CreateLoad(pointer, slot);
+            auto *matches = builder_.CreateAnd(
+                builder_.CreateICmpNE(local, ConstantPointerNull::get(pointer)),
+                builder_.CreateICmpEQ(boundary, local));
+            auto *restore
+                = BasicBlock::Create(context_, "cleanup.context.restore", current_function_);
+            auto *next = BasicBlock::Create(context_, "cleanup.context.next", current_function_);
+            builder_.CreateCondBr(matches, restore, next);
+            builder_.SetInsertPoint(restore);
+            builder_.CreateStore(builder_.CreateLoad(pointer, saved_effect_contexts_.at(scope)),
+                effect_context_slot_);
+            builder_.CreateBr(search);
+            builder_.SetInsertPoint(next);
+        }
+        builder_.CreateBr(done);
+        builder_.SetInsertPoint(done);
+        break;
+    }
+    case MirOpcode::CleanupTest: {
+        auto *pointer = PointerType::getUnqual(context_);
+        auto *target = builder_.CreateLoad(pointer, slots_.at(*current_mir_->unwind_target));
+        const auto &cleanup
+            = *std::find_if(current_mir_->cleanups.begin(), current_mir_->cleanups.end(),
+                [&](const auto &item) { return item.pending == instruction.slots.front(); });
+        Value *exited = builder_.getTrue();
+        for (const auto &[scope, slot] : handle_context_slots_) {
+            if (std::ranges::find(cleanup.handlers, scope) != cleanup.handlers.end())
+                continue;
+            auto *boundary = builder_.CreateLoad(pointer, slot);
+            auto *matches = builder_.CreateAnd(
+                builder_.CreateICmpNE(boundary, ConstantPointerNull::get(pointer)),
+                builder_.CreateICmpEQ(target, boundary));
+            exited = builder_.CreateAnd(exited, builder_.CreateNot(matches));
+        }
+        result = builder_.CreateAnd(
+            exited, builder_.CreateLoad(builder_.getInt1Ty(), slots_.at(cleanup.pending)));
+        break;
+    }
     case MirOpcode::Constant:
         result = constant(instruction.type, instruction.text, instruction.integer_value);
         break;
@@ -2565,9 +2625,17 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                     = BasicBlock::Create(context_, "effect.forward.suspension", current_function_);
                 builder_.CreateCondBr(same_scope, replace, forward);
                 builder_.SetInsertPoint(replace);
-                builder_.CreateMemCpy(current_function_->getArg(2), Align(1), handler_result,
-                    Align(1), handler_result_size);
-                builder_.CreateRetVoid();
+                if (current_mir_->unwind_entry) {
+                    builder_.CreateStore(scope, slots_.at(*current_mir_->unwind_target));
+                    builder_.CreateStore(handler_result, slots_.at(*current_mir_->unwind_result));
+                    builder_.CreateStore(
+                        handler_result_size, slots_.at(*current_mir_->unwind_result_size));
+                    builder_.CreateBr(blocks_.at(*current_mir_->unwind_entry));
+                } else {
+                    builder_.CreateMemCpy(current_function_->getArg(2), Align(1), handler_result,
+                        Align(1), handler_result_size);
+                    builder_.CreateRetVoid();
+                }
                 builder_.SetInsertPoint(forward);
             }
             builder_.CreateStore(
@@ -2805,6 +2873,33 @@ BasicBlock *LlvmBackend::continuation_edge(const MirEdge &edge)
 void LlvmBackend::lower_terminator(const MirTerminator &terminator)
 {
     switch (terminator.kind) {
+    case MirTerminatorKind::Unwind: {
+        auto *pointer = PointerType::getUnqual(context_);
+        auto *status_type = StructType::get(builder_.getInt1Ty(), pointer);
+        auto *target = builder_.CreateLoad(pointer, slots_.at(*current_mir_->unwind_target));
+        builder_.CreateStore(
+            builder_.getTrue(), builder_.CreateStructGEP(status_type, suspension_status_, 0));
+        builder_.CreateStore(target, builder_.CreateStructGEP(status_type, suspension_status_, 1));
+        if (lowering_continuation_) {
+            auto *result = builder_.CreateLoad(pointer, slots_.at(*current_mir_->unwind_result));
+            auto *matches
+                = builder_.CreateAnd(builder_.CreateICmpEQ(target, current_function_->getArg(3)),
+                    builder_.CreateICmpNE(result, ConstantPointerNull::get(pointer)));
+            auto *complete = BasicBlock::Create(context_, "cleanup.complete", current_function_);
+            auto *forward = BasicBlock::Create(context_, "cleanup.forward", current_function_);
+            builder_.CreateCondBr(matches, complete, forward);
+            builder_.SetInsertPoint(complete);
+            builder_.CreateMemCpy(current_function_->getArg(2), Align(1), result, Align(1),
+                builder_.CreateLoad(
+                    builder_.getInt64Ty(), slots_.at(*current_mir_->unwind_result_size)));
+            builder_.CreateStore(
+                builder_.getFalse(), builder_.CreateStructGEP(status_type, suspension_status_, 0));
+            builder_.CreateRetVoid();
+            builder_.SetInsertPoint(forward);
+        }
+        route_suspension();
+        break;
+    }
     case MirTerminatorKind::Return:
         if (lowering_continuation_) {
             auto *pointer = PointerType::getUnqual(context_);
@@ -3260,6 +3355,24 @@ void LlvmBackend::lower_continuation(const MirFunction &function)
 }
 
 void LlvmBackend::propagate_suspension()
+{
+    if (current_mir_->unwind_entry) {
+        auto *pointer = PointerType::getUnqual(context_);
+        auto *status_type = StructType::get(builder_.getInt1Ty(), pointer);
+        auto *target = builder_.CreateLoad(
+            pointer, builder_.CreateStructGEP(status_type, suspension_status_, 1));
+        builder_.CreateStore(target, slots_.at(*current_mir_->unwind_target));
+        builder_.CreateStore(
+            ConstantPointerNull::get(pointer), slots_.at(*current_mir_->unwind_result));
+        builder_.CreateStore(
+            builder_.getFalse(), builder_.CreateStructGEP(status_type, suspension_status_, 0));
+        builder_.CreateBr(blocks_.at(*current_mir_->unwind_entry));
+        return;
+    }
+    route_suspension();
+}
+
+void LlvmBackend::route_suspension()
 {
     auto *pointer = PointerType::getUnqual(context_);
     auto *status_type = StructType::get(Type::getInt1Ty(context_), pointer);

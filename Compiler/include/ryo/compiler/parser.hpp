@@ -113,6 +113,8 @@ struct Stmt {
         Local,
         Assignment,
         Expression,
+        Defer,
+        Block,
         If,
         While,
         Switch,

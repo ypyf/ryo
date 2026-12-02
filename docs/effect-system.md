@@ -383,8 +383,9 @@ transfer exits that expression without producing an R value. A suspended
 code after that resumption does not run. Abandonment at an outer handling
 boundary likewise skips any waiting handler computations inside the abandoned
 continuation. Internal handler environments are restored on transfers to
-surviving code, but no source cleanup or resource
-release is inserted. A `return` written in a `control` body
+surviving code. Exited lexical scopes run their pending deferred calls under
+[Defer](defer.md); suspended scopes retain their registrations. A `return`
+written in a `control` body
 still follows the handler-return and at-most-once rules above.
 
 ```ryo
@@ -656,11 +657,12 @@ discarded frames become invalid. Copying a pointer or slice descriptor does
 not extend the lifetime of its referent; the ordinary pointer validity rules
 still apply to results and forwarded error payloads.
 
-Abandonment restores the handler environment for surviving code and ends
-compiler-managed frame lifetimes. It does not call user cleanup, free heap
-objects, undo mutations, or run skipped statements. Code after `resume` is
-ordinary code, not a guaranteed cleanup action. Resource release must be
-expressed on the paths that execute it under the existing allocation rules.
+Abandonment runs the pending deferred calls of exited lexical scopes before
+ending their storage lifetimes, then completes the transfer to surviving code.
+Deferred calls follow [Defer](defer.md), including consumption before invocation
+and interruption by another effect transfer. Skipped ordinary statements,
+including code following an abandoned `resume`, remain skipped. Resource
+release requires explicit calls, which may be registered with `defer`.
 
 ## Effect contracts and calls
 

@@ -181,6 +181,7 @@ SDK remain external toolchain requirements.
 
 - [Syntax](docs/syntax.md) and [Semantics](docs/semantic.md) — the language reference.
 - [Effect System](docs/effect-system.md) — operations, handlers, and continuations.
+- [Defer](docs/defer.md) — saved calls, lexical scope exits, and abandonment.
 - [Interfaces](docs/interfaces.md) — static contracts and explicit instances.
 - [Allocation](docs/allocation.md) and [Pointers and Slices](docs/pointers-and-slices.md) — memory and storage.
 - [Modules](docs/modules.md) and [Standard Library](docs/standard-library.md) — organizing and reusing code.

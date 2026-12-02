@@ -1,0 +1,6 @@
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "effect"
+type Log effect { write(); }
+func restricted() uses [] { defer Log.write(); }
+func main() {}

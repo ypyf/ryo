@@ -52,6 +52,10 @@ const char *edge_text(MirEdgeKind kind)
 const char *opcode_text(MirOpcode opcode)
 {
     switch (opcode) {
+    case MirOpcode::CleanupEnter:
+        return "CleanupEnter";
+    case MirOpcode::CleanupTest:
+        return "CleanupTest";
     case MirOpcode::Constant:
         return "constant";
     case MirOpcode::Read:
@@ -107,6 +111,8 @@ const char *terminator_text(MirTerminatorKind kind)
         return "conditional-branch";
     case MirTerminatorKind::Switch:
         return "switch";
+    case MirTerminatorKind::Unwind:
+        return "Unwind";
     case MirTerminatorKind::Panic:
         return "panic";
     case MirTerminatorKind::Return:
@@ -154,6 +160,10 @@ const char *statement_kind_text(HIRStatementKind kind)
         return "Break";
     case HIRStatementKind::Continue:
         return "Continue";
+    case HIRStatementKind::Block:
+        return "Block";
+    case HIRStatementKind::Defer:
+        return "Defer";
     case HIRStatementKind::Return:
         return "Return";
     }
@@ -321,6 +331,7 @@ void dump_hir_statements(std::ostringstream &out, const HIRProgram &program,
         std::unordered_set<NodeId> visited;
         if (statement.expression.has_value()) {
             if (statement.kind == HIRStatementKind::Local
+                || statement.kind == HIRStatementKind::Defer
                 || statement.kind == HIRStatementKind::Return
                 || statement.kind == HIRStatementKind::Expression) {
                 out << indent << "  " << hir_pseudo_expression(program, *statement.expression);

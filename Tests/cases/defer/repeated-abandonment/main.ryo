@@ -1,0 +1,26 @@
+// RUN: run --opt-level=0
+// STDOUT-EXACT: "1\n2\n3\n4\n17\n"
+// RUN: run --opt-level=3
+// STDOUT-EXACT: "1\n2\n3\n4\n17\n"
+type Ask effect { value(which i64) i64; }
+type Provider struct {}
+effect Ask for Provider {
+    control value(self Provider, which i64) {
+        if which == 1 {
+            defer print(4);
+            result := resume(1);
+            print(3);
+            return result + 10;
+        }
+        return 7;
+    }
+}
+func main() {
+    result := {
+        defer print(2);
+        first := Ask.value(1);
+        defer print(1);
+        Ask.value(2);
+    } with Provider{};
+    print(result);
+}

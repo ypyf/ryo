@@ -258,6 +258,7 @@ public:
                         terminator.kind = MirTerminatorKind::Return;
                         terminator.span = last.span;
                         terminator.operands.push_back(value->id);
+                        cleanup_scopes(0);
                         mir_.blocks[current_].terminator = std::move(terminator);
                     }
                 }
@@ -281,8 +282,10 @@ public:
             terminator.kind
                 = has_predecessor ? MirTerminatorKind::Return : MirTerminatorKind::Unreachable;
             terminator.span = active_span_;
+            cleanup_scopes(0);
             mir_.blocks[current_].terminator = std::move(terminator);
         }
+        build_cleanup_unwind();
         return std::move(mir_);
     }
 
@@ -297,6 +300,7 @@ private:
     struct LoopTargets {
         BlockId condition = 0;
         BlockId exit = 0;
+        std::size_t scope_depth = 0;
     };
 
     struct ActiveHandler {
@@ -318,6 +322,138 @@ private:
     std::vector<std::vector<SlotId>> scopes_;
     std::vector<ScopeId> scope_ids_;
     bool repeated_expression_ = false;
+    std::unordered_map<ValueId, TypeId> value_types_;
+    struct DeferredCall {
+        MirInstruction call;
+        std::vector<SlotId> arguments;
+        bool panic = false;
+    };
+    std::vector<DeferredCall> deferred_calls_;
+    std::vector<NodeId> handler_ids_;
+
+    TypeId builtin_type(std::string_view name)
+    {
+        for (const auto &type : output_.types.records)
+            if (type.kind == HIRType::Kind::Named && type.name == name && type.layout)
+                return type.id;
+        std::abort();
+    }
+
+    void set_pending(SlotId slot, bool pending)
+    {
+        const auto value
+            = emit(MirOpcode::Constant, builtin_type("bool"), pending ? "true" : "false");
+        emit(MirOpcode::Initialize, builtin_type("bool"), { }, { value->id }, { }, slot, false);
+    }
+
+    void invoke_cleanup(std::size_t index, bool unwinding)
+    {
+        if (mir_.blocks[current_].terminator)
+            return;
+        const auto &cleanup = mir_.cleanups[index];
+        const auto test = unwinding
+            ? emit(MirOpcode::CleanupTest, builtin_type("bool"), { }, { }, { cleanup.pending })
+            : load_slot(cleanup.pending, false);
+        const auto run = new_block();
+        const auto next = new_block();
+        MirTerminator branch;
+        branch.kind = MirTerminatorKind::ConditionalBranch;
+        branch.span = active_span_;
+        branch.operands = { test->id };
+        branch.successors = { edge(run, MirEdgeKind::True), edge(next, MirEdgeKind::False) };
+        mir_.blocks[current_].terminator = std::move(branch);
+        current_ = run;
+        emit(MirOpcode::CleanupEnter, builtin_type("bool"), { }, { }, { cleanup.pending },
+            std::nullopt, false);
+        set_pending(cleanup.pending, false);
+        const auto &deferred = deferred_calls_[index];
+        if (deferred.panic) {
+            terminate_panic();
+        } else {
+            auto call = deferred.call;
+            call.id = next_instruction_++;
+            call.scope = scope_ids_.back();
+            call.operands.clear();
+            for (const auto slot : deferred.arguments)
+                call.operands.push_back(load_slot(slot, false)->id);
+            if (call.result) {
+                call.result = next_value_++;
+                value_types_.emplace(*call.result, call.type);
+            }
+            // Exit-time dispatch must respect the current dynamic masks.
+            call.static_handler.reset();
+            mir_.blocks[current_].instructions.push_back(std::move(call));
+            branch_to(next);
+        }
+        current_ = next;
+    }
+
+    void cleanup_scopes(std::size_t depth)
+    {
+        for (std::size_t i = mir_.cleanups.size(); i-- > 0;)
+            if (std::find(scope_ids_.begin() + static_cast<std::ptrdiff_t>(depth), scope_ids_.end(),
+                    mir_.cleanups[i].scope)
+                != scope_ids_.end())
+                invoke_cleanup(i, false);
+    }
+
+    void register_cleanup(NodeId expression)
+    {
+        const auto &source = program_.expressions[expression];
+        DeferredCall deferred;
+        deferred.panic = source.kind == HIRExpressionKind::Panic;
+        if (!deferred.panic) {
+            const auto result = lower_expression(expression, false, true);
+            if (!result)
+                return;
+            deferred.call = std::move(mir_.blocks[current_].instructions.back());
+            mir_.blocks[current_].instructions.pop_back();
+            if (deferred.call.opcode == MirOpcode::Print && !deferred.call.slots.empty()) {
+                const auto value = load_slot(deferred.call.slots.front(), false);
+                deferred.call.operands = { value->id };
+                deferred.call.slots.clear();
+            }
+            for (const auto operand : deferred.call.operands) {
+                const auto type = value_types_.at(operand);
+                const auto slot = temporary_slot(type);
+                mir_.slots[slot].scope = scope_ids_.front();
+                emit(MirOpcode::Initialize, type, { }, { operand }, { }, slot, false);
+                deferred.arguments.push_back(slot);
+            }
+        }
+        const auto pending = temporary_slot(builtin_type("bool"));
+        mir_.slots[pending].scope = scope_ids_.front();
+        mir_.cleanups.push_back({ pending, scope_ids_.back(), handler_ids_ });
+        deferred_calls_.push_back(std::move(deferred));
+        set_pending(pending, true);
+    }
+
+    void build_cleanup_unwind()
+    {
+        if (mir_.cleanups.empty())
+            return;
+        mir_.unwind_target = temporary_slot(pointer_type(builtin_type("bool")));
+        mir_.unwind_result = temporary_slot(pointer_type(builtin_type("bool")));
+        mir_.unwind_result_size = temporary_slot(builtin_type("usize"));
+        current_ = new_block();
+        mir_.unwind_entry = current_;
+        for (std::size_t i = mir_.cleanups.size(); i-- > 0;)
+            invoke_cleanup(i, true);
+        MirTerminator end;
+        end.kind = MirTerminatorKind::Unwind;
+        end.span = active_span_;
+        mir_.blocks[current_].terminator = std::move(end);
+        // Pending bits are shared by the original invocation and its callbacks.
+        const auto entry = current_;
+        current_ = new_block();
+        for (const auto &cleanup : mir_.cleanups)
+            set_pending(cleanup.pending, false);
+        auto initializers = std::move(mir_.blocks[current_].instructions);
+        mir_.blocks.pop_back();
+        auto &instructions = mir_.blocks.front().instructions;
+        instructions.insert(instructions.begin(), initializers.begin(), initializers.end());
+        current_ = entry;
+    }
 
     void enter_scope()
     {
@@ -330,6 +466,7 @@ private:
 
     void leave_scope()
     {
+        cleanup_scopes(scope_ids_.size() - 1);
         scope_ids_.pop_back();
         scopes_.pop_back();
     }
@@ -521,6 +658,7 @@ private:
             return std::nullopt;
         }
         instruction.result = next_value_++;
+        value_types_.emplace(*instruction.result, type);
         const Value result { *instruction.result, type,
             type < program_.types.records.size() ? category_for_type(type)
                                                  : HIRValueCategory::Value,
@@ -550,7 +688,7 @@ private:
         return value;
     }
 
-    std::optional<Value> lower_expression(NodeId expression_id, bool consume)
+    std::optional<Value> lower_expression(NodeId expression_id, bool consume, bool deferred = false)
     {
         if (expression_id >= program_.expressions.size()
             || mir_.blocks[current_].terminator.has_value()) {
@@ -584,6 +722,7 @@ private:
             mir_.blocks[current_].instructions.back().handler_bindings
                 = expression.handler_bindings;
             active_handlers_.push_back(std::move(handlers));
+            handler_ids_.push_back(expression.id);
             const auto body_block = new_block();
             branch_to(body_block);
             current_ = body_block;
@@ -610,6 +749,7 @@ private:
                     body = emit(MirOpcode::Constant, expression.type, "unit");
             }
             active_handlers_.pop_back();
+            handler_ids_.pop_back();
             handle_result_types_.pop_back();
             if (!body.has_value()) {
                 const auto boundary = new_block();
@@ -931,7 +1071,7 @@ private:
             mir_.blocks[current_].instructions.back().members = std::move(members);
         }
         (void)consume;
-        if (result.has_value() && result->category == HIRValueCategory::Never) {
+        if (result.has_value() && result->category == HIRValueCategory::Never && !deferred) {
             MirTerminator terminator;
             terminator.kind = MirTerminatorKind::Unreachable;
             terminator.span = active_span_;
@@ -963,6 +1103,14 @@ private:
     {
         SpanScope span_scope { active_span_, active_span_ };
         active_span_ = statement.span;
+        if (statement.kind == HIRStatementKind::Block) {
+            lower_statements(statement.body, true);
+            return;
+        }
+        if (statement.kind == HIRStatementKind::Defer && statement.expression) {
+            register_cleanup(*statement.expression);
+            return;
+        }
         if (statement.kind == HIRStatementKind::Local && statement.binding.has_value()) {
             const auto &binding = *statement.binding;
             const auto slot = make_slot(LocationRootKind::Local, binding.declaration, binding.type);
@@ -985,6 +1133,7 @@ private:
                     return;
                 terminator.operands.push_back(value->id);
             }
+            cleanup_scopes(0);
             mir_.blocks[current_].terminator = std::move(terminator);
             return;
         }
@@ -1049,7 +1198,7 @@ private:
             branch.operands.push_back(condition->id);
             branch.successors = { edge(body, MirEdgeKind::True), edge(exit, MirEdgeKind::False) };
             mir_.blocks[current_].terminator = std::move(branch);
-            loops_.push_back({ header, exit });
+            loops_.push_back({ header, exit, scope_ids_.size() });
             current_ = body;
             lower_statements(statement.body, true);
             branch_to(header, MirEdgeKind::LoopBack);
@@ -1106,6 +1255,7 @@ private:
         if ((statement.kind == HIRStatementKind::Break
                 || statement.kind == HIRStatementKind::Continue)
             && !loops_.empty()) {
+            cleanup_scopes(loops_.back().scope_depth);
             branch_to(statement.kind == HIRStatementKind::Break ? loops_.back().exit
                                                                 : loops_.back().condition,
                 statement.kind == HIRStatementKind::Break ? MirEdgeKind::Break
@@ -1728,6 +1878,8 @@ private:
             HIRStatement typed;
             typed.kind = source->kind == Stmt::Kind::Local ? HIRStatementKind::Local
                 : source->kind == Stmt::Kind::Assignment   ? HIRStatementKind::Assignment
+                : source->kind == Stmt::Kind::Block        ? HIRStatementKind::Block
+                : source->kind == Stmt::Kind::Defer        ? HIRStatementKind::Defer
                 : source->kind == Stmt::Kind::Expression   ? HIRStatementKind::Expression
                 : source->kind == Stmt::Kind::If           ? HIRStatementKind::If
                 : source->kind == Stmt::Kind::While        ? HIRStatementKind::While
@@ -1768,7 +1920,8 @@ private:
                 typed.binding = HIRParameter { declaration, source->name, type,
                     { current_file_, source->span.begin_offset, source->span.end_offset } };
             }
-            if ((source->kind == Stmt::Kind::If || source->kind == Stmt::Kind::While)
+            if ((source->kind == Stmt::Kind::If || source->kind == Stmt::Kind::While
+                    || source->kind == Stmt::Kind::Block)
                 && !source->pattern.has_value()) {
                 typed.body = build_statements(source->body, true);
                 typed.else_body = build_statements(source->else_body, true);
@@ -2602,6 +2755,18 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
             fail("HIR print has no valid operand");
         }
     }
+    for (const auto &statement : program.statements) {
+        if (statement.kind != HIRStatementKind::Defer)
+            continue;
+        if (!statement.expression || *statement.expression >= program.expressions.size()) {
+            fail("HIR defer requires a call expression");
+            continue;
+        }
+        const auto kind = program.expressions[*statement.expression].kind;
+        if (kind != HIRExpressionKind::Call && kind != HIRExpressionKind::Perform
+            && kind != HIRExpressionKind::Print && kind != HIRExpressionKind::Panic)
+            fail("HIR defer requires an executable call");
+    }
     for (const auto &function : program.functions) {
         if (!declaration_exists(function.declaration) || !type_exists(function.return_type)) {
             fail("HIR function has an invalid declaration or return type");
@@ -3032,6 +3197,25 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                 diagnose(
                     function.id, 0, slot.span, "MIR fresh storage must be an owned temporary root");
         }
+        const bool has_cleanup = !function.cleanups.empty();
+        if (has_cleanup != function.unwind_entry.has_value()
+            || has_cleanup != function.unwind_target.has_value()
+            || has_cleanup != function.unwind_result.has_value()
+            || has_cleanup != function.unwind_result_size.has_value())
+            diagnose(function.id, 0, { }, "MIR cleanup requires complete unwind state");
+        if (function.unwind_entry && !block_by_id(function, *function.unwind_entry))
+            diagnose(function.id, 0, { }, "MIR cleanup has an unknown unwind entry");
+        for (const auto slot :
+            { function.unwind_target, function.unwind_result, function.unwind_result_size })
+            if (slot && *slot >= function.slots.size())
+                diagnose(function.id, 0, { }, "MIR cleanup has an unknown unwind slot");
+        std::unordered_set<SlotId> cleanup_slots;
+        for (const auto &cleanup : function.cleanups) {
+            if (cleanup.pending >= function.slots.size()
+                || !cleanup_slots.insert(cleanup.pending).second
+                || cleanup.scope >= function.scopes.size())
+                diagnose(function.id, 0, { }, "MIR cleanup has an invalid registration");
+        }
         std::unordered_set<SlotId> parameters;
         for (const auto slot : function.parameter_slots) {
             if (slot >= function.slots.size() || !parameters.insert(slot).second
@@ -3085,6 +3269,16 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                         "MIR instruction destination is an unknown Slot");
                 std::optional<std::size_t> arity;
                 switch (instruction.opcode) {
+                case MirOpcode::CleanupTest:
+                case MirOpcode::CleanupEnter:
+                    if (instruction.slots.size() != 1
+                        || !cleanup_slots.contains(instruction.slots.front())
+                        || (instruction.opcode == MirOpcode::CleanupTest)
+                            != instruction.result.has_value())
+                        diagnose(function.id, block.id, instruction.span,
+                            "MIR cleanup instruction has an invalid registration or result");
+                    arity = 0;
+                    break;
                 case MirOpcode::Constant:
                 case MirOpcode::AddressOf:
                 case MirOpcode::TypeSize:
@@ -3239,6 +3433,10 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                             block.id, instruction.type);
                 }
             }
+        for (const auto &cleanup : function.cleanups)
+            for (const auto scope : cleanup.handlers)
+                if (!handle_scopes.contains(scope))
+                    diagnose(function.id, 0, { }, "MIR cleanup has an unknown handler scope");
         for (const auto &[scope, type] : handle_scopes) {
             const auto ends = handle_ends.find(scope);
             if (ends == handle_ends.end() || ends->second.size() != 1
@@ -3854,6 +4052,9 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                 continue;
             }
             const auto &terminator = *block.terminator;
+            if (terminator.kind == MirTerminatorKind::Unwind && !function.unwind_entry)
+                diagnose(
+                    function.id, block.id, terminator.span, "MIR Unwind requires cleanup state");
             for (const auto operand : terminator.operands) {
                 if (!value_ids.contains(operand)) {
                     diagnose(function.id, block.id, terminator.span,
@@ -3904,6 +4105,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                         terminator.operands.front(), function.return_type, "unit return operand");
                 }
                 break;
+            case MirTerminatorKind::Unwind:
             case MirTerminatorKind::Panic:
             case MirTerminatorKind::Abort:
             case MirTerminatorKind::Unreachable:
@@ -3939,7 +4141,8 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                 }
             }
 
-            const bool terminal = terminator.kind == MirTerminatorKind::Return
+            const bool terminal = terminator.kind == MirTerminatorKind::Unwind
+                || terminator.kind == MirTerminatorKind::Return
                 || terminator.kind == MirTerminatorKind::Abort
                 || terminator.kind == MirTerminatorKind::Unreachable;
             if (terminal && !terminator.successors.empty()) {
@@ -3997,7 +4200,8 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                     diagnose(function.id, block.id, terminator.span,
                         "MIR switch variants do not match its scrutinee type");
             }
-            if ((terminator.kind == MirTerminatorKind::Panic
+            if ((terminator.kind == MirTerminatorKind::Unwind
+                    || terminator.kind == MirTerminatorKind::Panic
                     || terminator.kind == MirTerminatorKind::Return
                     || terminator.kind == MirTerminatorKind::Abort
                     || terminator.kind == MirTerminatorKind::Unreachable)

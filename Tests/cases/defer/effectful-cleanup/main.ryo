@@ -1,0 +1,20 @@
+// RUN: run --opt-level=0
+// STDOUT-EXACT: "10\n20\n7\n"
+// RUN: run --opt-level=3
+// STDOUT-EXACT: "10\n20\n7\n"
+type Stop effect { stop(); }
+type Log effect { write(value i64); }
+type Provider struct {}
+effect Stop for Provider { control stop(self Provider) { return 7; } }
+type Logger struct {}
+effect Log for Logger { func write(self Logger, value i64) { print(value); } }
+func work() i64 uses [Stop, Log] {
+    defer Log.write(20);
+    defer Log.write(10);
+    Stop.stop();
+    return 9;
+}
+func main() {
+    value := { work() with Provider{}; } with Logger{};
+    print(value);
+}
