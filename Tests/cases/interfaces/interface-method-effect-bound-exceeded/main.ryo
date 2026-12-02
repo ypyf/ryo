@@ -1,0 +1,17 @@
+type Log effect { write(); }
+type State effect { change(); }
+
+type Readable interface {
+    read(self Self) i32 uses [Log];
+}
+
+type Target struct {}
+instance Readable for Target {
+    func read(self Self) i32 uses [Log, State] { return 0; }
+}
+
+test "an interface implementation cannot widen its method effect bound" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "has an incompatible signature"

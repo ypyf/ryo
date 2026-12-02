@@ -1,6 +1,7 @@
 // PROJECT: .
 import { E, T } from "provider";
-func main() { E.value() with T{}; }
+func run() uses [] { E.value() with T{}; }
+func main() { run(); }
 // RUN: build
 // EXIT: 1
 // STDERR-CONTAINS: "effect `E` exceeds uses bound"

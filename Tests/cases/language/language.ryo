@@ -98,7 +98,7 @@ effect Query for NestedInner {
     }
 }
 effect Ask for RecursiveAnswer {
-    control value(answer RecursiveAnswer) {
+    control value(answer RecursiveAnswer) uses [testing.Failure] {
         completed := resume(answer.number);
         testing.expect_eq(43, completed);
         return completed + 1;

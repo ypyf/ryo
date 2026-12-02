@@ -137,6 +137,8 @@ std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
                     requirement.return_type = substitution.apply(requirement.return_type);
                     for (auto &parameter : requirement.parameter_types)
                         parameter = substitution.apply(parameter);
+                    for (auto &effect : requirement.effect_bounds)
+                        effect = substitution.apply(effect);
                     for (auto &argument : requirement.generic_arguments) {
                         if (argument.is_type())
                             argument = GenericArgument { substitution.apply(argument.type_id()) };

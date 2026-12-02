@@ -29,13 +29,15 @@ methods or prerequisites is a marker constraint and still requires an explicit
 instance. Embedding cycles are compile-time errors, including cycles through
 aliases or through different instantiations of the same interface declaration.
 
-The current interface method grammar has no `uses` clause, so its required
-exposed algebraic effect bound is empty. A method with a nonempty exposed
-bound cannot satisfy that requirement. An empty bound does not require purity
-or forbid native output or mutation; it has the meaning specified in
-[Effect System](effect-system.md). This bound also applies when analyzing a
-call through a symbolic interface requirement. Variadic argument packing and
-its lifetime are defined in
+An interface method may declare a `uses` bound. The bound is the complete set
+of algebraic effects that a call through a symbolic interface constraint may
+expose. An omitted `uses` clause is the empty set because the method has no
+body from which to infer effects. An implementation may infer its effect bound
+from its body; the inferred or explicitly declared bound must be a subset of
+the interface method's bound. These bounds describe algebraic effects and do
+not specify native output, mutation, or other observable behavior. See
+[Effect System](effect-system.md) for bound semantics.
+Variadic argument packing and its lifetime are defined in
 [Variadic Parameters](pointers-and-slices.md#variadic-parameters).
 
 In an interface, `Self` is bound exclusively to the type implementing that
@@ -245,9 +247,9 @@ A type satisfies an interface only through an explicit interface instance.
 For `T` and `I`, the required evidence is the unique instance `I(T)`. Ordinary
 Type-owned methods alone do not establish interface satisfaction.
 
-The instance must implement every directly declared method after substitution
-with an identical name, explicit parameter list, result type, variadic status,
-and compatible exposed effect bound. Parameter names do not
+After substitution, each instance method must have the declared method name,
+explicit parameter list, result type, and variadic status. Its exposed `uses`
+bound must be a subset of the interface method's bound. Parameter names do not
 participate. Every parameter, including the first, participates in matching.
 An interface implementation is invalid when a required method is missing, a
 method has a different signature, or an extra method is declared for the

@@ -6,11 +6,11 @@ type Forward struct {}
 type Relay struct {}
 type Value struct { value i64 }
 effect E for Forward {
-    control get(self Forward) { return resume(F.get() + 1); }
+    control get(self Forward) uses [F] { return resume(F.get() + 1); }
     func other(self Forward) i64 { return 1000; }
 }
 effect F for Relay {
-    control get(self Relay) { return resume(E.other() + 10); }
+    control get(self Relay) uses [E] { return resume(E.other() + 10); }
 }
 effect E for Value {
     func get(self Value) i64 { return self.value; }
@@ -31,7 +31,7 @@ test "unhandled dependencies propagate through uses" {
 
 type Same struct { offset i64 }
 effect E for Same {
-    control get(self Same) { return resume(E.get() + self.offset); }
+    control get(self Same) uses [E] { return resume(E.get() + self.offset); }
     func other(self Same) i64 { return self.offset; }
 }
 test "masks identify installations even for the same provider type" {
@@ -44,11 +44,11 @@ type ViaOuter struct {}
 type ViaInner struct {}
 type Local struct {}
 effect E for ViaOuter {
-    control get(self ViaOuter) { return resume(F.get() + 1); }
+    control get(self ViaOuter) uses [F] { return resume(F.get() + 1); }
     func other(self ViaOuter) i64 { return 0; }
 }
 effect F for ViaInner {
-    control get(self ViaInner) { return resume(G.get() + 10); }
+    control get(self ViaInner) uses [G] { return resume(G.get() + 10); }
 }
 effect G for Local {
     func get(self Local) i64 { return 30; }
@@ -76,7 +76,7 @@ test "one control body is checked under each reachable mask environment" {
 type Read[T] effect { get() T; }
 type Dual struct {}
 effect Read[i64] for Dual {
-    control get(self Dual) { Read[string].get(); return resume(42); }
+    control get(self Dual) uses [Read[string]] { Read[string].get(); return resume(42); }
 }
 effect Read[string] for Dual {
     func get(self Dual) string { return "active"; }

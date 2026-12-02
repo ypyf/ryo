@@ -1,0 +1,20 @@
+type Log effect { write(); }
+
+type Readable interface {
+    read(self Self) i32 uses [Log];
+}
+
+type Target struct {}
+instance Readable for Target {
+    func read(self Self) i32 { return 0; }
+}
+
+func through_bound[T: Readable](target T) i32 uses [] {
+    return target.read();
+}
+
+test "an explicit empty bound rejects symbolic interface effects" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-REGEX: "^[^\\n]*: effect\\ `Log`\\ exceeds uses bound$"

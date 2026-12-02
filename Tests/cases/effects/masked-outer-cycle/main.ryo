@@ -8,7 +8,8 @@ effect E for A {
 effect F for B {
     control f(self B) { E.e(); resume(); }
 }
-func main() { (E.e() with A{}) with B{}; }
+func run() uses [] { (E.e() with A{}) with B{}; }
+func main() { run(); }
 // RUN: build
 // EXIT: 1
 // STDERR-CONTAINS: "effect `E` exceeds uses bound"

@@ -393,6 +393,15 @@ std::string dump_hir(const HIRProgram &program)
                 out << ")";
                 if (method.return_type.has_value())
                     out << " " << program.types.display(*method.return_type);
+                if (!method.effect_bounds.empty()) {
+                    out << " uses [";
+                    for (std::size_t index = 0; index < method.effect_bounds.size(); ++index) {
+                        if (index != 0)
+                            out << ", ";
+                        out << program.types.display(method.effect_bounds[index]);
+                    }
+                    out << "]";
+                }
                 out << ";\n";
             }
             out << "}\n\n";

@@ -67,6 +67,8 @@ void HIRProgram::finalize_types()
                 parameter = type(parameter);
             if (method.return_type)
                 method.return_type = type(*method.return_type);
+            for (auto &effect : method.effect_bounds)
+                effect = type(effect);
         }
         for (auto &interface : record.embedded_interfaces)
             interface = type(interface);
@@ -1532,6 +1534,10 @@ private:
                             lowered_method.return_type = register_type(
                                 facts_->checked_type_expressions.at(&*method.return_type));
                         }
+                        if (method.uses)
+                            for (const auto &effect : *method.uses)
+                                lowered_method.effect_bounds.push_back(
+                                    register_type(facts_->checked_type_expressions.at(&effect)));
                         program_.types.records[type_id].interface_methods.push_back(
                             std::move(lowered_method));
                     }
@@ -1614,6 +1620,10 @@ private:
             for (const auto &effect : *function.uses)
                 typed.effect_bounds.push_back(
                     register_type(facts_->checked_type_expressions.at(&effect)));
+        else if (const auto inferred = facts_->inferred_function_effect_bounds.find(&function);
+            inferred != facts_->inferred_function_effect_bounds.end())
+            for (const auto effect : inferred->second)
+                typed.effect_bounds.push_back(register_type(effect));
         for (const auto &parameter : function.parameters) {
             typed.parameters.push_back(add_parameter(parameter, HIRDeclarationKind::Parameter));
         }
@@ -2515,6 +2525,9 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
                         && !program.types.equivalent(expression.arguments[i].parameter_type,
                             requirement.parameter_types[i])))
                     fail("HIR interface call parameter type does not match its requirement");
+            for (const auto effect : requirement.effect_bounds)
+                if (!type_exists(effect))
+                    fail("HIR interface requirement has an invalid effect bound");
             if (requirement.generic_arguments.size() != requirement.generic_parameters.size())
                 fail("HIR interface call has an incomplete method type-argument list");
             for (std::size_t index = 0; index < std::min(requirement.generic_arguments.size(),
@@ -4150,6 +4163,10 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                                     "MIR interface call operand type does not match its "
                                     "requirement");
                         }
+                        for (const auto effect : requirement.effect_bounds)
+                            if (!valid_type(effect))
+                                diagnose(function.id, block.id, instruction.span,
+                                    "MIR interface call has an invalid effect bound");
                     }
                 }
                 if (instruction.opcode == MirOpcode::Call && !instruction.callee.has_value()
