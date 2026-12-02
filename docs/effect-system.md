@@ -88,10 +88,11 @@ implementations obey the generic matching rules below.
 
 ## Effect implementations
 
-An `effect E for T { ... }` declaration explicitly provides the operations of
-`E` for handler values of type `T`. `E` must resolve to an effect instantiation
-and `T` to a value type. The declaration introduces an implementation identity,
-while `T` supplies the ordinary value representation and state:
+An `effect E for T { ... }` declaration provides the operations of `E` with
+`T` as the implementation owner. `E` must resolve to an effect instantiation
+and `T` to a named value type. Aliases use the canonical target; pointer types
+are not implementation targets. The declaration introduces an implementation
+identity, while `T` supplies the ordinary value representation and state:
 
 ```ryo
 type Ask effect {
@@ -122,16 +123,18 @@ func main() {
 Handler values use ordinary construction, assignment, parameter, result, and
 lifetime rules. A stateless implementation may use an empty structure. Creating
 or copying a value of `T` does not install a handler or capture a continuation;
-`with` installs the value for the duration of its body.
+`with` creates handler bindings for the duration of its body.
 
 An implementation contains exactly one definition for each operation of `E`,
 using either `func` or `control`. Both forms may occur in the same block.
 Missing, extra, or duplicate operation definitions are compile-time errors.
-The first explicit parameter of each definition has type `T` and receives the
-handler value by value. Its name is arbitrary; `self` is an ordinary parameter
-name. The remaining parameters match the effect operation's parameters.
-`Self` denotes `T` in implementation signatures and bodies. To share mutable
-state, the value may contain pointers governed by ordinary pointer rules.
+The first explicit parameter of each definition declares its receiver as `T`
+or `*T`. Its name is arbitrary; `self` is an ordinary parameter name. The
+remaining parameters match the effect operation's parameters. `Self` denotes
+`T` in implementation signatures and bodies. Receiver passing follows the
+member's explicit parameter, independently of the implementation owner. Both
+`func` and `control` members may use either receiver form, including different
+forms within one implementation.
 
 The implementation owner is the pair `(effect instantiation, target type)`,
 including all canonical generic arguments. Distinct owners may use the same
@@ -258,9 +261,25 @@ once, left to right, under the outer handler environment; all entries become
 active together before the body runs. Each evaluated value remains available
 throughout the handler expression.
 
-For an operation of effect instantiation `E`, an entry of static type `T`
-matches through a visible explicit `effect E for T` implementation. Matching
-uses canonical effect and target identities, including generic arguments.
+For an operation of effect instantiation `E`, an entry of static type `T` or
+`*T` selects a visible explicit `effect E for T` implementation. Matching uses
+canonical effect and owner identities, including generic arguments. Each
+member's explicit receiver must accept the entry under ordinary method
+receiver rules:
+
+- A `T` receiver captures a value of type `T` at installation.
+- A `*T` receiver captures an explicitly supplied pointer, or takes the address
+  of an addressable entry of type `T`. The captured pointer accesses the original
+  storage, including across repeated operation calls and separate installations.
+- A temporary value requires an explicit address expression for a pointer
+  receiver. A pointer entry does not implicitly convert to a value receiver.
+
+Receiver captures for each entry are completed before evaluating the next
+entry. An entry used by both receiver forms captures
+both its value and its address; later mutations affect pointer receivers while
+value receivers retain the installation snapshot. Captured pointers obey the
+ordinary pointer lifetime rules.
+
 Matching operation names or signatures alone establishes no implementation.
 If two entries in one group provide `E`, compilation fails. If none provide
 `E`, resolution continues at the next enclosing handler group. One target type

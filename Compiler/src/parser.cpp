@@ -307,7 +307,7 @@ private:
             auto interface = parse_type();
             if (!interface || !expect("for"))
                 return false;
-            auto target = parse_type();
+            auto target = parse_named_type();
             if (!target || !expect("{"))
                 return false;
             auto owner = std::make_shared<MethodOwnerSyntax>(
@@ -348,7 +348,7 @@ private:
             auto effect = parse_named_type();
             if (!effect || !expect("for"))
                 return false;
-            auto target = parse_type();
+            auto target = parse_named_type();
             if (!target || !expect("{"))
                 return false;
             auto owner = std::make_shared<EffectImplementationSyntax>(EffectImplementationSyntax {

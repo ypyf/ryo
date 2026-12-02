@@ -703,24 +703,44 @@ private:
         }
         if (expression.kind == HIRExpressionKind::Handle) {
             std::vector<ValueId> entries;
-            for (const auto entry_id : expression.handler_entries) {
+            auto bindings = expression.handler_bindings;
+            std::vector<std::vector<HandlerBinding::Operation *>> receivers(
+                expression.handler_entries.size());
+            for (auto &binding : bindings)
+                for (auto &operation : binding.operations)
+                    receivers[operation.entry].push_back(&operation);
+            for (std::size_t index = 0; index < expression.handler_entries.size(); ++index) {
+                const auto entry_id = expression.handler_entries[index];
                 const auto entry = lower_expression(entry_id, true);
                 if (!entry.has_value())
                     return std::nullopt;
+                const auto captured = entries.size();
                 entries.push_back(entry->id);
+                std::optional<std::size_t> snapshot;
+                for (auto *operation : receivers[index]) {
+                    operation->entry = captured;
+                    if (!operation->dereference_receiver)
+                        continue;
+                    if (!snapshot) {
+                        const auto type
+                            = program_.types.records[program_.expressions[entry_id].type]
+                                  .arguments.front()
+                                  .type_id();
+                        snapshot = entries.size();
+                        entries.push_back(load_slot(indirect_slot(type, entry->id), true)->id);
+                    }
+                    operation->entry = *snapshot;
+                    operation->dereference_receiver = false;
+                }
             }
             std::vector<ActiveHandler> handlers;
-            for (const auto &binding : expression.handler_bindings) {
-                if (binding.entry >= entries.size())
-                    continue;
+            for (const auto &binding : bindings)
                 for (const auto &operation : binding.operations)
                     handlers.push_back({ binding.effect_type, operation.name, operation.function });
-            }
             emit(MirOpcode::HandleBegin, expression.type, { }, std::move(entries), { },
                 std::nullopt, false);
             mir_.blocks[current_].instructions.back().handler_scope = expression.id;
-            mir_.blocks[current_].instructions.back().handler_bindings
-                = expression.handler_bindings;
+            mir_.blocks[current_].instructions.back().handler_bindings = std::move(bindings);
             active_handlers_.push_back(std::move(handlers));
             handler_ids_.push_back(expression.id);
             const auto body_block = new_block();
@@ -1445,7 +1465,7 @@ private:
                 auto parameter = symbols_.generic_parameters.at(id);
                 if (parameter.constraint)
                     parameter.constraint = substitution.apply(*parameter.constraint);
-                method.generic_parameters.push_back(std::move(parameter));
+                method.generic_parameters.push_back(parameter);
             }
             for (const auto &parameter : operation.parameters) {
                 const auto substituted
@@ -2117,17 +2137,37 @@ private:
             return static_cast<NodeId>(program_.expressions.size() - 1);
         }
         if (source.kind == Expr::Kind::Handle) {
-            for (const auto &entry : source.handlers)
-                typed.handler_entries.push_back(build_expression(*entry));
+            const auto checked = facts_->handler_selections.find(&source);
+            for (std::size_t index = 0; index < source.handlers.size(); ++index) {
+                auto entry = build_expression(*source.handlers[index]);
+                if (checked != facts_->handler_selections.end()
+                    && checked->second->addressed_entries[index]) {
+                    HIRType pointer;
+                    pointer.kind = HIRType::Kind::Pointer;
+                    pointer.arguments.emplace_back(program_.expressions[entry].type);
+                    HIRExpression address;
+                    address.id = static_cast<NodeId>(program_.expressions.size());
+                    address.kind = HIRExpressionKind::AddressOf;
+                    address.span = source.handlers[index]->span;
+                    address.type = register_type(program_.types.intern(std::move(pointer)));
+                    address.operand = entry;
+                    program_.expressions.push_back(std::move(address));
+                    entry = static_cast<NodeId>(program_.expressions.size() - 1);
+                }
+                typed.handler_entries.push_back(entry);
+            }
             if (const auto selected = facts_->handler_selections.find(&source);
                 selected != facts_->handler_selections.end()) {
                 for (const auto &selection : selected->second->bindings) {
                     HandlerBinding binding;
                     binding.effect_type = register_type(selection.effect);
-                    binding.entry = selection.entry;
                     for (const auto &operation : selection.operations) {
                         HandlerBinding::Operation lowered;
                         lowered.name = operation.name;
+                        lowered.entry = selection.entry;
+                        lowered.dereference_receiver
+                            = selected->second->addressed_entries[selection.entry]
+                            && !operation.address_receiver;
                         lowered.function = static_cast<FunctionId>(
                             symbols_.functions.size() + operation.dispatch);
                         const auto &dispatch = dispatches_[operation.dispatch];
@@ -2615,13 +2655,12 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
                 if (entry >= program.expressions.size())
                     fail("HIR handle has an invalid handler entry");
             for (const auto &binding : expression.handler_bindings) {
-                if (!type_exists(binding.effect_type)
-                    || binding.entry >= expression.handler_entries.size()
-                    || binding.operations.empty())
+                if (!type_exists(binding.effect_type) || binding.operations.empty())
                     fail("HIR handle has an invalid effect binding");
                 for (const auto &operation : binding.operations)
-                    if (!function_exists(operation.function))
-                        fail("HIR handle refers to an invalid handler function");
+                    if (!function_exists(operation.function)
+                        || operation.entry >= expression.handler_entries.size())
+                        fail("HIR handle refers to an invalid handler operation");
             }
             for (const auto statement : expression.body)
                 if (statement >= program.statements.size())
@@ -3569,14 +3608,15 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                 if (instruction.opcode == MirOpcode::HandleBegin) {
                     for (const auto &binding : instruction.handler_bindings) {
                         if (binding.effect_type >= program.types.records.size()
-                            || binding.entry >= instruction.operands.size()
                             || binding.operations.empty())
                             diagnose(function.id, block.id, instruction.span,
                                 "MIR handle has an invalid effect binding");
                         for (const auto &operation : binding.operations)
-                            if (!function_ids.contains(operation.function))
+                            if (!function_ids.contains(operation.function)
+                                || operation.entry >= instruction.operands.size()
+                                || operation.dereference_receiver)
                                 diagnose(function.id, block.id, instruction.span,
-                                    "MIR handle refers to an unknown handler function");
+                                    "MIR handle has an invalid handler operation");
                     }
                 }
                 if (instruction.result.has_value()) {

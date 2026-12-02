@@ -1,6 +1,7 @@
 type E effect { a(); }
 type T struct {}
-effect E for T { func a(self *T) {} }
+type Other struct {}
+effect E for T { func a(self Other) {} }
 func main() {}
 
 // RUN: build

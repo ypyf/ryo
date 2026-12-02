@@ -536,11 +536,11 @@ std::string dump_mir(const MirProgram &program, MirDumpStage stage,
                 if (instruction.opcode == MirOpcode::HandleBegin) {
                     out << " handlers=" << instruction.handler_bindings.size();
                     for (const auto &binding : instruction.handler_bindings)
-                        out << " entry#" << binding.entry << " effect#" << binding.effect_type
-                            << ":" << binding.operations.size();
+                        out << " effect#" << binding.effect_type << ":"
+                            << binding.operations.size();
                     for (const auto &binding : instruction.handler_bindings)
                         for (const auto &operation : binding.operations)
-                            out << " " << operation.name;
+                            out << " " << operation.name << " entry#" << operation.entry;
                 }
                 if (instruction.opcode == MirOpcode::Perform && instruction.effect_type.has_value())
                     out << " effect#" << *instruction.effect_type << "."

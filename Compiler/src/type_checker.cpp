@@ -1201,6 +1201,14 @@ void TypeChecker::collect_methods()
     }
 }
 
+bool TypeChecker::receiver_needs_address(
+    const HIRType &parameter, const HIRType &argument, bool location)
+{
+    const auto type = type_table_.records[type_table_.intern(resolve_alias(parameter))];
+    return location && type.kind == HIRType::Kind::Pointer
+        && same_type(type_table_.records[type.arguments.front().type_id()], argument);
+}
+
 void TypeChecker::collect_effect_implementations()
 {
     for (std::size_t file = 0; file < files_.size(); ++file) {
@@ -1278,6 +1286,9 @@ void TypeChecker::validate_effect_implementations()
         const auto target_type = type_table_.records[implementation.target_type];
         const auto *target = declaration_for(target_type);
         validate_type(target_type, current_file_, { });
+        if (target_type.kind != HIRType::Kind::Named)
+            report(current_file_, "effect implementation target must resolve to a named type",
+                syntax.target.span);
         check_generic_arguments(symbols_.parameters.at(implementation.effect),
             effect_type.arguments, syntax.effect.span);
         std::size_t effect_file = current_file_;
@@ -1382,7 +1393,9 @@ void TypeChecker::validate_effect_implementations()
             }
             if (valid)
                 valid = !function.parameters.front().variadic
-                    && same_type(type_of(function.parameters.front().type), target_type);
+                    && (same_type(type_of(function.parameters.front().type), target_type)
+                        || receiver_needs_address(
+                            type_of(function.parameters.front().type), target_type, true));
             for (std::size_t p = 0; valid && p < operation.parameters.size(); ++p)
                 valid = function.parameters[p + 1].variadic == operation.parameters[p].variadic
                     && same_type(rename.apply(type_of(function.parameters[p + 1].type)),
@@ -4373,14 +4386,19 @@ std::tuple<CheckedEffectDispatch, std::vector<HIRType>, bool> TypeChecker::check
 std::optional<HIRType> TypeChecker::infer_handle(const Expr &expression, const HIRType *expected)
 {
     auto scope = std::make_shared<HandlerScope>();
+    scope->expression = &expression;
+    scope->file = current_file_;
     for (const auto &entry : expression.handlers) {
         const auto type = infer_expression(*entry);
-        if (type.has_value())
+        if (type.has_value()) {
             scope->entries.push_back(*type);
+            scope->addressable.push_back(is_location(*entry));
+        }
     }
     auto &checked = facts_.handler_selections[&expression];
     if (!checked)
         checked = std::make_shared<CheckedHandlerScope>();
+    checked->addressed_entries.resize(expression.handlers.size());
     scope->checked = checked;
     scope->parameters = active_generic_parameters_;
     scope->types = facts_.checked_type_expressions;
@@ -4540,7 +4558,21 @@ void TypeChecker::check_handler_dispatches()
                 disabled_handlers_.pop_back();
             }
             if (fresh) {
-                binding.operations.push_back({ operation.name, effect_dispatches_.size() });
+                TypeSubstitution substitution(type_table_, member_ids, dispatch.arguments);
+                const auto receiver
+                    = substitution.apply(type_of(member.declaration->parameters.front().type));
+                const auto &entry = selection.owner->entries[selection.entry];
+                const bool address = receiver_needs_address(
+                    receiver, entry, selection.owner->addressable[selection.entry]);
+                if (!address && !same_type(receiver, entry))
+                    report(selection.owner->file,
+                        "handler entry does not match the explicit receiver of `" + operation.name
+                            + "`",
+                        selection.owner->expression->handlers[selection.entry]->span);
+                selection.owner->checked->addressed_entries[selection.entry]
+                    = selection.owner->checked->addressed_entries[selection.entry] || address;
+                binding.operations.push_back(
+                    { operation.name, effect_dispatches_.size(), address });
                 effect_dispatches_.push_back(std::move(dispatch));
             }
         }
@@ -4840,6 +4872,9 @@ void TypeChecker::validate_instances()
         const auto *owner = declaration_for(target);
         validate_type(interface, current_file_, { }, true);
         validate_type(target, current_file_, { });
+        if (target.kind != HIRType::Kind::Named)
+            report(current_file_, "interface instance target must resolve to a named type",
+                instance.span);
         if (!definition || definition->kind != TypeDecl::Kind::Interface) {
             report(current_file_, "instance requires an interface", instance.span);
             continue;
@@ -5141,15 +5176,8 @@ std::optional<HIRType> TypeChecker::check_method_call(const Expr &call, const Ex
             return std::nullopt;
         }
         const auto parameter = method.signature.parameters.front().type;
-        auto pointee = parameter;
-        if (pointee.kind == HIRType::Kind::Pointer) {
-            if (pointee.name.empty())
-                pointee = type_table_.records[pointee.arguments.front().type_id()];
-            else
-                pointee.kind = HIRType::Kind::Named;
-        }
-        const bool address = parameter.kind == HIRType::Kind::Pointer
-            && same_type(pointee, *receiver) && is_location(*selector.children.front());
+        const bool address
+            = receiver_needs_address(parameter, *receiver, is_location(*selector.children.front()));
         resolved.method_base = address ? ResolvedExpression::MethodBase::Address
                                        : ResolvedExpression::MethodBase::Value;
         first = std::pair { selector.children.front().get(), address ? parameter : *receiver };
@@ -6001,8 +6029,11 @@ std::optional<TypeChecker::HandlerSelection> TypeChecker::select_handler(
                 if (implementation.syntax->is_private
                     && module_key(implementation.file) != module_key(current_file_))
                     continue;
-                auto arguments = match_effect_implementation(implementation,
-                    type_table_.intern(effect), type_table_.intern((*scope)->entries[index]));
+                auto target = type_table_.intern(resolve_alias((*scope)->entries[index]));
+                if (type_table_.records[target].kind == HIRType::Kind::Pointer)
+                    target = type_table_.records[target].arguments.front().type_id();
+                auto arguments = match_effect_implementation(
+                    implementation, type_table_.intern(effect), target);
                 if (!arguments)
                     continue;
                 if (selected) {

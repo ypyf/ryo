@@ -107,8 +107,8 @@ TEST_CASE("effect contracts and lexical handler selection reach MIR")
     REQUIRE(begin->handler_bindings.size() == 1);
     const auto &binding = begin->handler_bindings.front();
     CHECK(mir.types.records[binding.effect_type].name == "Ask");
-    CHECK(binding.entry == 0);
     REQUIRE(binding.operations.size() == 1);
+    CHECK(binding.operations.front().entry == 0);
     CHECK(binding.operations.front().name == "value");
     const auto handler = std::ranges::find_if(mir.functions,
         [&](const auto &function) { return function.id == binding.operations.front().function; });

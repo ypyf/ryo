@@ -202,9 +202,10 @@ inherit methods from its underlying type. A pointer type does not create a
 method owner or a separate method set.
 
 An `instance I for T { ... }` declaration establishes the explicit instance
-`I(T)`. Its methods have that instance as their sole owner. The interface
-definition module or the target type definition module may declare the
-instance. The block contains exactly one implementation for each method
+`I(T)`. The target must resolve to a named value type; aliases use the
+canonical target. Pointer types are not instance targets. Its methods have
+that instance as their sole owner. The interface definition module or the
+target type definition module may declare the instance. The block contains exactly one implementation for each method
 directly declared by its interface. Prerequisite methods are implemented in their own
 instances. An interface with no directly declared methods uses an empty block.
 

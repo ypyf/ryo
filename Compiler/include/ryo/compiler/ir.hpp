@@ -148,9 +148,10 @@ struct HandlerBinding {
         std::vector<GenericArgument> arguments;
         std::size_t operation_parameter_count = 0;
         std::vector<GenericArgument> operation_arguments;
+        std::size_t entry = 0;
+        bool dereference_receiver = false;
     };
     TypeId effect_type = 0;
-    std::size_t entry = 0;
     std::vector<Operation> operations;
 };
 
@@ -158,6 +159,7 @@ struct ResolvedHandlerSelection {
     struct Operation {
         std::string name;
         std::size_t dispatch = 0;
+        bool address_receiver = false;
     };
     TypeId effect = 0;
     std::size_t entry = 0;
@@ -548,6 +550,7 @@ struct EffectOperationCall {
 };
 
 struct CheckedHandlerScope {
+    std::vector<bool> addressed_entries;
     std::vector<ResolvedHandlerSelection> bindings;
 };
 
