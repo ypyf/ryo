@@ -1771,11 +1771,57 @@ not encode a promise that a continuation will be resumed. Summary recursion
 or an unknown fact cannot justify assuming that an effectful call returns
 normally or that its operation result has been initialized.
 
+#### Direct Resumption Simplification
+
+Concrete MIR optimization runs after generic substitution and semantic
+verification, before continuation construction. It derives conservative
+execution summaries from Perform operations and the concrete call graph.
+Call-graph propagation reaches a fixed point, including recursive cycles.
+An external body's exposed effect bound is its conservative summary. Public
+`uses` bounds remain source contracts; an unused permission in a visible
+body does not by itself require dispatch or continuation storage.
+
+A handler specialization may become an ordinary function when every normal
+return is a tail Resume, its computation cannot perform effects or install
+handlers, and ending its frame before the suspended computation runs preserves
+storage lifetimes. The ordinary function returns the Resume input, whose type
+is the operation result rather than the handling boundary's result. Panic and
+divergence retain their original behavior. The current proof excludes pending
+cleanup, address-taking and array-to-slice construction in the handler frame,
+and calls whose execution summary is unknown or contains control machinery.
+The same proof applies to explicit control bodies and automatic-resumption
+adapters for `func` implementations.
+
+Provider selection tracks the lexical installation stack over ordinary CFG
+edges. Conflicting incoming stacks prevent specialization of that function.
+Lookup uses the complete effect instantiation, operation identity and operation
+generic arguments. An inner binding shadows an outer binding even when the
+inner implementation cannot be simplified. Receiver values and pointer
+captures are evaluated at their original installation sites.
+
+A proved Perform becomes a call to the ordinary provider function. An ordinary
+helper may be specialized when its transitive operations all have proved
+providers and it contains no handler installation, Resume, or cleanup routing.
+The specialization receives captured receivers as extra ordinary parameters;
+it captures no runtime handler context. Reuse keys contain the concrete helper
+and provider identities, while receiver values remain call arguments. Recursive
+calls reuse an identity reserved before processing the specialization's body.
+
+A handling boundary may be removed when all its reachable body paths contain
+no remaining suspension or unknown call, all child boundaries can also be
+removed, and its normal result is available from the body. Removing
+HandleEnd substitutes that body value at every use. Entry evaluation remains
+in place. Other boundaries and handler implementations retain ordinary masking,
+forwarding, resumption, abandonment and cleanup lowering. MIR verification runs
+again before continuation analysis; subsequent LLVM optimization may inline
+ordinary calls and promote their storage.
+
 #### Continuation Construction
 
 Concrete preparation identifies potentially suspending Perform operations and
-calls using their exposed bounds, splits their continuations, and computes the
-values, Slots, scope state, and handler environment live across each point.
+calls from the remaining concrete bodies and conservative execution summaries.
+It splits their continuations and computes the values, Slots, scope state, and
+handler environment live across each point.
 It creates typed stack frames and callback bodies with explicit state dispatch.
 
 If preparation proves the selected handler cannot resume, it may eliminate

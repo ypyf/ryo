@@ -148,6 +148,28 @@ masks the selected effect binding, preserving sibling effects and outer
 bindings. Continuations retain both the suspended computation and the
 handling boundary's completion route.
 
+### Pending effect optimizations
+
+The following optimization candidates remain unimplemented. The current
+algorithm is defined in
+[Direct Resumption Simplification](compiler-design.md#direct-resumption-simplification).
+
+- **Frame lifetime analysis:** prove when address-taking and slice construction
+  permit early handler-frame removal, preserving referent lifetimes and
+  observable address identity.
+- **Cleanup-aware simplification:** optimize bodies with pending deferred calls
+  while preserving execution order, execution-time handler environments, and
+  cleanup interrupted by abandonment.
+- **Static forwarding:** resolve operations under masks of specific bindings,
+  including sibling and outer providers, and eliminate dispatch where the
+  selected binding and completion route are proved.
+- **Non-tail resumption:** specialize continuations with post-resumption work
+  while preserving normal completion, outward abandonment, and the lifetime of
+  the waiting handler computation.
+- **Non-resuming handlers:** eliminate unused resume callbacks and state captured
+  only for resumption when the selected handler cannot resume. Argument storage,
+  handler results, and abandonment cleanup must remain live as required.
+
 ### Effect abandonment
 
 The type checker accepts control bodies that normally complete without
@@ -168,7 +190,6 @@ This is not full conformance to the effect contract in
   been exhaustively verified for recursive, indirect, nested, or aggregate
   control-flow cases. Existing tests cover representative execution paths,
   not the complete matrix in the effect-system design.
-- No effect optimization based on a handler being non-resuming is claimed.
 
 The effect design therefore describes the target contract; the items above
 remain implementation and verification work.

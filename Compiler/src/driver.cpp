@@ -946,6 +946,16 @@ CompileResult Driver::compile(const CompileOptions &options) const
         return result;
     }
 
+    simplify_mir_effects(mir);
+    const auto simplified = MirVerifier { }.verify(mir);
+    for (const auto &diagnostic : simplified.diagnostics)
+        result.diagnostics.push_back(
+            located_diagnostic(diagnostic.message, diagnostic.span, diagnostic.related_origins));
+    if (!result.diagnostics.empty()) {
+        error_stage("effect-simplification");
+        return result;
+    }
+
     analyze_mir_continuations(mir);
 
     const auto prepared_analysis = verify_mir_analysis(mir, true, true);
