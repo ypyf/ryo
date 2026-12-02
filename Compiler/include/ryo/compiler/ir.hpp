@@ -209,6 +209,7 @@ struct HIRStatement {
     SourceSpan span;
     HIRStatementKind kind = HIRStatementKind::Expression;
     bool is_if_case = false;
+    ScalarOperator assignment_operator = ScalarOperator::None;
     std::string name;
     std::optional<NodeId> expression;
     std::optional<NodeId> second_expression;
@@ -551,6 +552,7 @@ struct CheckedHandlerScope {
 };
 
 struct CheckedExpressions {
+    std::unordered_map<const Stmt *, ScalarOperator> assignment_operators;
     std::unordered_map<const Expr *, TypeId> expression_types;
     std::unordered_map<const Expr *, BigInt> integer_constants;
     std::unordered_map<const Expr *, bool> boolean_constants;

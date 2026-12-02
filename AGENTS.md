@@ -22,6 +22,10 @@ targeted experiments over random changes or blindly inspecting low-level details
 
 ## Test General Rules
 
+Prefer `test` blocks with `std/testing` assertions for behavioral tests. Use
+`main`, `print`, and output matching when the test specifically verifies
+output or process behavior. Compile-failure tests may use a minimal entry point.
+
 Prefer tests of general rules and observable behavior. Add a special-case test
 only when it covers distinct semantics or a concrete regression; do not assert
 internal token or AST shapes when the behavior is already covered.

@@ -1,0 +1,4 @@
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "assignment target is not a location"
+func main() { 1 += 2; }

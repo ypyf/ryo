@@ -1,0 +1,4 @@
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "arithmetic operands require a common integer type"
+func main() { value := true; value &= false; }

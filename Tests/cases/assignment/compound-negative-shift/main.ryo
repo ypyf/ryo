@@ -1,0 +1,4 @@
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "shift count cannot be negative"
+func main() { value := 1; value <<= -1; }

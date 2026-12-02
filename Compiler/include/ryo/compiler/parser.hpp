@@ -4,7 +4,6 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <utility>
 #include <variant>
 #include <vector>
 
@@ -123,6 +122,7 @@ struct Stmt {
         Return,
     } kind = Kind::Expression;
     std::string name;
+    std::string assignment_operator = "=";
     std::optional<TypeExpr> declared_type;
     ExprPtr expression;
     std::optional<EnumPattern> pattern;
