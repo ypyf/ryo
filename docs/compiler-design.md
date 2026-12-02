@@ -1077,6 +1077,24 @@ MatchEnum nodes do not introduce new source lifetime boundaries.
 
 The type checker validates each projection against the preceding type. `verify_hir` validates that the root declaration or initializer exists, that each projection is valid for its input type, and that `root_type` and `result_type` match the types at the beginning and end of the path.
 
+#### Operator Representation
+
+The parser owns a static table of operator spellings, syntactic contexts,
+syntax identities, and binary precedence. Unary, binary, and assignment
+parsing consume this table. AST operator nodes retain `SyntaxOperator` and
+source spans; names and literals retain their own source representations.
+
+Type checking maps syntax identities to `ScalarOperator`, shares operator
+classification across constraint collection and validation, and records checked
+operations outside the AST. Binary expressions and compound assignments share
+the same binary checking rules. One semantic mapping table supplies ordinary and
+compound operator identities and diagnostic spelling. Address-taking and
+dereference have dedicated location semantics. Constant evaluation consumes enum identities as well.
+
+HIR construction consumes checked operations or folded constants. MIR and LLVM
+consume semantic operation identities. Diagnostic rendering derives operator
+spelling from the semantic identity.
+
 #### Short-Circuit Operators
 
 `&&` and `||` are HIR binary operations with short-circuit evaluation semantics.
@@ -1282,7 +1300,7 @@ Return(boundary_id, value)
 
 Each local statement stores its resolved declaration and canonical type. Each assignment stores a verified Location-category destination with its `LocationPath` and a checked right-hand operand. The stored result satisfies the destination type. Each switch case stores the resolved variant declaration and optional payload binding or discard information.
 
-The parser retains the written assignment operator and both operands. Type
+The parser retains the assignment syntax identity and both operands. Type
 checking shares binary-operator rules between binary expressions and compound
 assignments, checks assignment-result compatibility, and records the resolved
 scalar operator outside the AST. HIR carries that operator and checked operand

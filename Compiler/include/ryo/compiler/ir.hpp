@@ -552,6 +552,7 @@ struct CheckedHandlerScope {
 };
 
 struct CheckedExpressions {
+    std::unordered_map<const Expr *, ScalarOperator> scalar_operators;
     std::unordered_map<const Stmt *, ScalarOperator> assignment_operators;
     std::unordered_map<const Expr *, TypeId> expression_types;
     std::unordered_map<const Expr *, BigInt> integer_constants;

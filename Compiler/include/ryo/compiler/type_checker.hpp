@@ -252,7 +252,7 @@ private:
     std::optional<HIRType> infer_struct_literal(const Expr &expression);
     std::optional<HIRType> infer_array_literal(const Expr &expression, const HIRType *expected);
     std::optional<HIRType> infer_unary(const Expr &expression);
-    std::optional<HIRType> infer_binary(std::string_view operation, const Expr &left_expression,
+    std::optional<HIRType> infer_binary(ScalarOperator operation, const Expr &left_expression,
         const Expr &right_expression, SourceSpan span, bool assignment = false);
     std::optional<HIRType> infer_call(const Expr &expression, const HIRType *expected);
     std::optional<HIRType> infer_type_constructor_call(const Expr &call, const Expr &constructor);

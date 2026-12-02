@@ -157,8 +157,7 @@ std::optional<CompileTimeValue> evaluate(const Expr &expression)
     const auto left = evaluate(*expression.children[0]);
     if (!left)
         return std::nullopt;
-    const auto operation
-        = resolve_scalar_operator(expression.value, expression.kind == Expr::Kind::Unary);
+    const auto operation = resolve_scalar_operator(expression.syntax_operator);
     if (expression.kind == Expr::Kind::Unary)
         return evaluate_operator(operation, *left, *left);
     if (const auto *boolean = std::get_if<bool>(&*left)) {

@@ -73,7 +73,8 @@ struct SpanScope {
         unit.span = expression.span;
         return unit;
     }
-    if (expression.kind == Expr::Kind::Unary && expression.value == "*"
+    if (expression.kind == Expr::Kind::Unary
+        && expression.syntax_operator == SyntaxOperator::Dereference
         && expression.children.size() == 1) {
         const auto pointee = type_from_syntax(*expression.children.front());
         if (!pointee.has_value())
@@ -278,7 +279,7 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
         return std::nullopt;
     if (expression.kind == Expr::Kind::Unary) {
         auto result
-            = ConstantExpression::unary(resolve_scalar_operator(expression.value, true), *left);
+            = ConstantExpression::unary(resolve_scalar_operator(expression.syntax_operator), *left);
         if ((result.operation == ScalarOperator::LogicalNot) != left->is_boolean())
             return std::nullopt;
         if (result.operation != ScalarOperator::LogicalNot)
@@ -290,15 +291,13 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
         return std::nullopt;
     auto a = *left;
     auto b = *right;
-    const auto operation = resolve_scalar_operator(expression.value, false);
-    const bool shift
-        = operation == ScalarOperator::ShiftLeft || operation == ScalarOperator::ShiftRight;
+    const auto operation = resolve_scalar_operator(expression.syntax_operator);
+    const auto kind = scalar_operator_kind(operation);
+    const bool shift = kind == ScalarOperatorKind::Shift;
     const bool comparison
-        = operation >= ScalarOperator::Equal && operation <= ScalarOperator::GreaterEqual;
-    const bool logical
-        = operation == ScalarOperator::LogicalAnd || operation == ScalarOperator::LogicalOr;
-    const bool equality
-        = operation == ScalarOperator::Equal || operation == ScalarOperator::NotEqual;
+        = kind == ScalarOperatorKind::Equality || kind == ScalarOperatorKind::Ordering;
+    const bool logical = kind == ScalarOperatorKind::Logical;
+    const bool equality = kind == ScalarOperatorKind::Equality;
     if (a.is_boolean() != b.is_boolean() || (logical && !a.is_boolean())
         || (a.is_boolean() && !logical && !equality))
         return std::nullopt;
@@ -1032,7 +1031,8 @@ HIRValueCategory TypeChecker::classify_expression_category(
     const bool is_location = local_value_expressions_.contains(&expression)
         || (expression.kind == Expr::Kind::Selector && !enum_variant)
         || expression.kind == Expr::Kind::Bracket
-        || (expression.kind == Expr::Kind::Unary && expression.value == "*");
+        || (expression.kind == Expr::Kind::Unary
+            && expression.syntax_operator == SyntaxOperator::Dereference);
     if (type.kind == HIRType::Kind::Never)
         return HIRValueCategory::Never;
     if (is_location)
@@ -2581,16 +2581,14 @@ void TypeChecker::check_statement(const Stmt &statement)
         break;
     }
     case Stmt::Kind::Assignment: {
-        if (statement.assignment_operator != "=") {
-            const auto operation = std::string_view(statement.assignment_operator)
-                                       .substr(0, statement.assignment_operator.size() - 1);
+        if (statement.assignment_operator != SyntaxOperator::Assign) {
+            const auto operation = resolve_scalar_operator(statement.assignment_operator);
             infer_binary(operation, *statement.expression, *statement.second_expression,
                 statement.span, true);
             if (!is_location(*statement.expression))
                 report(current_file_, "assignment target is not a location",
                     statement.expression->span);
-            facts_.assignment_operators.insert_or_assign(
-                &statement, resolve_scalar_operator(operation, false));
+            facts_.assignment_operators.insert_or_assign(&statement, operation);
             break;
         }
         const auto left = infer_expression(*statement.expression);
@@ -3447,44 +3445,47 @@ private:
             }
             break;
         case Expr::Kind::Unary: {
+            const auto kind
+                = scalar_operator_kind(resolve_scalar_operator(expression.syntax_operator));
             const auto child = collect(*expression.children.front());
-            if (expression.value == "-" || expression.value == "~") {
+            if (kind == ScalarOperatorKind::UnaryInteger) {
                 equal(child);
                 solver_.require_integer(result, origin(expression.span));
-            } else if (expression.value == "!") {
+            } else if (kind == ScalarOperatorKind::UnaryLogical) {
                 const auto boolean = from_type(
                     checker_.builtin_type(checker_.bool_type_, checker_.bool_type_->name));
                 equal(boolean);
                 solver_.equate(child, boolean, origin(expression.span));
-            } else if (expression.value == "&") {
+            } else if (expression.syntax_operator == SyntaxOperator::AddressOf) {
                 equal(pointer(child));
-            } else if (expression.value == "*") {
+            } else if (expression.syntax_operator == SyntaxOperator::Dereference) {
                 solver_.equate(child, pointer(result), origin(expression.span));
             }
             break;
         }
         case Expr::Kind::Binary: {
+            const auto kind
+                = scalar_operator_kind(resolve_scalar_operator(expression.syntax_operator));
             const auto left = collect(*expression.children[0]);
             const auto right = collect(*expression.children[1]);
-            if (expression.value == "&&" || expression.value == "||") {
+            if (kind == ScalarOperatorKind::Logical) {
                 const auto boolean = from_type(
                     checker_.builtin_type(checker_.bool_type_, checker_.bool_type_->name));
                 equal(boolean);
                 solver_.equate(left, boolean, origin(expression.span));
                 solver_.equate(right, boolean, origin(expression.span));
-            } else if (expression.value == "==" || expression.value == "!="
-                || expression.value == "<" || expression.value == "<=" || expression.value == ">"
-                || expression.value == ">=") {
+            } else if (kind == ScalarOperatorKind::Equality
+                || kind == ScalarOperatorKind::Ordering) {
                 equal(from_type(
                     checker_.builtin_type(checker_.bool_type_, checker_.bool_type_->name)));
                 const auto common = checker_.type_table_.common_type(left, right);
-                if (expression.value == "==" || expression.value == "!=")
+                if (kind == ScalarOperatorKind::Equality)
                     solver_.require_equality_comparable(common, origin(expression.span));
                 else
                     solver_.require_integer(common, origin(expression.span));
                 // Retain a term for contextual typing even though comparison returns bool.
                 solver_.equate(solver_.variable(), common, origin(expression.span));
-            } else if (expression.value == "<<" || expression.value == ">>") {
+            } else if (kind == ScalarOperatorKind::Shift) {
                 equal(left);
                 solver_.require_integer(left, origin(expression.span));
                 solver_.require_integer(right, origin(expression.span));
@@ -4172,11 +4173,13 @@ std::optional<HIRType> TypeChecker::check_expression(
         result = infer_struct_literal(expression);
         break;
     case Expr::Kind::Unary:
+        facts_.scalar_operators[&expression] = resolve_scalar_operator(expression.syntax_operator);
         result = infer_unary(expression);
         break;
     case Expr::Kind::Binary:
-        result = infer_binary(
-            expression.value, *expression.children[0], *expression.children[1], expression.span);
+        facts_.scalar_operators[&expression] = resolve_scalar_operator(expression.syntax_operator);
+        result = infer_binary(facts_.scalar_operators.at(&expression), *expression.children[0],
+            *expression.children[1], expression.span);
         break;
     case Expr::Kind::Call:
         result = infer_call(expression, expected);
@@ -4192,7 +4195,8 @@ std::optional<HIRType> TypeChecker::check_expression(
         if (current_function_ != nullptr && bool(current_function_->owner_target()))
             result = bind_self(*result, type_of(*current_function_->owner_target()));
         const bool logical = expression.kind == Expr::Kind::Binary
-            && (expression.value == "&&" || expression.value == "||")
+            && scalar_operator_kind(facts_.scalar_operators.at(&expression))
+                == ScalarOperatorKind::Logical
             && expression.children.size() == 2;
         bool has_never_child = false;
         for (std::size_t index = 0; index < expression.children.size(); ++index) {
@@ -4628,7 +4632,8 @@ bool TypeChecker::is_local_name(const std::string &name) const
         || (expression.kind == Expr::Kind::Selector
             && !enum_variant_expressions_.contains(&expression))
         || expression.kind == Expr::Kind::Bracket
-        || (expression.kind == Expr::Kind::Unary && expression.value == "*");
+        || (expression.kind == Expr::Kind::Unary
+            && expression.syntax_operator == SyntaxOperator::Dereference);
 }
 
 [[nodiscard]] bool TypeChecker::is_conversion_name(const std::string &name) const
@@ -5351,23 +5356,21 @@ std::optional<HIRType> TypeChecker::infer_unary(const Expr &expression)
     if (child->kind == HIRType::Kind::Never) {
         return never_type();
     }
-    if (expression.value == "-") {
+    const auto operation = facts_.scalar_operators.at(&expression);
+    const auto kind = scalar_operator_kind(operation);
+    if (kind == ScalarOperatorKind::UnaryInteger) {
         if (!integer_or_deferred_type(*child))
-            report(current_file_, "unary `-` requires an integer");
+            report(current_file_,
+                "unary `" + std::string(scalar_operator_spelling(operation))
+                    + "` requires an integer");
         return *child;
     }
-    if (expression.value == "~") {
-        if (!integer_or_deferred_type(*child))
-            report(current_file_, "unary `~` requires an integer");
-        return *child;
-    }
-    if (expression.value == "!") {
-        if (!boolean_or_deferred_type(*child)) {
+    if (kind == ScalarOperatorKind::UnaryLogical) {
+        if (!boolean_or_deferred_type(*child))
             report(current_file_, "unary `!` requires `bool`");
-        }
         return builtin_type(bool_type_, bool_type_->name);
     }
-    if (expression.value == "&") {
+    if (expression.syntax_operator == SyntaxOperator::AddressOf) {
         const auto &operand = *expression.children.front();
         if ((!is_location(operand) && operand.kind != Expr::Kind::StructLiteral
                 && operand.kind != Expr::Kind::ArrayLiteral)
@@ -5385,7 +5388,7 @@ std::optional<HIRType> TypeChecker::infer_unary(const Expr &expression)
         }
         return pointer;
     }
-    if (expression.value == "*") {
+    if (expression.syntax_operator == SyntaxOperator::Dereference) {
         if (child->kind != HIRType::Kind::Pointer) {
             report(current_file_, "dereference requires a pointer");
             return std::nullopt;
@@ -5400,10 +5403,11 @@ std::optional<HIRType> TypeChecker::infer_unary(const Expr &expression)
     return std::nullopt;
 }
 
-std::optional<HIRType> TypeChecker::infer_binary(std::string_view operation,
+std::optional<HIRType> TypeChecker::infer_binary(ScalarOperator operation,
     const Expr &left_expression, const Expr &right_expression, SourceSpan span, bool assignment)
 {
-    if (operation == "==" || operation == "!=") {
+    const auto kind = scalar_operator_kind(operation);
+    if (kind == ScalarOperatorKind::Equality) {
         if (left_expression.kind == Expr::Kind::Null && right_expression.kind != Expr::Kind::Null) {
             const auto right = infer_expression(right_expression);
             const auto left = right.has_value()
@@ -5447,21 +5451,21 @@ std::optional<HIRType> TypeChecker::infer_binary(std::string_view operation,
         left = infer_expression(left_expression);
         right = infer_expression(right_expression,
             left.has_value() && right_constant && integer_or_deferred_type(*left)
-                    && operation != "<<" && operation != ">>"
+                    && kind != ScalarOperatorKind::Shift
                 ? &*left
                 : nullptr);
     }
     if (!left.has_value() || !right.has_value()) {
         return std::nullopt;
     }
-    if (operation == "&&" || operation == "||") {
+    if (kind == ScalarOperatorKind::Logical) {
         if ((left->kind != HIRType::Kind::Never && !boolean_or_deferred_type(*left))
             || (right->kind != HIRType::Kind::Never && !boolean_or_deferred_type(*right))) {
             report(current_file_, "logical operators require `bool` operands");
         }
         return builtin_type(bool_type_, bool_type_->name);
     }
-    const bool shift = operation == "<<" || operation == ">>";
+    const bool shift = kind == ScalarOperatorKind::Shift;
     std::optional<HIRType> common;
     if (!shift) {
         const auto id
@@ -5485,13 +5489,12 @@ std::optional<HIRType> TypeChecker::infer_binary(std::string_view operation,
         }
         convert_expression(right_expression, *right, *common);
     }
-    if (operation == "+" || operation == "-" || operation == "*" || operation == "/"
-        || operation == "%" || operation == "&" || operation == "|" || operation == "^") {
+    if (kind == ScalarOperatorKind::Arithmetic) {
         if (!integer_or_deferred_type(*common))
             report(current_file_, "arithmetic operands require a common integer type");
         return *common;
     }
-    if (operation == "<<" || operation == ">>") {
+    if (kind == ScalarOperatorKind::Shift) {
         if ((left->kind != HIRType::Kind::Never && !integer_or_deferred_type(*left))
             || (right->kind != HIRType::Kind::Never && !integer_or_deferred_type(*right)))
             report(current_file_, "shift operands must be integers");
@@ -5502,7 +5505,7 @@ std::optional<HIRType> TypeChecker::infer_binary(std::string_view operation,
         }
         return *left;
     }
-    if (operation == "==" || operation == "!=") {
+    if (kind == ScalarOperatorKind::Equality) {
         const HIRTypeConstraint constraint { HIRTypeConstraint::Kind::EqualityComparable,
             type_table_.intern(*common), std::nullopt, { } };
         const auto valid = constraint.satisfied(type_table_);
@@ -5512,7 +5515,7 @@ std::optional<HIRType> TypeChecker::infer_binary(std::string_view operation,
             report(current_file_, "equality requires an equality-comparable type", span);
         return builtin_type(bool_type_, bool_type_->name);
     }
-    if (operation == "<" || operation == "<=" || operation == ">" || operation == ">=") {
+    if (kind == ScalarOperatorKind::Ordering) {
         if (!integer_or_deferred_type(*common))
             report(current_file_, "ordering operands require a common integer type");
         return builtin_type(bool_type_, bool_type_->name);

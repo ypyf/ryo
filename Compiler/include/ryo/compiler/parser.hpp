@@ -25,6 +25,47 @@ struct VariantDecl;
 struct Stmt;
 struct Expr;
 struct TypeExpr;
+
+// The parser classifies token-local operator spelling. Type and value
+// semantics are resolved by the type checker.
+enum class SyntaxOperator {
+    None,
+    Negate,
+    BitwiseNot,
+    LogicalNot,
+    AddressOf,
+    Dereference,
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Remainder,
+    BitwiseAnd,
+    BitwiseOr,
+    BitwiseXor,
+    ShiftLeft,
+    ShiftRight,
+    Equal,
+    NotEqual,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+    LogicalAnd,
+    LogicalOr,
+    Assign,
+    AddAssign,
+    SubtractAssign,
+    MultiplyAssign,
+    DivideAssign,
+    RemainderAssign,
+    BitwiseAndAssign,
+    BitwiseOrAssign,
+    BitwiseXorAssign,
+    ShiftLeftAssign,
+    ShiftRightAssign,
+};
+
 struct GenericArgumentSyntax {
     std::shared_ptr<TypeExpr> type;
     std::shared_ptr<Expr> expression;
@@ -73,6 +114,7 @@ struct Expr {
         Resume,
     } kind = Kind::Name;
     std::string value;
+    SyntaxOperator syntax_operator = SyntaxOperator::None;
     std::optional<BigInt> integer_value;
     std::vector<std::string> names;
     std::vector<GenericArgumentSyntax> generic_arguments;
@@ -122,7 +164,7 @@ struct Stmt {
         Return,
     } kind = Kind::Expression;
     std::string name;
-    std::string assignment_operator = "=";
+    SyntaxOperator assignment_operator = SyntaxOperator::Assign;
     std::optional<TypeExpr> declared_type;
     ExprPtr expression;
     std::optional<EnumPattern> pattern;
