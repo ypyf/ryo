@@ -1,0 +1,43 @@
+type Random effect {
+    next_u64() u64;
+}
+
+type SplitMix64 struct {
+    state u64,
+}
+
+func SplitMix64.new(seed u64) Self {
+    return Self{state: seed};
+}
+
+effect Random for SplitMix64 {
+    func next_u64(self *Self) u64 {
+        self.state += 0x9E3779B97F4A7C15;
+        z := self.state;
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EB;
+        return z ^ (z >> 31);
+    }
+}
+
+func random_bool() bool uses [Random] {
+    return (Random.next_u64() & 1) != 0;
+}
+
+func random_u32() u32 uses [Random] {
+    return u32(Random.next_u64());
+}
+
+func random_bounded(upper_bound u64) u64 uses [Random] {
+    if upper_bound == 0 {
+        panic();
+    }
+    // Reject the short prefix so the accepted interval has a multiple of
+    // upper_bound values. Unsigned subtraction wraps modulo 2^64.
+    threshold := (u64(0) - upper_bound) % upper_bound;
+    value := Random.next_u64();
+    while value < threshold {
+        value = Random.next_u64();
+    }
+    return value % upper_bound;
+}

@@ -87,6 +87,49 @@ FNV-1a is a non-cryptographic hash. It is intended for ordinary hash-table
 work, not collision-resistant security. Hash output reflects the byte sequence
 provided to the hasher.
 
+## `std/random`
+
+This module provides deterministic, non-cryptographic pseudorandom numbers:
+
+```ryo
+type Random effect {
+    next_u64() u64;
+}
+
+type SplitMix64 struct { state u64 }
+func SplitMix64.new(seed u64) Self;
+
+func random_bool() bool uses [Random];
+func random_u32() u32 uses [Random];
+func random_bounded(upper_bound u64) u64 uses [Random];
+```
+
+`SplitMix64.new(seed)` initializes `state` to the supplied seed. Every `u64`
+seed, including zero, is valid. The `Random` implementation for `SplitMix64`
+uses a pointer receiver and advances that generator's state on each operation.
+It adds `0x9E3779B97F4A7C15`, then mixes the new state with XOR-right-shifts
+of 30, 27, and 31 bits, multiplying after the first two shifts by
+`0xBF58476D1CE4E5B9` and `0x94D049BB133111EB`, respectively. Arithmetic wraps
+modulo 2^64. The first output from seed zero is `0xe220a8397b1dcdaf`.
+
+Equal seeds and equal draw sequences produce equal outputs across targets.
+Copying a generator copies its current state into an independent stream.
+Saving and restoring `state` reproduces subsequent outputs; assigning a new
+seed to `state` restarts the sequence from that seed. Seed selection is explicit.
+The implementation uses no heap allocation or external entropy source.
+
+`random_bool` uses the low bit of one word; `random_u32` returns the low 32
+bits of one word. `random_bounded(n)` returns a value in `[0, n)`. It rejects
+words below `2^64 mod n`, then returns the accepted word modulo `n`, avoiding
+modulo bias for uniformly distributed input words. A zero bound invokes
+`panic()` before drawing a word. Every successful bounded call consumes at
+least one word, including when `n` is one; rejection may consume additional
+words. A custom handler that never produces an acceptable word causes the
+call to continue sampling indefinitely.
+
+These APIs are intended for simulation, randomized algorithms, and reproducible
+tests. Cryptographic randomness requires a separate secure random source.
+
 ## `std/mem`
 
 This module exports the byte-level `Alloc` effect, the `HeapAlloc` handler
