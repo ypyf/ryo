@@ -1,0 +1,65 @@
+import "std/testing";
+
+type Step effect { next() i64; }
+type Counter struct { value i64 }
+effect Step for Counter {
+    func next(self *Self) i64 {
+        self.value += 1;
+        return self.value;
+    }
+}
+
+test "repeated installations reuse dispatch storage after completion" {
+    counter := Counter{value: 0};
+    var total i64 = 0;
+    var index i64 = 0;
+    while index < 100000 {
+        total += Step.next() with counter;
+        index += 1;
+    }
+    testing.expect_eq(100000, counter.value);
+    testing.expect_eq(5000050000, total);
+}
+
+type Adjust struct {}
+effect Step for Adjust {
+    control next(self Self) uses [Step] {
+        value := Step.next();
+        return resume(value) + 1;
+    }
+}
+
+test "nested forwarding and resumed results survive repeated installations" {
+    counter := Counter{value: 0};
+    var total i64 = 0;
+    var index i64 = 0;
+    while index < 100000 {
+        total += { Step.next() with Adjust{}; } with counter;
+        index += 1;
+    }
+    testing.expect_eq(100000, counter.value);
+    testing.expect_eq(5000150000, total);
+}
+
+type Stop struct {}
+effect Step for Stop {
+    control next(self Self) { return 7; }
+}
+func record(count *i64) { *count += 1; }
+
+test "abandonment cleans up each iteration before reusing handler storage" {
+    var cleaned i64 = 0;
+    var total i64 = 0;
+    var index i64 = 0;
+    while index < 100000 {
+        result := {
+            defer record(&cleaned);
+            Step.next();
+            panic();
+        } with Stop{};
+        total += result;
+        index += 1;
+    }
+    testing.expect_eq(100000, cleaned);
+    testing.expect_eq(700000, total);
+}

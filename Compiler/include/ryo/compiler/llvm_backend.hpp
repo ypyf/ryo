@@ -130,6 +130,7 @@ private:
     Value *undef(Type *type);
 
     AllocaInst *create_alloca(Type *type, std::uint64_t alignment, const Twine &name);
+    AllocaInst *create_frame_alloca(Type *type, std::uint64_t alignment, const Twine &name);
 
     Value *coerce(Value *value, Type *expected);
 

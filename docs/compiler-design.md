@@ -2139,6 +2139,16 @@ storage identified by their pointer operands. Field and payload projections
 use verified layout. An entry-block alloca is valid only when its reuse
 preserves every logical object's lifetime and observable address. Repeated
 evaluations with overlapping temporary lifetimes require distinct storage.
+
+Effect dispatch scratch storage belongs to each generated LLVM function
+invocation. Boundary tokens, captured receiver cells, parent dispatch entries,
+masked contexts, operation arguments and results, invocation records, resume
+results, and continuation-site records use entry-block allocations. Repeated
+execution of a dispatch site reuses these cells after its synchronous handling
+completes. Recursive calls and continuation callback invocations own separate
+frames, keeping simultaneously active dispatches distinct. This storage policy
+preserves source temporary identity and lifetime requirements above.
+
 LLVM `mem2reg` and later optimization may promote eligible storage.
 
 Value transfer lowers to the representation copy required by the type. Enum
