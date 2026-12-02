@@ -11,3 +11,13 @@ test "generic calls combine result and argument type context" {
     testing.expect_eq(Maybe[i32].None, second);
     testing.expect_eq(Maybe[i32].None, third);
 }
+
+test "inferred generic enum payload can be matched and read" {
+    inferred := choose(Maybe.Some(4), 5);
+    switch inferred {
+    case Maybe.Some(value):
+        testing.expect_eq(4, value);
+    case Maybe.None:
+        testing.expect(false);
+    }
+}

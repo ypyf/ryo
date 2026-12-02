@@ -43,6 +43,14 @@ test "enum tags and active payloads" {
     testing.expect(Wrapped{value: a, pointer: &value} != Wrapped{value: a, pointer: &other});
 }
 
+test "string equality compares bytes and length" {
+    testing.expect("same" == "same");
+    testing.expect("same" != "Same");
+    testing.expect("same" != "same bytes");
+    testing.expect("a\0b" == "a\0b");
+    testing.expect("" == "");
+}
+
 // RUN: test --opt-level=0
 // RUN: test --opt-level=3
 // RUN: test --emit=llvm-ir --opt-level=0 --target=x86_64-unknown-linux-gnu

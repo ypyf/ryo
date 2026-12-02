@@ -173,3 +173,9 @@ test "type normalization preserves intermediate overflow" {
     testing.expect_eq(0, grouped_integer_values(u8(255), u8(1), i32(0)));
     testing.expect_eq(256, regrouped_integer_values(u8(255), u8(1), i32(0)));
 }
+
+test "explicit integer conversions wrap constants to the target width" {
+    testing.expect_eq(1, u8(257));
+    testing.expect_eq(-1, i8(255));
+    testing.expect_eq(0, u64(0x10000000000000000));
+}

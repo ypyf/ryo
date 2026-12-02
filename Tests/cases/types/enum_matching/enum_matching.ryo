@@ -1,0 +1,38 @@
+import "std/testing";
+
+type Option[T] enum { Some(T), None }
+type User struct { id i64, name string }
+
+test "enum matching retains values across branches" {
+    choice := Option.Some(User{id: 42, name: "Ryo"});
+    switch choice {
+    case Option.Some(user):
+        testing.expect_eq(42, user.id);
+    case Option.None:
+        testing.expect(false);
+    }
+    if choice case Option.Some(user) {
+        testing.expect_eq(42, user.id);
+    } else if choice case Option.None {
+        testing.expect(false);
+    }
+    _ := 7;
+    if choice case Option.Some(_) {
+        testing.expect_eq(7, _);
+    } else {
+        testing.expect(false);
+    }
+    switch choice {
+    case Option.Some(_):
+        testing.expect_eq(7, _);
+    case Option.None:
+        testing.expect(false);
+    }
+    var absent Option[User] = Option.None;
+    switch absent {
+    case Option.Some(_):
+        testing.expect(false);
+    case Option.None:
+        testing.expect(true);
+    }
+}

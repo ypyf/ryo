@@ -6,3 +6,20 @@ test "pointer equality is accepted but pointer offsets and slice equality are re
     testing.expect(equal(&first, &first));
     testing.expect(!equal(&first, &second));
 }
+
+func accept_pointer(value *i32) *i32 { return value; }
+
+test "nil pointer context and address equality" {
+    var pointer *i32 = nil;
+    var supplied *i32 = accept_pointer(nil);
+    empty := []i32(nil, 0);
+    testing.expect(pointer == nil);
+    testing.expect(nil == pointer);
+    testing.expect(supplied == nil);
+    testing.expect_eq(0, empty.len);
+    value := i32(9);
+    first := &value;
+    second := &value;
+    testing.expect(first == second);
+    testing.expect_eq(9, *first);
+}

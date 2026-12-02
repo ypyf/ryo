@@ -1,0 +1,14 @@
+import "std/testing";
+
+type DeferredFields struct { first i32, second i64 }
+
+test "typed locals can be initialized later and structure fields independently" {
+    var count i32;
+    count = 4;
+    var fields DeferredFields;
+    fields.first = 7;
+    fields.second = 36;
+    testing.expect_eq(4, count);
+    testing.expect_eq(7, fields.first);
+    testing.expect_eq(36, fields.second);
+}

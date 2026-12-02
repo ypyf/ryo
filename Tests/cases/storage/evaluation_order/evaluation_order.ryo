@@ -19,6 +19,7 @@ test "location evaluation snapshots slices and switch scrutinees exactly once" {
     items[0] = replace(&items, &second);
     testing.expect_eq(9, first);
     testing.expect_eq(2, second);
+    testing.expect(items.ptr == &second);
     items = []i32(&first, usize(1));
     testing.expect_eq(9, items[change_index(&items, &second)]);
     choice := Choice.Item(7);
@@ -33,4 +34,27 @@ test "location evaluation snapshots slices and switch scrutinees exactly once" {
     rows := [][]i32(&row, usize(1));
     rows[0][0] = 11;
     testing.expect_eq(11, first);
+}
+
+type Pair struct { first i32, second i32 }
+func next_field(counter *i32) i32 {
+    *counter = *counter + 1;
+    return *counter;
+}
+
+test "structure fields evaluate in source order" {
+    var counter i32 = 0;
+    pair := Pair{second: next_field(&counter), first: next_field(&counter)};
+    testing.expect_eq(2, pair.first);
+    testing.expect_eq(1, pair.second);
+}
+
+test "slice assignment captures its base before evaluating the index" {
+    var first i32 = 1;
+    var second i32 = 2;
+    values := []i32(&first, 1);
+    values[change_index(&values, &second)] = 9;
+    testing.expect_eq(9, first);
+    testing.expect_eq(2, second);
+    testing.expect(values.ptr == &second);
 }

@@ -24,8 +24,10 @@ test "stored booleans and unit fields preserve their specified layout" {
     testing.expect_eq(Choice.Second(false), roundtrip(Choice.Second(false)));
     testing.expect_eq(Choice.Unit(()), roundtrip(Choice.Unit(())));
     empty := []Empty(nil, usize(1));
+    testing.expect_eq(1, empty.len);
     empty[0] = Empty{value: ()};
     testing.expect_eq(Empty{value: ()}, empty[0]);
+    testing.expect_eq(1, empty.len);
     object := &Empty{value: ()};
     testing.expect(object != nil);
     testing.expect_eq(Empty{value: ()}, *object);
