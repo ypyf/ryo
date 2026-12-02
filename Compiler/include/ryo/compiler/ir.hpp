@@ -512,6 +512,9 @@ struct MirDiagnostic {
 
 [[nodiscard]] std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program);
 
+// Specializes proved tail-resuming providers before continuation construction.
+void simplify_mir_effects(MirProgram &program);
+
 // Computes the stack-bounded values that must survive each potentially
 // suspending effect operation or effectful call.
 void analyze_mir_continuations(MirProgram &program);

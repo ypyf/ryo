@@ -1,0 +1,136 @@
+import "std/testing";
+
+type Audit effect { record(); }
+type Step effect { next() u64; }
+type Counter struct { value u64 }
+type Auditor struct {}
+
+// This public bound is deliberately wider than the function body's effects.
+func advance(value u64) u64 uses [Audit] { return value + 1; }
+effect Audit for Auditor {
+    control record(self Self) { panic(); }
+}
+effect Step for Counter {
+    func next(self *Self) u64 uses [Audit] {
+        self.value = advance(self.value);
+        return self.value;
+    }
+}
+
+type Choice struct { high bool }
+effect Step for Choice {
+    control next(self Self) {
+        if self.high { return resume(20); }
+        return resume(10);
+    }
+}
+
+func read() u64 uses [Step, Audit] { return Step.next(); }
+func total(count u64) u64 uses [Step, Audit] {
+    var result u64 = 0;
+    while count > 0 {
+        result += read();
+        count -= 1;
+    }
+    return result;
+}
+func recursive(count u64) u64 uses [Step, Audit] {
+    if count == 0 { return 0; }
+    return read() + recursive(count - 1);
+}
+func exercise() u64 {
+    first := Counter{value: 0};
+    second := Counter{value: 100};
+    audit := Auditor{};
+    a := total(3) with {first, audit};
+    b := total(2) with {second, audit};
+    c := recursive(3) with {first, audit};
+    d := read() with {Choice{high: true}, audit};
+    return a + b + c + d + first.value + second.value;
+}
+
+test "provider specializations retain distinct state through loops and recursion" {
+    testing.expect_eq(352, exercise());
+}
+
+test "lexical scopes keep nearest providers through loops" {
+    counter := Counter{value: 1};
+    var result u64 = 0;
+    {
+        result += read();
+        result += read() with Choice{high: false};
+        var i u64 = 0;
+        while i < 3 {
+            result += Step.next();
+            i += 1;
+        }
+    } with {counter, Auditor{}};
+    testing.expect_eq(24, result);
+    testing.expect_eq(5, counter.value);
+}
+
+type Adjust struct {}
+effect Step for Adjust {
+    control next(self Self) uses [Step, Audit] {
+        return resume(Step.next()) + 100;
+    }
+}
+
+test "non-tail forwarding keeps its continuation under an outer simple provider" {
+    counter := Counter{value: 0};
+    result := (read() with Adjust{}) with {counter, Auditor{}};
+    testing.expect_eq(101, result);
+    testing.expect_eq(1, counter.value);
+}
+
+type Borrow effect { value() *u64; }
+type Local struct {}
+effect Borrow for Local {
+    control value(self Self) {
+        value := u64(77);
+        return resume(&value);
+    }
+}
+func borrowed() u64 uses [Borrow] { return *Borrow.value(); }
+
+test "tail resumption preserves handler locals referenced by the continuation" {
+    testing.expect_eq(77, borrowed() with Local{});
+}
+
+type Clean struct { done *bool }
+func finish(done *bool) { *done = true; }
+effect Step for Clean {
+    control next(self Self) {
+        defer finish(self.done);
+        return resume(7);
+    }
+}
+
+test "handler cleanup runs after the resumed body" {
+    var done bool = false;
+    result := {
+        value := Step.next();
+        if done { panic(); }
+        value;
+    } with Clean{done: &done};
+    testing.expect_eq(7, result);
+    testing.expect(done);
+}
+
+// The ordinary entry is only for inspecting code generation without the test
+// runner's Failure handler. Behavioral coverage uses the test blocks above.
+func main() {
+    if exercise() != 352 { panic(); }
+}
+
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3
+// RUN: compile --emit=llvm-ir --opt-level=0
+// ARTIFACT-ABSENT: "effect.context.masked"
+// ARTIFACT-ABSENT: "effect.arguments"
+// ARTIFACT-ABSENT: "effect.invocation"
+// ARTIFACT-ABSENT: "effect.boundary"
+// ARTIFACT-ABSENT: "@ryo_continue_"
+// ARTIFACT-ABSENT: "@ryo_handler_"
+// RUN: compile --emit=llvm-ir --opt-level=3
+// ARTIFACT-ABSENT: "alloca"

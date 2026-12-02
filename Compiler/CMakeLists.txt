@@ -22,6 +22,7 @@ add_library(compiler
         src/interface_instances.cpp
         src/type_solver.cpp
         src/type_constraints.cpp
+        src/mir_effect_simplify.cpp
         src/mir_control_flow.cpp
         src/ir.cpp
         src/mir_monomorphize.cpp
