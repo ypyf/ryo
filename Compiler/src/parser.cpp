@@ -4,7 +4,61 @@
 #include <utility>
 
 namespace ryo::compiler {
+
 namespace {
+
+enum class OperatorContext { Unary, Binary, Assignment };
+
+struct OperatorSyntax {
+    std::string_view spelling;
+    OperatorContext context;
+    SyntaxOperator operation;
+    int precedence = -1;
+};
+
+constexpr OperatorSyntax operators[] {
+    { "-", OperatorContext::Unary, SyntaxOperator::Negate },
+    { "~", OperatorContext::Unary, SyntaxOperator::BitwiseNot },
+    { "!", OperatorContext::Unary, SyntaxOperator::LogicalNot },
+    { "&", OperatorContext::Unary, SyntaxOperator::AddressOf },
+    { "*", OperatorContext::Unary, SyntaxOperator::Dereference },
+    { "||", OperatorContext::Binary, SyntaxOperator::LogicalOr, 1 },
+    { "&&", OperatorContext::Binary, SyntaxOperator::LogicalAnd, 2 },
+    { "|", OperatorContext::Binary, SyntaxOperator::BitwiseOr, 3 },
+    { "^", OperatorContext::Binary, SyntaxOperator::BitwiseXor, 4 },
+    { "&", OperatorContext::Binary, SyntaxOperator::BitwiseAnd, 5 },
+    { "==", OperatorContext::Binary, SyntaxOperator::Equal, 6 },
+    { "!=", OperatorContext::Binary, SyntaxOperator::NotEqual, 6 },
+    { "<", OperatorContext::Binary, SyntaxOperator::Less, 7 },
+    { "<=", OperatorContext::Binary, SyntaxOperator::LessEqual, 7 },
+    { ">", OperatorContext::Binary, SyntaxOperator::Greater, 7 },
+    { ">=", OperatorContext::Binary, SyntaxOperator::GreaterEqual, 7 },
+    { "<<", OperatorContext::Binary, SyntaxOperator::ShiftLeft, 8 },
+    { ">>", OperatorContext::Binary, SyntaxOperator::ShiftRight, 8 },
+    { "+", OperatorContext::Binary, SyntaxOperator::Add, 9 },
+    { "-", OperatorContext::Binary, SyntaxOperator::Subtract, 9 },
+    { "*", OperatorContext::Binary, SyntaxOperator::Multiply, 10 },
+    { "/", OperatorContext::Binary, SyntaxOperator::Divide, 10 },
+    { "%", OperatorContext::Binary, SyntaxOperator::Remainder, 10 },
+    { "=", OperatorContext::Assignment, SyntaxOperator::Assign },
+    { "+=", OperatorContext::Assignment, SyntaxOperator::AddAssign },
+    { "-=", OperatorContext::Assignment, SyntaxOperator::SubtractAssign },
+    { "*=", OperatorContext::Assignment, SyntaxOperator::MultiplyAssign },
+    { "/=", OperatorContext::Assignment, SyntaxOperator::DivideAssign },
+    { "%=", OperatorContext::Assignment, SyntaxOperator::RemainderAssign },
+    { "&=", OperatorContext::Assignment, SyntaxOperator::BitwiseAndAssign },
+    { "|=", OperatorContext::Assignment, SyntaxOperator::BitwiseOrAssign },
+    { "^=", OperatorContext::Assignment, SyntaxOperator::BitwiseXorAssign },
+    { "<<=", OperatorContext::Assignment, SyntaxOperator::ShiftLeftAssign },
+    { ">>=", OperatorContext::Assignment, SyntaxOperator::ShiftRightAssign },
+};
+
+const OperatorSyntax *find_operator(std::string_view spelling, OperatorContext context)
+{
+    const auto found = std::ranges::find_if(operators,
+        [&](const auto &entry) { return entry.context == context && entry.spelling == spelling; });
+    return found == std::end(operators) ? nullptr : found;
+}
 
 class Parser {
 public:
@@ -1123,10 +1177,9 @@ private:
         if (!expression) {
             return std::nullopt;
         }
-        if (at("=") || at("+=") || at("-=") || at("*=") || at("/=") || at("%=") || at("&=")
-            || at("|=") || at("^=") || at("<<=") || at(">>=")) {
+        if (const auto *op = find_operator(current().lexeme, OperatorContext::Assignment)) {
             auto statement = std::make_unique<Stmt>();
-            statement->assignment_operator = current().lexeme;
+            statement->assignment_operator = op->operation;
             ++position_;
             statement->kind = Stmt::Kind::Assignment;
             const auto begin = expression->span.begin_offset;
@@ -1328,31 +1381,6 @@ private:
         return expression;
     }
 
-    static int precedence(std::string_view op)
-    {
-        if (op == "||")
-            return 1;
-        if (op == "&&")
-            return 2;
-        if (op == "|")
-            return 3;
-        if (op == "^")
-            return 4;
-        if (op == "&")
-            return 5;
-        if (op == "==" || op == "!=")
-            return 6;
-        if (op == "<" || op == "<=" || op == ">" || op == ">=")
-            return 7;
-        if (op == "<<" || op == ">>")
-            return 8;
-        if (op == "+" || op == "-")
-            return 9;
-        if (op == "*" || op == "/" || op == "%")
-            return 10;
-        return -1;
-    }
-
     ExprPtr parse_expression(int minimum_precedence = 0)
     {
         auto left = parse_unary();
@@ -1360,19 +1388,18 @@ private:
             return nullptr;
         }
         while (current().kind == TokenKind::Operator) {
-            const auto level = precedence(current().lexeme);
-            if (level < minimum_precedence) {
+            const auto *op = find_operator(current().lexeme, OperatorContext::Binary);
+            if (!op || op->precedence < minimum_precedence) {
                 break;
             }
-            auto op = current().lexeme;
             ++position_;
-            auto right = parse_expression(level + 1);
+            auto right = parse_expression(op->precedence + 1);
             if (!right) {
                 return nullptr;
             }
             auto expression = std::make_unique<Expr>();
             expression->kind = Expr::Kind::Binary;
-            expression->value = std::move(op);
+            expression->syntax_operator = op->operation;
             expression->span = { 0, left->span.begin_offset, right->span.end_offset };
             expression->children.push_back(std::move(left));
             expression->children.push_back(std::move(right));
@@ -1393,10 +1420,8 @@ private:
 
     ExprPtr parse_unary()
     {
-        if (current().kind == TokenKind::Operator
-            && (at("-") || at("!") || at("~") || at("*") || at("&"))) {
+        if (const auto *op = find_operator(current().lexeme, OperatorContext::Unary)) {
             const auto start = current();
-            auto op = current().lexeme;
             ++position_;
             auto child = parse_unary();
             if (!child) {
@@ -1404,7 +1429,7 @@ private:
             }
             auto expression = std::make_unique<Expr>();
             expression->kind = Expr::Kind::Unary;
-            expression->value = std::move(op);
+            expression->syntax_operator = op->operation;
             expression->span = span_from(start, child->span);
             expression->children.push_back(std::move(child));
             return expression;
@@ -1632,7 +1657,7 @@ private:
                     return false;
                 const auto next = lookahead(brace_offset + 2).lexeme;
                 return next == "{" || next == ")" || next == "," || next == "." || next == "["
-                    || next == "with" || precedence(next) >= 0;
+                    || next == "with" || find_operator(next, OperatorContext::Binary) != nullptr;
             };
             if (at(".") && lookahead(1).kind == TokenKind::Identifier && lookahead(2).lexeme == "{"
                 && starts_struct_literal(2)) {

@@ -2033,8 +2033,11 @@ private:
             : source.kind == Expr::Kind::Selector       ? HIRExpressionKind::Read
             : source.kind == Expr::Kind::StructLiteral  ? HIRExpressionKind::ConstructStruct
             : source.kind == Expr::Kind::ArrayLiteral   ? HIRExpressionKind::ConstructArray
-            : source.kind == Expr::Kind::Unary && source.value == "&" ? HIRExpressionKind::AddressOf
-            : source.kind == Expr::Kind::Unary && source.value == "*"
+            : source.kind == Expr::Kind::Unary
+                && source.syntax_operator == SyntaxOperator::AddressOf
+            ? HIRExpressionKind::AddressOf
+            : source.kind == Expr::Kind::Unary
+                && source.syntax_operator == SyntaxOperator::Dereference
             ? HIRExpressionKind::Dereference
             : source.kind == Expr::Kind::Unary   ? HIRExpressionKind::Unary
             : source.kind == Expr::Kind::Bracket ? HIRExpressionKind::Index
@@ -2042,9 +2045,6 @@ private:
             : source.kind == Expr::Kind::Handle  ? HIRExpressionKind::Handle
             : source.kind == Expr::Kind::Resume  ? HIRExpressionKind::Resume
                                                  : HIRExpressionKind::Call;
-        if (typed.kind == HIRExpressionKind::Unary || typed.kind == HIRExpressionKind::Binary)
-            typed.scalar_operator
-                = resolve_scalar_operator(source.value, typed.kind == HIRExpressionKind::Unary);
         if (resolution.type != nullptr) {
             const auto found = type_declarations_.find(resolution.type);
             if (found != type_declarations_.end())
@@ -2100,6 +2100,8 @@ private:
             program_.expressions.push_back(std::move(typed));
             return static_cast<NodeId>(program_.expressions.size() - 1);
         }
+        if (typed.kind == HIRExpressionKind::Unary || typed.kind == HIRExpressionKind::Binary)
+            typed.scalar_operator = facts_->scalar_operators.at(&source);
         if (const auto effect = facts_->effect_calls.find(&source);
             effect != facts_->effect_calls.end()) {
             typed.kind = HIRExpressionKind::Perform;
@@ -2251,7 +2253,6 @@ private:
                     dereference.kind = HIRExpressionKind::Dereference;
                     dereference.type = *pointee;
                     dereference.category = HIRValueCategory::Location;
-                    dereference.operation = "*";
                     dereference.operand = base;
                     program_.expressions.push_back(std::move(dereference));
                     base = static_cast<NodeId>(program_.expressions.size() - 1);
@@ -2261,7 +2262,7 @@ private:
             }
         } else if (source.kind == Expr::Kind::Unary && !children.empty()) {
             typed.operand = children.front();
-            if (source.value == "&"
+            if (source.syntax_operator == SyntaxOperator::AddressOf
                 && (source.children.front()->kind == Expr::Kind::StructLiteral
                     || source.children.front()->kind == Expr::Kind::ArrayLiteral))
                 program_.expressions[children.front()].category = HIRValueCategory::Location;

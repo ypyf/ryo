@@ -264,10 +264,10 @@ std::string hir_pseudo_expression(const HIRProgram &program, NodeId id)
         return operand() + "["
             + (expression.index.has_value() ? child(*expression.index) : "<missing>") + "]";
     case HIRExpressionKind::Unary:
-        return expression.operation + operand();
+        return std::string(scalar_operator_spelling(expression.scalar_operator)) + operand();
     case HIRExpressionKind::Binary:
         return "(" + (expression.left.has_value() ? child(*expression.left) : "<missing>") + " "
-            + expression.operation + " "
+            + std::string(scalar_operator_spelling(expression.scalar_operator)) + " "
             + (expression.right.has_value() ? child(*expression.right) : "<missing>") + ")";
     case HIRExpressionKind::Panic:
         return "panic()";
