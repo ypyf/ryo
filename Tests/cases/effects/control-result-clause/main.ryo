@@ -5,4 +5,4 @@ func main() {}
 
 // RUN: build
 // EXIT: 1
-// STDERR-CONTAINS: "control cannot declare a result or uses"
+// STDERR-CONTAINS: "control cannot declare a result type"

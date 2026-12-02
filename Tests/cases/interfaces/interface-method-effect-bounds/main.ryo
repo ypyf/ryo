@@ -1,0 +1,31 @@
+import "std/testing";
+
+type Audit[T] effect { record(value T); }
+
+type Sink[T] interface {
+    send[U](self Self, value U) () uses [Audit[U]];
+    put(self Self, value T) uses [Audit[T]];
+}
+
+type Target struct {}
+instance Sink[i32] for Target {
+    func send[U](self Self, value U) uses [Audit[U]] {}
+    func put(self Self, value i32) {}
+}
+
+type Logger struct {}
+effect Audit[i32] for Logger {
+    func record(self Logger, value i32) {}
+}
+
+func through_bound[T: Sink[i32]](target T) uses [Audit[i32]] {
+    target.send[i32](42);
+    target.put(7);
+}
+
+test "interface method effect bounds are substituted and implementations may narrow them" {
+    var target Target;
+    target.send[i32](1) with Logger{};
+    target.put(2);
+    through_bound(target) with Logger{};
+}

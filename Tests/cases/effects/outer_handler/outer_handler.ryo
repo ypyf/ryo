@@ -6,7 +6,7 @@ effect Ask for Outer {
     control value(self Outer) { return resume(40) ;}
 }
 effect Ask for Inner {
-    control value(self Inner) {
+    control value(self Inner) uses [Ask] {
     supplied := Ask.value();
     return resume(supplied + 2);
     }

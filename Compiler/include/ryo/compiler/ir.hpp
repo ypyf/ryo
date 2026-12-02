@@ -546,6 +546,7 @@ struct CheckedExpressions {
     std::unordered_map<const EnumPattern *, TypeId> resolved_pattern_payloads;
     std::unordered_map<const Expr *, EffectOperationCall> effect_calls;
     std::unordered_map<const TypeExpr *, TypeId> checked_type_expressions;
+    std::unordered_map<const FuncDecl *, std::vector<TypeId>> inferred_function_effect_bounds;
     std::unordered_map<const Expr *, HIRValueCategory> expression_categories;
     std::unordered_map<const Expr *, std::shared_ptr<CheckedHandlerScope>> handler_selections;
 };

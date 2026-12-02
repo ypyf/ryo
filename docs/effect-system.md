@@ -159,28 +159,32 @@ type; implementation constraints must be implied by the operation constraints.
 After substitution, the parameters following the receiver and their variadic
 status match exactly. A `func` result type also matches the operation result
 exactly. A `control` definition uses the operation result as the input type of
-`resume`; its own result is determined at the enclosing `with` use.
+`resume`; its own result is determined at the enclosing `with` use. Both forms
+may declare `uses`. A body-bearing implementation may omit it to infer its
+effect bound; an explicit clause supplies its complete upper bound.
 
-### Ordinary function implementations
+### Function syntax as handler shorthand
 
-A `func` definition uses the ordinary function grammar, including its result
-type, generic parameters, and optional `uses` bound. Its body has ordinary
-function semantics: `return` exits that function with an operation result,
-and calls to other functions follow ordinary call and effect-bound rules.
-The definition is checked independently of the enclosing `with` result type.
-`resume` is unavailable in an ordinary function body.
+An effect implementation's `func` member is syntactic sugar for a `control`
+handler that calls the function body and resumes with its result. For
+`effect E for T { func op(self T, x X) Y uses B { Body } }`, the normalized
+semantics are:
 
-Automatic resumption is a handler-dispatch rule. It applies only when effect
-dispatch selects a `func` implementation to handle a suspended operation.
-Ordinary calls, including calls from other implementation members or through
-function values, retain ordinary call and return semantics and perform no
-automatic resumption.
+```ryo
+func op$body(self T, x X) Y uses B { Body }
 
-For `effect E for T { func op(self T, x X) Y { B } }`, let `F` denote the
-ordinary function with signature `(T, X) -> Y`, its declared effect bound, and
-body `B`. Given an evaluated receiver `t`, evaluated operation argument `x`,
-and the suspended continuation `K` at handling boundary `H`, dispatch is
-semantically equivalent to the following specification pseudocode:
+control op(self T, x X) uses B {
+    return resume(op$body(self, x));
+}
+```
+
+Here `B` is the member's exposed bound: an explicit `uses` bound, or the
+inferred effects of `op$body` when `uses` is omitted. The generated call and
+`resume` form one handler dispatch operation; ordinary calls to other
+functions retain their normal call semantics.
+
+Given an evaluated receiver `t`, argument `x`, and suspended continuation `K`
+at handling boundary `H`, dispatch proceeds as follows:
 
 ```text
 Dispatch(E.op, t, x, K, H):
@@ -197,7 +201,10 @@ supplied according to the implementation's ordinary value-passing rules.
 For a unit operation result, the call completes with `()` and the next step
 is the equivalent of `resume()`.
 
-Each step runs only after the preceding step completes normally:
+The function body returns its operation result through its own function
+boundary. The normalized control then passes that result to `resume` and
+returns the resumed value through the handler boundary. Each step runs only
+after the preceding step completes normally:
 
 - `return y` in `F`, including an early return, exits only `F`. The dispatch
   then resumes `K` with `y`; it does not complete `H` directly.
@@ -229,9 +236,13 @@ Compiler phase ownership is specified in
 
 A `control` definition explicitly controls the suspended continuation. It has
 ordinary explicit parameters and may declare operation generic parameters;
-its result type is determined by the `with` expression. It has no result-type
-annotation or `uses` clause. Its effect requirements are checked in each
-selected handling context.
+its result type is determined by the `with` expression. It accepts the same
+`uses` bound as the `func` shorthand. The compiler passes its escaping-effect
+set to the shared bound checker in each selected handling context. The checker
+validates an explicit bound or exposes the actual set when omitted, then
+propagates that set with the current binding inactive. Sibling and outer
+bindings can satisfy the bound; an unmatched effect contributes to the
+enclosing function's bound.
 
 A control body may resume at most once or complete without resuming. The
 declaration kind fixes this behavior; the presence or absence of a `resume`
@@ -659,28 +670,41 @@ expressions contribute effects under the outer environment. A handler group
 checks its body's requirements under the installed bindings. At each `with`
 use, the compiler checks selected implementations in every reachable handler
 environment, preserving the accumulated binding masks through the
-implementation call chain. For `func` implementations, requirements come from
-the function's exposed `uses` bound; for `control` implementations, they come
-from checking the selected body in that environment. Lookup follows
+implementation call chain. Both implementation forms expose their declared
+`uses` bound, or their inferred effect set when the clause is omitted. An
+explicit bound is checked against the body; an inferred set is the effects
+that remain unhandled in its checking context. The checker checks a `func`
+body independently and checks a `control` body in each selected handling
+context. It checks the resulting bound in that context with the selected
+binding inactive. Lookup follows
 [Handler execution](#handler-execution). A requirement with no active matching
 binding remains unhandled and contributes to the enclosing function's bound.
 Branches contribute the union of their possible paths. The contextual checking
 algorithm is specified in
 [Compiler Design](compiler-design.md#contextual-effect-checking).
 
-Generic definitions are checked symbolically against their declared bounds.
-When effects depend on type or effect-set parameters, the checker records those
-symbolic bounds and obligations. Concrete substitution validates the recorded
-facts; it does not supply missing constraints or postpone definition legality.
+Generic definitions are checked symbolically. When effects depend on type or
+effect-set parameters, the checker records those symbolic bounds and
+obligations. Concrete substitution validates the recorded facts; it does not
+supply missing constraints or postpone definition legality.
 
-Omitting `uses` and writing `uses []` both declare an empty upper bound on a
-function's unhandled algebraic operations. `uses [E, F]` declares an upper
-bound containing those effects; an operation outside it is a compile-time
-error. The compiler checks each body against its declared bound, including
-calls to other functions. An effect handled inside a function does not escape
-its body and need not be listed. A declared bound is the callable's exposed set even if its
-current body performs fewer operations. The empty bound does not promise
-freedom from I/O, memory mutation, allocation, or other observable behavior.
+For a function definition with a body, omitting `uses` asks the compiler to
+infer its exposed algebraic effect set from the body and calls it makes.
+Inference includes recursive and mutually recursive calls and repeats until
+the summaries stabilize. `uses []` explicitly declares an empty upper bound;
+`uses [E, F]` declares an upper bound containing those effects. An operation
+outside an explicit bound is a compile-time error. Calls expose the declared
+bound when one is written and the inferred set otherwise. An effect handled
+inside a function does not escape its body. A declared bound remains the
+callable's exposed set even when its body performs fewer operations. An empty
+algebraic effect set does not promise freedom from I/O, mutation, allocation,
+or other observable behavior.
+
+Interface methods have no body, so their omitted `uses` clause denotes an
+empty call bound. An implementation's explicit or inferred bound must be a
+subset of its interface method's bound. Function types and declarations
+without bodies also use `uses` as a call contract; an omitted clause there is
+an empty bound.
 
 At a call site, the caller must have an active handler for each effect in the
 callee's exposed set or list that effect in its own `uses` bound. An operation

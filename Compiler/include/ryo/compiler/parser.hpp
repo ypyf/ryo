@@ -146,6 +146,7 @@ struct InterfaceMethod {
     std::vector<std::optional<TypeExpr>> parameter_constraints;
     std::vector<struct Parameter> parameters;
     std::optional<TypeExpr> return_type;
+    std::optional<std::vector<TypeExpr>> uses;
     SourceSpan span;
 };
 

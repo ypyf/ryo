@@ -158,7 +158,8 @@ type_params     ::= "[" type_parameter { "," type_parameter } "]"
 type_parameter  ::= identifier [ ":" constraint ]
 constraint      ::= qualified_name [ "[" type_arg_list "]" ]
 interface_spec  ::= method_spec | embedded_interface
-method_spec     ::= identifier [ type_params ] "(" [ interface_parameter_list ] ")" [ return_type ] ";"
+method_spec     ::= identifier [ type_params ] "(" [ interface_parameter_list ] ")"
+                    [ return_type ] [ "uses" effect_set ] ";"
 interface_parameter_list ::= interface_self_parameter [ "," [ parameter_list ] ]
                            | parameter_list
 interface_self_parameter ::= "self" | "*" "self"
@@ -251,7 +252,7 @@ effect_impl_decl ::= "effect" named_type "for" type_expr
                      "{" effect_impl_member { effect_impl_member } "}"
 effect_impl_member ::= function_decl | control_decl
 control_decl    ::= "control" identifier [ type_params ]
-                    "(" [ parameter_list ] ")" block
+                    "(" [ parameter_list ] ")" [ "uses" effect_set ] block
 parameter_list  ::= parameter_list_fixed | parameter_list_variadic
 parameter_list_fixed ::= parameter { "," parameter } [ "," ]
 parameter_list_variadic ::= [ parameter { "," parameter } "," ]
@@ -315,11 +316,14 @@ write the receiver as their first explicit parameter; `Self` denotes `T` in
 these definitions. A `func` implementation retains ordinary function-return
 semantics and is adapted to resume automatically when invoked by effect
 dispatch. This adaptation is semantic shorthand, established after name and
-type resolution. A `control` implementation may explicitly use `resume` and has
-no written result type or `uses` clause. Implementation matching, adaptation,
-and control-body result rules are defined in [Effect System](effect-system.md).
-Omitting `uses` on a function, method, or function type and writing `uses []`
-are equivalent: both declare an empty effect bound.
+type resolution. A `control` implementation may explicitly use `resume`, has
+no written result type, and may declare a `uses` bound. A function definition
+with a body may omit `uses` to infer its exposed effect bound. An explicit
+`uses []` declares an empty bound, while `uses [E, ...]` declares the complete
+upper bound. Function types and declarations without bodies use `uses` as a
+call contract; when omitted, their bound is empty. Implementation matching,
+adaptation, and control-body result rules are defined in
+[Effect System](effect-system.md).
 
 An `extern func` declaration has no type parameter list or body and ends with
 `;`. Its parameter and result types are concrete. It does not define or expand

@@ -683,6 +683,12 @@ Every HIR expression, parameter, local, field, variant payload, function
 result, and operation result refers to the canonical checked type in the
 published graph.
 
+An interface type record retains each method's parameter, result, and effect
+bound types as canonical `TypeId` references. Interface substitution applies
+to all three signature components. A symbolic method `Requirement` carries the
+substituted effect bounds through HIR and MIR so effect checking uses the
+interface contract before a concrete instance is selected.
+
 Each parameterized named type, interface constraint, or effect has a distinct
 canonical identity for each ordered generic-argument sequence, including
 sequences that contain declared symbolic parameters or constant expressions.
@@ -794,7 +800,9 @@ Interface-instance method, or an external declaration. `Requirement` names a
 resolved interface and target types, a position in the interface's directly
 declared methods, and its checked signature. Generic method requirements also
 carry the original method parameter declarations and call-specific arguments;
-their parameter and result types contain the corresponding substitution. A
+their parameter, result, and effect-bound types contain the corresponding
+substitution. A symbolic requirement contributes the interface method's
+declared effect bound to contextual effect checking. A
 Requirement is used when the implementation depends on a declared type
 parameter. Instantiation substitutes the requirement, selects the unique
 matching instance, and materializes its implementation.
@@ -1114,24 +1122,19 @@ specialization. Unselected control syntax does not stand for a universally
 checked function body. Later stages consume each specialization's checked
 body through its stable identity.
 
-A `func` member has an ordinary FunctionId, signature, declared effect bound,
-and checked body independent of R. When it is selected as a handler, HIR
-lowering establishes a handler adapter that calls that function with the
-receiver and operation arguments, resumes with its normal result, and returns
-the resumption's R. Unit results feed a unit value to Resume. The function's
-Return targets its function boundary; the adapter's Return targets its handler
-boundary. Paths that do not return normally from the call never reach Resume.
-The adapter executes under the same handler masking and sibling environment
-as a control implementation. Ordinary calls to the function use its original
-signature and body.
+An effect implementation's `func` member normalizes to a `control` dispatch
+that calls the member body and resumes with its result. HIR records the
+function call, Resume, and both return boundaries in one handler adapter. Unit
+results feed a unit value to Resume. The function's Return exits its body; the
+adapter's Return exits the handler invocation. Paths that do not return
+normally from the call do not reach Resume. The adapter runs under the same
+handler masking and sibling environment as a source `control` implementation.
+Ordinary calls to other functions retain their normal signature and body.
 
 The adapter identity includes the selected implementation and function,
-complete generic arguments, and R. HIR records the resolved call, Resume, and
-return boundaries explicitly. MIR lowers these operations through the normal
-call and handler paths; LLVM consumes the prepared operations and ABI. No
-phase infers the member kind from the presence of `resume` or rewrites ordinary
-function returns into handler returns. A source closure or heap allocation is
-not required by the adaptation.
+complete generic arguments, and R. MIR lowers the call and continuation through
+the normal handler paths; LLVM consumes the prepared operations and ABI. A
+source closure or heap allocation is not required by the normalization.
 
 Type checking solves R from the expected Handle type and the normal results
 of the body and selected handlers. A Never body contributes no normal result
@@ -1153,6 +1156,29 @@ Ordinary Perform signatures remain resumable, including unit-result error
 operations. Abandonment inferred for a selected specialization is an analysis fact for preparation, not a change to the
 operation's checked type.
 
+##### Effect Bound Inference
+
+Type checking initializes inferred function bounds to the empty set and
+rechecks body-bearing functions against the current callee summaries. Calls
+substitute the callee's generic arguments into its bound; operations and calls
+captured by active handlers add no escaping effect. An unmatched requirement
+adds its instantiated effect to the function summary. The checker repeats this
+process across recursive call components until all summaries stabilize, then
+publishes each result as the function's HIR effect bound. Explicit `uses`
+clauses remain upper-bound contracts checked against the body and define the
+bound exposed to callers. Declarations without bodies use their written bound
+as a contract and default to the empty set when omitted.
+
+The same bound-validation operation consumes the escaping-effect set from each
+body. Ordinary functions supply the set from body inference; effect
+implementations supply it while checking the selected handler context. An
+effect implementation's `func` member is normalized to a control dispatch
+whose call uses the function's checked declared or inferred bound. A source
+`control` body supplies its own escaping-effect set. Both paths validate the
+explicit bound or expose the actual set when omitted. The selected binding
+stays inactive during contextual propagation, so same-effect operations reach
+the nearest active outer binding.
+
 ##### Contextual Effect Checking
 
 Type checking owns a worklist of selected bindings and their invocation
@@ -1164,9 +1190,12 @@ and the set of inactive bindings.
    records that selection together with its invocation context. An unmatched
    requirement contributes to the enclosing function's unhandled effects.
 2. To check a selection, the checker restores its recorded environment and
-   adds the selected binding to the inactive set. It checks each `control`
-   body using the operation and Handle result types, and each `func` adapter
-   using its function's substituted `uses` bound.
+   adds the selected binding to the inactive set. It checks each normalized
+   effect implementation in the operation and Handle result context. The
+   shared bound checker verifies explicit `uses` clauses and returns the
+   declared upper bound; when omitted, it returns the escaping-effect set.
+   The `func` shorthand's generated call propagates that checked bound through
+   the same recorded environment.
 3. Requirements discovered during this check enqueue further selections with
    the accumulated masks. Nested Handle expressions install fresh bindings;
    outward dispatch retains the other active bindings at the operation site.

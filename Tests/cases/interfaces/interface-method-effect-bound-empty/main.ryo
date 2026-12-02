@@ -1,0 +1,16 @@
+type Log effect { write(); }
+
+type Readable interface {
+    read(self Self) i32;
+}
+
+type Target struct {}
+instance Readable for Target {
+    func read(self Self) i32 uses [Log] { return 0; }
+}
+
+test "an omitted interface method effect bound is empty" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "has an incompatible signature"

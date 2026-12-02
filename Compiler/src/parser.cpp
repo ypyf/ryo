@@ -613,11 +613,16 @@ private:
                     }
                     if (!expect(")"))
                         return std::nullopt;
-                    if (!at(";") && !at("}") && !at_end()) {
+                    if (!at(";") && !at("}") && !at("uses") && !at_end()) {
                         auto return_type = parse_type();
                         if (!return_type.has_value())
                             return std::nullopt;
                         method.return_type = std::move(*return_type);
+                    }
+                    if (consume("uses")) {
+                        method.uses = parse_effect_set();
+                        if (!method.uses.has_value())
+                            return std::nullopt;
                     }
                     if (!expect(";"))
                         return std::nullopt;
@@ -775,20 +780,9 @@ private:
             declaration.return_type = std::move(*return_type);
         }
         if (consume("uses")) {
-            if (!expect("["))
+            declaration.uses = parse_effect_set();
+            if (!declaration.uses.has_value())
                 return std::nullopt;
-            std::vector<TypeExpr> effects;
-            while (!at("]") && !at_end()) {
-                auto effect = parse_named_type();
-                if (!effect.has_value())
-                    return std::nullopt;
-                effects.push_back(std::move(*effect));
-                if (!consume(","))
-                    break;
-            }
-            if (!expect("]"))
-                return std::nullopt;
-            declaration.uses = std::move(effects);
         }
         if (external) {
             if (!expect(";"))
@@ -802,6 +796,24 @@ private:
         }
         declaration.span = span_from(start);
         return declaration;
+    }
+
+    std::optional<std::vector<TypeExpr>> parse_effect_set()
+    {
+        if (!expect("["))
+            return std::nullopt;
+        std::vector<TypeExpr> effects;
+        while (!at("]") && !at_end()) {
+            auto effect = parse_named_type();
+            if (!effect.has_value())
+                return std::nullopt;
+            effects.push_back(std::move(*effect));
+            if (!consume(","))
+                break;
+        }
+        if (!expect("]"))
+            return std::nullopt;
+        return effects;
     }
 
     std::optional<Parameter> parse_parameter()

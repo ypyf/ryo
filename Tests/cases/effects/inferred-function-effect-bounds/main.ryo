@@ -1,0 +1,34 @@
+import "std/testing";
+
+type Ask effect { value() i64; }
+type ControlAnswer struct {}
+type Log effect { write(); }
+type Answer struct {}
+type Logger struct {}
+
+effect Log for Logger {
+    func write(self Logger) {}
+}
+
+effect Ask for Answer {
+    func value(self Answer) i64 {
+        Log.write();
+        return 41;
+    }
+}
+
+effect Ask for ControlAnswer {
+    control value(self ControlAnswer) {
+        Log.write();
+        return resume(41);
+    }
+}
+
+func read() i64 { return Ask.value(); }
+func increment() i64 { return read() + 1; }
+func control_read() i64 uses [Ask] { return Ask.value(); }
+
+test "omitted uses clauses infer and propagate function and control effects" {
+    testing.expect_eq(42, increment() with { Answer{}, Logger{} });
+    testing.expect_eq(41, control_read() with { ControlAnswer{}, Logger{} });
+}

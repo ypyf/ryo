@@ -1,0 +1,19 @@
+type Log effect { write(); }
+type Ask effect { value() i64; }
+type Answer struct {}
+
+effect Ask for Answer {
+    control value(self Answer) uses [Log] {
+        return resume(42);
+    }
+}
+
+func ask() i64 uses [Ask] { return Ask.value(); }
+
+test "a control bound is checked even when its body does not perform the effect" {
+    ask() with Answer{};
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "effect `Log` exceeds uses bound"

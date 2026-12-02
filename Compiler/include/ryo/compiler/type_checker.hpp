@@ -52,6 +52,7 @@ private:
         std::vector<GenericParameter> generic_parameters;
         std::vector<SemanticParameter> parameters;
         std::optional<HIRType> return_type;
+        std::vector<HIRType> effect_bounds;
     };
     std::vector<SemanticParameter> parameter_types(const std::vector<Parameter> &parameters) const;
     SemanticMethod method_type(const InterfaceMethod &method) const;
@@ -199,6 +200,8 @@ private:
     void validate_type_decl(const TypeDecl &type, std::size_t file_index);
     void validate_effect_decl(const EffectDecl &effect, std::size_t file_index);
     void validate_func_decl(const FuncDecl &function, std::size_t file_index);
+    void validate_effect_bound(const std::optional<std::vector<TypeExpr>> &effects,
+        std::size_t file_index, const std::vector<std::string> &parameters);
     void validate_interface_constraint(const TypeExpr &constraint, std::size_t file_index);
     void validate_type(const HIRType &type, std::size_t file_index,
         const std::vector<std::string> &parameters, bool constraint_position = false);
@@ -266,6 +269,10 @@ private:
     void check_handler_dispatches();
     std::optional<HIRType> infer_resume(const Expr &expression);
     void require_effect(const HIRType &effect, SourceSpan span);
+    std::vector<HIRType> checked_effect_bound(const FuncDecl &function,
+        const std::unordered_set<std::string> &escaping_effects, bool validate);
+    void require_function_effects(const FuncDecl &function,
+        const std::vector<GenericArgument> &arguments, SourceSpan span);
     std::optional<HIRType> infer_field(const Expr &expression);
     std::optional<HIRType> check_function_call(const FuncDecl &function,
         const std::vector<const Expr *> &arguments,
@@ -348,6 +355,7 @@ private:
     std::unordered_map<const Expr *, std::vector<GenericArgument>> solved_method_arguments_;
     SourceSpan active_span_;
     std::unordered_map<const FuncDecl *, std::unordered_set<std::string>> direct_effects_;
+    std::unordered_map<const FuncDecl *, std::unordered_set<std::string>> inferred_effects_;
     std::unordered_map<std::string, TypeId> effect_types_;
     std::vector<HandlerSelection> handler_checks_;
     CheckedExpressions facts_;

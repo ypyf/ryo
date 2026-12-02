@@ -1,0 +1,48 @@
+import "std/testing";
+
+type Log effect { write(); }
+type Ask effect { value() i64; }
+type Answer struct {}
+type Logger struct {}
+
+effect Log for Logger {
+    func write(self Logger) {}
+}
+
+effect Ask for Answer {
+    control value(self Answer) uses [Log] {
+        Log.write();
+        return resume(42);
+    }
+}
+
+func ask() i64 uses [Ask] { return Ask.value(); }
+
+test "control uses bounds use sibling handlers and retain continuation semantics" {
+    testing.expect_eq(42, ask() with { Answer{}, Logger{} });
+}
+
+type Audit[T] effect { record(value T); }
+type GenericAsk[T] effect { value() T; }
+type GenericAnswer[T] struct { value T }
+type GenericLogger[T] struct {}
+
+effect Audit[T] for GenericLogger[T] {
+    func record(self GenericLogger[T], value T) {}
+}
+
+effect GenericAsk[T] for GenericAnswer[T] {
+    control value(self GenericAnswer[T]) uses [Audit[T]] {
+        Audit[T].record(self.value);
+        return resume(self.value);
+    }
+}
+
+func generic_ask[T](answer GenericAnswer[T]) T uses [GenericAsk[T]] {
+    return GenericAsk[T].value();
+}
+
+test "control effect bounds substitute effect implementation parameters" {
+    testing.expect_eq(42,
+        generic_ask(GenericAnswer{value:42}) with { GenericAnswer{value:42}, GenericLogger[i32]{} });
+}
