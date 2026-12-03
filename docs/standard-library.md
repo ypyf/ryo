@@ -64,7 +64,7 @@ type Hasher interface {
 }
 
 type Hash interface {
-    hash[H: Hasher](*self, state *H);
+    hash[H: Hasher](*const self, state *H);
 }
 
 type DefaultHasher struct { private state u64 }
