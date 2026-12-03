@@ -130,6 +130,61 @@ call to continue sampling indefinitely.
 These APIs are intended for simulation, randomized algorithms, and reproducible
 tests. Cryptographic randomness requires a separate secure random source.
 
+## `std/time`
+
+This module provides wall-clock Unix timestamps:
+
+```ryo
+type Timestamp struct { private nanos i64 }
+
+func Timestamp.from_unix_nanos(nanos i64) Self uses [];
+func Timestamp.unix_nanos(self Self) i64 uses [];
+
+type WallClock effect {
+    now() Timestamp;
+}
+
+type SystemTime struct {}
+```
+
+`Timestamp` is a time value containing signed nanoseconds since
+1970-01-01 00:00:00 UTC, using the platform's
+Unix time convention without a separate representation for leap seconds.
+`from_unix_nanos` accepts every `i64` value; negative values denote times before
+the epoch. `unix_nanos()` returns the stored value exactly. These ordinary
+functions perform no effects and require no installed clock. A timestamp can
+be copied and used after the handler installation ends; it captures no handler
+or continuation.
+
+`SystemTime` implements `WallClock.now()` by reading the system clock and
+returning a `Timestamp`. Nanoseconds specify the unit, not the clock's
+resolution. Successive readings may be equal or decrease when
+the system clock is adjusted; this clock is unsuitable for measuring elapsed
+time reliably.
+
+The system implementation requires explicit installation, performs no heap
+allocation, and terminates the process as with `panic()` if reading the clock
+fails or its timestamp cannot be represented in `i64`. Custom implementations
+use the ordinary effect implementation and handler rules.
+
+A timestamp can initialize a pseudorandom generator:
+
+```ryo
+import "std/time";
+import "std/random";
+
+func main() {
+    timestamp := time.WallClock.now() with time.SystemTime{};
+    seed := u64(timestamp.unix_nanos());
+    rng := random.SplitMix64.new(seed);
+    print(random.Random.next_u64() with rng);
+}
+```
+
+The conversion follows ordinary integer conversion rules, including for
+negative timestamps. Time-derived seeds are predictable and may repeat; they
+provide neither unique seeds nor cryptographic entropy.
+
 ## `std/mem`
 
 This module exports the byte-level `Alloc` effect, the `HeapAlloc` handler

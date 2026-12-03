@@ -1,0 +1,25 @@
+type Timestamp struct {
+    private nanos i64,
+}
+
+func Timestamp.from_unix_nanos(nanos i64) Self uses [] {
+    return Self{nanos: nanos};
+}
+
+func Timestamp.unix_nanos(self Self) i64 uses [] {
+    return self.nanos;
+}
+
+type WallClock effect {
+    now() Timestamp;
+}
+
+type SystemTime struct {}
+
+private extern func ryo_time_unix_nanos() i64;
+
+effect WallClock for SystemTime {
+    func now(self Self) Timestamp {
+        return Timestamp.from_unix_nanos(ryo_time_unix_nanos());
+    }
+}

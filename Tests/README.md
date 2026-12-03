@@ -2,6 +2,7 @@
 
 CTest is the common entry point. Python discovers and executes every Ryo test;
 CTest also runs the Python runner's contract tests and the C++ internal API tests.
+Internal runtime tests cover Unix and Windows time conversion boundaries.
 
 ```sh
 cmake --build build --parallel
@@ -33,7 +34,7 @@ project. Ordinary tests need no directives and run with `ryo test
 
 Current subject directories are `arrays`, `backend`, `cli`, `effects`, `ffi`,
 `generics`, `integers`, `interfaces`, `methods`, `modules`, `names`,
-`output`, `pointers`, `random`, `slices`, `storage`, `syntax`, `testing`, `types`, and
+`output`, `pointers`, `random`, `slices`, `storage`, `syntax`, `testing`, `time`, `types`, and
 `values`.
 
 Multi-file tests use `// PROJECT: .` to select the annotated source's existing

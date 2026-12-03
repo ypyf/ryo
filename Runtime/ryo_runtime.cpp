@@ -4,13 +4,21 @@
 #include <algorithm>
 #include <csignal>
 #include <limits>
+#include <optional>
 
 #if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #include <malloc.h>
 #include <io.h>
 #include <fcntl.h>
-#else
+#elif defined(__APPLE__) || defined(__linux__)
+#include <time.h>
 #include <unistd.h>
+#else
+#error "Unsupported Ryo runtime platform"
 #endif
 
 namespace {
@@ -23,6 +31,39 @@ namespace {
 bool valid_alignment(std::uint64_t alignment)
 {
     return alignment != 0 && (alignment & (alignment - 1)) == 0;
+}
+
+std::optional<std::int64_t> unix_nanos(std::int64_t seconds, std::int64_t nanos)
+{
+    constexpr std::int64_t billion = 1000000000;
+    constexpr auto minimum = std::numeric_limits<std::int64_t>::min();
+    constexpr auto maximum = std::numeric_limits<std::int64_t>::max();
+    constexpr auto first_second = minimum / billion - 1;
+    constexpr auto first_nanos = billion + minimum % billion;
+    constexpr auto last_second = maximum / billion;
+    constexpr auto last_nanos = maximum % billion;
+    if (nanos < 0 || nanos >= billion
+        || seconds < first_second || seconds > last_second)
+        return std::nullopt;
+    if (seconds == first_second) {
+        if (nanos < first_nanos) return std::nullopt;
+        // Multiplying this second by a billion would underflow before adding nanos.
+        return minimum + (nanos - first_nanos);
+    }
+    if (seconds == last_second && nanos > last_nanos)
+        return std::nullopt;
+    return seconds * billion + nanos;
+}
+
+[[maybe_unused]] std::optional<std::int64_t> filetime_unix_nanos(std::uint64_t ticks)
+{
+    // FILETIME counts 100 ns units since 1601-01-01. Divide before converting
+    // to signed seconds, so even the full unsigned input range is safe.
+    constexpr std::uint64_t ticks_per_second = 10000000;
+    constexpr std::int64_t epoch_seconds = 11644473600;
+    const auto seconds = static_cast<std::int64_t>(ticks / ticks_per_second) - epoch_seconds;
+    const auto nanos = static_cast<std::int64_t>(ticks % ticks_per_second) * 100;
+    return unix_nanos(seconds, nanos);
 }
 
 } // namespace
@@ -63,6 +104,23 @@ extern "C" void ryo_release(void *pointer)
 extern "C" [[noreturn]] void ryo_panic_abort()
 {
     std::abort();
+}
+
+extern "C" std::int64_t ryo_time_unix_nanos()
+{
+#if defined(_WIN32)
+    FILETIME time {};
+    GetSystemTimeAsFileTime(&time);
+    const auto ticks = (static_cast<std::uint64_t>(time.dwHighDateTime) << 32)
+        | time.dwLowDateTime;
+    const auto value = filetime_unix_nanos(ticks);
+#else
+    timespec time {};
+    if (clock_gettime(CLOCK_REALTIME, &time) != 0) std::abort();
+    const auto value = unix_nanos(time.tv_sec, time.tv_nsec);
+#endif
+    if (!value) std::abort();
+    return *value;
 }
 
 extern "C" bool ryo_write_stdout(const void *bytes, std::uint64_t length)
