@@ -222,7 +222,7 @@ std::string hir_pseudo_expression(const HIRProgram &program, NodeId id)
     case HIRExpressionKind::Integer:
         return expression.integer_value.has_value() ? expression.integer_value->decimal()
                                                     : "<invalid integer>";
-    case HIRExpressionKind::String:
+    case HIRExpressionKind::Bytes:
         return quote_bytes(expression.literal);
     case HIRExpressionKind::Boolean:
         return expression.literal;

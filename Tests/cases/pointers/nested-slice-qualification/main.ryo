@@ -1,0 +1,5 @@
+test "nested slice qualification" { var a []i32 = []i32(nil,0); var p *[]const i32 = &a; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "conflicting type requirements"

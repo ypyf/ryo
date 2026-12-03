@@ -1,0 +1,28 @@
+import "std/testing";
+
+type Bytes = []const u8;
+func identity[T](value T) T { return value; }
+func bytes() Bytes { return "a\0\xff"; }
+
+test "untyped strings materialize as ordinary readonly byte slices" {
+    eval text = "a" + "\0" + "\xff";
+    testing.expect(text == "a\x00\xff");
+    var explicit []const u8 = text;
+    inferred := text;
+    generic := identity(text);
+    returned := bytes();
+    eval typed Bytes = "abc";
+    testing.expect_eq(3, explicit.len);
+    testing.expect_eq(3, inferred.len);
+    testing.expect_eq(0, generic[1]);
+    testing.expect_eq(255, returned[2]);
+    testing.expect_eq(97, typed[0]);
+    pointer := inferred.ptr;
+    var qualified *const u8 = pointer;
+    testing.expect_eq(97, *qualified);
+    inferred = "other";
+    testing.expect_eq(5, inferred.len);
+    testing.expect_eq(3, explicit.len);
+    var empty []const u8 = "";
+    testing.expect_eq(0, empty.len);
+}

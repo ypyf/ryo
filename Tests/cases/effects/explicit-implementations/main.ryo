@@ -6,16 +6,16 @@ effect Ask for Answer {
     func value(self Answer) i64 { return self.number; }
 }
 func read() i64 uses [Ask] { return Ask.value(); }
-func text() string uses [Ask] { read(); return "text"; }
+func text() []const u8 uses [Ask] { read(); return "text"; }
 type Controlled struct {}
 effect Ask for Controlled {
     control value(self Controlled) { return resume(7); }
 }
 test "automatic and control dispatch with distinct result types" {
     testing.expect_eq(42, read() with Answer{number:42});
-    testing.expect_eq("text", text() with Answer{number:42});
+    expect_bytes("text", text() with Answer{number:42});
     testing.expect_eq(7, read() with Controlled{});
-    testing.expect_eq("text", text() with Controlled{});
+    expect_bytes("text", text() with Controlled{});
 }
 type StateEffect effect { get() i64; put(value i64); }
 type State struct {value *i64}
@@ -41,7 +41,7 @@ effect Read[T] for Box[T] {
 func generic[T](box Box[T]) T { return Read.read() with box; }
 test "generic implementation" {
     testing.expect_eq(42, generic(Box{value:42}));
-    testing.expect_eq("yes", generic(Box{value:"yes"}));
+    expect_bytes("yes", generic(Box{value:"yes"}));
 }
 
 type PairEffect effect { first() i64; second() i64; }
@@ -94,7 +94,7 @@ effect Read[T] for ControlledBox[T] {
 func controlled_generic[T](box ControlledBox[T]) T { return Read.read() with box; }
 test "generic control specialization" {
     testing.expect_eq(42, controlled_generic(ControlledBox{value:42}));
-    testing.expect_eq("yes", controlled_generic(ControlledBox{value:"yes"}));
+    expect_bytes("yes", controlled_generic(ControlledBox{value:"yes"}));
 }
 
 type Echo effect { echo[T](value T) T; }
@@ -107,12 +107,12 @@ effect Echo for EchoControl {
     control echo[T](self EchoControl, value T) { return resume(value); }
 }
 func echo_number() i64 uses [Echo] { return Echo.echo[i64](42); }
-func echo_text() string uses [Echo] { return Echo.echo("yes"); }
+func echo_text() []const u8 uses [Echo] { return Echo.echo("yes"); }
 test "generic operations instantiate ordinary and control dispatch" {
     testing.expect_eq(42, echo_number() with Echoer{});
-    testing.expect_eq("yes", echo_text() with Echoer{});
+    expect_bytes("yes", echo_text() with Echoer{});
     testing.expect_eq(42, echo_number() with EchoControl{});
-    testing.expect_eq("yes", echo_text() with EchoControl{});
+    expect_bytes("yes", echo_text() with EchoControl{});
 }
 
 type Buffer effect { first[N: usize, T](values [N]T) T; }
@@ -123,7 +123,7 @@ effect Buffer for BufferReader {
 func read_buffer[N: usize, T](values [N]T) T uses [Buffer] { return Buffer.first(values); }
 test "operation type and constant arguments flow through generic callers" {
     testing.expect_eq(7, read_buffer([2]i32{7,8}) with BufferReader{});
-    testing.expect_eq("yes", read_buffer([1]string{"yes"}) with BufferReader{});
+    expect_bytes("yes", read_buffer([1][]const u8{"yes"}) with BufferReader{});
 }
 
 type Multi[T] effect { pair[U](left T, right U) U; }
@@ -133,7 +133,7 @@ effect Multi[T] for MultiReader[T] {
 }
 func read_multi[T, U](left T, right U) U uses [Multi[T]] { return Multi[T].pair[U](left,right); }
 test "effect owner and operation generic arguments stay distinct" {
-    testing.expect_eq("yes", read_multi(1,"yes") with MultiReader{value:1});
+    expect_bytes("yes", read_multi(1,"yes") with MultiReader{value:1});
 }
 
 type Mixed effect { plain() i64; controlled() i64; }
@@ -171,7 +171,7 @@ effect Read[T] for NestedBox[T] {
 }
 test "nested generic controls retain specialization-local types" {
     testing.expect_eq(42, Read[i32].read() with NestedBox{value:42});
-    testing.expect_eq("yes", Read[string].read() with NestedBox{value:"yes"});
+    expect_bytes("yes", Read[[]const u8].read() with NestedBox{value:"yes"});
 }
 
 type Abort effect { stop(); }
@@ -245,3 +245,12 @@ test "implementation members shadow imported symbols" {
 
 // RUN: test --opt-level=0
 // RUN: test --opt-level=3
+
+func expect_bytes(expected []const u8, actual []const u8) uses [testing.Failure] {
+    testing.expect_eq(expected.len, actual.len);
+    var index usize = 0;
+    while index < expected.len {
+        testing.expect_eq(expected[index], actual[index]);
+        index += 1;
+    }
+}

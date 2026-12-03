@@ -68,6 +68,7 @@ struct HIRType {
     std::optional<TypeId> underlying = std::nullopt;
     TypeDecl::Kind declaration_kind = TypeDecl::Kind::Struct;
     std::optional<ConstantExpression> array_length;
+    bool read_only = false;
 };
 
 // One type graph is built during checking and carried through HIR and MIR.
@@ -81,6 +82,9 @@ public:
     [[nodiscard]] std::optional<ConstantIntegerType> integer_type(TypeId id) const;
     [[nodiscard]] bool implicitly_convertible(TypeId source, TypeId target) const;
     TypeId common_type(TypeId left, TypeId right);
+    TypeId pointer_type(TypeId element, bool read_only = false);
+    TypeId slice_type(TypeId element, bool read_only = false);
+    [[nodiscard]] bool is_byte_slice(TypeId id) const;
     [[nodiscard]] std::string common_type_error(TypeId id) const;
     [[nodiscard]] TypeId resolve_alias(TypeId id) const;
     [[nodiscard]] bool equivalent(TypeId left, TypeId right) const;
@@ -89,7 +93,7 @@ public:
 
 private:
     using NodeKey = std::tuple<HIRType::Kind, SymbolId, SymbolId, SymbolId, std::string,
-        std::vector<std::variant<TypeId, std::string>>, std::optional<std::string>>;
+        std::vector<std::variant<TypeId, std::string>>, std::optional<std::string>, bool>;
     std::map<NodeKey, TypeId> nodes_;
 };
 

@@ -1,0 +1,145 @@
+import "std/testing";
+
+type Cell struct { value i32, pointer *i32, items []i32, array [2]i32 }
+type Empty struct {}
+type View = *const Cell;
+type ReadOnly[T] = []const T;
+
+func read[T](value *const T) T { return *value; }
+func first[T](items []const T) T { return items[0]; }
+func view[T](items []T) []const T { return items; }
+func Cell.get(self *const Self) i32 { return self.value; }
+
+test "qualification preserves addresses and observes writable aliases" {
+    var number i32 = 1;
+    var null_pointer *const i32 = nil;
+    testing.expect(null_pointer == nil);
+    pointer := &number;
+    var readonly *const i32 = pointer;
+    testing.expect(pointer == readonly);
+    testing.expect(readonly == pointer);
+    number = 2;
+    testing.expect_eq(2, *readonly);
+    testing.expect_eq(2, read(pointer));
+    copy := *readonly;
+    copy = 3;
+    testing.expect_eq(2, number);
+    var pointer_slot *const *i32 = &pointer;
+    **pointer_slot = 4;
+    testing.expect_eq(4, number);
+    var nested **const i32 = &readonly;
+    *nested = &number;
+    testing.expect_eq(4, **nested);
+    *ptr_cast[*i32](readonly) = 5;
+    testing.expect_eq(5, number);
+}
+
+test "const aggregate paths are shallow" {
+    number := 1;
+    values := [2]i32{2, 3};
+    cell := Cell{value: 4, pointer: &number, items: &values, array: [2]i32{5, 6}};
+    var readonly View = &cell;
+    var field *const i32 = &readonly.value;
+    var element *const i32 = &readonly.array[1];
+    testing.expect_eq(4, *field);
+    testing.expect_eq(6, *element);
+    *readonly.pointer = 7;
+    readonly.items[0] = 8;
+    testing.expect_eq(7, number);
+    testing.expect_eq(8, values[0]);
+    testing.expect_eq(4, readonly.get());
+    testing.expect_eq(4, cell.get());
+    testing.expect_eq(4, (&cell).get());
+    copied := *readonly;
+    copied.value = 9;
+    testing.expect_eq(4, cell.value);
+    testing.expect_eq(9, copied.value);
+}
+
+test "slice qualifications and array conversions preserve the descriptor" {
+    values := [2]i32{10, 20};
+    var writable []i32 = &values;
+    var readonly ReadOnly[i32] = writable;
+    testing.expect_eq(2, readonly.len);
+    testing.expect(readonly.ptr == writable.ptr);
+    writable[0] = 30;
+    testing.expect_eq(30, readonly[0]);
+    testing.expect_eq(30, first(writable));
+    testing.expect_eq(30, first(&values));
+    testing.expect_eq(30, view(writable)[0]);
+    var array_pointer *const [2]i32 = &values;
+    var array_view []const i32 = array_pointer;
+    testing.expect_eq(20, array_view[1]);
+    constructed := []const i32(writable.ptr, writable.len);
+    testing.expect_eq(30, constructed[0]);
+    readonly = []const i32(nil, 0);
+    testing.expect_eq(0, readonly.len);
+    descriptor := &readonly;
+    *descriptor = array_view;
+    testing.expect_eq(2, readonly.len);
+    var empty []const Empty = &[_]Empty{Empty{}};
+    testing.expect_eq(1, empty.len);
+    testing.expect(empty[0] == Empty{});
+}
+
+type Get effect { value() i32; }
+type Adjust effect { value() i32; }
+effect Get for Cell {
+    func value(self *const Cell) i32 { return self.value; }
+}
+effect Adjust for Cell {
+    control value(self *const Cell) { return resume(self.value) + 1; }
+}
+test "readonly receivers work in ordinary and control dispatch" {
+    number := 1;
+    cell := Cell{value: 42, pointer: &number, items: []i32(nil, 0), array: [2]i32{0, 0}};
+    var readonly *const Cell = &cell;
+    testing.expect_eq(42, Get.value() with cell);
+    testing.expect_eq(42, Get.value() with &cell);
+    testing.expect_eq(42, Get.value() with readonly);
+    testing.expect_eq(42, Get.value() with *readonly);
+    testing.expect_eq(43, Adjust.value() with cell);
+    testing.expect_eq(43, Adjust.value() with readonly);
+    testing.expect_eq(43, Adjust.value() with *readonly);
+}
+
+type Inspect interface { get(self *const Self) i32; }
+type Mark struct { value i32 }
+instance Inspect for Mark {
+    func get(self *const Self) i32 { return self.value; }
+}
+func inspect[T: Inspect](value *const T) i32 { return value.get(); }
+
+type PairRead effect { copied() i32; referenced() i32; }
+effect PairRead for Mark {
+    func copied(self Mark) i32 { return self.value; }
+    func referenced(self *const Mark) i32 { return self.value; }
+}
+test "qualified receivers preserve interface evidence and mixed handler captures" {
+    mark := Mark{value: 41};
+    var readonly *const Mark = &mark;
+    testing.expect_eq(41, inspect(&mark));
+    testing.expect_eq(41, inspect(readonly));
+    testing.expect_eq(82, { PairRead.copied() + PairRead.referenced(); } with mark);
+    testing.expect_eq(82, { PairRead.copied() + PairRead.referenced(); } with *readonly);
+    cast := ptr_cast[*const Mark](&mark);
+    testing.expect(cast == readonly);
+    var pointers []*Mark = &[_]*Mark{&mark};
+    var views []const *Mark = pointers;
+    views[0].value = 42;
+    testing.expect_eq(42, mark.value);
+    var nested *const *const Mark = &readonly;
+    testing.expect_eq(42, (**nested).value);
+    testing.expect_eq(sizeof(*Mark), sizeof(*const Mark));
+    testing.expect_eq(alignof(*Mark), alignof(*const Mark));
+    testing.expect_eq(sizeof([]Mark), sizeof([]const Mark));
+    testing.expect_eq(alignof([]Mark), alignof([]const Mark));
+}
+
+func unknown_pointer[T]() *const T { panic(); }
+func infer_dereference() i64 { return *unknown_pointer(); }
+func infer_address() *const i64 { return &*unknown_pointer(); }
+test "address constraints propagate context into generic operands" {
+    var empty *const [0]i64 = &[_]i64{};
+    testing.expect_eq(0, (*empty).len);
+}

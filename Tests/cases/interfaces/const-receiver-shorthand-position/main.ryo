@@ -1,0 +1,6 @@
+type Invalid interface { read(value i32, *const self); }
+test "receiver shorthand is restricted to the first parameter" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "expected identifier"

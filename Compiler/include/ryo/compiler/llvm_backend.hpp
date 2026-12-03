@@ -138,7 +138,6 @@ private:
 
     Value *enum_tag(TypeId type, Value *value);
 
-    Value *string_equality(Value *left, Value *right, bool negate);
     Value *equal_value(TypeId type, Value *left, Value *right);
 
     Type *sret_storage_type(const ABIArg &result);
@@ -191,7 +190,7 @@ private:
 
     void emit_print_number(Value *number, bool signed_decimal, bool hexadecimal);
 
-    void emit_print_string(Value *value, bool nested);
+    void emit_print_bytes(Value *value, bool nested);
 
     void emit_print_value(TypeId type, Value *value, bool nested);
 

@@ -4,6 +4,6 @@ test "common type failures are distinct from operator requirements 1" { var c = 
 // EXIT: 1
 // DIAGNOSTIC-COUNT: 1
 // STDERR-CONTAINS: "operands have no common type:"
-// STDERR-CONTAINS: "`string`"
+// STDERR-CONTAINS: "`[]const u8`"
 // STDERR-CONTAINS: "`bool`"
 // STDERR-CONTAINS: "common-type-failures-are-distinct-from-operator-requirements-1.ryo:1:81:"

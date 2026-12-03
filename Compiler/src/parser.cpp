@@ -637,21 +637,26 @@ private:
                     if (!at(")")) {
                         while (true) {
                             std::optional<Parameter> parameter;
-                            if (method.parameters.empty()
-                                && ((at("self")
-                                        && (lookahead(1).lexeme == ","
-                                            || lookahead(1).lexeme == ")"))
-                                    || (at("*") && lookahead(1).lexeme == "self"
-                                        && (lookahead(2).lexeme == ","
-                                            || lookahead(2).lexeme == ")")))) {
+                            const auto self_offset
+                                = at("*") ? (lookahead(1).lexeme == "const" ? 2U : 1U) : 0U;
+                            const auto after_self = lookahead(self_offset + 1).lexeme;
+                            if (method.parameters.empty() && lookahead(self_offset).lexeme == "self"
+                                && (after_self == "," || after_self == ")")) {
                                 const auto parameter_start = current();
                                 const bool pointer = consume("*");
+                                const bool read_only = pointer && consume("const");
                                 consume("self");
                                 TypeExpr type;
-                                type.kind
-                                    = pointer ? TypeExpr::Kind::Pointer : TypeExpr::Kind::Named;
                                 type.name = "Self";
                                 type.span = span_from(parameter_start);
+                                if (pointer) {
+                                    auto pointee = std::make_shared<TypeExpr>(std::move(type));
+                                    type = { };
+                                    type.kind = TypeExpr::Kind::Pointer;
+                                    type.read_only = read_only;
+                                    type.element = std::move(pointee);
+                                    type.span = span_from(parameter_start);
+                                }
                                 parameter = Parameter { "self", std::move(type), false,
                                     span_from(parameter_start) };
                             } else {
@@ -942,23 +947,27 @@ private:
             return type;
         }
         if (consume("*")) {
+            const bool read_only = consume("const");
             auto pointee = parse_type();
             if (!pointee.has_value()) {
                 return std::nullopt;
             }
             TypeExpr type;
             type.kind = TypeExpr::Kind::Pointer;
+            type.read_only = read_only;
             type.element = std::make_shared<TypeExpr>(std::move(*pointee));
             type.span = span_from(start);
             return type;
         }
         if (consume("[")) {
             if (consume("]")) {
+                const bool read_only = consume("const");
                 auto element = parse_type();
                 if (!element.has_value())
                     return std::nullopt;
                 TypeExpr type;
                 type.kind = TypeExpr::Kind::Slice;
+                type.read_only = read_only;
                 type.element = std::make_shared<TypeExpr>(std::move(*element));
                 type.span = span_from(start);
                 return type;
@@ -1435,6 +1444,16 @@ private:
 
     ExprPtr parse_unary()
     {
+        if (at("*") && lookahead(1).lexeme == "const") {
+            auto type = parse_type();
+            if (!type)
+                return nullptr;
+            auto expression = std::make_unique<Expr>();
+            expression->kind = Expr::Kind::TypeConstructor;
+            expression->span = type->span;
+            expression->type_expression = std::move(*type);
+            return expression;
+        }
         if (const auto *op = find_operator(current().lexeme, OperatorContext::Unary)) {
             const auto start = current();
             ++position_;

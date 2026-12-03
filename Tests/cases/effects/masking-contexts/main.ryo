@@ -76,10 +76,10 @@ test "one control body is checked under each reachable mask environment" {
 type Read[T] effect { get() T; }
 type Dual struct {}
 effect Read[i64] for Dual {
-    control get(self Dual) uses [Read[string]] { Read[string].get(); return resume(42); }
+    control get(self Dual) uses [Read[[]const u8]] { Read[[]const u8].get(); return resume(42); }
 }
-effect Read[string] for Dual {
-    func get(self Dual) string { return "active"; }
+effect Read[[]const u8] for Dual {
+    func get(self Dual) []const u8 { return "active"; }
 }
 test "masking distinguishes effect instantiations on one handler value" {
     testing.expect_eq(42, Read[i64].get() with Dual{});
@@ -101,7 +101,7 @@ func generic[T](value T) T {
 }
 test "nested installations retain generic control bindings" {
     testing.expect_eq(42, generic(42));
-    testing.expect_eq("yes", generic("yes"));
+    expect_bytes("yes", generic("yes"));
 }
 
 type TrackedLocal struct { resumed *i64 }
@@ -121,7 +121,16 @@ test "outward completion abandons an inner waiting resume with a different resul
         completed = completed + 1;
         "done";
     } with ViaInner{};
-    testing.expect_eq("done", actual);
+    expect_bytes("done", actual);
     testing.expect_eq(1, completed);
     testing.expect_eq(0, resumed);
+}
+
+func expect_bytes(expected []const u8, actual []const u8) uses [testing.Failure] {
+    testing.expect_eq(expected.len, actual.len);
+    var index usize = 0;
+    while index < expected.len {
+        testing.expect_eq(expected[index], actual[index]);
+        index += 1;
+    }
 }

@@ -65,8 +65,6 @@ test "nested arrays copy elements and compare by value" {
     testing.expect_eq(3, original[1][0]);
     testing.expect_eq(9, copy[1][0]);
     testing.expect_eq(0, array_length([0]i32{}));
-    testing.expect([2]string{"a\0b", "tail"} == [2]string{"a\0b", "tail"});
-    testing.expect([2]string{"a\0b", "tail"} != [2]string{"a\0c", "tail"});
     testing.expect([2]bool{true, false} == [2]bool{true, false});
     testing.expect([2]bool{true, false} != [2]bool{false, false});
     testing.expect([2](){(), ()} == [2](){(), ()});

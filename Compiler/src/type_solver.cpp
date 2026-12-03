@@ -121,7 +121,8 @@ TypeSolution TypeSolver::unify() const
             add_constraint(HIRTypeConstraint::Kind::Equal, left, right, origin);
             return;
         }
-        if (a.kind != b.kind || a.symbol != b.symbol || a.effect_declaration != b.effect_declaration
+        if (a.kind != b.kind || a.read_only != b.read_only || a.symbol != b.symbol
+            || a.effect_declaration != b.effect_declaration
             || (!a.symbol && !a.effect_declaration && a.name != b.name)
             || a.arguments.size() != b.arguments.size()) {
             solution.errors.push_back({ origins.at(origin), TypeConstraintError::Kind::Conflict });
@@ -178,13 +179,20 @@ TypeSolution TypeSolver::unify() const
             unify(source, target, equation.origin, unify);
             continue;
         }
-        if (a.kind == HIRType::Kind::Pointer && b.kind == HIRType::Kind::Slice) {
+        if (a.kind == HIRType::Kind::Pointer && b.kind == HIRType::Kind::Slice
+            && (!a.read_only || b.read_only)) {
             const auto &pointee = types_.records[a.arguments.front().type_id()];
             if (pointee.kind == HIRType::Kind::Array) {
                 unify(pointee.arguments.front().type_id(), b.arguments.front().type_id(),
                     equation.origin, unify);
                 continue;
             }
+        }
+        if (a.kind == b.kind && (a.kind == HIRType::Kind::Pointer || a.kind == HIRType::Kind::Slice)
+            && (!a.read_only || b.read_only)) {
+            unify(a.arguments.front().type_id(), b.arguments.front().type_id(), equation.origin,
+                unify);
+            continue;
         }
         if (a.kind == b.kind && a.symbol == b.symbol && a.effect_declaration == b.effect_declaration
             && a.parameter == b.parameter && a.name == b.name && a.kind != HIRType::Kind::Common)

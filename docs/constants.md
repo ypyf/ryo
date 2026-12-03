@@ -1,10 +1,11 @@
 # Constants Specification
 
-This document defines integer, Boolean, and string constants, constant
+This document defines integer, Boolean, and untyped string constants, constant
 expressions, contextual typing, defaulting, and their boundary with runtime
 values. Lexical forms are defined in [Syntax](syntax.md). Primitive ranges and
-typed arithmetic are defined in [Primitive Types](primitive-types.md); string
-bytes and storage are defined in [String and Byte Storage](string-and-byte-storage.md).
+typed arithmetic are defined in [Primitive Types](primitive-types.md). A string
+literal is an untyped sequence of bytes that can implicitly convert to
+`[]const u8`.
 
 ## Value Categories
 
@@ -17,11 +18,11 @@ concrete type or runtime representation. The categories are:
 | --- | --- | --- | --- |
 | Untyped integer | An exact mathematical integer, without width or signedness | Decimal, hexadecimal, and binary integer literals | `i32` |
 | Untyped Boolean | `true` or `false` | Boolean literals | `bool` |
-| Untyped string | An exact byte sequence | Decoded string literals | `string` |
+| Untyped string | An exact byte sequence | Decoded string literals | `[]const u8` |
 
 These categories are not source-level types. They cannot be used as variable,
-field, parameter, result, or generic type arguments. Untyped strings follow the
-current byte semantics: they may contain NUL and invalid UTF-8 bytes.
+field, parameter, result, or generic type arguments. Untyped strings are
+arbitrary bytes: they may contain NUL and invalid UTF-8 bytes.
 
 If all operands of a supported constant operation are untyped constants, its
 result remains an untyped constant in the operation's result category until a
@@ -35,9 +36,10 @@ otherwise invalid operation valid.
 A typed constant has a compile-time value and a concrete type selected by a
 context, a generic value-parameter bound, or an explicit constant conversion.
 An integer constant's value must be representable in its selected integer
-primitive type. A Boolean or string constant has type `bool` or `string`,
-respectively. Typed constant operations follow ordinary typed operator rules,
-including their result types; evaluation does not erase the selected types.
+primitive type. A Boolean constant has type `bool`; a materialized string
+constant has type `[]const u8`. Typed constant operations follow ordinary
+typed operator rules, including their result types; evaluation does not erase
+the selected types.
 
 ### Runtime values
 
@@ -49,8 +51,8 @@ folding does not change source-level typing or make a call a constant expression
 For example, `100 + 1` is an untyped integer constant, `var a = 100 + 1`
 initializes an `i32` variable, and later reads of `a` produce `i32` values.
 Similarly, `var flag = true` and `var text = "hello"` create variables of type
-`bool` and `string`, not untyped constant bindings. Their storage and lifetime
-follow the ordinary rules for those types.
+`bool` and `[]const u8`, not untyped constant bindings. Their storage and
+lifetime follow the ordinary rules for those types.
 
 ## Compile-time Value Bindings
 
@@ -92,9 +94,8 @@ eval large = 2147483648;    // no defaulting at the binding
 An `eval` binding is a value, not an assignable or addressable location. It
 cannot be reassigned or addressed with `&`. A typed binding also remains a
 compile-time constant when referenced; its type is preserved. The declaration
-creates no runtime variable or initialization action. Materialized string
-constants follow the static-storage rules in
-[String and Byte Storage](string-and-byte-storage.md).
+creates no runtime variable or initialization action. Byte constants follow
+the materialization rules below.
 
 Declarations may appear at module level or in statement blocks. Module-level
 bindings follow ordinary module visibility and import rules. References to
@@ -138,11 +139,19 @@ The selected type must accept its category and value:
 
 - An integer context selects an integer primitive and requires representability.
 - A Boolean context selects `bool`.
-- A string context selects `string` without changing the bytes.
+- An untyped string constant implicitly converts to `[]const u8` when that
+  type is required by context, without changing its bytes.
 
 Aliases follow their target types. These rules do not add implicit conversions
-to distinct named types, between constant categories, or between strings and
-byte containers. Explicit conversions follow their ordinary type rules.
+to distinct named types or between constant categories. A materialized string
+literal is a read-only byte slice.
+
+```ryo
+var a []const u8 = "aaa"; // implicit conversion to the declared type
+```
+
+The declared type supplies the conversion target; this does not use the
+default-type rule.
 
 Contexts include declared variable, field, parameter, result, and assignment
 types; typed operator operands; and expected types propagated through calls,
@@ -179,6 +188,37 @@ the value happens to be numerically equal. A typed runtime `i32` variable used
 where `u8` is expected remains an `i32` value and requires the ordinary explicit
 conversion rules.
 
+### Byte storage and materialization
+
+Each unescaped Unicode scalar value in a literal contributes its UTF-8
+encoding. Escapes contribute the bytes defined in [Syntax](syntax.md).
+The constant records the exact decoded bytes and their count; neither UTF-8
+validity nor NUL termination is required.
+
+Converting an untyped string constant to `[]const u8` produces an ordinary
+slice over immutable static storage, with `.len` equal to the decoded byte
+count and `.ptr` of type `*const u8`. The bytes remain alive throughout the
+program. Materialization performs no heap allocation; the compiler may share
+constant storage, so byte constants do not promise distinct addresses. Empty
+constants produce zero-length slices and require no readable backing byte.
+No trailing NUL is part of the value or guaranteed accessible.
+
+Copying or returning the slice copies its descriptor under ordinary slice
+rules. Mutation of its static backing bytes, including through an explicitly
+cast pointer, is undefined behavior. A literal cannot initialize `[]u8`;
+writable bytes require separately provided mutable storage.
+
+```ryo
+eval prefix = "hello";                  // untyped byte constant
+eval greeting = prefix + " world";      // untyped byte constant
+var bytes []const u8 = greeting;        // static read-only bytes
+var inferred = "\xFF\0";                // []const u8, length 2
+eval fixed []const u8 = "hello";         // typed slice constant
+```
+
+The typed binding `fixed` uses slice operator rules. Only untyped byte
+constants participate in the constant concatenation and equality rules below.
+
 ## Constant Expressions
 
 The compile-time constant sources are integer, Boolean, and string literals;
@@ -211,7 +251,7 @@ var total = 100 + 1;                 // untyped integer result, then i32
 var ordered = 100 < 101;             // untyped Boolean result, then bool
 var enabled = !false && true;        // untyped Boolean result, then bool
 var same = "A" == "\x41";            // untyped Boolean result, then bool
-var text = "hello" + " world";       // untyped string result, then string
+var text = "hello" + " world";       // untyped string result, then []const u8
 ```
 
 ### Integer evaluation
@@ -270,46 +310,49 @@ not evaluated. Evaluation errors in an unselected operand do not occur. An
 unselected runtime operand does not turn the whole expression into a constant;
 the untyped propagation rule requires all operands to be untyped constants.
 
-String constant equality compares decoded byte sequences by length and byte
-content, with no Unicode normalization. Thus `"A" == "\x41"` and
+Equality between two untyped string constants compares decoded byte sequences
+by length and byte content, with no Unicode normalization. Thus
+`"A" == "\x41"` and
 `"\xFF" == "\xff"` are true; `"a\0b" == "a\0c"` is false. String
 constant evaluation does not require a runtime allocation.
 
-`+` concatenates two string constants by appending the right operand's decoded
-bytes to the left operand's decoded bytes. Empty strings are identity operands;
-NUL and invalid UTF-8 bytes are preserved. Concatenation does not reprocess
-escapes or normalize Unicode. If both operands are untyped, the result is an
-untyped string constant; otherwise the result is a typed `string` constant.
-An enclosing string context applies to the concatenated result. Materializing
-the result uses immutable static storage under
-[String and Byte Storage](string-and-byte-storage.md).
+`+` concatenates two untyped string constants by appending the right operand's
+decoded bytes to the left operand's decoded bytes. Empty strings are identity
+operands; NUL and invalid UTF-8 bytes are preserved. Concatenation does not
+reprocess escapes or normalize Unicode, and its result remains an untyped
+string constant. An enclosing context may then select `[]const u8` for the
+result. Materialization follows the byte storage rules above.
 
 ```ryo
-var greeting string = "hello" + " world";
+var greeting []const u8 = "hello" + " world";
 var equal = ("a" + "\0" + "b") == "a\0b";
 var literal_escape = ("\\" + "n") == "\\n";
 ```
 
-For Boolean operations and string equality, when an operand is typed, untyped
-operands receive the corresponding `bool` or `string` type, and ordinary typed rules determine
-the result. If all operands remain constants, the result is a typed constant;
-if any operand is a runtime value, the expression is typed runtime computation.
-For example, after `var text = "A"`, `text == "A"` produces a runtime `bool`
-value, even if the compiler folds it.
+Boolean operations use ordinary typed rules when an operand is typed. A
+typed Boolean operand supplies `bool` as the context for an untyped operand;
+the result is a typed constant if all operands are constant, and a runtime
+value otherwise.
 
 ## Default Types
 
 After local expression constraints and enclosing contextual information have
-been considered, an untyped constant that needs a concrete type receives its
-category's default type: integer defaults to `i32`, Boolean to `bool`, and
-string to `string`. An integer outside the `i32` range is a compile-time error
-when defaulted; defaulting does not search for a wider type.
+been considered, an untyped constant that still needs a concrete type and has
+no type selected by context receives its category's default type: integer
+defaults to `i32`, Boolean to `bool`, and
+string constants default to `[]const u8`. An integer outside the `i32` range
+is a compile-time error when defaulted; defaulting does not search for a wider
+type.
+
+```ryo
+var a = "aaa"; // no target type supplied; defaults to []const u8
+```
 
 Defaulting applies to inferred local declarations and otherwise unconstrained
 generic call arguments. With `func identity[T](value T) T`, `identity(10)`
 infers `T = i32`, `identity(true)` infers `T = bool`, and `identity("hello")`
-infers `T = string`. A function call produces its declared typed result, not an
-untyped constant. `var x = expression` and `x := expression` use the same rules.
+infers `T = []const u8`. A function call produces its declared typed result,
+not an untyped constant. `var x = expression` and `x := expression` use the same rules.
 
 Only values that require materialization or a concrete type are defaulted;
 intermediate untyped operands of an all-untyped constant expression retain

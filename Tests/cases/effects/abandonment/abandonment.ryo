@@ -13,7 +13,7 @@ test "a handler can abandon a suspended computation and return the handle result
     testing.expect_eq(40, (read() + 1) with Recover{});
 }
 
-type TextOutcome struct { code i64, message string }
+type TextOutcome struct { code i64, message []const u8 }
 type Halt effect { stop(); }
 type TextRecovery struct {}
 effect Halt for TextRecovery {
@@ -24,8 +24,17 @@ func recover_text() TextOutcome uses [Halt] {
     return TextOutcome{code: 0, message: "success"};
 }
 
-test "effect handler returns an aggregate containing a string" {
+test "effect handler returns an aggregate containing a byte slice" {
     result := recover_text() with TextRecovery{};
     testing.expect_eq(9, result.code);
-    testing.expect_eq("failed", result.message);
+    expect_bytes("failed", result.message);
+}
+
+func expect_bytes(expected []const u8, actual []const u8) uses [testing.Failure] {
+    testing.expect_eq(expected.len, actual.len);
+    var index usize = 0;
+    while index < expected.len {
+        testing.expect_eq(expected[index], actual[index]);
+        index += 1;
+    }
 }

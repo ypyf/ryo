@@ -18,6 +18,9 @@ std::vector<std::string> HIRTypeTable::validate() const
         const auto &type = records[index];
         if (type.id != index)
             errors.push_back("type identifiers must be dense and ordered");
+        if (type.read_only && type.kind != HIRType::Kind::Pointer
+            && type.kind != HIRType::Kind::Slice)
+            errors.push_back("only pointers and slices carry access qualification");
         for (const auto &child : type.arguments)
             if (child.is_type())
                 reference(child.type_id());
@@ -101,15 +104,6 @@ TypeId HIRTypeTable::intern(HIRType type)
         records.push_back(std::move(type));
         return records.back().id;
     }
-    if (type.kind == HIRType::Kind::Pointer && !type.name.empty()) {
-        auto pointee = type;
-        pointee.kind = HIRType::Kind::Named;
-        HIRType pointer;
-        pointer.kind = HIRType::Kind::Pointer;
-        pointer.arguments.emplace_back(intern(std::move(pointee)));
-        pointer.span = type.span;
-        type = std::move(pointer);
-    }
     if (type.kind == HIRType::Kind::Common && type.arguments.size() == 2) {
         auto left = resolve_alias(type.arguments[0].type_id());
         auto right = resolve_alias(type.arguments[1].type_id());
@@ -124,6 +118,11 @@ TypeId HIRTypeTable::intern(HIRType type)
                 for (const auto &candidate : records)
                     if (integer_type(candidate.id) == common)
                         return resolve_alias(candidate.id);
+        const auto &x = records[left];
+        const auto &y = records[right];
+        if (x.kind == HIRType::Kind::Pointer && y.kind == HIRType::Kind::Pointer
+            && equivalent(x.arguments[0].type_id(), y.arguments[0].type_id()))
+            return pointer_type(x.arguments[0].type_id(), x.read_only || y.read_only);
         // Absorption preserves both type identity and undefined computations.
         // Rejoining either original operand cannot change a successful result.
         const auto absorbs = [&](TypeId computation, TypeId operand) {
@@ -150,12 +149,14 @@ TypeId HIRTypeTable::intern(HIRType type)
     NodeKey key { type.kind, type.symbol, type.effect_declaration, type.parameter,
         type.symbol || type.effect_declaration || type.parameter ? std::string { } : type.name,
         std::move(arguments),
-        type.array_length ? std::optional { type.array_length->identity() } : std::nullopt };
+        type.array_length ? std::optional { type.array_length->identity() } : std::nullopt,
+        type.read_only };
     if (const auto found = nodes_.find(key); found != nodes_.end())
         return found->second;
     const auto id = static_cast<TypeId>(records.size());
     HIRType record;
     record.kind = type.kind;
+    record.read_only = type.read_only;
     record.name = std::move(type.name);
     record.arguments = std::move(type.arguments);
     record.span = type.span;
@@ -186,9 +187,47 @@ bool HIRTypeTable::implicitly_convertible(TypeId source, TypeId target) const
 {
     if (equivalent(source, target) || records[resolve_alias(source)].kind == HIRType::Kind::Never)
         return true;
+    const auto &a = records[resolve_alias(source)];
+    const auto &b = records[resolve_alias(target)];
+    if ((a.kind == HIRType::Kind::Pointer || a.kind == HIRType::Kind::Slice) && a.kind == b.kind
+        && (!a.read_only || b.read_only))
+        return equivalent(a.arguments.front().type_id(), b.arguments.front().type_id());
+    if (a.kind == HIRType::Kind::Pointer && b.kind == HIRType::Kind::Slice
+        && (!a.read_only || b.read_only)) {
+        const auto &array = records[resolve_alias(a.arguments.front().type_id())];
+        return array.kind == HIRType::Kind::Array
+            && equivalent(array.arguments.front().type_id(), b.arguments.front().type_id());
+    }
     const auto from = integer_type(source);
     const auto to = integer_type(target);
     return from && to && from->converts_to(*to);
+}
+
+TypeId HIRTypeTable::pointer_type(TypeId element, bool read_only)
+{
+    HIRType type;
+    type.kind = HIRType::Kind::Pointer;
+    type.arguments.emplace_back(element);
+    type.read_only = read_only;
+    return intern(std::move(type));
+}
+
+TypeId HIRTypeTable::slice_type(TypeId element, bool read_only)
+{
+    HIRType type;
+    type.kind = HIRType::Kind::Slice;
+    type.arguments.emplace_back(element);
+    type.read_only = read_only;
+    return intern(std::move(type));
+}
+
+bool HIRTypeTable::is_byte_slice(TypeId id) const
+{
+    const auto &type = records[resolve_alias(id)];
+    if (type.kind != HIRType::Kind::Slice || !type.read_only || type.arguments.size() != 1)
+        return false;
+    const auto byte = integer_type(type.arguments.front().type_id());
+    return byte && byte->bits == 8 && !byte->is_signed && !byte->pointer_sized;
 }
 
 TypeId HIRTypeTable::common_type(TypeId left, TypeId right)
@@ -322,11 +361,8 @@ void HIRTypeTable::complete_instances()
                   });
             if (prototype != records.end()) {
                 auto fields = prototype->fields;
-                HIRType pointer;
-                pointer.kind = HIRType::Kind::Pointer;
-                pointer.arguments = type.arguments;
-                pointer.span = type.span;
-                fields.front().type = intern(std::move(pointer));
+                fields.front().type
+                    = pointer_type(type.arguments.front().type_id(), type.read_only);
                 records[id].fields = std::move(fields);
             }
         }
@@ -397,9 +433,9 @@ bool HIRTypeTable::equivalent(TypeId left, TypeId right) const
     const auto &b = records[right];
     if (a.kind == HIRType::Kind::Inference || b.kind == HIRType::Kind::Inference)
         return false;
-    if (a.kind != b.kind || a.symbol != b.symbol || a.parameter != b.parameter
-        || a.effect_declaration != b.effect_declaration || a.arguments.size() != b.arguments.size()
-        || a.array_length != b.array_length)
+    if (a.kind != b.kind || a.read_only != b.read_only || a.symbol != b.symbol
+        || a.parameter != b.parameter || a.effect_declaration != b.effect_declaration
+        || a.arguments.size() != b.arguments.size() || a.array_length != b.array_length)
         return false;
     if (a.symbol == 0 && a.parameter == 0 && a.effect_declaration == 0 && a.name != b.name)
         return false;
@@ -434,10 +470,12 @@ std::string HIRTypeTable::display(TypeId id) const
     case HIRType::Kind::Never:
         return "Never";
     case HIRType::Kind::Pointer:
-        return type.arguments.size() == 1 ? "*" + display(type.arguments.front().type_id())
+        return type.arguments.size() == 1 ? std::string(type.read_only ? "*const " : "*")
+                + display(type.arguments.front().type_id())
                                           : "*<?>";
     case HIRType::Kind::Slice:
-        return type.arguments.size() == 1 ? "[]" + display(type.arguments.front().type_id())
+        return type.arguments.size() == 1 ? std::string(type.read_only ? "[]const " : "[]")
+                + display(type.arguments.front().type_id())
                                           : "[]<?>";
     case HIRType::Kind::Array:
         return type.arguments.size() == 1 && type.array_length.has_value() ? "["

@@ -1,0 +1,15 @@
+type Read interface { get(*const self) i32; }
+type Write interface { get(*self) i32; }
+type Cell struct { value i32 }
+instance Read for Cell {
+    func get(self *Self) i32 { return self.value; }
+}
+instance Write for Cell {
+    func get(self *const Self) i32 { return self.value; }
+}
+test "receiver qualification participates in exact signature matching" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "interface instance method `get` has an incompatible signature"
+// DIAGNOSTIC-COUNT: 2

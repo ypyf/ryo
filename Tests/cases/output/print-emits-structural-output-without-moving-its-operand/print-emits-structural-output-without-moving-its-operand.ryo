@@ -1,5 +1,5 @@
 type Inner struct { value i64 }
-type Outer struct { child Inner, label string }
+type Outer struct { child Inner, label []const u8 }
 type Choice enum { Empty, Item(Inner) }
 func show[T](value T) { print(value); }
 func relay[T](value T) { show[T](value); }
@@ -16,7 +16,7 @@ test "print emits structural output without moving its operand" {
     print(result);
     show(123);
     show(true);
-    relay[string]("nested");
+    relay[[]const u8]("nested");
     show(Choice.Item(Inner{value: 8}));
 }
 

@@ -108,12 +108,14 @@ truncate the index. A negative or out-of-range index has the checked runtime
 failure behavior defined for indexed access. An in-bounds read or write accesses
 the corresponding element and follows its initialization and type rules.
 
-Taking the address of an in-bounds element produces `*T` and follows ordinary
-pointer validity and lifetime rules. An array value does not convert directly
-to a slice. A pointer to an array, `*[N]T`, converts implicitly to `[]T` in a
-context that expects that slice type; the result views the array's elements
-and has length `N`. The conversion's storage, initialization, and lifetime
-requirements are the slice requirements in [Pointers and Slices](pointers-and-slices.md).
+Taking the address of an in-bounds element produces `*T` from a writable
+location and `*const T` from a read-only location, and follows ordinary pointer
+validity and lifetime rules. An array value does not convert directly to a
+slice. A pointer to a writable array, `*[N]T`, converts implicitly to `[]T` or
+`[]const T`; a pointer to a read-only array, `*const [N]T`, converts to
+`[]const T`. The result views the array's elements and has length `N`. The
+conversion's storage, initialization, and lifetime requirements are the slice
+requirements in [Pointers and Slices](pointers-and-slices.md).
 For `N == 0`, the conversion produces a zero-length slice without taking the
 address of an element.
 
@@ -125,8 +127,9 @@ the ordinary rules for zero-sized objects.
 
 For `N == 0`, no element index is in bounds and taking the address of a first
 element is invalid. A zero-length slice may still be formed with a valid
-`*T` value and length zero, including `[]T(nil, 0)` when `nil` is a valid
-pointer of type `*T`. Taking `&x` for `x: [0]T` produces `*[0]T`, not `*T`.
+pointer value and length zero, including `[]T(nil, 0)` and
+`[]const T(nil, 0)` when `nil` is valid for the corresponding pointer type.
+Taking `&x` for `x: [0]T` produces `*[0]T`, not `*T`.
 
 Arrays are equality-comparable exactly when their element type is
 equality-comparable. `a == b` compares corresponding elements from first to

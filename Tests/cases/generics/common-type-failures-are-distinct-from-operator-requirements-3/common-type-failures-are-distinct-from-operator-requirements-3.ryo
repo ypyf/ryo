@@ -4,6 +4,6 @@ func foo[A,B](a A,b B) A { return a + b; } func bar[X,Y](x X,y Y) X { return foo
 // EXIT: 1
 // DIAGNOSTIC-COUNT: 1
 // STDERR-CONTAINS: "operands have no common type:"
-// STDERR-CONTAINS: "`string`"
+// STDERR-CONTAINS: "`[]const u8`"
 // STDERR-CONTAINS: "`bool`"
 // STDERR-CONTAINS: "common-type-failures-are-distinct-from-operator-requirements-3.ryo:1:35:"

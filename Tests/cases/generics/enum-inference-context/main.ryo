@@ -8,19 +8,32 @@ func retain[B, C](value Variant[B, C]) Variant[B, C] { return value; }
 test "enum arguments combine payload and expression context" {
     inferred := Option.Some("hello");
     if inferred case Option.Some(value) {
-        testing.expect_eq("hello", value);
+        expect_bytes("hello", value);
     } else {
         testing.expect(false);
     }
-    explicit_enum := identity(Variant[string, bool].First("hello"));
-    var expected Variant[string, bool] = identity(Variant.First("hello"));
-    explicit_function := retain[string, bool](Variant.First("hello"));
-    testing.expect_eq(explicit_enum, expected);
-    testing.expect_eq(explicit_enum, explicit_function);
-    var second Variant[string, bool] = identity(Variant.Second(true));
+    explicit_enum := identity(Variant[[]const u8, bool].First("hello"));
+    var expected Variant[[]const u8, bool] = identity(Variant.First("hello"));
+    explicit_function := retain[[]const u8, bool](Variant.First("hello"));
+    if explicit_enum case Variant.First(value) { expect_bytes("hello", value); }
+    else { testing.expect(false); }
+    if expected case Variant.First(value) { expect_bytes("hello", value); }
+    else { testing.expect(false); }
+    if explicit_function case Variant.First(value) { expect_bytes("hello", value); }
+    else { testing.expect(false); }
+    var second Variant[[]const u8, bool] = identity(Variant.Second(true));
     if second case Variant.Second(value) {
         testing.expect(value);
     } else {
         testing.expect(false);
+    }
+}
+
+func expect_bytes(expected []const u8, actual []const u8) uses [testing.Failure] {
+    testing.expect_eq(expected.len, actual.len);
+    var index usize = 0;
+    while index < expected.len {
+        testing.expect_eq(expected[index], actual[index]);
+        index += 1;
     }
 }

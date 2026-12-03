@@ -14,7 +14,7 @@ type Ask effect {
     put(value i64,);
 }
 type Readable interface {
-    Read(value i32,) string;
+    Read(value i32,) []const u8;
 }
 type Answer struct { number i64 }
 effect Ask for Answer {

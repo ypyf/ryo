@@ -12,7 +12,6 @@ struct PrimitiveType {
     TypeLayoutFacts layout;
     bool default_integer = false;
     bool boolean = false;
-    bool string = false;
 };
 
 const std::vector<PrimitiveType> &primitive_types();

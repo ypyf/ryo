@@ -21,8 +21,8 @@ std::optional<bool> HIRTypeConstraint::satisfied(const HIRTypeTable &types) cons
             return true;
         if (open(x) || open(y))
             return std::nullopt;
-        if (a.kind != b.kind || a.symbol != b.symbol || a.parameter != b.parameter
-            || a.effect_declaration != b.effect_declaration
+        if (a.kind != b.kind || a.read_only != b.read_only || a.symbol != b.symbol
+            || a.parameter != b.parameter || a.effect_declaration != b.effect_declaration
             || a.arguments.size() != b.arguments.size()
             || (!a.symbol && !a.effect_declaration && a.name != b.name))
             return false;
@@ -68,7 +68,13 @@ std::optional<bool> HIRTypeConstraint::satisfied(const HIRTypeTable &types) cons
         const auto &target = types.records[types.resolve_alias(*right)];
         if (target.kind == HIRType::Kind::Never)
             return false;
-        if (type.kind == HIRType::Kind::Pointer && target.kind == HIRType::Kind::Slice) {
+        if (type.kind == target.kind
+            && (type.kind == HIRType::Kind::Pointer || type.kind == HIRType::Kind::Slice)
+            && (!type.read_only || target.read_only))
+            return equal(
+                type.arguments.front().type_id(), target.arguments.front().type_id(), equal);
+        if (type.kind == HIRType::Kind::Pointer && target.kind == HIRType::Kind::Slice
+            && (!type.read_only || target.read_only)) {
             const auto &pointee
                 = types.records[types.resolve_alias(type.arguments.front().type_id())];
             if (pointee.kind == HIRType::Kind::Array)

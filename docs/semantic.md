@@ -22,9 +22,9 @@ ordered generic arguments, except where an alias is defined to be equivalent
 to its target.
 
 The core scalar types are `i8`, `i16`, `i32`, `i64`, `isize`, `u8`, `u16`,
-`u32`, `u64`, `usize`, `bool`, and `string`. Integer types are distinct from
-one another; `bool` is not an integer type. `Unit` has the source spelling
-`()`. `Never` is the type of an expression that cannot complete normally.
+`u32`, `u64`, `usize`, and `bool`. Integer types are distinct from one
+another; `bool` is not an integer type. `Unit` has the source spelling `()`.
+`Never` is the type of an expression that cannot complete normally.
 
 A type alias is equivalent to its target after its arguments are substituted.
 A newly declared named type is nominally distinct from its underlying type,
@@ -34,13 +34,15 @@ ordered type and constant arguments. Type declarations must have a finite
 by-value representation. A pointer or slice does not embed its referent by
 value.
 
-`*T` is a pointer type and `[]T` is a slice type. Their element or pointee
-types are part of their identities. `[N]T` is a fixed-size array type whose
-identity includes both its element type and its normalized integer length.
-These are distinct constructors: no substitution of `T` can make a pointer,
-slice, or array type equivalent to another constructor. Array rules are
-specified in [Fixed-Size Arrays](fixed-arrays.md).
-`nil` has no standalone pointer type and requires a pointer type from context.
+`*T` and `*const T` are pointer types; `[]T` and `[]const T` are slice types.
+Their element or pointee types and direct access qualification are part of
+their identities. `const` qualifies only the directly pointed-to object or
+slice elements. `[N]T` is a fixed-size array type whose identity includes both
+its element type and its normalized integer length. These are distinct
+constructors: no substitution of `T` can make a pointer, slice, or array type
+equivalent to another constructor. Array rules are specified in
+[Fixed-Size Arrays](fixed-arrays.md). `nil` has no standalone pointer type and
+requires a pointer type from context.
 
 A function type consists of its parameter types, variadic status, result type,
 and exposed effect bound. A callable can be used where a function type is
@@ -120,17 +122,17 @@ other expressions.
 A generic enum variant constructor may omit the enum's generic arguments when
 its payload and expression context together uniquely determine every argument.
 For `Option[T]` with a variant `Some(T)`, `Option.Some("hello")` determines
-`T = string`. An expected enum type can supply arguments absent from the
+`T = []const u8`. An expected enum type can supply arguments absent from the
 selected payload: returning `result.Result.Err(error)` from a function with
 result type `result.Result[[]T, AllocationError]` determines both arguments.
 Function parameter types, explicit function generic arguments, and an expected
 call result type contribute through the same expression inference rules.
 
 For `Variant[B, C]` with variants `First(B)` and `Second(C)`,
-`Variant.First("hello")` determines `B = string` and leaves `C` undetermined.
+`Variant.First("hello")` determines `B = []const u8` and leaves `C` undetermined.
 `Variant.Second(true)` determines `C = bool` and leaves `B` undetermined.
 Each construction needs additional context or a complete explicit argument
-list, such as `Variant[string, bool].First("hello")`. Separate statements do
+list, such as `Variant[[]const u8, bool].First("hello")`. Separate statements do
 not share inference variables.
 
 Integer, Boolean, and string literal typing, constant evaluation, contextual
@@ -370,7 +372,9 @@ substituting the rigid parameters. The current inferred constraint forms are:
 
 A common-type expression `Common(A, B)` denotes the result of operand type
 selection. Equivalent operand types select that type; distinct integer
-primitives follow the common integer rules. Other pairs have no common type.
+primitives follow the common integer rules. Pointer operands with equivalent
+pointee types and different outermost access qualifications select `*const T`.
+Other pairs have no common type.
 `Never` contributes no value and selects the other operand's type. A symbolic
 common type remains a type computation under substitution; it does not equate
 its operands.
@@ -395,10 +399,10 @@ to resolve successfully before its dependent requirements can be satisfied.
 
 Diagnostics for `NoCommonType` identify the incompatible operand types and the
 source operation that introduced the computation, including when a generic
-substitution exposes the failure. For example, `string - bool` fails with
-`NoCommonType(string, bool)`, whereas `string - string` resolves its common
-type to `string` and then fails `Integer(string)`. Both programs are invalid
-for distinct reasons.
+substitution exposes the failure. For example, `[]const u8 - bool` fails with
+`NoCommonType([]const u8, bool)`, whereas `[]const u8 - []const u8` resolves
+its common type to `[]const u8` and then fails the integer-operand requirement.
+Both programs are invalid for distinct reasons.
 
 String constant concatenation follows [Constants](constants.md) and is resolved
 during constant evaluation. For typed runtime operands, arithmetic generates
@@ -567,8 +571,10 @@ unknown inference variable to later compilation stages.
 ### Type compatibility
 
 Types must be equivalent after alias normalization unless a specified
-implicit conversion applies. Integer value boundaries permit the lossless
-conversions defined in [Primitive Types](primitive-types.md#lossless-integer-conversions-and-common-types).
+implicit conversion applies. Pointer and slice qualification conversions,
+including `*T` to `*const T` and `[]T` to `[]const T`, follow
+[Pointers and Slices](pointers-and-slices.md#slice-construction). Integer value
+boundaries permit the lossless conversions defined in [Primitive Types](primitive-types.md#lossless-integer-conversions-and-common-types).
 Composite types match their constituent types by equivalence; widening an
 integer element does not convert an entire array, slice, pointer, or generic
 instance to a different element type. Distinct newtypes retain their nominal
@@ -589,9 +595,9 @@ explicit interface-instance rules are defined in [Interfaces](interfaces.md).
 
 Constant expressions first follow the category and contextual typing rules in
 [Constants](constants.md). For typed operands, equality operators use the
-common integer type for integer operands and
-require equivalent types for other operands. `==` and `!=` also require an equality-capable type; slices and
-function values are rejected. Arrays are equality-capable when their element
+common integer type for integer operands and the common pointer type for
+pointer operands. Other operands require equivalent types. `==` and `!=` also
+require an equality-capable type; slices and function values are rejected. Arrays are equality-capable when their element
 type is equality-capable. Structures require every field type to be
 equality-capable; enums require every variant payload type to be equality-capable.
 These requirements apply recursively, including through newtypes and generic
@@ -603,11 +609,9 @@ corresponding fields. Enum equality first compares variant identities. Different
 variants compare unequal; equal variants compare their active payloads, or
 compare equal when the variant has no payload. Padding and inactive payload
 storage do not participate. `!=` negates the corresponding equality result.
-String equality
-compares byte sequences as specified in
-[String and Byte Storage](string-and-byte-storage.md). Ordering operators
-require a common integer operand type. Arithmetic
-and bitwise operators produce that common integer type. Shift operands
+String-literal equality follows constant evaluation in [Constants](constants.md).
+Ordering operators require a common integer operand type. Arithmetic and
+bitwise operators produce that common integer type. Shift operands
 must both be integers; the result has the left operand's type. Logical
 operators require `bool` operands and produce `bool`. Unary integer operators
 require an integer; unary `!` requires `bool`. Detailed integer-domain,
@@ -626,6 +630,12 @@ Local initialization state and uninitialized-read behavior are specified in
 [Undefined Behavior and Optimization](undefined-behavior-and-optimization.md).
 
 ### Assignment
+
+Assignment requires a writable location. The read-only access rules for
+dereference, field projection, and indexing are defined in
+[Pointers and Slices](pointers-and-slices.md). Reading from a read-only location
+produces a value of its ordinary type; access qualification belongs to the
+location and pointer or slice constructor, not to a standalone `const T` type.
 
 An assignment evaluates its destination location before its right-hand value,
 then stores the value in that location. Compound assignment `target op= value`

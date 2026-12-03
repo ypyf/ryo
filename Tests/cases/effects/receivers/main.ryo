@@ -57,7 +57,7 @@ test "generic owners retain identity with pointer receivers" {
     testing.expect_eq(42, Read[i32].read() with box);
     testing.expect_eq(42, read_box(&box));
     text := Box{value: "hello"};
-    testing.expect_eq("hello", read_box(&text));
+    expect_bytes("hello", read_box(&text));
 }
 
 type Observe effect { initial() i64; }
@@ -143,4 +143,13 @@ test "abandonment preserves mutations through pointer receivers" {
     result := { Count.next(); panic(); } with counter;
     testing.expect_eq(40, result);
     testing.expect_eq(1, counter.calls);
+}
+
+func expect_bytes(expected []const u8, actual []const u8) uses [testing.Failure] {
+    testing.expect_eq(expected.len, actual.len);
+    var index usize = 0;
+    while index < expected.len {
+        testing.expect_eq(expected[index], actual[index]);
+        index += 1;
+    }
 }

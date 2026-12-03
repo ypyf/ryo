@@ -102,7 +102,7 @@ HIRType TypeChecker::constant_type(const ConstantExpression &constant)
     if (constant.category() == ConstantExpression::Category::Boolean)
         return builtin_type(bool_type_, bool_type_->name);
     if (constant.category() == ConstantExpression::Category::String)
-        return builtin_type(string_type_, string_type_->name);
+        return type_table_.records[byte_slice_type_];
     if (constant.integer_type) {
         const auto &type = *constant.integer_type;
         const auto name = type.pointer_sized
@@ -140,7 +140,7 @@ std::optional<ConstantExpression> TypeChecker::check_eval(const Expr &initialize
         } else if ((value->category() == ConstantExpression::Category::Boolean
                        && constant_primitive(type) == bool_type_)
             || (value->category() == ConstantExpression::Category::String
-                && constant_primitive(type) == string_type_)) {
+                && type_table_.is_byte_slice(type_table_.intern(type)))) {
             value->typed = true;
         } else {
             report(file, "eval annotation must match the constant category", annotation->span);

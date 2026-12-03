@@ -1,0 +1,5 @@
+test "slice qualification" { a := [1]i32{1}; var p []const i32 = &a; var q []i32 = p; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "conflicting type requirements"

@@ -25,27 +25,29 @@ reflection. Values are formatted as follows:
 | unsigned integer primitive | Unsigned base-10 digits |
 | `bool` | `true` or `false` |
 | `()` | `()` |
-| Top-level `string` | Its bytes without quotes; byte semantics are defined in [String and Byte Storage](string-and-byte-storage.md) |
-| Nested `string` | A quoted deterministic byte representation |
-| Pointer `*T` | Its address as `0x` followed by lowercase hexadecimal digits, without dereferencing |
+| Top-level `[]const u8` | Its bytes without quotes |
+| Nested `[]const u8` | A quoted deterministic byte representation |
+| Pointer `*T` or `*const T` | Its address as `0x` followed by lowercase hexadecimal digits, without dereferencing |
 | Structure `T` | `T{field: value, field: value, ...}`, in field declaration order |
 | Enum `E` | `E.Variant` or `E.Variant(payload)` for the active variant |
 | Fixed-size array `[N]T` | `[value0, value1, ...]` in element order; an empty array is `[]` |
 | New named type `N` | `N(value)` using its underlying value format |
 
-An alias has its target's type identity and format. `std/vec.Vec[T]` follows
+The byte format applies to every `[]const u8` value, regardless of whether
+its bytes came from a literal, an array, or other live storage. Printing reads
+those bytes under the ordinary slice validity rules. An alias has its target's
+type identity and format. `std/vec.Vec[T]` follows
 the structure rule. An empty structure prints `T{}`. All structure fields are
 printed, including `private` fields, regardless of the call site. Printing
 does not grant source code access to those fields.
 
-Nested strings are surrounded by double quotes. Printable ASCII bytes are
-written directly except for `"` and `\\`, which are escaped with a preceding
+Nested `[]const u8` values are surrounded by double quotes. Printable ASCII
+bytes are written directly except for `"` and `\\`, which are escaped with a preceding
 backslash. Line feed, carriage return, tab, and NUL use `\n`, `\r`, `\t`,
 and `\0`. Every other byte is written as `\xNN` with two lowercase
-hexadecimal digits. This formatting operates on the arbitrary bytes defined
-by [String and Byte Storage](string-and-byte-storage.md); it does not decode
-the value as Unicode. The debug representation is not required to parse as a
-Ryo expression.
+hexadecimal digits. This formatting operates on the slice's bytes and does
+not decode them as Unicode. The debug representation is not required to parse
+as a Ryo expression.
 
 A pointer is never dereferenced by `print`, even when it points to a valid
 object; printing its address has no pointer proof obligation. The `0x` address

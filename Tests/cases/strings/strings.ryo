@@ -1,17 +1,17 @@
 import "std/testing";
-type Box struct { value string }
+type Box struct { value []const u8 }
 
 func identity[T](value T) T { return value; }
 
 test "string escapes preserve bytes" {
-    testing.expect_eq("A", "\x41");
-    testing.expect_eq("\0\n\r\t\"\\", "\x00\x0A\x0d\x09\x22\x5C");
-    testing.expect_eq("é你好", "\xc3\xa9\xe4\xbd\xa0\xe5\xa5\xbd");
-    testing.expect_eq("\xff", identity("\xFF"));
-    testing.expect_eq("A0", "\x410");
-    testing.expect_eq("\\n", "\x5cn");
-    testing.expect_eq("\\x41", "\x5cx41");
-    testing.expect_eq("\"quoted\"", "\x22quoted\x22");
+    expect_bytes("A", "\x41");
+    expect_bytes("\0\n\r\t\"\\", "\x00\x0A\x0d\x09\x22\x5C");
+    expect_bytes("é你好", "\xc3\xa9\xe4\xbd\xa0\xe5\xa5\xbd");
+    expect_bytes("\xff", identity("\xFF"));
+    expect_bytes("A0", "\x410");
+    expect_bytes("\\n", "\x5cn");
+    expect_bytes("\\x41", "\x5cx41");
+    expect_bytes("\"quoted\"", "\x22quoted\x22");
     testing.expect("a\0b" != "a\0c");
 }
 
@@ -27,3 +27,12 @@ test "debug strings escape each byte" {
 
 // RUN: test --opt-level=3
 // STDOUT-EXACT: "PASS strings.ryo:6 string escapes preserve bytes\nA\u0000Bé\nBox{value: \"\\xc3\\xa9\\xe4\\xbd\\xa0\\xe5\\xa5\\xbd\"}\nBox{value: \"\\\"\\\\\\n\\r\\t\\0\"}\nBox{value: \"\\0\\x01\\x02\\x03\\x04\\x05\\x06\\x07\\x08\\t\\n\\x0b\\x0c\\r\\x0e\\x0f\\x10\\x11\\x12\\x13\\x14\\x15\\x16\\x17\\x18\\x19\\x1a\\x1b\\x1c\\x1d\\x1e\\x1f !\\\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\\\]^_`abcdefghijklmnopqrstuvwxyz{|}~\\x7f\\x80\\x81\\x82\\x83\\x84\\x85\\x86\\x87\\x88\\x89\\x8a\\x8b\\x8c\\x8d\\x8e\\x8f\\x90\\x91\\x92\\x93\\x94\\x95\\x96\\x97\\x98\\x99\\x9a\\x9b\\x9c\\x9d\\x9e\\x9f\\xa0\\xa1\\xa2\\xa3\\xa4\\xa5\\xa6\\xa7\\xa8\\xa9\\xaa\\xab\\xac\\xad\\xae\\xaf\\xb0\\xb1\\xb2\\xb3\\xb4\\xb5\\xb6\\xb7\\xb8\\xb9\\xba\\xbb\\xbc\\xbd\\xbe\\xbf\\xc0\\xc1\\xc2\\xc3\\xc4\\xc5\\xc6\\xc7\\xc8\\xc9\\xca\\xcb\\xcc\\xcd\\xce\\xcf\\xd0\\xd1\\xd2\\xd3\\xd4\\xd5\\xd6\\xd7\\xd8\\xd9\\xda\\xdb\\xdc\\xdd\\xde\\xdf\\xe0\\xe1\\xe2\\xe3\\xe4\\xe5\\xe6\\xe7\\xe8\\xe9\\xea\\xeb\\xec\\xed\\xee\\xef\\xf0\\xf1\\xf2\\xf3\\xf4\\xf5\\xf6\\xf7\\xf8\\xf9\\xfa\\xfb\\xfc\\xfd\\xfe\\xff\"}\nPASS strings.ryo:18 debug strings escape each byte\n"
+
+func expect_bytes(expected []const u8, actual []const u8) uses [testing.Failure] {
+    testing.expect_eq(expected.len, actual.len);
+    var index usize = 0;
+    while index < expected.len {
+        testing.expect_eq(expected[index], actual[index]);
+        index += 1;
+    }
+}
