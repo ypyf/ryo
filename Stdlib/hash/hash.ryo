@@ -1,5 +1,5 @@
 type Hasher interface {
-    finish(*self) u64;
+    finish(*const self) u64;
     write(*self, bytes []const u8);
 }
 
@@ -16,7 +16,7 @@ func DefaultHasher.new() Self {
 }
 
 instance Hasher for DefaultHasher {
-    func finish(self *Self) u64 {
+    func finish(self *const Self) u64 {
         return self.state;
     }
 

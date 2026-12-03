@@ -3,7 +3,7 @@ import "std/testing";
 
 type CountHasher struct { length usize }
 instance hash.Hasher for CountHasher {
-    func finish(self *Self) u64 { return u64(self.length); }
+    func finish(self *const Self) u64 { return u64(self.length); }
     func write(self *Self, bytes []const u8) { self.length = self.length + bytes.len; }
 }
 
