@@ -1,4 +1,4 @@
-test { eval x = 1; &x; }
+test { const x = 1; &x; }
 
 // RUN: test
 // EXIT: 1

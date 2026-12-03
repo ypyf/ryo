@@ -321,15 +321,15 @@ equal nodes are merged. All files in a dependency node are parsed and checked
 together. A module has one shared
 top-level declaration namespace across its files. Top-level declaration
 names follow the language-wide collision rules: types, aliases, effects,
-interfaces, functions, and `eval` bindings share one namespace and cannot be
+interfaces, functions, and `const` bindings share one namespace and cannot be
 defined more than once under the same name. Methods, fields, and enum variants belong to their containing
 declarations, not the module-level namespace.
 
 All files are parsed and their declarations collected before cross-file or
 cross-module dependencies are checked. Declaration references therefore do
-not depend on source-file order. Module-level `eval` initializers are evaluated
+not depend on source-file order. Module-level `const` initializers are evaluated
 at compile time under [Constants](constants.md#compile-time-value-bindings).
-Public `eval` bindings support qualified and named imports, which preserve their
+Public `const` bindings support qualified and named imports, which preserve their
 constant values and typed or untyped status. The language defines no top-level
 runtime initializer, so module loading does not execute source declarations
 and has no runtime initialization order.

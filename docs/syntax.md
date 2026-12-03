@@ -15,12 +15,12 @@ named_import ::= "import" "{" import_item { "," import_item } [ "," ] "}" "from"
 import_item ::= import_name [ "as" identifier ]
 import_name ::= identifier { "." identifier }
 top_decl   ::= [ "private" ] ( type_decl | function_decl | extern_func_decl | method_decl | effect_impl_decl )
-             | [ "private" ] eval_decl ";" | instance_decl | test_decl
+             | [ "private" ] const_decl ";" | instance_decl | test_decl
 test_decl  ::= "test" [ identifier | string_lit ] block
 ```
 
 `private` may precede a type (including an enum), type alias, ordinary or extern
-function, method, effect implementation, module-level `eval` binding, or
+function, method, effect implementation, module-level `const` binding, or
 structure field declaration. It
 cannot precede an enum variant. Its visibility is defined in
 [Modules](modules.md).
@@ -88,7 +88,7 @@ Reserved keywords are:
 
 ```text
 import as from private type struct enum interface instance for effect func if else while break continue switch case test
-return var eval true false nil mut const control with resume uses Self extern defer
+return var true false nil mut const control with resume uses Self extern defer
 ```
 
 `&`, `*`, `:=`, `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `+`, `-`, `!`, `~`, `/`, `%`, `<<`, `>>`, `|`, `^`, `:`, `.`, `...`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
@@ -419,7 +419,7 @@ func example() i64 {
 block              ::= "{" { statement } "}"
 statement          ::= local_decl ";"
                      | var_decl ";"
-                     | eval_decl ";"
+                     | const_decl ";"
                      | assignment ";"
                      | expression ";"
                      | defer_stmt
@@ -431,7 +431,7 @@ statement          ::= local_decl ";"
                      | "continue" ";"
                      | return_stmt ";"
 defer_stmt         ::= "defer" expression ";"
-eval_decl          ::= "eval" identifier [ type_expr ] "=" expression
+const_decl         ::= "const" identifier [ type_expr ] "=" expression
 local_decl         ::= identifier ":=" expression
 var_decl           ::= "var" identifier type_expr [ "=" expression ]
                      | "var" identifier "=" expression
@@ -461,7 +461,7 @@ general expressions.
 Within an enum payload pattern, `_` denotes the ignore pattern; every other
 identifier denotes a payload binding.
 
-`eval name [Type] = expression;` declares a compile-time value binding at
+`const name [Type] = expression;` declares a compile-time value binding at
 module level or in a statement block. The initializer is required. Binding,
 constant-expression, and typing rules are defined in
 [Constants](constants.md#compile-time-value-bindings).

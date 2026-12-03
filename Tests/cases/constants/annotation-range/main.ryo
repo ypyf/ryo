@@ -1,6 +1,6 @@
-eval x u8 = 256;
+const x u8 = 256;
 test {}
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "invalid constant expression in eval initializer"
+// STDERR-CONTAINS: "invalid constant expression in const initializer"

@@ -153,7 +153,7 @@ struct SwitchCase {
 struct Stmt {
     enum class Kind {
         Local,
-        Eval,
+        Const,
         Assignment,
         Expression,
         Defer,
@@ -296,7 +296,7 @@ struct ImportDecl {
     SourceSpan span;
 };
 
-struct EvalDecl {
+struct ConstDecl {
     bool is_private = false;
     std::string name;
     std::optional<TypeExpr> declared_type;
@@ -305,7 +305,7 @@ struct EvalDecl {
 };
 
 struct TopDecl {
-    std::variant<TypeDecl, FuncDecl, EffectDecl, EvalDecl> value;
+    std::variant<TypeDecl, FuncDecl, EffectDecl, ConstDecl> value;
 };
 
 struct SourceFile {

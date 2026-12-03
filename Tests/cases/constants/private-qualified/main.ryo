@@ -1,6 +1,6 @@
 import "values";
-test { eval x = values.Secret; }
+test { const x = values.Secret; }
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "private eval binding cannot be referenced"
+// STDERR-CONTAINS: "private const binding cannot be referenced"

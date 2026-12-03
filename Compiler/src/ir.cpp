@@ -1930,7 +1930,7 @@ private:
         }
         std::vector<NodeId> result;
         for (const auto &source : statements) {
-            if (source->kind == Stmt::Kind::Eval)
+            if (source->kind == Stmt::Kind::Const)
                 continue;
             HIRStatement typed;
             typed.kind = source->kind == Stmt::Kind::Local ? HIRStatementKind::Local

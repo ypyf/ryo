@@ -1,4 +1,4 @@
-eval x = "a";
+const x = "a";
 func size[N: usize]() usize { return N; }
 test { size[x](); }
 

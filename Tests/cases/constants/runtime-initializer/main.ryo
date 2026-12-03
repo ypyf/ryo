@@ -1,5 +1,5 @@
-test { var x = 1; eval y = x; }
+test { var x = 1; const y = x; }
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "eval initializer must be a constant expression"
+// STDERR-CONTAINS: "const initializer must be a constant expression"

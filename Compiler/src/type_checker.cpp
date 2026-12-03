@@ -177,14 +177,14 @@ TypeCheckResult TypeChecker::check()
     for (const auto &[type, file] : pending_constant_types_)
         check_constant_type(type, file);
     pending_constant_types_.clear();
-    for (const auto &[name, binding] : evals_) {
-        if (auto value = resolve_eval(binding)) {
+    for (const auto &[name, binding] : constant_bindings_) {
+        if (auto value = resolve_const_binding(binding)) {
             *value = TypeSubstitution(type_table_).constant(*value);
             if (!evaluate(*value))
-                report(binding.file_index, "eval initializer has no valid concrete value",
+                report(binding.file_index, "const initializer has no valid concrete value",
                     binding.declaration->span);
             else
-                eval_values_.insert_or_assign(binding.declaration, std::move(value));
+                constant_values_.insert_or_assign(binding.declaration, std::move(value));
         }
     }
     if (!diagnostics_.empty())
@@ -253,15 +253,16 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
                 name = expression.children[0]->value + "." + name;
         }
         if (!name.empty() && !parameters.contains(name)) {
-            if (const auto found = evals_.find(symbol_key(name, file)); found != evals_.end()) {
+            if (const auto found = constant_bindings_.find(symbol_key(name, file));
+                found != constant_bindings_.end()) {
                 const auto &binding = found->second;
                 if (binding.declaration->is_private
                     && module_key(file) != module_key(binding.file_index)) {
-                    report(file, "private eval binding cannot be referenced from another module",
+                    report(file, "private const binding cannot be referenced from another module",
                         expression.span);
                     return std::nullopt;
                 }
-                return resolve_eval(binding);
+                return resolve_const_binding(binding);
             }
         }
     }
@@ -557,7 +558,7 @@ void TypeChecker::bind_type_syntax()
     } reset { binding_syntax_ };
     for (std::size_t file = 0; file < files_.size(); ++file) {
         for (const auto &top : files_[file].declarations) {
-            if (std::holds_alternative<EvalDecl>(top.value))
+            if (std::holds_alternative<ConstDecl>(top.value))
                 continue;
             std::unordered_map<std::string, SymbolId> parameters;
             const auto &names = std::visit(
@@ -565,7 +566,7 @@ void TypeChecker::bind_type_syntax()
                     if constexpr (std::is_same_v<std::decay_t<decltype(declaration)>, FuncDecl>)
                         return declaration.generic_parameters;
                     else if constexpr (!std::is_same_v<std::decay_t<decltype(declaration)>,
-                                           EvalDecl>)
+                                           ConstDecl>)
                         return declaration.parameters;
                     else {
                         static const std::vector<std::string> empty;
@@ -639,11 +640,11 @@ void TypeChecker::bind_type_syntax()
     };
     for (std::size_t file = 0; file < files_.size(); ++file) {
         for (const auto &top : files_[file].declarations) {
-            if (std::holds_alternative<EvalDecl>(top.value))
+            if (std::holds_alternative<ConstDecl>(top.value))
                 continue;
             std::visit(
                 [&](const auto &declaration) {
-                    if constexpr (!std::is_same_v<std::decay_t<decltype(declaration)>, EvalDecl>) {
+                    if constexpr (!std::is_same_v<std::decay_t<decltype(declaration)>, ConstDecl>) {
                         const auto &constraints
                             = [&]() -> const std::vector<std::optional<TypeExpr>> & {
                             return declaration.parameter_constraints;
@@ -687,7 +688,7 @@ void TypeChecker::bind_type_syntax()
     }
     for (std::size_t file = 0; file < files_.size(); ++file) {
         for (const auto &top : files_[file].declarations) {
-            if (std::holds_alternative<EvalDecl>(top.value))
+            if (std::holds_alternative<ConstDecl>(top.value))
                 continue;
             const auto *function = std::get_if<FuncDecl>(&top.value);
             if (!function || !function->method_owner || function->method_owner->interface)
@@ -745,11 +746,11 @@ void TypeChecker::bind_type_syntax()
     // Bind scalar bounds before any signature refers to a value parameter.
     for (std::size_t file = 0; file < files_.size(); ++file) {
         for (const auto &top : files_[file].declarations) {
-            if (std::holds_alternative<EvalDecl>(top.value))
+            if (std::holds_alternative<ConstDecl>(top.value))
                 continue;
             std::visit(
                 [&](const auto &declaration) {
-                    if constexpr (!std::is_same_v<std::decay_t<decltype(declaration)>, EvalDecl>) {
+                    if constexpr (!std::is_same_v<std::decay_t<decltype(declaration)>, ConstDecl>) {
                         const auto &ids = symbols_.parameters.at(&declaration);
                         for (std::size_t index = 0;
                             index < declaration.parameter_constraints.size(); ++index) {
@@ -766,11 +767,11 @@ void TypeChecker::bind_type_syntax()
     }
     for (std::size_t file = 0; file < files_.size(); ++file) {
         for (const auto &top : files_[file].declarations) {
-            if (std::holds_alternative<EvalDecl>(top.value))
+            if (std::holds_alternative<ConstDecl>(top.value))
                 continue;
             std::visit(
                 [&](const auto &declaration) {
-                    if constexpr (!std::is_same_v<std::decay_t<decltype(declaration)>, EvalDecl>) {
+                    if constexpr (!std::is_same_v<std::decay_t<decltype(declaration)>, ConstDecl>) {
                         const auto &ids = symbols_.parameters.at(&declaration);
                         for (std::size_t i = 0; i < declaration.parameter_constraints.size(); ++i)
                             if (declaration.parameter_constraints[i])
@@ -829,7 +830,7 @@ void TypeChecker::bind_type_syntax()
                 }
             }
             for (const auto &top : files_[file].declarations) {
-                if (std::holds_alternative<EvalDecl>(top.value))
+                if (std::holds_alternative<ConstDecl>(top.value))
                     continue;
                 const auto *function = std::get_if<FuncDecl>(&top.value);
                 const bool belongs = [&] {
@@ -877,7 +878,7 @@ void TypeChecker::bind_type_syntax()
     }
     for (std::size_t file = 0; file < files_.size(); ++file) {
         for (const auto &top : files_[file].declarations) {
-            if (std::holds_alternative<EvalDecl>(top.value))
+            if (std::holds_alternative<ConstDecl>(top.value))
                 continue;
             const auto *source = std::visit(
                 [](const auto &declaration) -> const void * { return &declaration; }, top.value);
@@ -1555,21 +1556,21 @@ void TypeChecker::collect_declarations()
 {
     for (std::size_t file_index = 0; file_index < files_.size(); ++file_index) {
         for (const auto &top : files_[file_index].declarations) {
-            if (const auto *binding = std::get_if<EvalDecl>(&top.value)) {
+            if (const auto *binding = std::get_if<ConstDecl>(&top.value)) {
                 const auto key = local_symbol_key(binding->name, file_index);
                 if (user_type_names_.contains(key) || user_function_names_.contains(key)
-                    || user_effect_names_.contains(key) || evals_.contains(key))
+                    || user_effect_names_.contains(key) || constant_bindings_.contains(key))
                     report(file_index, "duplicate top-level declaration `" + binding->name + "`",
                         binding->span);
                 else
-                    evals_.emplace(key, EvalRef { binding, file_index });
+                    constant_bindings_.emplace(key, ConstRef { binding, file_index });
                 continue;
             }
             if (const auto *type = std::get_if<TypeDecl>(&top.value)) {
                 symbols_.add(type);
                 const auto key = local_symbol_key(type->name, file_index);
                 if (user_type_names_.contains(key) || user_function_names_.contains(key)
-                    || user_effect_names_.contains(key) || evals_.contains(key)) {
+                    || user_effect_names_.contains(key) || constant_bindings_.contains(key)) {
                     report(file_index, "duplicate top-level declaration `" + type->name + "`");
                 } else {
                     types_.insert_or_assign(key, TypeRef { type, file_index });
@@ -1583,7 +1584,7 @@ void TypeChecker::collect_declarations()
                 symbols_.add(effect);
                 const auto key = local_symbol_key(effect->name, file_index);
                 if (user_type_names_.contains(key) || user_function_names_.contains(key)
-                    || user_effect_names_.contains(key) || evals_.contains(key)) {
+                    || user_effect_names_.contains(key) || constant_bindings_.contains(key)) {
                     report(file_index, "duplicate top-level declaration `" + effect->name + "`",
                         effect->span);
                 } else {
@@ -1602,7 +1603,7 @@ void TypeChecker::collect_declarations()
             if (!function->effect_owner && !function->method_owner) {
                 const auto key = local_symbol_key(function->name, file_index);
                 if (user_function_names_.contains(key) || user_type_names_.contains(key)
-                    || user_effect_names_.contains(key) || evals_.contains(key)) {
+                    || user_effect_names_.contains(key) || constant_bindings_.contains(key)) {
                     report(file_index, "duplicate top-level declaration `" + function->name + "`");
                 } else {
                     functions_.emplace(key, FunctionRef { function, file_index });
@@ -1674,7 +1675,8 @@ void TypeChecker::validate_imports()
                         identity = binding_identity(key);
                         is_private = found->second.declaration->is_private;
                         target = ImportedSymbol { key, found->second };
-                    } else if (const auto found = evals_.find(key); found != evals_.end()) {
+                    } else if (const auto found = constant_bindings_.find(key);
+                        found != constant_bindings_.end()) {
                         identity = binding_identity(key);
                         is_private = found->second.declaration->is_private;
                         target = ImportedSymbol { key, found->second };
@@ -2667,8 +2669,8 @@ void TypeChecker::check_statement(const Stmt &statement)
         if (clause.pattern.enum_type.has_value())
             refresh_type_syntax(*clause.pattern.enum_type);
     switch (statement.kind) {
-    case Stmt::Kind::Eval: {
-        const auto value = check_eval(
+    case Stmt::Kind::Const: {
+        const auto value = check_const_binding(
             *statement.expression, statement.declared_type, current_file_, current_parameters());
         if (value
             && !scopes_.back()
@@ -2867,7 +2869,7 @@ void TypeChecker::check_statement(const Stmt &statement)
         }
         return true;
     case Stmt::Kind::While:
-    case Stmt::Kind::Eval:
+    case Stmt::Kind::Const:
     case Stmt::Kind::Local:
     case Stmt::Kind::Assignment:
     case Stmt::Kind::Expression:

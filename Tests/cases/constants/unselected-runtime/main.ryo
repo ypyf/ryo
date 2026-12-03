@@ -1,7 +1,7 @@
 func value() bool { return true; }
-eval x = true || value();
+const x = true || value();
 test {}
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "eval initializer must be a constant expression"
+// STDERR-CONTAINS: "const initializer must be a constant expression"

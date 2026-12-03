@@ -20,8 +20,8 @@ test "characters are untyped integers with ordinary defaulting and context" {
     testing.expect_eq(92, u8(a));
     testing.expect_eq(92, narrow(a));
     testing.expect_eq(-1, i8('ÿ'));
-    eval character = '한';
-    eval next = character + 1;
+    const character = '한';
+    const next = character + 1;
     testing.expect_eq(54621, next);
     testing.expect('a' + 1 == 'b');
     testing.expect_eq(54620, codepoint['한']());

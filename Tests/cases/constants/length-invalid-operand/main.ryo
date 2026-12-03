@@ -1,4 +1,4 @@
-eval N = [2]u8{1}.len;
+const N = [2]u8{1}.len;
 type A = [N]u8;
 test {}
 

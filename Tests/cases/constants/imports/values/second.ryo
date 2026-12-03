@@ -1,1 +1,1 @@
-private eval base = 100;
+private const base = 100;

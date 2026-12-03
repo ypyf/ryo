@@ -145,7 +145,7 @@ a rigid type parameter concrete inside a generic declaration. Rigid
 parameters are resolved only by a concrete instantiation and its propagated
 constraints.
 
-Compile-time value bindings use `eval`. Their scope, constant requirements,
+Compile-time value bindings use `const`. Their scope, constant requirements,
 and per-use contextual typing are defined in
 [Constants](constants.md#compile-time-value-bindings). An untyped binding has a
 constant category rather than a runtime type; a typed binding retains its

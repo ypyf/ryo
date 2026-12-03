@@ -1,6 +1,6 @@
-eval x i32;
+const x i32;
 test {}
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "eval declaration requires an initializer"
+// STDERR-CONTAINS: "const declaration requires an initializer"

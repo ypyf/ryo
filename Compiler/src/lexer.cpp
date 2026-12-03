@@ -159,7 +159,6 @@ struct CharacterValue {
         "defer",
         "const",
         "var",
-        "eval",
         "true",
         "false",
         "nil",

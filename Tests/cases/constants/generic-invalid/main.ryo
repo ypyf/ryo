@@ -1,4 +1,4 @@
-func bad[N: usize]() { eval x = 10 / N; }
+func bad[N: usize]() { const x = 10 / N; }
 test { bad[0](); }
 
 // RUN: test

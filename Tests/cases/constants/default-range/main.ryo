@@ -1,4 +1,4 @@
-eval large = 2147483648;
+const large = 2147483648;
 test { var x = large; }
 
 // RUN: test

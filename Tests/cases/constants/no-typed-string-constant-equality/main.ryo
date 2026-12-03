@@ -1,4 +1,4 @@
-eval typed []const u8 = "abc";
+const typed []const u8 = "abc";
 test "typed constant" { var same = typed == "abc"; }
 
 // RUN: test
