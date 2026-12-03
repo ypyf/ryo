@@ -3,11 +3,47 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <optional>
 #include <string>
 #include <string_view>
 
 namespace ryo::compiler {
 namespace {
+
+[[nodiscard]] int hex_digit(char value)
+{
+    if (value >= '0' && value <= '9')
+        return value - '0';
+    if (value >= 'a' && value <= 'f')
+        return value - 'a' + 10;
+    if (value >= 'A' && value <= 'F')
+        return value - 'A' + 10;
+    return -1;
+}
+
+[[nodiscard]] std::optional<char> escape_byte(std::string_view text)
+{
+    switch (text.front()) {
+    case '\"':
+        return '\"';
+    case '\\':
+        return '\\';
+    case 'n':
+        return '\n';
+    case 'r':
+        return '\r';
+    case 't':
+        return '\t';
+    case '0':
+        return '\0';
+    case 'x':
+        if (text.size() >= 3 && hex_digit(text[1]) >= 0 && hex_digit(text[2]) >= 0)
+            return static_cast<char>((hex_digit(text[1]) << 4) | hex_digit(text[2]));
+        return std::nullopt;
+    default:
+        return std::nullopt;
+    }
+}
 
 [[nodiscard]] bool is_identifier_start(char character)
 {
@@ -80,7 +116,7 @@ LexResult Lexer::lex(std::string_view source) const
     const auto emit = [&](TokenKind kind, std::size_t start, std::size_t token_line,
                           std::size_t token_column) {
         result.tokens.push_back(Token { kind, std::string(source.substr(start, position - start)),
-            token_line, token_column, start, position });
+            token_line, token_column, start, position, { } });
     };
 
     while (position < source.size()) {
@@ -187,6 +223,7 @@ LexResult Lexer::lex(std::string_view source) const
             const auto token_line = line;
             const auto token_column = column;
             const auto start = position;
+            std::string decoded;
             advance('"');
             bool closed = false;
             while (position < source.size()) {
@@ -205,13 +242,22 @@ LexResult Lexer::lex(std::string_view source) const
                         break;
                     }
                     const char escaped = source[position];
-                    if (escaped != '"' && escaped != '\\' && escaped != 'n' && escaped != 'r'
-                        && escaped != 't' && escaped != '0') {
-                        result.diagnostics.push_back({ line, column, "unsupported string escape" });
+                    const auto byte = escape_byte(source.substr(position));
+                    if (!byte) {
+                        result.diagnostics.push_back({ line, column,
+                            escaped == 'x' ? "hexadecimal string escape requires two digits"
+                                           : "unsupported string escape" });
+                    } else {
+                        decoded.push_back(*byte);
+                        if (escaped == 'x') {
+                            advance(source[position]);
+                            advance(source[position]);
+                        }
                     }
-                    advance(escaped);
+                    advance(source[position]);
                     continue;
                 }
+                decoded.push_back(current);
                 advance(current);
             }
             if (!closed) {
@@ -219,6 +265,7 @@ LexResult Lexer::lex(std::string_view source) const
                     { token_line, token_column, "unterminated string literal" });
             } else {
                 emit(TokenKind::String, start, token_line, token_column);
+                result.tokens.back().decoded_string = std::move(decoded);
             }
             continue;
         }
@@ -280,7 +327,8 @@ LexResult Lexer::lex(std::string_view source) const
         advance(character);
     }
 
-    result.tokens.push_back(Token { TokenKind::EndOfFile, { }, line, column, position, position });
+    result.tokens.push_back(
+        Token { TokenKind::EndOfFile, { }, line, column, position, position, { } });
     return result;
 }
 

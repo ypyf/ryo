@@ -40,8 +40,8 @@ does not grant source code access to those fields.
 
 Nested strings are surrounded by double quotes. Printable ASCII bytes are
 written directly except for `"` and `\\`, which are escaped with a preceding
-backslash. Line feed, carriage return, tab, and NUL use `\\n`, `\\r`, `\\t`,
-and `\\0`. Every other byte is written as `\\xNN` with two lowercase
+backslash. Line feed, carriage return, tab, and NUL use `\n`, `\r`, `\t`,
+and `\0`. Every other byte is written as `\xNN` with two lowercase
 hexadecimal digits. This formatting operates on the arbitrary bytes defined
 by [String and Byte Storage](string-and-byte-storage.md); it does not decode
 the value as Unicode. The debug representation is not required to parse as a
