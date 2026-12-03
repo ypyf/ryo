@@ -16,7 +16,7 @@ concrete type or runtime representation. The categories are:
 
 | Category | Value | Initial sources | Default type |
 | --- | --- | --- | --- |
-| Untyped integer | An exact mathematical integer, without width or signedness | Decimal, hexadecimal, and binary integer literals | `i32` |
+| Untyped integer | An exact mathematical integer, without width or signedness | Integer and character literals | `i32` |
 | Untyped Boolean | `true` or `false` | Boolean literals | `bool` |
 | Untyped string | An exact byte sequence | Decoded string literals | `[]const u8` |
 
@@ -30,6 +30,26 @@ context requires a concrete type. The result category need not equal the
 operand category: integer and string comparisons produce untyped Booleans.
 Category validity is checked before evaluation; being constant does not make an
 otherwise invalid operation valid.
+
+### Character literals
+
+A character literal is an untyped integer constant whose value is the Unicode
+code point selected by its spelling. It follows ordinary integer rules for
+arithmetic, contextual typing, `eval` bindings, generic value arguments, and
+defaulting. Its lexical validity is defined in [Syntax](syntax.md#2-lexical-forms).
+
+```ryo
+var a = '한';          // i32, value 54620 (0xD55C)
+var ascii u8 = 'A';   // implicit conversion, value 65
+eval next = 'a' + 1;  // untyped integer, value 98
+var b = u8('한');     // explicit truncation, value 92
+var c = u8(a);        // ordinary runtime integer conversion, also 92
+```
+
+Implicit conversion requires representability: `var b u8 = '한';` is invalid.
+Explicit conversion follows the integer conversion rules in
+[Primitive Types](primitive-types.md); it does not encode the code point as
+UTF-8 bytes.
 
 ### Typed constants
 
@@ -221,8 +241,8 @@ constants participate in the constant concatenation and equality rules below.
 
 ## Constant Expressions
 
-The compile-time constant sources are integer, Boolean, and string literals;
-references to `eval` bindings; integer and Boolean generic value parameters;
+The compile-time constant sources are integer, character, Boolean, and string
+literals; references to `eval` bindings; integer and Boolean generic value parameters;
 the operators listed below over
 constant operands; explicit integer conversions of constants; `sizeof(T)`;
 `alignof(T)`; and `.len` on a fixed-size array. This list is exhaustive. Generic

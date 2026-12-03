@@ -1153,6 +1153,16 @@ An `eval` declaration creates no runtime local slot, initializer instruction,
 or effect requirement. Concrete constant values flow through the ordinary
 constant lowering path; symbolic constants are resolved during specialization.
 
+#### Character Literal Constants
+
+Lexical analysis validates a character literal's UTF-8 or escape spelling and
+produces one Unicode scalar value. Its token retains the decoded value and
+original source lexeme. The parser normalizes it to an ordinary integer
+expression with that value and preserves its source span. Type checking,
+constant evaluation, and lowering consume the existing integer representation;
+no later phase decodes the character spelling or assigns a separate character
+type.
+
 #### String Literal Constants
 
 Lexical analysis validates and decodes string escapes once. String tokens

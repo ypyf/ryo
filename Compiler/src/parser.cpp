@@ -1630,12 +1630,14 @@ private:
             expression->span = span_from(start);
             return expression;
         }
-        if (at(TokenKind::Integer)) {
+        if (at(TokenKind::Integer) || at(TokenKind::Character)) {
             const auto start = current();
             auto expression = std::make_unique<Expr>();
             expression->kind = Expr::Kind::Integer;
             expression->value = current().lexeme;
-            expression->integer_value = BigInt::parse(current().lexeme);
+            expression->integer_value = at(TokenKind::Character)
+                ? std::optional { BigInt(static_cast<std::int64_t>(current().decoded_character)) }
+                : BigInt::parse(current().lexeme);
             if (!expression->integer_value.has_value()) {
                 report("invalid integer literal");
                 return nullptr;

@@ -42,6 +42,12 @@ int_lit    ::= decimal_lit | hexadecimal_lit | binary_lit
 decimal_lit ::= digit { digit }
 hexadecimal_lit ::= "0x" hex_digit { hex_digit }
 binary_lit ::= "0b" ("0" | "1") { "0" | "1" }
+char_lit   ::= "'" ( char_scalar | char_escape ) "'"
+char_scalar ::= any Unicode scalar value encoded as UTF-8 except "'", '\\', CR, and LF
+char_escape ::= "\\" ( "'" | '"' | "\\" | "n" | "r" | "t" | "0"
+                      | "x" hex_digit hex_digit
+                      | "u" hex_quad | "U" hex_quad hex_quad )
+hex_quad   ::= hex_digit hex_digit hex_digit hex_digit
 bool_lit   ::= "true" | "false"
 nil_lit    ::= "nil"
 unit_lit   ::= "(" ")"
@@ -52,8 +58,8 @@ hex_digit  ::= digit | "A".."F" | "a".."f"
 ```
 
 Identifiers are case-sensitive. Integer literals use decimal, hexadecimal,
-or binary notation and have no fixed lexical range. Integer, Boolean, and
-string literals initially produce untyped constants. Their values, contextual
+or binary notation and have no fixed lexical range. Integer, character, Boolean,
+and string literals initially produce untyped constants. Their values, contextual
 typing, and default types are defined in [Constants](constants.md). The source
 text of a string literal is UTF-8 and supports `\\`, `\"`, `\n`, `\r`, `\t`, `\0`, and `\xHH` escapes.
 The `\xHH` escape consumes exactly two hexadecimal digits and contributes
@@ -63,8 +69,20 @@ normally, so `"\x410"` has the same bytes as `"A0"`. Decoded bytes are not
 interpreted as further escapes. String literals remain untyped byte constants
 until contextual typing or defaulting selects `[]const u8`, as defined in
 [Constants](constants.md).
-Character and floating-point literals are not part of the language. Comments
-use `//` or `/* ... */`; block comments do not nest.
+
+A character literal denotes exactly one Unicode scalar value: a code point
+from U+0000 through U+10FFFF, excluding U+D800 through U+DFFF. Its source text
+must contain one UTF-8 encoded scalar or one escape. The escapes `\xHH`,
+`\uHHHH`, and `\UHHHHHHHH` denote the scalar's numeric value and require
+exactly two, four, and eight hexadecimal digits, respectively. Simple escapes
+have the same values as in strings, with `\'` additionally denoting U+0027.
+Empty literals, multiple scalars, malformed UTF-8, invalid escapes, and
+out-of-range or surrogate values are lexical errors. No Unicode normalization
+is performed; `'é'` is valid, while a literal containing `e` followed by a
+combining acute accent contains two scalars and is invalid.
+
+Floating-point literals are not part of the language. Comments use `//` or
+`/* ... */`; block comments do not nest.
 
 Reserved keywords are:
 
@@ -492,6 +510,7 @@ selector_suffix  ::= "." identifier
 index_suffix     ::= "[" expression "]"
 call_suffix      ::= "(" [ argument_list ] ")"
 primary          ::= int_lit
+                   | char_lit
                    | bool_lit
                    | nil_lit
                    | string_lit

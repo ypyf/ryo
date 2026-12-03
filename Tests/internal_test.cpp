@@ -32,6 +32,29 @@ TEST_CASE("compile-time integers preserve arbitrary precision and conversion bit
     CHECK(value->truncate(64).is_zero());
 }
 
+TEST_CASE("character literals reject malformed UTF-8 source bytes")
+{
+    for (const auto *bytes : { "\x80", "\xc2", "\xc2\x41", "\xc0\xaf", "\xe0\x80\xaf",
+             "\xf0\x80\x80\xaf", "\xed\xa0\x80", "\xf4\x90\x80\x80", "\xf5\x80\x80\x80" }) {
+        const auto source = std::string("'") + bytes + "'";
+        const auto lexed = ryo::compiler::Lexer { }.lex(source);
+        CHECK(lexed.diagnostics.size() == 1);
+    }
+}
+
+TEST_CASE("unterminated character literals recover at the next line or end of file")
+{
+    for (const auto *source : { "'", "'\\", "'a\n42", "'a\r\n42" }) {
+        const auto lexed = ryo::compiler::Lexer { }.lex(source);
+        REQUIRE(lexed.diagnostics.size() == 1);
+        CHECK(lexed.diagnostics.front().message == "unterminated character literal");
+        if (std::string_view(source).ends_with("42")) {
+            REQUIRE(lexed.tokens.size() == 2);
+            CHECK(lexed.tokens.front().lexeme == "42");
+        }
+    }
+}
+
 TEST_CASE("import bindings belong to each checking context and HIR outlives source syntax")
 {
     ryo::compiler::HIRProgram hir;

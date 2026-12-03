@@ -45,6 +45,79 @@ namespace {
     }
 }
 
+struct CharacterValue {
+    std::optional<std::uint32_t> value;
+    std::string_view error;
+};
+
+[[nodiscard]] CharacterValue character_value(std::uint32_t value)
+{
+    if (value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff))
+        return { std::nullopt, "character literal requires a Unicode scalar value" };
+    return { value, { } };
+}
+
+[[nodiscard]] CharacterValue decode_character_escape(std::string_view text)
+{
+    if (text.size() < 2)
+        return { std::nullopt, "incomplete character escape" };
+    const auto escape = text[1];
+    if (escape == 'x' || escape == 'u' || escape == 'U') {
+        const auto digits = escape == 'x' ? 2U : escape == 'u' ? 4U : 8U;
+        if (text.size() != digits + 2)
+            return { std::nullopt,
+                "character escape has an incorrect number of hexadecimal digits" };
+        std::uint32_t value = 0;
+        for (const auto digit : text.substr(2)) {
+            const auto hex = hex_digit(digit);
+            if (hex < 0)
+                return { std::nullopt, "invalid hexadecimal digit in character escape" };
+            value = (value << 4) | static_cast<unsigned>(hex);
+        }
+        return character_value(value);
+    }
+    if (text.size() != 2)
+        return { std::nullopt, "character literal must contain exactly one Unicode scalar value" };
+    if (escape == '\'')
+        return character_value('\'');
+    if (const auto byte = escape_byte(text.substr(1)))
+        return character_value(static_cast<unsigned char>(*byte));
+    return { std::nullopt, "unsupported character escape" };
+}
+
+[[nodiscard]] CharacterValue decode_character(std::string_view text)
+{
+    constexpr std::string_view count_error
+        = "character literal must contain exactly one Unicode scalar value";
+    if (text.empty())
+        return { std::nullopt, count_error };
+    if (text.front() == '\\')
+        return decode_character_escape(text);
+    const auto first = static_cast<unsigned char>(text.front());
+    if (first < 0x80)
+        return text.size() == 1 ? character_value(first)
+                                : CharacterValue { std::nullopt, count_error };
+    const unsigned length = first >= 0xc2 && first <= 0xdf ? 2
+        : first >= 0xe0 && first <= 0xef                   ? 3
+        : first >= 0xf0 && first <= 0xf4                   ? 4
+                                                           : 0;
+    if (length == 0 || text.size() < length)
+        return { std::nullopt, "invalid UTF-8 in character literal" };
+    std::uint32_t value = first & (0x7f >> length);
+    for (unsigned i = 1; i < length; ++i) {
+        const auto byte = static_cast<unsigned char>(text[i]);
+        if ((byte & 0xc0) != 0x80)
+            return { std::nullopt, "invalid UTF-8 in character literal" };
+        value = (value << 6) | (byte & 0x3f);
+    }
+    const auto minimum = length == 2 ? 0x80U : length == 3 ? 0x800U : 0x10000U;
+    if (value < minimum)
+        return { std::nullopt, "invalid UTF-8 in character literal" };
+    if (text.size() != length)
+        return { std::nullopt, count_error };
+    return character_value(value);
+}
+
 [[nodiscard]] bool is_identifier_start(char character)
 {
     return std::isalpha(static_cast<unsigned char>(character)) != 0 || character == '_';
@@ -218,6 +291,37 @@ LexResult Lexer::lex(std::string_view source) const
             } while (position < source.size()
                 && std::isdigit(static_cast<unsigned char>(source[position])) != 0);
             emit(TokenKind::Integer, start, token_line, token_column);
+            continue;
+        }
+
+        if (character == '\'') {
+            const auto start = position;
+            const auto token_line = line;
+            const auto token_column = column;
+            advance(character);
+            const auto contents = position;
+            while (position < source.size() && source[position] != '\'' && source[position] != '\n'
+                && source[position] != '\r') {
+                const bool escape = source[position] == '\\';
+                advance(source[position]);
+                if (escape && position < source.size() && source[position] != '\n'
+                    && source[position] != '\r')
+                    advance(source[position]);
+            }
+            if (position == source.size() || source[position] != '\'') {
+                result.diagnostics.push_back(
+                    { token_line, token_column, "unterminated character literal" });
+                continue;
+            }
+            const auto decoded = decode_character(source.substr(contents, position - contents));
+            advance(source[position]);
+            if (!decoded.value) {
+                result.diagnostics.push_back(
+                    { token_line, token_column, std::string(decoded.error) });
+                continue;
+            }
+            emit(TokenKind::Character, start, token_line, token_column);
+            result.tokens.back().decoded_character = *decoded.value;
             continue;
         }
 

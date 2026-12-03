@@ -1,0 +1,52 @@
+import "std/testing";
+
+func identity[T](value T) T { return value; }
+func width[T](value T) usize { return sizeof(T); }
+func byte(value u8) u8 { return value; }
+func narrow(value i32) u8 { return u8(value); }
+func codepoint[N: i32]() i32 { return N; }
+
+test "characters are untyped integers with ordinary defaulting and context" {
+    var a = '한';
+    testing.expect_eq(54620, a);
+    testing.expect_eq(4, width(a));
+    testing.expect_eq(54620, identity('한'));
+    var small u8 = 'A';
+    var wide u64 = '한';
+    testing.expect_eq(65, small);
+    testing.expect_eq(54620, wide);
+    testing.expect_eq(65, byte('A'));
+    testing.expect_eq(92, u8('한'));
+    testing.expect_eq(92, u8(a));
+    testing.expect_eq(92, narrow(a));
+    testing.expect_eq(-1, i8('ÿ'));
+    eval character = '한';
+    eval next = character + 1;
+    testing.expect_eq(54621, next);
+    testing.expect('a' + 1 == 'b');
+    testing.expect_eq(54620, codepoint['한']());
+    values := ['C' - 'A']i32{10, 20};
+    testing.expect_eq(2, values.len);
+}
+
+test "character spelling decodes exactly one Unicode scalar" {
+    testing.expect_eq(0x7f, '\x7f');
+    testing.expect_eq(0x80, '\x80');
+    testing.expect_eq(0xff, '\xff');
+    testing.expect_eq('한', '\uD55C');
+    testing.expect_eq('😀', '\U0001F600');
+    testing.expect_eq(0xe9, 'é');
+    testing.expect_eq(0x1f600, '😀');
+    testing.expect_eq(0xd7ff, '\uD7FF');
+    testing.expect_eq(0xe000, '\uE000');
+    testing.expect_eq(0x10ffff, '\U0010ffff');
+    testing.expect_eq(0, '\0');
+    testing.expect_eq(10, '\n');
+    testing.expect_eq(13, '\r');
+    testing.expect_eq(9, '\t');
+    testing.expect_eq(39, '\'');
+    testing.expect_eq(34, '"');
+    testing.expect_eq(34, '\"');
+    testing.expect_eq(92, '\\');
+    testing.expect_eq(0x301, '́');
+}

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -10,6 +11,7 @@ namespace ryo::compiler {
 enum class TokenKind {
     Identifier,
     Integer,
+    Character,
     String,
     Keyword,
     Operator,
@@ -26,6 +28,7 @@ struct Token {
     std::size_t begin_offset = 0;
     std::size_t end_offset = 0;
     std::string decoded_string; // String tokens carry decoded bytes, including embedded NULs.
+    std::uint32_t decoded_character = 0;
 };
 
 struct LexDiagnostic {

@@ -1,0 +1,7 @@
+test "character constants use integer representability checks" {
+    var byte u8 = '한';
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "integer constant is out of range"
