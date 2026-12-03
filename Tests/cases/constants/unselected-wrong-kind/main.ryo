@@ -1,0 +1,6 @@
+eval x = true || 1;
+test {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "eval initializer must be a constant expression"

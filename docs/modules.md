@@ -321,16 +321,18 @@ equal nodes are merged. All files in a dependency node are parsed and checked
 together. A module has one shared
 top-level declaration namespace across its files. Top-level declaration
 names follow the language-wide collision rules: types, aliases, effects,
-interfaces, and functions share one namespace and cannot be defined more than
-once under the same name. The language currently has no top-level constant
-declaration. Methods, fields, and enum variants belong to their containing
+interfaces, functions, and `eval` bindings share one namespace and cannot be
+defined more than once under the same name. Methods, fields, and enum variants belong to their containing
 declarations, not the module-level namespace.
 
 All files are parsed and their declarations collected before cross-file or
 cross-module dependencies are checked. Declaration references therefore do
-not depend on source-file order. The language defines no top-level executable
-variable or constant initializer, so module loading does not execute source
-declarations and has no initialization order.
+not depend on source-file order. Module-level `eval` initializers are evaluated
+at compile time under [Constants](constants.md#compile-time-value-bindings).
+Public `eval` bindings support qualified and named imports, which preserve their
+constant values and typed or untyped status. The language defines no top-level
+runtime initializer, so module loading does not execute source declarations
+and has no runtime initialization order.
 
 Module dependencies are separate from symbol imports. The dependency graph has
 one node per resolved local module directory or canonical standard library

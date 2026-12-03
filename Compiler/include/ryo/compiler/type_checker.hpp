@@ -79,6 +79,15 @@ private:
         std::size_t file_index = 0;
     };
 
+    struct EvalRef {
+        const EvalDecl *declaration = nullptr;
+        std::size_t file_index = 0;
+    };
+    struct LocalBinding {
+        std::optional<TypeId> type;
+        std::optional<ConstantExpression> constant;
+    };
+
     struct ValueRef {
         const TypeDecl *declaration = nullptr;
         std::size_t file_index = 0;
@@ -133,7 +142,8 @@ private:
 
     struct ImportedSymbol {
         std::string key;
-        std::variant<TypeRef, EffectRef, FunctionRef, ImportedVariant, ImportedEffectOperation>
+        std::variant<TypeRef, EffectRef, FunctionRef, EvalRef, ImportedVariant,
+            ImportedEffectOperation>
             target;
     };
 
@@ -188,9 +198,38 @@ private:
     void refresh_type_syntax(const TypeExpr &syntax);
     void refresh_generic_syntax(const GenericArgumentSyntax &syntax);
     void refresh_expression_syntax(const Expr &expression);
+    const TypeDecl *constant_primitive(HIRType type);
     std::optional<ConstantIntegerType> constant_integer_type(HIRType type);
+    HIRType constant_type(const ConstantExpression &constant);
+    void check_constant_type(const HIRType &type, std::size_t file);
+    const std::unordered_map<std::string, SymbolId> &current_parameters() const;
+    const std::vector<std::string> &current_parameter_names() const;
+    std::vector<std::pair<HIRType, std::size_t>> pending_constant_types_;
+    struct ConstantQuery {
+        const Expr *expression;
+        std::size_t file;
+        std::unordered_map<std::string, SymbolId> parameters;
+        std::shared_ptr<ConstantExpression> value;
+        enum class State { Pending, Active, Complete } state = State::Pending;
+    };
+    std::vector<ConstantQuery> constant_queries_;
+    const std::unordered_map<std::string, SymbolId> *constant_parameters_ = nullptr;
+    void resolve_constant_queries(const ConstantExpression &expression);
+    const LocalBinding *local_binding(std::string_view name) const;
+    std::optional<ConstantExpression> resolve_eval(const EvalRef &binding);
+    std::optional<ConstantExpression> check_eval(const Expr &initializer,
+        const std::optional<TypeExpr> &annotation, std::size_t file,
+        const std::unordered_map<std::string, SymbolId> &parameters);
+    std::optional<ConstantExpression> expression_constant(const Expr &expression);
+    std::optional<CompileTimeValue> constant_value(const Expr &expression);
+    std::optional<ConstantExpression> untyped_integer(const Expr &expression);
+    std::unordered_map<std::string, EvalRef> evals_;
+    std::unordered_map<const EvalDecl *, std::optional<ConstantExpression>> eval_values_;
+    std::unordered_set<const EvalDecl *> active_evals_;
+
     std::optional<ConstantExpression> resolve_constant_syntax(const Expr &expression,
-        std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters);
+        std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters,
+        bool type_query = true);
     HIRType resolve_type_syntax(const TypeExpr &syntax, std::size_t file,
         const std::unordered_map<std::string, SymbolId> &parameters);
     GenericArgument resolve_generic_syntax(const GenericArgumentSyntax &syntax, std::size_t file,
@@ -249,7 +288,7 @@ private:
     [[nodiscard]] bool is_scalar_value(const HIRType &type, const TypeDecl *kind) const;
     [[nodiscard]] bool is_integer_type(const HIRType &type) const;
     [[nodiscard]] HIRValueCategory classify_expression_category(
-        const Expr &expression, const HIRType &type) const;
+        const Expr &expression, const HIRType &type, const CheckedExpressions &facts) const;
     [[nodiscard]] std::size_t type_decl_file(const TypeDecl &declaration) const;
     std::optional<HIRType> infer_selector(const Expr &expression, const HIRType *expected);
     std::optional<HIRType> infer_index(const Expr &expression);
@@ -275,8 +314,8 @@ private:
     void require_effect(const HIRType &effect, SourceSpan span);
     std::vector<HIRType> checked_effect_bound(const FuncDecl &function,
         const std::unordered_set<std::string> &escaping_effects, bool validate);
-    void require_function_effects(const FuncDecl &function,
-        const std::vector<GenericArgument> &arguments, SourceSpan span);
+    void require_function_effects(
+        const FuncDecl &function, const std::vector<GenericArgument> &arguments, SourceSpan span);
     std::optional<HIRType> infer_field(const Expr &expression);
     std::optional<HIRType> check_function_call(const FuncDecl &function,
         const std::vector<const Expr *> &arguments,
@@ -344,7 +383,7 @@ private:
     std::size_t main_file_ = 0;
     std::size_t current_file_ = 0;
     const FuncDecl *current_function_ = nullptr;
-    std::vector<std::unordered_map<std::string, TypeId>> scopes_;
+    std::vector<std::unordered_map<std::string, LocalBinding>> scopes_;
     std::vector<std::shared_ptr<HandlerScope>> handler_scopes_;
     std::vector<std::pair<const CheckedHandlerScope *, std::string>> disabled_handlers_;
     std::optional<HIRType> handler_result_type_;

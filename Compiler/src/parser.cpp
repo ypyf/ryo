@@ -268,6 +268,19 @@ private:
                 return false;
             }
         }
+        if (at("eval")) {
+            if (external_decl) {
+                report("eval declarations cannot be extern");
+                return false;
+            }
+            auto statement = parse_statement();
+            if (!statement)
+                return false;
+            auto &binding = **statement;
+            source.declarations.push_back(TopDecl { EvalDecl { is_private, std::move(binding.name),
+                std::move(binding.declared_type), std::move(binding.expression), binding.span } });
+            return true;
+        }
         if (at("type")) {
             std::size_t after_name = position_ + 2;
             if (after_name < tokens_.size() && tokens_[after_name].lexeme == "[") {
@@ -1119,15 +1132,17 @@ private:
             statement->span = span_from(start);
             return statement;
         }
-        if (at("var")) {
+        if (at("var") || at("eval")) {
             const auto start = current();
-            consume("var");
+            const bool constant = consume("eval");
+            if (!constant)
+                consume("var");
             auto name = take_name(true);
             if (!name.has_value()) {
                 return std::nullopt;
             }
             auto statement = std::make_unique<Stmt>();
-            statement->kind = Stmt::Kind::Local;
+            statement->kind = constant ? Stmt::Kind::Eval : Stmt::Kind::Local;
             statement->name = std::move(*name);
             if (consume("=")) {
                 statement->expression = parse_expression();
@@ -1147,6 +1162,10 @@ private:
                     report("inferred array length requires an initializer");
                     return std::nullopt;
                 }
+            }
+            if (constant && !statement->expression) {
+                report("eval declaration requires an initializer");
+                return std::nullopt;
             }
             if (!expect(";")) {
                 return std::nullopt;

@@ -35,16 +35,47 @@ ConstantExpression ConstantExpression::variable(std::uint32_t id)
 
 bool ConstantExpression::dependent() const
 {
-    return kind == Kind::Parameter || kind == Kind::Variable || kind == Kind::Size
-        || kind == Kind::Alignment || (left && left->dependent()) || (right && right->dependent());
+    return kind == Kind::Deferred || kind == Kind::Parameter || kind == Kind::Variable
+        || kind == Kind::Size || kind == Kind::Alignment || (left && left->dependent())
+        || (right && right->dependent());
 }
 
-bool ConstantExpression::is_boolean() const
+ConstantExpression ConstantExpression::string_value(std::string value)
 {
-    if (kind == Kind::Boolean || (kind == Kind::Parameter && !integer_type))
-        return true;
-    return (kind == Kind::Unary && operation == ScalarOperator::LogicalNot)
-        || (kind == Kind::Binary && operation >= ScalarOperator::Equal);
+    ConstantExpression result;
+    result.kind = Kind::String;
+    result.bytes = std::move(value);
+    return result;
+}
+
+ConstantExpression ConstantExpression::from_value(const CompileTimeValue &value)
+{
+    if (const auto *integer = std::get_if<BigInt>(&value))
+        return integer_value(*integer);
+    if (const auto *boolean = std::get_if<bool>(&value))
+        return boolean_value(*boolean);
+    return string_value(std::get<std::string>(value));
+}
+
+ConstantExpression::Category ConstantExpression::category() const
+{
+    if (kind == Kind::String)
+        return Category::String;
+    if (kind == Kind::Boolean || (kind == Kind::Parameter && !integer_type)
+        || (kind == Kind::Unary && operation == ScalarOperator::LogicalNot)
+        || (kind == Kind::Binary && operation >= ScalarOperator::Equal))
+        return Category::Boolean;
+    if (kind == Kind::Binary && left && left->category() == Category::String)
+        return Category::String;
+    return Category::Integer;
+}
+
+bool ConstantExpression::is_boolean() const { return category() == Category::Boolean; }
+
+bool ConstantExpression::is_typed() const
+{
+    return typed || integer_type.has_value() || kind == Kind::Parameter || kind == Kind::Size
+        || kind == Kind::Alignment || (left && left->is_typed()) || (right && right->is_typed());
 }
 
 ConstantExpression ConstantExpression::unary(ScalarOperator operation, ConstantExpression operand)
@@ -77,6 +108,8 @@ std::string ConstantExpression::canonical() const
         return "i(" + integer.decimal() + ")" + suffix;
     case Kind::Boolean:
         return boolean ? "b(1)" : "b(0)";
+    case Kind::String:
+        return "s(" + std::to_string(bytes.size()) + ":" + bytes + ")";
     case Kind::Parameter:
         return "p(" + std::to_string(parameter) + ")";
     case Kind::Variable:
@@ -89,6 +122,8 @@ std::string ConstantExpression::canonical() const
         return "sizeof(" + std::to_string(type_operand.value_or(0)) + ")";
     case Kind::Alignment:
         return "alignof(" + std::to_string(type_operand.value_or(0)) + ")";
+    case Kind::Deferred:
+        return "query(" + std::to_string(parameter) + ")";
     case Kind::Invalid:
         return "invalid";
     case Kind::Unary:
@@ -106,7 +141,7 @@ std::string ConstantExpression::identity() const
     if (const auto value = evaluate(*this)) {
         if (const auto *integer = std::get_if<BigInt>(&*value))
             return "i(" + integer->decimal() + ")";
-        return std::get<bool>(*value) ? "b(1)" : "b(0)";
+        return from_value(*value).canonical();
     }
     return canonical();
 }
@@ -119,6 +154,10 @@ bool ConstantExpression::operator==(const ConstantExpression &other) const
 ConstantExpression substitute_constant(
     const ConstantExpression &expression, const ConstantBindings &bindings)
 {
+    if (expression.kind == ConstantExpression::Kind::Deferred)
+        return expression.left->kind == ConstantExpression::Kind::Invalid
+            ? expression
+            : substitute_constant(*expression.left, bindings);
     if (expression.kind == ConstantExpression::Kind::Parameter) {
         const auto found = bindings.find(expression.parameter);
         if (found == bindings.end())
@@ -131,6 +170,7 @@ ConstantExpression substitute_constant(
             result.kind = ConstantExpression::Kind::Contextual;
             result.integer_type = expression.integer_type;
         }
+        result.typed = expression.is_typed();
         return result;
     }
     auto result = expression;
@@ -141,12 +181,10 @@ ConstantExpression substitute_constant(
         result.right = std::make_shared<const ConstantExpression>(
             substitute_constant(*expression.right, bindings));
     if (const auto value = evaluate(result); value.has_value()) {
-        if (const auto *integer = std::get_if<BigInt>(&*value)) {
-            auto folded = ConstantExpression::integer_value(*integer);
-            folded.integer_type = result.integer_type;
-            return folded;
-        }
-        return ConstantExpression::boolean_value(std::get<bool>(*value));
+        auto folded = ConstantExpression::from_value(*value);
+        folded.integer_type = result.integer_type;
+        folded.typed = result.is_typed();
+        return folded;
     }
     return result;
 }

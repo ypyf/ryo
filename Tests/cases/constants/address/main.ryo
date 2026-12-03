@@ -1,0 +1,5 @@
+test { eval x = 1; &x; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "address-of requires an addressable location"

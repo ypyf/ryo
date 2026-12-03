@@ -47,6 +47,7 @@ struct ConstantExpression {
     enum class Kind {
         Integer,
         Boolean,
+        String,
         Parameter,
         Variable,
         Unary,
@@ -55,11 +56,14 @@ struct ConstantExpression {
         Contextual,
         Size,
         Alignment,
+        Deferred,
         Invalid
     } kind = Kind::Integer;
     BigInt integer;
     std::optional<ConstantIntegerType> integer_type;
     bool boolean = false;
+    std::string bytes;
+    bool typed = false;
     std::uint32_t parameter = 0;
     std::optional<std::uint32_t> type_operand;
     ScalarOperator operation = ScalarOperator::None;
@@ -68,6 +72,11 @@ struct ConstantExpression {
 
     static ConstantExpression integer_value(BigInt value);
     static ConstantExpression boolean_value(bool value);
+    static ConstantExpression string_value(std::string value);
+    static ConstantExpression from_value(const CompileTimeValue &value);
+    enum class Category { Integer, Boolean, String };
+    [[nodiscard]] Category category() const;
+    [[nodiscard]] bool is_typed() const;
     static ConstantExpression parameter_value(std::uint32_t id);
     static ConstantExpression variable(std::uint32_t id);
     [[nodiscard]] bool dependent() const;

@@ -1,0 +1,6 @@
+import { Secret } from "values";
+test {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "private symbol cannot be imported"

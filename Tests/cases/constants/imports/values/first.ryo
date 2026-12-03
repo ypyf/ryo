@@ -1,0 +1,9 @@
+eval Number = base + 1;
+eval Message = "hello" + " world";
+eval Enabled = Number == 101;
+private eval Secret = 13;
+eval Size = sizeof(Pair);
+type Pair struct { a i32, b i32 }
+
+type Byte = u8;
+type Scalar[T] = T;

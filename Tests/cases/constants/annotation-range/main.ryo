@@ -1,0 +1,6 @@
+eval x u8 = 256;
+test {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "invalid constant expression in eval initializer"

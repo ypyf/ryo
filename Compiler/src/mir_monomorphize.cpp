@@ -125,8 +125,10 @@ std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
                     if (const auto *integer = std::get_if<BigInt>(&*value)) {
                         instruction.integer_value = *integer;
                         instruction.integer_literal = true;
+                    } else if (const auto *boolean = std::get_if<bool>(&*value)) {
+                        instruction.text = *boolean ? "true" : "false";
                     } else {
-                        instruction.text = std::get<bool>(*value) ? "true" : "false";
+                        instruction.text = std::get<std::string>(*value);
                     }
                     instruction.constant.reset();
                 }

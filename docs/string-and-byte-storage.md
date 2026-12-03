@@ -26,15 +26,17 @@ data pointer.
 
 ## String Literals
 
-A string literal has type `string`. Each unescaped Unicode scalar value in
-the UTF-8 source contributes its UTF-8 encoding. The `\xHH` escape contributes
+A string literal initially produces an untyped string constant. Its contextual
+typing and default type `string` are defined in [Constants](constants.md).
+Each unescaped Unicode scalar value in the UTF-8 source contributes its UTF-8
+encoding. The `\xHH` escape contributes
 one byte with hexadecimal value `HH`; `\\`, `\"`, `\n`, `\r`, `\t`, and `\0`
 contribute their defined single byte values. Thus a literal may contain
 bytes that are not valid UTF-8.
 
-Literal bytes are stored in immutable static storage for the duration of the
-program. Copying or returning a string literal does not change that storage
-lifetime.
+Materialized string constants, including constant concatenation results, use
+immutable static storage for the duration of the program. Copying or returning
+a string constant does not change that storage lifetime.
 
 ```ryo
 func main() {

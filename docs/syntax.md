@@ -15,12 +15,13 @@ named_import ::= "import" "{" import_item { "," import_item } [ "," ] "}" "from"
 import_item ::= import_name [ "as" identifier ]
 import_name ::= identifier { "." identifier }
 top_decl   ::= [ "private" ] ( type_decl | function_decl | extern_func_decl | method_decl | effect_impl_decl )
-             | instance_decl | test_decl
+             | [ "private" ] eval_decl ";" | instance_decl | test_decl
 test_decl  ::= "test" [ identifier | string_lit ] block
 ```
 
 `private` may precede a type (including an enum), type alias, ordinary or extern
-function, method, effect implementation, or structure field declaration. It
+function, method, effect implementation, module-level `eval` binding, or
+structure field declaration. It
 cannot precede an enum variant. Its visibility is defined in
 [Modules](modules.md).
 
@@ -51,10 +52,10 @@ hex_digit  ::= digit | "A".."F" | "a".."f"
 ```
 
 Identifiers are case-sensitive. Integer literals use decimal, hexadecimal,
-or binary notation and have no fixed lexical range. Their exact values,
-contextual typing, and default type are defined in
-[Integer Constants](integer-constants.md). The source text of a string literal
-is UTF-8 and supports `\\`, `\"`, `\n`, `\r`, `\t`, `\0`, and `\xHH` escapes.
+or binary notation and have no fixed lexical range. Integer, Boolean, and
+string literals initially produce untyped constants. Their values, contextual
+typing, and default types are defined in [Constants](constants.md). The source
+text of a string literal is UTF-8 and supports `\\`, `\"`, `\n`, `\r`, `\t`, `\0`, and `\xHH` escapes.
 The `\xHH` escape consumes exactly two hexadecimal digits and contributes
 one byte. Both uppercase and lowercase digits are accepted; missing or
 non-hexadecimal digits are lexical errors. Following characters are processed
@@ -68,7 +69,7 @@ Reserved keywords are:
 
 ```text
 import as from private type struct enum interface instance for effect func if else while break continue switch case test
-return var true false nil mut control with resume uses Self extern defer
+return var eval true false nil mut control with resume uses Self extern defer
 ```
 
 `&`, `*`, `:=`, `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `+`, `-`, `!`, `~`, `/`, `%`, `<<`, `>>`, `|`, `^`, `:`, `.`, `...`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
@@ -391,6 +392,7 @@ func example() i64 {
 block              ::= "{" { statement } "}"
 statement          ::= local_decl ";"
                      | var_decl ";"
+                     | eval_decl ";"
                      | assignment ";"
                      | expression ";"
                      | defer_stmt
@@ -402,6 +404,7 @@ statement          ::= local_decl ";"
                      | "continue" ";"
                      | return_stmt ";"
 defer_stmt         ::= "defer" expression ";"
+eval_decl          ::= "eval" identifier [ type_expr ] "=" expression
 local_decl         ::= identifier ":=" expression
 var_decl           ::= "var" identifier type_expr [ "=" expression ]
                      | "var" identifier "=" expression
@@ -430,6 +433,11 @@ The grammar has no `default` case or fallthrough statement. Patterns are not
 general expressions.
 Within an enum payload pattern, `_` denotes the ignore pattern; every other
 identifier denotes a payload binding.
+
+`eval name [Type] = expression;` declares a compile-time value binding at
+module level or in a statement block. The initializer is required. Binding,
+constant-expression, and typing rules are defined in
+[Constants](constants.md#compile-time-value-bindings).
 
 `var name = expression` is the standard inferred local declaration. Its type
 is inferred from the initializer under the ordinary inference and defaulting

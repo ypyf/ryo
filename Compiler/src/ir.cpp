@@ -21,6 +21,7 @@ void HIRProgram::finalize_types()
     std::unordered_map<TypeId, TypeId> remapped;
     std::function<TypeId(TypeId)> type;
     const auto constant = [&](ConstantExpression value, const auto &self) -> ConstantExpression {
+        value = substitute_constant(value, { });
         if (value.type_operand)
             value.type_operand = type(*value.type_operand);
         if (value.left)
@@ -1904,6 +1905,8 @@ private:
         }
         std::vector<NodeId> result;
         for (const auto &source : statements) {
+            if (source->kind == Stmt::Kind::Eval)
+                continue;
             HIRStatement typed;
             typed.kind = source->kind == Stmt::Kind::Local ? HIRStatementKind::Local
                 : source->kind == Stmt::Kind::Assignment   ? HIRStatementKind::Assignment
@@ -2093,30 +2096,16 @@ private:
                 if (const auto *integer = std::get_if<BigInt>(&*value)) {
                     typed.kind = HIRExpressionKind::Integer;
                     typed.integer_value = *integer;
-                } else {
+                } else if (const auto *boolean = std::get_if<bool>(&*value)) {
                     typed.kind = HIRExpressionKind::Boolean;
-                    typed.operation = std::get<bool>(*value) ? "true" : "false";
+                    typed.literal = typed.operation = *boolean ? "true" : "false";
+                } else {
+                    typed.kind = HIRExpressionKind::String;
+                    typed.literal = typed.operation = std::get<std::string>(*value);
                 }
                 typed.constant.reset();
             }
             typed.id = static_cast<NodeId>(program_.expressions.size());
-            program_.expressions.push_back(std::move(typed));
-            return static_cast<NodeId>(program_.expressions.size() - 1);
-        }
-        if (const auto constant = facts_->integer_constants.find(&source);
-            constant != facts_->integer_constants.end()) {
-            typed.kind = HIRExpressionKind::Integer;
-            typed.scalar_operator = ScalarOperator::None;
-            typed.integer_value = constant->second;
-            program_.expressions.push_back(std::move(typed));
-            return static_cast<NodeId>(program_.expressions.size() - 1);
-        }
-        if (const auto constant = facts_->boolean_constants.find(&source);
-            constant != facts_->boolean_constants.end()) {
-            typed.kind = HIRExpressionKind::Boolean;
-            typed.scalar_operator = ScalarOperator::None;
-            typed.literal = constant->second ? "true" : "false";
-            typed.operation = typed.literal;
             program_.expressions.push_back(std::move(typed));
             return static_cast<NodeId>(program_.expressions.size() - 1);
         }

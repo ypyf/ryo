@@ -12,6 +12,7 @@ add_library(compiler
         src/scalar_operator.cpp
         src/constant_expression.cpp
         src/constant_solver.cpp
+        src/constant_check.cpp
         src/constant_evaluator.cpp
         src/parser.cpp
         src/primitives.cpp

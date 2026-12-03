@@ -176,6 +176,10 @@ std::optional<bool> HIRConstantConstraint::satisfied(const HIRTypeTable &types) 
     const auto *integer = std::get_if<BigInt>(&*value);
     if (!integer || !type || *type >= types.records.size())
         return false;
+    const auto &target = types.records[types.resolve_alias(*type)];
+    if (target.parameter || target.kind == HIRType::Kind::Inference
+        || target.kind == HIRType::Kind::Common)
+        return std::nullopt;
     const auto &layout = types.records[types.resolve_alias(*type)].layout;
     if (!layout || !layout->scalar_signed)
         return false;

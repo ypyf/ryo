@@ -1,0 +1,7 @@
+type Box[T] struct { value u8 }
+eval size = sizeof(*Box);
+test {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "wrong number of type arguments"

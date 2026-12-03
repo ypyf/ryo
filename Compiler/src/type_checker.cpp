@@ -1,6 +1,6 @@
 #include <format>
 #include <limits>
-#include <ryo/compiler/constant_evaluator.hpp>
+#include <ryo/compiler/constant_expression.hpp>
 #include <ryo/compiler/core.hpp>
 #include <ryo/compiler/primitives.hpp>
 #include <ryo/compiler/type_checker.hpp>
@@ -136,6 +136,29 @@ TypeCheckResult TypeChecker::check()
     bind_type_syntax();
     if (!diagnostics_.empty())
         return TypeCheckResult { std::move(diagnostics_), { } };
+    for (std::size_t index = 0; index < constant_queries_.size(); ++index) {
+        ConstantExpression query;
+        query.kind = ConstantExpression::Kind::Deferred;
+        query.parameter = static_cast<std::uint32_t>(index);
+        resolve_constant_queries(query);
+    }
+    if (!diagnostics_.empty())
+        return TypeCheckResult { std::move(diagnostics_), { } };
+    for (const auto &[type, file] : pending_constant_types_)
+        check_constant_type(type, file);
+    pending_constant_types_.clear();
+    for (const auto &[name, binding] : evals_) {
+        if (auto value = resolve_eval(binding)) {
+            *value = TypeSubstitution(type_table_).constant(*value);
+            if (!evaluate(*value))
+                report(binding.file_index, "eval initializer has no valid concrete value",
+                    binding.declaration->span);
+            else
+                eval_values_.insert_or_assign(binding.declaration, std::move(value));
+        }
+    }
+    if (!diagnostics_.empty())
+        return TypeCheckResult { std::move(diagnostics_), { } };
     validate_type_cycles();
     if (!diagnostics_.empty())
         return TypeCheckResult { std::move(diagnostics_), { } };
@@ -159,8 +182,8 @@ TypeCheckResult TypeChecker::check()
         return TypeCheckResult { std::move(diagnostics_), { } };
     const auto categorize = [&](CheckedExpressions &facts) {
         for (const auto &[expression, type] : facts.expression_types)
-            facts.expression_categories.emplace(
-                expression, classify_expression_category(*expression, type_table_.records[type]));
+            facts.expression_categories.emplace(expression,
+                classify_expression_category(*expression, type_table_.records[type], facts));
     };
     categorize(facts_);
     for (auto &dispatch : effect_dispatches_)
@@ -177,33 +200,41 @@ HIRType TypeChecker::builtin_type(const TypeDecl *declaration, std::string name)
     return result;
 }
 
-std::optional<ConstantIntegerType> TypeChecker::constant_integer_type(HIRType type)
-{
-    std::unordered_set<SymbolId> seen;
-    for (;;) {
-        const auto *declaration = declaration_for(type);
-        if (!declaration || !seen.insert(symbols_.id(declaration)).second)
-            return std::nullopt;
-        if (const auto *primitive = core_primitive(*declaration);
-            primitive && primitive->layout.scalar_signed && !primitive->boolean)
-            return ConstantIntegerType {
-                primitive->layout.pointer_sized ? 64U : primitive->layout.scalar_bits.value_or(0),
-                *primitive->layout.scalar_signed, primitive->layout.pointer_sized
-            };
-        if (declaration->kind != TypeDecl::Kind::Alias || !declaration->underlying)
-            return std::nullopt;
-        type = resolve_type_syntax(*declaration->underlying, type_decl_file(*declaration),
-            symbols_.scopes.at(declaration));
-    }
-}
-
 std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Expr &expression,
-    std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters)
+    std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters, bool type_query)
 {
     if (expression.kind == Expr::Kind::Integer && expression.integer_value)
         return ConstantExpression::integer_value(*expression.integer_value);
     if (expression.kind == Expr::Kind::Boolean)
         return ConstantExpression::boolean_value(expression.value == "true");
+    if (expression.kind == Expr::Kind::String)
+        return ConstantExpression::string_value(expression.value);
+    if (expression.kind == Expr::Kind::Name && !binding_syntax_ && file == current_file_)
+        if (const auto *binding = local_binding(expression.value))
+            return binding->constant;
+    if (expression.kind == Expr::Kind::Name || expression.kind == Expr::Kind::Selector) {
+        std::string name = expression.value;
+        if (expression.kind == Expr::Kind::Selector) {
+            if (expression.children.size() != 1 || expression.children[0]->kind != Expr::Kind::Name
+                || (!binding_syntax_ && file == current_file_
+                    && is_local_name(expression.children[0]->value)))
+                name.clear();
+            else
+                name = expression.children[0]->value + "." + name;
+        }
+        if (!name.empty() && !parameters.contains(name)) {
+            if (const auto found = evals_.find(symbol_key(name, file)); found != evals_.end()) {
+                const auto &binding = found->second;
+                if (binding.declaration->is_private
+                    && module_key(file) != module_key(binding.file_index)) {
+                    report(file, "private eval binding cannot be referenced from another module",
+                        expression.span);
+                    return std::nullopt;
+                }
+                return resolve_eval(binding);
+            }
+        }
+    }
     if (expression.kind == Expr::Kind::Name) {
         const auto found = parameters.find(expression.value);
         if (found == parameters.end() || !symbols_.generic_parameters.contains(found->second))
@@ -217,7 +248,18 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
         return result;
     }
     if (expression.kind == Expr::Kind::Selector && expression.value == "len"
-        && expression.children.size() == 1 && !binding_syntax_) {
+        && expression.children.size() == 1 && type_query) {
+        if (binding_syntax_) {
+            auto value = std::make_shared<ConstantExpression>();
+            value->kind = ConstantExpression::Kind::Invalid;
+            ConstantExpression query;
+            query.kind = ConstantExpression::Kind::Deferred;
+            query.parameter = static_cast<std::uint32_t>(constant_queries_.size());
+            query.integer_type = ConstantIntegerType { 64, false, true };
+            query.left = value;
+            constant_queries_.push_back({ &expression, file, parameters, std::move(value) });
+            return query;
+        }
         const auto saved_depth = std::exchange(expression_depth_, 0);
         auto saved_types = std::move(solved_expression_types_);
         auto saved_arguments = std::move(solved_call_arguments_);
@@ -238,16 +280,28 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
             auto length = ConstantExpression::unary(ScalarOperator::None, *type.array_length);
             length.kind = ConstantExpression::Kind::Contextual;
             length.integer_type = ConstantIntegerType { 64, false, true };
-            return substitute_constant(length, { });
+            return length;
         }
         return std::nullopt;
     }
+    const auto operand_constant = [&](const Expr &operand) {
+        return type_query ? resolve_constant_syntax(operand, file, parameters)
+                          : expression_constant(operand);
+    };
     if (expression.kind == Expr::Kind::Call && expression.children.size() == 2) {
         const auto &callee_syntax = *expression.children.front();
         const auto &callee = callee_syntax.reference();
-        if (callee.kind != Expr::Kind::Name)
+        const auto syntax = type_from_syntax(callee_syntax);
+        if (!syntax || syntax->kind != TypeExpr::Kind::Named
+            || (!binding_syntax_ && file == current_file_
+                && ((callee.kind == Expr::Kind::Name && is_local_name(callee.value))
+                    || (callee.kind == Expr::Kind::Selector && callee.children.size() == 1
+                        && is_local_name(callee.children.front()->value)))))
             return std::nullopt;
-        if (callee.value == "sizeof" || callee.value == "alignof") {
+        if (callee.kind == Expr::Kind::Name
+            && (callee.value == "sizeof" || callee.value == "alignof")) {
+            if (!callee_syntax.generic_arguments.empty())
+                return std::nullopt;
             const auto syntax = type_from_syntax(*expression.children[1]);
             if (!syntax)
                 return std::nullopt;
@@ -257,16 +311,21 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
             auto operand = resolve_type_syntax(*syntax, file, parameters);
             if (!binding_syntax_ && current_function_ && current_function_->method_owner)
                 operand = bind_self(operand, type_of(*current_function_->owner_target()));
+            check_constant_type(operand, file);
             result.type_operand = type_table_.intern(std::move(operand));
             result.integer_type = ConstantIntegerType { 64, false, true };
             return binding_syntax_ ? result : TypeSubstitution(type_table_).constant(result);
         }
-        TypeExpr syntax;
-        syntax.name = callee.value;
-        const auto target = constant_integer_type(resolve_type_syntax(syntax, file, parameters));
-        const auto value = resolve_constant_syntax(*expression.children[1], file, parameters);
-        if (!target || !value)
+        if (!lookup_type(syntax->name, file))
             return std::nullopt;
+        const auto type = resolve_type_syntax(*syntax, file, parameters);
+        const auto target = constant_integer_type(type);
+        if (!target)
+            return std::nullopt;
+        const auto value = operand_constant(*expression.children[1]);
+        if (!value || value->category() != ConstantExpression::Category::Integer)
+            return std::nullopt;
+        check_constant_type(type, file);
         auto result = ConstantExpression::unary(ScalarOperator::None, *value);
         result.kind = ConstantExpression::Kind::Convert;
         result.integer_type = target;
@@ -274,19 +333,25 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
     }
     if (expression.kind != Expr::Kind::Unary && expression.kind != Expr::Kind::Binary)
         return std::nullopt;
-    const auto left = resolve_constant_syntax(*expression.children[0], file, parameters);
+    const auto left = operand_constant(*expression.children[0]);
     if (!left)
         return std::nullopt;
     if (expression.kind == Expr::Kind::Unary) {
         auto result
             = ConstantExpression::unary(resolve_scalar_operator(expression.syntax_operator), *left);
-        if ((result.operation == ScalarOperator::LogicalNot) != left->is_boolean())
+        const auto kind = scalar_operator_kind(result.operation);
+        if ((kind == ScalarOperatorKind::UnaryLogical
+                && left->category() != ConstantExpression::Category::Boolean)
+            || (kind == ScalarOperatorKind::UnaryInteger
+                && left->category() != ConstantExpression::Category::Integer)
+            || (kind != ScalarOperatorKind::UnaryLogical
+                && kind != ScalarOperatorKind::UnaryInteger))
             return std::nullopt;
         if (result.operation != ScalarOperator::LogicalNot)
             result.integer_type = left->integer_type;
         return result;
     }
-    auto right = resolve_constant_syntax(*expression.children[1], file, parameters);
+    auto right = operand_constant(*expression.children[1]);
     if (!right)
         return std::nullopt;
     auto a = *left;
@@ -298,8 +363,14 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
         = kind == ScalarOperatorKind::Equality || kind == ScalarOperatorKind::Ordering;
     const bool logical = kind == ScalarOperatorKind::Logical;
     const bool equality = kind == ScalarOperatorKind::Equality;
-    if (a.is_boolean() != b.is_boolean() || (logical && !a.is_boolean())
-        || (a.is_boolean() && !logical && !equality))
+    if (a.category() != b.category())
+        return std::nullopt;
+    if (a.category() == ConstantExpression::Category::String) {
+        if (operation != ScalarOperator::Add && !equality)
+            return std::nullopt;
+        return ConstantExpression::binary(operation, std::move(a), std::move(b));
+    }
+    if ((logical && !a.is_boolean()) || (a.is_boolean() && !logical && !equality))
         return std::nullopt;
     const auto contextualize = [](ConstantExpression value, ConstantIntegerType type) {
         if (value.integer_type == type)
@@ -321,9 +392,6 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
         if (operand_type) {
             a = contextualize(std::move(a), *operand_type);
             b = contextualize(std::move(b), *operand_type);
-        } else if (comparison && !a.is_boolean()) {
-            a = contextualize(std::move(a), { 32, true, false });
-            b = contextualize(std::move(b), { 32, true, false });
         }
     }
     auto result = ConstantExpression::binary(operation, std::move(a), std::move(b));
@@ -456,13 +524,20 @@ void TypeChecker::bind_type_syntax()
     } reset { binding_syntax_ };
     for (std::size_t file = 0; file < files_.size(); ++file) {
         for (const auto &top : files_[file].declarations) {
+            if (std::holds_alternative<EvalDecl>(top.value))
+                continue;
             std::unordered_map<std::string, SymbolId> parameters;
             const auto &names = std::visit(
                 [](const auto &declaration) -> const std::vector<std::string> & {
                     if constexpr (std::is_same_v<std::decay_t<decltype(declaration)>, FuncDecl>)
                         return declaration.generic_parameters;
-                    else
+                    else if constexpr (!std::is_same_v<std::decay_t<decltype(declaration)>,
+                                           EvalDecl>)
                         return declaration.parameters;
+                    else {
+                        static const std::vector<std::string> empty;
+                        return empty;
+                    }
                 },
                 top.value);
             const auto *source = std::visit(
@@ -531,21 +606,25 @@ void TypeChecker::bind_type_syntax()
     };
     for (std::size_t file = 0; file < files_.size(); ++file) {
         for (const auto &top : files_[file].declarations) {
+            if (std::holds_alternative<EvalDecl>(top.value))
+                continue;
             std::visit(
                 [&](const auto &declaration) {
-                    const auto &constraints
-                        = [&]() -> const std::vector<std::optional<TypeExpr>> & {
-                        return declaration.parameter_constraints;
-                    }();
-                    const auto &ids = symbols_.parameters.at(&declaration);
-                    for (std::size_t index = 0; index < constraints.size(); ++index) {
-                        if (!constraints[index])
-                            continue;
-                        std::unordered_set<SymbolId> active;
-                        symbols_.generic_parameters[ids[index]].kind
-                            = classify(resolve_type_syntax(*constraints[index], file,
-                                           symbols_.scopes.at(&declaration)),
-                                active, classify);
+                    if constexpr (!std::is_same_v<std::decay_t<decltype(declaration)>, EvalDecl>) {
+                        const auto &constraints
+                            = [&]() -> const std::vector<std::optional<TypeExpr>> & {
+                            return declaration.parameter_constraints;
+                        }();
+                        const auto &ids = symbols_.parameters.at(&declaration);
+                        for (std::size_t index = 0; index < constraints.size(); ++index) {
+                            if (!constraints[index])
+                                continue;
+                            std::unordered_set<SymbolId> active;
+                            symbols_.generic_parameters[ids[index]].kind
+                                = classify(resolve_type_syntax(*constraints[index], file,
+                                               symbols_.scopes.at(&declaration)),
+                                    active, classify);
+                        }
                     }
                 },
                 top.value);
@@ -575,6 +654,8 @@ void TypeChecker::bind_type_syntax()
     }
     for (std::size_t file = 0; file < files_.size(); ++file) {
         for (const auto &top : files_[file].declarations) {
+            if (std::holds_alternative<EvalDecl>(top.value))
+                continue;
             const auto *function = std::get_if<FuncDecl>(&top.value);
             if (!function || !function->method_owner || function->method_owner->interface)
                 continue;
@@ -631,16 +712,20 @@ void TypeChecker::bind_type_syntax()
     // Bind scalar bounds before any signature refers to a value parameter.
     for (std::size_t file = 0; file < files_.size(); ++file) {
         for (const auto &top : files_[file].declarations) {
+            if (std::holds_alternative<EvalDecl>(top.value))
+                continue;
             std::visit(
                 [&](const auto &declaration) {
-                    const auto &ids = symbols_.parameters.at(&declaration);
-                    for (std::size_t index = 0; index < declaration.parameter_constraints.size();
-                        ++index) {
-                        const auto &syntax = declaration.parameter_constraints[index];
-                        auto &parameter = symbols_.generic_parameters.at(ids[index]);
-                        if (syntax && parameter.kind != GenericParameter::Kind::Type)
-                            parameter.constraint = type_table_.intern(resolve_type_syntax(
-                                *syntax, file, symbols_.scopes.at(&declaration)));
+                    if constexpr (!std::is_same_v<std::decay_t<decltype(declaration)>, EvalDecl>) {
+                        const auto &ids = symbols_.parameters.at(&declaration);
+                        for (std::size_t index = 0;
+                            index < declaration.parameter_constraints.size(); ++index) {
+                            const auto &syntax = declaration.parameter_constraints[index];
+                            auto &parameter = symbols_.generic_parameters.at(ids[index]);
+                            if (syntax && parameter.kind != GenericParameter::Kind::Type)
+                                parameter.constraint = type_table_.intern(resolve_type_syntax(
+                                    *syntax, file, symbols_.scopes.at(&declaration)));
+                        }
                     }
                 },
                 top.value);
@@ -648,14 +733,19 @@ void TypeChecker::bind_type_syntax()
     }
     for (std::size_t file = 0; file < files_.size(); ++file) {
         for (const auto &top : files_[file].declarations) {
+            if (std::holds_alternative<EvalDecl>(top.value))
+                continue;
             std::visit(
                 [&](const auto &declaration) {
-                    const auto &ids = symbols_.parameters.at(&declaration);
-                    for (std::size_t i = 0; i < declaration.parameter_constraints.size(); ++i)
-                        if (declaration.parameter_constraints[i])
-                            symbols_.generic_parameters.at(ids[i]).constraint = type_table_.intern(
-                                resolve_type_syntax(*declaration.parameter_constraints[i], file,
-                                    symbols_.scopes.at(&declaration)));
+                    if constexpr (!std::is_same_v<std::decay_t<decltype(declaration)>, EvalDecl>) {
+                        const auto &ids = symbols_.parameters.at(&declaration);
+                        for (std::size_t i = 0; i < declaration.parameter_constraints.size(); ++i)
+                            if (declaration.parameter_constraints[i])
+                                symbols_.generic_parameters.at(ids[i]).constraint
+                                    = type_table_.intern(
+                                        resolve_type_syntax(*declaration.parameter_constraints[i],
+                                            file, symbols_.scopes.at(&declaration)));
+                    }
                 },
                 top.value);
         }
@@ -706,6 +796,8 @@ void TypeChecker::bind_type_syntax()
                 }
             }
             for (const auto &top : files_[file].declarations) {
+                if (std::holds_alternative<EvalDecl>(top.value))
+                    continue;
                 const auto *function = std::get_if<FuncDecl>(&top.value);
                 const bool belongs = [&] {
                     if constexpr (std::is_same_v<std::decay_t<decltype(*instance)>,
@@ -752,6 +844,8 @@ void TypeChecker::bind_type_syntax()
     }
     for (std::size_t file = 0; file < files_.size(); ++file) {
         for (const auto &top : files_[file].declarations) {
+            if (std::holds_alternative<EvalDecl>(top.value))
+                continue;
             const auto *source = std::visit(
                 [](const auto &declaration) -> const void * { return &declaration; }, top.value);
             const auto &parameters = symbols_.scopes.at(source);
@@ -1022,10 +1116,10 @@ void TypeChecker::bind_type_syntax()
 }
 
 HIRValueCategory TypeChecker::classify_expression_category(
-    const Expr &expression, const HIRType &type) const
+    const Expr &expression, const HIRType &type, const CheckedExpressions &facts) const
 {
-    if (const auto found = facts_.resolved_expressions.find(&expression);
-        found != facts_.resolved_expressions.end() && found->second.constant)
+    if (const auto found = facts.resolved_expressions.find(&expression);
+        found != facts.resolved_expressions.end() && found->second.constant)
         return HIRValueCategory::Value;
     const bool enum_variant = enum_variant_expressions_.contains(&expression);
     const bool is_location = local_value_expressions_.contains(&expression)
@@ -1418,11 +1512,21 @@ void TypeChecker::collect_declarations()
 {
     for (std::size_t file_index = 0; file_index < files_.size(); ++file_index) {
         for (const auto &top : files_[file_index].declarations) {
+            if (const auto *binding = std::get_if<EvalDecl>(&top.value)) {
+                const auto key = local_symbol_key(binding->name, file_index);
+                if (user_type_names_.contains(key) || user_function_names_.contains(key)
+                    || user_effect_names_.contains(key) || evals_.contains(key))
+                    report(file_index, "duplicate top-level declaration `" + binding->name + "`",
+                        binding->span);
+                else
+                    evals_.emplace(key, EvalRef { binding, file_index });
+                continue;
+            }
             if (const auto *type = std::get_if<TypeDecl>(&top.value)) {
                 symbols_.add(type);
                 const auto key = local_symbol_key(type->name, file_index);
                 if (user_type_names_.contains(key) || user_function_names_.contains(key)
-                    || user_effect_names_.contains(key)) {
+                    || user_effect_names_.contains(key) || evals_.contains(key)) {
                     report(file_index, "duplicate top-level declaration `" + type->name + "`");
                 } else {
                     types_.insert_or_assign(key, TypeRef { type, file_index });
@@ -1436,7 +1540,7 @@ void TypeChecker::collect_declarations()
                 symbols_.add(effect);
                 const auto key = local_symbol_key(effect->name, file_index);
                 if (user_type_names_.contains(key) || user_function_names_.contains(key)
-                    || user_effect_names_.contains(key)) {
+                    || user_effect_names_.contains(key) || evals_.contains(key)) {
                     report(file_index, "duplicate top-level declaration `" + effect->name + "`",
                         effect->span);
                 } else {
@@ -1455,7 +1559,7 @@ void TypeChecker::collect_declarations()
             if (!function->effect_owner && !function->method_owner) {
                 const auto key = local_symbol_key(function->name, file_index);
                 if (user_function_names_.contains(key) || user_type_names_.contains(key)
-                    || user_effect_names_.contains(key)) {
+                    || user_effect_names_.contains(key) || evals_.contains(key)) {
                     report(file_index, "duplicate top-level declaration `" + function->name + "`");
                 } else {
                     functions_.emplace(key, FunctionRef { function, file_index });
@@ -1524,6 +1628,10 @@ void TypeChecker::validate_imports()
                         is_private = found->second.declaration->is_private;
                         target = ImportedSymbol { key, found->second };
                     } else if (const auto found = effects_.find(key); found != effects_.end()) {
+                        identity = binding_identity(key);
+                        is_private = found->second.declaration->is_private;
+                        target = ImportedSymbol { key, found->second };
+                    } else if (const auto found = evals_.find(key); found != evals_.end()) {
                         identity = binding_identity(key);
                         is_private = found->second.declaration->is_private;
                         target = ImportedSymbol { key, found->second };
@@ -2087,11 +2195,11 @@ void TypeChecker::validate_type(const HIRType &type, std::size_t file_index,
         && module_key(declaration->second.file_index) != module_key(file_index)) {
         report(file_index, "private type cannot be referenced from another module", type.span);
     }
-    if ((type.kind == HIRType::Kind::Named || type.kind == HIRType::Kind::Pointer)
-        && !type.arguments.empty()) {
+    if (type.kind == HIRType::Kind::Named || type.kind == HIRType::Kind::Pointer) {
         auto count = generic_parameter_counts_.find(key);
         if (count == generic_parameter_counts_.end()) {
-            report(file_index, "type `" + type.name + "` is not parameterized", type.span);
+            if (!type.arguments.empty())
+                report(file_index, "type `" + type.name + "` is not parameterized", type.span);
         } else if (count->second != type.arguments.size()) {
             report(file_index, "wrong number of type arguments for `" + type.name + "`", type.span);
         } else if (const auto type_decl = declaration; type_decl != types_.end()) {
@@ -2486,16 +2594,15 @@ void TypeChecker::refresh_type_syntax(const TypeExpr &syntax)
     if (!syntax.omitted_array_length)
         facts_.checked_type_expressions.insert_or_assign(&syntax,
             type_table_.intern(TypeSubstitution(type_table_, effect_arguments_)
-                    .apply(resolve_type_syntax(
-                        syntax, current_file_, symbols_.scopes.at(current_function_)))));
+                    .apply(resolve_type_syntax(syntax, current_file_, current_parameters()))));
 }
 
 void TypeChecker::refresh_generic_syntax(const GenericArgumentSyntax &syntax)
 {
     if (syntax.expression)
         refresh_expression_syntax(*syntax.expression);
-    checked_generic_arguments_.insert_or_assign(&syntax,
-        resolve_generic_syntax(syntax, current_file_, symbols_.scopes.at(current_function_)));
+    checked_generic_arguments_.insert_or_assign(
+        &syntax, resolve_generic_syntax(syntax, current_file_, current_parameters()));
     auto &argument = checked_generic_arguments_.at(&syntax);
     TypeSubstitution substitution(type_table_, effect_arguments_);
     argument = argument.is_type() ? GenericArgument { substitution.apply(argument.type_id()) }
@@ -2525,6 +2632,16 @@ void TypeChecker::check_statement(const Stmt &statement)
         if (clause.pattern.enum_type.has_value())
             refresh_type_syntax(*clause.pattern.enum_type);
     switch (statement.kind) {
+    case Stmt::Kind::Eval: {
+        const auto value = check_eval(
+            *statement.expression, statement.declared_type, current_file_, current_parameters());
+        if (value
+            && !scopes_.back()
+                .emplace(statement.name, LocalBinding { std::nullopt, *value })
+                .second)
+            report(current_file_, "duplicate local name `" + statement.name + "`");
+        break;
+    }
     case Stmt::Kind::Local: {
         if (statement.declared_type)
             refresh_type_syntax(*statement.declared_type);
@@ -2711,6 +2828,7 @@ void TypeChecker::check_statement(const Stmt &statement)
         }
         return true;
     case Stmt::Kind::While:
+    case Stmt::Kind::Eval:
     case Stmt::Kind::Local:
     case Stmt::Kind::Assignment:
     case Stmt::Kind::Expression:
@@ -2735,7 +2853,9 @@ void TypeChecker::check_statement(const Stmt &statement)
 
 void TypeChecker::add_local(const std::string &name, const HIRType &type)
 {
-    if (!scopes_.back().emplace(name, type_table_.intern(type)).second) {
+    if (!scopes_.back()
+            .emplace(name, LocalBinding { type_table_.intern(type), std::nullopt })
+            .second) {
         report(current_file_, "duplicate local name `" + name + "`");
     }
 }
@@ -3378,9 +3498,12 @@ private:
             equal(checked->second);
             return result;
         }
-        if (const auto constant = evaluate(expression);
-            constant && std::holds_alternative<BigInt>(*constant)) {
-            solver_.require_integer(result, origin(expression.span));
+        if (const auto constant = checker_.expression_constant(expression)) {
+            if (constant->category() == ConstantExpression::Category::Integer
+                && !constant->is_typed())
+                solver_.require_integer(result, origin(expression.span));
+            else
+                equal(from_type(checker_.constant_type(*constant)));
             return result;
         }
         switch (expression.kind) {
@@ -3452,7 +3575,9 @@ private:
             for (auto scope = checker_.scopes_.rbegin(); scope != checker_.scopes_.rend();
                 ++scope) {
                 if (const auto found = scope->find(expression.value); found != scope->end()) {
-                    equal(from_type(checker_.type_table_.records[found->second]));
+                    equal(from_type(found->second.constant
+                            ? checker_.constant_type(*found->second.constant)
+                            : checker_.type_table_.records[*found->second.type]));
                     break;
                 }
             }
@@ -4091,38 +4216,34 @@ std::optional<HIRType> TypeChecker::check_expression(
     SpanScope span_scope { active_span_, active_span_ };
     active_span_ = expression.span;
     active_span_.file_index = current_file_;
-    const auto constant_value = evaluate(expression);
-    if (constant_value.has_value()) {
-        if (const auto *value = std::get_if<bool>(&*constant_value)) {
-            auto type = builtin_type(bool_type_, bool_type_->name);
-            facts_.expression_types.insert_or_assign(&expression, type_table_.intern(type));
-            facts_.boolean_constants.insert_or_assign(&expression, *value);
-            return type;
-        }
-    }
-    if (constant_value.has_value()) {
-        const auto *constant = std::get_if<BigInt>(&*constant_value);
-        if (constant == nullptr)
-            return std::nullopt;
-        const bool generic_expected = expected != nullptr
-            && (is_current_type_parameter(*expected)
-                || (expected->kind == HIRType::Kind::Common
-                    && contains_current_type_parameter(*expected)));
-        auto type = expected != nullptr && (is_integer_type(*expected) || generic_expected)
-            ? *expected
-            : builtin_type(default_integer_type_, default_integer_type_->name);
-        if (!generic_expected) {
-            const auto *primitive = core_primitive(*declaration_for(resolve_alias(type)));
-            const auto bits
-                = primitive->layout.pointer_sized ? 64U : *primitive->layout.scalar_bits;
-            const bool valid = *primitive->layout.scalar_signed ? constant->fits_signed(bits)
-                                                                : constant->fits_unsigned(bits);
-            if (!valid)
+    if (auto constant = expression_constant(expression)) {
+        auto type = constant_type(*constant);
+        if (constant->category() == ConstantExpression::Category::Integer
+            && !constant->is_typed()) {
+            const bool generic_expected = expected
+                && (is_current_type_parameter(*expected)
+                    || (expected->kind == HIRType::Kind::Common
+                        && contains_current_type_parameter(*expected)));
+            if (expected && (is_integer_type(*expected) || generic_expected))
+                type = *expected;
+            if (generic_expected)
+                (void)integer_or_deferred_type(type);
+            HIRConstantConstraint representable { HIRConstantConstraint::Kind::Representable,
+                *constant, std::nullopt, type_table_.intern(type), { active_span_ } };
+            if (const auto valid = representable.satisfied(type_table_); valid == false)
                 report(current_file_, "integer constant is out of range for `" + type.name + "`",
                     expression.span);
+            else if (!valid)
+                require_constant(std::move(representable));
         }
+        if (constant->kind != ConstantExpression::Kind::Parameter)
+            require_constant({ HIRConstantConstraint::Kind::Defined, *constant, std::nullopt,
+                std::nullopt, { active_span_ } });
+        facts_.resolved_expressions[&expression].constant = *constant;
+        if (expected && !same_type(type, *expected)
+            && convert_expression(expression, type, *expected))
+            type = *expected;
         facts_.expression_types.insert_or_assign(&expression, type_table_.intern(type));
-        facts_.integer_constants.insert_or_assign(&expression, *constant);
         return type;
     }
     std::optional<HIRType> result;
@@ -4162,7 +4283,7 @@ std::optional<HIRType> TypeChecker::check_expression(
             }
         }
         if (result && !is_local_name(expression.value) && current_function_) {
-            const auto &scope = symbols_.scopes.at(current_function_);
+            const auto &scope = current_parameters();
             if (const auto found = scope.find(expression.value); found != scope.end()
                 && symbols_.generic_parameters.at(found->second).kind
                     != GenericParameter::Kind::Type)
@@ -4613,7 +4734,8 @@ std::optional<HIRType> TypeChecker::infer_name(const std::string &name, const HI
     for (auto scope = scopes_.rbegin(); scope != scopes_.rend(); ++scope) {
         const auto found = scope->find(name);
         if (found != scope->end()) {
-            return type_table_.records[found->second];
+            return found->second.constant ? constant_type(*found->second.constant)
+                                          : type_table_.records[*found->second.type];
         }
     }
     if (const auto found = values_.find(name); found != values_.end()) {
@@ -4660,6 +4782,9 @@ bool TypeChecker::is_local_name(const std::string &name) const
 
 [[nodiscard]] bool TypeChecker::is_location(const Expr &expression) const
 {
+    if (const auto found = facts_.resolved_expressions.find(&expression);
+        found != facts_.resolved_expressions.end() && found->second.constant)
+        return false;
     return expression.kind == Expr::Kind::Name
         || (expression.kind == Expr::Kind::Selector
             && !enum_variant_expressions_.contains(&expression))
@@ -5126,7 +5251,7 @@ std::optional<std::pair<HIRType, HIRType>> TypeChecker::explicit_instance(const 
     const auto target = type_from_syntax(*expression.children[1]);
     if (!interface || !target)
         return std::nullopt;
-    const auto &scope = symbols_.scopes.at(current_function_);
+    const auto &scope = current_parameters();
     const auto resolved = resolve_alias(resolve_type_syntax(*interface, current_file_, scope));
     const auto *declaration = declaration_for(resolved);
     if (!declaration || declaration->kind != TypeDecl::Kind::Interface)
@@ -5294,7 +5419,7 @@ std::optional<HIRType> TypeChecker::infer_struct_literal(const Expr &expression)
             expression.span);
         return std::nullopt;
     }
-    validate_type(instance, current_file_, current_function_->generic_parameters);
+    validate_type(instance, current_file_, current_parameter_names());
     std::unordered_set<std::string> seen;
     if (expression.names.size() != expression.children.size()) {
         report(current_file_, "invalid structure literal", expression.span);
@@ -5357,7 +5482,7 @@ std::optional<HIRType> TypeChecker::infer_array_literal(
         result = type_of(*expression.type_expression);
     }
     result.span = expression.span;
-    validate_type(result, current_file_, current_function_->generic_parameters);
+    validate_type(result, current_file_, current_parameter_names());
     if (result.array_length) {
         auto source = expression.span;
         source.file_index = current_file_;
@@ -5463,12 +5588,8 @@ std::optional<HIRType> TypeChecker::infer_binary(ScalarOperator operation,
             return builtin_type(bool_type_, bool_type_->name);
         }
     }
-    const auto left_constant_value = evaluate(left_expression);
-    const auto right_constant_value = evaluate(right_expression);
-    const bool left_constant
-        = left_constant_value.has_value() && std::holds_alternative<BigInt>(*left_constant_value);
-    const bool right_constant
-        = right_constant_value.has_value() && std::holds_alternative<BigInt>(*right_constant_value);
+    const bool left_constant = untyped_integer(left_expression).has_value();
+    const bool right_constant = untyped_integer(right_expression).has_value();
     std::optional<HIRType> left;
     std::optional<HIRType> right;
     if (left_constant && !right_constant) {
@@ -5526,7 +5647,7 @@ std::optional<HIRType> TypeChecker::infer_binary(ScalarOperator operation,
         if ((left->kind != HIRType::Kind::Never && !integer_or_deferred_type(*left))
             || (right->kind != HIRType::Kind::Never && !integer_or_deferred_type(*right)))
             report(current_file_, "shift operands must be integers");
-        if (const auto count = evaluate(right_expression); count.has_value()) {
+        if (const auto count = constant_value(right_expression); count.has_value()) {
             if (const auto *integer = std::get_if<BigInt>(&*count);
                 integer != nullptr && integer->is_negative())
                 report(current_file_, "shift count cannot be negative");
@@ -5698,7 +5819,7 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
         }
         const auto parameters = current_function_ == nullptr
             ? std::unordered_map<std::string, SymbolId> { }
-            : symbols_.scopes.at(current_function_);
+            : current_parameters();
         auto resolved = resolve_type_syntax(*type_argument, current_file_, parameters);
         if (current_function_ != nullptr && bool(current_function_->owner_target()))
             resolved = bind_self(resolved, type_of(*current_function_->owner_target()));
@@ -5833,22 +5954,6 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
         if (arguments.size() != 1) {
             report(current_file_, "scalar conversion requires one argument");
         } else {
-            if (is_integer_type(target)) {
-                if (const auto constant = evaluate(*arguments.front()); constant.has_value()) {
-                    const auto *integer = std::get_if<BigInt>(&*constant);
-                    if (integer == nullptr)
-                        return std::nullopt;
-                    const auto *primitive = core_primitive(*declaration_for(resolve_alias(target)));
-                    const auto bits
-                        = primitive->layout.pointer_sized ? 64U : *primitive->layout.scalar_bits;
-                    const auto converted
-                        = integer->truncate(bits, *primitive->layout.scalar_signed);
-                    facts_.integer_constants.insert_or_assign(&expression, converted);
-                    facts_.expression_types.insert_or_assign(
-                        &expression, type_table_.intern(target));
-                    return target;
-                }
-            }
             const auto actual = infer_expression(*arguments.front(), nullptr);
             if (actual.has_value() && actual->kind != HIRType::Kind::Never
                 && !(is_integer_type(*actual) && is_integer_type(target))

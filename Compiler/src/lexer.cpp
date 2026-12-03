@@ -85,6 +85,7 @@ namespace {
         "return",
         "defer",
         "var",
+        "eval",
         "true",
         "false",
         "nil",

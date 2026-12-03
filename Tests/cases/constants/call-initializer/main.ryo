@@ -1,0 +1,7 @@
+func value() i32 { return 1; }
+eval x = value();
+test {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "eval initializer must be a constant expression"

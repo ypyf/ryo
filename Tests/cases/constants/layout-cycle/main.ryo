@@ -1,0 +1,7 @@
+eval N = sizeof(A);
+type A = [N]u8;
+test {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "eval initializer has no valid concrete value"

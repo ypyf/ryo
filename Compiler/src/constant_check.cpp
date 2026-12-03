@@ -1,0 +1,219 @@
+#include <ryo/compiler/core.hpp>
+#include <ryo/compiler/type_checker.hpp>
+
+namespace ryo::compiler {
+
+const std::unordered_map<std::string, SymbolId> &TypeChecker::current_parameters() const
+{
+    static const std::unordered_map<std::string, SymbolId> empty;
+    return current_function_   ? symbols_.scopes.at(current_function_)
+        : constant_parameters_ ? *constant_parameters_
+                               : empty;
+}
+
+const std::vector<std::string> &TypeChecker::current_parameter_names() const
+{
+    static const std::vector<std::string> empty;
+    return current_function_ ? current_function_->generic_parameters : empty;
+}
+
+void TypeChecker::check_constant_type(const HIRType &type, std::size_t file)
+{
+    if (binding_syntax_) {
+        pending_constant_types_.emplace_back(type, file);
+        return;
+    }
+    validate_type(type, file, current_parameter_names());
+}
+
+void TypeChecker::resolve_constant_queries(const ConstantExpression &expression)
+{
+    if (expression.kind == ConstantExpression::Kind::Deferred) {
+        auto &query = constant_queries_.at(expression.parameter);
+        if (query.state == ConstantQuery::State::Complete)
+            return;
+        if (query.state == ConstantQuery::State::Active) {
+            report(query.file, "cyclic constant query dependency", query.expression->span);
+            return;
+        }
+        query.state = ConstantQuery::State::Active;
+        const auto saved_file = std::exchange(current_file_, query.file);
+        const auto *saved_parameters = std::exchange(constant_parameters_, &query.parameters);
+        auto value = resolve_constant_syntax(*query.expression, query.file, query.parameters);
+        if (value) {
+            resolve_constant_queries(*value);
+            if (diagnostics_.empty())
+                *query.value = std::move(*value);
+        } else {
+            report(query.file, "array length query requires a fixed-size array",
+                query.expression->span);
+        }
+        constant_parameters_ = saved_parameters;
+        current_file_ = saved_file;
+        query.state = ConstantQuery::State::Complete;
+        return;
+    }
+    if (expression.left)
+        resolve_constant_queries(*expression.left);
+    if (expression.right)
+        resolve_constant_queries(*expression.right);
+}
+
+const TypeChecker::LocalBinding *TypeChecker::local_binding(std::string_view name) const
+{
+    for (auto scope = scopes_.rbegin(); scope != scopes_.rend(); ++scope)
+        if (const auto found = scope->find(std::string(name)); found != scope->end())
+            return &found->second;
+    return nullptr;
+}
+
+const TypeDecl *TypeChecker::constant_primitive(HIRType type)
+{
+    std::unordered_set<SymbolId> seen;
+    for (;;) {
+        const auto *declaration = declaration_for(type);
+        if (!declaration || !seen.insert(symbols_.id(declaration)).second)
+            return nullptr;
+        if (core_primitive(*declaration))
+            return declaration;
+        if (declaration->kind != TypeDecl::Kind::Alias || !declaration->underlying)
+            return nullptr;
+        auto target = resolve_type_syntax(*declaration->underlying, type_decl_file(*declaration),
+            symbols_.scopes.at(declaration));
+        type = TypeSubstitution(type_table_, symbols_.parameters.at(declaration), type.arguments)
+                   .apply(target);
+    }
+}
+
+std::optional<ConstantIntegerType> TypeChecker::constant_integer_type(HIRType type)
+{
+    const auto *declaration = constant_primitive(std::move(type));
+    const auto *primitive = declaration ? core_primitive(*declaration) : nullptr;
+    if (!primitive || !primitive->layout.scalar_signed || primitive->boolean)
+        return std::nullopt;
+    return ConstantIntegerType {
+        primitive->layout.pointer_sized ? 64U : primitive->layout.scalar_bits.value_or(0),
+        *primitive->layout.scalar_signed, primitive->layout.pointer_sized
+    };
+}
+
+HIRType TypeChecker::constant_type(const ConstantExpression &constant)
+{
+    if (constant.category() == ConstantExpression::Category::Boolean)
+        return builtin_type(bool_type_, bool_type_->name);
+    if (constant.category() == ConstantExpression::Category::String)
+        return builtin_type(string_type_, string_type_->name);
+    if (constant.integer_type) {
+        const auto &type = *constant.integer_type;
+        const auto name = type.pointer_sized
+            ? (type.is_signed ? "isize" : "usize")
+            : (type.is_signed ? "i" : "u") + std::to_string(type.bits);
+        for (const auto *declaration : scalar_types_)
+            if (declaration->name == name)
+                return builtin_type(declaration, name);
+    }
+    return builtin_type(default_integer_type_, default_integer_type_->name);
+}
+
+std::optional<ConstantExpression> TypeChecker::check_eval(const Expr &initializer,
+    const std::optional<TypeExpr> &annotation, std::size_t file,
+    const std::unordered_map<std::string, SymbolId> &parameters)
+{
+    auto value = resolve_constant_syntax(initializer, file, parameters);
+    if (!value) {
+        report(file, "eval initializer must be a constant expression", initializer.span);
+        return std::nullopt;
+    }
+    if (annotation) {
+        const auto type = resolve_type_syntax(*annotation, file, parameters);
+        check_constant_type(type, file);
+        if (const auto integer = constant_integer_type(type);
+            integer && value->category() == ConstantExpression::Category::Integer) {
+            if (value->integer_type && !value->integer_type->converts_to(*integer)) {
+                report(
+                    file, "eval initializer type does not match declared type", annotation->span);
+                return std::nullopt;
+            }
+            *value = ConstantExpression::unary(ScalarOperator::None, std::move(*value));
+            value->kind = ConstantExpression::Kind::Contextual;
+            value->integer_type = integer;
+        } else if ((value->category() == ConstantExpression::Category::Boolean
+                       && constant_primitive(type) == bool_type_)
+            || (value->category() == ConstantExpression::Category::String
+                && constant_primitive(type) == string_type_)) {
+            value->typed = true;
+        } else {
+            report(file, "eval annotation must match the constant category", annotation->span);
+            return std::nullopt;
+        }
+    }
+    *value = TypeSubstitution(type_table_, effect_arguments_).constant(*value);
+    if (!value->dependent() && !evaluate(*value)) {
+        report(file, "invalid constant expression in eval initializer", initializer.span);
+        return std::nullopt;
+    }
+    if (value->dependent() && current_function_) {
+        auto span = initializer.span;
+        span.file_index = file;
+        require_constant(
+            { HIRConstantConstraint::Kind::Defined, *value, std::nullopt, std::nullopt, { span } });
+    }
+    return value;
+}
+
+std::optional<ConstantExpression> TypeChecker::resolve_eval(const EvalRef &binding)
+{
+    if (const auto found = eval_values_.find(binding.declaration); found != eval_values_.end())
+        return found->second;
+    if (!active_evals_.insert(binding.declaration).second) {
+        report(binding.file_index,
+            "cyclic eval dependency involving `" + binding.declaration->name + "`",
+            binding.declaration->span);
+        return std::nullopt;
+    }
+    const auto saved_file = std::exchange(current_file_, binding.file_index);
+    const auto *saved_function = std::exchange(current_function_, nullptr);
+    auto saved_arguments = std::exchange(effect_arguments_, { });
+    const auto *saved_parameters = std::exchange(constant_parameters_, nullptr);
+    auto saved_scopes = std::move(scopes_);
+    scopes_.clear();
+    auto value = check_eval(*binding.declaration->expression, binding.declaration->declared_type,
+        binding.file_index, { });
+    scopes_ = std::move(saved_scopes);
+    effect_arguments_ = std::move(saved_arguments);
+    constant_parameters_ = saved_parameters;
+    current_function_ = saved_function;
+    current_file_ = saved_file;
+    active_evals_.erase(binding.declaration);
+    eval_values_.emplace(binding.declaration, value);
+    return value;
+}
+
+std::optional<ConstantExpression> TypeChecker::expression_constant(const Expr &expression)
+{
+    if (const auto found = facts_.constant_expressions.find(&expression);
+        found != facts_.constant_expressions.end())
+        return found->second;
+    auto value = resolve_constant_syntax(expression, current_file_, current_parameters(), false);
+    if (value)
+        value = TypeSubstitution(type_table_, effect_arguments_).constant(*value);
+    facts_.constant_expressions.emplace(&expression, value);
+    return value;
+}
+
+std::optional<CompileTimeValue> TypeChecker::constant_value(const Expr &expression)
+{
+    const auto constant = expression_constant(expression);
+    return constant ? evaluate(*constant) : std::nullopt;
+}
+
+std::optional<ConstantExpression> TypeChecker::untyped_integer(const Expr &expression)
+{
+    const auto constant = expression_constant(expression);
+    return constant && constant->category() == ConstantExpression::Category::Integer
+            && !constant->is_typed()
+        ? constant
+        : std::nullopt;
+}
+
+} // namespace ryo::compiler

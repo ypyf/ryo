@@ -561,8 +561,7 @@ struct CheckedExpressions {
     std::unordered_map<const Expr *, ScalarOperator> scalar_operators;
     std::unordered_map<const Stmt *, ScalarOperator> assignment_operators;
     std::unordered_map<const Expr *, TypeId> expression_types;
-    std::unordered_map<const Expr *, BigInt> integer_constants;
-    std::unordered_map<const Expr *, bool> boolean_constants;
+    std::unordered_map<const Expr *, std::optional<ConstantExpression>> constant_expressions;
     std::unordered_map<const Expr *, std::vector<GenericArgument>> expression_generic_arguments;
     std::unordered_map<const Expr *, TypeId> implicit_conversions;
     std::unordered_map<const Expr *, TypeId> implicit_conversion_sources;

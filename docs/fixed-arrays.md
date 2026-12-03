@@ -148,7 +148,7 @@ register, stack, or indirect-result classification.
 ## Integer Constant Expressions
 
 An array length is a compile-time integer constant expression. Its allowed
-forms and evaluation are defined in [Integer Constants](integer-constants.md).
+forms and evaluation are defined in [Constants](constants.md).
 Its nonnegative `usize` range and layout validity are part of the
 `ValidArrayLength` requirement in
 [Type System Specification](semantic.md#constant-argument-obligations).
