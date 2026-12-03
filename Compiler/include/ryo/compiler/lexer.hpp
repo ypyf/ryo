@@ -25,6 +25,7 @@ struct Token {
     std::size_t column;
     std::size_t begin_offset = 0;
     std::size_t end_offset = 0;
+    std::string decoded_string; // String tokens carry decoded bytes, including embedded NULs.
 };
 
 struct LexDiagnostic {

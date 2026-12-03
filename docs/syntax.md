@@ -55,9 +55,11 @@ or binary notation and have no fixed lexical range. Their exact values,
 contextual typing, and default type are defined in
 [Integer Constants](integer-constants.md). The source text of a string literal
 is UTF-8 and supports `\\`, `\"`, `\n`, `\r`, `\t`, `\0`, and `\xHH` escapes.
-The `\xHH`
-escape contributes the single byte whose value is the hexadecimal number
-`HH`. The resulting value's byte and storage semantics are defined in [String
+The `\xHH` escape consumes exactly two hexadecimal digits and contributes
+one byte. Both uppercase and lowercase digits are accepted; missing or
+non-hexadecimal digits are lexical errors. Following characters are processed
+normally, so `"\x410"` has the same bytes as `"A0"`. Decoded bytes are not
+interpreted as further escapes. The resulting value's byte and storage semantics are defined in [String
 and Byte Storage](string-and-byte-storage.md).
 Character and floating-point literals are not part of the language. Comments
 use `//` or `/* ... */`; block comments do not nest.

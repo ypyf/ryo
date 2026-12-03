@@ -113,7 +113,7 @@ struct Expr {
         Handle,
         Resume,
     } kind = Kind::Name;
-    std::string value;
+    std::string value; // String expressions contain decoded bytes; their span retains the spelling.
     SyntaxOperator syntax_operator = SyntaxOperator::None;
     std::optional<BigInt> integer_value;
     std::vector<std::string> names;

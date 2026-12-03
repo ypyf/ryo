@@ -210,9 +210,7 @@ private:
                 report("expected import path string");
                 return std::nullopt;
             }
-            auto path = current().lexeme;
-            if (path.size() >= 2 && path.front() == '"' && path.back() == '"')
-                path = path.substr(1, path.size() - 2);
+            auto path = current().decoded_string;
             ++position_;
             import.path = std::move(path);
             if (import.kind == ImportDecl::Kind::Module && consume("as")) {
@@ -242,9 +240,7 @@ private:
             TestDecl test;
             if (!at("{")) {
                 if (at(TokenKind::String)) {
-                    auto name = current().lexeme;
-                    if (name.size() >= 2 && name.front() == '"' && name.back() == '"')
-                        name = name.substr(1, name.size() - 2);
+                    auto name = current().decoded_string;
                     test.name = std::move(name);
                     ++position_;
                 } else if (is_value_name_token(current())) {
@@ -1561,7 +1557,7 @@ private:
             const auto start = current();
             auto expression = std::make_unique<Expr>();
             expression->kind = Expr::Kind::String;
-            expression->value = current().lexeme;
+            expression->value = current().decoded_string;
             ++position_;
             expression->span = span_from(start);
             return expression;

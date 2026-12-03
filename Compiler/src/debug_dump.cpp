@@ -170,6 +170,43 @@ const char *statement_kind_text(HIRStatementKind kind)
     return "Unknown";
 }
 
+std::string quote_bytes(std::string_view bytes)
+{
+    constexpr std::string_view hex = "0123456789abcdef";
+    std::string result = "\"";
+    for (const unsigned char byte : bytes) {
+        switch (byte) {
+        case '"':
+            result += "\\\"";
+            break;
+        case '\\':
+            result += "\\\\";
+            break;
+        case '\n':
+            result += "\\n";
+            break;
+        case '\r':
+            result += "\\r";
+            break;
+        case '\t':
+            result += "\\t";
+            break;
+        case 0:
+            result += "\\0";
+            break;
+        default:
+            if (byte >= 32 && byte <= 126) {
+                result += static_cast<char>(byte);
+            } else {
+                result += "\\x";
+                result += hex[byte >> 4];
+                result += hex[byte & 15];
+            }
+        }
+    }
+    return result + '"';
+}
+
 std::string hir_pseudo_expression(const HIRProgram &program, NodeId id)
 {
     if (id >= program.expressions.size())
@@ -186,6 +223,7 @@ std::string hir_pseudo_expression(const HIRProgram &program, NodeId id)
         return expression.integer_value.has_value() ? expression.integer_value->decimal()
                                                     : "<invalid integer>";
     case HIRExpressionKind::String:
+        return quote_bytes(expression.literal);
     case HIRExpressionKind::Boolean:
         return expression.literal;
     case HIRExpressionKind::Null:

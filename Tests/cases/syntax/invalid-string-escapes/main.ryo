@@ -1,0 +1,18 @@
+test {
+    "\x";
+    "\x0";
+    "\xGG";
+    "\x0G";
+    "\xG0";
+    "\q";
+}
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 6
+// STDERR-CONTAINS: "main.ryo:2:7: hexadecimal string escape requires two digits"
+// STDERR-CONTAINS: "main.ryo:3:7: hexadecimal string escape requires two digits"
+// STDERR-CONTAINS: "main.ryo:4:7: hexadecimal string escape requires two digits"
+// STDERR-CONTAINS: "main.ryo:5:7: hexadecimal string escape requires two digits"
+// STDERR-CONTAINS: "main.ryo:6:7: hexadecimal string escape requires two digits"
+// STDERR-CONTAINS: "main.ryo:7:7: unsupported string escape"

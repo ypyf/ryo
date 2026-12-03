@@ -1111,47 +1111,13 @@ Value *LlvmBackend::constant(
     }
     if (auto *structure = dyn_cast<StructType>(type);
         structure != nullptr && structure->getNumElements() == 2) {
-        std::string literal(text);
-        if (literal.size() >= 2 && literal.front() == '"' && literal.back() == '"') {
-            literal = literal.substr(1, literal.size() - 2);
-        }
-        std::string decoded;
-        decoded.reserve(literal.size());
-        for (std::size_t index = 0; index < literal.size(); ++index) {
-            if (literal[index] != '\\' || index + 1 >= literal.size()) {
-                decoded.push_back(literal[index]);
-                continue;
-            }
-            switch (literal[++index]) {
-            case 'n':
-                decoded.push_back('\n');
-                break;
-            case 'r':
-                decoded.push_back('\r');
-                break;
-            case 't':
-                decoded.push_back('\t');
-                break;
-            case '0':
-                decoded.push_back('\0');
-                break;
-            case '"':
-                decoded.push_back('"');
-                break;
-            case '\\':
-                decoded.push_back('\\');
-                break;
-            default:
-                break;
-            }
-        }
-        literal = std::move(decoded);
-        auto *global = builder_.CreateGlobalString(literal, "ryo.string");
+        auto *global
+            = builder_.CreateGlobalString(StringRef(text.data(), text.size()), "ryo.string");
         auto *zero = ConstantInt::get(Type::getInt32Ty(context_), 0);
         const std::vector<Constant *> indices { zero, zero };
         auto *ptr = ConstantExpr::getInBoundsGetElementPtr(global->getValueType(), global, indices);
         return ConstantStruct::get(
-            structure, ptr, ConstantInt::get(Type::getInt64Ty(context_), literal.size()));
+            structure, ptr, ConstantInt::get(Type::getInt64Ty(context_), text.size()));
     }
     return undef(type);
 }
@@ -1575,6 +1541,10 @@ void LlvmBackend::emit_print_string(Value *value, bool nested)
     }
     emit_print_text("\"");
     auto *index = builder_.CreateAlloca(builder_.getInt64Ty());
+    auto *hex_type = ArrayType::get(builder_.getInt8Ty(), 2);
+    IRBuilder<> entry_builder(
+        &current_function_->getEntryBlock(), current_function_->getEntryBlock().begin());
+    auto *hex_buffer = entry_builder.CreateAlloca(hex_type, nullptr, "print.string.hex");
     builder_.CreateStore(builder_.getInt64(0), index);
     auto *loop = BasicBlock::Create(context_, "print.string", current_function_);
     auto *body = BasicBlock::Create(context_, "print.string.byte", current_function_);
@@ -1588,8 +1558,8 @@ void LlvmBackend::emit_print_string(Value *value, bool nested)
     auto *address = builder_.CreateInBoundsGEP(builder_.getInt8Ty(), bytes, offset);
     auto *byte = builder_.CreateLoad(builder_.getInt8Ty(), address);
     auto *ordinary = BasicBlock::Create(context_, "print.string.raw", current_function_);
-    auto *control = BasicBlock::Create(context_, "print.string.control", current_function_);
-    auto *raw = BasicBlock::Create(context_, "print.string.raw.byte", current_function_);
+    auto *printable = BasicBlock::Create(context_, "print.string.printable", current_function_);
+    auto *escaped = BasicBlock::Create(context_, "print.string.hex", current_function_);
     auto *dispatch = builder_.CreateSwitch(byte, ordinary, 6);
     const std::pair<unsigned, std::string_view> escapes[] = { { '"', "\\\"" }, { '\\', "\\\\" },
         { '\n', "\\n" }, { '\r', "\\r" }, { '\t', "\\t" }, { 0, "\\0" } };
@@ -1601,36 +1571,28 @@ void LlvmBackend::emit_print_string(Value *value, bool nested)
         builder_.CreateBr(advance);
     }
     builder_.SetInsertPoint(ordinary);
-    auto *is_control = builder_.CreateOr(builder_.CreateICmpULT(byte, builder_.getInt8(32)),
-        builder_.CreateICmpEQ(byte, builder_.getInt8(127)));
-    auto *check_c1 = BasicBlock::Create(context_, "print.string.c1.check", current_function_);
-    builder_.CreateCondBr(is_control, control, check_c1);
-    builder_.SetInsertPoint(check_c1);
-    auto *next_offset = builder_.CreateAdd(offset, builder_.getInt64(1));
-    auto *has_c1 = builder_.CreateAnd(builder_.CreateICmpEQ(byte, builder_.getInt8(0xc2)),
-        builder_.CreateICmpULT(next_offset, length));
-    auto *read_c1 = BasicBlock::Create(context_, "print.string.c1.read", current_function_);
-    builder_.CreateCondBr(has_c1, read_c1, raw);
-    builder_.SetInsertPoint(read_c1);
-    auto *next_byte = builder_.CreateLoad(
-        builder_.getInt8Ty(), builder_.CreateInBoundsGEP(builder_.getInt8Ty(), bytes, next_offset));
-    auto *is_c1 = builder_.CreateAnd(builder_.CreateICmpUGE(next_byte, builder_.getInt8(0x80)),
-        builder_.CreateICmpULE(next_byte, builder_.getInt8(0x9f)));
-    auto *escape_c1 = BasicBlock::Create(context_, "print.string.c1.escape", current_function_);
-    builder_.CreateCondBr(is_c1, escape_c1, raw);
-    builder_.SetInsertPoint(escape_c1);
-    emit_print_text("\\u{");
-    emit_print_number(builder_.CreateZExt(next_byte, builder_.getInt64Ty()), false, true);
-    emit_print_text("}");
-    builder_.CreateStore(next_offset, index);
-    builder_.CreateBr(advance);
-    builder_.SetInsertPoint(raw);
+    auto *is_printable = builder_.CreateAnd(builder_.CreateICmpUGE(byte, builder_.getInt8(32)),
+        builder_.CreateICmpULE(byte, builder_.getInt8(126)));
+    builder_.CreateCondBr(is_printable, printable, escaped);
+    builder_.SetInsertPoint(printable);
     emit_print_bytes(address, builder_.getInt64(1));
     builder_.CreateBr(advance);
-    builder_.SetInsertPoint(control);
-    emit_print_text("\\u{");
-    emit_print_number(builder_.CreateZExt(byte, builder_.getInt64Ty()), false, true);
-    emit_print_text("}");
+    builder_.SetInsertPoint(escaped);
+    const auto hex_digit = [&](Value *digit) {
+        return builder_.CreateSelect(builder_.CreateICmpULT(digit, builder_.getInt8(10)),
+            builder_.CreateAdd(digit, builder_.getInt8('0')),
+            builder_.CreateAdd(digit, builder_.getInt8('a' - 10)));
+    };
+    auto *high = builder_.CreateLShr(byte, builder_.getInt8(4));
+    auto *low = builder_.CreateAnd(byte, builder_.getInt8(0x0f));
+    auto *high_address = builder_.CreateInBoundsGEP(
+        hex_type, hex_buffer, { builder_.getInt32(0), builder_.getInt32(0) });
+    auto *low_address = builder_.CreateInBoundsGEP(
+        hex_type, hex_buffer, { builder_.getInt32(0), builder_.getInt32(1) });
+    builder_.CreateStore(hex_digit(high), high_address);
+    builder_.CreateStore(hex_digit(low), low_address);
+    emit_print_text("\\x");
+    emit_print_bytes(high_address, builder_.getInt64(2));
     builder_.CreateBr(advance);
     builder_.SetInsertPoint(advance);
     builder_.CreateStore(

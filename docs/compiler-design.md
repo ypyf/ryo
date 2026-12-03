@@ -1082,7 +1082,7 @@ The type checker validates each projection against the preceding type. `verify_h
 The parser owns a static table of operator spellings, syntactic contexts,
 syntax identities, and binary precedence. Unary, binary, and assignment
 parsing consume this table. AST operator nodes retain `SyntaxOperator` and
-source spans; names and literals retain their own source representations.
+source spans; names retain their spelling and literals carry their decoded values.
 
 Type checking maps syntax identities to `ScalarOperator`, shares operator
 classification across constraint collection and validation, and records checked
@@ -1094,6 +1094,19 @@ dereference have dedicated location semantics. Constant evaluation consumes enum
 HIR construction consumes checked operations or folded constants. MIR and LLVM
 consume semantic operation identities. Diagnostic rendering derives operator
 spelling from the semantic identity.
+
+#### String Literal Representation
+
+Lexical analysis validates and decodes string escapes once. String tokens
+retain both the source lexeme and the decoded byte sequence. The parser uses
+the decoded bytes for string expressions, import paths, and quoted test names;
+source spans retain the original spelling for diagnostics.
+
+AST string values, HIR string literals, and MIR string constants carry bytes
+without source delimiters, preserving embedded NULs and arbitrary high bytes.
+LLVM lowering emits those bytes into static storage and uses their byte length;
+it must not interpret source escapes. HIR debug dumps quote and escape decoded
+bytes for display.
 
 #### Short-Circuit Operators
 
