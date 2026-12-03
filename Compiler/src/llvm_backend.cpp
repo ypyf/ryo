@@ -153,7 +153,7 @@ LlvmBackendResult LlvmBackend::lower()
 }
 
 std::string LlvmBackend::dispatch_key(
-    TypeId effect, std::string_view operation, const std::vector<GenericArgument> &arguments) const
+    TypeId effect, std::string_view operation, const std::vector<GenericArgument> &arguments)
 {
     auto key = std::to_string(effect) + ":" + std::string(operation);
     for (const auto &argument : arguments)

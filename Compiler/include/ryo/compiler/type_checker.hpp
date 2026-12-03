@@ -333,8 +333,8 @@ private:
 
     [[nodiscard]] const TypeDecl *find_structure(const HIRType &type) const;
     [[nodiscard]] const TypeDecl *find_enum(const HIRType &type) const;
-    [[nodiscard]] const VariantDecl *find_variant(
-        const TypeDecl &enum_type, std::string_view name) const;
+    [[nodiscard]] static const VariantDecl *find_variant(
+        const TypeDecl &enum_type, std::string_view name);
     [[nodiscard]] HIRType named_type_with_arguments(
         const std::string &name, const std::vector<GenericArgument> &arguments) const;
     [[nodiscard]] HIRType substitute_payload(

@@ -603,7 +603,7 @@ struct CheckedEffectDispatch {
 
 class MirVerifier {
 public:
-    [[nodiscard]] MirVerificationResult verify(const MirProgram &program) const;
+    [[nodiscard]] static MirVerificationResult verify(const MirProgram &program);
 };
 
 [[nodiscard]] MirVerificationResult verify_mir_analysis(
@@ -611,7 +611,7 @@ public:
 
 class MirBuilder {
 public:
-    [[nodiscard]] MirProgram lower(const VerifiedHIR &verified) const;
+    [[nodiscard]] static MirProgram lower(const VerifiedHIR &verified);
 };
 
 struct HIRVerificationResult {

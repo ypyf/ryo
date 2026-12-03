@@ -477,7 +477,7 @@ void lower_test_declarations(std::vector<SourceFile> &sources, const std::vector
 
 } // namespace
 
-CompileResult Driver::compile(const CompileOptions &options) const
+CompileResult Driver::compile(const CompileOptions &options)
 {
     CompileResult result;
     std::error_code ec;
@@ -592,7 +592,7 @@ CompileResult Driver::compile(const CompileOptions &options) const
             std::ostringstream contents;
             contents << input.rdbuf();
             auto source_text = std::make_shared<const std::string>(contents.str());
-            const auto lexed = Lexer { }.lex(contents.str());
+            const auto lexed = Lexer::lex(contents.str());
             for (const auto &diagnostic : lexed.diagnostics)
                 result.diagnostics.push_back(
                     error(diagnostic.message, file, diagnostic.line, diagnostic.column));
@@ -856,7 +856,7 @@ CompileResult Driver::compile(const CompileOptions &options) const
     if (!result.diagnostics.empty() || hir_verification.verified == nullptr)
         return result;
 
-    auto mir = MirBuilder { }.lower(*hir_verification.verified);
+    auto mir = MirBuilder::lower(*hir_verification.verified);
     if (options.test_mode) {
         const auto base = std::filesystem::current_path(ec);
         if (ec) {
@@ -902,7 +902,7 @@ CompileResult Driver::compile(const CompileOptions &options) const
                   result.error_dump += dump_mir(mir, MirDumpStage::Initial, function, phase);
           };
     emit_stage(MirDumpStage::Initial);
-    const auto mir_verification = MirVerifier { }.verify(mir);
+    const auto mir_verification = MirVerifier::verify(mir);
     for (const auto &diagnostic : mir_verification.diagnostics) {
         result.diagnostics.push_back(
             located_diagnostic(diagnostic.message, diagnostic.span, diagnostic.related_origins));
@@ -932,7 +932,7 @@ CompileResult Driver::compile(const CompileOptions &options) const
         return result;
     }
 
-    const auto concrete_verification = MirVerifier { }.verify(mir);
+    const auto concrete_verification = MirVerifier::verify(mir);
     for (const auto &diagnostic : concrete_verification.diagnostics) {
         result.diagnostics.push_back(
             located_diagnostic(diagnostic.message, diagnostic.span, diagnostic.related_origins));
@@ -947,7 +947,7 @@ CompileResult Driver::compile(const CompileOptions &options) const
     }
 
     simplify_mir_effects(mir);
-    const auto simplified = MirVerifier { }.verify(mir);
+    const auto simplified = MirVerifier::verify(mir);
     for (const auto &diagnostic : simplified.diagnostics)
         result.diagnostics.push_back(
             located_diagnostic(diagnostic.message, diagnostic.span, diagnostic.related_origins));
@@ -962,7 +962,7 @@ CompileResult Driver::compile(const CompileOptions &options) const
     for (const auto &diagnostic : prepared_analysis.diagnostics)
         result.diagnostics.push_back(
             located_diagnostic(diagnostic.message, diagnostic.span, diagnostic.related_origins));
-    const auto analyzed_verification = MirVerifier { }.verify(mir);
+    const auto analyzed_verification = MirVerifier::verify(mir);
     for (const auto &diagnostic : analyzed_verification.diagnostics) {
         result.diagnostics.push_back(
             located_diagnostic(diagnostic.message, diagnostic.span, diagnostic.related_origins));

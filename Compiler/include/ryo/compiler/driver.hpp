@@ -65,7 +65,7 @@ struct CompileResult {
 
 class Driver {
 public:
-    [[nodiscard]] CompileResult compile(const CompileOptions &options) const;
+    [[nodiscard]] static CompileResult compile(const CompileOptions &options);
 };
 
 } // namespace ryo::compiler
