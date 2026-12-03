@@ -30,7 +30,7 @@ public:
     TypeConstraints constraints;
     ConstantSolver constants;
 
-    [[nodiscard]] TypeId resolve(TypeId type) const;
+    [[nodiscard]] TypeId resolve(TypeId id) const;
     void bind(TypeId variable, TypeId type);
     void solve_constants();
 

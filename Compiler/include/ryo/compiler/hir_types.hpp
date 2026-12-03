@@ -123,7 +123,7 @@ public:
     }
     TypeSubstitution(HIRTypeTable &types, const std::vector<SymbolId> &parameters,
         const std::vector<GenericArgument> &arguments);
-    TypeId apply(TypeId id);
+    TypeId apply(TypeId source);
     HIRType apply(const HIRType &type);
     ConstantExpression constant(const ConstantExpression &expression);
 

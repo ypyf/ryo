@@ -1,0 +1,5 @@
+test { eval x = 1; var x = 2; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "duplicate local name"

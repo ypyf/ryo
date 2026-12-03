@@ -571,7 +571,9 @@ after substitution rather than inverted to infer their operands. Compatibility
 equations permit pointer-to-array to slice conversion when the expected type
 is a slice; equality equations do not imply that conversion.
 
-`constant_evaluator` owns compile-time arithmetic and Boolean evaluation.
+`constant_evaluator` evaluates semantic `ConstantExpression` records for integer,
+Boolean, and string values. It consumes resolved operators and decoded bytes;
+it does not traverse source expressions.
 Checked expressions carry resolved `ScalarOperator` values and integer-domain
 information. Contextual conversion checks representability; explicit integer
 conversion truncates. Substitution preserves the domain of an argument's
@@ -866,8 +868,8 @@ expression:
 Local(name=x, type=T, initializer=expression)
 ```
 
-The checker supplies `T`, applying the default integer type `i32` when no
-context selects another type under [Integer Constants](integer-constants.md).
+The checker supplies `T`, applying category-specific constant defaulting when
+no context selects a type under [Constants](constants.md).
 HIR construction inserts a Read if the initializer is a location.
 The parser records the written declaration; type checking supplies its type.
 
@@ -1095,12 +1097,52 @@ HIR construction consumes checked operations or folded constants. MIR and LLVM
 consume semantic operation identities. Diagnostic rendering derives operator
 spelling from the semantic identity.
 
+#### Compile-time Value Bindings
+
+The parser retains each `eval` declaration's name, optional type annotation,
+initializer, and source span. Name resolution binds local references in lexical
+order and module-level references after declaration collection. An imported
+binding retains its declaration identity.
+
+Type checking validates constant initializers and their dependency graph,
+rejects cycles, and records the constant category, value or symbolic expression,
+and optional concrete type in compilation-owned facts. Untyped bindings are
+not defaulted at declaration; their uses are checked independently. Generic
+bindings retain substitution obligations with the enclosing generic body.
+
+`CheckedExpressions` caches each source expression's constant candidate and
+records its validated constant separately from its contextual runtime type.
+Constraint collection and validation consume the same candidate; HIR consumes
+only the validated result. Integer domains and typed Boolean/string markers
+survive folding and substitution. Local environments distinguish runtime
+locations from compile-time bindings.
+
+Module bindings are resolved once per declaration with active-dependency cycle
+checks. Layout operands and annotations undergo ordinary type validation even
+when their values are folded. Array length queries encountered during signature
+binding retain a shared deferred constant node until declaration types are
+available. The checker typechecks each query operand without evaluating it,
+resolves query dependencies, and rejects cycles before lowering. Constant
+substitution removes resolved deferred nodes. Generic-dependent values retain
+their symbolic expression and validity obligations until specialization.
+
+HIR construction consumes resolved binding references and checked constants.
+An `eval` declaration creates no runtime local slot, initializer instruction,
+or effect requirement. Concrete constant values flow through the ordinary
+constant lowering path; symbolic constants are resolved during specialization.
+
 #### String Literal Representation
 
 Lexical analysis validates and decodes string escapes once. String tokens
 retain both the source lexeme and the decoded byte sequence. The parser uses
 the decoded bytes for string expressions, import paths, and quoted test names;
 source spans retain the original spelling for diagnostics.
+
+Type checking owns constant categories, constant evaluation, contextual typing,
+and defaulting under [Constants](constants.md). Decoding does not select a
+primitive type. Untyped categories are checking facts rather than runtime types;
+HIR construction consumes resolved types and constant values. LLVM must not
+choose defaults or evaluate source-level constant expressions.
 
 AST string values, HIR string literals, and MIR string constants carry bytes
 without source delimiters, preserving embedded NULs and arbitrary high bytes.

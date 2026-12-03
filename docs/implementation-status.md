@@ -127,6 +127,7 @@ unimplemented.
 The verifier does not yet prove every enum payload guard or independently
 establish complete continuation liveness; current frame generation retains
 storage conservatively.
+
 The provisional `string` design is recorded separately and is not a stable ABI
 commitment. These gaps must not be read as conformance established by the
 storage and verifier checks listed above.

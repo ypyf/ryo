@@ -1,0 +1,7 @@
+eval N = values().len;
+func values() [N]u8 { var v [N]u8; return v; }
+test {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "cyclic constant query dependency"

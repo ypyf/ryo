@@ -1,4 +1,4 @@
-#include <ryo/compiler/constant_evaluator.hpp>
+#include <ryo/compiler/constant_expression.hpp>
 
 namespace ryo::compiler {
 
@@ -58,6 +58,16 @@ std::optional<CompileTimeValue> evaluate_operator(
         if (operation == ScalarOperator::GreaterEqual)
             return *a >= *b;
     }
+    const auto *text_left = std::get_if<std::string>(&left);
+    const auto *text_right = std::get_if<std::string>(&right);
+    if (text_left && text_right) {
+        if (operation == ScalarOperator::Add)
+            return *text_left + *text_right;
+        if (operation == ScalarOperator::Equal)
+            return *text_left == *text_right;
+        if (operation == ScalarOperator::NotEqual)
+            return *text_left != *text_right;
+    }
     const auto *x = std::get_if<bool>(&left);
     const auto *y = std::get_if<bool>(&right);
     if (x != nullptr && y != nullptr) {
@@ -76,6 +86,8 @@ std::optional<CompileTimeValue> evaluate_operator(
 
 std::optional<CompileTimeValue> evaluate(const ConstantExpression &expression)
 {
+    if (expression.kind == ConstantExpression::Kind::Deferred)
+        return evaluate(*expression.left);
     if (expression.kind == ConstantExpression::Kind::Integer) {
         if (expression.integer_type
             && !(expression.integer_type->is_signed
@@ -84,6 +96,8 @@ std::optional<CompileTimeValue> evaluate(const ConstantExpression &expression)
             return std::nullopt;
         return expression.integer;
     }
+    if (expression.kind == ConstantExpression::Kind::String)
+        return expression.bytes;
     if (expression.kind == ConstantExpression::Kind::Boolean)
         return expression.boolean;
     if (expression.kind == ConstantExpression::Kind::Parameter
@@ -140,36 +154,6 @@ std::optional<CompileTimeValue> evaluate(const ConstantExpression &expression)
     }
     return right.has_value() ? normalize(evaluate_operator(expression.operation, *left, *right))
                              : std::nullopt;
-}
-
-std::optional<CompileTimeValue> evaluate(const Expr &expression)
-{
-    if (expression.kind == Expr::Kind::Integer)
-        return expression.integer_value
-            ? std::optional<CompileTimeValue> { *expression.integer_value }
-            : std::nullopt;
-    if (expression.kind == Expr::Kind::Boolean)
-        return expression.value == "true";
-    if (expression.kind != Expr::Kind::Unary && expression.kind != Expr::Kind::Binary)
-        return std::nullopt;
-    if (expression.children.empty())
-        return std::nullopt;
-    const auto left = evaluate(*expression.children[0]);
-    if (!left)
-        return std::nullopt;
-    const auto operation = resolve_scalar_operator(expression.syntax_operator);
-    if (expression.kind == Expr::Kind::Unary)
-        return evaluate_operator(operation, *left, *left);
-    if (const auto *boolean = std::get_if<bool>(&*left)) {
-        if (operation == ScalarOperator::LogicalAnd && !*boolean)
-            return false;
-        if (operation == ScalarOperator::LogicalOr && *boolean)
-            return true;
-    }
-    if (expression.children.size() != 2)
-        return std::nullopt;
-    const auto right = evaluate(*expression.children[1]);
-    return right ? evaluate_operator(operation, *left, *right) : std::nullopt;
 }
 
 } // namespace ryo::compiler

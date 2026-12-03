@@ -1,0 +1,7 @@
+eval x = 1;
+func x() {}
+test {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "duplicate top-level declaration"

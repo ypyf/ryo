@@ -1,0 +1,5 @@
+test { eval x = 1; x = 2; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "assignment target is not a location"

@@ -26,8 +26,9 @@ false;
 "hello";
 ```
 
-The literal's type and validity are determined after name resolution and
-semantic checking.
+Literals initially have the untyped categories defined in
+[Constants](constants.md). Contextual typing and defaulting select their
+concrete primitive types during semantic checking.
 
 ## 2. Language Semantics
 
@@ -55,7 +56,7 @@ definition. No integer primitive is an alias of another integer primitive.
 
 Integer literal categories, contextual typing, constant evaluation, defaulting,
 and conversion from untyped values are specified in
-[Integer Constants](integer-constants.md).
+[Constants](constants.md).
 
 For an integer type with width `N`, addition, subtraction, and multiplication
 produce the unique result modulo `2^N`. Signed results use the corresponding
@@ -111,12 +112,12 @@ when a particular operand's value would fit in a smaller type. An expected
 result type may receive a lossless conversion of the result; it does not
 change the operation's common type or overflow width.
 
-Untyped operands first follow [Integer Constants](integer-constants.md).
+Untyped operands first follow [Constants](constants.md).
 Shifts use the separate rule below.
 
 Shift result typing and runtime behavior follow the left operand's integer
 type. Constant shift counts and untyped operands follow
-[Integer Constants](integer-constants.md). A negative runtime shift count
+[Constants](constants.md). A negative runtime shift count
 invokes `panic()`. A shift count greater than or equal to the operand width is
 permitted and produces the result specified below.
 

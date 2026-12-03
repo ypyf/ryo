@@ -1,0 +1,7 @@
+eval N = [2]u8{1}.len;
+type A = [N]u8;
+test {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "constant arguments or array lengths do not match"

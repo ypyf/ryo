@@ -1,0 +1,6 @@
+eval large = 2147483648;
+test { var x = large; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "integer constant is out of range"

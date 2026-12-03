@@ -1,0 +1,114 @@
+import "std/testing";
+
+eval later = first + 1;
+eval first = 100;
+eval wide = 18446744073709551616;
+eval text = "hello" + " world";
+eval truth = wide > 1 && text == "hello world";
+
+func identity[T](value T) T { return value; }
+func array[N: usize, B: bool]() usize {
+    eval length = N + 1;
+    eval selected = B && truth;
+    var values [length]u8;
+    if selected { return values.len; }
+    return 0;
+}
+func size[T](value T) usize {
+    eval width = sizeof(T);
+    return width;
+}
+
+test "eval bindings preserve categories and types" {
+    eval a = later;
+    var small u8 = a;
+    var large i64 = a;
+    testing.expect_eq(101, small);
+    testing.expect_eq(101, large);
+    testing.expect_eq(4, size(identity(a)));
+    eval typed = u8(255);
+    eval wrapped = typed + 1;
+    testing.expect_eq(0, wrapped);
+    testing.expect_eq(1, size(identity(wrapped)));
+    eval converted = u8(256);
+    testing.expect_eq(0, converted);
+    eval typed_again u64 = small_constant;
+    testing.expect_eq(100, typed_again);
+    eval large_exact = wide + 1;
+    testing.expect(large_exact > wide);
+    testing.expect(truth);
+    testing.expect_eq("hello world!", text + "!");
+    testing.expect_eq(17, array[16, truth]());
+    testing.expect_eq(8, size(i64(0)));
+}
+eval small_constant = 100;
+
+test "local eval bindings have lexical scope" {
+    eval number = 1;
+    {
+        eval number = number + 1;
+        testing.expect_eq(2, number);
+        var number_copy = number;
+        number_copy += 1;
+        testing.expect_eq(3, number_copy);
+    }
+    testing.expect_eq(1, number);
+    eval flag = !false;
+    eval bytes = "a" + "\0" + "\xff";
+    testing.expect(flag);
+    testing.expect_eq("a\0\xff", bytes);
+    testing.expect(true || (1 / 0 == 0));
+    testing.expect(!(false && (1 / 0 == 0)));
+}
+
+
+type Flag = bool;
+type Text = string;
+eval enabled Flag = true;
+eval prefix Text = "hello";
+eval array_length = make_array().len;
+type Bytes = [array_length]u8;
+eval literal_length = [_]u8{1, 2, 3}.len;
+type ThreeBytes = [literal_length]u8;
+
+func make_array() [3]u8 { panic(); }
+func runtime_array(calls *i32) [3]u8 {
+    *calls += 1;
+    return [3]u8{1, 2, 3};
+}
+
+test "typed bindings and unevaluated length queries" {
+    testing.expect(enabled);
+    testing.expect_eq("hello!", prefix + "!");
+    testing.expect_eq(3, sizeof(Bytes));
+    testing.expect_eq(3, sizeof(ThreeBytes));
+    var calls = 0;
+    eval length = runtime_array(&calls).len;
+    testing.expect_eq(3, length);
+    testing.expect_eq(0, calls);
+    testing.expect_eq(3, runtime_array(&calls).len);
+    testing.expect_eq(1, calls);
+}
+
+type Read effect { number() i64; }
+type Base struct {}
+type Adjust struct {}
+effect Read for Base {
+    func number(self Base) i64 {
+        eval base = first;
+        return base;
+    }
+}
+effect Read for Adjust {
+    control number(self Adjust) {
+        eval delta = later - first;
+        eval suffix string = "a" + "b";
+        testing.expect_eq("ab", suffix);
+        return resume(Read.number() + delta);
+    }
+}
+test "eval bindings in handler dispatch bodies" {
+    testing.expect_eq(100, Read.number() with Base{});
+    testing.expect_eq(101, (Read.number() with Adjust{}) with Base{});
+    testing.expect_eq(102, ((Read.number() with Adjust{}) with Adjust{}) with Base{});
+}

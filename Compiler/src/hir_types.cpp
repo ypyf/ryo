@@ -288,6 +288,10 @@ HIRType TypeSubstitution::apply(const HIRType &type)
 
 ConstantExpression TypeSubstitution::constant(const ConstantExpression &expression)
 {
+    if (expression.kind == ConstantExpression::Kind::Deferred)
+        return expression.left->kind == ConstantExpression::Kind::Invalid
+            ? expression
+            : constant(*expression.left);
     auto result = expression;
     if (result.kind == ConstantExpression::Kind::Parameter)
         return ryo::compiler::substitute_constant(result, bindings_.constants);

@@ -2,8 +2,8 @@
 
 This document specifies Ryo type representation, inference, generic
 constraints, compatibility, and type errors. Accepted type syntax is defined
-in [Syntax](syntax.md). Integer literal categories, contextual typing, and
-defaulting are specified in [Integer Constants](integer-constants.md).
+in [Syntax](syntax.md). Constant categories, contextual typing, and
+defaulting are specified in [Constants](constants.md).
 Numeric ranges and conversions are detailed in
 [Primitive Types](primitive-types.md); fixed-size arrays are defined in
 [Fixed-Size Arrays](fixed-arrays.md); pointer and slice rules are in
@@ -133,15 +133,21 @@ Each construction needs additional context or a complete explicit argument
 list, such as `Variant[string, bool].First("hello")`. Separate statements do
 not share inference variables.
 
-Integer literal typing, exact constant evaluation, contextual conversion,
-generic inference, and defaulting to `i32` follow
-[Integer Constants](integer-constants.md). Integer primitive ranges and
+Integer, Boolean, and string literal typing, constant evaluation, contextual
+conversion, generic inference, and category-specific defaulting follow
+[Constants](constants.md). Integer primitive ranges and
 runtime conversions follow [Primitive Types](primitive-types.md).
 
 An untyped literal can participate in inference for a call, but it cannot make
 a rigid type parameter concrete inside a generic declaration. Rigid
 parameters are resolved only by a concrete instantiation and its propagated
 constraints.
+
+Compile-time value bindings use `eval`. Their scope, constant requirements,
+and per-use contextual typing are defined in
+[Constants](constants.md#compile-time-value-bindings). An untyped binding has a
+constant category rather than a runtime type; a typed binding retains its
+concrete type at every reference.
 
 ### Inference variables
 
@@ -172,11 +178,11 @@ and every parameter must be uniquely determined. An explicit argument list
 supplies the complete ordered list and is checked against the same signature
 requirements. Partial explicit argument lists are not defined.
 
-An untyped integer argument contributes an exact-value requirement. Other
+An untyped constant argument contributes its category and exact value. Other
 arguments, the expected result, and propagated generic constraints may select
-its concrete type. Conflicting types are an error. Once all available
-signature information is solved, a still-unconstrained integer expression
-defaults to `i32` as specified in [Integer Constants](integer-constants.md).
+an admissible concrete type. Conflicting types are an error. After signature
+inference, constants that still need a type use the category-specific defaults
+in [Constants](constants.md).
 A type or value parameter left undetermined after literal defaulting and all
 signature inference equations remains an inference error.
 
@@ -389,12 +395,14 @@ to resolve successfully before its dependent requirements can be satisfied.
 
 Diagnostics for `NoCommonType` identify the incompatible operand types and the
 source operation that introduced the computation, including when a generic
-substitution exposes the failure. For example, `string + bool` fails with
-`NoCommonType(string, bool)`, whereas `string + string` resolves its common
+substitution exposes the failure. For example, `string - bool` fails with
+`NoCommonType(string, bool)`, whereas `string - string` resolves its common
 type to `string` and then fails `Integer(string)`. Both programs are invalid
 for distinct reasons.
 
-Arithmetic generates `Integer(Common(A, B))`; equality generates
+String constant concatenation follows [Constants](constants.md) and is resolved
+during constant evaluation. For typed runtime operands, arithmetic generates
+`Integer(Common(A, B))`; equality generates
 `EqualityComparable(Common(A, B))`. Ordering also requires an integer common
 type. Operand conversions target this common type. A surrounding value
 boundary can additionally generate `Convertible(Common(A, B), R)`. Each
@@ -409,7 +417,7 @@ so it is rejected even though `T` and `E` are still generic.
 
 An untyped integer constant does not add a separate persistent constraint
 form. Its type is solved with the expression's equations under
-[Integer Constants](integer-constants.md). If its required type remains a
+[Constants](constants.md). If its required type remains a
 rigid parameter in a generic body, the ordinary `Integer(T)` constraint is
 recorded and propagated; each concrete instance must satisfy that constraint
 and the constant's representability check. An unconstrained constant defaults
@@ -520,7 +528,7 @@ Matching types may generate these obligations:
 | `Representable(N, I)` | A value is supplied or inferred for a parameter declared with integer type `I`. | The value is representable in `I`. |
 | `BooleanEqual(A, B)` | Type matching requires corresponding Boolean generic arguments to agree, and at least one is symbolic. | Both expressions evaluate to the same Boolean value after substitution. |
 | `ValidArrayLength(N, T)` | An array type `[N]T` is formed. | `N` and the complete array layout satisfy [Fixed-Size Arrays](fixed-arrays.md). |
-| `ConstantExpressionDefined(E)` | A type-level integer or Boolean expression, or a layout query, depends on a symbolic parameter. | After substitution, `E` satisfies [Integer Constants](integer-constants.md) and the relevant type or layout rules. |
+| `ConstantExpressionDefined(E)` | A type-level integer or Boolean expression, or a layout query, depends on a symbolic parameter. | After substitution, `E` satisfies [Constants](constants.md) and the relevant type or layout rules. |
 
 A direct unknown parameter matched with a known value determines that
 parameter. A compound expression is not algebraically inverted; its equality
@@ -579,7 +587,9 @@ form may supply its base as the first argument and take its address only when
 the method's first parameter and the base permit it. Full method lookup and
 explicit interface-instance rules are defined in [Interfaces](interfaces.md).
 
-Equality operators use the common integer type for integer operands and
+Constant expressions first follow the category and contextual typing rules in
+[Constants](constants.md). For typed operands, equality operators use the
+common integer type for integer operands and
 require equivalent types for other operands. `==` and `!=` also require an equality-capable type; slices and
 function values are rejected. Arrays are equality-capable when their element
 type is equality-capable. Structures require every field type to be

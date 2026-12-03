@@ -1,0 +1,7 @@
+eval a = b;
+eval b = a;
+test {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "cyclic eval dependency"

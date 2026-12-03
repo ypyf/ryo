@@ -1,0 +1,6 @@
+import "values";
+test { eval x = values.Secret; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "private eval binding cannot be referenced"

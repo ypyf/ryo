@@ -1,0 +1,24 @@
+import "std/testing";
+import "values";
+import { Number, Message, Enabled, Size } from "values";
+import { Number as Again } from "values";
+func check[N: usize, B: bool]() usize { if B { return N; } return 0; }
+test "imports preserve constant binding identity and category" {
+    eval byte = values.Byte(257);
+    eval generic_byte = values.Scalar[u8](258);
+    testing.expect_eq(1, byte);
+    testing.expect_eq(2, generic_byte);
+    var small u8 = Number;
+    var wide i64 = values.Number;
+    testing.expect_eq(101, small);
+    testing.expect_eq(101, wide);
+    testing.expect_eq(Number, Again);
+    testing.expect_eq("hello world!", Message + "!");
+    testing.expect_eq(101, check[Number, Enabled]());
+    testing.expect_eq(8, Size);
+    var buffer [Number]u8;
+    testing.expect_eq(101, buffer.len);
+    eval Number = 5;
+    testing.expect_eq(5, Number);
+    testing.expect_eq(101, values.Number);
+}

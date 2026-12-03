@@ -1,0 +1,5 @@
+test { var x = 1; eval y = x; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "eval initializer must be a constant expression"
