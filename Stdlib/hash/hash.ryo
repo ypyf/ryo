@@ -4,7 +4,7 @@ type Hasher interface {
 }
 
 type Hash interface {
-    hash[H: Hasher](*self, state *H);
+    hash[H: Hasher](*const self, state *H);
 }
 
 type DefaultHasher struct {
@@ -30,7 +30,7 @@ instance Hasher for DefaultHasher {
 }
 
 instance Hash for bool {
-    func hash[H: Hasher](self *Self, state *H) {
+    func hash[H: Hasher](self *const Self, state *H) {
         var byte u8 = 0;
         if *self {
             byte = 1;
@@ -40,33 +40,33 @@ instance Hash for bool {
 }
 
 instance Hash for i8 {
-    func hash[H: Hasher](self *Self, state *H) {
+    func hash[H: Hasher](self *const Self, state *H) {
         state.write(&[_]u8{u8(*self)});
     }
 }
 
 instance Hash for u8 {
-    func hash[H: Hasher](self *Self, state *H) {
+    func hash[H: Hasher](self *const Self, state *H) {
         state.write(&[_]u8{*self});
     }
 }
 
 instance Hash for i16 {
-    func hash[H: Hasher](self *Self, state *H) {
+    func hash[H: Hasher](self *const Self, state *H) {
         bits := u16(*self);
         state.write(&[_]u8{u8(bits), u8(bits >> 8)});
     }
 }
 
 instance Hash for u16 {
-    func hash[H: Hasher](self *Self, state *H) {
+    func hash[H: Hasher](self *const Self, state *H) {
         bits := *self;
         state.write(&[_]u8{u8(bits), u8(bits >> 8)});
     }
 }
 
 instance Hash for i32 {
-    func hash[H: Hasher](self *Self, state *H) {
+    func hash[H: Hasher](self *const Self, state *H) {
         bits := u32(*self);
         state.write(&[_]u8{
             u8(bits), u8(bits >> 8), u8(bits >> 16), u8(bits >> 24),
@@ -75,7 +75,7 @@ instance Hash for i32 {
 }
 
 instance Hash for u32 {
-    func hash[H: Hasher](self *Self, state *H) {
+    func hash[H: Hasher](self *const Self, state *H) {
         bits := *self;
         state.write(&[_]u8{
             u8(bits), u8(bits >> 8), u8(bits >> 16), u8(bits >> 24),
@@ -84,7 +84,7 @@ instance Hash for u32 {
 }
 
 instance Hash for i64 {
-    func hash[H: Hasher](self *Self, state *H) {
+    func hash[H: Hasher](self *const Self, state *H) {
         bits := u64(*self);
         state.write(&[_]u8{
             u8(bits), u8(bits >> 8), u8(bits >> 16), u8(bits >> 24),
@@ -94,7 +94,7 @@ instance Hash for i64 {
 }
 
 instance Hash for u64 {
-    func hash[H: Hasher](self *Self, state *H) {
+    func hash[H: Hasher](self *const Self, state *H) {
         bits := *self;
         state.write(&[_]u8{
             u8(bits), u8(bits >> 8), u8(bits >> 16), u8(bits >> 24),
@@ -104,7 +104,7 @@ instance Hash for u64 {
 }
 
 instance Hash for isize {
-    func hash[H: Hasher](self *Self, state *H) {
+    func hash[H: Hasher](self *const Self, state *H) {
         var bits u64 = u64(*self);
         var bytes [8]u8;
         var index usize = 0;
@@ -118,7 +118,7 @@ instance Hash for isize {
 }
 
 instance Hash for usize {
-    func hash[H: Hasher](self *Self, state *H) {
+    func hash[H: Hasher](self *const Self, state *H) {
         var bits u64 = u64(*self);
         var bytes [8]u8;
         var index usize = 0;
