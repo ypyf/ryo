@@ -2,7 +2,7 @@ find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
 add_test(NAME RyoTestRunner COMMAND Python3::Interpreter
     "${CMAKE_CURRENT_SOURCE_DIR}/test_runner.py")
 
-add_executable(RyoInternalTest main.cpp internal_test.cpp)
+add_executable(RyoInternalTest main.cpp internal_test.cpp runtime_test.cpp)
 target_link_libraries(RyoInternalTest PRIVATE project_options compiler::compiler)
 target_compile_definitions(RyoInternalTest PRIVATE
     RYO_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")

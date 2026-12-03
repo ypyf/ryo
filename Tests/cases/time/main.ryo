@@ -1,0 +1,77 @@
+import "std/time";
+import "std/random";
+import "std/testing";
+
+type FixedTime struct { nanos i64 }
+effect time.WallClock for FixedTime {
+    func now(self Self) time.Timestamp {
+        return time.Timestamp.from_unix_nanos(self.nanos);
+    }
+}
+
+func seed() u64 uses [time.WallClock] {
+    timestamp := time.WallClock.now();
+    return u64(timestamp.unix_nanos());
+}
+
+func round_trip(nanos i64) i64 uses [] {
+    timestamp := time.Timestamp.from_unix_nanos(nanos);
+    return timestamp.unix_nanos();
+}
+
+test "timestamp conversion preserves the full signed range without a clock" {
+    testing.expect_eq(0, round_trip(0));
+    testing.expect_eq(-1, round_trip(-1));
+    testing.expect_eq(-9223372036854775808, round_trip(-9223372036854775808));
+    testing.expect_eq(9223372036854775807, round_trip(9223372036854775807));
+}
+
+type CountingClock struct { calls i64 }
+effect time.WallClock for CountingClock {
+    func now(self *Self) time.Timestamp {
+        self.calls += 1;
+        return time.Timestamp.from_unix_nanos(self.calls);
+    }
+}
+
+test "captured timestamps outlive installation and never read the clock again" {
+    clock := CountingClock{calls: 0};
+    first := time.WallClock.now() with clock;
+    copy := first;
+    second := time.WallClock.now() with clock;
+    testing.expect_eq(1, first.unix_nanos());
+    testing.expect_eq(1, first.unix_nanos());
+    testing.expect_eq(1, copy.unix_nanos());
+    testing.expect_eq(2, second.unix_nanos());
+    testing.expect_eq(2, clock.calls);
+}
+
+test "wall clocks support epoch and pre-epoch seeds" {
+    testing.expect_eq(0, seed() with FixedTime{nanos: 0});
+    testing.expect_eq(~u64(0), seed() with FixedTime{nanos: -1});
+    testing.expect_eq(42, seed() with FixedTime{nanos: 42});
+}
+
+test "a fixed clock reproduces the random sequence" {
+    first := random.SplitMix64.new(seed() with FixedTime{nanos: 123});
+    second := random.SplitMix64.new(123);
+    var index usize = 0;
+    while index < 8 {
+        testing.expect_eq(random.Random.next_u64() with first,
+            random.Random.next_u64() with second);
+        index += 1;
+    }
+}
+
+test "system time supplies nanosecond Unix seeds" {
+    timestamp := time.WallClock.now() with time.SystemTime{};
+    nanos := timestamp.unix_nanos();
+    // Broad bounds detect seconds/milliseconds or a foreign epoch. No
+    // monotonicity or distinctness is required of successive wall-clock reads.
+    testing.expect(nanos >= 1577836800000000000); // 2020-01-01
+    testing.expect(nanos < 4102444800000000000); // 2100-01-01
+    first := random.SplitMix64.new(u64(nanos));
+    second := random.SplitMix64.new(u64(nanos));
+    testing.expect_eq(random.Random.next_u64() with first,
+        random.Random.next_u64() with second);
+}

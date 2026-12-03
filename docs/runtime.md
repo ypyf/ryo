@@ -2,8 +2,8 @@
 
 The Ryo runtime is the small platform-dependent support library linked into
 executables produced by the compiler. It provides process termination,
-allocation, release, and standard-output primitives. It does not implement
-source-level type checking, value semantics, or automatic cleanup.
+allocation, release, wall-clock time, and standard-output primitives. It does
+not implement source-level type checking, value semantics, or automatic cleanup.
 
 ## ABI
 
@@ -14,10 +14,11 @@ ryo_alloc(byte_count: u64, alignment: u64) -> ptr
 ryo_release(pointer: ptr) -> ()
 ryo_panic_abort() -> Never
 ryo_write_stdout(bytes: ptr, length: u64) -> bool
+ryo_time_unix_nanos() -> i64
 ```
 
-`u64` is an unsigned 64-bit integer. `ptr` is a target native pointer. `Never`
-indicates a function that does not return. These symbols are compiler-runtime
+`u64` and `i64` are unsigned and signed 64-bit integers. `ptr` is a target native
+pointer. `Never` indicates a function that does not return. These symbols are compiler-runtime
 interfaces with a version-specific ABI. Source and standard-library code may
 refer to native symbols through matching `extern func` declarations, as defined
 in [External Functions](external-functions.md). The compiler also emits calls
@@ -72,6 +73,45 @@ the target output API. It returns `true` only when the complete requested
 length is written by that attempt. It returns `false` for an interrupted,
 partial, or failed write. Bytes written before a partial or failed write remain
 observable. The function does not retry and does not append a terminator.
+
+## Wall-Clock Time
+
+`ryo_time_unix_nanos` reads the platform's wall clock and returns nanoseconds
+since the Unix epoch:
+
+| Target | Native interface | Conversion |
+| --- | --- | --- |
+| macOS, Linux | `clock_gettime(CLOCK_REALTIME)` | Unix seconds and nanoseconds. |
+| Windows | `GetSystemTimeAsFileTime` | Unsigned 100-nanosecond ticks since 1601-01-01; subtract the 11,644,473,600-second epoch offset. |
+
+The macOS interface is available within the project's macOS 15 deployment
+target. Linux requires a libc providing `clock_gettime` without a separate
+`librt` dependency, such as glibc 2.17 or later or musl. The Windows interface
+is supplied by Kernel32 and requires no high-resolution clock API. Its
+100-nanosecond representation does not imply 100-nanosecond clock resolution.
+An unavailable native declaration or symbol is a build or link error.
+
+The conversion checks the full signed 64-bit range, including negative timestamps,
+before performing arithmetic that could overflow. A failed clock read,
+invalid subsecond value, or unrepresentable result terminates the process
+immediately, with the same cleanup behavior as `ryo_panic_abort`.
+
+The operation performs no heap allocation and guarantees neither monotonicity
+nor nanosecond resolution. The `std/time` implementation of `WallClock.now()`
+for `SystemTime` calls this symbol through a private external declaration and
+wraps its result in a `Timestamp`. Extracting nanoseconds from that value makes
+no native call. The compiler needs no time-specific intrinsic or dispatch rule.
+
+## C++ Dependencies
+
+The runtime is compiled as C++ with exceptions and RTTI disabled and exposes
+only C ABI functions. C++ types and inline facilities such as
+`std::numeric_limits` and `std::optional` may be used internally; they must not
+introduce C++ standard-library linkage, dynamic initialization, implicit heap
+allocation, or exception handling. Native dependencies are supplied by the
+target C runtime and operating-system libraries. The runtime must link through
+the C compiler driver without libc++ or libstdc++ at every supported
+optimization level.
 
 ## Build And Link
 
