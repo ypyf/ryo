@@ -1,0 +1,25 @@
+test {
+    '';
+    'ab';
+    'é';
+    '\uD800';
+    '\U00110000';
+    '\Uffffffff';
+    '\x1';
+    '\u123';
+    '\U1234567';
+    '\xGG';
+    '\q';
+    '\x410';
+    'unclosed
+}
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 13
+// STDERR-CONTAINS: "character literal must contain exactly one Unicode scalar value"
+// STDERR-CONTAINS: "character literal requires a Unicode scalar value"
+// STDERR-CONTAINS: "character escape has an incorrect number of hexadecimal digits"
+// STDERR-CONTAINS: "invalid hexadecimal digit in character escape"
+// STDERR-CONTAINS: "unsupported character escape"
+// STDERR-CONTAINS: "unterminated character literal"

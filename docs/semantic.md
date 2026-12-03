@@ -135,8 +135,8 @@ Each construction needs additional context or a complete explicit argument
 list, such as `Variant[[]const u8, bool].First("hello")`. Separate statements do
 not share inference variables.
 
-Integer, Boolean, and string literal typing, constant evaluation, contextual
-conversion, generic inference, and category-specific defaulting follow
+Integer, character, Boolean, and string literal typing, constant evaluation,
+contextual conversion, generic inference, and category-specific defaulting follow
 [Constants](constants.md). Integer primitive ranges and
 runtime conversions follow [Primitive Types](primitive-types.md).
 
@@ -581,7 +581,7 @@ instance to a different element type. Distinct newtypes retain their nominal
 identity. A pointer to a fixed-size array has the specific implicit conversion
 to a slice defined in [Pointers and Slices](pointers-and-slices.md). Explicit
 conversions follow [Primitive Types](primitive-types.md) and
-[Pointers and Slices](pointers-and-slices.md). Integer literals and `Never`
+[Pointers and Slices](pointers-and-slices.md). Untyped constants and `Never`
 follow their specific contextual rules above.
 
 For ordinary calls, each argument must be compatible with the corresponding
