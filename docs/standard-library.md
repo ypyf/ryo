@@ -60,7 +60,7 @@ This module exports the `Hash` and `Hasher` interfaces and the concrete
 ```ryo
 type Hasher interface {
     finish(*self) u64;
-    write(*self, bytes []u8);
+    write(*self, bytes []const u8);
 }
 
 type Hash interface {
