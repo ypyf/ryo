@@ -1,0 +1,7 @@
+type Cell struct { value i32 }
+func Cell.set(self *Cell) { self.value = 2; }
+test "readonly method" { c := Cell{value:1}; var p *const Cell = &c; (*p).set(); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "read-only receiver"

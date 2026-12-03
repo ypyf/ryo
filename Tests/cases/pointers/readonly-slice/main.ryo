@@ -1,0 +1,5 @@
+test "readonly slice" { a := [1]i32{1}; var s []const i32 = &a; s[0] += 1; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "assignment target is read-only"

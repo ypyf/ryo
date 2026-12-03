@@ -1,0 +1,5 @@
+test "slice pointer address" { var s []i32 = []i32(nil,0); p := &s.ptr; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "address"

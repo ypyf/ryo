@@ -1,0 +1,8 @@
+type E effect { op(); }
+type H struct { value i32 }
+effect E for H { func op(self *H) { self.value = 2; } }
+test "readonly handler" { h := H{value:1}; var p *const H = &h; E.op() with *p; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "handler entry does not match"

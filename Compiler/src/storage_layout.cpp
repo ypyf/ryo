@@ -49,8 +49,6 @@ std::optional<StorageLayout> storage_layout(const HIRTypeTable &types, TypeId ty
             const auto &layout = *record.layout;
             if (layout.pointer_sized)
                 return StorageLayout { 8, 8 };
-            if (layout.byte_view)
-                return StorageLayout { 16, 8 };
             if (layout.scalar_boolean)
                 return StorageLayout { 1, 1 };
             if (layout.scalar_bits) {

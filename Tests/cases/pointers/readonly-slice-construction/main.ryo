@@ -1,0 +1,5 @@
+test "slice construction" { n := 1; var p *const i32 = &n; var s = []i32(p,1); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "type"

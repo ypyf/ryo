@@ -1,10 +1,10 @@
 import "std/testing";
 type Empty struct {}
-type Pair struct { flag bool, name string, values [2]i32 }
+type Pair struct { flag bool, name [2]u64, values [2]i32 }
 type Choice[T] enum { None, Some(T), Empty(()), Marker(Empty) }
 type Wrapped struct { value Choice[Pair], pointer *i32 }
 func equal[A, B](a A, b B) bool { return a == b; }
-func make(value i32) Pair { return Pair{flag: true, name: "abc", values: [2]i32{value, 9}}; }
+func make(value i32) Pair { return Pair{flag: true, name: [2]u64{97, 98}, values: [2]i32{value, 9}}; }
 test "structural equality" {
     a := make(3);
     b := make(3);
@@ -15,8 +15,8 @@ test "structural equality" {
     testing.expect(Empty{} == Empty{});
     testing.expect(equal(a, b));
     testing.expect(!equal(a, c));
-    testing.expect(a != Pair{flag: false, name: "abc", values: [2]i32{3, 9}});
-    testing.expect(a != Pair{flag: true, name: "xyz", values: [2]i32{3, 9}});
+    testing.expect(a != Pair{flag: false, name: [2]u64{97, 98}, values: [2]i32{3, 9}});
+    testing.expect(a != Pair{flag: true, name: [2]u64{120, 121}, values: [2]i32{3, 9}});
 }
 test "enum tags and active payloads" {
     var a Choice[Pair] = Choice.Some(make(3));
@@ -43,7 +43,7 @@ test "enum tags and active payloads" {
     testing.expect(Wrapped{value: a, pointer: &value} != Wrapped{value: a, pointer: &other});
 }
 
-test "string equality compares bytes and length" {
+test "untyped string equality compares bytes and length" {
     testing.expect("same" == "same");
     testing.expect("same" != "Same");
     testing.expect("same" != "same bytes");

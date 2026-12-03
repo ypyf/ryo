@@ -30,8 +30,10 @@ even when their implementation shares traversal code.
 ### Parser and AST Invariants
 
 The parsed AST is an immutable input to semantic analysis. A type expression
-records written names, type arguments, pointer/slice/array structure, and source
-spans. Generic arguments retain type, integer constant, or Boolean constant
+records written names, type arguments, pointer/slice/array structure, written
+`const` qualifiers, and source spans. Type checking resolves qualifications
+and location access capabilities into compilation-owned semantic facts; it
+must not annotate the AST with those results. Generic arguments retain type, integer constant, or Boolean constant
 syntax. Type checking resolves a bare name against the declared parameter
 kind. The AST retains each syntactically valid interpretation of an ambiguous
 type/value form; the responsible semantic phase selects its meaning once.
@@ -134,10 +136,11 @@ preserving canonical type identity.
 
 A syntactic normalization is determined entirely by the parsed local grammar.
 The parser applies these transformations before name resolution and type
-checking. For example, the first interface parameter `self` may be represented
-as an explicitly typed parameter using the syntactic type keyword `Self`;
-`*self` may similarly use
-`*Self`. Type checking subsequently binds `Self` to the implementing type.
+checking. Interface receiver shorthands `self`, `*self`, and `*const self`
+normalize to explicitly typed parameters using `Self`, `*Self`, and
+`*const Self`, respectively. Pointer forms use the same child-type structure
+and qualification as explicit pointer syntax. Type checking subsequently binds
+`Self` to the implementing type.
 
 A semantic expansion depends on a resolved name, type, constraint, value
 category, or other contextual fact. It happens after those facts are checked
@@ -330,7 +333,7 @@ exactly two child TypeIds, and its identity excludes source metadata. Its
 structural fields remain immutable after interning; substitution produces
 canonical result nodes. The interning index maps structural keys to shared
 nodes; keys include constructor kind, declaration or parameter identity,
-child IDs, and constant arguments.
+child IDs, pointer/slice access qualifications, and constant arguments.
 Copying the table preserves IDs and its index within the copy.
 
 Interning resolves operand aliases, folds known primitive pairs, and applies
@@ -568,11 +571,13 @@ value inference variables with an occurs check, reconciles repeated
 occurrences, and retains symbolic equations.
 Declared parameters remain rigid. Compound constant expressions are evaluated
 after substitution rather than inverted to infer their operands. Compatibility
-equations permit pointer-to-array to slice conversion when the expected type
-is a slice; equality equations do not imply that conversion.
+equations permit the specified outermost qualification and array-pointer to
+slice conversions; exact type equality includes qualification and does not
+imply conversion. Generic substitution preserves each constructor's
+qualification and revalidates symbolic conversion obligations.
 
 `constant_evaluator` evaluates semantic `ConstantExpression` records for integer,
-Boolean, and string values. It consumes resolved operators and decoded bytes;
+Boolean, and byte constants. It consumes resolved operators and decoded bytes;
 it does not traverse source expressions.
 Checked expressions carry resolved `ScalarOperator` values and integer-domain
 information. Contextual conversion checks representability; explicit integer
@@ -651,6 +656,10 @@ identity; nominal declarations remain distinct. An alias resolves to its
 target's identity. Each parameterized structure, enum, or interface constraint
 has an identity determined by its declaration and ordered canonical arguments.
 Creating a substituted type identity does not copy a generic function body.
+Pointer and slice type identities also retain their direct access capability;
+`*T` differs from `*const T`, and `[]T` differs from `[]const T`. Safe
+qualification weakening is represented as a checked conversion and is not
+applied recursively through nested pointer types.
 
 Type checking treats a new named type as distinct from its underlying type:
 values of the two types are not implicitly interchangeable. A new type uses
@@ -671,8 +680,8 @@ variants, and source declaration.
 HIR preserves the language type forms:
 
 - primitive and nominal named types;
-- pointer types `*T`;
-- slice types `[]T`;
+- pointer types `*T` and `*const T`, retaining direct access qualification;
+- slice types `[]T` and `[]const T`, retaining element access qualification;
 - fixed-size array types `[N]T`, with a normalized or symbolic integer length;
 - function types with parameter types, variadic status, result, and effect bound;
 - the unit type `()`;
@@ -904,9 +913,11 @@ Call(
 ```
 
 The base expression is evaluated once before remaining arguments. Only in the
-instance-call form, if the first parameter is `*T` and the base is an
-addressable `T`, HIR places `AddressOf(base)` in the first argument position.
-Otherwise it places the base there without adjustment. In particular, a
+instance-call form, a pointer receiver on an addressable `T` becomes
+`AddressOf(base)`, with a checked qualification conversion when needed. A
+`*T` receiver requires a writable base; `*const T` accepts either access
+capability. Explicit pointer arguments follow ordinary qualification
+conversion rules. In particular, a
 pointer base is not implicitly dereferenced for a value parameter. A bare
 structure literal does not become an addressable base through method-call
 normalization; `(&T{}).method()` contains an explicit address-of operation.
@@ -964,8 +975,9 @@ temporary object even when its representation requires no object bytes.
 
 For `&[N]T{...}`, HIR similarly initializes an array temporary location and
 applies `AddressOf`; the array literal's elements are evaluated once in source
-order. A subsequent checked conversion from `*[N]T` to `[]T` constructs a
-slice view over that temporary without loading or copying the array.
+order. A subsequent checked conversion from `*[N]T` to `[]T` or `[]const T`
+constructs a slice view over that temporary without loading or copying the
+array. A read-only array pointer converts only to `[]const T`.
 
 #### Type Conversion
 
@@ -992,13 +1004,16 @@ by a type alias, or written explicitly as in `Option[Item].Some(value)`.
 
 #### Slices, Variadic Arguments, and Layout Queries
 
-`[]T(pointer, length)` becomes ConstructSlice with two value operands of types
-`*T` and `usize`, evaluated in that order. A checked implicit conversion from
-`*[N]T` to `[]T` constructs a descriptor using the array base address and
-length `N`. Both forms create a view over existing storage and retain its
-access and lifetime obligations. Construction performs no backing-storage
-allocation, read, initialization, or copy. Slice `.ptr` and `.len` resolve to
-canonical descriptor-field reads.
+`[]T(pointer, length)` and `[]const T(pointer, length)` become ConstructSlice
+with a pointer operand of type `*T` or `*const T`, respectively, and a `usize`
+length operand, evaluated in that order. A checked implicit conversion from
+`*[N]T` to `[]T` or `[]const T`, and from `*const [N]T` to `[]const T`,
+constructs a descriptor using the array base address and length `N`. Both
+forms create a view over existing storage and retain their access and lifetime
+obligations. Construction performs no backing-storage allocation, read,
+initialization, or copy. Slice `.ptr` and `.len` resolve to canonical
+descriptor-field reads; the pointer field's type retains the slice's element
+access qualification.
 
 Fixed-array `.len` produces the checked array type's normalized or symbolic
 length as a `usize` constant. In an ordinary expression context the base is
@@ -1039,6 +1054,7 @@ LocationPath {
     projections: Projection*
     root_type: TypeId
     result_type: TypeId
+    access: Writable | ReadOnly
 }
 
 LocationRoot = local(declaration)
@@ -1057,8 +1073,14 @@ An explicitly address-taken structure literal uses a `temporary(initializer, lif
 root. Materializing this root does not change the value category of a bare
 structure literal or make it eligible for method-call auto-addressing.
 
-`Read` and `AddressOf` take a Location expression; Assign has the same
-destination requirement. A Read produces a Value. Root initializers, pointer
+`Read` and `AddressOf` take a Location expression; Assign additionally
+requires writable access. Type checking derives access capability from the
+root and projections and records it on the checked location. Reads produce
+values with ordinary types. `AddressOf` uses `*T` for writable locations and
+`*const T` for read-only locations; dereferencing a loaded pointer or indexing
+a loaded slice establishes a new location using that value's qualification.
+HIR and MIR verification check these rules independently of source syntax.
+A Read produces a Value. Root initializers, pointer
 values, and indices are typed semantic operands. HIR expands field selection
 through multiple pointer levels into explicit intermediate pointer reads and
 indirect roots; MIR lowers that checked sequence.
@@ -1113,9 +1135,9 @@ bindings retain substitution obligations with the enclosing generic body.
 `CheckedExpressions` caches each source expression's constant candidate and
 records its validated constant separately from its contextual runtime type.
 Constraint collection and validation consume the same candidate; HIR consumes
-only the validated result. Integer domains and typed Boolean/string markers
-survive folding and substitution. Local environments distinguish runtime
-locations from compile-time bindings.
+only the validated result. Integer domains, typed Boolean values, and typed
+slice targets for byte constants survive folding and substitution. Local
+environments distinguish runtime locations from compile-time bindings.
 
 Module bindings are resolved once per declaration with active-dependency cycle
 checks. Layout operands and annotations undergo ordinary type validation even
@@ -1131,7 +1153,7 @@ An `eval` declaration creates no runtime local slot, initializer instruction,
 or effect requirement. Concrete constant values flow through the ordinary
 constant lowering path; symbolic constants are resolved during specialization.
 
-#### String Literal Representation
+#### String Literal Constants
 
 Lexical analysis validates and decodes string escapes once. String tokens
 retain both the source lexeme and the decoded byte sequence. The parser uses
@@ -1140,15 +1162,20 @@ source spans retain the original spelling for diagnostics.
 
 Type checking owns constant categories, constant evaluation, contextual typing,
 and defaulting under [Constants](constants.md). Decoding does not select a
-primitive type. Untyped categories are checking facts rather than runtime types;
-HIR construction consumes resolved types and constant values. LLVM must not
-choose defaults or evaluate source-level constant expressions.
+type. The checker applies implicit conversion to `[]const u8` when required
+by context, or selects that default type when a concrete type is needed and
+no context supplies one. HIR construction consumes the resolved type and byte
+value. LLVM must not choose defaults or evaluate source-level constant
+expressions.
 
-AST string values, HIR string literals, and MIR string constants carry bytes
+AST string values, HIR byte literals, and MIR byte constants carry bytes
 without source delimiters, preserving embedded NULs and arbitrary high bytes.
-LLVM lowering emits those bytes into static storage and uses their byte length;
-it must not interpret source escapes. HIR debug dumps quote and escape decoded
-bytes for display.
+HIR materialization records immutable static byte storage and an ordinary
+`[]const u8` descriptor; there is no separate runtime string type. LLVM emits
+the recorded bytes and length without interpreting source escapes. Debug dumps
+quote decoded bytes: printable ASCII is literal except for escaped quote and
+backslash; LF, CR, tab, and NUL use `\n`, `\r`, `\t`, and `\0`; every other
+byte uses `\xNN` with two lowercase hexadecimal digits.
 
 #### Short-Circuit Operators
 
@@ -1182,7 +1209,9 @@ handler-scope identity, and checked bindings from effect instances to entries,
 explicit effect implementation identities, and operation specializations.
 Type checking resolves the named implementation owner separately from each
 member's explicit receiver and applies the same address conversion as ordinary
-method calls. Checked bindings record each operation's receiver capture.
+method calls. Checked bindings record each operation's receiver capture and
+qualified receiver type. MIR materializes any required qualification weakening
+as an ordinary conversion of the captured value.
 HIR represents implicit receiver addresses as AddressOf expressions and marks
 value snapshots needed when an entry also supplies pointer receivers.
 MIR evaluates each entry once under the outer environment, creates its value
@@ -1401,7 +1430,9 @@ It verifies:
 - every expression has a canonical result type;
 - every operation has the required operand count and operand form;
 - every expression with category `Location` carries a valid `LocationPath`;
-- every `Read` and `AddressOf` operand, and every `Assign` destination, has category `Location`;
+- every `Read` and `AddressOf` operand, and every `Assign` destination, has
+  category `Location`; every `Assign` destination is writable, and `AddressOf`
+  preserves the location's access qualification;
 - every Location-category expression's type equals its `LocationPath.result_type`;
 - every field projection references a field of the preceding type;
 - every Enum construction references a variant of the result enum type;
@@ -1412,8 +1443,8 @@ It verifies:
   inserted Reads and variadic packs preserve source copy and evaluation rules;
 - every function-value conversion preserves parameter/result types and only
   widens the exposed effect bound as allowed by the semantic rules;
-- slice construction has a slice result, a pointer to its element type, and a
-  `usize` length after alias normalization; indices, packs, and layout queries
+- slice construction has a slice result, a pointer with matching element type
+  and access qualification, and a `usize` length after alias normalization; indices, packs, and layout queries
   have the required operand types, and all retain their bounds, lifetime, and
   symbolic layout obligations;
 - Sequence and MatchEnum preserve result types, exhaustive variants, and
@@ -1489,6 +1520,7 @@ Slot {
     projections: (field(field_id) | enum_payload(variant_id))*
     root_type: TypeId
     type: TypeId
+    access: Writable | ReadOnly
     scope: ScopeId
 }
 ```
@@ -1499,6 +1531,11 @@ A slice_element root retains both the evaluated slice and index, its bounds
 obligation, and its zero-sized-element semantics. Accessing a pointer or another slice stored in
 one path requires an explicit read before forming the next path. Field and
 variant projections are checked against the preceding type.
+
+MIR preserves the checked HIR location access capability. Verification rejects
+a store through a read-only Slot or an address result that loses its
+qualification. Initialization of fresh compiler storage remains distinct from
+assignment through a source access path.
 
 Each lexical scope has an identity and parent. Owned storage records its
 lifetime start and all exit points, including loop, return, and effect
@@ -2118,9 +2155,11 @@ remain part of the generated code.
 
 ### Target and Type Mapping
 
-One target configuration is selected for a compiler invocation. The default is the host target. `--target=<triple>` selects an explicit target. Supported architectures are `aarch64` (arm64) and `x86_64` (x86-64), each for macOS, Windows, and Linux triples. Other architecture or operating-system combinations are rejected. LLVM `DataLayout` is obtained from the selected target machine and defines pointer widths, alignments, and aggregate layout. Fixed-width integer primitives use the signedness and width specified by their definitions. `bool` has two logical values. The target layout, LLVM representation, and literal storage rules for `string` are defined in [String and Byte Storage](string-and-byte-storage.md). `[]T` is a language-level slice type; its semantic model and source operations are defined in [Pointers and Slices](pointers-and-slices.md), while its backend representation is selected by the implementation. `std/vec.Vec[T]` is an ordinary library structure containing a pointer, length, and capacity. The zero-tuple has no runtime payload.
+One target configuration is selected for a compiler invocation. The default is the host target. `--target=<triple>` selects an explicit target. Supported architectures are `aarch64` (arm64) and `x86_64` (x86-64), each for macOS, Windows, and Linux triples. Other architecture or operating-system combinations are rejected. LLVM `DataLayout` is obtained from the selected target machine and defines pointer widths, alignments, and aggregate layout. Fixed-width integer primitives use the signedness and width specified by their definitions. `bool` has two logical values. String literal bytes use static storage when materialized as `[]const u8`; slice layout and source operations are defined in [Pointers and Slices](pointers-and-slices.md), while backend representation is selected by the implementation. `std/vec.Vec[T]` is an ordinary library structure containing a pointer, length, and capacity. The zero-tuple has no runtime payload.
 
-Pointer values use target pointers. Function values use a callable code address
+Pointer values use target pointers. Access qualification changes neither
+layout nor ABI classification for corresponding pointer or slice types.
+Qualification-only conversions require no runtime work. Function values use a callable code address
 and the prepared Ryo signature; they do not capture a receiver, lexical values,
 or a handler environment. Any adapter needed for a checked effect-bound
 conversion or an external declaration is prepared and verified before LLVM.
@@ -2260,14 +2299,16 @@ structure fields and array elements recursively. Enum comparison branches on
 matching discriminants before accessing the selected variant's payload;
 the merge yields a Boolean result. Unit and empty values compare equal.
 This compares logical values independently of padding and inactive storage.
-String equality expands into length and byte comparisons according to
-[String and Byte Storage](string-and-byte-storage.md).
+Equality between untyped string constants is resolved during constant
+evaluation. Runtime slice equality is not defined.
 
 #### Pointer Attributes
 
 LLVM lowering emits attributes only from verified MIR facts. Pointer
 parameters receive no validity, alignment, dereferenceability, or alias
-attributes without a source-level proof. Pointer equality lowers to an address
+attributes without a source-level proof. `const` alone also does not justify
+LLVM `readonly`, invariant-memory, or no-alias assumptions: other aliases and
+explicit pointer casts may still permit writes to mutable backing storage. Pointer equality lowers to an address
 comparison and does not establish that either pointer can access an object.
 
 #### Integer and Boolean Operations

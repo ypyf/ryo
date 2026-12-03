@@ -583,8 +583,6 @@ Type *LlvmBackend::storage_type(TypeId id)
                 input->pointer_sized        ? module_.getDataLayout().getPointerSizeInBits()
                     : input->scalar_boolean ? 8
                                             : *input->scalar_bits);
-        } else if (const auto *input = layout_input(id); input != nullptr && input->byte_view) {
-            result = StructType::get(PointerType::getUnqual(context_), Type::getInt64Ty(context_));
         } else if (record->underlying.has_value()) {
             result = storage_type(*record->underlying);
         } else if (record->declaration_kind == TypeDecl::Kind::Struct) {
@@ -744,54 +742,6 @@ Value *LlvmBackend::enum_tag(TypeId type, Value *value)
         Type::getInt32Ty(context_), enum_tag_address(type, value), "enum.tag.value");
 }
 
-Value *LlvmBackend::string_equality(Value *left, Value *right, bool negate)
-{
-    auto *left_data = builder_.CreateExtractValue(left, { 0 }, "string.left.data");
-    auto *left_length = builder_.CreateExtractValue(left, { 1 }, "string.left.length");
-    auto *right_data = builder_.CreateExtractValue(right, { 0 }, "string.right.data");
-    auto *right_length = builder_.CreateExtractValue(right, { 1 }, "string.right.length");
-    auto *same_length = builder_.CreateICmpEQ(left_length, right_length, "string.same.length");
-    auto *entry = builder_.GetInsertBlock();
-    auto *loop = BasicBlock::Create(context_, "string.equal.loop", current_function_);
-    auto *compare_byte = BasicBlock::Create(context_, "string.equal.byte", current_function_);
-    auto *advance = BasicBlock::Create(context_, "string.equal.advance", current_function_);
-    auto *equal = BasicBlock::Create(context_, "string.equal", current_function_);
-    auto *different = BasicBlock::Create(context_, "string.different", current_function_);
-    auto *done = BasicBlock::Create(context_, "string.equality.done", current_function_);
-    builder_.CreateCondBr(same_length, loop, different);
-
-    builder_.SetInsertPoint(loop);
-    auto *index = builder_.CreatePHI(Type::getInt64Ty(context_), 2, "string.index");
-    index->addIncoming(builder_.getInt64(0), entry);
-    auto *in_bounds = builder_.CreateICmpULT(index, left_length, "string.index.in.bounds");
-    builder_.CreateCondBr(in_bounds, compare_byte, equal);
-
-    builder_.SetInsertPoint(compare_byte);
-    auto *left_byte_address = builder_.CreateInBoundsGEP(
-        Type::getInt8Ty(context_), left_data, index, "string.left.byte.address");
-    auto *right_byte_address = builder_.CreateInBoundsGEP(
-        Type::getInt8Ty(context_), right_data, index, "string.right.byte.address");
-    auto *left_byte = builder_.CreateLoad(Type::getInt8Ty(context_), left_byte_address);
-    auto *right_byte = builder_.CreateLoad(Type::getInt8Ty(context_), right_byte_address);
-    builder_.CreateCondBr(builder_.CreateICmpEQ(left_byte, right_byte), advance, different);
-
-    builder_.SetInsertPoint(advance);
-    auto *next_index = builder_.CreateAdd(index, builder_.getInt64(1), "string.next.index");
-    builder_.CreateBr(loop);
-    index->addIncoming(next_index, advance);
-
-    builder_.SetInsertPoint(equal);
-    builder_.CreateBr(done);
-    builder_.SetInsertPoint(different);
-    builder_.CreateBr(done);
-
-    builder_.SetInsertPoint(done);
-    auto *result = builder_.CreatePHI(Type::getInt1Ty(context_), 2, "string.equal.result");
-    result->addIncoming(builder_.getTrue(), equal);
-    result->addIncoming(builder_.getFalse(), different);
-    return negate ? builder_.CreateNot(result, "string.not.equal") : result;
-}
-
 Value *LlvmBackend::equal_value(TypeId type, Value *left, Value *right)
 {
     const auto *record = semantic_type(type);
@@ -832,8 +782,6 @@ Value *LlvmBackend::equal_value(TypeId type, Value *left, Value *right)
         builder_.SetInsertPoint(done);
         return equal;
     }
-    if (const auto *layout = layout_input(type); layout != nullptr && layout->byte_view)
-        return string_equality(left, right, false);
     if (record->underlying.has_value())
         return equal_value(*record->underlying, left, right);
     if (record->kind == HIRType::Kind::Named
@@ -1110,9 +1058,9 @@ Value *LlvmBackend::constant(
         return ConstantInt::get(context_, APInt(bits, ArrayRef<std::uint64_t>(words)));
     }
     if (auto *structure = dyn_cast<StructType>(type);
-        structure != nullptr && structure->getNumElements() == 2) {
+        structure != nullptr && program_.types.is_byte_slice(id)) {
         auto *global
-            = builder_.CreateGlobalString(StringRef(text.data(), text.size()), "ryo.string");
+            = builder_.CreateGlobalString(StringRef(text.data(), text.size()), "ryo.bytes");
         auto *zero = ConstantInt::get(Type::getInt32Ty(context_), 0);
         const std::vector<Constant *> indices { zero, zero };
         auto *ptr = ConstantExpr::getInBoundsGetElementPtr(global->getValueType(), global, indices);
@@ -1531,7 +1479,7 @@ void LlvmBackend::emit_print_number(Value *number, bool signed_decimal, bool hex
         builder_.CreateSub(builder_.getInt64(32), begin));
 }
 
-void LlvmBackend::emit_print_string(Value *value, bool nested)
+void LlvmBackend::emit_print_bytes(Value *value, bool nested)
 {
     auto *bytes = builder_.CreateExtractValue(value, { 0 });
     auto *length = builder_.CreateExtractValue(value, { 1 });
@@ -1544,12 +1492,12 @@ void LlvmBackend::emit_print_string(Value *value, bool nested)
     auto *hex_type = ArrayType::get(builder_.getInt8Ty(), 2);
     IRBuilder<> entry_builder(
         &current_function_->getEntryBlock(), current_function_->getEntryBlock().begin());
-    auto *hex_buffer = entry_builder.CreateAlloca(hex_type, nullptr, "print.string.hex");
+    auto *hex_buffer = entry_builder.CreateAlloca(hex_type, nullptr, "print.bytes.hex");
     builder_.CreateStore(builder_.getInt64(0), index);
-    auto *loop = BasicBlock::Create(context_, "print.string", current_function_);
-    auto *body = BasicBlock::Create(context_, "print.string.byte", current_function_);
-    auto *advance = BasicBlock::Create(context_, "print.string.advance", current_function_);
-    auto *done = BasicBlock::Create(context_, "print.string.done", current_function_);
+    auto *loop = BasicBlock::Create(context_, "print.bytes", current_function_);
+    auto *body = BasicBlock::Create(context_, "print.bytes.byte", current_function_);
+    auto *advance = BasicBlock::Create(context_, "print.bytes.advance", current_function_);
+    auto *done = BasicBlock::Create(context_, "print.bytes.done", current_function_);
     builder_.CreateBr(loop);
     builder_.SetInsertPoint(loop);
     auto *offset = builder_.CreateLoad(builder_.getInt64Ty(), index);
@@ -1557,14 +1505,14 @@ void LlvmBackend::emit_print_string(Value *value, bool nested)
     builder_.SetInsertPoint(body);
     auto *address = builder_.CreateInBoundsGEP(builder_.getInt8Ty(), bytes, offset);
     auto *byte = builder_.CreateLoad(builder_.getInt8Ty(), address);
-    auto *ordinary = BasicBlock::Create(context_, "print.string.raw", current_function_);
-    auto *printable = BasicBlock::Create(context_, "print.string.printable", current_function_);
-    auto *escaped = BasicBlock::Create(context_, "print.string.hex", current_function_);
+    auto *ordinary = BasicBlock::Create(context_, "print.bytes.raw", current_function_);
+    auto *printable = BasicBlock::Create(context_, "print.bytes.printable", current_function_);
+    auto *escaped = BasicBlock::Create(context_, "print.bytes.hex", current_function_);
     auto *dispatch = builder_.CreateSwitch(byte, ordinary, 6);
     const std::pair<unsigned, std::string_view> escapes[] = { { '"', "\\\"" }, { '\\', "\\\\" },
         { '\n', "\\n" }, { '\r', "\\r" }, { '\t', "\\t" }, { 0, "\\0" } };
     for (const auto &[character, escaped] : escapes) {
-        auto *case_block = BasicBlock::Create(context_, "print.string.escape", current_function_);
+        auto *case_block = BasicBlock::Create(context_, "print.bytes.escape", current_function_);
         dispatch->addCase(builder_.getInt8(character), case_block);
         builder_.SetInsertPoint(case_block);
         emit_print_text(escaped);
@@ -1695,6 +1643,10 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested)
         emit_print_text("]");
         return;
     }
+    if (program_.types.is_byte_slice(type)) {
+        emit_print_bytes(value, nested);
+        return;
+    }
     if (expression.kind != HIRType::Kind::Named)
         return;
     if (record->underlying.has_value()) {
@@ -1723,10 +1675,6 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested)
         emit_print_text("false");
         builder_.CreateBr(done);
         builder_.SetInsertPoint(done);
-        return;
-    }
-    if (const auto *input = layout_input(type); input != nullptr && input->byte_view) {
-        emit_print_string(value, nested);
         return;
     }
     if (record->declaration_kind == TypeDecl::Kind::Struct) {
@@ -2052,16 +2000,9 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             }
         } else if (instruction.scalar_operator == ScalarOperator::Equal
             || instruction.scalar_operator == ScalarOperator::NotEqual) {
-            const auto *semantic = semantic_type(left_type);
-            const auto *layout = semantic == nullptr ? nullptr : layout_input(semantic->id);
-            if (layout != nullptr && layout->byte_view) {
-                result = string_equality(
-                    left, right, instruction.scalar_operator == ScalarOperator::NotEqual);
-            } else {
-                result = equal_value(left_type, left, right);
-                if (instruction.scalar_operator == ScalarOperator::NotEqual)
-                    result = builder_.CreateNot(result);
-            }
+            result = equal_value(left_type, left, right);
+            if (instruction.scalar_operator == ScalarOperator::NotEqual)
+                result = builder_.CreateNot(result);
         } else if (instruction.scalar_operator == ScalarOperator::Less)
             result = signed_integer ? builder_.CreateICmpSLT(left, right)
                                     : builder_.CreateICmpULT(left, right);

@@ -148,9 +148,11 @@ void HIRProgram::finalize_types()
             value.parameter_type = type(value.parameter_type);
         for (auto &handler : expression.handler_bindings) {
             handler.effect_type = type(handler.effect_type);
-            for (auto &operation : handler.operations)
+            for (auto &operation : handler.operations) {
+                operation.receiver_type = type(operation.receiver_type);
                 for (auto &value : operation.arguments)
                     value = argument(value);
+            }
         }
         if (expression.effect_type)
             expression.effect_type = type(*expression.effect_type);
@@ -499,18 +501,18 @@ private:
         return id;
     }
 
-    TypeId pointer_type(TypeId element)
+    TypeId pointer_type(TypeId element, bool read_only = false)
     {
-        HIRType expression;
-        expression.kind = HIRType::Kind::Pointer;
-        expression.arguments.emplace_back(element);
-        return output_.types.intern(std::move(expression));
+        return output_.types.pointer_type(element, read_only);
     }
 
     SlotId indirect_slot(TypeId type, ValueId pointer)
     {
         const auto slot = make_slot(LocationRootKind::Indirect, next_temporary_--, type);
         mir_.slots[slot].pointer_value = pointer;
+        mir_.slots[slot].read_only
+            = output_.types.records[output_.types.resolve_alias(value_types_.at(pointer))]
+                  .read_only;
         return slot;
     }
 
@@ -530,11 +532,17 @@ private:
         auto projections = base_slot.projections;
         const auto base_pointer_value = base_slot.pointer_value;
         const auto scope = base_slot.scope;
+        const auto &base_type = output_.types.records[output_.types.resolve_alias(base_slot.type)];
+        const bool read_only
+            = kind == LocationProjection::Kind::Index && base_type.kind == HIRType::Kind::Slice
+            ? base_type.read_only
+            : base_slot.read_only;
         const auto root_kind = base_slot.root_kind;
         const auto root_declaration = base_slot.root_declaration;
         projections.push_back({ kind, member, std::nullopt });
         const auto slot = make_slot(root_kind, root_declaration, type, std::move(projections));
         mir_.slots[slot].scope = scope;
+        mir_.slots[slot].read_only = read_only;
         mir_.slots[slot].pointer_value
             = pointer_value.has_value() ? pointer_value : base_pointer_value;
         return slot;
@@ -609,8 +617,8 @@ private:
                         const auto slot
                             = project_slot(base, 0, element, LocationProjection::Kind::Index);
                         mir_.slots[slot].projections.back().index = index->id;
-                        const auto address
-                            = emit(MirOpcode::AddressOf, pointer_type(element), { }, { }, { slot });
+                        const auto address = emit(MirOpcode::AddressOf,
+                            pointer_type(element, mir_.slots[slot].read_only), { }, { }, { slot });
                         current = indirect_slot(element, address->id);
                         continue;
                     }
@@ -618,7 +626,7 @@ private:
                     if (member == nullptr)
                         return std::nullopt;
                     auto projected_type = member->type;
-                    const auto base_type = mir_.slots[*current].type;
+                    const auto base_type = program_.types.resolve_alias(mir_.slots[*current].type);
                     if (projection.kind == HIRLocationProjection::Kind::Field
                         && base_type < program_.types.records.size()) {
                         const auto &fields = program_.types.records[base_type].fields;
@@ -720,8 +728,15 @@ private:
                 std::optional<std::size_t> snapshot;
                 for (auto *operation : receivers[index]) {
                     operation->entry = captured;
-                    if (!operation->dereference_receiver)
+                    if (!operation->dereference_receiver) {
+                        if (!output_.types.equivalent(entry->type, operation->receiver_type)) {
+                            operation->entry = entries.size();
+                            entries.push_back(emit(
+                                MirOpcode::Convert, operation->receiver_type, { }, { entry->id })
+                                    ->id);
+                        }
                         continue;
+                    }
                     if (!snapshot) {
                         const auto type
                             = program_.types.records[program_.expressions[entry_id].type]
@@ -826,7 +841,7 @@ private:
         if ((expression.kind == HIRExpressionKind::Read
                 || expression.kind == HIRExpressionKind::Dereference
                 || expression.kind == HIRExpressionKind::Index)
-            && expression.category == HIRValueCategory::Location) {
+            && expression.location.has_value()) {
             const auto slot = lower_slot(expression_id);
             return slot.has_value() ? load_slot(*slot, consume) : std::nullopt;
         }
@@ -980,7 +995,7 @@ private:
         switch (expression.kind) {
         case HIRExpressionKind::Constant:
         case HIRExpressionKind::Integer:
-        case HIRExpressionKind::String:
+        case HIRExpressionKind::Bytes:
         case HIRExpressionKind::Boolean:
         case HIRExpressionKind::Null:
         case HIRExpressionKind::Unit:
@@ -1393,10 +1408,8 @@ private:
         if (resolved.kind == HIRType::Kind::Slice) {
             if (program_.types.records[id].fields.empty() && resolved.arguments.size() == 1) {
                 static_cast<void>(register_type(resolved.arguments.front().type_id()));
-                HIRType pointer;
-                pointer.kind = HIRType::Kind::Pointer;
-                pointer.arguments.emplace_back(resolved.arguments.front().type_id());
-                const auto pointer_type = register_type(program_.types.intern(pointer));
+                const auto pointer_type = register_type(program_.types.pointer_type(
+                    resolved.arguments.front().type_id(), resolved.read_only));
                 HIRType length_type;
                 length_type.kind = HIRType::Kind::Named;
                 length_type.name = "usize";
@@ -1544,7 +1557,9 @@ private:
         auto &expression = program_.expressions[id];
         if (expression.location.has_value())
             return expression.location;
-        if (expression.category == HIRValueCategory::Value
+        if ((expression.category == HIRValueCategory::Value
+                && !(expression.kind == HIRExpressionKind::Read && expression.operand
+                    && expression.declaration))
             || ((expression.kind == HIRExpressionKind::ConstructStruct
                     || expression.kind == HIRExpressionKind::ConstructArray)
                 && expression.category == HIRValueCategory::Location)) {
@@ -1593,6 +1608,10 @@ private:
             path.root.pointer_value = expression.operand;
             path.root_type = expression.type;
             path.result_type = expression.type;
+            path.read_only = program_.types
+                                 .records[program_.types.resolve_alias(
+                                     program_.expressions[*expression.operand].type)]
+                                 .read_only;
             expression.location = path;
             return path;
         }
@@ -1601,6 +1620,10 @@ private:
             auto base = location_for(*expression.operand);
             if (!base.has_value())
                 return std::nullopt;
+            const auto &aggregate = program_.types.records[program_.types.resolve_alias(
+                program_.expressions[*expression.operand].type)];
+            if (aggregate.kind == HIRType::Kind::Slice)
+                base->read_only = aggregate.read_only;
             base->projections.push_back(
                 { HIRLocationProjection::Kind::Index, 0, expression.index });
             base->result_type = expression.type;
@@ -1614,7 +1637,9 @@ private:
     {
         for (NodeId id = 0; id < program_.expressions.size(); ++id) {
             auto &expression = program_.expressions[id];
-            if (expression.category == HIRValueCategory::Location) {
+            if (expression.category == HIRValueCategory::Location
+                || (expression.kind == HIRExpressionKind::Read && expression.operand
+                    && expression.declaration)) {
                 if (auto path = location_for(id); path.has_value()) {
                     expression.location->result_type = expression.type;
                 }
@@ -2048,7 +2073,7 @@ private:
         typed.span = source.span;
         typed.span.file_index = current_file_;
         typed.kind = source.kind == Expr::Kind::Integer ? HIRExpressionKind::Integer
-            : source.kind == Expr::Kind::String         ? HIRExpressionKind::String
+            : source.kind == Expr::Kind::String         ? HIRExpressionKind::Bytes
             : source.kind == Expr::Kind::Boolean        ? HIRExpressionKind::Boolean
             : source.kind == Expr::Kind::Null           ? HIRExpressionKind::Null
             : source.kind == Expr::Kind::Unit           ? HIRExpressionKind::Unit
@@ -2100,7 +2125,7 @@ private:
                     typed.kind = HIRExpressionKind::Boolean;
                     typed.literal = typed.operation = *boolean ? "true" : "false";
                 } else {
-                    typed.kind = HIRExpressionKind::String;
+                    typed.kind = HIRExpressionKind::Bytes;
                     typed.literal = typed.operation = std::get<std::string>(*value);
                 }
                 typed.constant.reset();
@@ -2131,14 +2156,14 @@ private:
                 auto entry = build_expression(*source.handlers[index]);
                 if (checked != facts_->handler_selections.end()
                     && checked->second->addressed_entries[index]) {
-                    HIRType pointer;
-                    pointer.kind = HIRType::Kind::Pointer;
-                    pointer.arguments.emplace_back(program_.expressions[entry].type);
+                    const auto pointer
+                        = program_.types.pointer_type(program_.expressions[entry].type,
+                            checked->second->read_only_entries[index]);
                     HIRExpression address;
                     address.id = static_cast<NodeId>(program_.expressions.size());
                     address.kind = HIRExpressionKind::AddressOf;
                     address.span = source.handlers[index]->span;
-                    address.type = register_type(program_.types.intern(std::move(pointer)));
+                    address.type = register_type(pointer);
                     address.operand = entry;
                     program_.expressions.push_back(std::move(address));
                     entry = static_cast<NodeId>(program_.expressions.size() - 1);
@@ -2153,6 +2178,7 @@ private:
                     for (const auto &operation : selection.operations) {
                         HandlerBinding::Operation lowered;
                         lowered.name = operation.name;
+                        lowered.receiver_type = register_type(operation.receiver_type);
                         lowered.entry = selection.entry;
                         lowered.dereference_receiver
                             = selected->second->addressed_entries[selection.entry]
@@ -2482,7 +2508,12 @@ private:
             converted.type = register_type(conversion->second);
             converted.kind
                 = program_.types.records[program_.types.resolve_alias(converted.type)].kind
-                    == HIRType::Kind::Slice
+                        == HIRType::Kind::Slice
+                    && program_.types
+                            .records[program_.types.resolve_alias(
+                                program_.expressions[original_id].type)]
+                            .kind
+                        == HIRType::Kind::Pointer
                 ? HIRExpressionKind::ArrayToSlice
                 : HIRExpressionKind::Convert;
             converted.operand = original_id;
@@ -2784,6 +2815,14 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
                         || expression.category != HIRValueCategory::Never)))) {
             fail("HIR location operation operand is not a Location expression");
         }
+        if (expression.kind == HIRExpressionKind::AddressOf && expression.operand
+            && *expression.operand < program.expressions.size()) {
+            const auto &operand = program.expressions[*expression.operand];
+            const auto &pointer
+                = program.types.records[program.types.resolve_alias(expression.type)];
+            if (operand.location && operand.location->read_only && !pointer.read_only)
+                fail("HIR address operation discards read-only access");
+        }
         if (expression.kind == HIRExpressionKind::Panic
             && expression.category != HIRValueCategory::Never) {
             fail("HIR panic does not have Never category");
@@ -2798,6 +2837,12 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
         }
     }
     for (const auto &statement : program.statements) {
+        if (statement.kind == HIRStatementKind::Assignment && statement.expression
+            && *statement.expression < program.expressions.size()) {
+            const auto &target = program.expressions[*statement.expression];
+            if (target.location && target.location->read_only)
+                fail("HIR assignment targets a read-only location");
+        }
         if (statement.assignment_operator != ScalarOperator::None) {
             if (statement.kind != HIRStatementKind::Assignment
                 || statement.assignment_operator < ScalarOperator::Add
@@ -3726,9 +3771,14 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
             }
             if (slot.scope != root->scope || slot.pointer_value != root->pointer_value)
                 diagnose(function.id, 0, slot.span, "MIR projection changes its root identity");
+            bool read_only = false;
             if (root->pointer_value.has_value()) {
                 const auto pointer = value_type(*root->pointer_value);
-                const auto *type = pointer.has_value() ? &program.types.records[*pointer] : nullptr;
+                const auto *type = pointer.has_value()
+                    ? &program.types.records[types.resolve_alias(*pointer)]
+                    : nullptr;
+                if (type != nullptr)
+                    read_only = type->read_only;
                 if (type == nullptr || type->kind != HIRType::Kind::Pointer
                     || type->arguments.size() != 1 || !type->name.empty()
                     || !types.equivalent(type->arguments.front().type_id(), root->type))
@@ -3779,9 +3829,13 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                         valid = false;
                         break;
                     }
+                    if (type.kind == HIRType::Kind::Slice)
+                        read_only = type.read_only;
                     current_type = *element;
                 }
             }
+            if (slot.read_only != read_only)
+                diagnose(function.id, 0, slot.span, "MIR slot has an incorrect access capability");
             if (!valid
                 || (!types.equivalent(current_type, slot.type) && !has_open_type(current_type)
                     && !has_open_type(slot.type)))
@@ -3805,7 +3859,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
             equalities.emplace(std::max(a, b), std::min(a, b));
             const auto &x = types.records[a];
             const auto &y = types.records[b];
-            if (x.kind != y.kind || x.symbol != y.symbol
+            if (x.kind != y.kind || x.read_only != y.read_only || x.symbol != y.symbol
                 || x.arguments.size() != y.arguments.size())
                 return;
             for (std::size_t index = 0; index < x.arguments.size(); ++index)
@@ -3821,8 +3875,8 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                 return true;
             const auto &a = types.records[types.resolve_alias(left)];
             const auto &b = types.records[types.resolve_alias(right)];
-            if (a.kind != b.kind || a.symbol != b.symbol || a.parameter != b.parameter
-                || a.effect_declaration != b.effect_declaration
+            if (a.kind != b.kind || a.read_only != b.read_only || a.symbol != b.symbol
+                || a.parameter != b.parameter || a.effect_declaration != b.effect_declaration
                 || a.arguments.size() != b.arguments.size() || a.array_length != b.array_length)
                 return false;
             for (std::size_t index = 0; index < a.arguments.size(); ++index) {
@@ -3905,6 +3959,12 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                             "MIR write destination type does not match instruction type");
                     }
                 }
+                if (instruction.opcode == MirOpcode::ArrayToSlice) {
+                    const auto source = value_type(instruction.operands.front());
+                    if (source && !types.implicitly_convertible(*source, instruction.type))
+                        diagnose(function.id, block.id, instruction.span,
+                            "MIR array-to-slice conversion has incompatible types");
+                }
                 if (instruction.opcode == MirOpcode::SliceConstruct) {
                     const auto &slice
                         = program.types.records[types.resolve_alias(instruction.type)];
@@ -3919,6 +3979,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                     else if (pointer != nullptr
                         && (pointer->kind != HIRType::Kind::Pointer
                             || pointer->arguments.size() != 1
+                            || (pointer->read_only && !slice.read_only)
                             || (!types.equivalent(pointer->arguments.front().type_id(),
                                     slice.arguments.front().type_id())
                                 && !has_open_type(pointer->arguments.front().type_id())
@@ -3931,7 +3992,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                                 && (length.kind != HIRType::Kind::Named
                                     || !length.layout.has_value() || !length.layout->pointer_sized
                                     || length.layout->scalar_signed != false
-                                    || length.layout->scalar_boolean || length.layout->byte_view)))
+                                    || length.layout->scalar_boolean)))
                             diagnose(function.id, block.id, instruction.span,
                                 "MIR slice construction length must have type `usize`");
                     }
@@ -3959,8 +4020,8 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                     if (type.kind != HIRType::Kind::Named
                         || type.declaration_kind != TypeDecl::Kind::Struct
                         || (type.layout.has_value()
-                            && (type.layout->scalar_bits.has_value() || type.layout->pointer_sized
-                                || type.layout->byte_view))) {
+                            && (type.layout->scalar_bits.has_value()
+                                || type.layout->pointer_sized))) {
                         diagnose(function.id, block.id, instruction.span,
                             "MIR structure construction requires a structure type");
                         continue;
@@ -4030,8 +4091,11 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                     diagnose(function.id, block.id, instruction.span,
                         "MIR read type does not match its slot");
                 if (instruction.opcode == MirOpcode::AddressOf && !instruction.slots.empty()) {
-                    const auto &pointer = program.types.records[instruction.type];
+                    const auto &pointer
+                        = program.types.records[types.resolve_alias(instruction.type)];
                     if (pointer.kind != HIRType::Kind::Pointer || pointer.arguments.size() != 1
+                        || (function.slots[instruction.slots.front()].read_only
+                            && !pointer.read_only)
                         || !types.equivalent(pointer.arguments.front().type_id(),
                             function.slots[instruction.slots.front()].type))
                         diagnose(function.id, block.id, instruction.span,
@@ -4042,6 +4106,9 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program) const
                     && !instruction.operands.empty() && instruction.destination.has_value()) {
                     const auto destination_type = slot_type(*instruction.destination);
                     if (destination_type.has_value()) {
+                        if (function.slots[*instruction.destination].read_only)
+                            diagnose(function.id, block.id, instruction.span,
+                                "MIR write targets a read-only location");
                         validate_value_type(function.id, block.id, instruction.span,
                             instruction.operands.back(), *destination_type, "assignment operand");
                     }

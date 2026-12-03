@@ -5,18 +5,17 @@ namespace ryo::compiler {
 const std::vector<PrimitiveType> &primitive_types()
 {
     static const std::vector<PrimitiveType> types {
-        { "i8", { 8U, true }, false, false, false },
-        { "i16", { 16U, true }, false, false, false },
-        { "i32", { 32U, true }, true, false, false },
-        { "i64", { 64U, true }, false, false, false },
-        { "u8", { 8U, false }, false, false, false },
-        { "u16", { 16U, false }, false, false, false },
-        { "u32", { 32U, false }, false, false, false },
-        { "u64", { 64U, false }, false, false, false },
-        { "isize", { std::nullopt, true, false, false, true }, false, false, false },
-        { "usize", { std::nullopt, false, false, false, true }, false, false, false },
-        { "bool", { 1U, false, true }, false, true, false },
-        { "string", { std::nullopt, std::nullopt, false, true }, false, false, true },
+        { "i8", { 8U, true }, false, false },
+        { "i16", { 16U, true }, false, false },
+        { "i32", { 32U, true }, true, false },
+        { "i64", { 64U, true }, false, false },
+        { "u8", { 8U, false }, false, false },
+        { "u16", { 16U, false }, false, false },
+        { "u32", { 32U, false }, false, false },
+        { "u64", { 64U, false }, false, false },
+        { "isize", { std::nullopt, true, false, true }, false, false },
+        { "usize", { std::nullopt, false, false, true }, false, false },
+        { "bool", { 1U, false, true }, false, true },
     };
     return types;
 }

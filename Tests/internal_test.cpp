@@ -247,6 +247,16 @@ TEST_CASE("MIR verification rejects malformed storage before LLVM lowering")
         program.types.records[2].parameter = 1;
         expected = "incompatible semantic identities";
     }
+    SUBCASE("only pointer and slice constructors carry access qualifiers")
+    {
+        program.types.records[1].read_only = true;
+        expected = "only pointers and slices carry access qualification";
+    }
+    SUBCASE("slot access must agree with its storage root")
+    {
+        program.functions[0].slots[0].read_only = true;
+        expected = "incorrect access capability";
+    }
     SUBCASE("extern parameter slots are validated")
     {
         program.functions[0].external_symbol = "native";
@@ -401,6 +411,11 @@ TEST_CASE("MIR slice construction verifies descriptor operand types")
     SUBCASE("the pointer must address the slice element type")
     {
         program.types.records[1].arguments = { GenericArgument { TypeId { 2 } } };
+        expected = "requires a pointer to its element type";
+    }
+    SUBCASE("a read-only pointer cannot construct a writable slice")
+    {
+        program.types.records[1].read_only = true;
         expected = "requires a pointer to its element type";
     }
     SUBCASE("pointer-sized signed lengths are not usize")
@@ -701,4 +716,58 @@ TEST_CASE("interface requirement verification guards generic and concrete IR")
                     CHECK_FALSE(instruction.requirement.has_value());
         CHECK(MirVerifier { }.verify(mir).valid());
     }
+}
+
+TEST_CASE("MIR independently verifies readonly access and address results")
+{
+    using namespace ryo::compiler;
+    auto parsed = parse(Lexer { }.lex(read_fixture("readonly.ryo")).tokens);
+    REQUIRE(parsed.source.has_value());
+    std::vector<SourceFile> files;
+    files.push_back(std::move(*parsed.source));
+    const auto checked = TypeChecker { files }.check();
+    REQUIRE(checked.diagnostics.empty());
+    const auto hir = verify_hir(checked.hir_program);
+    REQUIRE(hir.valid());
+    auto mir = MirBuilder { }.lower(*hir.verified);
+    analyze_mir_continuations(mir);
+    REQUIRE(MirVerifier { }.verify(mir).valid());
+    auto function = std::ranges::find_if(
+        mir.functions, [](const MirFunction &candidate) { return candidate.name == "read"; });
+    REQUIRE(function != mir.functions.end());
+    auto &instructions = function->blocks.front().instructions;
+    const auto read = std::ranges::find_if(instructions, [&](const MirInstruction &instruction) {
+        return instruction.opcode == MirOpcode::Read && !instruction.slots.empty()
+            && function->slots[instruction.slots.front()].read_only;
+    });
+    REQUIRE(read != instructions.end());
+    std::string expected;
+    SUBCASE("access capabilities cannot be forged")
+    {
+        function->slots[read->slots.front()].read_only = false;
+        expected = "incorrect access capability";
+    }
+    SUBCASE("taking an address cannot strengthen access")
+    {
+        read->opcode = MirOpcode::AddressOf;
+        read->type = mir.types.pointer_type(read->type);
+        function->return_type = read->type;
+        expected = "incompatible pointee type";
+    }
+    SUBCASE("writes cannot target readonly storage")
+    {
+        MirInstruction write;
+        write.id = instructions.back().id + 1;
+        write.opcode = MirOpcode::Assign;
+        write.type = read->type;
+        write.destination = read->slots.front();
+        write.operands = { *read->result };
+        instructions.push_back(write);
+        expected = "write targets a read-only location";
+    }
+    const auto result = MirVerifier { }.verify(mir);
+    CHECK_FALSE(result.valid());
+    CHECK(std::ranges::any_of(result.diagnostics, [&](const MirDiagnostic &diagnostic) {
+        return diagnostic.message.find(expected) != std::string::npos;
+    }));
 }

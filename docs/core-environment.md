@@ -8,14 +8,13 @@ library declarations are provided by the modules described in
 
 ## Built-in Types
 
-`bool`, `string`, `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `isize`,
-and `usize` are predeclared value types. Their value semantics are defined by
-[Primitive Types](primitive-types.md) and [String and Byte
-Storage](string-and-byte-storage.md). The integer names are distinct fixed
-width types; there is no predeclared `int` type.
+`bool`, `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `isize`, and
+`usize` are predeclared value types. Their value semantics are defined by
+[Primitive Types](primitive-types.md). The integer names are distinct fixed
+width types; there is no predeclared `int` or `string` type.
 
-`[]T` is the core non-owning slice type. Its representation and access rules
-are defined in [Pointers and Slices](pointers-and-slices.md).
+`[]T` and `[]const T` are core non-owning slice types. Their representation
+and access rules are defined in [Pointers and Slices](pointers-and-slices.md).
 
 ## Built-in Operations
 

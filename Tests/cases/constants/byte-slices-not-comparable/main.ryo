@@ -1,0 +1,5 @@
+test "byte slice equality" { a := "abc"; b := "abc"; var equal = a == b; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "equality requires an equality-comparable type"

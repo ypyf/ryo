@@ -27,12 +27,12 @@ test "a resumed effect preserves if case payload bindings" {
     }
 }
 
-type User struct { id i64, name string }
-type Log effect { write(message string); }
+type User struct { id i64, name []const u8 }
+type Log effect { write(message []const u8); }
 type Console struct {}
 effect Log for Console {
-    control write(self Console, message string) {
-        testing.expect_eq("Mark Wang", message);
+    control write(self Console, message []const u8) {
+        expect_bytes("Mark Wang", message);
         return resume();
     }
 }
@@ -44,8 +44,17 @@ test "effect dispatch through a pointer and generic enum match" {
     user := Choice.Some(User{id: 42, name: "Mark Wang"});
     if user case Choice.Some(value) {
         check_user_name(&value) with Console{};
-        testing.expect_eq("Mark Wang", value.name);
+        expect_bytes("Mark Wang", value.name);
     } else {
         testing.expect(false);
+    }
+}
+
+func expect_bytes(expected []const u8, actual []const u8) uses [testing.Failure] {
+    testing.expect_eq(expected.len, actual.len);
+    var index usize = 0;
+    while index < expected.len {
+        testing.expect_eq(expected[index], actual[index]);
+        index += 1;
     }
 }

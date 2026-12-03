@@ -128,9 +128,11 @@ The verifier does not yet prove every enum payload guard or independently
 establish complete continuation liveness; current frame generation retains
 storage conservatively.
 
-The provisional `string` design is recorded separately and is not a stable ABI
-commitment. These gaps must not be read as conformance established by the
-storage and verifier checks listed above.
+AArch64 direct passing of small aggregates containing sub-word arrays still
+needs ABI coercion. For example, two values of a structure containing `bool`,
+`[3]u8`, and `[2]i32` can arrive with shifted fields when an internal call's
+hidden context parameters exhaust argument registers. The failure was observed
+at O0; the aggregate's in-memory values were correct before the call.
 
 ### Effect implementations
 

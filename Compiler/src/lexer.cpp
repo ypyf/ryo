@@ -84,6 +84,7 @@ namespace {
         "case",
         "return",
         "defer",
+        "const",
         "var",
         "eval",
         "true",

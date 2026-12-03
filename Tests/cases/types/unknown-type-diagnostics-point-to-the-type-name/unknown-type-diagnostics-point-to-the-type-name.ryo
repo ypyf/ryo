@@ -1,6 +1,6 @@
 type User struct {
 	id int,
-	name string,
+	name []const u8,
 }
 test "unknown type diagnostics point to the type name" {}
 

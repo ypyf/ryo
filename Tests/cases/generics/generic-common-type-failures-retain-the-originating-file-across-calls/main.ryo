@@ -9,7 +9,7 @@ test "main" { relay("text", true); }
 // RUN: test
 // EXIT: 1
 // DIAGNOSTIC-COUNT: 1
-// STDERR-CONTAINS: "`string`"
+// STDERR-CONTAINS: "`[]const u8`"
 // STDERR-CONTAINS: "`bool`"
 // STDERR-CONTAINS: "operands have no common type:"
 // STDERR-CONTAINS: "generic-common-type-failures-retain-the-originating-file-across-calls/main.ryo:2:13:"

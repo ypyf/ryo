@@ -37,7 +37,7 @@ test "eval bindings preserve categories and types" {
     eval large_exact = wide + 1;
     testing.expect(large_exact > wide);
     testing.expect(truth);
-    testing.expect_eq("hello world!", text + "!");
+    expect_bytes("hello world!", text + "!");
     testing.expect_eq(17, array[16, truth]());
     testing.expect_eq(8, size(i64(0)));
 }
@@ -56,14 +56,14 @@ test "local eval bindings have lexical scope" {
     eval flag = !false;
     eval bytes = "a" + "\0" + "\xff";
     testing.expect(flag);
-    testing.expect_eq("a\0\xff", bytes);
+    expect_bytes("a\0\xff", bytes);
     testing.expect(true || (1 / 0 == 0));
     testing.expect(!(false && (1 / 0 == 0)));
 }
 
 
 type Flag = bool;
-type Text = string;
+type Text = []const u8;
 eval enabled Flag = true;
 eval prefix Text = "hello";
 eval array_length = make_array().len;
@@ -79,7 +79,7 @@ func runtime_array(calls *i32) [3]u8 {
 
 test "typed bindings and unevaluated length queries" {
     testing.expect(enabled);
-    testing.expect_eq("hello!", prefix + "!");
+    expect_bytes("hello", prefix);
     testing.expect_eq(3, sizeof(Bytes));
     testing.expect_eq(3, sizeof(ThreeBytes));
     var calls = 0;
@@ -102,8 +102,8 @@ effect Read for Base {
 effect Read for Adjust {
     control number(self Adjust) {
         eval delta = later - first;
-        eval suffix string = "a" + "b";
-        testing.expect_eq("ab", suffix);
+        eval suffix []const u8 = "a" + "b";
+        expect_bytes("ab", suffix);
         return resume(Read.number() + delta);
     }
 }
@@ -111,4 +111,13 @@ test "eval bindings in handler dispatch bodies" {
     testing.expect_eq(100, Read.number() with Base{});
     testing.expect_eq(101, (Read.number() with Adjust{}) with Base{});
     testing.expect_eq(102, ((Read.number() with Adjust{}) with Adjust{}) with Base{});
+}
+
+func expect_bytes(expected []const u8, actual []const u8) uses [testing.Failure] {
+    testing.expect_eq(expected.len, actual.len);
+    var index usize = 0;
+    while index < expected.len {
+        testing.expect_eq(expected[index], actual[index]);
+        index += 1;
+    }
 }

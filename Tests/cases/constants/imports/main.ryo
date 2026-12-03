@@ -13,7 +13,7 @@ test "imports preserve constant binding identity and category" {
     testing.expect_eq(101, small);
     testing.expect_eq(101, wide);
     testing.expect_eq(Number, Again);
-    testing.expect_eq("hello world!", Message + "!");
+    expect_bytes("hello world!", Message + "!");
     testing.expect_eq(101, check[Number, Enabled]());
     testing.expect_eq(8, Size);
     var buffer [Number]u8;
@@ -21,4 +21,13 @@ test "imports preserve constant binding identity and category" {
     eval Number = 5;
     testing.expect_eq(5, Number);
     testing.expect_eq(101, values.Number);
+}
+
+func expect_bytes(expected []const u8, actual []const u8) uses [testing.Failure] {
+    testing.expect_eq(expected.len, actual.len);
+    var index usize = 0;
+    while index < expected.len {
+        testing.expect_eq(expected[index], actual[index]);
+        index += 1;
+    }
 }

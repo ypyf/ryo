@@ -53,7 +53,7 @@ func read() i32 uses [State[i32]] {
 Effect generic arguments follow the ordinary generic-parameter rules. An
 effect may declare type parameters and integer or Boolean constant parameters;
 its ordered arguments, including normalized constant values, are part of the
-effect instantiation identity. `State[i32]` and `State[string]` are distinct
+effect instantiation identity. `State[i32]` and `State[[]const u8]` are distinct
 effect instantiations, and `Flags[true]` and `Flags[false]` are distinct as
 well. An operation call checks the declared argument and result types after
 all effect and operation arguments have been substituted. Constant arguments
@@ -128,12 +128,12 @@ or copying a value of `T` does not install a handler or capture a continuation;
 An implementation contains exactly one definition for each operation of `E`,
 using either `func` or `control`. Both forms may occur in the same block.
 Missing, extra, or duplicate operation definitions are compile-time errors.
-The first explicit parameter of each definition declares its receiver as `T`
-or `*T`. Its name is arbitrary; `self` is an ordinary parameter name. The
-remaining parameters match the effect operation's parameters. `Self` denotes
+The first explicit parameter of each definition declares its receiver as `T`,
+`*T`, or `*const T`. Its name is arbitrary; `self` is an ordinary parameter
+name. The remaining parameters match the effect operation's parameters. `Self` denotes
 `T` in implementation signatures and bodies. Receiver passing follows the
 member's explicit parameter, independently of the implementation owner. Both
-`func` and `control` members may use either receiver form, including different
+`func` and `control` members may use any receiver form, including different
 forms within one implementation.
 
 The implementation owner is the pair `(effect instantiation, target type)`,
@@ -261,21 +261,24 @@ once, left to right, under the outer handler environment; all entries become
 active together before the body runs. Each evaluated value remains available
 throughout the handler expression.
 
-For an operation of effect instantiation `E`, an entry of static type `T` or
-`*T` selects a visible explicit `effect E for T` implementation. Matching uses
-canonical effect and owner identities, including generic arguments. Each
+For an operation of effect instantiation `E`, an entry of static type `T`,
+`*T`, or `*const T` selects a visible explicit `effect E for T` implementation.
+Matching uses canonical effect and owner identities, including generic arguments. Each
 member's explicit receiver must accept the entry under ordinary method
 receiver rules:
 
 - A `T` receiver captures a value of type `T` at installation.
-- A `*T` receiver captures an explicitly supplied pointer, or takes the address
-  of an addressable entry of type `T`. The captured pointer accesses the original
-  storage, including across repeated operation calls and separate installations.
+- A `*T` receiver captures an explicitly supplied `*T`, or takes the address
+  of an addressable writable entry of type `T`. The captured pointer accesses
+  the original storage, including across repeated calls and installations.
+- A `*const T` receiver captures a `*T` or `*const T`, or takes the address of
+  an addressable entry of type `T`, including a read-only location. Ordinary
+  read-only access rules apply; a `*const T` entry cannot supply a `*T` receiver.
 - A temporary value requires an explicit address expression for a pointer
   receiver. A pointer entry does not implicitly convert to a value receiver.
 
 Receiver captures for each entry are completed before evaluating the next
-entry. An entry used by both receiver forms captures
+entry. An entry used by both value and pointer receivers captures
 both its value and its address; later mutations affect pointer receivers while
 value receivers retain the installation snapshot. Captured pointers obey the
 ordinary pointer lifetime rules.
@@ -413,7 +416,7 @@ type Ask effect {
 }
 
 type Log effect {
-    write(message string);
+    write(message []const u8);
 }
 
 type Answer struct {
@@ -430,7 +433,7 @@ effect Ask for Answer {
 type Console struct {}
 
 effect Log for Console {
-    func write(self Console, message string) {
+    func write(self Console, message []const u8) {
         print(message);
     }
 }
@@ -564,7 +567,7 @@ func main() {
 The result is `0`. The `print` in `readNumber`, its `return 7`, and the addition
 do not execute. The handler returns an `i64` for the entire `with`; it does
 not make `readNumber` return `0` and then perform the addition. If this handler
-were used around a body whose normal result was `string`, the use would fail
+were used around a body whose normal result was `[]const u8`, the use would fail
 type checking. The operation itself has result type `()`, independently of
 the handler's `i64` result. A different handler could call `resume()` and
 allow `readNumber` to continue.

@@ -1,0 +1,16 @@
+type Bytes = []const u8;
+type Box struct { bytes Bytes }
+test "byte formatting applies to slice storage" {
+    data := [3]u8{65, 0, 10};
+    var bytes []const u8 = &data;
+    print(bytes);
+    print(Box{bytes: bytes});
+    data[0] = 66;
+    print(bytes);
+    print([]const u8(nil, 0));
+}
+
+// RUN: test --opt-level=0
+// STDOUT-EXACT: "A\u0000\n\nBox{bytes: \"A\\0\\n\"}\nB\u0000\n\n\nPASS main.ryo:3 byte formatting applies to slice storage\n"
+// RUN: test --opt-level=3
+// STDOUT-EXACT: "A\u0000\n\nBox{bytes: \"A\\0\\n\"}\nB\u0000\n\n\nPASS main.ryo:3 byte formatting applies to slice storage\n"

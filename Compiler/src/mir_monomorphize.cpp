@@ -169,11 +169,13 @@ std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
                         = substitution.apply(*instruction.continuation_result_type);
                 for (auto &handler : instruction.handler_bindings) {
                     handler.effect_type = substitution.apply(handler.effect_type);
-                    for (auto &operation : handler.operations)
+                    for (auto &operation : handler.operations) {
+                        operation.receiver_type = substitution.apply(operation.receiver_type);
                         for (auto &argument : operation.arguments)
                             argument = argument.is_type()
                                 ? GenericArgument { substitution.apply(argument.type_id()) }
                                 : GenericArgument { substitution.constant(argument.constant()) };
+                    }
                 }
             }
         }

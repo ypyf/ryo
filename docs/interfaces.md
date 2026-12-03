@@ -40,15 +40,39 @@ not specify native output, mutation, or other observable behavior. See
 Variadic argument packing and its lifetime are defined in
 [Variadic Parameters](pointers-and-slices.md#variadic-parameters).
 
-In an interface, `Self` is bound exclusively to the type implementing that
-interface. In an interface method specification, a bare first parameter `self`
-has type `Self`, and `*self` has type `*Self`. Thus `Read(self) string` is
-shorthand for `Read(self Self) string`, and `ReadPtr(*self) string` is shorthand
-for `ReadPtr(self *Self) string`. Both are explicit parameters for the existing
-complete signature-matching rules. The lowercase `self` remains an ordinary
-identifier elsewhere, including in method definitions. `Self` may occur in any
-type position within an interface method specification, including later
-parameters and the result. These forms do not make the interface generic.
+In an interface, `Self` denotes the implementing type. A first parameter may
+use these receiver shorthands:
+
+| Shorthand | Explicit parameter |
+| --- | --- |
+| `self` | `self Self` |
+| `*self` | `self *Self` |
+| `*const self` | `self *const Self` |
+
+Each expands to an ordinary explicit parameter and participates in exact
+signature matching, including pointer qualification. The lowercase `self`
+remains an ordinary identifier elsewhere. `Self` may occur in any type
+position, including later parameters and the result; it does not make the
+interface generic.
+
+```ryo
+type Readable interface {
+    read(*const self) i32;
+}
+type Cell struct { value i32 }
+instance Readable for Cell {
+    func read(self *const Self) i32 { return self.value; }
+}
+func read[T: Readable](value *const T) i32 {
+    return value.read();
+}
+```
+
+The declaration `read(*const self)` is equivalent to
+`read(self *const Self)`. Its implementation must accept `*const Cell`;
+`*Cell` does not match. Calls may supply `*Cell` by qualification weakening,
+`*const Cell` directly, or an addressable `Cell` through ordinary receiver
+adaptation. These conversions do not change signature matching.
 
 ### Generic Interface Methods
 
@@ -77,16 +101,16 @@ instance arguments and method arguments to its implementation.
 
 ```ryo
 type Readable interface {
-    Read(self) string;
-    ReadPtr(*self) string;
+    Read(self) []const u8;
+    ReadPtr(*self) []const u8;
 }
 
 type Writable interface {
-    Write(*self, value string) ();
+    Write(*self, value []const u8) ();
 }
 
 type Formattable interface {
-    Format(self, parts ...string) string;
+    Format(self, parts ...[]const u8) []const u8;
 }
 
 type Equal[Other] interface {
@@ -105,7 +129,7 @@ type ReadWrite interface {
 }
 
 type ExplicitReadable[T] interface {
-    Read(value *T) string;
+    Read(value *T) []const u8;
 }
 
 func equal[T: Equal[T]](left T, right T) bool {
@@ -120,8 +144,8 @@ func equal_alias[T: Equality[T]](left T, right T) bool {
 An interface declaration introduces a named interface constraint. Its identity is determined by its declaration and, for a parameterized interface, its ordered generic arguments. A parameter may be a type parameter, an integer constant parameter, or a Boolean constant parameter according to its constraint. Every use of a parameterized interface supplies exactly one generic argument for each declared parameter; an interface name or constraint alias is not an argument. Each argument must have the corresponding kind, and type, integer, and Boolean arguments are checked by the rules in [Type System Specification](semantic.md). All arguments are substituted before any parameter constraint is checked. Substitution determines the directly declared signatures and prerequisite interfaces before instance validation.
 
 When checking a type `T`, bind the interface's `Self` to `T` throughout each
-method signature. Thus `Read(self) string` requires `Read(value T) string`.
-Likewise, `ReadPtr(*self) string` requires `ReadPtr(value *T) string`.
+method signature. Thus `Read(self) []const u8` requires `Read(value T) []const u8`.
+Likewise, `ReadPtr(*self) []const u8` requires `ReadPtr(value *T) []const u8`.
 An embedded interface binds its own `Self` to the same `T`, including when the
 embedding interface is parameterized. `Self` never denotes the interface
 declaration and does not create a separate type identity.
@@ -239,7 +263,7 @@ The `self` name has no implicit type. For example, an implementation for
 `Hashable(i32)` writes `self i32` or `self *i32` as required by the interface
 method signature. In an implementation, `Self` denotes the resolved owner
 type: the Type-owned type in a Type-owned method and the target type in an
-Interface-instance method. The `self` and `*self` shorthands belong only to
+Interface-instance method. The `self`, `*self`, and `*const self` shorthands belong only to
 interface method specifications.
 
 ## 3. Explicit Interface Satisfaction
@@ -329,12 +353,15 @@ Identifiable(i32).hash(value);
 ```
 
 The selected method then uses the ordinary argument rules. `value.method(args)`
-supplies `value` as the first argument; when that parameter is `*T` and `value`
-is an addressable `T`, it supplies `&value`. A pointer base is not implicitly
-dereferenced for a value parameter. The base expression is evaluated once
+supplies `value` as the first argument. For a `*T` receiver, an addressable
+writable `T` supplies `&value`. For a `*const T` receiver, either a writable
+or read-only addressable `T` supplies its address, qualified as required. An
+explicit `*T` argument may also qualify to `*const T`. These are argument
+conversions, not a change to the implementation owner or its method set. A
+pointer base is not implicitly dereferenced for a value parameter. The base expression is evaluated once
 before the remaining arguments in source order. A structure literal is not an
 addressable base for implicit address-taking: `T{}.method()` does not match a
-first parameter of `*T`; `(&T{}).method()` passes the explicit pointer.
+pointer receiver; `(&T{}).method()` passes the explicit pointer.
 
 Method visibility follows the visibility rules for named members. A private
 Type-owned method is available only within its declaring module. An

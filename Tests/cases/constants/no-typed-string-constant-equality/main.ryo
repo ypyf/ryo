@@ -1,0 +1,6 @@
+eval typed []const u8 = "abc";
+test "typed constant" { var same = typed == "abc"; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "equality requires an equality-comparable type"

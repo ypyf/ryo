@@ -52,6 +52,7 @@ struct HIRLocationPath {
     std::vector<HIRLocationProjection> projections;
     TypeId root_type = 0;
     TypeId result_type = 0;
+    bool read_only = false;
 };
 
 struct HIRArgument {
@@ -69,7 +70,7 @@ struct HIRCallTarget {
 enum class HIRExpressionKind {
     Constant,
     Integer,
-    String,
+    Bytes,
     Boolean,
     Null,
     Unit,
@@ -150,6 +151,7 @@ struct HandlerBinding {
         std::vector<GenericArgument> operation_arguments;
         std::size_t entry = 0;
         bool dereference_receiver = false;
+        TypeId receiver_type = 0;
     };
     TypeId effect_type = 0;
     std::vector<Operation> operations;
@@ -160,6 +162,7 @@ struct ResolvedHandlerSelection {
         std::string name;
         std::size_t dispatch = 0;
         bool address_receiver = false;
+        TypeId receiver_type = 0;
     };
     TypeId effect = 0;
     std::size_t entry = 0;
@@ -320,6 +323,7 @@ struct MirSlot {
     bool fresh_on_initialize = false;
     std::optional<ValueId> pointer_value;
     SourceSpan span;
+    bool read_only = false;
 };
 
 enum class MirOpcode {
@@ -554,6 +558,7 @@ struct EffectOperationCall {
 
 struct CheckedHandlerScope {
     std::vector<bool> addressed_entries;
+    std::vector<bool> read_only_entries;
     std::vector<ResolvedHandlerSelection> bindings;
 };
 

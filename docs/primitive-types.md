@@ -13,7 +13,6 @@ primitive names.
 var count i32 = 0;
 var enabled bool = false;
 var byte u8 = 0;
-var text string = "";
 ```
 
 Primitive type names use the ordinary named-type syntax. Primitive literals use
@@ -23,10 +22,9 @@ the ordinary literal productions:
 true;
 false;
 42;
-"hello";
 ```
 
-Literals initially have the untyped categories defined in
+Integer and Boolean literals initially have the untyped categories defined in
 [Constants](constants.md). Contextual typing and defaulting select their
 concrete primitive types during semantic checking.
 
@@ -47,7 +45,6 @@ The core environment provides these primitive types:
 | `u64` | unsigned 64-bit integers | Arithmetic, comparison, and conversion rules use the unsigned 64-bit domain. |
 | `isize` | signed integer with the target pointer width | Its width is the selected target's pointer width. |
 | `usize` | unsigned integer with the target pointer width | Its width is the selected target's pointer width. |
-| `string` | defined in [String and Byte Storage](string-and-byte-storage.md) | Core primitive identity and storage representation. |
 
 Each fixed-width integer's width and signedness are part of its primitive
 definition. No integer primitive is an alias of another integer primitive.
@@ -163,12 +160,6 @@ Boolean operators accept only `bool` operands. `&&` and `||` short-circuit,
 and `==` and `!=` compare Boolean values. Every Boolean operator produces a
 valid `bool`.
 
-### 2.3 String Semantics
-
-`string` is a core primitive. Its byte values and storage
-representation are defined in [String
-and Byte Storage](string-and-byte-storage.md).
-
 ## 3. Core Declarations and Source Programs
 
 The core environment provides primitive declarations as predeclared core
@@ -216,8 +207,7 @@ with the same spelling has a different identity and a different definition.
 A primitive definition is terminal because it has no Ryo-defined underlying
 type, fields, or variants from which its representation can be derived. Its
 representation is supplied by the primitive definition rather than derived
-from user-visible fields. The representation and storage rules for `string`
-are defined in [String and Byte Storage](string-and-byte-storage.md).
+from user-visible fields.
 
 For example, the definition of `bool` supplies the two language values
 `true` and `false`, the valid stored-byte range 0 through 1, and the rule that
@@ -225,11 +215,6 @@ its language representation is one byte. Each integer definition supplies its
 own signedness, width, and value domain. A composite type containing a
 primitive obtains that component's information from the selected primitive
 definition.
-
-The `string` primitive definition is resolved using the representation and
-storage rules in [String and Byte Storage](string-and-byte-storage.md). That
-document supplies the pointer-and-length representation, byte semantics,
-literal storage and conversions.
 
 The primitive definition is target-independent. A selected target produces its
 own size and alignment result. One resolved primitive identity may
@@ -304,9 +289,7 @@ ABI classification uses the target layout and the passing rules in
 For example, the `bool` definition supplies a one-byte size and alignment and
 the valid stored range 0 through 1. A containing struct obtains that field
 layout from the resolved `bool` identity, then applies its own padding and
-alignment rules. The same rule applies to all integer primitives. For
-`string`, the component layout is obtained from
-[String and Byte Storage](string-and-byte-storage.md).
+alignment rules. The same rule applies to all integer primitives.
 
 ### 5.6 LLVM Lowering
 

@@ -49,7 +49,7 @@ type Vec[T] struct {
 
 `Vec[T]` is an ordinary library structure with `ptr *T`, `len usize`, and
 `cap usize` fields. Its value and pointer behavior follow the ordinary
-structure and pointer rules. No constructors, methods, or string conversions
+structure and pointer rules. No constructors, methods, or implicit conversions
 are defined for it here.
 
 ## `std/hash`

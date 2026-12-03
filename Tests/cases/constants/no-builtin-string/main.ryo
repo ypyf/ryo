@@ -1,0 +1,6 @@
+func obsolete(value string) {}
+test "no builtin string" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "unknown type"

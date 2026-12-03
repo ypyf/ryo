@@ -10,6 +10,47 @@ reach the structure containing `field`; for example, with `p: ***User`,
 `User.age` field. Field selection performs any remaining dereferences needed
 to reach the structure.
 
+`*const T` is a pointer whose access path does not permit modifying the
+directly pointed-to `T`; `*T` permits reads and writes subject to the ordinary
+pointer validity rules. `const` is shallow: it does not recursively qualify
+pointer fields or the objects they point to, freeze the object globally, or
+extend its lifetime. For example, `*const *T` points to a read-only pointer
+slot, while `**const T` points to a writable pointer slot whose stored pointer
+provides read-only access to its pointee.
+
+Dereferencing `*const T` produces a read-only location. Field selection through
+it preserves that restriction, and a field reached this way cannot be
+assigned. Taking the address of a read-only location of type `U` produces
+`*const U`. Array element and enum payload locations preserve the access
+capability of their containing location. Reading copies the value with its
+ordinary type; a local initialized from that copy is an ordinary writable
+local. The same rules apply to pointer-receiver method calls: a read-only location cannot supply a `*T`
+receiver, but it can supply a `*const T` receiver. Reading a pointer field
+from a read-only structure still yields the field's declared pointer type;
+the shallow qualifier does not propagate through the field value. The same
+rule applies to slices: reading a `[]T` field from a read-only structure still
+allows writing through that slice. Other writable aliases may change the
+storage observed through a read-only view.
+
+`&x` always addresses the location `x`. For an addressable local
+`items: []const T`, `&items` has type `*[]const T` and points to the descriptor;
+`items.ptr` has type `*const T` and points to the elements. Reassigning `items`
+replaces the descriptor under ordinary variable rules.
+
+```ryo
+var value i32 = 1;
+var view *const i32 = &value;
+value = 2;                       // *view now reads 2
+var copy = *view;
+copy = 3;                        // value is unchanged
+// *view = 4;                    // rejected: read-only location
+
+var values [2]i32 = [2]i32{10, 20};
+var items []const i32 = &values;
+values[0] = 30;                  // items[0] now reads 30
+// items[0] = 40;                // rejected: read-only element
+```
+
 Applying `&` directly to a structure literal, as in `&T{field: value}` or
 `&T{}`, initializes an anonymous temporary `T` object and produces a `*T`
 to that object. Each evaluation creates a temporary; its fields are evaluated
@@ -53,39 +94,47 @@ zero-sized temporaries need not have distinct addresses. This pointer is
 different from the non-object pointer produced by taking the address of a
 zero-sized slice element, which cannot be dereferenced.
 
-`nil` is an untyped null pointer literal. An expected pointer type `*T` gives
-it that type, including in initialization, argument, and return contexts. In
-a pointer equality comparison, the other operand supplies the type. Without
+`nil` is an untyped null pointer literal. An expected pointer type such as
+`*T` or `*const T` gives it that type, including in initialization, argument,
+and return contexts. In a pointer equality comparison, the other operand supplies the type. Without
 an expected pointer type, `nil` has no inferable type and is a compile-time
 error.
 
-A null value is valid when it is a valid `*T` representation and satisfies
+A null value is valid for either pointer form when its representation satisfies
 `alignof(T)`. Pointer values may be copied, passed, returned, and compared
 without accessing the pointee. Copying a pointer copies its address, not the
 pointed-to object, and does not extend that object's lifetime.
 
-Equality between pointers of the same type compares addresses and ignores
-provenance. Equal addresses do not make pointers interchangeable for object
-access. Pointer arithmetic and pointer subtraction are unsupported and are
-compile-time errors. Pointer-to-integer conversions are unsupported.
+Equality between pointers compares addresses and ignores provenance when the
+pointee types match after alias normalization; operands may differ in their
+outermost `const` qualification and are compared after qualification weakening
+to `*const T` when they differ. Equal addresses do not make pointers interchangeable for
+object access. Pointer arithmetic and pointer subtraction are unsupported and
+are compile-time errors. Pointer-to-integer conversions are unsupported.
 
-`ptr_cast[*T](pointer)` is a built-in operation that explicitly converts any
-pointer type `*U` to `*T`. It
-preserves the address and provenance, does not access memory, and does not
-change object lifetimes. The conversion does not check alignment or establish
-that a `T` object exists at the address. A later access through the converted
-pointer must satisfy the ordinary alignment, object validity, lifetime, and
-initialization requirements; violating them is undefined behavior.
+`ptr_cast[P](pointer)` converts a pointer to the specified pointer type `P`,
+which may be `*T` or `*const T`. It permits changing the pointee type and
+adding or removing qualification at any pointer level.
+It preserves the address and provenance, does not access memory, and does not
+change object lifetimes. Removing `const` changes only the static access type;
+it does not make read-only storage writable. The conversion does not check
+alignment or establish that a `T` object exists at the address. A later access
+through the converted pointer must satisfy the ordinary alignment, object
+validity, lifetime, initialization, and writability requirements; violating
+them is undefined behavior.
 
-Reading or writing through `*T` requires a non-null, correctly aligned pointer
-associated with a live object of the required type, with the access within
-that object. The object must be initialized before a read; a write must
-produce a valid representation for the destination type. An address obtained
-by `&x` or `&T{...}` can access that object only while it remains alive.
+Reading through either pointer form requires a non-null, correctly aligned
+pointer associated with a live object of the required type, with the access
+within that object. The object must be initialized before a read. Writing
+through `*T` additionally requires storage that permits mutation, and must
+produce a valid representation for the destination type. Writing through
+`*const T` is a compile-time error. An address obtained by `&x` or `&T{...}`
+can access that object only while it remains alive.
 Copying, passing, and returning a pointer do not extend the object's or
 allocation's lifetime.
 Violating these requirements is undefined behavior. `&*p` evaluates the
-dereference before taking its address and has the same requirements as `*p`.
+dereference before taking its address, preserves its access capability, and
+has the same requirements as `*p`.
 The static checking behavior is defined in
 [Undefined Behavior and Optimization](undefined-behavior-and-optimization.md).
 
@@ -93,57 +142,81 @@ There is no general implicit conversion between pointer and slice types. The
 specific conversion from a pointer to a fixed-size array to a slice is defined
 below.
 
-`[]T` is a non-owning view of a contiguous sequence of `T` values. A slice
-contains a pointer and a logical length. It does not contain an allocator
-identity and does not release its storage automatically. Allocation and
-release of slice storage are defined by [Allocation](allocation.md).
+`[]T` is a writable non-owning view of a contiguous sequence of `T` values.
+`[]const T` is a read-only view of the same kind of sequence. A slice contains
+a pointer and a logical length. It does not contain an allocator identity and
+does not release its storage automatically. `const` applies to elements
+accessed through the slice; it does not make the descriptor immutable or
+recursively qualify pointers stored in its elements. Allocation and release
+of slice storage are defined by [Allocation](allocation.md).
 
 ## Syntax And Semantic Representation
 
-The slice type is written `[]T`:
+The slice types are written `[]T` and `[]const T`:
 
 ```ryo
 var bytes []u8 = []u8(nil, 0);
 var users []User = []User(nil, 0);
+var text []const u8 = []const u8(nil, 0);
 ```
 
-The element type is a complete source type. Conceptually, `[]T` is the
-language-level slice type `Slice[T]`, with the following semantic fields:
+The element type is a complete source type. Conceptually, `[]T` contains a
+`ptr *T` and a `len usize`; `[]const T` contains a `ptr *const T` and a
+`len usize`. These are semantic descriptor fields, not source-level mutable
+structure fields. The slice element access capability is part of the slice
+type.
 
-```ryo
-type Slice[T] struct {
-    ptr *T,
-    len usize,
-}
-```
-
-`items.ptr` and `items.len` are the source-level projections. This structure
-is a semantic model, not a required ABI or LLVM representation. An
+`items.ptr` and `items.len` are read-only value projections, not addressable
+fields; neither can be assigned or addressed. The descriptor is a semantic
+model, not a required ABI or LLVM representation. An
 implementation may use another representation as long as all specified slice
 operations have the same observable behavior.
 
 Slice equality is not defined; comparing slices with `==` or `!=` is a
-compile-time error.
+compile-time error. Untyped string constant comparisons are evaluated at
+compile time as specified in [Constants](constants.md); they do not establish
+runtime slice equality.
+
+`*T` and `*const T` have identical layout and ABI classification; so do `[]T`
+and `[]const T`. Qualification carries no runtime tag and introduces no
+allocation or cleanup. It is an access permission, not a promise that the
+referenced storage cannot change.
 
 ## Slice Construction
 
-A slice value is formed with the explicit conversion `[]T(pointer, length)`.
-The resulting value has type `[]T`, contains `length` elements of `T`, and
-begins at `pointer`.
+A slice value is formed with `[]T(pointer, length)` or
+`[]const T(pointer, length)`. The resulting value contains `length` elements
+beginning at `pointer`, with access capability given by its slice type.
 
-The pointer operand must have static type `*T`. The length operand must have
-static type `usize`.
+For `[]T(pointer, length)`, the pointer operand must have static type `*T`.
+For `[]const T(pointer, length)`, it may have type `*T` or `*const T`. The
+length operand must have static type `usize`.
 
-In a type-compatibility context whose expected type is `[]T`, a value of type
-`*[N]U` implicitly converts to a slice of type `[]T` when `U` and `T` are
-equivalent after alias normalization. This applies wherever ordinary type
-compatibility is checked, including initialization, assignment, call arguments,
-and return values. The conversion creates the same non-owning view as
-`[]T(pointer_to_first_element, N)`: it preserves the array's base address and
-uses its fixed element count. It does not copy the array, transfer ownership,
-or extend the array's lifetime. The implicit conversion is limited to this
-pointer-to-array and slice element-type match; it is not a conversion from an
-array value or a general pointer-to-slice conversion.
+In a type-compatibility context, a value of type `*[N]T` implicitly converts
+to `[]T`; a value of type `*[N]T` or `*const [N]T` implicitly converts to
+`[]const T`. The element type must match exactly after alias normalization.
+This applies wherever ordinary type compatibility is checked, including
+initialization, assignment, call arguments, and return values. The conversion
+creates the same non-owning view as the corresponding explicit slice
+construction: it preserves the array's base address and uses its fixed element
+count. It does not copy the array, transfer ownership, or extend its lifetime.
+The implicit conversion is limited to this pointer-to-array and slice
+element-type match; it is not a conversion from an array value or a general
+pointer-to-slice conversion. A pointer to a read-only array cannot produce a
+writable slice.
+
+The only implicit pointer and slice qualification conversions add read-only
+access at the outermost level: `*T` converts to `*const T`, and `[]T` converts
+to `[]const T`. The reverse conversions are not implicit. Qualification is
+not recursively propagated through nested pointers; for example, `**T` does
+not convert to `**const T`. Other pointer and slice element types must match
+exactly after alias normalization. This prevents writing a read-only pointer
+into a writable pointer slot through a converted alias. The permitted
+`**T` to `*const *T` conversion makes that slot read-only instead.
+Qualification conversions preserve addresses and lengths, perform no object
+copy or allocation, and do not extend storage lifetime. They apply at the same
+value boundaries as other implicit conversions. Exact type matching, including
+interface signatures and generic type identity, still distinguishes the types.
 
 For `N > 0`, the resulting view covers all `N` array elements and must satisfy
 the ordinary slice construction requirements, including initialization of
@@ -166,7 +239,9 @@ Here `&values` has type `*[3]i32` and is implicitly converted to `[]i32`;
 `items` has length three and refers to `values`' storage. The array elements
 are initialized and contiguous, so the slice construction requirements hold.
 The conversion does not copy the array or extend its lifetime. The equivalent
-explicit construction is `[]i32(&values[0], values.len)`.
+explicit construction is `[]i32(&values[0], values.len)`. A read-only view
+can be formed with `[]const i32(&values[0], values.len)` or
+`var read_only []const i32 = &values`.
 `literal_items` views a temporary array and is valid only within the block that
 contains its initialization.
 
@@ -196,16 +271,16 @@ validity and lifetime rules.
 
 For a zero-sized element type `T`, no backing storage is required. The pointer
 argument is not dereferenced and may be null. If non-null, it must satisfy the
-alignment requirement of `*T`, but it need not point to valid storage and does
-not represent a `T` object. The resulting slice retains the specified logical
-length.
+alignment requirement of the corresponding pointer type (`*T` or `*const T`),
+but it need not point to valid storage and does not represent a `T` object.
+The resulting slice retains the specified logical length.
 
 When `length` is zero, no backing storage, live allocation, or associated
 objects are required, and `pointer` need not be dereferenceable. It must still
-be a valid `*T` pointer value and satisfy `alignof(T)` when non-null. It may
-be null when null is a valid, suitably aligned `*T` value. Invalid pointer
-representations and non-null misaligned values are not made valid by zero
-length.
+be a valid pointer value of the corresponding pointer type (`*T` or
+`*const T`) and satisfy `alignof(T)` when non-null. It may be null when null
+is valid for that pointer type. Invalid pointer representations and non-null
+misaligned values are not made valid by zero length.
 
 The conversion does not extend the lifetime of referenced storage. A slice
 with nonzero length and non-zero-sized elements is valid only while its entire
@@ -221,9 +296,11 @@ association is required.
 All other valid implicit conversions must preserve the value's pointer or
 slice category.
 
-`*[]T` is also distinct from `[]T` and is not implicitly converted. Accessing
-`items.ptr` explicitly produces `*T`; taking the address of `items[index]`
-explicitly produces `*T`. Neither operation constructs or updates a slice.
+`*[]T` and `*[]const T` are distinct from their slice types and are not
+implicitly converted. Accessing `items.ptr` explicitly produces `*T` for
+`[]T` and `*const T` for `[]const T`; taking the address of `items[index]`
+produces the corresponding pointer type. Neither operation constructs or
+updates a slice.
 
 Reading `items.ptr` or `items.len` reads only the slice value; it does not
 access the referenced memory. The pointer may be null or non-dereferenceable,
@@ -231,8 +308,9 @@ subject to the applicable pointer-value rules.
 
 ## Zero-Sized Elements
 
-For `sizeof(T) == 0`, an in-bounds `items[index]` read or write is valid, and
-the implementation may perform it without memory access. The pointer stored in
+For `sizeof(T) == 0`, an in-bounds `items[index]` read is valid, and a write
+is valid only through `[]T`. The implementation may perform either operation
+without memory access; zero size does not remove the read-only restriction. The pointer stored in
 the slice must not be dereferenced or used as storage for a field or element.
 A zero-sized slice may still be copied, passed to functions, and returned.
 
@@ -245,14 +323,18 @@ An index has an integer type and follows the ordinary integer literal typing
 rules. Indexing evaluates the slice and index once in that order and requires
 `0 <= index < items.len`, compared without truncating the index. A negative
 index fails the bounds check. An in-bounds access to
-a nonzero-sized slice accesses the corresponding initialized `T` object. An
-out-of-bounds access is a checked runtime failure.
+a nonzero-sized slice accesses the corresponding initialized `T` object. For
+`[]const T`, indexing produces a read-only location, so assignment through
+the indexed expression is a compile-time error. An out-of-bounds access is a
+checked runtime failure.
 
 Taking the address of an in-bounds element is separate from accessing it. For
-a nonzero-sized element type, `&items[index]` produces a `*T` to the
-corresponding initialized object. For a zero-sized element type, it produces a
-`*T` that may be null. If non-null, it satisfies the alignment requirement,
-but designates no object and must not be dereferenced or used as storage.
+a nonzero-sized element type, `&items[index]` produces a pointer to the
+corresponding initialized object: `*T` for `[]T`, and `*const T` for
+`[]const T`. For a zero-sized element type, it produces the corresponding
+pointer type, which may be null. If non-null, it satisfies the alignment
+requirement, but designates no object and must not be dereferenced or used as
+storage.
 
 Range slicing is not a language construct. The pointer validity and
 aliasing rules apply to every nonzero-sized slice access.

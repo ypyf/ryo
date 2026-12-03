@@ -1,0 +1,6 @@
+eval typed []const u8 = "abc";
+test "typed constant" { eval text = typed + "def"; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "constant"

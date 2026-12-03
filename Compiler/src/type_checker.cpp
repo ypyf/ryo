@@ -96,6 +96,36 @@ struct SpanScope {
     return std::nullopt;
 }
 
+// Derive access from checked types. Loading a pointer or slice starts a new
+// access path; aggregate projections preserve the current path's capability.
+template<typename Lookup>
+std::optional<bool> read_only_location(
+    const Expr &expression, const HIRTypeTable &types, const Lookup &lookup)
+{
+    if (expression.kind != Expr::Kind::Selector && expression.kind != Expr::Kind::Bracket
+        && !(expression.kind == Expr::Kind::Unary
+            && expression.syntax_operator == SyntaxOperator::Dereference))
+        return false;
+    const auto &base = *expression.children.front();
+    const auto id = lookup(base);
+    if (!id)
+        return std::nullopt;
+    auto type = &types.records[types.resolve_alias(*id)];
+    if (type->kind == HIRType::Kind::Inference)
+        return std::nullopt;
+    if (expression.kind == Expr::Kind::Unary || type->kind == HIRType::Kind::Slice)
+        return type->read_only;
+    if (expression.kind == Expr::Kind::Selector && type->kind == HIRType::Kind::Pointer) {
+        bool read_only = false;
+        while (type->kind == HIRType::Kind::Pointer) {
+            read_only = type->read_only;
+            type = &types.records[types.resolve_alias(type->arguments.front().type_id())];
+        }
+        return read_only;
+    }
+    return read_only_location(base, types, lookup);
+}
+
 } // namespace
 
 TypeChecker::TypeChecker(
@@ -122,9 +152,9 @@ TypeChecker::TypeChecker(
             default_integer_type_ = &type;
         if (primitive->boolean)
             bool_type_ = &type;
-        if (primitive->string)
-            string_type_ = &type;
     }
+    byte_slice_type_ = type_table_.slice_type(
+        type_table_.intern(builtin_type(types_.at("u8").declaration, "u8")), true);
 }
 
 TypeCheckResult TypeChecker::check()
@@ -366,6 +396,8 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
     if (a.category() != b.category())
         return std::nullopt;
     if (a.category() == ConstantExpression::Category::String) {
+        if (a.is_typed() || b.is_typed())
+            return std::nullopt;
         if (operation != ScalarOperator::Add && !equality)
             return std::nullopt;
         return ConstantExpression::binary(operation, std::move(a), std::move(b));
@@ -405,6 +437,7 @@ HIRType TypeChecker::resolve_type_syntax(const TypeExpr &syntax, std::size_t fil
     const std::unordered_map<std::string, SymbolId> &parameters)
 {
     HIRType type;
+    type.read_only = syntax.read_only;
     type.span = syntax.span;
     type.span.file_index = file;
     switch (syntax.kind) {
@@ -1127,6 +1160,16 @@ HIRValueCategory TypeChecker::classify_expression_category(
         || expression.kind == Expr::Kind::Bracket
         || (expression.kind == Expr::Kind::Unary
             && expression.syntax_operator == SyntaxOperator::Dereference);
+    if (expression.kind == Expr::Kind::Selector && !expression.children.empty()) {
+        const auto base = facts.expression_types.find(expression.children.front().get());
+        if (base != facts.expression_types.end()) {
+            auto id = type_table_.resolve_alias(base->second);
+            while (type_table_.records[id].kind == HIRType::Kind::Pointer)
+                id = type_table_.resolve_alias(type_table_.records[id].arguments.front().type_id());
+            if (type_table_.records[id].kind == HIRType::Kind::Slice)
+                return HIRValueCategory::Value;
+        }
+    }
     if (type.kind == HIRType::Kind::Never)
         return HIRValueCategory::Never;
     if (is_location)
@@ -1220,7 +1263,7 @@ const TypeChecker::TypeRef *TypeChecker::lookup_type(std::string_view name, std:
 
 const TypeChecker::TypeRef *TypeChecker::type_ref(const HIRType &type) const
 {
-    if (type.kind == HIRType::Kind::Pointer && type.name.empty() && type.arguments.size() == 1)
+    if (type.kind == HIRType::Kind::Pointer && type.arguments.size() == 1)
         return type_ref(type_table_.records[type.arguments.front().type_id()]);
     if (type.parameter != 0 || type.effect_declaration != 0)
         return nullptr;
@@ -2151,19 +2194,13 @@ void TypeChecker::validate_type(const HIRType &type, std::size_t file_index,
         return;
     }
     if (type.kind == HIRType::Kind::Pointer) {
-        if (type.name.empty()) {
-            if (type.arguments.size() != 1) {
-                report(file_index, "pointer type requires one pointee type", type.span);
-                return;
-            }
-            validate_type(type_table_.records[type.arguments.front().type_id()], file_index,
-                parameters, false);
+        if (type.arguments.size() != 1) {
+            report(file_index, "pointer type requires one pointee type", type.span);
             return;
         }
-        for (const auto &argument : type.arguments)
-            if (argument.is_type())
-                validate_type(
-                    type_table_.records[argument.type_id()], file_index, parameters, false);
+        validate_type(
+            type_table_.records[type.arguments.front().type_id()], file_index, parameters, false);
+        return;
     }
     if (type.parameter != 0) {
         if (!type.arguments.empty())
@@ -2182,8 +2219,6 @@ void TypeChecker::validate_type(const HIRType &type, std::size_t file_index,
     }
     if (declaration == types_.end()) {
         report(file_index, "unknown type `" + type.name + "`", type.span);
-        if (type.kind == HIRType::Kind::Pointer)
-            return;
     }
     const auto *normalized_declaration = declaration_for(resolve_alias(type));
     if (normalized_declaration && normalized_declaration->kind == TypeDecl::Kind::Interface
@@ -2195,7 +2230,7 @@ void TypeChecker::validate_type(const HIRType &type, std::size_t file_index,
         && module_key(declaration->second.file_index) != module_key(file_index)) {
         report(file_index, "private type cannot be referenced from another module", type.span);
     }
-    if (type.kind == HIRType::Kind::Named || type.kind == HIRType::Kind::Pointer) {
+    if (type.kind == HIRType::Kind::Named) {
         auto count = generic_parameter_counts_.find(key);
         if (count == generic_parameter_counts_.end()) {
             if (!type.arguments.empty())
@@ -2718,6 +2753,8 @@ void TypeChecker::check_statement(const Stmt &statement)
             if (!is_location(*statement.expression))
                 report(current_file_, "assignment target is not a location",
                     statement.expression->span);
+            if (is_read_only(*statement.expression))
+                report(current_file_, "assignment target is read-only", statement.expression->span);
             facts_.assignment_operators.insert_or_assign(&statement, operation);
             break;
         }
@@ -2725,6 +2762,8 @@ void TypeChecker::check_statement(const Stmt &statement)
         if (!is_location(*statement.expression)) {
             report(current_file_, "assignment target is not a location");
         }
+        if (is_read_only(*statement.expression))
+            report(current_file_, "assignment target is read-only", statement.expression->span);
         const auto *expected = left && left->kind != HIRType::Kind::Never ? &*left : nullptr;
         const auto right = infer_expression(*statement.second_expression, expected);
         if (left.has_value() && right.has_value() && !same_or_deferred_type(*left, *right)) {
@@ -3064,11 +3103,8 @@ public:
                 expanded_fields.insert(field);
                 auto owner = checker_.resolve_alias(*type);
                 while (owner.kind == HIRType::Kind::Pointer) {
-                    if (owner.name.empty() && owner.arguments.size() == 1)
-                        owner = checker_.resolve_alias(
-                            checker_.type_table_.records[owner.arguments.front().type_id()]);
-                    else
-                        owner.kind = HIRType::Kind::Named;
+                    owner = checker_.resolve_alias(
+                        checker_.type_table_.records[owner.arguments.front().type_id()]);
                 }
                 std::optional<TypeId> member;
                 if (owner.kind == HIRType::Kind::Array && field->value == "len") {
@@ -3079,8 +3115,10 @@ public:
                         member = from_type(checker_.builtin_type(
                             checker_.types_.at("usize").declaration, "usize"));
                     if (field->value == "ptr")
-                        member = pointer(from_type(
-                            checker_.type_table_.records[owner.arguments.front().type_id()]));
+                        member = pointer(
+                            from_type(
+                                checker_.type_table_.records[owner.arguments.front().type_id()]),
+                            owner.read_only);
                 } else if (const auto *structure = checker_.find_structure(owner);
                     structure != nullptr) {
                     const auto found
@@ -3101,6 +3139,33 @@ public:
                     solver_.equate(nodes_.at(field), *member, origin(field->span));
                     added = true;
                 }
+            }
+            for (const auto &[node, child] : pointer_operations_) {
+                if (expanded_fields.contains(node))
+                    continue;
+                const auto operand
+                    = checker_.type_table_
+                          .records[checker_.type_table_.resolve_alias(solution.resolve(child))];
+                if (node->syntax_operator == SyntaxOperator::Dereference) {
+                    if (operand.kind != HIRType::Kind::Pointer)
+                        continue;
+                    solver_.equate(
+                        nodes_.at(node), operand.arguments.front().type_id(), origin(node->span));
+                } else {
+                    const auto read_only = read_only_location(*node->children.front(),
+                        checker_.type_table_, [&](const Expr &value) -> std::optional<TypeId> {
+                            const auto found = nodes_.find(&value);
+                            return found == nodes_.end()
+                                ? std::nullopt
+                                : std::optional { solution.resolve(found->second) };
+                        });
+                    if (!read_only)
+                        continue;
+                    solver_.equate(nodes_.at(node), pointer(solution.resolve(child), *read_only),
+                        origin(node->span));
+                }
+                expanded_fields.insert(node);
+                added = true;
             }
             for (auto &[call, method] : methods_) {
                 if (!method.selection) {
@@ -3385,9 +3450,9 @@ private:
         return checker_.type_table_.intern(std::move(type));
     }
 
-    TypeId pointer(TypeId element)
+    TypeId pointer(TypeId element, bool read_only = false)
     {
-        return constructed(HIRType::Kind::Pointer, { GenericArgument { element } });
+        return checker_.type_table_.pointer_type(element, read_only);
     }
 
     TypeId array(TypeId element, ConstantExpression length)
@@ -3460,8 +3525,7 @@ private:
     {
         auto normalized = type;
         if (normalized.parameter == 0 && normalized.symbol == 0
-            && (normalized.kind == HIRType::Kind::Named
-                || (normalized.kind == HIRType::Kind::Pointer && !normalized.name.empty()))) {
+            && normalized.kind == HIRType::Kind::Named) {
             const auto key = checker_.symbol_key(
                 normalized.name, definition_file.value_or(checker_.current_file_));
             if (const auto found = checker_.types_.find(key); found != checker_.types_.end())
@@ -3514,8 +3578,7 @@ private:
             solver_.require_pointer(result, origin(expression.span));
             break;
         case Expr::Kind::String:
-            equal(from_type(
-                checker_.builtin_type(checker_.string_type_, checker_.string_type_->name)));
+            equal(from_type(checker_.type_table_.records[checker_.byte_slice_type_]));
             break;
         case Expr::Kind::Boolean:
             equal(from_type(checker_.builtin_type(checker_.bool_type_, checker_.bool_type_->name)));
@@ -3595,9 +3658,10 @@ private:
                 equal(boolean);
                 solver_.equate(child, boolean, origin(expression.span));
             } else if (expression.syntax_operator == SyntaxOperator::AddressOf) {
-                equal(pointer(child));
+                pointer_operations_.emplace(&expression, child);
             } else if (expression.syntax_operator == SyntaxOperator::Dereference) {
-                solver_.equate(child, pointer(result), origin(expression.span));
+                pointer_operations_.emplace(&expression, child);
+                solver_.require_pointer(child, origin(expression.span));
             }
             break;
         }
@@ -3837,9 +3901,10 @@ private:
             solver_.equate(result, from_type(target), origin(expression.span));
             if (target.kind == HIRType::Kind::Slice && target.arguments.size() == 1
                 && actuals.size() == 2) {
-                solver_.equate(actuals[0],
-                    pointer(from_type(
-                        checker_.type_table_.records[target.arguments.front().type_id()])),
+                solver_.coerce(actuals[0],
+                    pointer(
+                        from_type(checker_.type_table_.records[target.arguments.front().type_id()]),
+                        target.read_only),
                     origin(expression.span));
                 solver_.equate(actuals[1],
                     from_type(
@@ -4151,6 +4216,7 @@ private:
     std::vector<std::pair<const Expr *, const TypeDecl *>> enum_constructors_;
     std::unordered_map<const Expr *, TypeId> fields_;
     std::unordered_map<const Expr *, TypeId> indices_;
+    std::unordered_map<const Expr *, TypeId> pointer_operations_;
     struct Call {
         const FuncDecl *function = nullptr;
         std::vector<GenericArgument> parameters;
@@ -4251,7 +4317,7 @@ std::optional<HIRType> TypeChecker::check_expression(
     case Expr::Kind::Integer:
         break;
     case Expr::Kind::String:
-        result = builtin_type(string_type_, string_type_->name);
+        result = type_table_.records[byte_slice_type_];
         break;
     case Expr::Kind::Boolean:
         result = builtin_type(bool_type_, bool_type_->name);
@@ -4514,12 +4580,14 @@ std::optional<HIRType> TypeChecker::infer_handle(const Expr &expression, const H
         if (type.has_value()) {
             scope->entries.push_back(*type);
             scope->addressable.push_back(is_location(*entry));
+            scope->read_only.push_back(is_read_only(*entry));
         }
     }
     auto &checked = facts_.handler_selections[&expression];
     if (!checked)
         checked = std::make_shared<CheckedHandlerScope>();
     checked->addressed_entries.resize(expression.handlers.size());
+    checked->read_only_entries = scope->read_only;
     scope->checked = checked;
     scope->parameters = active_generic_parameters_;
     scope->types = facts_.checked_type_expressions;
@@ -4685,15 +4753,19 @@ void TypeChecker::check_handler_dispatches()
                 const auto &entry = selection.owner->entries[selection.entry];
                 const bool address = receiver_needs_address(
                     receiver, entry, selection.owner->addressable[selection.entry]);
-                if (!address && !same_type(receiver, entry))
+                if ((address && selection.owner->read_only[selection.entry]
+                        && !resolve_alias(receiver).read_only)
+                    || (!address
+                        && !type_table_.implicitly_convertible(
+                            type_table_.intern(entry), type_table_.intern(receiver))))
                     report(selection.owner->file,
                         "handler entry does not match the explicit receiver of `" + operation.name
                             + "`",
                         selection.owner->expression->handlers[selection.entry]->span);
                 selection.owner->checked->addressed_entries[selection.entry]
                     = selection.owner->checked->addressed_entries[selection.entry] || address;
-                binding.operations.push_back(
-                    { operation.name, effect_dispatches_.size(), address });
+                binding.operations.push_back({ operation.name, effect_dispatches_.size(), address,
+                    type_table_.intern(receiver) });
                 effect_dispatches_.push_back(std::move(dispatch));
             }
         }
@@ -4785,12 +4857,24 @@ bool TypeChecker::is_local_name(const std::string &name) const
     if (const auto found = facts_.resolved_expressions.find(&expression);
         found != facts_.resolved_expressions.end() && found->second.constant)
         return false;
-    return expression.kind == Expr::Kind::Name
-        || (expression.kind == Expr::Kind::Selector
-            && !enum_variant_expressions_.contains(&expression))
-        || expression.kind == Expr::Kind::Bracket
-        || (expression.kind == Expr::Kind::Unary
-            && expression.syntax_operator == SyntaxOperator::Dereference);
+    const auto found = facts_.expression_types.find(&expression);
+    if (found == facts_.expression_types.end())
+        return false;
+    const auto &type = type_table_.records[found->second];
+    return classify_expression_category(
+               expression, type.kind == HIRType::Kind::Never ? unit_type() : type, facts_)
+        == HIRValueCategory::Location;
+}
+
+bool TypeChecker::is_read_only(const Expr &expression) const
+{
+    return read_only_location(expression, type_table_,
+        [&](const Expr &node) -> std::optional<TypeId> {
+            const auto found = facts_.expression_types.find(&node);
+            return found == facts_.expression_types.end() ? std::nullopt
+                                                          : std::optional { found->second };
+        })
+        .value_or(false);
 }
 
 [[nodiscard]] bool TypeChecker::is_conversion_name(const std::string &name) const
@@ -5125,11 +5209,7 @@ std::vector<TypeChecker::MethodSelection> TypeChecker::method_candidates(
     std::vector<MethodSelection> result;
     auto target = resolve_alias(input);
     if (!explicit_interface && target.kind == HIRType::Kind::Pointer) {
-        if (target.name.empty())
-            target = type_table_.records[target.arguments.front().type_id()];
-        else
-            target.kind = HIRType::Kind::Named;
-        target = resolve_alias(target);
+        target = resolve_alias(type_table_.records[target.arguments.front().type_id()]);
     }
     if (!explicit_interface) {
         const auto found = methods_.find(member_key(target, name));
@@ -5138,10 +5218,8 @@ std::vector<TypeChecker::MethodSelection> TypeChecker::method_candidates(
             if (!function.is_private
                 || module_key(found->second.file_index) == module_key(current_file_)) {
                 auto owner = target;
-                if (owner.kind == HIRType::Kind::Pointer && owner.name.empty())
+                if (owner.kind == HIRType::Kind::Pointer)
                     owner = type_table_.records[owner.arguments.front().type_id()];
-                else if (owner.kind == HIRType::Kind::Pointer)
-                    owner.kind = HIRType::Kind::Named;
                 TypeSubstitution substitution(
                     type_table_, symbols_.parameters.at(&function), owner.arguments);
                 SemanticMethod signature { function.name, { }, parameter_types(function.parameters),
@@ -5303,9 +5381,16 @@ std::optional<HIRType> TypeChecker::check_method_call(const Expr &call, const Ex
         const auto parameter = method.signature.parameters.front().type;
         const bool address
             = receiver_needs_address(parameter, *receiver, is_location(*selector.children.front()));
+        if (address && is_read_only(*selector.children.front())
+            && !resolve_alias(parameter).read_only)
+            report(current_file_, "read-only receiver cannot supply a writable pointer",
+                selector.span);
+        const bool converted = !address && !same_type(*receiver, parameter)
+            && convert_expression(*selector.children.front(), *receiver, parameter);
         resolved.method_base = address ? ResolvedExpression::MethodBase::Address
                                        : ResolvedExpression::MethodBase::Value;
-        first = std::pair { selector.children.front().get(), address ? parameter : *receiver };
+        first = std::pair { selector.children.front().get(),
+            (address || converted) ? parameter : *receiver };
     }
     if (method.function.declaration) {
         const auto &function = *method.function.declaration;
@@ -5531,26 +5616,16 @@ std::optional<HIRType> TypeChecker::infer_unary(const Expr &expression)
             report(current_file_, "address-of requires an addressable location");
             return std::nullopt;
         }
-        auto pointer = *child;
-        pointer.kind = HIRType::Kind::Pointer;
-        if (child->kind != HIRType::Kind::Named) {
-            pointer = HIRType { };
-            pointer.kind = HIRType::Kind::Pointer;
-            pointer.arguments = { GenericArgument { type_table_.intern(*child) } };
-            pointer.span = expression.span;
-        }
-        return pointer;
+        return type_table_
+            .records[type_table_.pointer_type(type_table_.intern(*child), is_read_only(operand))];
     }
     if (expression.syntax_operator == SyntaxOperator::Dereference) {
-        if (child->kind != HIRType::Kind::Pointer) {
+        const auto pointer = resolve_alias(*child);
+        if (pointer.kind != HIRType::Kind::Pointer) {
             report(current_file_, "dereference requires a pointer");
             return std::nullopt;
         }
-        if (child->name.empty() && child->arguments.size() == 1)
-            return type_table_.records[child->arguments.front().type_id()];
-        auto result = *child;
-        result.kind = HIRType::Kind::Named;
-        return result;
+        return type_table_.records[pointer.arguments.front().type_id()];
     }
     report(current_file_, "unknown unary operator");
     return std::nullopt;
@@ -5692,15 +5767,8 @@ std::optional<HIRType> TypeChecker::infer_type_constructor_call(
         return target;
     }
 
-    HIRType pointer;
-    pointer.kind = HIRType::Kind::Pointer;
-    const auto &element = type_table_.records[target.arguments.front().type_id()];
-    if (element.kind == HIRType::Kind::Named) {
-        pointer = element;
-        pointer.kind = HIRType::Kind::Pointer;
-    } else {
-        pointer.arguments.emplace_back(type_table_.intern(element));
-    }
+    const auto pointer = type_table_.records[type_table_.pointer_type(
+        target.arguments.front().type_id(), target.read_only)];
     const auto actual_pointer = infer_expression(*call.children[1], &pointer);
     const auto usize = types_.find("usize");
     const auto expected_length = usize == types_.end()
@@ -6245,14 +6313,9 @@ std::optional<HIRType> TypeChecker::infer_field(const Expr &expression)
         const auto normalized = resolve_alias(*base);
         if (normalized.kind != HIRType::Kind::Pointer)
             break;
-        if (normalized.name.empty() && normalized.arguments.size() == 1) {
-            base = type_table_.records[normalized.arguments.front().type_id()];
-        } else {
-            HIRType pointee = normalized;
-            pointee.kind = HIRType::Kind::Named;
-            base = std::move(pointee);
-        }
+        base = type_table_.records[normalized.arguments.front().type_id()];
     }
+    base = resolve_alias(*base);
     if (base->kind == HIRType::Kind::Array) {
         if (expression.value == "len") {
             const auto found = types_.find("usize");
@@ -6275,16 +6338,8 @@ std::optional<HIRType> TypeChecker::infer_field(const Expr &expression)
                                          : builtin_type(found->second.declaration, "usize");
         }
         if (expression.value == "ptr") {
-            HIRType pointer;
-            pointer.kind = HIRType::Kind::Pointer;
-            const auto &element = type_table_.records[base->arguments.front().type_id()];
-            if (element.kind == HIRType::Kind::Named) {
-                pointer = element;
-                pointer.kind = HIRType::Kind::Pointer;
-            } else {
-                pointer.arguments.emplace_back(type_table_.intern(element));
-            }
-            return pointer;
+            return type_table_.records[type_table_.pointer_type(
+                base->arguments.front().type_id(), base->read_only)];
         }
         report(current_file_, "unknown slice field `" + expression.value + "`");
         return std::nullopt;
@@ -6591,16 +6646,6 @@ void TypeChecker::normalize_type_identity(HIRType &type) const
             type.name = declaration->name;
         } else if (type.effect_declaration != 0) {
             type.name = symbols_.effect_sources.at(type.effect_declaration)->name;
-        }
-    } else if (type.kind == HIRType::Kind::Pointer && !type.name.empty()) {
-        auto pointee = named_type(type.name);
-        pointee.arguments = type.arguments;
-        pointee.symbol = type.symbol;
-        pointee.span = type.span;
-        const auto *declaration = declaration_for(pointee);
-        if (declaration != nullptr) {
-            type.name = declaration->name;
-            type.symbol = symbols_.id(declaration);
         }
     }
 }

@@ -25,8 +25,8 @@ The compiler represents `panic()` as a MIR terminator with no normal successor.
 
 ## 2. Diagnostic Records
 
-`diagnostic(message)` accepts a `string` expression. A diagnostic record
-contains the exact bytes of the evaluated string value. The record payload is
+`diagnostic(message)` accepts a `[]const u8` expression. A diagnostic record
+contains the exact bytes of the evaluated slice. The record payload is
 not formatted or interpolated.
 
 The diagnostic record definition does not specify storage, record ordering, lifetime, reporting, or compile-time removal.

@@ -1,0 +1,6 @@
+type S struct { value i32 }
+test "readonly field" { s := S{value:1}; var p *const S = &s; p.value += 1; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "assignment target is read-only"

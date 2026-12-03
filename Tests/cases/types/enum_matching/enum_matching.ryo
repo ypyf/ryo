@@ -1,7 +1,7 @@
 import "std/testing";
 
 type Option[T] enum { Some(T), None }
-type User struct { id i64, name string }
+type User struct { id i64, name []const u8 }
 
 test "enum matching retains values across branches" {
     choice := Option.Some(User{id: 42, name: "Ryo"});

@@ -1,0 +1,2 @@
+func read(value *const i32) i32 { return *value; }
+func main() { value := 1; read(&value); }

@@ -60,8 +60,9 @@ The `\xHH` escape consumes exactly two hexadecimal digits and contributes
 one byte. Both uppercase and lowercase digits are accepted; missing or
 non-hexadecimal digits are lexical errors. Following characters are processed
 normally, so `"\x410"` has the same bytes as `"A0"`. Decoded bytes are not
-interpreted as further escapes. The resulting value's byte and storage semantics are defined in [String
-and Byte Storage](string-and-byte-storage.md).
+interpreted as further escapes. String literals remain untyped byte constants
+until contextual typing or defaulting selects `[]const u8`, as defined in
+[Constants](constants.md).
 Character and floating-point literals are not part of the language. Comments
 use `//` or `/* ... */`; block comments do not nest.
 
@@ -69,7 +70,7 @@ Reserved keywords are:
 
 ```text
 import as from private type struct enum interface instance for effect func if else while break continue switch case test
-return var eval true false nil mut control with resume uses Self extern defer
+return var eval true false nil mut const control with resume uses Self extern defer
 ```
 
 `&`, `*`, `:=`, `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `+`, `-`, `!`, `~`, `/`, `%`, `<<`, `>>`, `|`, `^`, `:`, `.`, `...`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
@@ -100,8 +101,8 @@ type_expr      ::= named_type | pointer_type | slice_type | array_type | unit_ty
 named_type     ::= qualified_name [ "[" type_arg_list "]" ]
 self_type      ::= "Self"
 qualified_name ::= identifier [ "." identifier ]
-pointer_type   ::= "*" type_expr
-slice_type     ::= "[" "]" type_expr
+pointer_type   ::= "*" [ "const" ] type_expr
+slice_type     ::= "[" "]" [ "const" ] type_expr
 array_type     ::= "[" expression "]" type_expr
 inferred_array_type ::= "[" "_" "]" type_expr
 unit_type      ::= "(" ")"
@@ -109,8 +110,15 @@ type_arg_list  ::= generic_argument { "," generic_argument }
 generic_argument ::= type_expr | expression
 ```
 
-`*T` is a pointer type. The pointee may itself be a compound type, for
-example `*[]T`. `[]T` is a slice type and `[N]T` is a fixed-size array type.
+`*T` is a writable pointer type and `*const T` is a read-only pointer type.
+`[]T` is a writable slice type and `[]const T` is a read-only slice type.
+The optional `const` qualifier applies to the directly pointed-to value or
+slice elements. It does not recursively qualify nested pointers. A pointee
+may itself be a compound type, for example `*[]T`; `[N]T` is a fixed-size
+array type. `const` is accepted only after a pointer `*` or slice `[]`
+constructor; it is not a standalone value type or a variable declaration
+modifier. For example, `[N]*const T` is an array of read-only pointers.
+
 `[_]T` is an inferred-length array form, not a `type_expr` or a distinct array
 type. It is permitted only in an array literal or in a `var` declaration that
 has an initializer; all other type positions require an explicit length
@@ -221,8 +229,8 @@ type ItemOption = Option[Item];
 type EqualAlias[Other] = Equal[Other];
 
 type Readable interface {
-    Read(self) string;
-    ReadPtr(*self) string;
+    Read(self) []const u8;
+    ReadPtr(*self) []const u8;
 }
 
 type Equal[Other] interface {
@@ -290,7 +298,7 @@ owner binding list; Interface-instance methods may declare an additional
 method parameter list after the method name. The method has ordinary explicit
 parameters. In both method forms, `self` is an ordinary parameter name and
 its type is written explicitly. In an implementation, `Self` denotes the
-resolved owner type; the interface declaration's `self` and `*self` shorthands
+resolved owner type; the interface declaration's receiver shorthands
 are available only in interface specifications. Methods can be called as
 `Owner.method(args)` or `value.method(args)`. The value form is a contextual
 shorthand that supplies the value as the first argument. An omitted owner is
@@ -309,16 +317,17 @@ and lifetime rules are defined in
 [Variadic Parameters](pointers-and-slices.md#variadic-parameters). There is no
 call-site slice expansion syntax. Method and method-set rules are defined in
 [Interfaces](interfaces.md).
-Within an interface method specification, a bare `self` or `*self` may appear
-only as the first parameter. These are purely syntactic shorthands for the
-explicit forms `self Self` and `self *Self`, respectively. In every other
+Within an interface method specification, `self`, `*self`, or `*const self`
+may appear only as the first parameter. They expand during parsing to
+`self Self`, `self *Self`, or `self *const Self`, respectively. In every other
 parameter position, `self` is an ordinary identifier and needs an explicit
-type. The forms `self T` and `self *T` are ordinary explicitly typed
-parameters; `Self` adds no implicit method parameter.
+type. The forms `self T`, `self *T`, and `self *const T` are ordinary
+explicitly typed parameters; `Self` adds no implicit method parameter.
 An effect implementation is declared as `effect E for T { ... }`. Its members
 use ordinary `function_decl` syntax or `control name(...) { ... }`. Both forms
-write the receiver as their first explicit parameter, using `self T` or
-`self *T` (or another parameter name); `Self` denotes the named owner `T`.
+write the receiver as their first explicit parameter, using `self T`,
+`self *T`, or `self *const T` (or another parameter name); `Self` denotes the
+named owner `T`.
 An addressable `with` entry may supply a pointer receiver through the same
 implicit address conversion as an ordinary method call. This conversion is
 resolved during type checking. A `func` implementation retains ordinary
@@ -497,7 +506,7 @@ argument_list    ::= expression { "," expression } [ "," ]
 struct_literal   ::= named_type "{" [ field_init { "," field_init } [ "," ] ] "}"
 array_literal    ::= ( array_type | inferred_array_type )
                      "{" [ expression { "," expression } [ "," ] ] "}"
-slice_conversion ::= "[" "]" type_expr "(" expression "," expression ")"
+slice_conversion ::= "[" "]" [ "const" ] type_expr "(" expression "," expression ")"
 field_init       ::= identifier ":" expression
 handler_group    ::= "{" expression { "," expression } [ "," ] "}"
 resume_expr      ::= "resume" "(" [ expression ] ")"
@@ -543,7 +552,7 @@ precedence levels shown in the grammar. Their operand types and result rules
 are defined in [Primitive Types](primitive-types.md).
 
 `sizeof` and `alignof` use ordinary call syntax with one type argument, for
-example `sizeof(u32)`, `alignof(*Item)`, or `sizeof([]u8)`. Their argument
+example `sizeof(u32)`, `alignof(*const Item)`, or `sizeof([]const u8)`. Their argument
 denotes a type rather than a runtime value. Generic functions may pass a type
 parameter in the same position, as in `sizeof(T)`.
 
@@ -579,15 +588,15 @@ and slice behavior, including field-selection auto-dereference, is defined in
 [Pointers and Slices](pointers-and-slices.md).
 `&T{...}` takes the address of an anonymous temporary initialized from the
 structure literal. A bare `T{...}` is still a value expression: if a method's
-first parameter is `*T`, `T{...}.method()` does not implicitly take its
-address. Write `(&T{...}).method()` instead.
+first parameter is `*T` or `*const T`, `T{...}.method()` does not implicitly
+take its address. Write `(&T{...}).method()` instead.
 `&[N]T{...}` and `&[_]T{...}` take the address of an anonymous temporary
 initialized from the array literal and produce `*[N]T`; the inferred length
 is determined by the literal's element count. This pointer can implicitly
-convert to `[]T` where a slice is expected, as defined in
+convert to `[]T` or `[]const T` where a slice is expected, as defined in
 [Pointers and Slices](pointers-and-slices.md).
 `ptr_cast[*T](pointer)` is the built-in explicit conversion to pointer type
-`*T`.
+`*T`; `ptr_cast[*const T](pointer)` targets a read-only pointer type.
 
 ### 5.2 Variant Construction and Destructuring
 

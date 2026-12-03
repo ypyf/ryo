@@ -97,6 +97,7 @@ private:
         const Expr *expression = nullptr;
         std::size_t file = 0;
         std::vector<bool> addressable;
+        std::vector<bool> read_only;
         std::vector<HIRType> entries;
         std::shared_ptr<CheckedHandlerScope> checked;
         std::optional<HIRType> result;
@@ -282,6 +283,7 @@ private:
         const std::vector<GenericArgumentSyntax> &generic_syntax = { });
     [[nodiscard]] bool is_local_name(const std::string &name) const;
     [[nodiscard]] bool is_location(const Expr &expression) const;
+    [[nodiscard]] bool is_read_only(const Expr &expression) const;
     [[nodiscard]] bool is_conversion_name(const std::string &name) const;
     [[nodiscard]] const TypeDecl *declaration_for(const HIRType &type) const;
     [[nodiscard]] const TypeDecl *scalar_family(const HIRType &type) const;
@@ -374,7 +376,7 @@ private:
     std::vector<EffectImplementation> effect_implementations_;
     const TypeDecl *default_integer_type_ = nullptr;
     const TypeDecl *bool_type_ = nullptr;
-    const TypeDecl *string_type_ = nullptr;
+    TypeId byte_slice_type_ = 0;
     std::unordered_set<const TypeDecl *> scalar_types_;
     std::unordered_map<std::string, std::size_t> generic_parameter_counts_;
     std::vector<std::unordered_map<std::string, ImportedSymbol>> imported_symbols_;
