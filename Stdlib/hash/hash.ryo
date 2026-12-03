@@ -1,6 +1,6 @@
 type Hasher interface {
     finish(*self) u64;
-    write(*self, bytes []u8);
+    write(*self, bytes []const u8);
 }
 
 type Hash interface {
@@ -20,7 +20,7 @@ instance Hasher for DefaultHasher {
         return self.state;
     }
 
-    func write(self *Self, bytes []u8) {
+    func write(self *Self, bytes []const u8) {
         var index usize = 0;
         while index < bytes.len {
             self.state = (self.state ^ u64(bytes[index])) * 1099511628211;
