@@ -1,7 +1,7 @@
-eval a = b;
-eval b = a;
+const a = b;
+const b = a;
 test {}
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "cyclic eval dependency"
+// STDERR-CONTAINS: "cyclic const dependency"

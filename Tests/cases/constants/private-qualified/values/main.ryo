@@ -1,1 +1,1 @@
-private eval Secret = 1;
+private const Secret = 1;

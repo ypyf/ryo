@@ -1,7 +1,7 @@
 func value() i32 { return 1; }
-eval x = value();
+const x = value();
 test {}
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "eval initializer must be a constant expression"
+// STDERR-CONTAINS: "const initializer must be a constant expression"

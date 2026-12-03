@@ -79,8 +79,8 @@ private:
         std::size_t file_index = 0;
     };
 
-    struct EvalRef {
-        const EvalDecl *declaration = nullptr;
+    struct ConstRef {
+        const ConstDecl *declaration = nullptr;
         std::size_t file_index = 0;
     };
     struct LocalBinding {
@@ -143,7 +143,7 @@ private:
 
     struct ImportedSymbol {
         std::string key;
-        std::variant<TypeRef, EffectRef, FunctionRef, EvalRef, ImportedVariant,
+        std::variant<TypeRef, EffectRef, FunctionRef, ConstRef, ImportedVariant,
             ImportedEffectOperation>
             target;
     };
@@ -217,16 +217,16 @@ private:
     const std::unordered_map<std::string, SymbolId> *constant_parameters_ = nullptr;
     void resolve_constant_queries(const ConstantExpression &expression);
     const LocalBinding *local_binding(std::string_view name) const;
-    std::optional<ConstantExpression> resolve_eval(const EvalRef &binding);
-    std::optional<ConstantExpression> check_eval(const Expr &initializer,
+    std::optional<ConstantExpression> resolve_const_binding(const ConstRef &binding);
+    std::optional<ConstantExpression> check_const_binding(const Expr &initializer,
         const std::optional<TypeExpr> &annotation, std::size_t file,
         const std::unordered_map<std::string, SymbolId> &parameters);
     std::optional<ConstantExpression> expression_constant(const Expr &expression);
     std::optional<CompileTimeValue> constant_value(const Expr &expression);
     std::optional<ConstantExpression> untyped_integer(const Expr &expression);
-    std::unordered_map<std::string, EvalRef> evals_;
-    std::unordered_map<const EvalDecl *, std::optional<ConstantExpression>> eval_values_;
-    std::unordered_set<const EvalDecl *> active_evals_;
+    std::unordered_map<std::string, ConstRef> constant_bindings_;
+    std::unordered_map<const ConstDecl *, std::optional<ConstantExpression>> constant_values_;
+    std::unordered_set<const ConstDecl *> active_constants_;
 
     std::optional<ConstantExpression> resolve_constant_syntax(const Expr &expression,
         std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters,

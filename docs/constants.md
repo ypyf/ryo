@@ -35,13 +35,13 @@ otherwise invalid operation valid.
 
 A character literal is an untyped integer constant whose value is the Unicode
 code point selected by its spelling. It follows ordinary integer rules for
-arithmetic, contextual typing, `eval` bindings, generic value arguments, and
+arithmetic, contextual typing, `const` bindings, generic value arguments, and
 defaulting. Its lexical validity is defined in [Syntax](syntax.md#2-lexical-forms).
 
 ```ryo
 var a = '한';          // i32, value 54620 (0xD55C)
 var ascii u8 = 'A';   // implicit conversion, value 65
-eval next = 'a' + 1;  // untyped integer, value 98
+const next = 'a' + 1;  // untyped integer, value 98
 var b = u8('한');     // explicit truncation, value 92
 var c = u8(a);        // ordinary runtime integer conversion, also 92
 ```
@@ -76,18 +76,20 @@ lifetime follow the ordinary rules for those types.
 
 ## Compile-time Value Bindings
 
-An `eval` declaration establishes a compile-time value binding:
+A `const` declaration establishes a compile-time value binding. In a type
+expression, `const` instead qualifies access through a pointer or slice, as
+defined in [Pointers and Slices](pointers-and-slices.md).
 
 ```ryo
-eval a = 100;
-eval b = u8(100);
-eval c u8 = 100;
-eval enabled = true;
-eval greeting = "hello" + " world";
+const a = 100;
+const b = u8(100);
+const c u8 = 100;
+const enabled = true;
+const greeting = "hello" + " world";
 ```
 
 The initializer is required and must be a constant expression defined by this
-specification. `eval` does not enable execution of ordinary function calls or
+specification. `const` does not enable execution of ordinary function calls or
 reads of runtime variables during compilation. Bindings contain integer,
 Boolean, or string constants.
 
@@ -96,22 +98,22 @@ category and typed or untyped status. Declaring or referencing the binding does
 not itself trigger defaulting. With an annotation, the initializer is checked
 against the declared type using contextual typing, and the binding is typed.
 Thus `a` is untyped, while `b` and `c` are typed `u8` constants. Explicit
-conversion and contextual checking remain distinct: `eval x = u8(256);` binds
-`u8(0)`, whereas `eval x u8 = 256;` is a compile-time error.
+conversion and contextual checking remain distinct: `const x = u8(256);` binds
+`u8(0)`, whereas `const x u8 = 256;` is a compile-time error.
 
 Each use of an untyped binding receives its own context; one use does not
 change the binding or constrain another use:
 
 ```ryo
-eval count = 100;
+const count = 100;
 var narrow u8 = count;
 var wide i64 = count;
 var inferred = count;       // i32
-eval next = count + 1;      // untyped integer constant
-eval large = 2147483648;    // no defaulting at the binding
+const next = count + 1;      // untyped integer constant
+const large = 2147483648;    // no defaulting at the binding
 ```
 
-An `eval` binding is a value, not an assignable or addressable location. It
+A `const` binding is a value, not an assignable or addressable location. It
 cannot be reassigned or addressed with `&`. A typed binding also remains a
 compile-time constant when referenced; its type is preserved. The declaration
 creates no runtime variable or initialization action. Byte constants follow
@@ -229,11 +231,11 @@ cast pointer, is undefined behavior. A literal cannot initialize `[]u8`;
 writable bytes require separately provided mutable storage.
 
 ```ryo
-eval prefix = "hello";                  // untyped byte constant
-eval greeting = prefix + " world";      // untyped byte constant
+const prefix = "hello";                  // untyped byte constant
+const greeting = prefix + " world";      // untyped byte constant
 var bytes []const u8 = greeting;        // static read-only bytes
 var inferred = "\xFF\0";                // []const u8, length 2
-eval fixed []const u8 = "hello";         // typed slice constant
+const fixed []const u8 = "hello";         // typed slice constant
 ```
 
 The typed binding `fixed` uses slice operator rules. Only untyped byte
@@ -242,7 +244,7 @@ constants participate in the constant concatenation and equality rules below.
 ## Constant Expressions
 
 The compile-time constant sources are integer, character, Boolean, and string
-literals; references to `eval` bindings; integer and Boolean generic value parameters;
+literals; references to `const` bindings; integer and Boolean generic value parameters;
 the operators listed below over
 constant operands; explicit integer conversions of constants; `sizeof(T)`;
 `alignof(T)`; and `.len` on a fixed-size array. This list is exhaustive. Generic

@@ -5,13 +5,13 @@ func identity[T](value T) T { return value; }
 func bytes() Bytes { return "a\0\xff"; }
 
 test "untyped strings materialize as ordinary readonly byte slices" {
-    eval text = "a" + "\0" + "\xff";
+    const text = "a" + "\0" + "\xff";
     testing.expect(text == "a\x00\xff");
     var explicit []const u8 = text;
     inferred := text;
     generic := identity(text);
     returned := bytes();
-    eval typed Bytes = "abc";
+    const typed Bytes = "abc";
     testing.expect_eq(3, explicit.len);
     testing.expect_eq(3, inferred.len);
     testing.expect_eq(0, generic[1]);

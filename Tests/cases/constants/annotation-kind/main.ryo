@@ -1,6 +1,6 @@
-eval x bool = 1;
+const x bool = 1;
 test {}
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "eval annotation must match the constant category"
+// STDERR-CONTAINS: "const annotation must match the constant category"

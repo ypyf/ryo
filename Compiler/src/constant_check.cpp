@@ -115,13 +115,13 @@ HIRType TypeChecker::constant_type(const ConstantExpression &constant)
     return builtin_type(default_integer_type_, default_integer_type_->name);
 }
 
-std::optional<ConstantExpression> TypeChecker::check_eval(const Expr &initializer,
+std::optional<ConstantExpression> TypeChecker::check_const_binding(const Expr &initializer,
     const std::optional<TypeExpr> &annotation, std::size_t file,
     const std::unordered_map<std::string, SymbolId> &parameters)
 {
     auto value = resolve_constant_syntax(initializer, file, parameters);
     if (!value) {
-        report(file, "eval initializer must be a constant expression", initializer.span);
+        report(file, "const initializer must be a constant expression", initializer.span);
         return std::nullopt;
     }
     if (annotation) {
@@ -131,7 +131,7 @@ std::optional<ConstantExpression> TypeChecker::check_eval(const Expr &initialize
             integer && value->category() == ConstantExpression::Category::Integer) {
             if (value->integer_type && !value->integer_type->converts_to(*integer)) {
                 report(
-                    file, "eval initializer type does not match declared type", annotation->span);
+                    file, "const initializer type does not match declared type", annotation->span);
                 return std::nullopt;
             }
             *value = ConstantExpression::unary(ScalarOperator::None, std::move(*value));
@@ -143,13 +143,13 @@ std::optional<ConstantExpression> TypeChecker::check_eval(const Expr &initialize
                 && type_table_.is_byte_slice(type_table_.intern(type)))) {
             value->typed = true;
         } else {
-            report(file, "eval annotation must match the constant category", annotation->span);
+            report(file, "const annotation must match the constant category", annotation->span);
             return std::nullopt;
         }
     }
     *value = TypeSubstitution(type_table_, effect_arguments_).constant(*value);
     if (!value->dependent() && !evaluate(*value)) {
-        report(file, "invalid constant expression in eval initializer", initializer.span);
+        report(file, "invalid constant expression in const initializer", initializer.span);
         return std::nullopt;
     }
     if (value->dependent() && current_function_) {
@@ -161,13 +161,14 @@ std::optional<ConstantExpression> TypeChecker::check_eval(const Expr &initialize
     return value;
 }
 
-std::optional<ConstantExpression> TypeChecker::resolve_eval(const EvalRef &binding)
+std::optional<ConstantExpression> TypeChecker::resolve_const_binding(const ConstRef &binding)
 {
-    if (const auto found = eval_values_.find(binding.declaration); found != eval_values_.end())
+    if (const auto found = constant_values_.find(binding.declaration);
+        found != constant_values_.end())
         return found->second;
-    if (!active_evals_.insert(binding.declaration).second) {
+    if (!active_constants_.insert(binding.declaration).second) {
         report(binding.file_index,
-            "cyclic eval dependency involving `" + binding.declaration->name + "`",
+            "cyclic const dependency involving `" + binding.declaration->name + "`",
             binding.declaration->span);
         return std::nullopt;
     }
@@ -177,15 +178,15 @@ std::optional<ConstantExpression> TypeChecker::resolve_eval(const EvalRef &bindi
     const auto *saved_parameters = std::exchange(constant_parameters_, nullptr);
     auto saved_scopes = std::move(scopes_);
     scopes_.clear();
-    auto value = check_eval(*binding.declaration->expression, binding.declaration->declared_type,
-        binding.file_index, { });
+    auto value = check_const_binding(*binding.declaration->expression,
+        binding.declaration->declared_type, binding.file_index, { });
     scopes_ = std::move(saved_scopes);
     effect_arguments_ = std::move(saved_arguments);
     constant_parameters_ = saved_parameters;
     current_function_ = saved_function;
     current_file_ = saved_file;
-    active_evals_.erase(binding.declaration);
-    eval_values_.emplace(binding.declaration, value);
+    active_constants_.erase(binding.declaration);
+    constant_values_.emplace(binding.declaration, value);
     return value;
 }
 

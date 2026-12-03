@@ -1121,7 +1121,7 @@ spelling from the semantic identity.
 
 #### Compile-time Value Bindings
 
-The parser retains each `eval` declaration's name, optional type annotation,
+The parser retains each `const` declaration's name, optional type annotation,
 initializer, and source span. Name resolution binds local references in lexical
 order and module-level references after declaration collection. An imported
 binding retains its declaration identity.
@@ -1149,7 +1149,7 @@ substitution removes resolved deferred nodes. Generic-dependent values retain
 their symbolic expression and validity obligations until specialization.
 
 HIR construction consumes resolved binding references and checked constants.
-An `eval` declaration creates no runtime local slot, initializer instruction,
+A `const` declaration creates no runtime local slot, initializer instruction,
 or effect requirement. Concrete constant values flow through the ordinary
 constant lowering path; symbolic constants are resolved during specialization.
 

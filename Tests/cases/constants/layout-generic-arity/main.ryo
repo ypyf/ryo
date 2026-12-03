@@ -1,5 +1,5 @@
 type Box[T] struct { value u8 }
-eval size = sizeof(*Box);
+const size = sizeof(*Box);
 test {}
 
 // RUN: test
