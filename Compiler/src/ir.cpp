@@ -2919,7 +2919,7 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
     return result;
 }
 
-MirProgram MirBuilder::lower(const VerifiedHIR &verified) const
+MirProgram MirBuilder::lower(const VerifiedHIR &verified)
 {
     const auto &program = verified.program();
     MirProgram result;
@@ -3222,7 +3222,7 @@ MirVerificationResult verify_one_shot_continuations(const MirProgram &program)
     return result;
 }
 
-MirVerificationResult MirVerifier::verify(const MirProgram &program) const
+MirVerificationResult MirVerifier::verify(const MirProgram &program)
 {
     auto types = program.types;
     MirVerificationResult result;

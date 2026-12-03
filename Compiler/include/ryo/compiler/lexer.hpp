@@ -44,7 +44,7 @@ struct LexResult {
 
 class Lexer {
 public:
-    [[nodiscard]] LexResult lex(std::string_view source) const;
+    [[nodiscard]] static LexResult lex(std::string_view source);
 };
 
 } // namespace ryo::compiler

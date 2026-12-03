@@ -127,7 +127,7 @@ private:
 
     bool is_zero_sized(TypeId id);
 
-    Value *undef(Type *type);
+    static Value *undef(Type *type);
 
     AllocaInst *create_alloca(Type *type, std::uint64_t alignment, const Twine &name);
     AllocaInst *create_frame_alloca(Type *type, std::uint64_t alignment, const Twine &name);
@@ -150,8 +150,8 @@ private:
 
     void initialize_effect_dispatch();
 
-    [[nodiscard]] std::string dispatch_key(TypeId effect, std::string_view operation,
-        const std::vector<GenericArgument> &arguments = { }) const;
+    [[nodiscard]] static std::string dispatch_key(TypeId effect, std::string_view operation,
+        const std::vector<GenericArgument> &arguments = { });
 
     [[nodiscard]] std::size_t dispatch_slot(TypeId effect, std::string_view operation,
         const std::vector<GenericArgument> &arguments = { }) const;

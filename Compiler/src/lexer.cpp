@@ -171,7 +171,7 @@ struct CharacterValue {
 
 } // namespace
 
-LexResult Lexer::lex(std::string_view source) const
+LexResult Lexer::lex(std::string_view source)
 {
     LexResult result;
     std::size_t position = 0;

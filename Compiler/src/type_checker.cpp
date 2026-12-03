@@ -3784,7 +3784,7 @@ private:
             if (found != checker_.types_.end()) {
                 const auto &declaration = *found->second.declaration;
                 if (declaration.kind == TypeDecl::Kind::Enum
-                    && checker_.find_variant(declaration, expression.value) != nullptr) {
+                    && TypeChecker::find_variant(declaration, expression.value) != nullptr) {
                     enum_constructors_.emplace_back(&expression, &declaration);
                     std::vector<GenericArgument> types;
                     types.reserve(declaration.parameters.size());
@@ -4060,7 +4060,7 @@ private:
                 if (found != checker_.types_.end()
                     && found->second.declaration->kind == TypeDecl::Kind::Enum) {
                     const auto &declaration = *found->second.declaration;
-                    const auto *variant = checker_.find_variant(declaration, callee.value);
+                    const auto *variant = TypeChecker::find_variant(declaration, callee.value);
                     if (variant != nullptr) {
                         enum_constructors_.emplace_back(&expression, &declaration);
                         std::unordered_map<SymbolId, GenericArgument> parameters;
@@ -6539,8 +6539,7 @@ std::optional<HIRType> TypeChecker::check_variant_call(const VariantRef &referen
     return &representation_decl(*reference->declaration);
 }
 
-[[nodiscard]] const VariantDecl *TypeChecker::find_variant(
-    const TypeDecl &enum_type, std::string_view name) const
+const VariantDecl *TypeChecker::find_variant(const TypeDecl &enum_type, std::string_view name)
 {
     const auto found = std::find_if(enum_type.variants.begin(), enum_type.variants.end(),
         [&](const auto &variant) { return variant.name == name; });

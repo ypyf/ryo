@@ -105,7 +105,7 @@ private:
         return { 0, start.begin_offset, end.end_offset };
     }
 
-    [[nodiscard]] SourceSpan span_from(const Token &start, const SourceSpan &end) const
+    [[nodiscard]] static SourceSpan span_from(const Token &start, const SourceSpan &end)
     {
         return { 0, start.begin_offset, end.end_offset };
     }
@@ -136,17 +136,17 @@ private:
         return false;
     }
 
-    [[nodiscard]] bool is_name_token(const Token &token) const
+    [[nodiscard]] static bool is_name_token(const Token &token)
     {
         return token.kind == TokenKind::Identifier || token.kind == TokenKind::Keyword;
     }
 
-    [[nodiscard]] bool is_value_name_token(const Token &token) const
+    [[nodiscard]] static bool is_value_name_token(const Token &token)
     {
         return token.kind == TokenKind::Identifier;
     }
 
-    [[nodiscard]] bool is_expression_name_token(const Token &token) const
+    [[nodiscard]] static bool is_expression_name_token(const Token &token)
     {
         return is_value_name_token(token) || token.lexeme == "Self";
     }
