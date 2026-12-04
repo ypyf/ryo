@@ -147,12 +147,12 @@ adapt native callbacks. See [External Functions](external-functions.md).
 
 ### 3.4 Invalid Allocation and Release
 
-The invalid allocation and release operations listed in
-[Allocation](allocation.md#undefined-behavior-and-termination) are undefined
-behavior: zero-size or invalid-alignment Alloc requests, release through the
-wrong allocator, release of a non-base pointer, repeated release, and access
-after release. Standard-library overflow reporting, empty-slice handling, and
-zero-sized-element handling remain defined behavior.
+Calling `Alloc.alloc` or `Alloc.free` in violation of the input requirements
+in [Allocation: Alloc Effect](allocation.md#alloc-effect) is undefined behavior.
+Access to released storage is covered by [Invalid Pointer Access](#31-invalid-pointer-access).
+Defined wrapper behavior is specified in
+[Standard Library Allocation API](allocation.md#standard-library-allocation-api),
+and native allocation-failure behavior in [Runtime: Allocation](runtime.md#allocation).
 
 ### 3.5 Uninitialized Reads
 
