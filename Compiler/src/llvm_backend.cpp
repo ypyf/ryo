@@ -1,10 +1,12 @@
 #include <ryo/compiler/llvm_backend.hpp>
 
+#include <llvm/ADT/APFloat.h>
 #include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/FileSystem.h>
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <limits>
 
 namespace ryo::compiler {
@@ -577,7 +579,14 @@ Type *LlvmBackend::storage_type(TypeId id)
         result = ArrayType::get(storage_type(expression.arguments.front().type_id()), *count);
     } break;
     case HIRType::Kind::Named:
-        if (const auto *input = layout_input(id);
+        if (const auto *input = layout_input(id); input != nullptr && input->scalar_floating) {
+            switch (input->scalar_bits.value_or(0)) {
+            case 32: result = Type::getFloatTy(context_); break;
+            case 64: result = Type::getDoubleTy(context_); break;
+            case 128: result = Type::getFP128Ty(context_); break;
+            default: llvm_unreachable("unsupported floating-point primitive width");
+            }
+        } else if (const auto *input = layout_input(id);
             input != nullptr && (input->scalar_bits.has_value() || input->pointer_sized)) {
             result = IntegerType::get(context_,
                 input->pointer_sized        ? module_.getDataLayout().getPointerSizeInBits()
@@ -749,6 +758,17 @@ Value *LlvmBackend::equal_value(TypeId type, Value *left, Value *right)
         return builder_.getFalse();
     if (record->kind == HIRType::Kind::Unit)
         return builder_.getTrue();
+    if (left->getType()->isFP128Ty()) {
+        auto *bits = IntegerType::get(context_, 128);
+        auto *left_bits = builder_.CreateBitCast(left, bits);
+        auto *right_bits = builder_.CreateBitCast(right, bits);
+        auto comparison = module_.getOrInsertFunction("ryo_f128_compare",
+            FunctionType::get(builder_.getInt32Ty(), { bits, bits }, false));
+        auto *order = builder_.CreateCall(comparison, { left_bits, right_bits });
+        return builder_.CreateICmpEQ(order, builder_.getInt32(0), "float.equal");
+    }
+    if (left->getType()->isFloatingPointTy())
+        return builder_.CreateFCmpOEQ(left, right, "float.equal");
     if (record->kind == HIRType::Kind::Array && record->arguments.size() == 1
         && record->array_length.has_value()) {
         const auto count = concrete_integer(*record->array_length)->to_uint64().value();
@@ -1041,8 +1061,9 @@ Function *LlvmBackend::declare_continuation(const MirFunction &function)
     return callback;
 }
 
-Value *LlvmBackend::constant(
-    TypeId id, std::string_view text, const std::optional<BigInt> &integer_value)
+Value *LlvmBackend::constant(TypeId id, std::string_view text,
+    const std::optional<BigInt> &integer_value,
+    const std::optional<std::vector<std::uint64_t>> &floating_value)
 {
     auto *type = value_type(id);
     if (type->isVoidTy() && mir_type(id) != nullptr && (*mir_type(id)).kind == HIRType::Kind::Unit)
@@ -1056,6 +1077,16 @@ Value *LlvmBackend::constant(
         const auto bits = type->getIntegerBitWidth();
         const auto words = integer_value->words(bits);
         return ConstantInt::get(context_, APInt(bits, ArrayRef<std::uint64_t>(words)));
+    }
+    if (type->isFloatingPointTy()) {
+        if (!floating_value) {
+            result_.diagnostics.emplace_back(
+                "floating-point constant is missing its IEEE encoding");
+            return UndefValue::get(type);
+        }
+        const auto bits = type->getPrimitiveSizeInBits().getFixedValue();
+        const APInt encoding(bits, ArrayRef<std::uint64_t>(*floating_value));
+        return ConstantFP::get(context_, APFloat(type->getFltSemantics(), encoding));
     }
     if (auto *structure = dyn_cast<StructType>(type);
         structure != nullptr && program_.types.is_byte_slice(id)) {
@@ -1658,6 +1689,32 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested)
             emit_print_text(")");
         return;
     }
+    if (const auto *input = layout_input(type); input != nullptr && input->scalar_floating) {
+        const auto bits = input->scalar_bits.value_or(0);
+        auto *scratch_type = ArrayType::get(builder_.getInt8Ty(), 128);
+        auto *scratch = builder_.CreateAlloca(scratch_type, nullptr, "print.float.buffer");
+        auto *destination = builder_.CreateInBoundsGEP(
+            scratch_type, scratch, { builder_.getInt32(0), builder_.getInt32(0) });
+        auto *length_type = builder_.getInt64Ty();
+        Value *length = nullptr;
+        if (bits == 128) {
+            auto *integer = IntegerType::get(context_, 128);
+            auto formatter = module_.getOrInsertFunction("ryo_format_f128",
+                FunctionType::get(length_type, { integer, destination->getType(), length_type }, false));
+            length = builder_.CreateCall(formatter,
+                { builder_.CreateBitCast(value, integer), destination, builder_.getInt64(128) });
+        } else {
+            auto *format_type = argument_type(type);
+            const auto name = bits == 32 ? "ryo_format_f32" : "ryo_format_f64";
+            auto formatter = module_.getOrInsertFunction(name,
+                FunctionType::get(length_type,
+                    { format_type, destination->getType(), length_type }, false));
+            length = builder_.CreateCall(formatter,
+                { value, destination, builder_.getInt64(128) });
+        }
+        emit_print_bytes(destination, length);
+        return;
+    }
     if (const auto *input = layout_input(type); input != nullptr
         && (input->scalar_bits.has_value() || input->pointer_sized) && !input->scalar_boolean) {
         emit_print_number(value, input->scalar_signed.value_or(false), false);
@@ -1878,7 +1935,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         break;
     }
     case MirOpcode::Constant:
-        result = constant(instruction.type, instruction.text, instruction.integer_value);
+        result = constant(instruction.type, instruction.text, instruction.integer_value,
+            instruction.floating_value);
         break;
     case MirOpcode::Read:
         if (instruction.variant.has_value()) {
@@ -1922,14 +1980,29 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         auto *left = operand(0);
         auto *right = operand(1);
         const auto *integer = semantic_type(left_type);
+        const bool floating = left->getType()->isFloatingPointTy();
         const bool signed_integer = integer != nullptr && integer->layout.has_value()
             && integer->layout->scalar_signed.value_or(false);
-        if (instruction.scalar_operator == ScalarOperator::Add)
-            result = builder_.CreateAdd(left, right);
+        if (floating && left->getType()->isFP128Ty()
+            && instruction.scalar_operator >= ScalarOperator::Add
+            && instruction.scalar_operator <= ScalarOperator::Divide) {
+            const auto name = instruction.scalar_operator == ScalarOperator::Add
+                ? "ryo_f128_add"
+                : instruction.scalar_operator == ScalarOperator::Subtract ? "ryo_f128_subtract"
+                : instruction.scalar_operator == ScalarOperator::Multiply ? "ryo_f128_multiply"
+                                                                          : "ryo_f128_divide";
+            auto *bits = IntegerType::get(context_, 128);
+            auto callee = module_.getOrInsertFunction(name,
+                FunctionType::get(bits, { bits, bits }, false));
+            auto *result_bits = builder_.CreateCall(callee,
+                { builder_.CreateBitCast(left, bits), builder_.CreateBitCast(right, bits) });
+            result = builder_.CreateBitCast(result_bits, left->getType());
+        } else if (instruction.scalar_operator == ScalarOperator::Add)
+            result = floating ? builder_.CreateFAdd(left, right) : builder_.CreateAdd(left, right);
         else if (instruction.scalar_operator == ScalarOperator::Subtract)
-            result = builder_.CreateSub(left, right);
+            result = floating ? builder_.CreateFSub(left, right) : builder_.CreateSub(left, right);
         else if (instruction.scalar_operator == ScalarOperator::Multiply)
-            result = builder_.CreateMul(left, right);
+            result = floating ? builder_.CreateFMul(left, right) : builder_.CreateMul(left, right);
         else if (instruction.scalar_operator == ScalarOperator::BitwiseAnd)
             result = builder_.CreateAnd(left, right);
         else if (instruction.scalar_operator == ScalarOperator::BitwiseOr)
@@ -1968,8 +2041,10 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                 result = builder_.CreateSelect(wide, ConstantInt::get(left->getType(), 0),
                     builder_.CreateLShr(left, safe_count));
             }
-        } else if (instruction.scalar_operator == ScalarOperator::Divide
-            || instruction.scalar_operator == ScalarOperator::Remainder) {
+        } else if (floating && instruction.scalar_operator == ScalarOperator::Divide) {
+            result = builder_.CreateFDiv(left, right);
+        } else if (!floating && (instruction.scalar_operator == ScalarOperator::Divide
+            || instruction.scalar_operator == ScalarOperator::Remainder)) {
             auto *failed = BasicBlock::Create(context_, "divide.zero", current_function_);
             auto *ready = BasicBlock::Create(context_, "divide.ready", current_function_);
             builder_.CreateCondBr(
@@ -2003,25 +2078,58 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             result = equal_value(left_type, left, right);
             if (instruction.scalar_operator == ScalarOperator::NotEqual)
                 result = builder_.CreateNot(result);
+        } else if (floating && left->getType()->isFP128Ty()
+            && instruction.scalar_operator >= ScalarOperator::Less
+            && instruction.scalar_operator <= ScalarOperator::GreaterEqual) {
+            auto *bits = IntegerType::get(context_, 128);
+            auto callee = module_.getOrInsertFunction("ryo_f128_compare",
+                FunctionType::get(builder_.getInt32Ty(), { bits, bits }, false));
+            auto *order = builder_.CreateCall(callee,
+                { builder_.CreateBitCast(left, bits), builder_.CreateBitCast(right, bits) });
+            auto *ordered = builder_.CreateICmpNE(order, builder_.getInt32(2));
+            if (instruction.scalar_operator == ScalarOperator::Less)
+                result = builder_.CreateICmpSLT(order, builder_.getInt32(0));
+            else if (instruction.scalar_operator == ScalarOperator::LessEqual)
+                result = builder_.CreateICmpSLE(order, builder_.getInt32(0));
+            else if (instruction.scalar_operator == ScalarOperator::Greater)
+                result = builder_.CreateICmpSGT(order, builder_.getInt32(0));
+            else
+                result = builder_.CreateICmpSGE(order, builder_.getInt32(0));
+            result = builder_.CreateAnd(ordered, result);
         } else if (instruction.scalar_operator == ScalarOperator::Less)
-            result = signed_integer ? builder_.CreateICmpSLT(left, right)
-                                    : builder_.CreateICmpULT(left, right);
+            result = floating ? builder_.CreateFCmpOLT(left, right)
+                : signed_integer ? builder_.CreateICmpSLT(left, right)
+                                 : builder_.CreateICmpULT(left, right);
         else if (instruction.scalar_operator == ScalarOperator::LessEqual)
-            result = signed_integer ? builder_.CreateICmpSLE(left, right)
-                                    : builder_.CreateICmpULE(left, right);
+            result = floating ? builder_.CreateFCmpOLE(left, right)
+                : signed_integer ? builder_.CreateICmpSLE(left, right)
+                                 : builder_.CreateICmpULE(left, right);
         else if (instruction.scalar_operator == ScalarOperator::Greater)
-            result = signed_integer ? builder_.CreateICmpSGT(left, right)
-                                    : builder_.CreateICmpUGT(left, right);
+            result = floating ? builder_.CreateFCmpOGT(left, right)
+                : signed_integer ? builder_.CreateICmpSGT(left, right)
+                                 : builder_.CreateICmpUGT(left, right);
         else if (instruction.scalar_operator == ScalarOperator::GreaterEqual)
-            result = signed_integer ? builder_.CreateICmpSGE(left, right)
-                                    : builder_.CreateICmpUGE(left, right);
+            result = floating ? builder_.CreateFCmpOGE(left, right)
+                : signed_integer ? builder_.CreateICmpSGE(left, right)
+                                 : builder_.CreateICmpUGE(left, right);
     }
         if (result == nullptr)
             result = undef(argument_type(instruction.type));
         break;
     case MirOpcode::Unary:
-        if (instruction.scalar_operator == ScalarOperator::Negate)
-            result = builder_.CreateNeg(operand(0));
+        if (instruction.scalar_operator == ScalarOperator::Negate) {
+            auto *input = operand(0);
+            if (input->getType()->isFP128Ty()) {
+                auto *bits = IntegerType::get(context_, 128);
+                auto *sign = ConstantInt::get(bits, APInt::getSignMask(128));
+                result = builder_.CreateBitCast(
+                    builder_.CreateXor(builder_.CreateBitCast(input, bits), sign), input->getType());
+            } else {
+                result = input->getType()->isFloatingPointTy()
+                    ? builder_.CreateFNeg(input)
+                    : builder_.CreateNeg(input);
+            }
+        }
         else if (instruction.scalar_operator == ScalarOperator::LogicalNot
             || instruction.scalar_operator == ScalarOperator::BitwiseNot)
             result = builder_.CreateNot(operand(0));
@@ -2036,6 +2144,100 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             result = builder_.CreateIntCast(input, target,
                 source != nullptr && source->layout.has_value()
                     && source->layout->scalar_signed.value_or(false));
+        } else if (input->getType()->isIntegerTy() && target->isFP128Ty()) {
+            const bool is_signed = source != nullptr && source->layout.has_value()
+                && source->layout->scalar_signed.value_or(false);
+            auto *i64 = IntegerType::get(context_, 64);
+            auto *bits = IntegerType::get(context_, 128);
+            auto *integer = builder_.CreateIntCast(input, i64, is_signed);
+            auto callee = module_.getOrInsertFunction(is_signed ? "ryo_f128_from_i64"
+                                                                  : "ryo_f128_from_u64",
+                FunctionType::get(bits, { i64 }, false));
+            result = builder_.CreateBitCast(builder_.CreateCall(callee, { integer }), target);
+        } else if (input->getType()->isIntegerTy() && target->isFloatingPointTy()) {
+            const bool is_signed = source != nullptr && source->layout.has_value()
+                && source->layout->scalar_signed.value_or(false);
+            result = is_signed ? builder_.CreateSIToFP(input, target)
+                               : builder_.CreateUIToFP(input, target);
+        } else if (input->getType()->isFloatingPointTy() && target->isFP128Ty()) {
+            auto *bits = IntegerType::get(context_, 128);
+            const bool is_single = input->getType()->isFloatTy();
+            auto callee = module_.getOrInsertFunction(
+                is_single ? "ryo_f128_from_f32" : "ryo_f128_from_f64",
+                FunctionType::get(bits, { input->getType() }, false));
+            result = builder_.CreateBitCast(builder_.CreateCall(callee, { input }), target);
+        } else if (input->getType()->isFP128Ty() && target->isFloatingPointTy()) {
+            auto *bits = IntegerType::get(context_, 128);
+            auto callee = module_.getOrInsertFunction(
+                target->isFloatTy() ? "ryo_f128_to_f32" : "ryo_f128_to_f64",
+                FunctionType::get(target, { bits }, false));
+            result = builder_.CreateCall(callee,
+                { builder_.CreateBitCast(input, bits) });
+        } else if (input->getType()->isFP128Ty() && target->isIntegerTy()) {
+            const auto *target_type = semantic_type(instruction.type);
+            const auto *layout = target_type != nullptr && target_type->layout
+                ? &*target_type->layout : nullptr;
+            if (layout == nullptr || !layout->scalar_bits || !layout->scalar_signed) {
+                result_.diagnostics.emplace_back(
+                    "binary128-to-integer conversion has no scalar target layout");
+                result = UndefValue::get(target);
+                break;
+            }
+            const auto bits = layout->pointer_sized
+                ? module_.getDataLayout().getPointerSizeInBits()
+                : *layout->scalar_bits;
+            auto *raw = IntegerType::get(context_, 128);
+            auto *i32 = IntegerType::get(context_, 32);
+            auto *i8 = IntegerType::get(context_, 8);
+            auto callee = module_.getOrInsertFunction("ryo_f128_to_integer",
+                FunctionType::get(IntegerType::get(context_, 64), { raw, i32, i8 }, false));
+            auto *converted = builder_.CreateCall(callee,
+                { builder_.CreateBitCast(input, raw), ConstantInt::get(i32, bits),
+                    ConstantInt::get(i8, *layout->scalar_signed ? 1 : 0) });
+            result = builder_.CreateIntCast(converted, target, *layout->scalar_signed);
+        } else if (input->getType()->isFloatingPointTy() && target->isFloatingPointTy()) {
+            result = builder_.CreateFPCast(input, target);
+        } else if (input->getType()->isFloatingPointTy() && target->isIntegerTy()) {
+            const auto *target_type = semantic_type(instruction.type);
+            const auto *layout = target_type != nullptr && target_type->layout
+                ? &*target_type->layout : nullptr;
+            if (layout == nullptr || !layout->scalar_bits || !layout->scalar_signed) {
+                result_.diagnostics.emplace_back(
+                    "float-to-integer conversion has no scalar target layout");
+                result = UndefValue::get(target);
+                break;
+            }
+            const auto bits = layout->pointer_sized
+                ? module_.getDataLayout().getPointerSizeInBits()
+                : *layout->scalar_bits;
+            const bool is_signed = *layout->scalar_signed;
+            auto *truncated = builder_.CreateUnaryIntrinsic(
+                Intrinsic::trunc, input, nullptr, "float.to.integer.truncated");
+            auto *lower = ConstantFP::get(input->getType(),
+                is_signed ? -std::ldexp(1.0, static_cast<int>(bits - 1)) : -1.0);
+            auto *upper = ConstantFP::get(input->getType(), std::ldexp(1.0,
+                static_cast<int>(is_signed ? bits - 1 : bits)));
+            auto *in_range = builder_.CreateFCmpORD(input, input);
+            in_range = builder_.CreateAnd(in_range,
+                is_signed ? builder_.CreateFCmpOGE(truncated, lower)
+                          : builder_.CreateFCmpOGT(truncated, lower));
+            in_range = builder_.CreateAnd(in_range, builder_.CreateFCmpOLT(truncated, upper));
+            auto *convert = BasicBlock::Create(
+                context_, "float.to.integer.convert", current_function_);
+            auto *failed = BasicBlock::Create(context_, "float.to.integer.panic", current_function_);
+            auto *done = BasicBlock::Create(context_, "float.to.integer.done", current_function_);
+            builder_.CreateCondBr(in_range, convert, failed);
+            builder_.SetInsertPoint(failed);
+            builder_.CreateCall(module_.getFunction("ryo_panic_abort"));
+            builder_.CreateUnreachable();
+            builder_.SetInsertPoint(convert);
+            auto *converted = is_signed ? builder_.CreateFPToSI(truncated, target)
+                                        : builder_.CreateFPToUI(truncated, target);
+            builder_.CreateBr(done);
+            builder_.SetInsertPoint(done);
+            auto *value = builder_.CreatePHI(target, 1, "float.to.integer.value");
+            value->addIncoming(converted, convert);
+            result = value;
         } else {
             result = coerce(input, target);
         }

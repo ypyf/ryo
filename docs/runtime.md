@@ -2,10 +2,17 @@
 
 The Ryo runtime is the small platform-dependent support library linked into
 executables produced by the compiler. It provides process termination,
-allocation, release, wall-clock time, and standard-output primitives. It does
-not implement source-level type checking, value semantics, or automatic cleanup.
+allocation, release, wall-clock time, floating-point formatting, and
+standard-output primitives. It does not implement source-level type checking,
+value semantics, or automatic cleanup.
 
 ## ABI
+
+Floating-point arithmetic may additionally require target-specific compiler
+support helpers, particularly for binary128. Their implementation and linkage
+must satisfy [Floating-Point Types](floating-point.md#target-support-and-native-calls).
+They are not source effect operations or new public `ryo_*` APIs. This design
+does not assume that the host C++ library supplies binary128 support.
 
 The runtime exports the following C ABI symbols:
 
@@ -15,6 +22,9 @@ ryo_release(pointer: ptr) -> ()
 ryo_panic_abort() -> Never
 ryo_write_stdout(bytes: ptr, length: u64) -> bool
 ryo_time_unix_nanos() -> i64
+ryo_format_f32(value: f32, output: ptr, capacity: u64) -> u64
+ryo_format_f64(value: f64, output: ptr, capacity: u64) -> u64
+ryo_format_f128(bits: u128, output: ptr, capacity: u64) -> u64
 ```
 
 `u64` and `i64` are unsigned and signed 64-bit integers. `ptr` is a target native
@@ -30,6 +40,14 @@ The standard library HeapAlloc handler uses private external declarations for
 allocation and release. Its `usize` operands have the runtime's 64-bit width
 on the supported targets. Handler dispatch remains an ordinary Alloc effect
 operation; only the selected handler implementation makes the native call.
+
+The `ryo_format_f*` functions are private compiler-generated calls used by
+`print`; they are not source-level APIs. They write the formatted bytes into
+`output` and return their length without appending a terminator. A return value
+of zero means the supplied capacity was insufficient. The `f128` argument is
+the IEEE binary128 bit pattern passed as an unsigned 128-bit integer. These
+helpers implement the format specified in [Print](print.md), do not narrow
+binary128, and do not allocate heap memory.
 
 ## Allocation
 
@@ -75,6 +93,15 @@ length is written by that attempt. It returns `false` for an interrupted,
 partial, or failed write. Bytes written before a partial or failed write remain
 observable. The function does not retry and does not append a terminator.
 
+## Floating-Point Formatting
+
+The runtime formatter implements the locale-independent shortest round-trip
+decimal format defined in [Print](print.md). It handles binary32, binary64,
+and binary128 directly. Binary128 formatting does not depend on a host
+`long double` or binary128 library type. Its exact decimal conversion uses
+fixed-capacity stack storage; it does not allocate memory or depend on a
+floating-point `printf` implementation.
+
 ## Wall-Clock Time
 
 `ryo_time_unix_nanos` reads the platform's wall clock and returns nanoseconds
@@ -110,7 +137,8 @@ only C ABI functions. C++ types and inline facilities such as
 `std::numeric_limits` and `std::optional` may be used internally; they must not
 introduce C++ standard-library linkage, dynamic initialization, implicit heap
 allocation, or exception handling. Native dependencies are supplied by the
-target C runtime and operating-system libraries. The runtime must link through
+target C runtime, operating-system libraries, and any target compiler support
+libraries required by the numeric implementation. The runtime must link through
 the C compiler driver without libc++ or libstdc++ at every supported
 optimization level.
 

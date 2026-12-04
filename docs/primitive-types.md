@@ -24,7 +24,7 @@ false;
 42;
 ```
 
-Integer and Boolean literals initially have the untyped categories defined in
+Integer, floating-point, and Boolean literals initially have the untyped categories defined in
 [Constants](constants.md). Contextual typing and defaulting select their
 concrete primitive types during semantic checking.
 
@@ -45,6 +45,9 @@ The core environment provides these primitive types:
 | `u64` | unsigned 64-bit integers | Arithmetic, comparison, and conversion rules use the unsigned 64-bit domain. |
 | `isize` | signed integer with the target pointer width | Its width is the selected target's pointer width. |
 | `usize` | unsigned integer with the target pointer width | Its width is the selected target's pointer width. |
+| `f32` | IEEE 754 binary32 values | See [Floating-Point Types](floating-point.md). |
+| `f64` | IEEE 754 binary64 values | See [Floating-Point Types](floating-point.md). |
+| `f128` | IEEE 754 binary128 values | See [Floating-Point Types](floating-point.md). |
 
 Each fixed-width integer's width and signedness are part of its primitive
 definition. No integer primitive is an alias of another integer primitive.
@@ -141,8 +144,9 @@ operation's ordinary operand rules.
 
 Primitive semantics include:
 
-1. A literal is accepted only when its value is in the selected primitive's
-   domain.
+1. A literal is accepted only under its category's materialization rules in
+   [Constants](constants.md), including integer representability and
+   floating-point rounding.
 2. An operator is valid only for the primitive operands specified by the
    language rules.
 3. An integer value cannot be used as a Boolean value.
@@ -159,6 +163,12 @@ comparisons, `!`, `&&`, and `||`.
 Boolean operators accept only `bool` operands. `&&` and `||` short-circuit,
 and `==` and `!=` compare Boolean values. Every Boolean operator produces a
 valid `bool`.
+
+### 2.3 Floating-Point Semantics
+
+Floating-point representation, arithmetic, comparisons, conversions, and target
+support are defined in [Floating-Point Types](floating-point.md). Floating-point
+arithmetic does not use integer overflow, division-by-zero, or conversion rules.
 
 ## 3. Core Declarations and Source Programs
 

@@ -10,6 +10,7 @@ struct TypeLayoutFacts {
     std::optional<bool> scalar_signed;
     bool scalar_boolean = false;
     bool pointer_sized = false;
+    bool scalar_floating = false;
 };
 
 } // namespace ryo::compiler

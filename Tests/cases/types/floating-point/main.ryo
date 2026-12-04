@@ -1,0 +1,145 @@
+import "std/testing";
+
+func add_f32(left f32, right f32) f32 {
+    return left + right;
+}
+
+func divide_f64(left f64, right f64) f64 {
+    return left / right;
+}
+
+func multiply_f128(left f128, right f128) f128 {
+    return left * right;
+}
+
+func divide_f128(left f128, right f128) f128 {
+    return left / right;
+}
+
+func add_f128(left f128, right f128) f128 {
+    return left + right;
+}
+
+func widen_f64(value f64) f128 {
+    return f128(value);
+}
+
+func narrow_f128(value f128) f64 {
+    return f64(value);
+}
+
+func integer_to_f128(value i64) f128 {
+    return f128(value);
+}
+
+func f128_to_i32(value f128) i32 {
+    return i32(value);
+}
+
+func f128_to_u8(value f128) u8 {
+    return u8(value);
+}
+
+func to_i32(value f64) i32 {
+    return i32(value);
+}
+
+func to_u8(value f64) u8 {
+    return u8(value);
+}
+
+test "floating-point operations preserve their IEEE format semantics" {
+    testing.expect_eq(f32(1.5), add_f32(f32(1), f32(0.5)));
+    testing.expect_eq(f64(4), divide_f64(f64(8), f64(2)));
+
+    nan := divide_f64(f64(0), f64(0));
+    testing.expect(nan != nan);
+    testing.expect(!(nan < f64(1)));
+
+    var narrow f32 = 1.25;
+    var wide f64 = narrow;
+    testing.expect_eq(f64(1.25), wide);
+}
+
+test "floating-point to integer conversion truncates before range checking" {
+    testing.expect_eq(i32(-128), to_i32(-128.9));
+    testing.expect_eq(i32(127), to_i32(127.9));
+    testing.expect_eq(u8(0), to_u8(-0.5));
+    testing.expect_eq(u8(255), to_u8(255.9));
+}
+
+test "binary128 has a distinct storage type and arithmetic path" {
+    var left f128 = f128(1.5);
+    var right f128 = f128(0.25);
+    testing.expect_eq(f128(1.75), left + right);
+    testing.expect_eq(f128(3), multiply_f128(f128(1.5), f128(2)));
+    testing.expect_eq(f128(0.5), divide_f128(f128(1), f128(2)));
+    testing.expect_eq(f128(0.5), f128(1) - f128(0.5));
+    testing.expect_eq(f128(1.25), widen_f64(f64(1.25)));
+    testing.expect_eq(f64(1.25), narrow_f128(f128(1.25)));
+    testing.expect_eq(f128(42), integer_to_f128(i64(42)));
+    testing.expect_eq(i32(-128), f128_to_i32(f128(-128.9)));
+    testing.expect_eq(u8(0), f128_to_u8(f128(-0.5)));
+    testing.expect_eq(u8(255), f128_to_u8(f128(255.9)));
+    testing.expect(f128(1) < f128(2));
+    testing.expect(f128(2) >= f128(2));
+    var nan = divide_f128(f128(0), f128(0));
+    testing.expect(nan != nan);
+    testing.expect(!(nan < f128(1)));
+    testing.expect(!(nan <= f128(1)));
+    testing.expect(!(nan > f128(1)));
+    testing.expect(!(nan >= f128(1)));
+    testing.expect(!(f128(1) < nan));
+    testing.expect(!(f128(1) <= nan));
+    testing.expect(!(f128(1) > nan));
+    testing.expect(!(f128(1) >= nan));
+    var infinity = divide_f128(f128(1), f128(0));
+    testing.expect(infinity > f128(1));
+    testing.expect_eq(f128(1e-4950), add_f128(f128(1e-4950), f128(0)));
+    testing.expect_eq(16, sizeof(f128));
+}
+
+func contextual_integer[T]() T {
+    return 16777218;
+}
+
+func contextual_float[T]() T {
+    return 1.5;
+}
+
+test "integer constants materialize exactly in the selected floating-point format" {
+    testing.expect_eq(0, divide_f64(0, 1));
+    testing.expect_eq(42, divide_f64(84, 2));
+    testing.expect_eq(divide_f64(84, 2), 42);
+    var single f32 = 16777216;
+    var double f64 = 9007199254740992;
+    var quad f128 = 10384593717069655257060992658440192;
+    testing.expect_eq(f32(0x1p24), single);
+    testing.expect_eq(f64(0x1p53), double);
+    testing.expect_eq(f128(0x1p113), quad);
+    testing.expect_eq(16777218, contextual_integer[f32]());
+    testing.expect_eq(16777218, contextual_integer[f64]());
+    testing.expect_eq(16777218, contextual_integer[f128]());
+    testing.expect_eq(16777218, contextual_integer[i32]());
+    testing.expect_eq(f32(1.5), contextual_float[f32]());
+    testing.expect_eq(f128(1.5), contextual_float[f128]());
+    testing.expect_eq(-9007199254740994, f64(-9007199254740994));
+    testing.expect_eq(1 << 200, f128(0x1p200));
+    const exact = (1 << 53) + 2;
+    testing.expect_eq(exact, f64(9007199254740994));
+    testing.expect_eq(16777216, f32(i32(16777217)));
+    testing.expect_eq(16777216, f32(16777217.0));
+}
+
+test "explicit integer casts and implicit floating constants allow rounding" {
+    testing.expect_eq(16777216, f32(16777217));
+    testing.expect_eq(16777220, f32(16777219));
+    testing.expect_eq(-16777216, f32(-16777217));
+    testing.expect_eq(9007199254740992, f64(9007199254740993));
+    testing.expect_eq(10384593717069655257060992658440192,
+        f128(10384593717069655257060992658440193));
+    const rounded = f32(16777217);
+    testing.expect_eq(16777216, rounded);
+    var single f32 = 16777217.0;
+    testing.expect_eq(16777216, single);
+}

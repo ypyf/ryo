@@ -1,6 +1,6 @@
 # Constants Specification
 
-This document defines integer, Boolean, and untyped string constants, constant
+This document defines integer, floating-point, Boolean, and untyped string constants, constant
 expressions, contextual typing, defaulting, and their boundary with runtime
 values. Lexical forms are defined in [Syntax](syntax.md). Primitive ranges and
 typed arithmetic are defined in [Primitive Types](primitive-types.md). A string
@@ -17,6 +17,7 @@ concrete type or runtime representation. The categories are:
 | Category | Value | Initial sources | Default type |
 | --- | --- | --- | --- |
 | Untyped integer | An exact mathematical integer, without width or signedness | Integer and character literals | `i32` |
+| Untyped floating-point | An exact rational number, with a sign for zero and no fixed precision | Floating-point literals and mixed untyped numeric arithmetic | `f64` |
 | Untyped Boolean | `true` or `false` | Boolean literals | `bool` |
 | Untyped string | An exact byte sequence | Decoded string literals | `[]const u8` |
 
@@ -27,7 +28,7 @@ arbitrary bytes: they may contain NUL and invalid UTF-8 bytes.
 If all operands of a supported constant operation are untyped constants, its
 result remains an untyped constant in the operation's result category until a
 context requires a concrete type. The result category need not equal the
-operand category: integer and string comparisons produce untyped Booleans.
+operand category: numeric and string comparisons produce untyped Booleans.
 Category validity is checked before evaluation; being constant does not make an
 otherwise invalid operation valid.
 
@@ -56,7 +57,9 @@ UTF-8 bytes.
 A typed constant has a compile-time value and a concrete type selected by a
 context, a generic value-parameter bound, or an explicit constant conversion.
 An integer constant's value must be representable in its selected integer
-primitive type. A Boolean constant has type `bool`; a materialized string
+primitive type. A floating-point constant has a concrete IEEE format, including
+rounded finite values, signed zeros, infinities, and NaNs, as defined in
+[Floating-Point Types](floating-point.md). A Boolean constant has type `bool`; a materialized string
 constant has type `[]const u8`. Typed constant operations follow ordinary
 typed operator rules, including their result types; evaluation does not erase
 the selected types.
@@ -91,7 +94,7 @@ const greeting = "hello" + " world";
 The initializer is required and must be a constant expression defined by this
 specification. `const` does not enable execution of ordinary function calls or
 reads of runtime variables during compilation. Bindings contain integer,
-Boolean, or string constants.
+floating-point, Boolean, or string constants.
 
 Without a type annotation, the binding preserves the initializer's constant
 category and typed or untyped status. Declaring or referencing the binding does
@@ -160,12 +163,16 @@ An untyped constant receives a concrete type when a context requires one.
 The selected type must accept its category and value:
 
 - An integer context selects an integer primitive and requires representability.
+- A floating-point context accepts an untyped integer or floating-point constant
+  using the rounding and range rules under [Floating-point evaluation](#floating-point-evaluation).
 - A Boolean context selects `bool`.
 - An untyped string constant implicitly converts to `[]const u8` when that
   type is required by context, without changing its bytes.
 
 Aliases follow their target types. These rules do not add implicit conversions
-to distinct named types or between constant categories. A materialized string
+to distinct named types or between other constant categories. An untyped
+floating-point constant does not implicitly convert to an integer, even if its
+value is integral; use an explicit conversion. A materialized string
 literal is a read-only byte slice.
 
 ```ryo
@@ -179,7 +186,7 @@ Contexts include declared variable, field, parameter, result, and assignment
 types; typed operator operands; and expected types propagated through calls,
 returns, and generic inference. A condition supplies a Boolean context.
 Expected result types do not change an operation's operand categories: the
-Boolean result of a comparison does not impose `bool` on its integer or string
+Boolean result of a comparison does not impose `bool` on its numeric or string
 operands.
 
 Integer-specific contexts also include generic integer value-parameter bounds
@@ -243,10 +250,10 @@ constants participate in the constant concatenation and equality rules below.
 
 ## Constant Expressions
 
-The compile-time constant sources are integer, character, Boolean, and string
+The compile-time constant sources are integer, floating-point, character, Boolean, and string
 literals; references to `const` bindings; integer and Boolean generic value parameters;
 the operators listed below over
-constant operands; explicit integer conversions of constants; `sizeof(T)`;
+constant operands; explicit numeric conversions of constants; `sizeof(T)`;
 `alignof(T)`; and `.len` on a fixed-size array. This list is exhaustive. Generic
 value parameters retain their declared types; layout queries and array lengths
 retain their specified types. String constants do not add string-valued generic
@@ -260,12 +267,15 @@ defined in [Fixed-Size Arrays](fixed-arrays.md).
 | --- | --- | --- |
 | Integer | Unary `-`, `~`; binary `+`, `-`, `*`, `/`, `%`, `&`, `\|`, `^`, `<<`, `>>` | Integer |
 | Integer | `==`, `!=`, `<`, `<=`, `>`, `>=` | Boolean |
+| Floating-point, or mixed integer/floating-point | Unary `-`; binary `+`, `-`, `*`, `/` | Floating-point |
+| Floating-point, or mixed integer/floating-point | `==`, `!=`, `<`, `<=`, `>`, `>=` | Boolean |
 | Boolean | `!`, `&&`, `\|\|`, `==`, `!=` | Boolean |
 | String | `+` | String |
 | String | `==`, `!=` | Boolean |
 
-Binary operations in this table require both operands to have the listed
-category. Parentheses preserve the value and category. String ordering and
+Binary operations in this table require the listed categories; mixed untyped
+numeric operands follow the floating-point rules below. Parentheses preserve
+the value and category. String ordering and
 Boolean ordering are not defined.
 
 ```ryo
@@ -324,6 +334,73 @@ compile-time errors when encountered during evaluation. A constant expression
 is valid only when every operation it evaluates is defined by the integer
 operator rules.
 
+### Floating-point evaluation
+
+A floating-point literal denotes an exact rational value: decimal exponents
+scale by powers of ten, while hexadecimal significands and binary exponents
+scale by powers of two. There is no host-precision or IEEE-format rounding at
+lexing or at an untyped `const` declaration. Untyped values are finite and
+retain the sign of zero; they do not include NaN or infinity.
+
+For all-untyped numeric operands, the presence of a floating-point operand
+selects exact rational arithmetic for `+`, `-`, `*`, and `/`. Division by zero
+is a compile-time error. Two untyped integers still use integer division:
+`1 / 2` is integer zero, whereas `1.0 / 2` is the exact floating-point constant
+one-half. Comparisons compare exact values and produce untyped Booleans.
+Unary negation flips the zero sign; other zero signs follow the nearest-even
+rules in [Floating-Point Types](floating-point.md#arithmetic-and-comparisons).
+Exact cancellation produces positive zero. No operation introduces rounding
+until a concrete floating-point type is selected.
+
+Implicitly converting an untyped integer constant to `f32`, `f64`, or `f128`
+requires that the target format represent its mathematical value exactly.
+Loss of precision or overflow is a compile-time error, including after generic
+type inference or substitution. For example, `var x f32 = 16777218;` is valid,
+but `var x f32 = 16777217;` is not. Exact representability concerns the
+constant's value, not whether its magnitude fits within the format's
+consecutive-integer range. An explicit cast such as `f32(16777217)` allows
+rounding to nearest, ties to even, and produces 16777216.
+
+Materializing an untyped floating-point constant rounds once to the target
+format using nearest, ties to even. Rounding is permitted even when the exact
+value is not representable, as for `0.1`. A finite constant whose rounded
+result would be infinity is a compile-time error for either untyped numeric
+category, including in an explicit conversion or defaulting. Underflow may produce a subnormal or
+signed zero. An untyped integer zero materializes as positive zero; an untyped
+floating-point zero retains its sign.
+
+An all-untyped expression is evaluated before materialization, even when its
+destination has an expected type. Thus `f32(0.1 + 0.2)` rounds the exact sum
+once; `f32(0.1) + f32(0.2)` rounds each operand and then the typed addition.
+A typed floating-point operand supplies its format to an untyped numeric
+operand; subsequent arithmetic follows the typed IEEE rules. An untyped
+floating-point operand cannot be combined with a typed integer operand without
+an explicit conversion. Two typed floating-point operands use their common
+format. These rules also apply when the typed operands are constants.
+
+```ryo
+const ratio = 1.0 / 10;          // exact, untyped
+var small f32 = ratio;          // rounded directly to binary32
+var wide f128 = ratio;          // independently rounded to binary128
+var inferred = 0.5;             // f64
+var half f32 = 1 / 2;           // +0.0: integer division happened first
+const equal = 0.1 + 0.2 == 0.3; // true: exact untyped arithmetic
+const inf = f64(1) / f64(0);    // typed IEEE arithmetic: +infinity
+const nan = f64(0) / f64(0);    // typed IEEE arithmetic: NaN
+const negative_zero = -0.0;     // untyped negative zero
+```
+
+Typed floating-point constant evaluation uses the same format, rounding,
+subnormal, NaN, infinity, and comparison rules as runtime evaluation. It may
+produce infinity or NaN without a compilation error. Typed float-to-integer
+conversion failures are compile-time errors when evaluated as constants, as
+specified in [Floating-Point Types](floating-point.md#conversions).
+
+Floating-point constants do not add floating-point generic value parameters.
+An explicit conversion such as `usize(3.0)` can produce an integer constant
+for an integer value parameter; the resulting integer follows its ordinary
+range and validity rules.
+
 ### Boolean and string evaluation
 
 Boolean operations use the ordinary truth tables. `&&` and `||` short-circuit:
@@ -361,10 +438,11 @@ value otherwise.
 After local expression constraints and enclosing contextual information have
 been considered, an untyped constant that still needs a concrete type and has
 no type selected by context receives its category's default type: integer
-defaults to `i32`, Boolean to `bool`, and
+defaults to `i32`, floating-point to `f64`, Boolean to `bool`, and
 string constants default to `[]const u8`. An integer outside the `i32` range
 is a compile-time error when defaulted; defaulting does not search for a wider
-type.
+type. Floating-point defaulting applies the materialization rules above and
+does not search for a wider format when the value overflows `f64`.
 
 ```ryo
 var a = "aaa"; // no target type supplied; defaults to []const u8
@@ -372,7 +450,7 @@ var a = "aaa"; // no target type supplied; defaults to []const u8
 
 Defaulting applies to inferred local declarations and otherwise unconstrained
 generic call arguments. With `func identity[T](value T) T`, `identity(10)`
-infers `T = i32`, `identity(true)` infers `T = bool`, and `identity("hello")`
+infers `T = i32`, `identity(0.5)` infers `T = f64`, `identity(true)` infers `T = bool`, and `identity("hello")`
 infers `T = []const u8`. A function call produces its declared typed result,
 not an untyped constant. `var x = expression` and `x := expression` use the same rules.
 
@@ -387,6 +465,13 @@ symbolic substitution are defined in
 [Type System Specification](semantic.md#compile-time-value-parameters).
 
 ## Explicit Conversions
+
+Conversions involving a floating-point type follow
+[Floating-Point Types](floating-point.md#conversions), with untyped source
+materialization as defined above. An explicit conversion from an untyped
+floating-point constant to an integer truncates the exact rational value
+toward zero and requires the result to fit the integer type. It does not
+first round to `f64`, and it does not use integer-to-integer wrapping.
 
 An explicit integer conversion uses the ordinary integer conversion semantics
 in [Primitive Types](primitive-types.md), including when its source is an

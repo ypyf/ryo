@@ -18,4 +18,4 @@ test "recursive constraint summary validates a cycle" {
 // RUN: test
 // EXIT: 1
 // DIAGNOSTIC-COUNT: 1
-// STDERR-CONTAINS: "expression requires an integer type"
+// STDERR-CONTAINS: "expression requires a numeric type"

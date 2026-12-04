@@ -35,6 +35,10 @@ An external declaration may use `noreturn` as its result contract. The native
 implementation must not return normally; the compiler uses that guarantee for
 control-flow and backend optimization.
 
+Floating-point native signatures must match both the representation and target
+ABI. The floating-point environment obligations and binary128 restrictions are
+defined in [Floating-Point Types](floating-point.md#target-support-and-native-calls).
+
 Declarations in different modules may refer to the same native symbol. Their
 native signatures must be compatible. Incompatible declarations of one symbol
 within a compilation are a compile-time error. A missing native definition is

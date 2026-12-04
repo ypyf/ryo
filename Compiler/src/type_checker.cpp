@@ -150,6 +150,8 @@ TypeChecker::TypeChecker(
             scalar_types_.insert(&type);
         if (primitive->default_integer)
             default_integer_type_ = &type;
+        if (type.name == "f64")
+            default_float_type_ = &type;
         if (primitive->boolean)
             bool_type_ = &type;
     }
@@ -233,6 +235,8 @@ HIRType TypeChecker::builtin_type(const TypeDecl *declaration, std::string name)
 std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Expr &expression,
     std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters, bool type_query)
 {
+    if (expression.kind == Expr::Kind::Floating && expression.float_value)
+        return ConstantExpression::float_value(*expression.float_value);
     if (expression.kind == Expr::Kind::Integer && expression.integer_value)
         return ConstantExpression::integer_value(*expression.integer_value);
     if (expression.kind == Expr::Kind::Boolean)
@@ -351,15 +355,18 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
             return std::nullopt;
         const auto type = resolve_type_syntax(*syntax, file, parameters);
         const auto target = constant_integer_type(type);
-        if (!target)
+        const auto float_target = type_table_.float_type(type_table_.intern(type));
+        if (!target && !float_target)
             return std::nullopt;
         const auto value = operand_constant(*expression.children[1]);
-        if (!value || value->category() != ConstantExpression::Category::Integer)
+        if (!value || (value->category() != ConstantExpression::Category::Integer
+            && value->category() != ConstantExpression::Category::Floating))
             return std::nullopt;
         check_constant_type(type, file);
         auto result = ConstantExpression::unary(ScalarOperator::None, *value);
         result.kind = ConstantExpression::Kind::Convert;
         result.integer_type = target;
+        result.float_type = float_target;
         return result;
     }
     if (expression.kind != Expr::Kind::Unary && expression.kind != Expr::Kind::Binary)
@@ -374,12 +381,15 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
         if ((kind == ScalarOperatorKind::UnaryLogical
                 && left->category() != ConstantExpression::Category::Boolean)
             || (kind == ScalarOperatorKind::UnaryInteger
-                && left->category() != ConstantExpression::Category::Integer)
+                && left->category() != ConstantExpression::Category::Integer
+                && !(result.operation == ScalarOperator::Negate && left->category() == ConstantExpression::Category::Floating))
             || (kind != ScalarOperatorKind::UnaryLogical
                 && kind != ScalarOperatorKind::UnaryInteger))
             return std::nullopt;
-        if (result.operation != ScalarOperator::LogicalNot)
+        if (result.operation != ScalarOperator::LogicalNot) {
             result.integer_type = left->integer_type;
+            result.float_type = left->float_type;
+        }
         return result;
     }
     auto right = operand_constant(*expression.children[1]);
@@ -394,6 +404,27 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
         = kind == ScalarOperatorKind::Equality || kind == ScalarOperatorKind::Ordering;
     const bool logical = kind == ScalarOperatorKind::Logical;
     const bool equality = kind == ScalarOperatorKind::Equality;
+    if (a.category() == ConstantExpression::Category::Floating || b.category() == ConstantExpression::Category::Floating) {
+        const auto numeric = [](const ConstantExpression &v) {
+            return v.category() == ConstantExpression::Category::Floating
+                || (v.category() == ConstantExpression::Category::Integer && !v.is_typed());
+        };
+        if (!numeric(a) || !numeric(b) || (!comparison && (operation < ScalarOperator::Add || operation > ScalarOperator::Divide)))
+            return std::nullopt;
+        const auto bits = std::max(a.float_type.value_or(0), b.float_type.value_or(0));
+        if (bits) {
+            const auto convert = [bits](ConstantExpression value) {
+                auto result = ConstantExpression::unary(ScalarOperator::None, std::move(value));
+                result.kind = ConstantExpression::Kind::Contextual;
+                result.float_type = bits;
+                return result;
+            };
+            a = convert(std::move(a)); b = convert(std::move(b));
+        }
+        auto result = ConstantExpression::binary(operation, std::move(a), std::move(b));
+        if (!comparison && bits) result.float_type = bits;
+        return result;
+    }
     if (a.category() != b.category())
         return std::nullopt;
     if (a.category() == ConstantExpression::Category::String) {
@@ -2159,7 +2190,7 @@ void TypeChecker::validate_interface_constraint(const TypeExpr &constraint, std:
     const auto type = resolve_alias(type_of(constraint));
     const auto *declaration = declaration_for(type);
     if (declaration != nullptr && declaration->kind != TypeDecl::Kind::Interface
-        && !is_integer_type(type) && !is_scalar_value(type, bool_type_))
+        && !is_numeric_type(type) && !is_scalar_value(type, bool_type_))
         report(file_index,
             "generic parameter constraint must name an interface, integer type, or bool, got `"
                 + type.name + "`",
@@ -3092,6 +3123,7 @@ public:
 
     std::vector<TypeDiagnostic> solve(const Expr &expression, const HIRType *expected)
     {
+        solver_.default_float = from_type(checker_.constant_type(ConstantExpression::float_value(BigFloat {})));
         const auto root = collect(expression);
         if (expected != nullptr)
             solver_.coerce(root, from_type(*expected), origin(expression.span));
@@ -3398,6 +3430,10 @@ public:
                 ? "conflicting type requirements"
                 : error.kind == TypeConstraintError::Kind::NonInteger
                 ? "expression requires an integer type"
+                : error.kind == TypeConstraintError::Kind::NonNumeric
+                ? "expression requires a numeric type"
+                : error.kind == TypeConstraintError::Kind::NonFloating
+                ? "expression requires a floating-point type"
                 : error.kind == TypeConstraintError::Kind::NonEqualityComparable
                 ? "equality requires an equality-comparable type"
                 : error.kind == TypeConstraintError::Kind::UndeterminedEqualityComparable
@@ -3587,16 +3623,19 @@ private:
             return result;
         }
         if (const auto constant = checker_.expression_constant(expression)) {
-            if (constant->category() == ConstantExpression::Category::Integer
-                && !constant->is_typed())
-                solver_.require_integer(result, origin(expression.span));
+            if (!constant->is_typed() && (constant->category() == ConstantExpression::Category::Integer
+                || constant->category() == ConstantExpression::Category::Floating))
+                solver_.require_numeric(result, origin(expression.span), constant->category() == ConstantExpression::Category::Floating);
             else
                 equal(from_type(checker_.constant_type(*constant)));
             return result;
         }
         switch (expression.kind) {
+        case Expr::Kind::Floating:
+            solver_.require_numeric(result, origin(expression.span), true);
+            break;
         case Expr::Kind::Integer:
-            solver_.require_integer(result, origin(expression.span));
+            solver_.require_numeric(result, origin(expression.span));
             break;
         case Expr::Kind::Null:
             solver_.require_pointer(result, origin(expression.span));
@@ -3675,7 +3714,9 @@ private:
             const auto child = collect(*expression.children.front());
             if (kind == ScalarOperatorKind::UnaryInteger) {
                 equal(child);
-                solver_.require_integer(result, origin(expression.span));
+                if (expression.syntax_operator == SyntaxOperator::Negate)
+                    solver_.require_numeric(result, origin(expression.span));
+                else solver_.require_integer(result, origin(expression.span));
             } else if (kind == ScalarOperatorKind::UnaryLogical) {
                 const auto boolean = from_type(
                     checker_.builtin_type(checker_.bool_type_, checker_.bool_type_->name));
@@ -3708,7 +3749,7 @@ private:
                 if (kind == ScalarOperatorKind::Equality)
                     solver_.require_equality_comparable(common, origin(expression.span));
                 else
-                    solver_.require_integer(common, origin(expression.span));
+                    solver_.require_numeric(common, origin(expression.span));
                 // Retain a term for contextual typing even though comparison returns bool.
                 solver_.equate(solver_.variable(), common, origin(expression.span));
             } else if (kind == ScalarOperatorKind::Shift) {
@@ -3717,7 +3758,11 @@ private:
                 solver_.require_integer(right, origin(expression.span));
             } else {
                 equal(checker_.type_table_.common_type(left, right));
-                solver_.require_integer(result, origin(expression.span));
+                const auto operation = resolve_scalar_operator(expression.syntax_operator);
+                if (operation == ScalarOperator::Remainder)
+                    solver_.require_integer(result, origin(expression.span));
+                else
+                    solver_.require_numeric(result, origin(expression.span));
             }
             break;
         }
@@ -4177,6 +4222,8 @@ private:
                 solver_.equate(left, substitution.apply(*constraint.right), origin);
             } else if (constraint.kind == HIRTypeConstraint::Kind::Convertible) {
                 solver_.coerce(left, substitution.apply(*constraint.right), origin);
+            } else if (constraint.kind == HIRTypeConstraint::Kind::Numeric || constraint.kind == HIRTypeConstraint::Kind::Floating) {
+                solver_.require_numeric(left, origin, constraint.kind == HIRTypeConstraint::Kind::Floating);
             } else if (constraint.kind == HIRTypeConstraint::Kind::Integer) {
                 solver_.require_integer(left, origin);
             } else if (constraint.kind == HIRTypeConstraint::Kind::Pointer) {
@@ -4300,23 +4347,42 @@ std::optional<HIRType> TypeChecker::check_expression(
     active_span_.file_index = current_file_;
     if (auto constant = expression_constant(expression)) {
         auto type = constant_type(*constant);
-        if (constant->category() == ConstantExpression::Category::Integer
-            && !constant->is_typed()) {
+        const bool untyped_integer = constant->category() == ConstantExpression::Category::Integer
+            && !constant->is_typed();
+        const bool untyped_float = constant->category() == ConstantExpression::Category::Floating
+            && !constant->is_typed();
+        if (untyped_integer || untyped_float) {
             const bool generic_expected = expected
                 && (is_current_type_parameter(*expected)
                     || (expected->kind == HIRType::Kind::Common
                         && contains_current_type_parameter(*expected)));
-            if (expected && (is_integer_type(*expected) || generic_expected))
+            const auto target_float = expected
+                ? type_table_.float_type(type_table_.intern(*expected)) : std::nullopt;
+            if (untyped_integer && expected && is_integer_type(*expected))
                 type = *expected;
-            if (generic_expected)
-                (void)integer_or_deferred_type(type);
-            HIRConstantConstraint representable { HIRConstantConstraint::Kind::Representable,
-                *constant, std::nullopt, type_table_.intern(type), { active_span_ } };
-            if (const auto valid = representable.satisfied(type_table_); valid == false)
-                report(current_file_, "integer constant is out of range for `" + type.name + "`",
+            else if (target_float)
+                type = *expected;
+            else if (generic_expected) {
+                type = *expected;
+                (void)numeric_or_deferred_type(type, untyped_float);
+            } else if (untyped_float && expected && is_integer_type(*expected)) {
+                report(current_file_, "floating-point constant requires an explicit integer conversion",
                     expression.span);
-            else if (!valid)
-                require_constant(std::move(representable));
+            }
+            if (is_integer_type(type) || type_table_.float_type(type_table_.intern(type))
+                || generic_expected) {
+                HIRConstantConstraint representable { HIRConstantConstraint::Kind::Representable,
+                    *constant, std::nullopt, type_table_.intern(type), { active_span_ } };
+                if (const auto valid = representable.satisfied(type_table_); valid == false)
+                    report(current_file_, untyped_integer && is_integer_type(type)
+                            ? "integer constant is out of range for `" + type.name + "`"
+                            : untyped_integer && type_table_.float_type(type_table_.intern(type))
+                            ? "integer constant cannot be represented exactly in `" + type.name + "`"
+                            : "numeric constant cannot be represented in `" + type.name + "`",
+                        expression.span);
+                else if (!valid)
+                    require_constant(std::move(representable));
+            }
         }
         if (constant->kind != ConstantExpression::Kind::Parameter)
             require_constant({ HIRConstantConstraint::Kind::Defined, *constant, std::nullopt,
@@ -4331,6 +4397,9 @@ std::optional<HIRType> TypeChecker::check_expression(
     std::optional<HIRType> result;
     switch (expression.kind) {
     case Expr::Kind::Integer:
+        break;
+    case Expr::Kind::Floating:
+        result = builtin_type(default_float_type_, default_float_type_->name);
         break;
     case Expr::Kind::String:
         result = type_table_.records[byte_slice_type_];
@@ -5615,10 +5684,10 @@ std::optional<HIRType> TypeChecker::infer_unary(const Expr &expression)
     const auto operation = facts_.scalar_operators.at(&expression);
     const auto kind = scalar_operator_kind(operation);
     if (kind == ScalarOperatorKind::UnaryInteger) {
-        if (!integer_or_deferred_type(*child))
+        if (!(operation == ScalarOperator::Negate ? numeric_or_deferred_type(*child) : integer_or_deferred_type(*child)))
             report(current_file_,
                 "unary `" + std::string(scalar_operator_spelling(operation))
-                    + "` requires an integer");
+                    + "` requires a compatible numeric operand");
         return *child;
     }
     if (kind == ScalarOperatorKind::UnaryLogical) {
@@ -5681,18 +5750,18 @@ std::optional<HIRType> TypeChecker::infer_binary(ScalarOperator operation,
             return builtin_type(bool_type_, bool_type_->name);
         }
     }
-    const bool left_constant = untyped_integer(left_expression).has_value();
-    const bool right_constant = untyped_integer(right_expression).has_value();
+    const bool left_constant = untyped_numeric(left_expression).has_value();
+    const bool right_constant = untyped_numeric(right_expression).has_value();
     std::optional<HIRType> left;
     std::optional<HIRType> right;
     if (left_constant && !right_constant) {
         right = infer_expression(right_expression);
         left = infer_expression(left_expression,
-            right.has_value() && integer_or_deferred_type(*right) ? &*right : nullptr);
+            right.has_value() && numeric_or_deferred_type(*right) ? &*right : nullptr);
     } else {
         left = infer_expression(left_expression);
         right = infer_expression(right_expression,
-            left.has_value() && right_constant && integer_or_deferred_type(*left)
+            left.has_value() && right_constant && numeric_or_deferred_type(*left)
                     && kind != ScalarOperatorKind::Shift
                 ? &*left
                 : nullptr);
@@ -5732,8 +5801,12 @@ std::optional<HIRType> TypeChecker::infer_binary(ScalarOperator operation,
         convert_expression(right_expression, *right, *common);
     }
     if (kind == ScalarOperatorKind::Arithmetic) {
-        if (!integer_or_deferred_type(*common))
-            report(current_file_, "arithmetic operands require a common integer type");
+        const bool floating_arithmetic = operation <= ScalarOperator::Divide;
+        if (!(floating_arithmetic ? numeric_or_deferred_type(*common)
+                                  : integer_or_deferred_type(*common)))
+            report(current_file_, floating_arithmetic
+                    ? "arithmetic operands require a common numeric type"
+                    : "arithmetic operands require a common integer type");
         return *common;
     }
     if (kind == ScalarOperatorKind::Shift) {
@@ -5758,8 +5831,8 @@ std::optional<HIRType> TypeChecker::infer_binary(ScalarOperator operation,
         return builtin_type(bool_type_, bool_type_->name);
     }
     if (kind == ScalarOperatorKind::Ordering) {
-        if (!integer_or_deferred_type(*common))
-            report(current_file_, "ordering operands require a common integer type");
+        if (!numeric_or_deferred_type(*common))
+            report(current_file_, "ordering operands require a common numeric type");
         return builtin_type(bool_type_, bool_type_->name);
     }
     report(current_file_, "unknown binary operator");
@@ -6041,7 +6114,7 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
         } else {
             const auto actual = infer_expression(*arguments.front(), nullptr);
             if (actual.has_value() && actual->kind != HIRType::Kind::Never
-                && !(is_integer_type(*actual) && is_integer_type(target))
+                && !(is_numeric_type(*actual) && is_numeric_type(target))
                 && scalar_family(*actual) != scalar_family(target)) {
                 report(current_file_, "scalar conversion requires compatible primitive types");
             }
@@ -6756,6 +6829,20 @@ bool TypeChecker::convert_expression(
         return false;
     const auto &parameters = symbols_.parameters.at(current_function_);
     return std::ranges::find(parameters, normalized.parameter) != parameters.end();
+}
+
+bool TypeChecker::is_numeric_type(const HIRType &type)
+{
+    return is_integer_type(type) || type_table_.float_type(type_table_.intern(type)).has_value();
+}
+
+bool TypeChecker::numeric_or_deferred_type(const HIRType &type, bool floating)
+{
+    const HIRTypeConstraint constraint { floating ? HIRTypeConstraint::Kind::Floating : HIRTypeConstraint::Kind::Numeric,
+        type_table_.intern(type), std::nullopt, {} };
+    if (const auto valid = constraint.satisfied(type_table_)) return *valid;
+    record_type_constraint(constraint.kind, type, std::nullopt, active_span_);
+    return true;
 }
 
 [[nodiscard]] bool TypeChecker::integer_or_deferred_type(const HIRType &type)

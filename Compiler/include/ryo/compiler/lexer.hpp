@@ -11,6 +11,7 @@ namespace ryo::compiler {
 enum class TokenKind {
     Identifier,
     Integer,
+    Floating,
     Character,
     String,
     Keyword,

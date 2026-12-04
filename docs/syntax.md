@@ -42,6 +42,13 @@ int_lit    ::= decimal_lit | hexadecimal_lit | binary_lit
 decimal_lit ::= digit { digit }
 hexadecimal_lit ::= "0x" hex_digit { hex_digit }
 binary_lit ::= "0b" ("0" | "1") { "0" | "1" }
+float_lit  ::= decimal_float | hexadecimal_float
+decimal_float ::= decimal_lit "." decimal_lit [ decimal_exponent ]
+                | decimal_lit decimal_exponent
+decimal_exponent ::= ("e" | "E") [ "+" | "-" ] decimal_lit
+hexadecimal_float ::= "0x" hex_digit { hex_digit }
+                      [ "." hex_digit { hex_digit } ] binary_exponent
+binary_exponent ::= ("p" | "P") [ "+" | "-" ] decimal_lit
 char_lit   ::= "'" ( char_scalar | char_escape ) "'"
 char_scalar ::= any Unicode scalar value encoded as UTF-8 except "'", '\\', CR, and LF
 char_escape ::= "\\" ( "'" | '"' | "\\" | "n" | "r" | "t" | "0"
@@ -58,7 +65,7 @@ hex_digit  ::= digit | "A".."F" | "a".."f"
 ```
 
 Identifiers are case-sensitive. Integer literals use decimal, hexadecimal,
-or binary notation and have no fixed lexical range. Integer, character, Boolean,
+or binary notation and have no fixed lexical range. Integer, floating-point, character, Boolean,
 and string literals initially produce untyped constants. Their values, contextual
 typing, and default types are defined in [Constants](constants.md). The source
 text of a string literal is UTF-8 and supports `\\`, `\"`, `\n`, `\r`, `\t`, `\0`, and `\xHH` escapes.
@@ -81,8 +88,19 @@ out-of-range or surrogate values are lexical errors. No Unicode normalization
 is performed; `'é'` is valid, while a literal containing `e` followed by a
 combining acute accent contains two scalars and is invalid.
 
-Floating-point literals are not part of the language. Comments use `//` or
-`/* ... */`; block comments do not nest.
+Floating-point literals use a decimal point or exponent, for example `1.5`,
+`1e3`, and `1.5e-2`. Hexadecimal forms require a binary exponent, for example
+`0x1.8p+1` (three). Exponent digits are decimal in both forms. Digits are
+required on both sides of a written decimal point: `.5` and `1.` are not
+floating-point literals. A point followed by no digit remains a separate `.`
+token; this preserves selectors and `...`. A recognized exponent marker must
+be followed by its optional sign and at least one digit. Neither integer nor
+floating-point literals accept digit separators or type suffixes. A leading
+sign is a unary operator, not part of the literal. `NaN` and infinity have no
+dedicated literal spellings. `f32`, `f64`, and `f128` use ordinary named-type
+syntax, as defined in [Floating-Point Types](floating-point.md).
+
+Comments use `//` or `/* ... */`; block comments do not nest.
 
 Reserved keywords are:
 
@@ -520,6 +538,7 @@ selector_suffix  ::= "." identifier
 index_suffix     ::= "[" expression "]"
 call_suffix      ::= "(" [ argument_list ] ")"
 primary          ::= int_lit
+                   | float_lit
                    | char_lit
                    | bool_lit
                    | nil_lit

@@ -47,6 +47,10 @@ definitions. `bool` has only `true` and `false`. The zero-tuple type has only
 the value `()`. After type checking, reading, copying, and comparing these
 values have defined results.
 
+Floating-point representations, nontrapping arithmetic, and checked numeric
+conversions follow [Floating-Point Types](floating-point.md). NaNs, infinities,
+and signed zeros are valid values, not invalid runtime representations.
+
 An enum exposes only its active logical variant and payload. Construction,
 assignment, and `switch` process only that active payload. Source code cannot
 access an inactive payload.
@@ -144,6 +148,9 @@ external code, fabricating an Ryo argument, or modifying Ryo storage must also
 respect the compiler-generated internal calling convention and object rules.
 An `extern` declaration does not export ordinary Ryo functions or automatically
 adapt native callbacks. See [External Functions](external-functions.md).
+The floating-point environment and format-matching requirements for native
+calls are part of this contract; see
+[Target support and native calls](floating-point.md#target-support-and-native-calls).
 
 ### 3.4 Invalid Allocation and Release
 
@@ -172,6 +179,9 @@ reads are also subject to the object initialization requirements in
   behavior is platform-defined.
 - A memory leak is defined behavior and is not a use permission for the leaked storage.
 - Integer overflow is defined two's-complement wraparound.
+- Floating-point exceptional results and failed float-to-integer conversions
+  have the behavior specified in [Floating-Point Types](floating-point.md),
+  not undefined behavior.
 - Pointer arithmetic and subtraction are compile-time errors under
   [Pointers and Slices](pointers-and-slices.md).
 
@@ -247,6 +257,8 @@ No-alias optimization may use field projections only when projection-overlap ana
 
 The following transformations require proof that defined behavior is unchanged:
 
+- floating-point reassociation, contraction, or elimination of NaN and signed-zero
+  behavior; see [Floating-point arithmetic](floating-point.md#arithmetic-and-comparisons);
 - eliminating a valid allocation or releasing its storage early;
 - reordering allocation and calls in a way that changes allocation failure or runtime-fatal ordering;
 - treating an unproven pointer as non-aliased;

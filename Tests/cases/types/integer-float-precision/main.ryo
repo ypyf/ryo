@@ -1,0 +1,13 @@
+test "untyped integers must be exactly representable in each float format" {
+    var single f32 = 16777217;
+    var double f64 = 9007199254740993;
+    var quad f128 = 10384593717069655257060992658440193;
+    var negative f32 = -16777217;
+    var overflow f32 = 1 << 128;
+}
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 5
+// STDERR-CONTAINS: "integer constant cannot be represented exactly in `f32`"
+// STDERR-CONTAINS: "integer constant cannot be represented exactly in `f64`"
+// STDERR-CONTAINS: "integer constant cannot be represented exactly in `f128`"

@@ -12,6 +12,8 @@ struct TypeConstraintError {
         Conflict,
         NoCommonType,
         NonInteger,
+        NonNumeric,
+        NonFloating,
         NonPointer,
         NonEqualityComparable,
         UndeterminedPointer,
@@ -49,6 +51,8 @@ public:
     [[nodiscard]] TypeId variable();
     void equate(TypeId left, TypeId right, std::size_t origin);
     void coerce(TypeId source, TypeId target, std::size_t origin);
+    void require_numeric(TypeId term, std::size_t origin, bool floating = false);
+    std::optional<TypeId> default_float;
     void require_integer(TypeId term, std::size_t origin);
     void require_pointer(TypeId term, std::size_t origin);
     void require_equality_comparable(TypeId term, std::size_t origin);

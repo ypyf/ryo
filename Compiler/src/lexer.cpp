@@ -256,41 +256,44 @@ LexResult Lexer::lex(std::string_view source)
                 base = source[position + 1] == 'x' ? 16U : 2U;
                 advance(character);
                 advance(source[position]);
-                const auto digit_start = position;
-                while (position < source.size()) {
-                    const auto digit = static_cast<unsigned char>(source[position]);
-                    const bool valid = base == 16
-                        ? std::isxdigit(digit) != 0
-                        : source[position] == '0' || source[position] == '1';
-                    if (!valid)
-                        break;
-                    advance(source[position]);
-                }
-                if (position < source.size()
-                    && std::isalnum(static_cast<unsigned char>(source[position])) != 0) {
-                    result.diagnostics.push_back({ token_line, token_column,
-                        base == 16 ? "invalid hexadecimal integer digit"
-                                   : "invalid binary integer digit" });
-                    while (position < source.size()
-                        && std::isalnum(static_cast<unsigned char>(source[position])) != 0)
-                        advance(source[position]);
-                }
-                if (position == digit_start) {
-                    result.diagnostics.push_back({ token_line, token_column,
-                        base == 16 ? "hexadecimal integer literal requires a digit"
-                                   : "binary integer literal requires a digit" });
-                    while (position < source.size()
-                        && std::isalnum(static_cast<unsigned char>(source[position])) != 0)
-                        advance(source[position]);
-                }
-                emit(TokenKind::Integer, start, token_line, token_column);
-                continue;
             }
-            do {
+            const auto digit = [&](std::size_t offset) {
+                if (offset >= source.size()) return false;
+                const auto c = static_cast<unsigned char>(source[offset]);
+                return base == 16 ? std::isxdigit(c) != 0
+                    : base == 2 ? c == '0' || c == '1' : std::isdigit(c) != 0;
+            };
+            const auto first = position;
+            while (digit(position)) advance(source[position]);
+            if (position == first)
+                result.diagnostics.push_back({ token_line, token_column, "numeric literal requires a digit" });
+            bool floating = false;
+            if (base != 2 && position < source.size() && source[position] == '.' && digit(position + 1)) {
+                floating = true;
                 advance(source[position]);
-            } while (position < source.size()
-                && std::isdigit(static_cast<unsigned char>(source[position])) != 0);
-            emit(TokenKind::Integer, start, token_line, token_column);
+                while (digit(position)) advance(source[position]);
+            }
+            const bool exponent = position < source.size() && (base == 16
+                ? source[position] == 'p' || source[position] == 'P'
+                : base == 10 && (source[position] == 'e' || source[position] == 'E'));
+            if (exponent) {
+                floating = true;
+                advance(source[position]);
+                if (position < source.size() && (source[position] == '+' || source[position] == '-'))
+                    advance(source[position]);
+                const auto start_exponent = position;
+                while (position < source.size() && std::isdigit(static_cast<unsigned char>(source[position])))
+                    advance(source[position]);
+                if (position == start_exponent)
+                    result.diagnostics.push_back({ token_line, token_column, "floating-point exponent requires a digit" });
+            } else if (floating && base == 16) {
+                result.diagnostics.push_back({ token_line, token_column, "hexadecimal floating-point literal requires a binary exponent" });
+            }
+            if (position < source.size() && is_identifier_part(source[position])) {
+                result.diagnostics.push_back({ token_line, token_column, "invalid numeric literal digit or suffix" });
+                while (position < source.size() && is_identifier_part(source[position])) advance(source[position]);
+            }
+            emit(floating ? TokenKind::Floating : TokenKind::Integer, start, token_line, token_column);
             continue;
         }
 

@@ -1662,6 +1662,17 @@ private:
             expression->span = span_from(start);
             return expression;
         }
+        if (at(TokenKind::Floating)) {
+            const auto start = current();
+            auto expression = std::make_unique<Expr>();
+            expression->kind = Expr::Kind::Floating;
+            expression->float_value = BigFloat::parse(current().lexeme);
+            if (!expression->float_value)
+                report("floating-point literal exceeds constant evaluation resource limits");
+            ++position_;
+            expression->span = span_from(start);
+            return expression;
+        }
         if (at(TokenKind::Integer) || at(TokenKind::Character)) {
             const auto start = current();
             auto expression = std::make_unique<Expr>();

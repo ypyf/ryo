@@ -46,6 +46,7 @@ struct ConstantIntegerType {
 struct ConstantExpression {
     enum class Kind {
         Integer,
+        Floating,
         Boolean,
         String,
         Parameter,
@@ -60,6 +61,8 @@ struct ConstantExpression {
         Invalid
     } kind = Kind::Integer;
     BigInt integer;
+    BigFloat floating;
+    std::optional<unsigned> float_type;
     std::optional<ConstantIntegerType> integer_type;
     bool boolean = false;
     std::string bytes;
@@ -70,11 +73,12 @@ struct ConstantExpression {
     std::shared_ptr<const ConstantExpression> left;
     std::shared_ptr<const ConstantExpression> right;
 
+    static ConstantExpression float_value(BigFloat value);
     static ConstantExpression integer_value(BigInt value);
     static ConstantExpression boolean_value(bool value);
     static ConstantExpression string_value(std::string value);
     static ConstantExpression from_value(const CompileTimeValue &value);
-    enum class Category { Integer, Boolean, String };
+    enum class Category { Integer, Boolean, String, Floating };
     [[nodiscard]] Category category() const;
     [[nodiscard]] bool is_typed() const;
     static ConstantExpression parameter_value(std::uint32_t id);

@@ -86,14 +86,37 @@ qualified and named imports, and direct member imports.
 ## Runtime and Output
 
 - The distributed runtime source implements `ryo_alloc`, `ryo_release`,
-  `ryo_panic_abort`, and `ryo_write_stdout`. HeapAlloc calls allocation and
-  release through ordinary private external declarations. Print and panic
-  lowering use their specified compiler-runtime entry points.
+  `ryo_panic_abort`, `ryo_write_stdout`, wall-clock time, and the floating-point
+  print formatters. HeapAlloc calls allocation and release through ordinary
+  private external declarations. Print and panic lowering use their specified
+  compiler-runtime entry points.
 - For executable builds, the compiler compiles the runtime source with the target Clang driver and links the resulting object with the Ryo object.
 - `ryo compile` writes generated artifacts below `target/<triple>/O<level>/` in the invocation's current directory by default. `--target-dir=<path>` selects a different artifact root, and an explicit output path still controls the requested object or executable path.
 - Executable output uses the package name below the selected target artifact root by default and accepts an explicit `-o` path.
 
 ## Conformance and Verification
+
+### Floating-point
+
+The `f32`, `f64`, and `f128` language and runtime paths in
+[Floating-Point Types](floating-point.md) are implemented. Exact untyped
+floating-point values and compile-time operations use the compiler's `BigFloat`
+representation. Typed operations preserve the selected IEEE format; binary128
+arithmetic, comparison, and conversions use software runtime helpers where
+needed. `print` uses format-specific runtime helpers and does not narrow
+binary128.
+
+Tests cover typed arithmetic, NaNs and infinities, subnormals, signed zero,
+integer conversion boundaries, binary128 extremes, and exact floating-point
+output at optimization levels 0 and 3. The current test environment validates
+the host toolchain; cross-target native-call ABI and floating-point environment
+behavior still require target-specific validation.
+
+No floating-point `Hash` instance, math library, parsing API, fused operation,
+fast-math mode, or floating-point generic value parameter is introduced by this
+design. Those require separate specifications if added.
+
+### Verification coverage
 
 LLVM output is checked with the LLVM module verifier. The repository tests
 exercise compiler behavior, including native allocation calls. Build and test

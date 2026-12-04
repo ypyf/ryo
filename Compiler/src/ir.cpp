@@ -1060,6 +1060,7 @@ private:
             mir_.blocks[current_].instructions.back().integer_literal
                 = expression.kind == HIRExpressionKind::Integer;
             mir_.blocks[current_].instructions.back().integer_value = expression.integer_value;
+            mir_.blocks[current_].instructions.back().floating_value = expression.floating_value;
             mir_.blocks[current_].instructions.back().constant = expression.constant;
             if (expression.resolved_call.has_value()) {
                 if (expression.resolved_call->requirement)
@@ -2114,19 +2115,31 @@ private:
         if (resolution.constant) {
             typed.kind = HIRExpressionKind::Constant;
             typed.constant = resolution.constant;
+            typed.integer_value.reset();
             typed.operation.clear();
             if (resolution.evaluate_constant_base)
                 typed.operand = build_expression(*source.children.front());
-            if (const auto value = evaluate(*typed.constant)) {
+            if (const auto value = TypeAnalysis(program_.types).inspect(typed.type).dependent
+                    ? std::nullopt : evaluate(*typed.constant)) {
                 if (const auto *integer = std::get_if<BigInt>(&*value)) {
-                    typed.kind = HIRExpressionKind::Integer;
-                    typed.integer_value = *integer;
+                    if (const auto bits = program_.types.float_type(typed.type)) {
+                        typed.kind = HIRExpressionKind::Constant;
+                        typed.floating_value = BigFloat(*integer).rounded(*bits).words();
+                        typed.integer_value.reset();
+                    } else {
+                        typed.kind = HIRExpressionKind::Integer;
+                        typed.integer_value = *integer;
+                    }
                 } else if (const auto *boolean = std::get_if<bool>(&*value)) {
                     typed.kind = HIRExpressionKind::Boolean;
                     typed.literal = typed.operation = *boolean ? "true" : "false";
-                } else {
+                } else if (const auto *bytes = std::get_if<std::string>(&*value)) {
                     typed.kind = HIRExpressionKind::Bytes;
-                    typed.literal = typed.operation = std::get<std::string>(*value);
+                    typed.literal = typed.operation = *bytes;
+                } else {
+                    typed.kind = HIRExpressionKind::Constant;
+                    typed.floating_value = std::get<BigFloat>(*value).rounded(
+                        program_.types.float_type(typed.type).value_or(64)).words();
                 }
                 typed.constant.reset();
             }

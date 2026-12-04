@@ -1,98 +1,203 @@
 # Ryo
 
-**A native systems language. Control the effects. Own the memory.**
+<p align="center">
+  <strong>Make control explicit. Keep memory yours.</strong>
+</p>
 
-Ryo is a statically typed programming language that combines algebraic effects,
-explicit memory management, and generics with native compilation through LLVM.
+<p align="center">
+  A native systems programming language built around algebraic effects,
+  explicit memory management, and compile-time generics.
+</p>
 
-[Features](#features) · [A Taste of Ryo](#a-taste-of-ryo) ·
-[Get Started](#get-started) · [Documentation](#documentation)
+<p align="center">
+  <a href="#features">Features</a> ·
+  <a href="#a-different-way-to-control-computation">Why Ryo</a> ·
+  <a href="#a-taste-of-ryo">Examples</a> ·
+  <a href="#get-started">Get Started</a> ·
+  <a href="#documentation">Documentation</a>
+</p>
+
+---
 
 ## Features
 
 - **Algebraic Effects**
+- **Static Effect Checking**
 - **Explicit Memory Management**
-- **Const Generics**
+- **Continuations without Heap Allocation**
+- **Const Generics & Static Interfaces**
 - **Algebraic Data Types & Pattern Matching**
-- **Built-in Testing**
-- **Static Interfaces**
-- **Native Compilation & Interop**
+- **Lexical Scope Cleanup**
+- **Native Compilation**
 
-Ryo is under active development. See [Implementation Status](docs/implementation-status.md)
-for current coverage and limitations.
+Ryo is experimental and under active development. See [Implementation Status](docs/implementation-status.md) for what is implemented and what still needs verification.
 
-## A Taste of Ryo
+## A taste of the language
 
-### One computation, different handlers
-
-A handler can supply a value, wrap the rest of a computation, or stop it at
-an effect call. The same `compute()` works with all three:
+A small Ryo program:
 
 ```ryo
-type Ask effect {
-    value() i64;
+import "std/testing";
+
+type Point struct {
+    x f64,
+    y f64,
 }
 
-type Answer struct { number i64 }
-
-effect Ask for Answer {
-    func value(self Answer) i64 {
-        return self.number;
-    }
+func squared_distance(p Point) f64 {
+    return p.x * p.x + p.y * p.y;
 }
 
-type Amplify struct {}
+test "distance from origin" {
+    origin := Point{x: 0, y: 0};
+    point := Point{x: 3.0, y: 4.0};
 
-effect Ask for Amplify {
-    control value(self Amplify) {
-        result := resume(41); // Run the rest of compute(): 41 + 1 = 42.
-        return result * 10;   // Transform the whole computation's result.
-    }
-}
-
-type Stop struct {}
-
-effect Ask for Stop {
-    control value(self Stop) {
-        return -1; // Skip the rest of compute(), including its print.
-    }
-}
-
-func compute() i64 uses [Ask] {
-    number := Ask.value();
-    print("computation continued");
-    return number + 1;
-}
-
-func main() {
-    print(compute() with Answer{number: 41}); // 42
-    print(compute() with Amplify{});         // 420
-    print(compute() with Stop{});            // -1
+    testing.expect_eq(0, squared_distance(origin));
+    testing.expect_eq(25.0, squared_distance(point));
 }
 ```
 
-Output:
+## A different way to control computation
+
+An account deletion can ask for authorization without knowing how the decision
+is made:
+
+```ryo
+type Authorization effect {
+    allow(action []const u8) bool;
+}
+
+func delete_account() bool uses [Authorization] {
+    if Authorization.allow("delete account") {
+        print("account deleted");
+        return true;
+    }
+
+    print("request rejected");
+    return false;
+}
+```
+
+A normal `func` handler supplies the decision and automatically resumes the
+computation:
+
+```ryo
+type Admin struct {}
+
+effect Authorization for Admin {
+    func allow(self Admin, action []const u8) bool {
+        return true;
+    }
+}
+```
+
+A `control` handler can stop at the authorization point, so the deletion code
+never runs:
+
+```ryo
+type LockedDown struct {}
+
+effect Authorization for LockedDown {
+    control allow(self LockedDown, action []const u8) {
+        return false;
+    }
+}
+```
+
+Or it can resume the computation, then inspect the result:
+
+```ryo
+type AuditedAdmin struct {}
+
+effect Authorization for AuditedAdmin {
+    control allow(self AuditedAdmin, action []const u8) {
+        result := resume(true);
+        if result {
+            print(action);
+        }
+        return result;
+    }
+}
+```
+
+The same function runs under each policy:
+
+```ryo
+func main() {
+    delete_account() with Admin{};
+    delete_account() with LockedDown{};
+    delete_account() with AuditedAdmin{};
+}
+```
+
+`func` handlers automatically resume with the operation result. `control`
+handlers decide whether to resume and can run code before or after the
+suspended computation. A handler is an ordinary value installed in a lexical
+`with` scope; the effect model needs no runtime effect registry or garbage
+collector.
+
+## Memory Allocation is an effect, too
+
+The standard library defines an `Alloc` effect for byte-level allocation and release. The allocator is supplied by a handler.
+
+This means allocation policy is a replaceable part of the computation's environment.
+
+```ryo
+type Alloc effect {
+    alloc(size usize, alignment usize) *u8;
+    free(pointer *u8);
+}
+```
+
+A handler implements the allocation contract. The standard library's `HeapAlloc` provides access to the process-wide heap allocator, but it is installed explicitly like any other handler. User-defined handlers can provide other allocation policies.
+
+The typed `std/mem` API is built on top of these operations:
 
 ```text
-computation continued
-42
-computation continued
-420
--1
+std/mem.alloc[T](count)
+          |
+          v
+      Alloc.alloc
+          |
+          v
+    Alloc handler
+          |
+          v
+  allocator implementation
 ```
 
-`func` resumes automatically with its return value. `control` chooses whether
-and when to resume, then can act on the result of the resumed computation.
-Returning without `resume` completes the `with` expression immediately.
+Ryo does not insert heap allocation or release implicitly. Leaving a scope does not silently free an allocation.
 
-Handlers are ordinary values. They can carry state, be passed to functions,
-and be installed in nested scopes. The same mechanism powers the standard
-library's allocation and test-failure handling.
+You can build higher-level allocation policies on this foundation without making every value carry allocator machinery.
 
-### Types and sizes, inferred together
+**Memory policy belongs to the program, not to hidden runtime conventions.**
 
-Array lengths participate in generic signatures. This function works for any
-element type and array length:
+See [Allocation](docs/allocation.md) and [Pointers and Slices](docs/pointers-and-slices.md).
+
+## Cleanup without hidden ownership machinery
+
+Explicit allocation needs explicit cleanup.
+
+Ryo provides `defer` to register a call for execution when its lexical scope exits:
+
+```ryo
+func process() {
+    resource := acquire();
+    defer release(resource);
+
+    use(resource);
+}
+```
+
+Pending calls execute in last-in, first-out order when their scopes exit.
+
+See [Defer](docs/defer.md).
+
+## Generics, enums, and pattern matching
+
+Ryo's generic system allows compile-time values to participate in types.
+
+For example, array length can be part of a generic function's signature:
 
 ```ryo
 import "std/testing";
@@ -107,83 +212,140 @@ test "array lengths are part of their types" {
 }
 ```
 
-## Get Started
+`length` works for any element type and any array length. The length is known from the array's type; no runtime counting is needed.
 
-Build the compiler using the instructions below, then put its `bin` directory
-on your `PATH`. Save the first example as `main.ryo` in an empty directory.
-From that directory:
+Ryo's enums are algebraic data types. `switch` matches their variants and
+must cover every case:
 
-```sh
-ryo run      # Compile and run
-ryo build    # Produce a native executable
-ryo test     # Run test blocks
+```ryo
+type Rectangle struct {
+    width i64,
+    height i64,
+}
+
+type Shape enum {
+    Circle(i64),
+    Rectangle(Rectangle),
+}
+
+func measure(shape Shape) i64 {
+    switch shape {
+    case Shape.Circle(radius):
+        return radius * radius;
+    case Shape.Rectangle(rect):
+        return rect.width * rect.height;
+    }
+}
 ```
 
-A directory is a module. You can start with a single `.ryo` file; project
-metadata in `ryo.toml` is optional. Use `ryo --help` for command-line options.
+## Get started
 
-## Requirements
+### Requirements
 
-- CMake 3.28 or newer and a C++23 compiler.
+- CMake 3.28 or newer.
+- A C++23 compiler.
+- LLVM with AArch64 and X86 targets enabled.
 - Python 3.9 or newer when building tests.
-- LLVM with the AArch64 and X86 targets enabled. CMake must be able to find
-  `LLVMConfig.cmake`; set `LLVM_DIR` when LLVM is not in a standard location.
-- Network access for the first CMake configuration, which fetches
-  `unordered_dense`.
-- `clang` on `PATH` when `ryo build` or `ryo run` produces an executable.
-  Cross-target builds also require the target's headers, libraries, and linker.
+- `clang` on `PATH` for executable builds and runs.
+- Network access during the first CMake configuration to fetch `unordered_dense`.
 
-## Build and Test
+### Build
 
 From the repository root:
 
-```sh
+```bash
 cmake -S . -B build/Release -DCMAKE_BUILD_TYPE=Release
 cmake --build build/Release --parallel
 ctest --test-dir build/Release --output-on-failure
 ```
 
-If CMake cannot locate LLVM, add
-`-DLLVM_DIR=/path/to/llvm/lib/cmake/llvm` to the configuration command.
-The compiler executable is `build/Release/bin/ryo` (`ryo.exe` on Windows).
-For a development build, replace `Release` with `Debug` in the commands above.
-Tests are enabled by default; pass `-DBUILD_TESTING=OFF` to configure without
-them.
+If CMake cannot locate LLVM, specify its installation:
 
-CTest runs the C++ internal API tests and invokes Python for every Ryo test.
-`Tests/cases` contains all Ryo tests. Directly asserted `test` blocks use
-`std/testing`; source comments describe diagnostics, process failures, CLI
-output, and emitted IR. Ordinary test suites require only Ryo source files and
-run at O0 and O3.
-C++ tests cover compiler data structures, API ownership, and IR invariants.
-See [Testing](Tests/README.md) for fixture conventions and targeted commands.
-
-## Install
-
-```sh
-cmake --install build/Release --prefix /path/to/prefix
+```bash
+cmake -S . -B build/Release \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DLLVM_DIR=/path/to/llvm/lib/cmake/llvm
 ```
 
-The install contains:
+The compiler executable is:
 
 ```text
-<prefix>/bin/ryo
-<prefix>/share/runtime/ryo_runtime.cpp
+build/Release/bin/ryo
 ```
 
-Keep this directory layout intact when distributing or moving the compiler.
-For executable builds, `ryo` finds the runtime source relative to its own
-location and compiles it for the selected target and optimization level.
-There is no prebuilt host runtime library to install. `clang` and any target
-SDK remain external toolchain requirements.
+### Run a program
+
+Put the compiler's `bin` directory on your `PATH`.
+
+Save a Ryo program as `main.ryo`, then:
+
+```bash
+ryo run
+```
+
+Build a native executable:
+
+```bash
+ryo build
+```
+
+Run the test blocks in your project:
+
+```bash
+ryo test
+```
+
+Use `ryo --help` to see available commands and options.
 
 ## Documentation
 
-- [Syntax](docs/syntax.md) and [Semantics](docs/semantic.md) — the language reference.
-- [Effect System](docs/effect-system.md) — operations, handlers, and continuations.
-- [Defer](docs/defer.md) — saved calls, lexical scope exits, and abandonment.
-- [Interfaces](docs/interfaces.md) — static contracts and explicit instances.
-- [Allocation](docs/allocation.md) and [Pointers and Slices](docs/pointers-and-slices.md) — memory and storage.
-- [Modules](docs/modules.md) and [Standard Library](docs/standard-library.md) — organizing and reusing code.
-- [Testing](docs/testing.md) — test blocks and assertions.
-- [Compiler Design](docs/compiler-design.md) and [Implementation Status](docs/implementation-status.md) — architecture and current progress.
+The language is specified in focused documents:
+
+| Topic | Document |
+|---|---|
+| Syntax | [Syntax](docs/syntax.md) |
+| Type system | [Semantics](docs/semantic.md) |
+| Compile-time values and generics | [Constants](docs/constants.md) |
+| Algebraic effects | [Effect System](docs/effect-system.md) |
+| Enums and pattern matching | [Syntax](docs/syntax.md#52-variant-construction-and-destructuring) |
+| Scope cleanup | [Defer](docs/defer.md) |
+| Memory allocation | [Allocation](docs/allocation.md) |
+| Pointers and slices | [Pointers and Slices](docs/pointers-and-slices.md) |
+| Static interfaces | [Interfaces](docs/interfaces.md) |
+| Standard library | [Standard Library](docs/standard-library.md) |
+| Modules | [Modules](docs/modules.md) |
+| Testing | [Testing](docs/testing.md) |
+| Compiler architecture | [Compiler Design](docs/compiler-design.md) |
+| Implementation coverage | [Implementation Status](docs/implementation-status.md) |
+
+## Project status
+
+Ryo is experimental software under active development.
+
+The repository contains a working compiler, standard library, runtime integration, and test suite. However, implementation of a language feature does not automatically mean every aspect of its specification has been fully verified.
+
+Some areas of the design are still being implemented or validated. In particular, see the implementation-status document for the current limitations around effect abandonment, continuation verification, pointer provenance, and unsafe checking.
+
+Please treat the specifications as the design contract and the implementation-status document as the source of truth for current compiler coverage.
+
+## Contributing
+
+Ryo is an open project exploring a different way to build native software.
+
+Contributions, experiments, bug reports, design discussions, and thoughtful criticism are welcome.
+
+If you are interested in:
+
+- Algebraic effects and compiler implementation;
+- Explicit memory management and allocator design;
+- Generic programming and static interfaces;
+- Native code generation and ABI design;
+
+take a look at the specifications and implementation roadmap, then open an issue or pull request.
+
+## License
+
+Ryo is licensed under either of the following licenses, at your option:
+
+- MIT License ([LICENSE-MIT](LICENSE-MIT))
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))

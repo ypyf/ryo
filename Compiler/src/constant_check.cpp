@@ -99,10 +99,21 @@ std::optional<ConstantIntegerType> TypeChecker::constant_integer_type(HIRType ty
 
 HIRType TypeChecker::constant_type(const ConstantExpression &constant)
 {
+    if (constant.category() == ConstantExpression::Category::Floating) {
+        const auto name = "f" + std::to_string(constant.float_type.value_or(64));
+        for (const auto *declaration : scalar_types_)
+            if (declaration->name == name)
+                return builtin_type(declaration, name);
+    }
     if (constant.category() == ConstantExpression::Category::Boolean)
         return builtin_type(bool_type_, bool_type_->name);
     if (constant.category() == ConstantExpression::Category::String)
         return type_table_.records[byte_slice_type_];
+    if (constant.category() == ConstantExpression::Category::Floating) {
+        const auto name = "f" + std::to_string(constant.float_type.value_or(64));
+        for (const auto *declaration : scalar_types_)
+            if (declaration->name == name) return builtin_type(declaration, name);
+    }
     if (constant.integer_type) {
         const auto &type = *constant.integer_type;
         const auto name = type.pointer_sized
@@ -137,6 +148,16 @@ std::optional<ConstantExpression> TypeChecker::check_const_binding(const Expr &i
             *value = ConstantExpression::unary(ScalarOperator::None, std::move(*value));
             value->kind = ConstantExpression::Kind::Contextual;
             value->integer_type = integer;
+        } else if (const auto bits = type_table_.float_type(type_table_.intern(type)); bits
+            && (value->category() == ConstantExpression::Category::Floating
+                || (value->category() == ConstantExpression::Category::Integer && !value->is_typed()))) {
+            if (value->float_type && *value->float_type > *bits) {
+                report(file, "const initializer type does not match declared type", annotation->span);
+                return std::nullopt;
+            }
+            *value = ConstantExpression::unary(ScalarOperator::None, std::move(*value));
+            value->kind = ConstantExpression::Kind::Contextual;
+            value->float_type = bits;
         } else if ((value->category() == ConstantExpression::Category::Boolean
                        && constant_primitive(type) == bool_type_)
             || (value->category() == ConstantExpression::Category::String
@@ -208,11 +229,11 @@ std::optional<CompileTimeValue> TypeChecker::constant_value(const Expr &expressi
     return constant ? evaluate(*constant) : std::nullopt;
 }
 
-std::optional<ConstantExpression> TypeChecker::untyped_integer(const Expr &expression)
+std::optional<ConstantExpression> TypeChecker::untyped_numeric(const Expr &expression)
 {
     const auto constant = expression_constant(expression);
-    return constant && constant->category() == ConstantExpression::Category::Integer
-            && !constant->is_typed()
+    return constant && (constant->category() == ConstantExpression::Category::Integer
+            || constant->category() == ConstantExpression::Category::Floating) && !constant->is_typed()
         ? constant
         : std::nullopt;
 }

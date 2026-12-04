@@ -6,6 +6,27 @@ namespace {
 std::optional<CompileTimeValue> evaluate_operator(
     ScalarOperator operation, const CompileTimeValue &left, const CompileTimeValue &right)
 {
+    if (const auto *floating = std::get_if<BigFloat>(&left);
+        floating && operation == ScalarOperator::Negate)
+        return floating->negated();
+    if (std::holds_alternative<BigFloat>(left) || std::holds_alternative<BigFloat>(right)) {
+        const auto numeric = [](const CompileTimeValue &value) -> std::optional<BigFloat> {
+            if (const auto *f = std::get_if<BigFloat>(&value)) return *f;
+            if (const auto *i = std::get_if<BigInt>(&value)) return BigFloat(*i);
+            return std::nullopt;
+        };
+        auto a = numeric(left), b = numeric(right);
+        if (!a || !b) return std::nullopt;
+        const auto comparison = a->compare(*b);
+        if (operation == ScalarOperator::Equal) return comparison == 0;
+        if (operation == ScalarOperator::NotEqual) return comparison != 0;
+        if (operation == ScalarOperator::Less) return comparison && *comparison < 0;
+        if (operation == ScalarOperator::LessEqual) return comparison && *comparison <= 0;
+        if (operation == ScalarOperator::Greater) return comparison && *comparison > 0;
+        if (operation == ScalarOperator::GreaterEqual) return comparison && *comparison >= 0;
+        if (auto result = a->arithmetic(operation, *b)) return *result;
+        return std::nullopt;
+    }
     if (operation == ScalarOperator::Negate || operation == ScalarOperator::BitwiseNot) {
         if (const auto *integer = std::get_if<BigInt>(&left))
             return operation == ScalarOperator::Negate ? -*integer : ~*integer;
@@ -86,6 +107,8 @@ std::optional<CompileTimeValue> evaluate_operator(
 
 std::optional<CompileTimeValue> evaluate(const ConstantExpression &expression)
 {
+    if (expression.kind == ConstantExpression::Kind::Floating)
+        return expression.floating;
     if (expression.kind == ConstantExpression::Kind::Deferred)
         return evaluate(*expression.left);
     if (expression.kind == ConstantExpression::Kind::Integer) {
@@ -108,6 +131,33 @@ std::optional<CompileTimeValue> evaluate(const ConstantExpression &expression)
     const auto left = evaluate(*expression.left);
     if (!left.has_value())
         return std::nullopt;
+    if (expression.kind == ConstantExpression::Kind::Convert
+        || expression.kind == ConstantExpression::Kind::Contextual) {
+        if (expression.float_type) {
+            std::optional<BigFloat> source;
+            if (const auto *f = std::get_if<BigFloat>(&*left)) source = *f;
+            if (const auto *i = std::get_if<BigInt>(&*left)) source = BigFloat(*i);
+            if (!source) return std::nullopt;
+            if (expression.kind == ConstantExpression::Kind::Contextual
+                && std::holds_alternative<BigInt>(*left)
+                && expression.left->category() == ConstantExpression::Category::Integer
+                && !expression.left->is_typed()
+                && !BigFloat::integer_is_exactly_representable(
+                    std::get<BigInt>(*left), *expression.float_type))
+                return std::nullopt;
+            auto result = source->rounded(*expression.float_type);
+            if (!expression.left->is_typed() && result.infinite()) return std::nullopt;
+            return result;
+        }
+        if (const auto *f = std::get_if<BigFloat>(&*left); f && expression.integer_type) {
+            if (expression.kind != ConstantExpression::Kind::Convert) return std::nullopt;
+            const auto integer = f->integer();
+            const auto &type = *expression.integer_type;
+            if (integer && (type.is_signed ? integer->fits_signed(type.bits) : integer->fits_unsigned(type.bits)))
+                return *integer;
+            return std::nullopt;
+        }
+    }
     const auto normalize
         = [&](std::optional<CompileTimeValue> value) -> std::optional<CompileTimeValue> {
         if (value && expression.integer_type)
