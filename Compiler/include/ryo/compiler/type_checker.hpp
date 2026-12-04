@@ -225,7 +225,7 @@ private:
         const std::unordered_map<std::string, SymbolId> &parameters);
     std::optional<ConstantExpression> expression_constant(const Expr &expression);
     std::optional<CompileTimeValue> constant_value(const Expr &expression);
-    std::optional<ConstantExpression> untyped_integer(const Expr &expression);
+    std::optional<ConstantExpression> untyped_numeric(const Expr &expression);
     std::unordered_map<std::string, ConstRef> constant_bindings_;
     std::unordered_map<const ConstDecl *, std::optional<ConstantExpression>> constant_values_;
     std::unordered_set<const ConstDecl *> active_constants_;
@@ -352,6 +352,8 @@ private:
     [[nodiscard]] bool contains_current_type_parameter(const HIRType &type) const;
     [[nodiscard]] bool is_current_type_parameter(const HIRType &type) const;
     [[nodiscard]] bool same_or_deferred_type(const HIRType &left, const HIRType &right);
+    [[nodiscard]] bool numeric_or_deferred_type(const HIRType &type, bool floating = false);
+    [[nodiscard]] bool is_numeric_type(const HIRType &type);
     [[nodiscard]] bool integer_or_deferred_type(const HIRType &type);
     [[nodiscard]] bool boolean_or_deferred_type(const HIRType &type);
     bool convert_expression(const Expr &expression, const HIRType &source, const HIRType &target);
@@ -378,6 +380,7 @@ private:
     std::map<MemberKey, FunctionRef> methods_;
     std::vector<EffectImplementation> effect_implementations_;
     const TypeDecl *default_integer_type_ = nullptr;
+    const TypeDecl *default_float_type_ = nullptr;
     const TypeDecl *bool_type_ = nullptr;
     TypeId byte_slice_type_ = 0;
     std::unordered_set<const TypeDecl *> scalar_types_;

@@ -158,7 +158,8 @@ private:
 
     Function *handler_wrapper(FunctionId handler);
 
-    Value *constant(TypeId id, std::string_view text, const std::optional<BigInt> &integer_value);
+    Value *constant(TypeId id, std::string_view text, const std::optional<BigInt> &integer_value,
+        const std::optional<std::vector<std::uint64_t>> &floating_value);
 
     Value *value(ValueId id, TypeId fallback_type);
 

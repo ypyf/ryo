@@ -1,0 +1,9 @@
+test "implicit constant conversions cannot round untyped integers" {
+    const rounded f64 = 9007199254740993;
+    f32(0) == 16777217;
+}
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 2
+// STDERR-CONTAINS: "constant expression is invalid"
+// STDERR-CONTAINS: "invalid constant expression in const initializer"

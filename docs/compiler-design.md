@@ -579,10 +579,11 @@ imply conversion. Generic substitution preserves each constructor's
 qualification and revalidates symbolic conversion obligations.
 
 `constant_evaluator` evaluates semantic `ConstantExpression` records for integer,
-Boolean, and byte constants. It consumes resolved operators and decoded bytes;
+floating-point, Boolean, and byte constants. It consumes resolved operators and decoded bytes;
 it does not traverse source expressions.
-Checked expressions carry resolved `ScalarOperator` values and integer-domain
-information. Contextual conversion checks representability; explicit integer
+Checked expressions carry resolved `ScalarOperator` values and numeric-domain
+information, including the selected floating-point format. Contextual numeric
+conversion follows the category's materialization rule; explicit integer-to-integer
 conversion truncates. Substitution preserves the domain of an argument's
 expression before checking or converting its resulting value. Layout queries
 carry TypeIds and use the compiler's independent storage-layout module. The
@@ -716,8 +717,10 @@ Generic parameters have a checked kind. Their argument representation is:
 GenericArgument = Type(TypeId) | Constant(ConstantExpression)
 ```
 
-`ConstantExpression` represents an integer or Boolean compile-time expression.
-Evaluation produces `CompileTimeValue`, a tagged integer/Boolean value. A
+In generic value arguments, `ConstantExpression` must represent an integer or
+Boolean compile-time result. General constant evaluation additionally supports
+floating-point and byte constants; these do not add generic value-parameter
+kinds. Evaluation produces a tagged `CompileTimeValue`. A
 concrete value is normalized; a symbolic value is a well-kinded constant
 expression over declared constant parameters. Integer expressions retain
 their integer type and Boolean expressions retain `bool`.
@@ -1137,7 +1140,8 @@ bindings retain substitution obligations with the enclosing generic body.
 `CheckedExpressions` caches each source expression's constant candidate and
 records its validated constant separately from its contextual runtime type.
 Constraint collection and validation consume the same candidate; HIR consumes
-only the validated result. Integer domains, typed Boolean values, and typed
+only the validated result. Integer domains, exact untyped rational values,
+typed floating-point formats and encodings, typed Boolean values, and typed
 slice targets for byte constants survive folding and substitution. Local
 environments distinguish runtime locations from compile-time bindings.
 
@@ -1165,6 +1169,36 @@ integer category, contextual typing, defaulting, and representability checks;
 the constant evaluator owns integer constant operations and conversions. HIR
 and MIR carry the checked normalized value, and LLVM converts that value to an
 integer bit vector when emitting a constant.
+
+#### Floating-Point Literal Constants
+
+The lexer recognizes the decimal and hexadecimal grammar in
+[Syntax](syntax.md#2-lexical-forms) without limiting values to a machine format.
+The parser decodes a literal into exact significand and exponent syntax data
+and preserves its source span. It does not choose `f64` or round through a
+host floating-point type. Semantic constant evaluation normalizes untyped
+values to exact rationals with signed zero. Arithmetic, equality, and
+materialization consume that representation, never the source spelling.
+
+Type checking owns category selection, common numeric types, explicit
+conversion validity, and contextual rounding. Generic summaries distinguish
+`Numeric`, `Floating`, and `Integer` requirements as defined in
+[Semantics](semantic.md#constraint-generation); they retain dependent constant
+obligations until substitution. An operator's concrete numeric domain is
+established before lowering.
+
+Typed floating-point evaluation uses software format-aware operations with
+the language's fixed rounding mode. Host `float`, `double`, or `long double`
+must not determine source semantics. HIR and MIR carry the checked IEEE bit
+pattern and TypeId, including signed zeros and nonfinite values, plus explicit
+numeric conversion operations. An integer constant materialized as a float
+carries a floating-point encoding, never an integer-literal marker. Constants
+whose representation depends on a generic type remain symbolic until
+specialization substitutes the type and validates their materialization
+obligations; only then is the concrete encoding produced. LLVM consumes these
+facts without reparsing, defaulting, or repeating semantic conversion selection. Exact constant
+evaluation may diagnose resource exhaustion; it must not silently round an
+untyped value to a bounded precision to continue compilation.
 
 #### Boolean Literal Constants
 
@@ -1754,7 +1788,8 @@ are normalized after substitution. A constraint that still contains a type or
 constant parameter remains conditional while the enclosing template is being
 checked.
 For a concrete instance, MIR verification checks equality after alias
-normalization, lossless conversions, integer and pointer requirements, and equality support. A
+normalization, implicit conversions, numeric, floating-point, integer and
+pointer requirements, and equality support. A
 failed check is diagnosed at the retained source span. Verification does not
 infer a replacement type, reinterpret source syntax, or discard a constraint;
 only verified concrete instances proceed to LLVM lowering.
@@ -2380,6 +2415,41 @@ uses selects; masking or truncating an oversized source count must not turn it
 into an ordinary small shift. Integer conversions extend according to source
 signedness and truncate only as required by the checked target type.
 
+#### Floating-Point Operations
+
+Floating-point rules are defined in [Floating-Point Types](floating-point.md).
+Concrete MIR must distinguish integer and floating-point arithmetic,
+comparisons, and conversions from the checked operand types. The verifier
+checks the selected operation, result format, and conversion mode; later
+phases must not reinterpret a source operator to repair a missing distinction.
+
+LLVM maps binary32, binary64, and binary128 to `float`, `double`, and `fp128`,
+respectively. It uses ordered floating-point predicates for `==` and ordering,
+and unordered-or-not-equal for `!=`. Aggregate equality recursively uses the
+element comparison rules, including for self-comparisons. Arithmetic carries
+no fast-math flags that assume away NaNs, infinities, signed zeros, or rounding
+boundaries. FMA contraction and excess precision must be disabled unless
+proved equivalent. Target settings and any software helpers must preserve
+gradual underflow and the fixed nontrapping environment. Constant folding and
+runtime lowering implement the same typed operation rules.
+
+Float-to-integer lowering checks finiteness and the range of the truncated
+value before executing LLVM `fptosi` or `fptoui`; invalid operands take the
+panic path. Rounded floating-point representations of integer maximum bounds
+are not sufficient range checks. No execution may reach a poison-producing
+conversion, including through speculative expressions or a `select`.
+
+Binary128 legalization may require software helper calls. Target preparation
+owns their availability, link dependencies, and ABI classification, including
+aggregate fields and internal, external, handler, and continuation signatures.
+It must not reuse integer argument classification just because storage sizes
+match. Object emission must make helper dependencies available to the link
+step; the host's C `long double` is not a portable binary128 implementation.
+Formatting must also consume the selected format without narrowing `f128`.
+Unavailable target support is diagnosed rather than replaced with a lower
+precision. These helpers introduce neither source effects nor implicit heap
+allocation.
+
 #### Indexed Access
 
 Slice indexing evaluates its operands once and checks the logical bounds,
@@ -2396,8 +2466,10 @@ A MIR print operation lowers to type-directed formatting. The selected concrete
 type and its fields or active enum variant come from
 verified MIR and target layout. The generated code formats in one pass into a
 fixed-size buffer, writes full buffers as needed, appends a newline, and writes
-the remaining bytes. After a failed write, it makes no further output calls.
-The source-level contract is defined in [Print](print.md); the linked runtime
+the remaining bytes. Floating-point leaves use the matching private runtime
+formatter; binary128 is passed as its IEEE bit pattern and is never narrowed.
+After a failed write, generated code makes no further output calls. The
+source-level contract is defined in [Print](print.md); the linked runtime
 interface is defined in [Runtime](runtime.md).
 
 The panic terminator lowers to a non-returning runtime abort call.

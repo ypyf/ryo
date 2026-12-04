@@ -9,7 +9,7 @@
 namespace ryo::compiler {
 
 struct HIRTypeConstraint {
-    enum class Kind { Equal, Convertible, Integer, Pointer, EqualityComparable } kind = Kind::Equal;
+    enum class Kind { Equal, Convertible, Numeric, Floating, Integer, Pointer, EqualityComparable } kind = Kind::Equal;
     TypeId left = 0;
     std::optional<TypeId> right;
     std::vector<SourceSpan> origins;

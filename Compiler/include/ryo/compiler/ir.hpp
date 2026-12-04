@@ -178,6 +178,7 @@ struct HIRExpression {
     ScalarOperator scalar_operator = ScalarOperator::None;
     std::string literal;
     std::optional<BigInt> integer_value;
+    std::optional<std::vector<std::uint64_t>> floating_value;
     std::optional<ConstantExpression> constant;
     std::string operation;
     std::optional<DeclarationId> declaration;
@@ -378,6 +379,7 @@ struct MirInstruction {
     std::optional<TypeId> print_type;
     bool integer_literal = false;
     std::optional<BigInt> integer_value;
+    std::optional<std::vector<std::uint64_t>> floating_value;
     std::optional<ConstantExpression> constant;
     std::string text;
     std::string source_location;

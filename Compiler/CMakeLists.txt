@@ -9,6 +9,7 @@ add_library(compiler
     STATIC
         src/lexer.cpp
         src/big_int.cpp
+        src/big_float.cpp
         src/scalar_operator.cpp
         src/constant_expression.cpp
         src/constant_solver.cpp

@@ -57,6 +57,11 @@ void TypeSolver::coerce(TypeId source, TypeId target, std::size_t origin)
     equations_.push_back({ source, target, origin, true });
 }
 
+void TypeSolver::require_numeric(TypeId term, std::size_t origin, bool floating)
+{
+    requirements_.push_back({term, origin, floating ? HIRTypeConstraint::Kind::Floating : HIRTypeConstraint::Kind::Numeric});
+}
+
 void TypeSolver::require_integer(TypeId term, std::size_t origin)
 {
     requirements_.push_back({ term, origin, HIRTypeConstraint::Kind::Integer });
@@ -234,11 +239,17 @@ TypeSolution TypeSolver::solve_constraints(
 {
     if (!solution.errors.empty())
         return solution;
+    if (finalize && default_float)
+        for (const auto &requirement : requirements_)
+            if (requirement.kind == HIRTypeConstraint::Kind::Floating
+                && types_.records[solution.resolve(requirement.term)].kind == HIRType::Kind::Inference)
+                solution.bind(solution.resolve(requirement.term), *default_float);
     if (finalize)
         for (const auto &requirement : requirements_) {
             const auto resolved = solution.resolve(requirement.term);
             if (types_.records[resolved].kind == HIRType::Kind::Inference
-                && requirement.kind == HIRTypeConstraint::Kind::Integer)
+                && (requirement.kind == HIRTypeConstraint::Kind::Integer
+                    || requirement.kind == HIRTypeConstraint::Kind::Numeric))
                 solution.bind(resolved, default_integer);
         }
     TypeConstraints pending;
@@ -304,6 +315,10 @@ TypeSolution TypeSolver::solve_constraints(
         }
         const auto kind = constraint.kind == HIRTypeConstraint::Kind::Integer
             ? TypeConstraintError::Kind::NonInteger
+            : constraint.kind == HIRTypeConstraint::Kind::Numeric
+            ? TypeConstraintError::Kind::NonNumeric
+            : constraint.kind == HIRTypeConstraint::Kind::Floating
+            ? TypeConstraintError::Kind::NonFloating
             : constraint.kind == HIRTypeConstraint::Kind::Pointer
             ? (valid ? TypeConstraintError::Kind::NonPointer
                      : TypeConstraintError::Kind::UndeterminedPointer)

@@ -115,6 +115,7 @@ std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
                 parameter.type = substitution.apply(parameter.type);
             }
             for (auto &instruction : block.instructions) {
+                instruction.type = substitution.apply(instruction.type);
                 if (instruction.constant) {
                     const auto value = evaluate(substitution.constant(*instruction.constant));
                     if (!value) {
@@ -123,12 +124,21 @@ std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
                         return std::nullopt;
                     }
                     if (const auto *integer = std::get_if<BigInt>(&*value)) {
-                        instruction.integer_value = *integer;
-                        instruction.integer_literal = true;
+                        if (const auto bits = program.types.float_type(instruction.type)) {
+                            instruction.floating_value = BigFloat(*integer).rounded(*bits).words();
+                            instruction.integer_value.reset();
+                            instruction.integer_literal = false;
+                        } else {
+                            instruction.integer_value = *integer;
+                            instruction.integer_literal = true;
+                        }
                     } else if (const auto *boolean = std::get_if<bool>(&*value)) {
                         instruction.text = *boolean ? "true" : "false";
+                    } else if (const auto *bytes = std::get_if<std::string>(&*value)) {
+                        instruction.text = *bytes;
                     } else {
-                        instruction.text = std::get<std::string>(*value);
+                        const auto bits = program.types.float_type(instruction.type).value_or(64);
+                        instruction.floating_value = std::get<BigFloat>(*value).rounded(bits).words();
                     }
                     instruction.constant.reset();
                 }
@@ -149,7 +159,6 @@ std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
                                 = GenericArgument { substitution.constant(argument.constant()) };
                     }
                 }
-                instruction.type = substitution.apply(instruction.type);
                 if (instruction.print_type.has_value()) {
                     instruction.print_type = substitution.apply(*instruction.print_type);
                 }

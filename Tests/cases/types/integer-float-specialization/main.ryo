@@ -1,0 +1,9 @@
+func rounded[T]() T {
+    return 16777217;
+}
+test "generic bodies retain integer representability obligations" {
+    rounded[f32]();
+}
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "generic constant argument is out of range or has the wrong kind"

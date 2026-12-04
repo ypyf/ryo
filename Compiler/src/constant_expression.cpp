@@ -2,6 +2,15 @@
 
 namespace ryo::compiler {
 
+ConstantExpression ConstantExpression::float_value(BigFloat value)
+{
+    ConstantExpression result;
+    result.kind = Kind::Floating;
+    if (value.format()) result.float_type = value.format();
+    result.floating = std::move(value);
+    return result;
+}
+
 ConstantExpression ConstantExpression::integer_value(BigInt value)
 {
     ConstantExpression result;
@@ -50,11 +59,15 @@ ConstantExpression ConstantExpression::string_value(std::string value)
 
 ConstantExpression ConstantExpression::from_value(const CompileTimeValue &value)
 {
+    if (const auto *floating = std::get_if<BigFloat>(&value))
+        return float_value(*floating);
     if (const auto *integer = std::get_if<BigInt>(&value))
         return integer_value(*integer);
     if (const auto *boolean = std::get_if<bool>(&value))
         return boolean_value(*boolean);
-    return string_value(std::get<std::string>(value));
+    if (const auto *string = std::get_if<std::string>(&value))
+        return string_value(*string);
+    return float_value(std::get<BigFloat>(value));
 }
 
 ConstantExpression::Category ConstantExpression::category() const
@@ -67,6 +80,13 @@ ConstantExpression::Category ConstantExpression::category() const
         return Category::Boolean;
     if (kind == Kind::Binary && left && left->category() == Category::String)
         return Category::String;
+    if (float_type || kind == Kind::Floating)
+        return Category::Floating;
+    if (kind == Kind::Convert || kind == Kind::Contextual)
+        return Category::Integer;
+    if ((left && left->category() == Category::Floating)
+        || (right && right->category() == Category::Floating))
+        return Category::Floating;
     return Category::Integer;
 }
 
@@ -74,7 +94,7 @@ bool ConstantExpression::is_boolean() const { return category() == Category::Boo
 
 bool ConstantExpression::is_typed() const
 {
-    return typed || integer_type.has_value() || kind == Kind::Parameter || kind == Kind::Size
+    return typed || integer_type.has_value() || float_type.has_value() || kind == Kind::Parameter || kind == Kind::Size
         || kind == Kind::Alignment || (left && left->is_typed()) || (right && right->is_typed());
 }
 
@@ -100,10 +120,12 @@ ConstantExpression ConstantExpression::binary(
 
 std::string ConstantExpression::canonical() const
 {
-    const auto suffix = integer_type ? ":" + std::to_string(integer_type->bits)
+    const auto suffix = float_type ? ":f" + std::to_string(*float_type) : integer_type ? ":" + std::to_string(integer_type->bits)
             + (integer_type->is_signed ? "s" : "u") + (integer_type->pointer_sized ? "p" : "")
                                      : "";
     switch (kind) {
+    case Kind::Floating:
+        return "f(" + floating.canonical() + ")" + suffix;
     case Kind::Integer:
         return "i(" + integer.decimal() + ")" + suffix;
     case Kind::Boolean:
@@ -183,6 +205,7 @@ ConstantExpression substitute_constant(
     if (const auto value = evaluate(result); value.has_value()) {
         auto folded = ConstantExpression::from_value(*value);
         folded.integer_type = result.integer_type;
+        folded.float_type = result.float_type;
         folded.typed = result.is_typed();
         return folded;
     }

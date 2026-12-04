@@ -79,6 +79,7 @@ public:
 
     TypeId intern(HIRType type);
     void complete_instances();
+    [[nodiscard]] std::optional<unsigned> float_type(TypeId id) const;
     [[nodiscard]] std::optional<ConstantIntegerType> integer_type(TypeId id) const;
     [[nodiscard]] bool implicitly_convertible(TypeId source, TypeId target) const;
     TypeId common_type(TypeId left, TypeId right);

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <ryo/compiler/big_int.hpp>
+#include <ryo/compiler/big_float.hpp>
 #include <ryo/compiler/lexer.hpp>
 
 namespace ryo::compiler {
@@ -99,6 +100,7 @@ struct TypeExpr {
 struct Expr {
     enum class Kind {
         Integer,
+        Floating,
         String,
         Boolean,
         Null,
@@ -118,6 +120,7 @@ struct Expr {
     std::string value; // String expressions contain decoded bytes; their span retains the spelling.
     SyntaxOperator syntax_operator = SyntaxOperator::None;
     std::optional<BigInt> integer_value;
+    std::optional<BigFloat> float_value;
     std::vector<std::string> names;
     std::vector<GenericArgumentSyntax> generic_arguments;
     std::optional<TypeExpr> type_expression;

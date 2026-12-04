@@ -83,6 +83,10 @@ std::optional<bool> HIRTypeConstraint::satisfied(const HIRTypeTable &types) cons
         }
         return equal(left, *right, equal);
     }
+    case Kind::Numeric:
+        return open(id) ? std::nullopt : std::optional { types.integer_type(id).has_value() || types.float_type(id).has_value() };
+    case Kind::Floating:
+        return open(id) ? std::nullopt : std::optional { types.float_type(id).has_value() };
     case Kind::Integer:
         return open(id) ? std::nullopt : std::optional { types.integer_type(id).has_value() };
     case Kind::Pointer:
@@ -180,12 +184,19 @@ std::optional<bool> HIRConstantConstraint::satisfied(const HIRTypeTable &types) 
     if (kind == Kind::Equal)
         return right && value == evaluate(*right);
     const auto *integer = std::get_if<BigInt>(&*value);
-    if (!integer || !type || *type >= types.records.size())
+    if (!type || *type >= types.records.size())
         return false;
     const auto &target = types.records[types.resolve_alias(*type)];
     if (target.parameter || target.kind == HIRType::Kind::Inference
         || target.kind == HIRType::Kind::Common)
         return std::nullopt;
+    if (const auto bits = types.float_type(*type)) {
+        if (integer)
+            return BigFloat::integer_is_exactly_representable(*integer, *bits);
+        if (const auto *f = std::get_if<BigFloat>(&*value)) return !f->rounded(*bits).infinite();
+        return false;
+    }
+    if (!integer) return false;
     const auto &layout = types.records[types.resolve_alias(*type)].layout;
     if (!layout || !layout->scalar_signed)
         return false;

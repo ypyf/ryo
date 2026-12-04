@@ -1,0 +1,7 @@
+import "std/testing";
+test "inferred float arguments still require exact integers" {
+    testing.expect_eq(9007199254740993, f64(0));
+}
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "integer constant cannot be represented exactly in `f64`"

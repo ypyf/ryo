@@ -6,4 +6,4 @@ test "generic obligations survive inference and are checked after substitution i
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "expression requires an integer type"
+// STDERR-CONTAINS: "expression requires a numeric type"

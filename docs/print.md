@@ -23,6 +23,7 @@ reflection. Values are formatted as follows:
 | --- | --- |
 | signed integer primitive | Signed base-10 digits |
 | unsigned integer primitive | Unsigned base-10 digits |
+| `f32`, `f64`, `f128` | Round-trip decimal form as specified below |
 | `bool` | `true` or `false` |
 | `()` | `()` |
 | Top-level `[]const u8` | Its bytes without quotes |
@@ -48,6 +49,23 @@ and `\0`. Every other byte is written as `\xNN` with two lowercase
 hexadecimal digits. This formatting operates on the slice's bytes and does
 not decode them as Unicode. The debug representation is not required to parse
 as a Ryo expression.
+
+Floating-point formatting is locale-independent. Finite nonzero values use
+the shortest significant decimal digit sequence that rounds back to the same
+value in the operand's format under nearest-even rounding. Among equally
+short sequences, select the closest decimal value; ties select an even final
+digit. Formatting must not narrow `f128` to `f64`.
+
+Let `d` be the number of significant digits and `e` the decimal exponent of
+the leading digit. Use fixed notation when `-4 <= e < d`, and scientific
+notation otherwise. Fixed notation appends `.0` when no fractional part is
+needed. Scientific notation uses lowercase `e`, an explicit exponent sign,
+and no leading exponent zeros; its significand has one digit before the point
+and omits the point when it has only one significant digit. Positive and
+negative zero print as `0.0` and `-0.0`; infinities print as `inf` and `-inf`;
+all NaNs print as `nan`, without exposing their sign or payload. These rules
+also apply inside aggregates. The output is a debug representation, not a
+promise that every spelling is a source literal.
 
 A pointer is never dereferenced by `print`, even when it points to a valid
 object; printing its address has no pointer proof obligation. The `0x` address

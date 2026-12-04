@@ -1,0 +1,38 @@
+type FloatPair struct {
+    narrow f32,
+    wide f128,
+}
+
+func divide_f64(left f64, right f64) f64 {
+    return left / right;
+}
+
+func divide_f128(left f128, right f128) f128 {
+    return left / right;
+}
+
+test "floating-point output is shortest and round-trippable" {
+    print(f32(0.1));
+    print(f64(0.1));
+    print(f128(0.1));
+    print(f32(1.0));
+    print(f32(100000));
+    print(f64(0.0001));
+    print(f64(0.00001));
+    print(f64(1.0000000000000002e-5));
+    print(f128(1e-4950));
+    print(f128(6e-4966));
+    print(f128(1e4932));
+    print(f32(1e-45));
+    print(-f64(0.0));
+    print(divide_f64(f64(1), f64(0)));
+    print(divide_f128(f128(0), f128(0)));
+    print(FloatPair{narrow: f32(0.1), wide: f128(1e-4950)});
+}
+
+// RUN: test --opt-level=0
+// RUN: execute
+// STDOUT-EXACT: "0.1\n0.1\n0.1\n1.0\n1e+5\n0.0001\n1e-5\n1.0000000000000003e-5\n1e-4950\n6e-4966\n1e+4932\n1e-45\n-0.0\ninf\nnan\nFloatPair{narrow: 0.1, wide: 1e-4950}\nPASS main.ryo:14 floating-point output is shortest and round-trippable\n"
+// RUN: test --opt-level=3
+// RUN: execute
+// STDOUT-EXACT: "0.1\n0.1\n0.1\n1.0\n1e+5\n0.0001\n1e-5\n1.0000000000000003e-5\n1e-4950\n6e-4966\n1e+4932\n1e-45\n-0.0\ninf\nnan\nFloatPair{narrow: 0.1, wide: 1e-4950}\nPASS main.ryo:14 floating-point output is shortest and round-trippable\n"

@@ -15,6 +15,9 @@ const std::vector<PrimitiveType> &primitive_types()
         { "u64", { 64U, false }, false, false },
         { "isize", { std::nullopt, true, false, true }, false, false },
         { "usize", { std::nullopt, false, false, true }, false, false },
+        { "f32", { 32U, std::nullopt, false, false, true } },
+        { "f64", { 64U, std::nullopt, false, false, true } },
+        { "f128", { 128U, std::nullopt, false, false, true } },
         { "bool", { 1U, false, true }, false, true },
     };
     return types;

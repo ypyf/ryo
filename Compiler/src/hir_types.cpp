@@ -111,6 +111,8 @@ TypeId HIRTypeTable::intern(HIRType type)
             return left;
         if (records[left].kind == HIRType::Kind::Never)
             return right;
+        if (const auto a = float_type(left), b = float_type(right); a && b)
+            return *a >= *b ? left : right;
         const auto a = integer_type(left);
         const auto b = integer_type(right);
         if (a && b)
@@ -170,6 +172,13 @@ TypeId HIRTypeTable::intern(HIRType type)
     return id;
 }
 
+std::optional<unsigned> HIRTypeTable::float_type(TypeId id) const
+{
+    const auto &type = records[resolve_alias(id)];
+    return type.kind == HIRType::Kind::Named && !type.underlying && type.layout && type.layout->scalar_floating
+        ? type.layout->scalar_bits : std::nullopt;
+}
+
 std::optional<ConstantIntegerType> HIRTypeTable::integer_type(TypeId id) const
 {
     id = resolve_alias(id);
@@ -198,6 +207,8 @@ bool HIRTypeTable::implicitly_convertible(TypeId source, TypeId target) const
         return array.kind == HIRType::Kind::Array
             && equivalent(array.arguments.front().type_id(), b.arguments.front().type_id());
     }
+    if (const auto a = float_type(source), b = float_type(target); a && b)
+        return *a <= *b;
     const auto from = integer_type(source);
     const auto to = integer_type(target);
     return from && to && from->converts_to(*to);
