@@ -462,8 +462,14 @@ private:
             }
             if (!expect(")"))
                 return std::nullopt;
-            if (!at(";") && !at("}")) {
-                operation.return_type = parse_type();
+            const auto result_start = current();
+            if (consume("noreturn")) {
+                TypeExpr result;
+                result.kind = TypeExpr::Kind::Never;
+                result.span = span_from(result_start);
+                operation.return_type = std::move(result);
+            } else if (!at(";") && !at("}")) {
+                operation.return_type = parse_return_type();
                 if (!operation.return_type.has_value())
                     return std::nullopt;
             }
@@ -681,8 +687,14 @@ private:
                     }
                     if (!expect(")"))
                         return std::nullopt;
-                    if (!at(";") && !at("}") && !at("uses") && !at_end()) {
-                        auto return_type = parse_type();
+                    const auto result_start = current();
+                    if (consume("noreturn")) {
+                        TypeExpr result;
+                        result.kind = TypeExpr::Kind::Never;
+                        result.span = span_from(result_start);
+                        method.return_type = std::move(result);
+                    } else if (!at(";") && !at("}") && !at("uses") && !at_end()) {
+                        auto return_type = parse_return_type();
                         if (!return_type.has_value())
                             return std::nullopt;
                         method.return_type = std::move(*return_type);
@@ -840,8 +852,15 @@ private:
         if (!expect(")")) {
             return std::nullopt;
         }
-        if (!at("{") && !at("uses") && !at(";") && !at(TokenKind::Semicolon)) {
-            auto return_type = parse_type();
+        const auto result_start = current();
+        if (consume("noreturn")) {
+            TypeExpr result;
+            result.kind = TypeExpr::Kind::Never;
+            result.span = span_from(result_start);
+            declaration.return_type = std::move(result);
+        } else if (!at("{") && !at("uses") && !at(";")
+            && !at(TokenKind::Semicolon)) {
+            auto return_type = parse_return_type();
             if (!return_type.has_value()) {
                 return std::nullopt;
             }
@@ -937,6 +956,10 @@ private:
     std::optional<TypeExpr> parse_type(bool allow_omitted_length = false)
     {
         const auto start = current();
+        if (at("noreturn")) {
+            report("`noreturn` is only allowed as a function or operation result");
+            return std::nullopt;
+        }
         if (consume("(")) {
             if (!expect(")")) {
                 return std::nullopt;
@@ -1000,6 +1023,15 @@ private:
             return type;
         }
         return parse_named_type();
+    }
+
+    std::optional<TypeExpr> parse_return_type()
+    {
+        if (at("(") && lookahead(1).lexeme == ")") {
+            report("unit result type is implicit and cannot be written");
+            return std::nullopt;
+        }
+        return parse_type();
     }
 
     std::optional<GenericArgumentSyntax> parse_generic_argument()

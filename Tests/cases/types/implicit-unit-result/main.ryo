@@ -1,0 +1,7 @@
+import "std/testing";
+
+func empty() {}
+
+test "an omitted function result is unit and permits fallthrough" {
+    testing.expect_eq((), empty());
+}

@@ -156,6 +156,7 @@ struct CharacterValue {
         "switch",
         "case",
         "return",
+        "noreturn",
         "defer",
         "const",
         "var",

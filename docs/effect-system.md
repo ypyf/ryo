@@ -62,13 +62,15 @@ inferred from matching signature types such as `[N]T`. An effect name is not a
 value type or an ordinary interface constraint. An effect has at least one
 operation, and operation names within it are unique.
 
-Omitting an operation's result type means `()`. Every operation remains
-resumable according to its declared result type; there is no separate
-non-resumable operation declaration in this design. A selected handler may
-choose not to resume, but that choice does not change the operation's source
-type or make its call statically non-returning. The remaining source path
-must still type-check. This applies equally to operations named `fail` and
-to ordinary operations.
+Omitting an operation's result type means `()`. An operation may instead
+declare `noreturn`; its call has type `Never`, so its suspended computation
+cannot return normally to the call site. An enclosing `with` expression may
+still complete when a `control` implementation abandons that continuation and
+returns the handling result. Such a handler cannot use `resume`. A `func`
+implementation must itself have a `noreturn` result and must not complete
+normally. An operation that declares an ordinary result remains resumable
+according to that result type; a handler choosing not to resume does not change
+the operation's call type.
 
 Effect identity is nominal. Each effect declaration introduces a distinct
 effect identity, and each concrete ordered generic-argument sequence produces

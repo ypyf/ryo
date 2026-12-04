@@ -56,6 +56,8 @@ private:
     };
     std::vector<SemanticParameter> parameter_types(const std::vector<Parameter> &parameters) const;
     SemanticMethod method_type(const InterfaceMethod &method) const;
+    [[nodiscard]] HIRType operation_result_type(const InterfaceMethod &operation) const;
+    [[nodiscard]] HIRType function_result_type(const FuncDecl &function) const;
 
     struct EnumPatternInfo {
         const VariantDecl *variant = nullptr;
@@ -346,6 +348,7 @@ private:
     void normalize_type_identity(HIRType &type) const;
     [[nodiscard]] HIRType resolve_alias(const HIRType &type) const;
     [[nodiscard]] bool same_type(const HIRType &left, const HIRType &right) const;
+    [[nodiscard]] bool equivalent_type(const HIRType &left, const HIRType &right) const;
     [[nodiscard]] bool contains_current_type_parameter(const HIRType &type) const;
     [[nodiscard]] bool is_current_type_parameter(const HIRType &type) const;
     [[nodiscard]] bool same_or_deferred_type(const HIRType &left, const HIRType &right);

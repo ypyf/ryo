@@ -462,6 +462,9 @@ HIRType TypeChecker::resolve_type_syntax(const TypeExpr &syntax, std::size_t fil
     case TypeExpr::Kind::Unit:
         type.kind = HIRType::Kind::Unit;
         break;
+    case TypeExpr::Kind::Never:
+        type.kind = HIRType::Kind::Never;
+        return type;
     }
     type.name = syntax.name;
     if (!syntax.name.empty()) {
@@ -547,6 +550,16 @@ TypeChecker::SemanticMethod TypeChecker::method_type(const InterfaceMethod &meth
         method.return_type.has_value() ? std::optional<HIRType> { type_of(*method.return_type) }
                                        : std::nullopt,
         std::move(effect_bounds) };
+}
+
+HIRType TypeChecker::operation_result_type(const InterfaceMethod &operation) const
+{
+    return operation.return_type.has_value() ? type_of(*operation.return_type) : unit_type();
+}
+
+HIRType TypeChecker::function_result_type(const FuncDecl &function) const
+{
+    return function.return_type.has_value() ? type_of(*function.return_type) : unit_type();
 }
 
 void TypeChecker::bind_type_syntax()
@@ -1539,10 +1552,8 @@ void TypeChecker::validate_effect_implementations()
                     && same_type(rename.apply(type_of(function.parameters[p + 1].type)),
                         effect_substitution.apply(type_of(operation.parameters[p].type)));
             if (valid && !function.is_control)
-                valid = same_type(rename.apply(function.return_type ? type_of(*function.return_type)
-                                                                    : unit_type()),
-                    effect_substitution.apply(
-                        operation.return_type ? type_of(*operation.return_type) : unit_type()));
+                valid = equivalent_type(rename.apply(function_result_type(function)),
+                    effect_substitution.apply(operation_result_type(operation)));
             if (!valid)
                 report(current_file_,
                     "effect implementation member `" + function.name
@@ -1776,7 +1787,8 @@ void TypeChecker::validate_effect_decl(const EffectDecl &effect, std::size_t fil
                     parameter.span);
             validate_type(type_of(parameter.type), file_index, effect.parameters);
         }
-        if (operation.return_type.has_value())
+        if (operation.return_type.has_value()
+            && operation.return_type->kind != TypeExpr::Kind::Never)
             validate_type(type_of(*operation.return_type), file_index, effect.parameters);
     }
 }
@@ -2044,7 +2056,8 @@ void TypeChecker::validate_type_decl(const TypeDecl &type, std::size_t file_inde
             }
             for (const auto &parameter : method.parameters)
                 validate_type(type_of(parameter.type), file_index, signature_parameters);
-            if (method.return_type.has_value())
+            if (method.return_type.has_value()
+                && method.return_type->kind != TypeExpr::Kind::Never)
                 validate_type(type_of(*method.return_type), file_index, signature_parameters);
             validate_effect_bound(method.uses, file_index, signature_parameters);
         }
@@ -2128,7 +2141,8 @@ void TypeChecker::validate_func_decl(const FuncDecl &function, std::size_t file_
         }
         validate_type(type_of(parameter.type), file_index, method_parameters);
     }
-    if (function.return_type.has_value()) {
+    if (function.return_type.has_value()
+        && function.return_type->kind != TypeExpr::Kind::Never) {
         validate_type(type_of(*function.return_type), file_index, method_parameters);
     }
     validate_effect_bound(function.uses, file_index, method_parameters);
@@ -2601,8 +2615,14 @@ void TypeChecker::check_function(const FuncDecl &function, std::size_t file_inde
     check_block(function.body, false);
     check_handler_dispatches();
     handler_checks_.clear();
-    if (function.return_type.has_value() && block_can_fall_through(function.body)) {
-        report(current_file_, "function may exit without returning a value");
+    const auto result_type = resolve_alias(function_result_type(function));
+    if (result_type.kind != HIRType::Kind::Unit
+        && block_can_fall_through(function.body)) {
+        report(current_file_, function.return_type.has_value()
+                && function.return_type->kind == TypeExpr::Kind::Never
+                ? "noreturn function may complete normally"
+                : "function may exit without returning a value",
+            function.span);
     }
     scopes_.clear();
     handler_scopes_.clear();
@@ -3008,22 +3028,24 @@ void TypeChecker::check_return(const Stmt &statement)
             handler_result_undetermined_ = true;
         return;
     }
-    const auto expected = handler_result_type_.value_or(
-        (current_function_->return_type.has_value() ? type_of(*current_function_->return_type)
-                                                    : unit_type()));
+    const auto expected = handler_result_type_.value_or(function_result_type(*current_function_));
     const auto bound_expected = bool(current_function_->owner_target())
         ? bind_self(expected, type_of(*current_function_->owner_target()))
         : expected;
     if (!statement.expression) {
-        if (!same_or_deferred_type(bound_expected, unit_type())) {
+        if (bound_expected.kind == HIRType::Kind::Never) {
+            report(current_file_, "noreturn function cannot return normally");
+        } else if (!same_or_deferred_type(bound_expected, unit_type())) {
             report(current_file_, "return expression is required");
         }
         return;
     }
     const auto actual = infer_expression(*statement.expression, &bound_expected);
-    if (actual.has_value() && actual->kind != HIRType::Kind::Never
-        && !same_or_deferred_type(*actual, bound_expected)) {
-        report(current_file_, "return type does not match function result");
+    if (actual.has_value() && actual->kind != HIRType::Kind::Never) {
+        if (bound_expected.kind == HIRType::Kind::Never)
+            report(current_file_, "noreturn function cannot return normally");
+        else if (!same_or_deferred_type(*actual, bound_expected))
+            report(current_file_, "return type does not match function result");
     }
 }
 
@@ -3890,10 +3912,8 @@ private:
                             parameters, operation->effect.file_index),
                         origin(expression.span));
                 solver_.equate(result,
-                    operation->operation->return_type.has_value()
-                        ? from_type(checker_.type_of(*operation->operation->return_type),
-                              parameters, operation->effect.file_index)
-                        : constructed(HIRType::Kind::Unit),
+                    from_type(checker_.operation_result_type(*operation->operation), parameters,
+                        operation->effect.file_index),
                     origin(expression.span));
                 return;
             }
@@ -3962,10 +3982,8 @@ private:
                         origin(expression.children[index + 1]->span));
                 apply_function_constraints(function, parameters, found->file_index);
                 solver_.equate(result,
-                    function.return_type.has_value()
-                        ? from_type(checker_.type_of(*function.return_type), parameters,
-                              found->file_index)
-                        : constructed(HIRType::Kind::Unit),
+                    from_type(checker_.function_result_type(function), parameters,
+                        found->file_index),
                     origin(expression.span));
                 return;
             }
@@ -4047,10 +4065,8 @@ private:
                                     parameters, effect->second.file_index),
                                 origin(expression.span));
                         solver_.equate(result,
-                            operation->return_type.has_value()
-                                ? from_type(checker_.type_of(*operation->return_type), parameters,
-                                      effect->second.file_index)
-                                : constructed(HIRType::Kind::Unit),
+                            from_type(checker_.operation_result_type(*operation), parameters,
+                                effect->second.file_index),
                             origin(expression.span));
                         return;
                     }
@@ -4120,10 +4136,8 @@ private:
                                     parameters, method->second.file_index),
                                 origin(expression.span));
                         solver_.equate(result,
-                            declaration.return_type.has_value()
-                                ? from_type(checker_.type_of(*declaration.return_type), parameters,
-                                      method->second.file_index)
-                                : constructed(HIRType::Kind::Unit),
+                            from_type(checker_.function_result_type(declaration), parameters,
+                                method->second.file_index),
                             origin(expression.span));
                         return;
                     }
@@ -4507,11 +4521,9 @@ std::tuple<CheckedEffectDispatch, std::vector<HIRType>, bool> TypeChecker::check
     for (const auto &parameter : function.parameters)
         add_local(parameter.name, type_of(parameter.type));
     handler_result_type_ = result_type ? std::optional<HIRType>(*result_type) : std::nullopt;
-    resume_argument_type_ = operation.return_type
-        ? TypeSubstitution(type_table_, symbols_.parameters.at(selection.declaration),
-              selection.effect.arguments)
-              .apply(type_of(*operation.return_type))
-        : unit_type();
+    resume_argument_type_ = TypeSubstitution(type_table_,
+        symbols_.parameters.at(selection.declaration), selection.effect.arguments)
+                                .apply(operation_result_type(operation));
     inferring_handler_result_ = !result_type;
     handler_result_undetermined_ = false;
     handler_result_candidates_.clear();
@@ -4785,6 +4797,12 @@ std::optional<HIRType> TypeChecker::infer_resume(const Expr &expression)
             report(
                 current_file_, "resume is only valid in a control implementation", expression.span);
         return std::nullopt;
+    }
+    if (resume_argument_type_->kind == HIRType::Kind::Never) {
+        report(current_file_, "a noreturn operation cannot be resumed", expression.span);
+        for (const auto &argument : expression.children)
+            infer_expression(*argument);
+        return never_type();
     }
     const bool requires_argument = resume_argument_type_->kind != HIRType::Kind::Unit;
     if (expression.children.size() != (requires_argument ? 1U : 0U)) {
@@ -5168,9 +5186,8 @@ void TypeChecker::validate_instances()
                     && type_table_.equivalent(implementation_type, required_type);
             }
             valid = valid
-                && type_table_.equivalent(
-                    type_table_.intern(alpha_substitution.apply(
-                        function.return_type ? type_of(*function.return_type) : unit_type())),
+                && type_table_.equivalent(type_table_.intern(
+                        alpha_substitution.apply(function_result_type(function))),
                     type_table_.intern(required.return_type.value_or(unit_type())));
             if (valid && function.uses)
                 for (const auto &effect : *function.uses) {
@@ -5225,11 +5242,10 @@ std::vector<TypeChecker::MethodSelection> TypeChecker::method_candidates(
                 TypeSubstitution substitution(
                     type_table_, symbols_.parameters.at(&function), owner.arguments);
                 SemanticMethod signature { function.name, { }, parameter_types(function.parameters),
-                    unit_type(), { } };
+                    function_result_type(function), { } };
                 for (auto &parameter : signature.parameters)
                     parameter.type = substitution.apply(parameter.type);
-                if (function.return_type)
-                    signature.return_type = substitution.apply(type_of(*function.return_type));
+                signature.return_type = substitution.apply(function_result_type(function));
                 result.push_back(
                     { found->second, owner.arguments, std::move(signature), std::nullopt });
             }
@@ -5853,8 +5869,7 @@ std::optional<HIRType> TypeChecker::check_effect_operation_call(const Expr &expr
                 arguments[index]->span);
     }
     require_effect(instantiated, expression.span);
-    return operation->return_type.has_value() ? substitution.apply(type_of(*operation->return_type))
-                                              : unit_type();
+    return substitution.apply(operation_result_type(*operation));
 }
 
 std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIRType *expected)
@@ -6449,9 +6464,7 @@ std::optional<HIRType> TypeChecker::check_function_call(const FuncDecl &function
         index < arguments.size(); ++index) {
         infer_expression(*arguments[index]);
     }
-    if (!function.return_type.has_value())
-        return unit_type();
-    auto result = substitution.apply(type_of(*function.return_type));
+    auto result = substitution.apply(function_result_type(function));
     if (bool(function.owner_target())) {
         auto owner = substitution.apply(type_of(*function.owner_target()));
         result = bind_self(result, owner);
@@ -6668,6 +6681,12 @@ void TypeChecker::normalize_type_identity(HIRType &type) const
     const auto a = type_table_.intern(resolve_alias(left));
     const auto b = type_table_.intern(resolve_alias(right));
     return type_table_.equivalent(a, b);
+}
+
+[[nodiscard]] bool TypeChecker::equivalent_type(const HIRType &left, const HIRType &right) const
+{
+    return type_table_.equivalent(
+        type_table_.intern(resolve_alias(left)), type_table_.intern(resolve_alias(right)));
 }
 
 [[nodiscard]] bool TypeChecker::contains_current_type_parameter(const HIRType &type) const

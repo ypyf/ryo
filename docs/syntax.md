@@ -88,7 +88,7 @@ Reserved keywords are:
 
 ```text
 import as from private type struct enum interface instance for effect func if else while break continue switch case test
-return var true false nil mut const control with resume uses Self extern defer
+return var true false nil mut const control with resume uses Self extern defer noreturn
 ```
 
 `&`, `*`, `:=`, `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `+`, `-`, `!`, `~`, `/`, `%`, `<<`, `>>`, `|`, `^`, `:`, `.`, `...`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
@@ -288,13 +288,23 @@ parameter_list_variadic ::= [ parameter { "," parameter } "," ]
                             variadic_parameter [ "," ]
 parameter       ::= identifier type_expr
 variadic_parameter ::= identifier "..." type_expr
-return_type     ::= type_expr
+return_type     ::= result_type | "noreturn"
+result_type     ::= named_type | pointer_type | slice_type | array_type
+                  | function_type | self_type
 effect_name     ::= named_type
 effect_set      ::= "[" [ effect_name { "," effect_name } ] "]"
 function_type   ::= "func" "(" [ type_list ] ")" [ return_type ]
                     [ "uses" ( effect_set | qualified_name ) ]
 type_list       ::= type_expr { "," type_expr }
 ```
+
+Omitting a callable result type means `()`; a function body may reach its end
+normally with that result. The unit type remains available in other type
+positions, but it cannot be written as a result type. `noreturn` is a special
+return type denoting the built-in `Never` type. It may appear only in callable
+return type positions and cannot be used as a general-purpose type name. A
+`control` implementation has no operation result annotation and cannot use
+`noreturn`.
 
 A Type-owned method is a top-level declaration written
 `func Type.method(...) { ... }`. An interface instance is declared as

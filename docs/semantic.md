@@ -222,6 +222,13 @@ compared. Two incompatible known constructors or nominal identities conflict.
 type without imposing an equality on that type. This does not make `Never` a
 general-purpose subtype or a value that can be stored and used normally.
 
+For a callable declared with `noreturn`, the checked result is `Never`, so a
+call to that callable has type `Never` and terminates its current evaluation
+path. Its body must have no reachable normal completion; a return expression
+that itself has type `Never` is permitted because it does not return normally.
+An `extern func` may declare `noreturn` as a contract for its native
+implementation.
+
 Field access and dereference on a Never-valued operand have type `Never`.
 An index expression has type `Never` when its base or index cannot complete
 normally. Evaluation follows the ordinary base-before-index order and stops
@@ -567,6 +574,16 @@ Type checking applies the representation, inference, unification, generic
 constraint, and declared interface rules to each source construct. It produces
 fully determined expression, argument, and result types; it does not defer an
 unknown inference variable to later compilation stages.
+
+### Callable results
+
+A callable declaration with no written result type has result type `()`.
+Ordinary functions and methods may reach the end of their body normally in
+this case; this is equivalent to returning unit. Effect operations and function
+types with no written result type also have result type `()`. A non-unit result
+must be produced on every reachable normal exit. `noreturn` declares that no
+normal result is produced. Although `()` is a valid type in value positions,
+it is not permitted as an explicitly written callable result type.
 
 ### Type compatibility
 
