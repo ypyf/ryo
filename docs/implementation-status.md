@@ -125,8 +125,22 @@ retention are not a complete lifetime/provenance proof system; in particular,
 the full pointer summary pipeline and enforcement of `-check-unsafe` remain
 unimplemented.
 The verifier does not yet prove every enum payload guard or independently
-establish complete continuation liveness; current frame generation retains
-storage conservatively.
+establish complete continuation liveness. Continuation preparation currently
+retains all function Slots and all MIR value definitions in generated frame
+storage rather than only the values proven live at each suspension point.
+These frames and captured values lower to LLVM stack `alloca` storage, not calls
+to the runtime heap allocator. Conservative capture therefore increases stack
+storage; it does not currently heap-allocate ordinary locals.
+
+The internal ABI currently adds five hidden pointer parameters to every
+non-external Ryo function (six in test builds, where one carries diagnostic
+provenance). At O0, ordinary effect-free calls retain this ABI and its context
+plumbing. LLVM O3 removed the helper calls and hidden arguments in a small probe
+where the entire pure call chain could be inlined and folded; this does not
+establish removal for arbitrary ordinary calls. Continuation-free lowering and
+dispatch simplification also remain conditional on concrete analysis and
+provider selection. In an O3 probe with non-tail resumption, continuation
+callbacks and stack frames remained in the output.
 
 AArch64 direct passing of small aggregates containing sub-word arrays still
 needs ABI coercion. For example, two values of a structure containing `bool`,
@@ -157,9 +171,14 @@ The following optimization candidates remain unimplemented. The current
 algorithm is defined in
 [Direct Resumption Simplification](compiler-design.md#direct-resumption-simplification).
 
-- **Frame lifetime analysis:** prove when address-taking and slice construction
-  permit early handler-frame removal, preserving referent lifetimes and
-  observable address identity.
+- **Effect-free ABI and calls:** omit hidden effect-context and completion-state
+  parameters and associated call plumbing for functions proven effect-free.
+- **Suspension-free calls:** avoid continuation callbacks, frames, and
+  suspension-only completion routing when concrete analysis proves calls
+  cannot suspend.
+- **Continuation liveness:** retain only values and storage proven live across
+  suspension points, while preserving referent lifetimes and observable address
+  identity.
 - **Cleanup-aware simplification:** optimize bodies with pending deferred calls
   while preserving execution order, execution-time handler environments, and
   cleanup interrupted by abandonment.
