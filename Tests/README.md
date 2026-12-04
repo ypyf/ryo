@@ -23,7 +23,9 @@ Tests for compiler diagnostics and runtime failures use `test` blocks with
 `RUN: test`; `EXIT: failure` also accepts an already-built test artifact that
 fails while running.
 
-Organize `cases/` by the language or compiler subject under test. Store each
+Organize `cases/` by the subject under test. Place standard library behavior
+tests under `cases/std/<module>/`. Tests of language or compiler rules remain
+in their subject directories even when they use standard library modules. Store each
 independent single-file test in its own test directory; one source file can
 contain several named test blocks. CTest asks the Python runner to discover
 tests below the cases root, registers each source as one CTest test, and runs
@@ -34,7 +36,7 @@ project. Ordinary tests need no directives and run with `ryo test
 
 Current subject directories are `arrays`, `backend`, `cli`, `effects`, `ffi`,
 `generics`, `integers`, `interfaces`, `methods`, `modules`, `names`,
-`output`, `pointers`, `random`, `slices`, `storage`, `syntax`, `testing`, `time`, `types`, and
+`output`, `pointers`, `slices`, `std`, `storage`, `syntax`, `testing`, `types`, and
 `values`.
 
 Multi-file tests use `// PROJECT: .` to select the annotated source's existing
