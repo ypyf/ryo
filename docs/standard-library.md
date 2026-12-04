@@ -205,15 +205,11 @@ func alloc[T](count usize) result.Result[[]T, AllocationError] uses [Alloc];
 func free[T](items []T) uses [Alloc];
 ```
 
-`AllocationError` has the variant `Overflow`. `alloc` reports multiplication
-overflow as `result.Result.Err(AllocationError.Overflow)`; callers choose how
-to handle the error. `checked_mul(a usize, b usize)` returns `Ok(a * b)` when
-the product fits in `usize` and `Err(())` otherwise.
-
 `HeapAlloc` values provide the process-wide default heap allocator through
 the explicit `Alloc` implementation for that type. Allocation sizes, alignment,
-zero-sized element handling, release requirements, failure behavior, and
-runtime ABI are specified in [Allocation](allocation.md). Slice construction
+zero-sized element handling, overflow reporting, and release requirements are
+specified in [Allocation](allocation.md). The native ABI and runtime failure
+behavior are specified in [Runtime](runtime.md#allocation). Slice construction
 and pointer validity are specified in [Pointers and Slices](pointers-and-slices.md).
 
 ## `std/testing`

@@ -50,7 +50,8 @@ released pointer violates the runtime ABI. The runtime does not receive a
 source-level type, element count, alignment, or allocation token. Releasing
 bytes does not inspect or transform language values stored there.
 
-The runtime does not release leaked regions automatically.
+The runtime performs no type lookup and maintains no allocation registry.
+It does not release leaked regions automatically.
 
 ## Termination
 
