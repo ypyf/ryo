@@ -41,14 +41,6 @@ An inferred array length is represented by the written `_` marker. The marker
 is valid only for array literals and initialized local declarations; type
 checking determines the resulting length.
 
-Integer tokens are converted to the compiler's exact `BigInt` value
-while parsing. The AST retains the original token spelling for source
-diagnostics, but HIR and MIR carry only the normalized value. The compile-time
-integer evaluator owns constant arithmetic, comparison, representability, and
-conversion operations. Parsing, type checking, and IR use the compiler-owned
-`BigInt` representation. The LLVM backend converts a checked integer value to
-an LLVM bit vector when emitting an LLVM constant.
-
 Calls whose callee is written as an explicit type expression use the same
 `Call` AST shape as other calls, with a `TypeConstructor` callee node. A named
 call such as `i32(value)` remains a name call until semantic analysis resolves
@@ -1152,6 +1144,26 @@ HIR construction consumes resolved binding references and checked constants.
 A `const` declaration creates no runtime local slot, initializer instruction,
 or effect requirement. Concrete constant values flow through the ordinary
 constant lowering path; symbolic constants are resolved during specialization.
+
+#### Integer Literal Constants
+
+The lexer emits decimal, hexadecimal, and binary integer spellings as integer
+tokens without imposing a machine-width limit. The parser converts each token
+to the compiler-owned exact `BigInt` representation and retains the original
+spelling and source span for diagnostics. Type checking owns the untyped
+integer category, contextual typing, defaulting, and representability checks;
+the constant evaluator owns integer constant operations and conversions. HIR
+and MIR carry the checked normalized value, and LLVM converts that value to an
+integer bit vector when emitting a constant.
+
+#### Boolean Literal Constants
+
+The lexer recognizes `true` and `false` as keyword tokens. The parser records
+them as Boolean expressions with their source spelling and span. Type checking
+owns the untyped Boolean category, contextual typing, and defaulting, while the
+constant evaluator operates on Boolean values. HIR consumes the validated
+constant; LLVM represents runtime Boolean values as `i1` and uses the valid
+memory bytes `0` and `1`, as defined in [Primitive Types](primitive-types.md).
 
 #### Character Literal Constants
 
