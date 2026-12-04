@@ -3,7 +3,7 @@ import "std/testing";
 type Audit[T] effect { record(value T); }
 
 type Sink[T] interface {
-    send[U](self Self, value U) () uses [Audit[U]];
+    send[U](self Self, value U) uses [Audit[U]];
     put(self Self, value T) uses [Audit[T]];
 }
 

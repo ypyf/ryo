@@ -41,6 +41,16 @@ An inferred array length is represented by the written `_` marker. The marker
 is valid only for array literals and initialized local declarations; type
 checking determines the resulting length.
 
+The parser represents `noreturn` in the same result-type slot as an ordinary
+callable result, using the internal `Never` type marker. It accepts this marker
+only in callable and operation result positions; type checking rejects
+`Never` in every source storage-type position. HIR carries `Never` as the
+checked result type, so call inference and control-flow analysis use the same
+type representation as other non-completing expressions.
+An omitted callable result is represented as the canonical unit type. The
+parser rejects an explicitly written unit type in a result position; unit
+remains valid in other type positions.
+
 Calls whose callee is written as an explicit type expression use the same
 `Call` AST shape as other calls, with a `TypeConstructor` callee node. A named
 call such as `i32(value)` remains a name call until semantic analysis resolves
@@ -1387,8 +1397,10 @@ suspend. A new abandonment replaces the pending transfer, preserves remaining
 registrations, and bypasses consumed calls. CFG analyses include exceptional
 edges to cleanup and handler completion entries. LLVM consumes these resolved
 operations and scope identities without inspecting source syntax. Panic bypasses
-cleanup routing. A Never result alone does not justify LLVM `noreturn` for a
-handler or resumable function: its native ABI can return a completion transfer.
+cleanup routing. An explicit `noreturn` result contract may become LLVM
+`noreturn` on an ordinary non-resumable function. Handler and continuation entry
+points retain their completion-transfer ABI; their Never result alone does not
+justify that LLVM attribute.
 
 #### Panic
 

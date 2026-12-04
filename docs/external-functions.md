@@ -31,6 +31,10 @@ native code is pure, cannot allocate, or cannot mutate accessible storage.
 Native work is not itself a resumable Ryo operation and is not intercepted by
 `with`.
 
+An external declaration may use `noreturn` as its result contract. The native
+implementation must not return normally; the compiler uses that guarantee for
+control-flow and backend optimization.
+
 Declarations in different modules may refer to the same native symbol. Their
 native signatures must be compatible. Incompatible declarations of one symbol
 within a compilation are a compile-time error. A missing native definition is

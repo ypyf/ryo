@@ -1,0 +1,7 @@
+type Invalid struct {
+    value noreturn,
+}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "`noreturn` is only allowed as a function or operation result"

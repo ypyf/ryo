@@ -1,0 +1,20 @@
+type Exit effect {
+    stop() noreturn;
+}
+
+type Stopper struct {}
+
+effect Exit for Stopper {
+    control stop(self Stopper) {
+        resume();
+    }
+}
+
+func main() {
+    Exit.stop() with Stopper{};
+}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "a noreturn operation cannot be resumed"
+// DIAGNOSTIC-COUNT: 1

@@ -85,6 +85,7 @@ struct TypeExpr {
         Slice,
         Array,
         Unit,
+        Never,
     } kind = Kind::Named;
     std::string name;
     std::shared_ptr<TypeExpr> element;

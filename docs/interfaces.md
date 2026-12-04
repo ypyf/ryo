@@ -106,7 +106,7 @@ type Readable interface {
 }
 
 type Writable interface {
-    Write(*self, value []const u8) ();
+    Write(*self, value []const u8);
 }
 
 type Formattable interface {

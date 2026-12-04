@@ -1,0 +1,13 @@
+func returns_normally() noreturn {
+    return 1;
+}
+
+func falls_through() noreturn {}
+
+func main() {}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "noreturn function cannot return normally"
+// STDERR-CONTAINS: "noreturn function may complete normally"
+// DIAGNOSTIC-COUNT: 2
