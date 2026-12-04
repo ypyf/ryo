@@ -1,17 +1,17 @@
 import "std/mem";
-import "std/result";
 import "std/testing";
+import { Result.Ok, Result.Err } from "std/result";
 
 func exercise_allocation() uses [mem.Alloc, testing.Failure] {
     allocated := mem.alloc[i32](2);
     switch allocated {
-    case result.Result.Ok(items):
+    case Ok(items):
         items[0] = 11;
         items[1] = 31;
         testing.expect_eq(2, items.len);
         testing.expect_eq(42, items[0] + items[1]);
         mem.free(items);
-    case result.Result.Err(_):
+    case Err(_):
         testing.expect(false);
     }
 }
@@ -24,25 +24,25 @@ test "allocation handles empty and overflow requests" {
     {
         empty := mem.alloc[u32](0);
         switch empty {
-        case result.Result.Ok(items):
+        case Ok(items):
             testing.expect_eq(0, items.len);
-        case result.Result.Err(_):
+        case Err(_):
             testing.expect(false);
         }
         overflow := mem.alloc[u64](~usize(0));
         switch overflow {
-        case result.Result.Ok(_):
+        case Ok(_):
             testing.expect(false);
-        case result.Result.Err(_):
+        case Err(_):
             testing.expect(true);
         }
         wide := mem.alloc[u8](256);
         switch wide {
-        case result.Result.Ok(items):
+        case Ok(items):
             items[200] = 42;
             testing.expect_eq(u8(42), items[200]);
             mem.free(items);
-        case result.Result.Err(_):
+        case Err(_):
             testing.expect(false);
         }
     } with mem.HeapAlloc{};
