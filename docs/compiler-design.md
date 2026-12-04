@@ -1752,6 +1752,14 @@ Concrete preparation substitutes those facts, validates their conditions, and
 resolves the deferred target layout and ABI decisions. Invalid source
 definitions remain compilation errors.
 
+Symbolic checking is a compile-time activity. A concrete generic instance must
+not receive runtime checks solely to revalidate a fact already established by
+symbolic analysis and concrete substitution. Emit runtime checks only when the
+program's runtime values require them under the relevant language rule, such as
+a bounds or liveness check that could not be proved statically. Reuse validated
+facts across verification and lowering for the same concrete instance rather
+than independently reconstructing equivalent obligations.
+
 #### Rationale: Template Analysis and Concrete Preparation
 
 Checking templates establishes reusable facts before instance collection.
@@ -1884,6 +1892,10 @@ The operation's declared result type and a callee's exposed effect bound do
 not encode a promise that a continuation will be resumed. Summary recursion
 or an unknown fact cannot justify assuming that an effectful call returns
 normally or that its operation result has been initialized.
+
+The source-level performance constraints and non-guarantees are defined in
+[Effect System: Execution Guarantees](effect-system.md#execution-guarantees).
+The following sections specify concrete lowering and optimization behavior.
 
 #### Direct Resumption Simplification
 

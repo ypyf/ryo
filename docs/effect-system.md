@@ -781,14 +781,31 @@ implicit heap allocation. Nested and recursive invocations have independent
 state. Stack exhaustion follows the ordinary function-call rules.
 
 A directly selected provider and a provider supplied through a caller's effect
-context have the same source behavior. Optimizations may remove dispatch or
-continuation machinery only when they preserve handler masking, resumption,
-evaluation order, nonlocal exits, and storage lifetime. In particular,
+context have the same source behavior. The compiler follows these performance
+constraints:
+
+- Ordinary calls whose bodies and callees perform no effects should incur no
+  runtime work solely because the language supports effects.
+- Ordinary local variables and values captured for resumption remain in
+  compiler-managed stack storage. Continuation support must not move them to
+  the heap solely to preserve suspended computation state.
+- Calls that cannot suspend after provider selection should not use continuation
+  callbacks, frames, or suspension-only completion routing. A frame should
+  contain only values and storage proven live across its suspension points,
+  plus the state needed to resume or abandon them.
+- When the active handler binding is statically known, dispatch should use a
+  direct call rather than dynamic context lookup or indirect provider dispatch.
+
+These are compiler design goals, not source-level zero-cost guarantees. The
+compiler applies them when lowering and optimization can establish the required
+facts; unknown calls and dynamic providers may retain the general path. Every
+elimination must preserve handler masking, forwarding, resumption, evaluation
+order, nonlocal exits, cleanup, and storage lifetime. In particular,
 `return resume(...)` does not promise tail-call or frame elimination. Current
 implementation coverage is recorded separately in
 [Implementation Status](implementation-status.md).
 
-The analysis algorithms, continuation representation, hidden ABI, and
+The lowering algorithms, continuation representation, hidden ABI, and
 optimization rationale are described in
 [Compiler Design](compiler-design.md#handler-and-continuation-preparation).
 
