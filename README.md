@@ -305,6 +305,7 @@ The language is specified in focused documents:
 |---|---|
 | Syntax | [Syntax](docs/syntax.md) |
 | Type system | [Semantics](docs/semantic.md) |
+| Value semantics and parameter passing | [Value Semantics](docs/value-semantics.md) |
 | Compile-time values and generics | [Constants](docs/constants.md) |
 | Algebraic effects | [Effect System](docs/effect-system.md) |
 | Enums and pattern matching | [Syntax](docs/syntax.md#52-variant-construction-and-destructuring) |

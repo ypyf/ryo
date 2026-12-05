@@ -774,10 +774,10 @@ a location; `Read(location, type)` copies its stored value and has category
 `Value` on normal completion. Taking an address does not perform this read.
 
 Initialization, assignment, parameter passing, payload binding, and return
-copy values according to [Values and storage](semantic.md#values-and-storage).
-A Location in a value position receives an explicit `Read`. Copying is the
-value-transfer rule shared by these operations. Later ABI preparation selects
-direct LLVM arguments, `byval`, or `sret` to implement that copy semantics.
+follow [Value Semantics and Parameter Passing](value-semantics.md). A Location
+in a value position receives an explicit `Read`. The semantic `Read` requires
+the specified value, not a particular machine copy instruction; physical
+storage and transfer decisions remain downstream.
 
 #### Expressions
 
@@ -2291,6 +2291,10 @@ selected target triple and LLVM DataLayout; Ryo does not promise internal ABI
 stability across targets or compiler versions. Scalar and pointer parameters
 and results use direct LLVM values when the target convention permits.
 
+ABI preparation and subsequent optimization choose physical representations
+under [Value Semantics and Parameter Passing](value-semantics.md). Definitions,
+calls, and generated adapters must agree on the chosen convention.
+
 Aggregate classification considers size, alignment, and target rules. For the
 supported integer/pointer aggregates, AArch64 permits direct aggregates up to
 16 bytes with alignment up to 16; x86-64 System V additionally requires natural
@@ -2299,6 +2303,10 @@ with alignment up to 8. Other aggregates use caller-provided copy storage and
 indirect results use `sret`. Zero-sized results have no runtime payload.
 The exact LLVM argument types and attributes are part of the prepared ABI
 record and agree at definitions, direct calls, and indirect calls.
+The backend builds one parameter attribute list per function ABI, including
+typed `byval`, typed `sret`, and alignment. Definitions, ordinary calls, and
+handler dispatch adapters consume this same list. An opaque LLVM pointer
+argument alone does not describe the aggregate transfer convention.
 
 An enum parameter or result is classified using its target size, target LLVM
 ABI, and `EnumLayout`. ABI preparation computes the classification once per
@@ -2391,6 +2399,41 @@ frames, keeping simultaneously active dispatches distinct. This storage policy
 preserves source temporary identity and lifetime requirements above.
 
 LLVM `mem2reg` and later optimization may promote eligible storage.
+
+#### Copy Elimination and Storage Reuse
+
+The correctness contract is defined in
+[Value Semantics and Parameter Passing](value-semantics.md#flexible-physical-representation).
+The following are permitted optimization opportunities, not guarantees that
+the current lowering and LLVM pipeline eliminate every eligible copy:
+
+- An aggregate copy may be replaced by its observable fields. If a call
+  modifies the caller's object through a second pointer argument, a value
+  parameter must retain its pre-call contents, but only fields subsequently
+  observed need be saved when all other observations can be excluded.
+- A comparison between the addresses of distinct live non-zero-sized values
+  may fold to false when their distinct identity is established. If the
+  comparison is their only address use, this may eliminate both address
+  computations and otherwise unnecessary storage; it does not permit exposing
+  one address as two distinguishable objects.
+- In-place result construction and reuse of dead storage require that no
+  surviving alias can distinguish the change. Liveness of a local name alone
+  is insufficient: pointers, slices, deferred calls, and effect continuations
+  may still observe its storage. Copied pointer and slice components must
+  retain their specified sharing relationships.
+
+An unavailable external body is a proof boundary. Given pointers to both an
+original and a parameter copy, a native callee may compare their addresses or
+mutate either object within its contract. Without a justified stronger
+summary, the optimizer must preserve both objects' independence. A handler
+that receives a parameter address may similarly observe it before or after
+resumption; suspension alone does not make that storage dead.
+
+Failure to prove storage sharing safe requires retaining the necessary value
+or storage, not necessarily copying the entire aggregate. These optimization
+proof obligations apply in every compilation mode. They are distinct from
+the optional `-check-unsafe` analysis that proves source memory accesses safe;
+disabling that analysis does not authorize an otherwise unproven rewrite.
 
 Value transfer lowers to the representation copy required by the type. Enum
 construction, tag tests, and access use the same `EnumLayout` mapping.
