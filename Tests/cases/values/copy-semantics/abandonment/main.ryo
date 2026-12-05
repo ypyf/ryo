@@ -1,0 +1,29 @@
+import "std/testing";
+
+type Large struct { items [8]i64, pointer *i64, view []i64 }
+type Stop effect { stop() i64; }
+type Stopper struct {}
+
+func make(pointer *i64, view []i64) Large {
+    return Large{items: [8]i64{1, 2, 3, 4, 5, 6, 7, 8}, pointer: pointer, view: view};
+}
+func record(value Large, output *i64) { *output = value.items[0]; }
+effect Stop for Stopper {
+    control stop(self Self) { return 7; }
+}
+func abandoned(value Large, output *i64) i64 uses [Stop] {
+    defer record(value, output);
+    value.items[0] = 99;
+    return Stop.stop();
+}
+
+test "abandonment cleanup retains copied arguments until invocation" {
+    scalar := i64(0);
+    storage := [1]i64{0};
+    original := make(&scalar, &storage);
+    output := i64(0);
+    result := abandoned(original, &output) with Stopper{};
+    testing.expect_eq(7, result);
+    testing.expect_eq(1, output);
+    testing.expect_eq(1, original.items[0]);
+}

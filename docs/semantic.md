@@ -623,6 +623,36 @@ conversions follow [Primitive Types](primitive-types.md) and
 [Pointers and Slices](pointers-and-slices.md). Untyped constants and `Never`
 follow their specific contextual rules above.
 
+### Construction of new named types
+
+For a declaration `type Name Underlying;`, `Name(value)` explicitly constructs
+a value of `Name` from a value compatible with `Underlying`. The argument is
+checked with `Underlying` as its contextual type, including the ordinary
+materialization rules for untyped constants. The result has the distinct named
+type `Name`; sharing a representation does not permit implicit assignment
+between `Name` and `Underlying`.
+
+For primitive-backed newtypes, an explicit conversion through the underlying
+primitive type exposes the represented value, as in `i32(user_id)`. This does
+not permit implicit conversion at assignments, arguments, or returns.
+
+```ryo
+type String []const u8;
+
+text := String("hello");
+var bytes []const u8 = "hello";
+other := String(bytes);
+var explicit String = String("hello");
+// var invalid String = "hello"; // no implicit conversion to String
+```
+
+Constructing a named slice type preserves the slice's data pointer and length.
+It does not copy the referenced bytes, allocate storage, or extend their
+lifetime. `String` above is a distinct type with a read-only byte-slice
+representation, not an owning string buffer.
+
+### Call compatibility
+
 For ordinary calls, each argument must be compatible with the corresponding
 parameter after generic substitution. The result has the substituted result
 type. Methods use the same signature rules; an explicit owner selects one

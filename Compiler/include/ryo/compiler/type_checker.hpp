@@ -243,6 +243,7 @@ private:
     HIRType builtin_type(const TypeDecl *declaration, std::string name) const;
     void visit_type_declaration(const std::string &name,
         std::unordered_map<std::string, int> &colors, std::unordered_set<std::string> &reported);
+    [[nodiscard]] HIRType representation_type(const HIRType &type) const;
     void validate_type_decl(const TypeDecl &type, std::size_t file_index);
     void validate_effect_decl(const EffectDecl &effect, std::size_t file_index);
     void validate_func_decl(const FuncDecl &function, std::size_t file_index);

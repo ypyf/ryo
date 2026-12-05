@@ -520,7 +520,9 @@ private:
         declaration.is_private = is_private;
         declaration.name = std::move(*name);
 
-        if (consume("[")) {
+        // `[]T` can begin a newtype's underlying type, so `[]` is not an
+        // empty declaration parameter list.
+        if (at("[") && lookahead(1).lexeme != "]" && consume("[")) {
             while (!at("]") && !at_end()) {
                 auto parameter = take_name(true);
                 if (!parameter.has_value()) {

@@ -8,7 +8,9 @@ selection, `p.field` implicitly dereferences `p` as many times as needed to
 reach the structure containing `field`; for example, with `p: ***User`,
 `p.age`, `(*p).age`, `(**p).age`, and `(***p).age` all access the same
 `User.age` field. Field selection performs any remaining dereferences needed
-to reach the structure.
+to reach the structure. The same implicit dereference rule applies to array
+`.len` and slice `.ptr` or `.len` properties, so these properties can be
+selected through pointers to arrays or slices.
 
 `*const T` is a pointer whose access path does not permit modifying the
 directly pointed-to `T`; `*T` permits reads and writes subject to the ordinary
@@ -160,15 +162,16 @@ var users []User = []User(nil, 0);
 var text []const u8 = []const u8(nil, 0);
 ```
 
-The element type is a complete source type. Conceptually, `[]T` contains a
-`ptr *T` and a `len usize`; `[]const T` contains a `ptr *const T` and a
-`len usize`. These are semantic descriptor fields, not source-level mutable
-structure fields. The slice element access capability is part of the slice
-type.
+The element type is a complete source type. Conceptually, `[]T` has a pointer
+component of type `*T` and a length component of type `usize`; `[]const T` has
+a pointer component of type `*const T` and the same length component. The
+`.ptr` and `.len` selectors expose these components as value projections, not
+source-level structure fields. The slice element access capability is part of
+the slice type.
 
-`items.ptr` and `items.len` are read-only value projections, not addressable
-fields; neither can be assigned or addressed. The descriptor is a semantic
-model, not a required ABI or LLVM representation. An
+`items.ptr` and `items.len` are non-addressable value projections; neither
+selector can be assigned or addressed. The descriptor is a semantic model,
+not a required ABI or LLVM representation. An
 implementation may use another representation as long as all specified slice
 operations have the same observable behavior.
 
@@ -285,7 +288,7 @@ The conversion does not extend the lifetime of referenced storage. A slice
 with nonzero length and non-zero-sized elements is valid only while its entire
 backing region is alive. Once that region's lifetime ends, any use of the
 dangling slice is undefined behavior, including copying or passing its
-descriptor, reading its fields, indexing it, or taking an element address.
+descriptor, reading `.ptr` or `.len`, indexing it, or taking an element address.
 Retaining the slice descriptor does not extend the region's lifetime. For a
 zero-sized element type, no backing storage is required and only the non-null
 pointer alignment requirement applies. For zero length, the pointer-value

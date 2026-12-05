@@ -8,6 +8,10 @@ func array_length[N: usize, T](value [N]T) usize {
     return value.len;
 }
 
+func pointer_array_length[N: usize, T](value *[N]T) usize {
+    return value.len;
+}
+
 func integer_argument[N: u8]() u8 {
     return N;
 }
@@ -36,6 +40,7 @@ test "generic arrays infer type and length together" {
     testing.expect_eq(1, original[0]);
     testing.expect_eq(8, copy[0]);
     testing.expect_eq(3, array_length(original));
+    testing.expect_eq(3, pointer_array_length(&original));
     testing.expect_eq(20, symbolic_literal[2]()[1]);
 }
 

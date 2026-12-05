@@ -1,0 +1,12 @@
+type UserID i32;
+
+test "newtypes do not implicitly convert to or from their underlying type" {
+    var raw i32 = 1;
+    var id UserID = UserID(2);
+    id = raw;
+    raw = id;
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "assignment types do not match"
