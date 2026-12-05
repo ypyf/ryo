@@ -1,3 +1,4 @@
+import { Eq } from "std/ops";
 import "std/testing";
 type ReadAs[T] interface { read() T; }
 type Source struct {}
@@ -16,4 +17,8 @@ test "interface constraints propagate through multiple generic parameters" {
     number := choose(1, Source{});
     var another i32 = number;
     testing.expect_eq(1, another);
+}
+
+instance Eq[Witness[T]] for Witness[T] {
+    func eq(self Self, other Self) bool { return true; }
 }

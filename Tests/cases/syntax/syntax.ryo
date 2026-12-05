@@ -1,3 +1,4 @@
+import { Eq } from "std/ops";
 import "std/testing";
 
 type Item struct
@@ -113,4 +114,8 @@ test "operator precedence and associativity apply to values and constant express
     testing.expect_eq(32, a);
     a >>= 1 + 1;
     testing.expect_eq(8, a);
+}
+
+instance Eq[Item] for Item {
+    func eq(self Self, other Self) bool { return self.value == other.value; }
 }

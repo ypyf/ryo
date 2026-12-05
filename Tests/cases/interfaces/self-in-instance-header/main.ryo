@@ -1,0 +1,32 @@
+import "std/testing";
+
+type Same[T] interface { same(self, other T) bool; }
+instance Same[Self] for i64 {
+    func same(self Self, other Self) bool { return self == other; }
+}
+type Box[T] struct { value T }
+instance Same[Self] for Box[T] {
+    func same(self Self, other Self) bool { return true; }
+}
+instance[T, N: usize] Same[Self] for [N]T {
+    func same(self Self, other Self) bool { return true; }
+}
+instance[T] Same[Self] for []const T {
+    func same(self Self, other Self) bool { return self.len == other.len; }
+}
+type Related[T] interface {}
+instance Related[*const Self] for Box[T] {}
+
+func same[T: Same[T]](left T, right T) bool { return left.same(right); }
+func related[T: Related[*const T]](value T) bool { return true; }
+
+test "Self in an instance header denotes the complete target type" {
+    testing.expect(same(i64(42), i64(42)));
+    testing.expect(!Same[i64](i64).same(42, 43));
+    testing.expect(same(Box[i32]{value: 1}, Box[i32]{value: 2}));
+    testing.expect(same([2]i32{1, 2}, [2]i32{3, 4}));
+    var left []const u8 = "ab";
+    var right []const u8 = "cd";
+    testing.expect(same(left, right));
+    testing.expect(related(Box[i32]{value: 1}));
+}

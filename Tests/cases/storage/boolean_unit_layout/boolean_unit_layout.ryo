@@ -1,3 +1,4 @@
+import { Eq } from "std/ops";
 import "std/testing";
 type Empty struct { value () }
 type Flags struct { first bool, empty (), second bool }
@@ -46,3 +47,19 @@ test "stored booleans and unit fields preserve their specified layout" {
 // RUN: test --emit=llvm-ir --opt-level=0 --target=x86_64-unknown-linux-gnu
 // RUN: test --emit=llvm-ir --opt-level=0 --target=aarch64-pc-windows-msvc
 // RUN: test --emit=llvm-ir --opt-level=0 --target=x86_64-pc-windows-msvc
+
+instance Eq[Empty] for Empty {
+    func eq(self Self, other Self) bool { return true; }
+}
+
+instance Eq[Flags] for Flags {
+    func eq(self Self, other Self) bool { return self.first == other.first && self.second == other.second; }
+}
+
+instance Eq[Large] for Large {
+    func eq(self Self, other Self) bool { return self.flag == other.flag && self.value == other.value && self.next == other.next; }
+}
+
+instance Eq[Choice] for Choice {
+    func eq(self Self, other Self) bool { switch self { case Choice.First(value): if other case Choice.First(other_value) { return value == other_value; } case Choice.Second(value): if other case Choice.Second(other_value) { return value == other_value; } case Choice.Unit(value): if other case Choice.Unit(other_value) { return value == other_value; } } return false; }
+}

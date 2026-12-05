@@ -1,3 +1,4 @@
+import { Eq } from "std/ops";
 import "std/testing";
 type Empty struct {}
 test "zero sized values lower without runtime allocation" {
@@ -9,3 +10,7 @@ test "zero sized values lower without runtime allocation" {
 // RUN: test --emit=llvm-ir --opt-level=0
 // ARTIFACT-ABSENT: "call ptr @ryo_alloc"
 // RUN: test
+
+instance Eq[Empty] for Empty {
+    func eq(self Self, other Self) bool { return true; }
+}

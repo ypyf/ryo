@@ -1,3 +1,4 @@
+import { Eq } from "std/ops";
 import "std/testing";
 
 type Cell struct { value i32, pointer *i32, items []i32, array [2]i32 }
@@ -142,4 +143,8 @@ func infer_address() *const i64 { return &*unknown_pointer(); }
 test "address constraints propagate context into generic operands" {
     var empty *const [0]i64 = &[_]i64{};
     testing.expect_eq(0, (*empty).len);
+}
+
+instance Eq[Empty] for Empty {
+    func eq(self Self, other Self) bool { return true; }
 }

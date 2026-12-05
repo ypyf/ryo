@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstdlib>
 #include <functional>
 #include <limits>
 #include <set>
@@ -83,6 +84,8 @@ void HIRProgram::finalize_types()
     for (const auto &record : types.records)
         if (!source_types.inspect(record.id).inference)
             type(record.id);
+    if (instances.equality_interface)
+        instances.equality_interface = type(*instances.equality_interface);
     for (auto &instance : instances.entries) {
         instance.interface_type = type(instance.interface_type);
         instance.target_type = type(instance.target_type);
@@ -126,7 +129,8 @@ void HIRProgram::finalize_types()
             expression.constant = constant(*expression.constant, constant);
         if (expression.resolved_call && expression.resolved_call->requirement) {
             auto &requirement = *expression.resolved_call->requirement;
-            requirement.interface_type = type(requirement.interface_type);
+            if (requirement.interface_type)
+                requirement.interface_type = type(*requirement.interface_type);
             requirement.target_type = type(requirement.target_type);
             requirement.return_type = type(requirement.return_type);
             for (auto &parameter : requirement.parameter_types)
@@ -2335,8 +2339,35 @@ private:
                     || source.children.front()->kind == Expr::Kind::ArrayLiteral))
                 program_.expressions[children.front()].category = HIRValueCategory::Location;
         } else if (source.kind == Expr::Kind::Binary && children.size() == 2) {
-            typed.left = children[0];
-            typed.right = children[1];
+            if (resolution.function || resolution.requirement) {
+                const bool negate = typed.scalar_operator == ScalarOperator::NotEqual;
+                typed.kind = HIRExpressionKind::Call;
+                typed.scalar_operator = ScalarOperator::None;
+                HIRCallTarget target;
+                target.kind = resolution.requirement ? HIRCallTarget::Kind::Requirement
+                                                     : HIRCallTarget::Kind::Function;
+                target.requirement = resolution.requirement;
+                if (resolution.function)
+                    target.function = function_ids_.at(resolution.function);
+                if (const auto arguments = facts_->expression_generic_arguments.find(&source);
+                    arguments != facts_->expression_generic_arguments.end())
+                    target.arguments = arguments->second;
+                typed.resolved_call = std::move(target);
+                for (const auto child : children)
+                    typed.arguments.push_back({ child, program_.expressions[child].type });
+                if (negate) {
+                    typed.id = static_cast<NodeId>(program_.expressions.size());
+                    program_.expressions.push_back(typed);
+                    typed.kind = HIRExpressionKind::Unary;
+                    typed.scalar_operator = ScalarOperator::LogicalNot;
+                    typed.operand = typed.id;
+                    typed.resolved_call.reset();
+                    typed.arguments.clear();
+                }
+            } else {
+                typed.left = children[0];
+                typed.right = children[1];
+            }
         } else if (source.kind == Expr::Kind::Bracket) {
             typed.operand = children.front();
             typed.index = build_expression(*source.generic_arguments.front().expression);
@@ -2750,10 +2781,13 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
         if (expression.resolved_call && expression.resolved_call->requirement) {
             const auto &requirement = *expression.resolved_call->requirement;
             if (expression.resolved_call->kind != HIRCallTarget::Kind::Requirement
-                || !type_exists(requirement.interface_type) || !type_exists(requirement.target_type)
+                || (requirement.interface_type && !type_exists(*requirement.interface_type))
+                || (!requirement.equality && !requirement.interface_type)
+                || !type_exists(requirement.target_type)
                 || !type_exists(requirement.return_type))
                 fail("HIR interface requirement has an invalid owner or result");
-            else if (program.types.records[requirement.interface_type].declaration_kind
+            else if (requirement.interface_type
+                && program.types.records[*requirement.interface_type].declaration_kind
                 != TypeDecl::Kind::Interface)
                 fail("HIR interface requirement owner is not an interface");
             if (expression.arguments.size() != requirement.parameter_types.size())
@@ -2894,7 +2928,8 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
         for (const auto &obligation : function.type_constraints.entries()) {
             if (obligation.origins.empty() || !type_exists(obligation.left)
                 || ((obligation.kind == HIRTypeConstraint::Kind::Equal
-                        || obligation.kind == HIRTypeConstraint::Kind::Convertible)
+                        || obligation.kind == HIRTypeConstraint::Kind::Convertible
+                        || obligation.kind == HIRTypeConstraint::Kind::EqualityComparable)
                         ? !obligation.right.has_value() || !type_exists(*obligation.right)
                         : obligation.right.has_value())) {
                 fail("HIR function has an invalid generic type obligation");
@@ -3261,7 +3296,8 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
         for (const auto &obligation : function.type_constraints.entries())
             if (obligation.origins.empty() || obligation.left >= program.types.records.size()
                 || ((obligation.kind == HIRTypeConstraint::Kind::Equal
-                        || obligation.kind == HIRTypeConstraint::Kind::Convertible)
+                        || obligation.kind == HIRTypeConstraint::Kind::Convertible
+                        || obligation.kind == HIRTypeConstraint::Kind::EqualityComparable)
                         ? !obligation.right.has_value()
                             || *obligation.right >= program.types.records.size()
                         : obligation.right.has_value()))
@@ -3767,7 +3803,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                 }
                 continue;
             }
-            const auto satisfied = obligation.satisfied(types);
+            const auto satisfied = obligation.satisfied(types, &program.instances);
             if (satisfied == false) {
                 diagnose(function.id, 0, obligation.origins.front(),
                     "generic type requirement is not satisfied for `"
@@ -4478,15 +4514,17 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                     const auto valid_type
                         = [&](TypeId id) { return id < program.types.records.size(); };
                     if (instruction.opcode != MirOpcode::Call || instruction.callee
-                        || !valid_type(requirement.interface_type)
+                        || (requirement.interface_type && !valid_type(*requirement.interface_type))
+                        || (!requirement.equality && !requirement.interface_type)
                         || !valid_type(requirement.target_type)
                         || !valid_type(requirement.return_type)
                         || instruction.operands.size() != requirement.parameter_types.size())
                         diagnose(function.id, block.id, instruction.span,
                             "MIR interface call has an invalid requirement");
                     else {
-                        if (program.types.records[requirement.interface_type].declaration_kind
-                                != TypeDecl::Kind::Interface
+                        if ((requirement.interface_type
+                                && program.types.records[*requirement.interface_type].declaration_kind
+                                    != TypeDecl::Kind::Interface)
                             || !equivalent_under_constraints(instruction.type,
                                 requirement.return_type, equivalent_under_constraints))
                             diagnose(function.id, block.id, instruction.span,

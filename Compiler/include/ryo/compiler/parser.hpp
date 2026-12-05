@@ -236,6 +236,8 @@ struct TypeDecl {
 struct MethodOwnerSyntax {
     TypeExpr target;
     std::optional<TypeExpr> interface;
+    std::vector<std::string> generic_parameters;
+    std::vector<std::optional<TypeExpr>> parameter_constraints;
     SourceSpan span;
 };
 

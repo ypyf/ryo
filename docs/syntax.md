@@ -262,16 +262,16 @@ type Option[T] enum {
 
 type ItemOption = Option[Item];
 
-type EqualAlias[Other] = Equal[Other];
+type EqualAlias[Rhs] = Equal[Rhs];
 
 type Readable interface {
     Read(self) []const u8;
     ReadPtr(*self) []const u8;
 }
 
-type Equal[Other] interface {
-    Equal(self, other Other) bool;
-    With(other Other) Self;
+type Equal[Rhs] interface {
+    Equal(self, other Rhs) bool;
+    With(other Rhs) Self;
 }
 
 type Ask effect {
@@ -290,7 +290,7 @@ method_decl     ::= "func" method_owner "." identifier
                     "(" [ parameter_list ] ")" [ return_type ]
                     [ "uses" effect_set ] block
 method_owner    ::= identifier [ "[" identifier { "," identifier } [ "," ] "]" ]
-instance_decl   ::= "instance" named_type "for" named_type
+instance_decl   ::= "instance" [ type_params ] named_type "for" type_expr
                     "{" { instance_method } "}"
 instance_method ::= [ "private" ] "func" identifier [ type_params ]
                     "(" [ parameter_list ] ")" [ return_type ]
@@ -595,6 +595,9 @@ operators, multiplication and division, addition and subtraction, shifts,
 relational comparison, equality comparison, bitwise `&`, bitwise `^`, bitwise
 `|`, `&&`, and `||`. Operators at the same precedence associate left-to-right.
 Unary operators associate right-to-left.
+`==` and `!=` retain this grammar when using the standard `Eq` protocol. Their
+checked call expansion and operand evaluation rules are defined in
+[Equality Protocol](equality.md); no operator-declaration syntax is introduced.
 The integer operators `/`, `%`, `<<`, `>>`, `&`, `|`, and `^` use the
 precedence levels shown in the grammar. Their operand types and result rules
 are defined in [Primitive Types](primitive-types.md).

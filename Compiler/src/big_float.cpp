@@ -52,13 +52,13 @@ std::optional<BigFloat> BigFloat::parse(std::string_view spelling)
     const auto exponent_pos = spelling.find_first_of(hex ? "pP" : "eE");
     auto digits = std::string(spelling.substr(0, exponent_pos));
     int exponent = 0;
-    if (exponent_pos != spelling.npos) {
+    if (exponent_pos != std::string_view::npos) {
         auto text = spelling.substr(exponent_pos + 1);
         if (text.starts_with('+')) text.remove_prefix(1);
         const auto result = std::from_chars(text.data(), text.data() + text.size(), exponent);
         if (result.ec != std::errc {} || result.ptr != text.data() + text.size()) return std::nullopt;
     }
-    if (const auto point = digits.find('.'); point != digits.npos) {
+    if (const auto point = digits.find('.'); point != std::string::npos) {
         exponent -= static_cast<int>(digits.size() - point - 1) * (hex ? 4 : 1);
         digits.erase(point, 1);
     }

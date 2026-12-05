@@ -9,5 +9,6 @@ func make() Result[i32, bool] {
 
 test "named imports bind declarations without a module qualifier" {
     value := make();
-    expect_eq(Result[i32, bool].Ok(7), value);
+    if value case Result.Ok(number) { expect_eq(7, number); }
+    else { testing.expect(false); }
 }

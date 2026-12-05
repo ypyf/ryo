@@ -53,8 +53,8 @@ test "mixed comparisons preserve both mathematical values" {
     testing.expect(positive >= negative);
     testing.expect(negative != positive);
     testing.expect(!(negative == positive));
-    testing.expect_eq(i16(255), positive);
-    testing.expect_eq(positive, i64(255));
+    testing.expect(i16(255) == positive);
+    testing.expect(positive == i64(255));
 }
 
 test "integer widening works at value boundaries" {

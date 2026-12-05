@@ -41,6 +41,8 @@ The `std/testing` module exports the `Failure` effect and two assertion
 functions:
 
 ```ryo
+import { Eq } from "std/ops";
+
 type Failure effect {
     fail();
 }
@@ -51,7 +53,7 @@ func expect(condition bool) uses [Failure] {
     }
 }
 
-func expect_eq[E, T](expected E, actual T) uses [Failure] {
+func expect_eq[E: Eq[T], T](expected E, actual T) uses [Failure] {
     if expected != actual {
         Failure.fail();
     }
@@ -60,10 +62,14 @@ func expect_eq[E, T](expected E, actual T) uses [Failure] {
 
 `expect` returns normally for a true condition and performs `Failure.fail()`
 for a false condition. `expect_eq` evaluates `expected` and `actual` once, in
-that order, then applies the ordinary `!=` operator. The operands have
-independent type parameters; their compatibility is checked for each concrete
-generic instance. Neither assertion prints or returns a status; callers handle
-or propagate `Failure` through the usual effect rules.
+that order, then applies the ordinary `!=` operator under the rules in
+[Equality Protocol](equality.md). The operands have independent type
+parameters constrained by the ordered `std/ops.Eq[Actual] for Expected`
+instance relation. Standard-library instances require identical operand types;
+custom instances may support different types. Built-in mixed-type operator
+comparisons do not by themselves satisfy this constraint.
+Neither assertion prints or returns a status; callers handle or propagate `Failure` through the usual
+effect rules.
 
 ## Locations and Failure Metadata
 

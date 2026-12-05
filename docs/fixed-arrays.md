@@ -131,12 +131,10 @@ pointer value and length zero, including `[]T(nil, 0)` and
 `[]const T(nil, 0)` when `nil` is valid for the corresponding pointer type.
 Taking `&x` for `x: [0]T` produces `*[0]T`, not `*T`.
 
-Arrays are equality-comparable exactly when their element type is
-equality-comparable. `a == b` compares corresponding elements from first to
-last and is true only when every element compares equal; `a != b` is its
-logical negation. Equality reads every element and therefore requires every
-element to be initialized; it does not read padding bytes. Arrays have no ordering
-operators. An array containing a slice is therefore not equality-comparable.
+Array comparability, element comparison order, and initialization requirements
+are defined in [Equality Protocol](equality.md#operand-types-and-selection).
+Array equality is provided by `std/ops`, requiring `T: Eq[T]` for the
+element type; it does not derive instances for elements.
 
 `print` formats an array as `[v0, v1, ...]`, using the format of each element
 and preserving element order. The empty array prints as `[]`. Formatting an

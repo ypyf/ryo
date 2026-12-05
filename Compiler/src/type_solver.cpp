@@ -1,4 +1,5 @@
 #include <ryo/compiler/type_solver.hpp>
+#include <ryo/compiler/interface_instances.hpp>
 
 #include <algorithm>
 #include <set>
@@ -59,22 +60,23 @@ void TypeSolver::coerce(TypeId source, TypeId target, std::size_t origin)
 
 void TypeSolver::require_numeric(TypeId term, std::size_t origin, bool floating)
 {
-    requirements_.push_back({term, origin, floating ? HIRTypeConstraint::Kind::Floating : HIRTypeConstraint::Kind::Numeric});
+    requirements_.push_back(
+        { term, origin, floating ? HIRTypeConstraint::Kind::Floating : HIRTypeConstraint::Kind::Numeric, std::nullopt });
 }
 
 void TypeSolver::require_integer(TypeId term, std::size_t origin)
 {
-    requirements_.push_back({ term, origin, HIRTypeConstraint::Kind::Integer });
+    requirements_.push_back({ term, origin, HIRTypeConstraint::Kind::Integer, std::nullopt });
 }
 
 void TypeSolver::require_pointer(TypeId term, std::size_t origin)
 {
-    requirements_.push_back({ term, origin, HIRTypeConstraint::Kind::Pointer });
+    requirements_.push_back({ term, origin, HIRTypeConstraint::Kind::Pointer, std::nullopt });
 }
 
-void TypeSolver::require_equality_comparable(TypeId term, std::size_t origin)
+void TypeSolver::require_equality_comparable(TypeId left, TypeId right, std::size_t origin)
 {
-    requirements_.push_back({ term, origin, HIRTypeConstraint::Kind::EqualityComparable });
+    requirements_.push_back({ left, origin, HIRTypeConstraint::Kind::EqualityComparable, right });
 }
 
 TypeSolution TypeSolver::unify() const
@@ -228,6 +230,40 @@ TypeSolution TypeSolver::unify() const
         contextualize(equation.left, equation.right, contextualize);
         contextualize(equation.right, equation.left, contextualize);
     }
+    // Equality relates ordered operands without equating their types. Only
+    // primitive contexts constrain unresolved literal/pointer operands here.
+    for (const auto &requirement : requirements_) {
+        if (requirement.kind != HIRTypeConstraint::Kind::EqualityComparable)
+            continue;
+        const auto left = solution.resolve(requirement.term);
+        const auto right = solution.resolve(*requirement.right);
+        const auto context = [&](TypeId value, TypeId other) {
+            if (types_.integer_type(other) || types_.float_type(other)
+                || types_.records[other].kind == HIRType::Kind::Pointer)
+                contextualize(value, other, contextualize);
+        };
+        context(left, right);
+        context(right, left);
+        if (!instances_ || (!contextual_types.inspect(solution.resolve(left)).inference
+                && !contextual_types.inspect(solution.resolve(right)).inference))
+            continue;
+        const auto bound = instances_->equality_bound(types_, solution.resolve(right));
+        if (!bound)
+            continue;
+        const auto matches = instances_->find(types_, bound, solution.resolve(left));
+        if (matches.size() != 1)
+            continue;
+        const auto &match = matches.front();
+        const auto &instance = instances_->entries[match.instance];
+        GenericBindings bindings;
+        for (std::size_t i = 0; i < instance.parameters.size(); ++i)
+            bindings.bind(instance.parameters[i].symbol, match.arguments[i]);
+        TypeSubstitution substitution(types_, std::move(bindings));
+        const auto target = substitution.apply(instance.target_type);
+        const auto interface = substitution.apply(instance.interface_type);
+        unify(left, target, requirement.origin, unify);
+        unify(right, types_.records[interface].arguments.front().type_id(), requirement.origin, unify);
+    }
     solution.solve_constants();
     for (const auto origin : solution.constants.conflicts)
         solution.errors.push_back({ origins.at(origin), TypeConstraintError::Kind::Conflict });
@@ -258,7 +294,8 @@ TypeSolution TypeSolver::solve_constraints(
             constraint.right ? std::optional { solution.resolve(*constraint.right) } : std::nullopt,
             constraint.origins, types_);
     for (const auto &requirement : requirements_)
-        pending.add(requirement.kind, solution.resolve(requirement.term), std::nullopt,
+        pending.add(requirement.kind, solution.resolve(requirement.term),
+            requirement.right ? std::optional { solution.resolve(*requirement.right) } : std::nullopt,
             origins.at(requirement.origin), types_);
     solution.constraints = { };
     TypeAnalysis analysis(types_);
@@ -277,7 +314,11 @@ TypeSolution TypeSolver::solve_constraints(
         auto failure = analysis.inspect(constraint.left).failed_common;
         if (!failure && constraint.right)
             failure = analysis.inspect(*constraint.right).failed_common;
-        const auto valid = failure ? std::optional<bool> { false } : constraint.satisfied(types_);
+        if (!failure && constraint.kind == HIRTypeConstraint::Kind::EqualityComparable
+            && equality_kind(types_, constraint.left, constraint.left) == EqualityKind::Intrinsic
+            && equality_kind(types_, *constraint.right, *constraint.right) == EqualityKind::Intrinsic)
+            failure = analysis.inspect(types_.common_type(constraint.left, *constraint.right)).failed_common;
+        const auto valid = failure ? std::optional<bool> { false } : constraint.satisfied(types_, instances_);
         if (valid == true)
             continue;
         const bool pending_computation
@@ -291,7 +332,10 @@ TypeSolution TypeSolver::solve_constraints(
         }
         const bool inference = analysis.inspect(constraint.left).inference
             || (constraint.right && analysis.inspect(*constraint.right).inference);
-        if (!valid && (!finalize || !inference)) {
+        const bool rigid_equality = constraint.kind == HIRTypeConstraint::Kind::EqualityComparable
+            && (analysis.inspect(constraint.left).dependent
+                || (constraint.right && analysis.inspect(*constraint.right).dependent));
+        if (!valid && (!finalize || !inference || rigid_equality)) {
             solution.constraints.add(
                 constraint.kind, constraint.left, constraint.right, constraint.origins, types_);
             continue;

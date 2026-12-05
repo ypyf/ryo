@@ -65,9 +65,11 @@ Positive and negative zero compare equal. NaN compares unequal to every value,
 including itself: `x != x` is true exactly when `x` is NaN. Every ordering
 comparison involving NaN is false; `!=` is true when either operand is NaN.
 Infinities order below or above every finite value according to their sign.
-Consequently, floating-point ordering is not a total order. Aggregate equality
-uses these same rules for each floating-point field or element; it cannot be
-replaced by byte comparison or assumed reflexive.
+Consequently, floating-point ordering is not a total order. Built-in array
+comparison applies these rules to floating-point elements. User-defined
+aggregate comparison follows its explicit [Equality Protocol](equality.md)
+implementation. IEEE equality cannot be replaced by byte comparison or assumed
+reflexive.
 
 Binary arithmetic and format conversions that produce NaN produce a quiet
 NaN. Signaling NaNs are accepted as input; these operations quiet them without

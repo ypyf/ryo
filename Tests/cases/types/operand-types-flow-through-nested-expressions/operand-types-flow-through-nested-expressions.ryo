@@ -1,3 +1,4 @@
+import { Eq } from "std/ops";
 
 type Maybe[T] enum { None, Some(T) }
 type Box struct { value i32 }
@@ -17,3 +18,7 @@ test "operand types flow through nested expressions" {
 }
 
 // RUN: test --emit=llvm-ir
+
+instance Eq[Maybe[T]] for Maybe[T] {
+    func eq(self Self, other Self) bool { switch self { case Maybe.None: if other case Maybe.None { return true; } case Maybe.Some(value): if other case Maybe.Some(other_value) { return value == other_value; } } return false; }
+}

@@ -113,8 +113,8 @@ type Formattable interface {
     Format(self, parts ...[]const u8) []const u8;
 }
 
-type Equal[Other] interface {
-    Equal(self, other Other) bool;
+type Equal[Rhs] interface {
+    Equal(self, other Rhs) bool;
 }
 
 type Equality[T] = Equal[T];
@@ -226,10 +226,13 @@ inherit methods from its underlying type. A pointer type does not create a
 method owner or a separate method set.
 
 An `instance I for T { ... }` declaration establishes the explicit instance
-`I(T)`. The target must resolve to a named value type; aliases use the
-canonical target. Pointer types are not instance targets. Its methods have
-that instance as their sole owner. The interface definition module or the
-target type definition module may declare the instance. The block contains exactly one implementation for each method
+`I(T)`. The target may be a named value type, pointer, slice, fixed-size array,
+or Unit; aliases use the canonical target. Its methods have that instance as
+their sole owner. The interface definition module or the named target type's
+definition module may declare the instance. An unnamed target has no definition
+module: only the interface definition module may declare its instances.
+A named element or pointee does not authorize an instance for its containing
+array, slice, or pointer. The block contains exactly one implementation for each method
 directly declared by its interface. Prerequisite methods are implemented in their own
 instances. An interface with no directly declared methods uses an empty block.
 
@@ -248,6 +251,31 @@ A resolved argument such as `i32` denotes that concrete type. For example,
 `instance I for Box[i32] { ... }` covers one instantiation. These declarations
 overlap and cannot coexist. Constraints do not establish disjointness between
 otherwise overlapping instance declarations.
+
+An explicit parameter list after `instance` binds type and constant parameters
+using the ordinary generic parameter rules:
+
+```ryo
+instance[T: Eq[T], N: usize] Eq[[N]T] for [N]T {
+    func eq(self Self, other Self) bool {
+        index := usize(0);
+        while index < N {
+            if self[index] != other[index] { return false; }
+            index += 1;
+        }
+        return true;
+    }
+}
+```
+
+This example belongs in the module defining `Eq`. Each explicitly declared
+parameter must occur in the interface or target pattern so instance matching
+can determine it. Explicit parameter lists do not additionally infer parameters
+from a named target. Their constraints are checked after instance substitution
+and do not make overlapping patterns disjoint. `Self` denotes the entire target,
+including its pointer or slice qualification. It is also available in the
+header's interface arguments: `instance Eq[Self] for T` is equivalent to
+`instance Eq[T] for T`.
 
 For a parameterized Type-owned owner `Box[T]`, a declaration such as
 `func Box[U].get(self Box[U]) U` binds `U` to the owner's parameter by
@@ -387,7 +415,15 @@ collected, the compiler substitutes the canonical arguments and materializes
 the selected Interface-instance method. The generated code contains no
 interface value, method table, or runtime interface lookup.
 
-## 6. Required Properties
+## 6. Standard Equality Protocol
+
+The generic `std/ops.Eq[Rhs]` interface participates in `==` and `!=`
+selection as specified in [Equality Protocol](equality.md). Its instances
+follow the same explicit implementation, visibility, and static specialization rules as other
+interfaces. Operator use selects this interface owner directly rather than
+performing ordinary unqualified method lookup.
+
+## 7. Required Properties
 
 Calls through a type parameter use only the Interface-instance requirements
 supplied by its checked constraints. Each concrete instantiation uses the

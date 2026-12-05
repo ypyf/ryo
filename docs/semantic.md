@@ -210,10 +210,12 @@ common-type computations are checked using that substitution.
 Likewise, typed `f32` and `f64` arguments do not infer a shared `T` for
 `same[T]`; explicitly calling `same[f64]` permits the floating-point widening.
 
-In a binary operation, a single unknown operand type receives the known
-other operand's type as context. Independently known operand types select
-the common type. For arithmetic with two unknown operands, a numeric
-expected-result type supplies their context before literal defaulting.
+For binary operations governed by common-type rules, a single unknown
+operand type receives the known other operand's type as context.
+Independently known operand types select the common type. For arithmetic
+with two unknown operands, a numeric expected-result type supplies their
+context before literal defaulting. Instance-backed equality instead follows
+the ordered operand inference rules in [Equality Protocol](equality.md).
 
 ### Unification
 
@@ -384,7 +386,7 @@ substituting the rigid parameters. The current inferred constraint forms are:
 | `Floating(T)` | An untyped floating-point constant requires a floating-point context that is still represented by a rigid parameter. | `T` resolves to `f32`, `f64`, or `f128`. |
 | `Integer(T)` | Remainder, bitwise operations, shifts, unary `~`, or another integer-only rule requires an integer type that is still represented by a rigid parameter. | `T` resolves to a supported integer scalar type. `bool` does not satisfy it. |
 | `Pointer(T)` | A pointer-only context, including a context that gives `nil` its expected type, requires a pointer type that is still represented by a rigid parameter. | `T` resolves to a pointer type. |
-| `EqualityComparable(T)` | `==` or `!=` requires an equality-capable type that is still represented by a rigid parameter. | The ordinary equality rule accepts the resolved type. Slices and function values are not equality-comparable; arrays are comparable when their element type is comparable. |
+| `EqualityComparable(L, R)` | `==` or `!=` has an ordered operand pair whose support depends on rigid parameters. | The [Equality Protocol](equality.md) accepts the ordered operand pair. A non-intrinsic pair requires standard `Eq[R] for L` instance evidence, including the homogeneous array and slice instances. |
 
 A common-type expression `Common(A, B)` denotes the result of operand type
 selection. Equivalent operand types select that type; distinct integer
@@ -425,7 +427,10 @@ Both programs are invalid for distinct reasons.
 String constant concatenation follows [Constants](constants.md) and is resolved
 during constant evaluation. For typed operands, `+`, `-`, `*`, and `/` generate
 `Numeric(Common(A, B))`; remainder and bitwise operations require an integer
-common type. Equality generates `EqualityComparable(Common(A, B))`.
+common type. Equality preserves the ordered operand types and generates
+`EqualityComparable(A, B)` when evidence is deferred. Built-in numeric and
+pointer cases retain their ordinary common-type rules; an interface-backed
+comparison selects `Eq[B] for A`.
 Ordering requires a numeric common type. Operand conversions target this
 common type. A surrounding value
 boundary can additionally generate `Convertible(Common(A, B), R)`. Each
@@ -629,22 +634,11 @@ the method's first parameter and the base permit it. Full method lookup and
 explicit interface-instance rules are defined in [Interfaces](interfaces.md).
 
 Constant expressions first follow the category and contextual typing rules in
-[Constants](constants.md). For typed operands, equality operators use the
-common numeric type for numeric operands and the common pointer type for
-pointer operands. Other operands require equivalent types. `==` and `!=` also
-require an equality-capable type; slices and function values are rejected. Arrays are equality-capable when their element
-type is equality-capable. Structures require every field type to be
-equality-capable; enums require every variant payload type to be equality-capable.
-These requirements apply recursively, including through newtypes and generic
-substitution. Pointer fields compare addresses, independently of pointee
-comparability. Unit values and empty structures compare equal.
+[Constants](constants.md). Operand selection, explicit `Eq` instances for
+user-defined types, built-in equality, value-argument semantics, and `!=`
+are defined by the [Equality Protocol](equality.md). Structures, enums, and
+distinct named types have no automatic structural equality.
 
-Array equality compares corresponding elements; structure equality compares
-corresponding fields. Enum equality first compares variant identities. Different
-variants compare unequal; equal variants compare their active payloads, or
-compare equal when the variant has no payload. Padding and inactive payload
-storage do not participate. `!=` negates the corresponding equality result.
-String-literal equality follows constant evaluation in [Constants](constants.md).
 Ordering operators require a common numeric operand type. Arithmetic
 `+`, `-`, `*`, `/` produces that common numeric type. Remainder and
 bitwise operators require and produce a common integer type. Shift operands
@@ -653,10 +647,6 @@ operators require `bool` operands and produce `bool`. Unary `-` accepts a
 numeric operand; unary `~` requires an integer; unary `!` requires `bool`. Detailed integer-domain,
 overflow, and conversion behavior is specified in
 [Primitive Types](primitive-types.md).
-
-Floating-point fields use IEEE comparisons under [Floating-Point Types](floating-point.md#arithmetic-and-comparisons).
-Equality-capable types need not have reflexive equality: NaNs can make an
-aggregate unequal to itself. Structural equality remains elementwise.
 
 Conditions require `bool`. Assignment, initialization, returns, structure
 fields, enum payloads, pattern bindings, handler results, and resumed values

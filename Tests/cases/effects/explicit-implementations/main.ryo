@@ -1,3 +1,4 @@
+import { Eq } from "std/ops";
 import "std/testing";
 import { Failure.fail } from "std/testing";
 type Ask effect { value() i64; }
@@ -253,4 +254,8 @@ func expect_bytes(expected []const u8, actual []const u8) uses [testing.Failure]
         testing.expect_eq(expected[index], actual[index]);
         index += 1;
     }
+}
+
+instance Eq[Mark] for Mark {
+    func eq(self Self, other Self) bool { return true; }
 }

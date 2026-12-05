@@ -44,8 +44,9 @@ private:
 
 class TypeSolver {
 public:
-    explicit TypeSolver(HIRTypeTable &types)
+    explicit TypeSolver(HIRTypeTable &types, const InterfaceInstances *instances = nullptr)
         : types_(types)
+        , instances_(instances)
     {
     }
     [[nodiscard]] TypeId variable();
@@ -55,7 +56,7 @@ public:
     std::optional<TypeId> default_float;
     void require_integer(TypeId term, std::size_t origin);
     void require_pointer(TypeId term, std::size_t origin);
-    void require_equality_comparable(TypeId term, std::size_t origin);
+    void require_equality_comparable(TypeId left, TypeId right, std::size_t origin);
     [[nodiscard]] TypeSolution unify() const;
     [[nodiscard]] TypeSolution solve_constraints(
         TypeSolution solution, TypeId default_integer, bool finalize = true) const;
@@ -75,8 +76,10 @@ private:
         TypeId term;
         std::size_t origin = 0;
         HIRTypeConstraint::Kind kind = HIRTypeConstraint::Kind::Integer;
+        std::optional<TypeId> right;
     };
     HIRTypeTable &types_;
+    const InterfaceInstances *instances_;
     std::vector<Equation> equations_;
     std::vector<Requirement> requirements_;
 };

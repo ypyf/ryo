@@ -1,0 +1,23 @@
+import { Eq } from "std/ops";
+
+func require_eq[L: Eq[R], R](left L, right R) {}
+
+test "standard Eq instances require identical operand types" {
+    require_eq(i32(42), i64(42));
+    require_eq(i64(42), i32(42));
+    require_eq(f32(1.5), f64(1.5));
+    require_eq(f64(1.5), f32(1.5));
+    require_eq(i64(0), u64(0));
+    require_eq(u64(0), i64(0));
+    require_eq(i32(0), f32(0));
+    require_eq(f32(0), i32(0));
+    var mutable *i32 = nil;
+    var readonly *const i32 = nil;
+    require_eq(mutable, readonly);
+    require_eq(readonly, mutable);
+    require_eq(&mutable, &readonly);
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "does not satisfy its interface constraint"

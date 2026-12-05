@@ -144,7 +144,8 @@ std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
                 }
                 if (instruction.requirement) {
                     auto &requirement = *instruction.requirement;
-                    requirement.interface_type = substitution.apply(requirement.interface_type);
+                    if (requirement.interface_type)
+                        requirement.interface_type = substitution.apply(*requirement.interface_type);
                     requirement.target_type = substitution.apply(requirement.target_type);
                     requirement.return_type = substitution.apply(requirement.return_type);
                     for (auto &parameter : requirement.parameter_types)
@@ -265,7 +266,19 @@ std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
         if (source == nullptr)
             continue;
         auto function = *source;
+        ValueId next_value = 0;
+        NodeId next_instruction = 0;
+        for (const auto &block : function.blocks) {
+            for (const auto &parameter : block.parameters)
+                next_value = std::max(next_value, parameter.value + 1);
+            for (const auto &instruction : block.instructions) {
+                next_instruction = std::max(next_instruction, instruction.id + 1);
+                if (instruction.result)
+                    next_value = std::max(next_value, *instruction.result + 1);
+            }
+        }
         for (auto &block : function.blocks) {
+            std::vector<std::pair<NodeId, MirInstruction>> conversions;
             for (auto &instruction : block.instructions) {
                 if (instruction.opcode == MirOpcode::Perform && instruction.effect_type
                     && instruction.effect_operation) {
@@ -315,6 +328,35 @@ std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
                     continue;
                 if (instruction.requirement) {
                     const auto requirement = *instruction.requirement;
+                    if (requirement.equality
+                        && equality_kind(program.types, requirement.parameter_types[0],
+                               requirement.parameter_types[1]) == EqualityKind::Intrinsic) {
+                        const auto common = program.types.common_type(
+                            requirement.parameter_types[0], requirement.parameter_types[1]);
+                        for (std::size_t i = 0; i < 2; ++i) {
+                            if (program.types.equivalent(requirement.parameter_types[i], common))
+                                continue;
+                            MirInstruction conversion;
+                            conversion.id = next_instruction++;
+                            conversion.scope = instruction.scope;
+                            conversion.opcode = MirOpcode::Convert;
+                            conversion.type = common;
+                            conversion.result = next_value++;
+                            conversion.operands = { instruction.operands[i] };
+                            conversion.span = instruction.span;
+                            instruction.operands[i] = *conversion.result;
+                            conversions.emplace_back(instruction.id, std::move(conversion));
+                        }
+                        instruction.opcode = MirOpcode::Binary;
+                        instruction.scalar_operator = ScalarOperator::Equal;
+                        instruction.requirement.reset();
+                        continue;
+                    }
+                    if (!requirement.interface_type) {
+                        diagnostics.push_back({ source_id, block.id, instruction.span,
+                            "equality requires an explicit std/ops.Eq instance" });
+                        continue;
+                    }
                     const auto matches = program.instances.find(
                         program.types, requirement.interface_type, requirement.target_type);
                     if (matches.size() != 1
@@ -364,6 +406,17 @@ std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
                     return diagnostics;
                 instruction.callee = *instance;
                 instruction.generic_arguments.clear();
+            }
+            if (!conversions.empty()) {
+                std::vector<MirInstruction> lowered;
+                lowered.reserve(block.instructions.size() + conversions.size());
+                auto next = conversions.begin();
+                for (auto &instruction : block.instructions) {
+                    while (next != conversions.end() && next->first == instruction.id)
+                        lowered.push_back(std::move((next++)->second));
+                    lowered.push_back(std::move(instruction));
+                }
+                block.instructions = std::move(lowered);
             }
         }
         for (auto &block : function.blocks)

@@ -1,3 +1,4 @@
+import { Eq } from "std/ops";
 import "std/testing";
 type Maybe[T] enum { None, Some(T) }
 func identity[T](value T) T { return value; }
@@ -20,4 +21,8 @@ test "inferred generic enum payload can be matched and read" {
     case Maybe.None:
         testing.expect(false);
     }
+}
+
+instance Eq[Maybe[T]] for Maybe[T] {
+    func eq(self Self, other Self) bool { switch self { case Maybe.None: if other case Maybe.None { return true; } case Maybe.Some(value): if other case Maybe.Some(other_value) { return value == other_value; } } return false; }
 }

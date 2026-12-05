@@ -1,5 +1,4 @@
 test "array and constant generic requirements are validated before emission 14" {a:=[1][]i32{[]i32(nil,0)};print(a==a);}
 
 // RUN: test
-// EXIT: 1
-// STDERR-CONTAINS: "equality"
+// EXIT: 0

@@ -8,12 +8,14 @@
 
 namespace ryo::compiler {
 
+class InterfaceInstances;
+
 struct HIRTypeConstraint {
     enum class Kind { Equal, Convertible, Numeric, Floating, Integer, Pointer, EqualityComparable } kind = Kind::Equal;
     TypeId left = 0;
     std::optional<TypeId> right;
     std::vector<SourceSpan> origins;
-    [[nodiscard]] std::optional<bool> satisfied(const HIRTypeTable &types) const;
+    [[nodiscard]] std::optional<bool> satisfied(HIRTypeTable &types, const InterfaceInstances *instances = nullptr) const;
 };
 
 // Semantic identity and diagnostic provenance are independent. A requirement

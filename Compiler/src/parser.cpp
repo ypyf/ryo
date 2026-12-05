@@ -313,14 +313,38 @@ private:
                     "instance declarations use the visibility of their interface and target type");
                 return false;
             }
+            std::vector<std::string> generic_parameters;
+            std::vector<std::optional<TypeExpr>> parameter_constraints;
+            if (consume("[")) {
+                while (!at("]") && !at_end()) {
+                    auto name = take_name(true);
+                    if (!name)
+                        return false;
+                    std::optional<TypeExpr> constraint;
+                    if (consume(":")) {
+                        auto parsed = parse_type();
+                        if (!parsed)
+                            return false;
+                        constraint = std::move(*parsed);
+                    }
+                    generic_parameters.push_back(std::move(*name));
+                    parameter_constraints.push_back(std::move(constraint));
+                    if (!consume(","))
+                        break;
+                }
+                if (!expect("]"))
+                    return false;
+            }
             auto interface = parse_type();
             if (!interface || !expect("for"))
                 return false;
-            auto target = parse_named_type();
+            auto target = parse_type();
             if (!target || !expect("{"))
                 return false;
             auto owner = std::make_shared<MethodOwnerSyntax>(
-                MethodOwnerSyntax { std::move(*target), std::move(*interface), span_from(start) });
+                MethodOwnerSyntax { std::move(*target), std::move(*interface),
+                    std::move(generic_parameters), std::move(parameter_constraints),
+                    span_from(start) });
             while (!at("}") && !at_end()) {
                 const bool private_method = consume("private");
                 if (!at("func")) {
@@ -795,7 +819,7 @@ private:
                 declaration.parameter_constraints.push_back(std::nullopt);
             }
             declaration.method_owner = std::make_shared<MethodOwnerSyntax>(
-                MethodOwnerSyntax { std::move(owner), std::nullopt, span_from(start) });
+                MethodOwnerSyntax { std::move(owner), std::nullopt, { }, { }, span_from(start) });
             name = take_name(true);
             if (!name.has_value())
                 return std::nullopt;
