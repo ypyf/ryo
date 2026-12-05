@@ -391,10 +391,12 @@ satisfied, unsatisfied, or dependent on unresolved evidence. Local constraint
 solving, checked compatibility, and MIR verification use this query. Each
 phase retains its own verification boundary and source diagnostics.
 
-Equality-comparability recursively inspects canonical field, variant-payload,
-array-element, and underlying types. Pointer edges terminate the query at
-address comparability. An unresolved member keeps the requirement symbolic;
-an incomparable member rejects the containing value type.
+Equality comparability follows [Equality Protocol](equality.md). Built-in
+scalar and pointer cases use their intrinsic rules. An ordered pair `L, R`
+otherwise requires standard `Eq[R] for L` instance evidence, including instance
+parameter bounds, without inspecting fields, payloads, or underlying types to
+infer support. Symbolic pair requirements remain attached to the checked
+comparison until substitution resolves them.
 
 After inference and defaulting, the solver checks type computations before
 validating requirements that consume them. A concrete `Common` that remains
@@ -508,9 +510,11 @@ type expansion.
 
 The parser retains each `instance I for T { ... }` header, including empty
 blocks. Its method declarations share that syntactic owner and use ordinary
-function syntax. Name binding establishes the header's parameter scope from
-the target declaration; type checking resolves the interface and target types,
+function syntax. Name binding establishes the header's explicit parameter scope, or inherits
+parameters from a named target when no parameter list is written; type checking resolves the interface and target types,
 authorization, overlap, and complete method signatures.
+Header interface arguments bind `Self` to the resolved target before the
+canonical instance is registered, including for instances with empty bodies.
 
 `InterfaceInstances` stores canonical interface and target patterns, ordered
 instance parameters, method FunctionIds, and source origins. Interface method
@@ -520,6 +524,8 @@ substitutes fresh inference variables and uses the shared type and constant
 solvers. Selection requires resolved matches; overlap checking asks whether
 two patterns can unify. Generic bounds constrain valid arguments while the
 patterns determine overlap.
+Fully concrete instances and queries use canonical type equivalence directly
+for matching and overlap checks; they do not require an inference solver.
 
 Instance method tables index only directly declared methods. The checker
 substitutes embedded interfaces as prerequisite obligations and validates their
@@ -1120,9 +1126,23 @@ the same binary checking rules. One semantic mapping table supplies ordinary and
 compound operator identities and diagnostic spelling. Address-taking and
 dereference have dedicated location semantics. Constant evaluation consumes enum identities as well.
 
-HIR construction consumes checked operations or folded constants. MIR and LLVM
-consume semantic operation identities. Diagnostic rendering derives operator
-spelling from the semantic identity.
+HIR construction consumes checked operations or folded constants. For
+[Equality Protocol](equality.md) calls, checking records the standard interface
+owner applied to the right operand type, the left operand as the target, the
+substituted value-parameter signature, and the selected implementation or
+symbolic instance requirement. HIR represents the comparison as an ordinary
+call with left-to-right value evaluation; `!=` adds Boolean negation. Generic
+specialization resolves the requirement through the ordinary instance path.
+Built-in equality keeps its intrinsic semantic operation. An inferred equality
+requirement explicitly permits intrinsic evidence after substitution; otherwise
+it selects the canonical ordered `Eq[R] for L` instance through the same
+requirement resolution path. If a generic pair specializes to built-in numeric
+or pointer comparison, specialization makes its common-type conversions
+explicit before emitting the intrinsic operation. Array and slice comparison loops are ordinary standard library bodies.
+Neither MIR lowering nor LLVM synthesizes aggregate equality helpers.
+
+MIR and LLVM consume established calls and semantic operation identities.
+Diagnostic rendering derives operator spelling from the semantic identity.
 
 #### Compile-time Value Bindings
 
@@ -2374,14 +2394,12 @@ LLVM `mem2reg` and later optimization may promote eligible storage.
 
 Value transfer lowers to the representation copy required by the type. Enum
 construction, tag tests, and access use the same `EnumLayout` mapping.
-Equality remains a typed MIR operation over checked comparable operands.
-LLVM lowering uses canonical type metadata and verified layouts to compare
-structure fields and array elements recursively. Enum comparison branches on
-matching discriminants before accessing the selected variant's payload;
-the merge yields a Boolean result. Unit and empty values compare equal.
-This compares logical values independently of padding and inactive storage.
-Equality between untyped string constants is resolved during constant
-evaluation. Runtime slice equality is not defined.
+Custom equality reaches LLVM as ordinary calls selected by the checked ordered
+`Eq[R] for L` protocol, with the same value-passing ABI as other functions. LLVM does not
+synthesize structure, enum, or newtype equality from layout. Built-in scalar
+and pointer equality uses typed MIR operations. Array and slice comparisons
+arrive as ordinary library calls and loops. Unit comparisons are intrinsic.
+Equality between untyped string constants is resolved during constant evaluation.
 
 #### Pointer Attributes
 
@@ -2425,8 +2443,10 @@ phases must not reinterpret a source operator to repair a missing distinction.
 
 LLVM maps binary32, binary64, and binary128 to `float`, `double`, and `fp128`,
 respectively. It uses ordered floating-point predicates for `==` and ordering,
-and unordered-or-not-equal for `!=`. Aggregate equality recursively uses the
-element comparison rules, including for self-comparisons. Arithmetic carries
+and unordered-or-not-equal for `!=`. The standard array and slice `Eq`
+instances compare elements through their equality operation, preserving these
+rules for floating-point elements, including self-comparisons. Custom `Eq`
+calls retain their implementation's behavior. Arithmetic carries
 no fast-math flags that assume away NaNs, infinities, signed zeros, or rounding
 boundaries. FMA contraction and excess precision must be disabled unless
 proved equivalent. Target settings and any software helpers must preserve

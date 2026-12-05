@@ -52,6 +52,23 @@ type Vec[T] struct {
 structure and pointer rules. No constructors, methods, or implicit conversions
 are defined for it here.
 
+## `std/ops`
+
+This module exports the generic `Eq[Rhs]` interface for ordered equality comparison.
+Its signature and operator contract are defined in [Equality Protocol](equality.md).
+
+Homogeneous `Eq[Self] for T` instances are provided for `bool`, `i8`, `i16`, `i32`, `i64`,
+`u8`, `u16`, `u32`, `u64`, `isize`, `usize`, `f32`, `f64`, and `f128`.
+Standard instances require identical operand types. Each delegates to the
+primitive comparison, preserving IEEE NaN behavior for floating-point values.
+Pointer instances compare addresses for `*T` with `*T` and `*const T` with
+`*const T`. The Unit instance returns true. Generic array
+and slice instances (`[N]T`, `[]T`, and `[]const T`) implement `Eq[[N]T]`,
+`Eq[[]T]`, and `Eq[[]const T]`, respectively, and require `T: Eq[T]`; they
+compare contents in index order, stopping at the first difference. Slices
+first compare their lengths. No instances are automatically derived for
+user-defined types.
+
 ## `std/hash`
 
 This module exports the `Hash` and `Hasher` interfaces and the concrete
@@ -222,7 +239,7 @@ type Failure effect {
 }
 
 func expect(condition bool) uses [Failure];
-func expect_eq[E, T](expected E, actual T) uses [Failure];
+func expect_eq[E: Eq[T], T](expected E, actual T) uses [Failure];
 ```
 
 Assertion behavior, equality requirements, failure metadata, and runner

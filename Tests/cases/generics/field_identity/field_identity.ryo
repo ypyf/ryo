@@ -1,3 +1,4 @@
+import { Eq } from "std/ops";
 import "std/testing";
 type Left[T] struct { value T }
 type Right[T] struct { value T }
@@ -12,4 +13,8 @@ test "generic structure construction retains field declaration identity" {
     testing.expect_eq(20, right.value);
     testing.expect_eq(30, Left[i64].make(30).value);
     testing.expect_eq(Empty[i64]{}, Empty[i64].make());
+}
+
+instance Eq[Empty[T]] for Empty[T] {
+    func eq(self Self, other Self) bool { return true; }
 }

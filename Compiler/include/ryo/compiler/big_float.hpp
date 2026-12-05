@@ -15,7 +15,7 @@ namespace ryo::compiler {
 class BigFloat {
 public:
     BigFloat();
-    explicit BigFloat(const BigInt &integer);
+    explicit BigFloat(const BigInt &n);
     static std::optional<BigFloat> parse(std::string_view spelling);
     [[nodiscard]] unsigned format() const;
     [[nodiscard]] BigFloat rounded(unsigned bits) const;

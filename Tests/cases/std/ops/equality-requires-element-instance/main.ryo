@@ -1,0 +1,16 @@
+import { Eq } from "std/ops";
+
+type NoEquality struct {}
+
+test "slice equality requires an element Eq instance" {
+    var left []NoEquality = []NoEquality(nil, 0);
+    var right []NoEquality = []NoEquality(nil, 0);
+    var equal = left == right;
+    empty_array_left := [0]NoEquality{};
+    empty_array_right := [0]NoEquality{};
+    var array_equal = empty_array_left == empty_array_right;
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "equality-comparable type"

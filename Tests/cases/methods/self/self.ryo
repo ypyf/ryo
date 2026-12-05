@@ -10,5 +10,6 @@ func Flag.copy(value Self) Self { return value; }
 test "Self denotes the owner in ordinary structure and enum methods" {
     box := Box.copy(Box.make());
     testing.expect_eq(42, box.read());
-    testing.expect_eq(Flag.Yes, Flag.Yes.copy());
+    if Flag.Yes.copy() case Flag.Yes { testing.expect(true); }
+    else { testing.expect(false); }
 }

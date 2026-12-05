@@ -172,10 +172,9 @@ model, not a required ABI or LLVM representation. An
 implementation may use another representation as long as all specified slice
 operations have the same observable behavior.
 
-Slice equality is not defined; comparing slices with `==` or `!=` is a
-compile-time error. Untyped string constant comparisons are evaluated at
-compile time as specified in [Constants](constants.md); they do not establish
-runtime slice equality.
+Slice equality is provided by the `std/ops.Eq` instances, comparing lengths
+and contents under [Equality Protocol](equality.md). Untyped string constant
+comparisons are evaluated at compile time as specified in [Constants](constants.md).
 
 `*T` and `*const T` have identical layout and ABI classification; so do `[]T`
 and `[]const T`. Qualification carries no runtime tag and introduces no

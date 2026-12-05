@@ -1,3 +1,4 @@
+import { Eq } from "std/ops";
 import "std/testing";
 
 type Marker interface {}
@@ -22,6 +23,7 @@ func increment[T: Increment](value *T) i32 { return value.increment(2); }
 type First interface { code(self) i32; }
 type Second interface { code(self) i32; }
 type Item struct {}
+instance Eq[Item] for Item { func eq(self Self, other Self) bool { return true; } }
 func Item.code(self Self) i32 { return 0; }
 instance First for Item { func code(self Self) i32 { return 1; } }
 instance Second for Item { func code(self Self) i32 { return 2; } }
@@ -110,4 +112,8 @@ test "interface Self results preserve value and pointer identity" {
     pointer := PointerCopyable(CopyBox).pointer(&copied);
     testing.expect_eq(42, pointer.value);
     testing.expect(pointer == &copied);
+}
+
+instance Eq[Witness[T]] for Witness[T] {
+    func eq(self Self, other Self) bool { return true; }
 }

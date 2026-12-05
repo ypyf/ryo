@@ -1,0 +1,45 @@
+import { Eq } from "std/ops";
+import "std/testing";
+
+func check[L: Eq[R], R](left L, right R, different R) uses [testing.Failure] {
+    testing.expect(Eq[R](L).eq(left, right));
+    testing.expect(!Eq[R](L).eq(left, different));
+    testing.expect(left == right);
+    testing.expect(left != different);
+    testing.expect_eq(left, right);
+}
+
+test "same-type primitive pairs satisfy explicit Eq constraints" {
+    check(i8(42), i8(42), i8(43));
+    check(i16(42), i16(42), i16(43));
+    check(i32(42), i32(42), i32(43));
+    check(i64(42), i64(42), i64(43));
+    check(u8(42), u8(42), u8(43));
+    check(u16(42), u16(42), u16(43));
+    check(u32(42), u32(42), u32(43));
+    check(u64(42), u64(42), u64(43));
+    check(isize(42), isize(42), isize(43));
+    check(usize(42), usize(42), usize(43));
+    check(f32(42), f32(42), f32(43));
+    check(f64(42), f64(42), f64(43));
+    check(f128(42), f128(42), f128(43));
+}
+
+test "same-type float equality preserves NaN and signed zero" {
+    nan := f64(0) / f64(0);
+    testing.expect(!Eq[f64](f64).eq(nan, nan));
+    testing.expect_eq(-f32(0), f32(0));
+    testing.expect_eq(f128(0), -f128(0));
+}
+
+test "same-type pointer Eq compares addresses" {
+    value := 42;
+    different := 43;
+    mutable := &value;
+    var readonly *const i32 = mutable;
+    var other *const i32 = &different;
+    check(mutable, mutable, &different);
+    check(readonly, readonly, other);
+    testing.expect(Eq[*i32](*i32).eq(nil, nil));
+    testing.expect(Eq[*const i32](*const i32).eq(nil, nil));
+}

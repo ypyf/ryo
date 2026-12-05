@@ -1,0 +1,150 @@
+type Eq[Rhs] interface {
+    eq(self, other Rhs) bool;
+}
+
+instance Eq[Self] for bool {
+    func eq(self Self, other Self) bool {
+        return self == other;
+    }
+}
+
+instance Eq[Self] for i8 {
+    func eq(self Self, other Self) bool {
+        return self == other;
+    }
+}
+
+instance Eq[Self] for i16 {
+    func eq(self Self, other Self) bool {
+        return self == other;
+    }
+}
+
+instance Eq[Self] for i32 {
+    func eq(self Self, other Self) bool {
+        return self == other;
+    }
+}
+
+instance Eq[Self] for i64 {
+    func eq(self Self, other Self) bool {
+        return self == other;
+    }
+}
+
+instance Eq[Self] for u8 {
+    func eq(self Self, other Self) bool {
+        return self == other;
+    }
+}
+
+instance Eq[Self] for u16 {
+    func eq(self Self, other Self) bool {
+        return self == other;
+    }
+}
+
+instance Eq[Self] for u32 {
+    func eq(self Self, other Self) bool {
+        return self == other;
+    }
+}
+
+instance Eq[Self] for u64 {
+    func eq(self Self, other Self) bool {
+        return self == other;
+    }
+}
+
+instance Eq[Self] for isize {
+    func eq(self Self, other Self) bool {
+        return self == other;
+    }
+}
+
+instance Eq[Self] for usize {
+    func eq(self Self, other Self) bool {
+        return self == other;
+    }
+}
+
+instance Eq[Self] for f32 {
+    func eq(self Self, other Self) bool {
+        return self == other;
+    }
+}
+
+instance Eq[Self] for f64 {
+    func eq(self Self, other Self) bool {
+        return self == other;
+    }
+}
+
+instance Eq[Self] for f128 {
+    func eq(self Self, other Self) bool {
+        return self == other;
+    }
+}
+
+instance Eq[Self] for () {
+    func eq(self Self, other Self) bool {
+        return true;
+    }
+}
+
+instance[T] Eq[Self] for *T {
+    func eq(self Self, other Self) bool {
+        return self == other;
+    }
+}
+
+instance[T] Eq[Self] for *const T {
+    func eq(self Self, other Self) bool {
+        return self == other;
+    }
+}
+
+instance[T: Eq[T]] Eq[Self] for []T {
+    func eq(self []T, other []T) bool {
+        if self.len != other.len {
+            return false;
+        }
+        index := usize(0);
+        while index < self.len {
+            if self[index] != other[index] {
+                return false;
+            }
+            index += 1;
+        }
+        return true;
+    }
+}
+
+instance[T: Eq[T]] Eq[Self] for []const T {
+    func eq(self []const T, other []const T) bool {
+        if self.len != other.len {
+            return false;
+        }
+        index := usize(0);
+        while index < self.len {
+            if self[index] != other[index] {
+                return false;
+            }
+            index += 1;
+        }
+        return true;
+    }
+}
+
+instance[T: Eq[T], N: usize] Eq[Self] for [N]T {
+    func eq(self [N]T, other [N]T) bool {
+        index := usize(0);
+        while index < N {
+            if self[index] != other[index] {
+                return false;
+            }
+            index += 1;
+        }
+        return true;
+    }
+}

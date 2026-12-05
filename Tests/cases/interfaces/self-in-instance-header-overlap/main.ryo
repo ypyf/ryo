@@ -1,0 +1,10 @@
+type Marker[T] interface {}
+type Item struct {}
+instance Marker[Self] for Item {}
+instance Marker[Item] for Item {}
+
+test "Self and the explicit target identify the same instance" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "overlapping interface instances"

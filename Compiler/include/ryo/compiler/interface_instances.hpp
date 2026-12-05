@@ -6,6 +6,9 @@ namespace ryo::compiler {
 
 using FunctionId = std::uint32_t;
 
+enum class EqualityKind { Intrinsic, Instance, Deferred, Invalid };
+[[nodiscard]] EqualityKind equality_kind(HIRTypeTable &types, TypeId left, TypeId right);
+
 struct InterfaceInstance {
     TypeId interface_type = 0;
     TypeId target_type = 0;
@@ -17,7 +20,10 @@ struct InterfaceInstance {
 };
 
 struct InterfaceRequirement {
-    TypeId interface_type = 0;
+    // Equality permits intrinsic scalar/pointer/unit evidence after substitution.
+    // Ordinary interface calls always require an explicit instance.
+    bool equality = false;
+    std::optional<TypeId> interface_type;
     TypeId target_type = 0;
     std::size_t method = 0;
     std::vector<TypeId> parameter_types;
@@ -36,6 +42,9 @@ struct InstanceMatch {
 class InterfaceInstances {
 public:
     std::vector<InterfaceInstance> entries;
+    std::optional<TypeId> equality_interface;
+    [[nodiscard]] std::optional<bool> equality_comparable(HIRTypeTable &types, TypeId left, TypeId right) const;
+    [[nodiscard]] std::optional<TypeId> equality_bound(HIRTypeTable &types, TypeId right) const;
     [[nodiscard]] std::vector<InstanceMatch> find(
         HIRTypeTable &types, std::optional<TypeId> interface_type, TypeId target_type) const;
     [[nodiscard]] bool overlaps(HIRTypeTable &types, std::size_t left, std::size_t right) const;

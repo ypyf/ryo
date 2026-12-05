@@ -389,6 +389,21 @@ bool LlvmBackend::target_direct_aggregate(TypeId id)
     const auto alignment = module_.getDataLayout().getABITypeAlign(storage).value();
     if (size == 0)
         return true;
+    // Raw narrow aggregate leaves can be promoted into different stack slots
+    // by the caller and callee on AArch64 Darwin. Pass their storage by value.
+    const auto narrow_leaf = [&](Type *type, const auto &self) -> bool {
+        if (type->isIntegerTy())
+            return type->getIntegerBitWidth() < 32;
+        if (const auto *array = dyn_cast<ArrayType>(type))
+            return array->getNumElements() != 0 && self(array->getElementType(), self);
+        if (const auto *structure = dyn_cast<StructType>(type))
+            return std::ranges::any_of(structure->elements(),
+                [&](Type *element) { return self(element, self); });
+        return false;
+    };
+    if (target_abi_ == TargetABI::AArch64 && module_.getTargetTriple().isOSDarwin()
+        && narrow_leaf(storage, narrow_leaf))
+        return false;
     switch (target_abi_) {
     case TargetABI::X86_64Windows:
         return (size == 1 || size == 2 || size == 4 || size == 8) && alignment <= 8;
@@ -769,88 +784,6 @@ Value *LlvmBackend::equal_value(TypeId type, Value *left, Value *right)
     }
     if (left->getType()->isFloatingPointTy())
         return builder_.CreateFCmpOEQ(left, right, "float.equal");
-    if (record->kind == HIRType::Kind::Array && record->arguments.size() == 1
-        && record->array_length.has_value()) {
-        const auto count = concrete_integer(*record->array_length)->to_uint64().value();
-        if (count == 0)
-            return builder_.getTrue();
-        auto *storage = storage_type(type);
-        auto *left_storage = builder_.CreateAlloca(storage, nullptr, "array.equal.left");
-        auto *right_storage = builder_.CreateAlloca(storage, nullptr, "array.equal.right");
-        builder_.CreateStore(left, left_storage);
-        builder_.CreateStore(right, right_storage);
-        auto *entry = builder_.GetInsertBlock();
-        auto *loop = BasicBlock::Create(context_, "array.equal.loop", current_function_);
-        auto *done = BasicBlock::Create(context_, "array.equal.done", current_function_);
-        builder_.CreateBr(loop);
-        builder_.SetInsertPoint(loop);
-        auto *index = builder_.CreatePHI(builder_.getInt64Ty(), 2, "array.equal.index");
-        auto *matched = builder_.CreatePHI(builder_.getInt1Ty(), 2, "array.equal.matched");
-        index->addIncoming(builder_.getInt64(0), entry);
-        matched->addIncoming(builder_.getTrue(), entry);
-        const auto element = record->arguments.front().type_id();
-        auto *a = builder_.CreateLoad(storage_type(element),
-            builder_.CreateInBoundsGEP(storage, left_storage, { builder_.getInt64(0), index }));
-        auto *b = builder_.CreateLoad(storage_type(element),
-            builder_.CreateInBoundsGEP(storage, right_storage, { builder_.getInt64(0), index }));
-        auto *equal = builder_.CreateAnd(matched, equal_value(element, a, b));
-        auto *next = builder_.CreateAdd(index, builder_.getInt64(1));
-        auto *advance = builder_.GetInsertBlock();
-        builder_.CreateCondBr(builder_.CreateICmpULT(next, builder_.getInt64(count)), loop, done);
-        index->addIncoming(next, advance);
-        matched->addIncoming(equal, advance);
-        builder_.SetInsertPoint(done);
-        return equal;
-    }
-    if (record->underlying.has_value())
-        return equal_value(*record->underlying, left, right);
-    if (record->kind == HIRType::Kind::Named
-        && record->declaration_kind == TypeDecl::Kind::Struct) {
-        Value *equal = builder_.getTrue();
-        for (unsigned index = 0; index < record->fields.size(); ++index) {
-            const auto field = record->fields[index].type;
-            auto *a = builder_.CreateExtractValue(left, { index });
-            auto *b = builder_.CreateExtractValue(right, { index });
-            equal = builder_.CreateAnd(equal, equal_value(field, a, b));
-        }
-        return equal;
-    }
-    if (record->kind == HIRType::Kind::Named && record->declaration_kind == TypeDecl::Kind::Enum) {
-        auto *left_tag = enum_tag(type, left);
-        auto *right_tag = enum_tag(type, right);
-        auto *dispatch = BasicBlock::Create(context_, "enum.equal.dispatch", current_function_);
-        auto *different = BasicBlock::Create(context_, "enum.equal.different", current_function_);
-        auto *done = BasicBlock::Create(context_, "enum.equal.done", current_function_);
-        builder_.CreateCondBr(builder_.CreateICmpEQ(left_tag, right_tag), dispatch, different);
-        builder_.SetInsertPoint(different);
-        builder_.CreateBr(done);
-        builder_.SetInsertPoint(done);
-        auto *result = builder_.CreatePHI(
-            builder_.getInt1Ty(), record->variants.size() + 1, "enum.equal.result");
-        result->addIncoming(builder_.getFalse(), different);
-        builder_.SetInsertPoint(dispatch);
-        auto *left_storage = enum_address(type, left);
-        auto *right_storage = enum_address(type, right);
-        auto *select = builder_.CreateSwitch(left_tag, different, record->variants.size());
-        for (unsigned index = 0; index < record->variants.size(); ++index) {
-            auto *variant = BasicBlock::Create(context_, "enum.equal.variant", current_function_);
-            select->addCase(builder_.getInt32(index), variant);
-            builder_.SetInsertPoint(variant);
-            Value *equal = builder_.getTrue();
-            if (const auto payload = record->variants[index].payload;
-                payload && !is_zero_sized(*payload)) {
-                auto *a = builder_.CreateLoad(
-                    storage_type(*payload), enum_payload_address(type, left_storage));
-                auto *b = builder_.CreateLoad(
-                    storage_type(*payload), enum_payload_address(type, right_storage));
-                equal = equal_value(*payload, a, b);
-            }
-            result->addIncoming(equal, builder_.GetInsertBlock());
-            builder_.CreateBr(done);
-        }
-        builder_.SetInsertPoint(done);
-        return result;
-    }
     if (left->getType()->isIntegerTy() || left->getType()->isPointerTy())
         return builder_.CreateICmpEQ(left, right, "value.equal");
     result_.diagnostics.emplace_back(

@@ -1,11 +1,12 @@
 #include <ryo/compiler/type_constraints.hpp>
+#include <ryo/compiler/interface_instances.hpp>
 
 #include <algorithm>
-#include <unordered_set>
 
 namespace ryo::compiler {
 
-std::optional<bool> HIRTypeConstraint::satisfied(const HIRTypeTable &types) const
+std::optional<bool> HIRTypeConstraint::satisfied(
+    HIRTypeTable &types, const InterfaceInstances *instances) const
 {
     const auto open = [&](TypeId id) {
         const auto &type = types.records[types.resolve_alias(id)];
@@ -92,43 +93,8 @@ std::optional<bool> HIRTypeConstraint::satisfied(const HIRTypeTable &types) cons
     case Kind::Pointer:
         return open(id) ? std::nullopt : std::optional { type.kind == HIRType::Kind::Pointer };
     case Kind::EqualityComparable: {
-        std::unordered_set<TypeId> active;
-        const auto comparable = [&](TypeId id, const auto &self) -> std::optional<bool> {
-            id = types.resolve_alias(id);
-            if (open(id))
-                return std::nullopt;
-            const auto &type = types.records[id];
-            if (type.kind == HIRType::Kind::Slice)
-                return false;
-            if (type.kind == HIRType::Kind::Pointer || type.kind == HIRType::Kind::Unit
-                || type.kind == HIRType::Kind::Never)
-                return true;
-            if (!active.insert(id).second)
-                return false; // A by-value cycle has no finite representation.
-            bool pending = false;
-            const auto member = [&](TypeId child) {
-                const auto result = self(child, self);
-                pending |= !result.has_value();
-                return result != false;
-            };
-            bool valid = true;
-            if (type.kind == HIRType::Kind::Array)
-                valid = member(type.arguments.front().type_id());
-            else if (type.underlying)
-                valid = member(*type.underlying);
-            else {
-                for (const auto &field : type.fields)
-                    valid &= member(field.type);
-                for (const auto &variant : type.variants)
-                    if (variant.payload)
-                        valid &= member(*variant.payload);
-            }
-            active.erase(id);
-            return !valid ? std::optional { false }
-                : pending ? std::nullopt
-                          : std::optional { true };
-        };
-        return comparable(id, comparable);
+        static const InterfaceInstances no_instances;
+        return (instances ? *instances : no_instances).equality_comparable(types, id, *right);
     }
     }
     return false;
