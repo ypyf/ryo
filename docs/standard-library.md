@@ -81,7 +81,7 @@ type Hasher interface {
 }
 
 type Hash interface {
-    hash[H: Hasher](*const self, state *H);
+    hash[H: Hasher](self, state *H);
 }
 
 type DefaultHasher struct { private state u64 }
@@ -95,10 +95,20 @@ writing additional bytes continues from that state. The empty input therefore
 produces the FNV offset basis `14695981039346656037`.
 
 `Hash` instances are provided for `bool`, `i8`, `i16`, `i32`, `i64`, `u8`,
-`u16`, `u32`, `u64`, `isize`, and `usize`. A Boolean writes one byte with
+`u16`, `u32`, `u64`, `isize`, and `usize`, as well as arrays and slices whose
+element type implements `Hash`. A Boolean writes one byte with
 value `0` or `1`. Integer values write their fixed-width two's-complement or
 unsigned representation in little-endian byte order. `isize` and `usize` write
 the target-width representation in little-endian byte order.
+
+`[N]T`, `[]T`, and `[]const T` implement `Hash` when `T: Hash`. Each writes
+its length using the `usize` instance, followed by each element's `Hash` in
+index order. Empty sequences write only their zero length. This rule applies
+recursively to nested sequences, preserving sequence boundaries; it does not
+hash addresses or object padding. Arrays and slices with the same element
+type and contents produce the same byte sequence, regardless of slice
+mutability. For byte slices, `hash` includes the length prefix, whereas
+`Hasher.write` writes only the supplied bytes.
 
 FNV-1a is a non-cryptographic hash. It is intended for ordinary hash-table
 work, not collision-resistant security. Hash output reflects the byte sequence

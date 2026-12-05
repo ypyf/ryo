@@ -4,57 +4,57 @@ import "std/testing";
 test "primitive hashes use little-endian bytes with the default hasher" {
     var false_value bool = false;
     var false_hash = hash.DefaultHasher.new();
-    hash.Hash(bool).hash(&false_value, &false_hash);
+    hash.Hash(bool).hash(false_value, &false_hash);
     testing.expect_eq(u64(0xaf63bd4c8601b7df), false_hash.finish());
 
     var true_value bool = true;
     var true_hash = hash.DefaultHasher.new();
-    hash.Hash(bool).hash(&true_value, &true_hash);
+    hash.Hash(bool).hash(true_value, &true_hash);
     testing.expect_eq(u64(0xaf63bc4c8601b62c), true_hash.finish());
 
     var signed8 i8 = -1;
     var signed8_hash = hash.DefaultHasher.new();
-    hash.Hash(i8).hash(&signed8, &signed8_hash);
+    hash.Hash(i8).hash(signed8, &signed8_hash);
     testing.expect_eq(u64(0xaf64724c8602eb6e), signed8_hash.finish());
 
     var unsigned8 u8 = 0xab;
     var unsigned8_hash = hash.DefaultHasher.new();
-    hash.Hash(u8).hash(&unsigned8, &unsigned8_hash);
+    hash.Hash(u8).hash(unsigned8, &unsigned8_hash);
     testing.expect_eq(u64(0xaf64264c86026a4a), unsigned8_hash.finish());
 
     var signed16 i16 = 0x1234;
     var signed16_hash = hash.DefaultHasher.new();
-    hash.Hash(i16).hash(&signed16, &signed16_hash);
+    hash.Hash(i16).hash(signed16, &signed16_hash);
     testing.expect_eq(u64(0x07ee9e07b4b1c883), signed16_hash.finish());
 
     var unsigned16 u16 = 0xabcd;
     var unsigned16_hash = hash.DefaultHasher.new();
-    hash.Hash(u16).hash(&unsigned16, &unsigned16_hash);
+    hash.Hash(u16).hash(unsigned16, &unsigned16_hash);
     testing.expect_eq(u64(0x0ac99507b71f12c9), unsigned16_hash.finish());
 
     var signed32 i32 = 0x12345678;
     var signed32_hash = hash.DefaultHasher.new();
-    hash.Hash(i32).hash(&signed32, &signed32_hash);
+    hash.Hash(i32).hash(signed32, &signed32_hash);
     testing.expect_eq(u64(0xcccfd053e47c3365), signed32_hash.finish());
 
     var unsigned32 u32 = 0x89abcdef;
     var unsigned32_hash = hash.DefaultHasher.new();
-    hash.Hash(u32).hash(&unsigned32, &unsigned32_hash);
+    hash.Hash(u32).hash(unsigned32, &unsigned32_hash);
     testing.expect_eq(u64(0x87534de2a496655d), unsigned32_hash.finish());
 
     var signed64 i64 = 0x0102030405060708;
     var signed64_hash = hash.DefaultHasher.new();
-    hash.Hash(i64).hash(&signed64, &signed64_hash);
+    hash.Hash(i64).hash(signed64, &signed64_hash);
     testing.expect_eq(u64(0x0c6d4496e17859d5), signed64_hash.finish());
 
     var unsigned64 u64 = 0xfedcba9876543210;
     var unsigned64_hash = hash.DefaultHasher.new();
-    hash.Hash(u64).hash(&unsigned64, &unsigned64_hash);
+    hash.Hash(u64).hash(unsigned64, &unsigned64_hash);
     testing.expect_eq(u64(0xd38edce00b234935), unsigned64_hash.finish());
 
     var signed_size isize = 1;
     var signed_size_hash = hash.DefaultHasher.new();
-    hash.Hash(isize).hash(&signed_size, &signed_size_hash);
+    hash.Hash(isize).hash(signed_size, &signed_size_hash);
     if sizeof(isize) == 8 {
         testing.expect_eq(u64(0x89cd31291d2aefa4), signed_size_hash.finish());
     } else {
@@ -63,7 +63,7 @@ test "primitive hashes use little-endian bytes with the default hasher" {
 
     var unsigned_size usize = 1;
     var unsigned_size_hash = hash.DefaultHasher.new();
-    hash.Hash(usize).hash(&unsigned_size, &unsigned_size_hash);
+    hash.Hash(usize).hash(unsigned_size, &unsigned_size_hash);
     if sizeof(usize) == 8 {
         testing.expect_eq(u64(0x89cd31291d2aefa4), unsigned_size_hash.finish());
     } else {

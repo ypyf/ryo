@@ -15,7 +15,7 @@ instance Extent for LengthTarget {
     func length[N: usize](self *Self, values [N]i32) usize { return N; }
 }
 
-func hash_through_bounds[T: hash.Hash, H: hash.Hasher](value *const T, state *H) {
+func hash_through_bounds[T: hash.Hash, H: hash.Hasher](value T, state *H) {
     value.hash(state);
 }
 
@@ -26,9 +26,9 @@ test "interface methods support method type arguments and symbolic calls" {
     var symbolic = CountHasher{length: 0};
     var readonly *const i32 = &value;
 
-    hash.Hash(i32).hash(&value, &inferred);
-    hash.Hash(i32).hash[CountHasher](readonly, &explicit);
-    hash_through_bounds(readonly, &symbolic);
+    hash.Hash(i32).hash(value, &inferred);
+    hash.Hash(i32).hash[CountHasher](*readonly, &explicit);
+    hash_through_bounds(*readonly, &symbolic);
 
     var length_target LengthTarget;
     var values [_]i32 = [_]i32{1, 2, 3};

@@ -1,0 +1,100 @@
+import "std/hash";
+import "std/testing";
+
+func hash_value[T: hash.Hash, H: hash.Hasher](value T, state *H) {
+    value.hash(state);
+}
+
+type Item struct {
+    value u8
+}
+
+instance hash.Hash for Item {
+    func hash[H: hash.Hasher](self Self, state *H) {
+        self.value.hash(state);
+    }
+}
+
+test "array and slice hashes include length and elements" {
+    var array [3]u8 = [3]u8{1, 2, 3};
+    var array_state = hash.DefaultHasher.new();
+    hash_value(array, &array_state);
+
+    var slice []u8 = []u8(&array[0], array.len);
+    var slice_state = hash.DefaultHasher.new();
+    hash_value(slice, &slice_state);
+    testing.expect_eq(array_state.finish(), slice_state.finish());
+
+    var readonly []const u8 = slice;
+    var readonly_state = hash.DefaultHasher.new();
+    hash_value(readonly, &readonly_state);
+    testing.expect_eq(slice_state.finish(), readonly_state.finish());
+
+    var expected = hash.DefaultHasher.new();
+    var length usize = 3;
+    length.hash(&expected);
+    expected.write(slice);
+    testing.expect_eq(expected.finish(), array_state.finish());
+}
+
+test "empty aggregates hash their zero length" {
+    var empty_array [0]u8 = [0]u8{};
+    var array_state = hash.DefaultHasher.new();
+    hash_value(empty_array, &array_state);
+
+    var empty_slice []u8 = []u8(nil, 0);
+    var slice_state = hash.DefaultHasher.new();
+    hash_value(empty_slice, &slice_state);
+    testing.expect_eq(array_state.finish(), slice_state.finish());
+
+    var readonly []const u8 = "";
+    var readonly_state = hash.DefaultHasher.new();
+    hash_value(readonly, &readonly_state);
+    var expected = hash.DefaultHasher.new();
+    var length usize = 0;
+    length.hash(&expected);
+    testing.expect_eq(expected.finish(), readonly_state.finish());
+    testing.expect_eq(expected.finish(), slice_state.finish());
+}
+
+test "nested aggregates hash recursively" {
+    var values [2][2]u8 = [2][2]u8{[2]u8{1, 2}, [2]u8{3, 4}};
+    var nested_state = hash.DefaultHasher.new();
+    hash_value(values, &nested_state);
+
+    var first []u8 = []u8(&values[0][0], 2);
+    var second []u8 = []u8(&values[1][0], 2);
+    var slices [2][]u8 = [2][]u8{first, second};
+    var slices_state = hash.DefaultHasher.new();
+    hash_value(slices, &slices_state);
+    testing.expect_eq(nested_state.finish(), slices_state.finish());
+
+    var nested []const []u8 = &slices;
+    var readonly_state = hash.DefaultHasher.new();
+    hash_value(nested, &readonly_state);
+    testing.expect_eq(nested_state.finish(), readonly_state.finish());
+
+    var bytes []const u8 = "abc";
+    var left [2][]const u8 = [2][]const u8{
+        []const u8(&bytes[0], 1), []const u8(&bytes[1], 2),
+    };
+    var right [2][]const u8 = [2][]const u8{
+        []const u8(&bytes[0], 2), []const u8(&bytes[2], 1),
+    };
+    var left_state = hash.DefaultHasher.new();
+    var right_state = hash.DefaultHasher.new();
+    hash_value(left, &left_state);
+    hash_value(right, &right_state);
+    testing.expect(left_state.finish() != right_state.finish());
+}
+
+test "aggregate hashes use each element instance" {
+    var items [2]Item = [2]Item{Item{value: 5}, Item{value: 7}};
+    var first_state = hash.DefaultHasher.new();
+    hash_value(items, &first_state);
+
+    items[1].value = 8;
+    var second_state = hash.DefaultHasher.new();
+    hash_value(items, &second_state);
+    testing.expect(first_state.finish() != second_state.finish());
+}
