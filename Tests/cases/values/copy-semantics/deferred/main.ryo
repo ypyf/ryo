@@ -1,0 +1,41 @@
+import "std/testing";
+
+type Large struct { items [8]i64, pointer *i64, view []i64 }
+type Choice enum { Empty, Value(Large) }
+
+func make(pointer *i64, view []i64) Large {
+    return Large{items: [8]i64{1, 2, 3, 4, 5, 6, 7, 8}, pointer: pointer, view: view};
+}
+func replace(value *Large) i64 { value.items[0] = 99; return 0; }
+func first(value Large, ignored i64) i64 { return value.items[0]; }
+func record(value Large, output *i64) { *output = value.items[0]; }
+func return_before_cleanup(value Large) Large {
+    defer replace(&value);
+    return value;
+}
+
+test "arguments deferred calls and return results snapshot inline values" {
+    scalar := i64(0);
+    storage := [1]i64{0};
+    value := make(&scalar, &storage);
+    testing.expect_eq(1, first(value, replace(&value)));
+    value.items[0] = 3;
+    output := i64(0);
+    {
+        defer record(value, &output);
+        value.items[0] = 4;
+    }
+    testing.expect_eq(3, output);
+    returned := return_before_cleanup(value);
+    testing.expect_eq(4, returned.items[0]);
+    testing.expect_eq(4, value.items[0]);
+    var choice Choice = Choice.Value(value);
+    if choice case Choice.Value(payload) {
+        payload.items[0] = 5;
+        payload.view[0] = 6;
+    }
+    if choice case Choice.Value(payload) {
+        testing.expect_eq(4, payload.items[0]);
+        testing.expect_eq(6, payload.view[0]);
+    } else { testing.expect(false); }
+}

@@ -67,6 +67,12 @@ struct HIRCallTarget {
     std::vector<GenericArgument> arguments;
 };
 
+enum class HIRPropertyProjection {
+    ArrayLength,
+    SliceLength,
+    SlicePointer,
+};
+
 enum class HIRExpressionKind {
     Constant,
     Integer,
@@ -88,6 +94,7 @@ enum class HIRExpressionKind {
     Dereference,
     Index,
     SliceConstruct,
+    PropertyProjection,
     TypeSize,
     TypeAlignment,
     Unary,
@@ -184,6 +191,7 @@ struct HIRExpression {
     std::optional<DeclarationId> declaration;
     std::optional<HIRCallTarget> resolved_call;
     std::optional<HIRIntrinsic> intrinsic;
+    std::optional<HIRPropertyProjection> property_projection;
     std::optional<NodeId> receiver;
     std::optional<NodeId> operand;
     std::optional<NodeId> index;
@@ -351,6 +359,7 @@ enum class MirOpcode {
     Convert,
     ArrayToSlice,
     SliceConstruct,
+    PropertyProjection,
 };
 
 struct MirInstruction {
@@ -377,6 +386,7 @@ struct MirInstruction {
     std::vector<HandlerBinding> handler_bindings;
     std::optional<NodeId> variant;
     std::optional<TypeId> print_type;
+    std::optional<HIRPropertyProjection> property_projection;
     bool integer_literal = false;
     std::optional<BigInt> integer_value;
     std::optional<std::vector<std::uint64_t>> floating_value;
@@ -549,6 +559,8 @@ struct ResolvedExpression {
     std::optional<InterfaceRequirement> requirement;
     const VariantDecl *variant = nullptr;
     const TypeDecl *type = nullptr;
+    std::optional<HIRPropertyProjection> property_projection;
+    std::size_t property_base_dereferences = 0;
     std::vector<const FieldDecl *> fields;
 };
 

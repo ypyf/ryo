@@ -98,8 +98,23 @@ const char *opcode_text(MirOpcode opcode)
         return "array-to-slice";
     case MirOpcode::SliceConstruct:
         return "slice-construct";
+    case MirOpcode::PropertyProjection:
+        return "property-projection";
     }
     return "unknown";
+}
+
+const char *property_projection_text(HIRPropertyProjection projection)
+{
+    switch (projection) {
+    case HIRPropertyProjection::ArrayLength:
+        return "array.len";
+    case HIRPropertyProjection::SliceLength:
+        return "slice.len";
+    case HIRPropertyProjection::SlicePointer:
+        return "slice.ptr";
+    }
+    return "unknown-property";
 }
 
 const char *terminator_text(MirTerminatorKind kind)
@@ -260,6 +275,11 @@ std::string hir_pseudo_expression(const HIRProgram &program, NodeId id)
     }
     case HIRExpressionKind::ArrayToSlice:
         return "array-to-slice(" + operand() + ")";
+    case HIRExpressionKind::PropertyProjection:
+        if (!expression.property_projection)
+            return "<property-projection missing-kind>";
+        return std::string(property_projection_text(*expression.property_projection)) + "("
+            + operand() + ")";
     case HIRExpressionKind::ConstructEnum:
         return "variant#" + std::to_string(expression.variant.value_or(0));
     case HIRExpressionKind::Call: {
@@ -567,6 +587,9 @@ std::string dump_mir(const MirProgram &program, MirDumpStage stage,
                 }
                 if (instruction.destination.has_value())
                     out << " dest=#" << *instruction.destination;
+                if (instruction.property_projection.has_value())
+                    out << " projection="
+                        << property_projection_text(*instruction.property_projection);
                 if (instruction.opcode == MirOpcode::Perform) {
                     if (instruction.static_handler.has_value())
                         out << " static-handler=#" << *instruction.static_handler;

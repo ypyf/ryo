@@ -1886,6 +1886,22 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             result = slot_value(instruction.slots.front(), instruction.type);
         }
         break;
+    case MirOpcode::PropertyProjection: {
+        if (!instruction.property_projection || instruction.operands.size() != 1) {
+            result_.diagnostics.emplace_back("invalid MIR property projection");
+            break;
+        }
+        const auto property = *instruction.property_projection;
+        if (property != HIRPropertyProjection::SliceLength
+            && property != HIRPropertyProjection::SlicePointer) {
+            result_.diagnostics.emplace_back("unsupported MIR property projection");
+            break;
+        }
+        result = builder_.CreateExtractValue(operand(0),
+            property == HIRPropertyProjection::SlicePointer ? 0 : 1,
+            property == HIRPropertyProjection::SlicePointer ? "slice.ptr" : "slice.len");
+        break;
+    }
     case MirOpcode::AddressOf:
         result = slot_address(instruction.slots.front());
         if (result == nullptr) {

@@ -24,6 +24,8 @@ std::vector<std::string> HIRTypeTable::validate() const
         for (const auto &child : type.arguments)
             if (child.is_type())
                 reference(child.type_id());
+        if (type.kind != HIRType::Kind::Named && !type.fields.empty())
+            errors.push_back("only named types can declare fields");
         for (const auto &parameter : type.parameters)
             if (parameter.constraint)
                 reference(*parameter.constraint);
@@ -365,18 +367,6 @@ void HIRTypeTable::complete_instances()
 {
     for (TypeId id = 0; id < records.size(); ++id) {
         const auto type = records[id];
-        if (type.kind == HIRType::Kind::Slice && type.fields.empty()) {
-            const auto prototype
-                = std::find_if(records.begin(), records.end(), [](const HIRType &candidate) {
-                      return candidate.kind == HIRType::Kind::Slice && candidate.fields.size() == 2;
-                  });
-            if (prototype != records.end()) {
-                auto fields = prototype->fields;
-                fields.front().type
-                    = pointer_type(type.arguments.front().type_id(), type.read_only);
-                records[id].fields = std::move(fields);
-            }
-        }
         if (type.kind != HIRType::Kind::Named || type.arguments.empty() || type.symbol == 0)
             continue;
         const auto definition

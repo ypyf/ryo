@@ -1229,7 +1229,8 @@ HIRValueCategory TypeChecker::classify_expression_category(
     const Expr &expression, const HIRType &type, const CheckedExpressions &facts) const
 {
     if (const auto found = facts.resolved_expressions.find(&expression);
-        found != facts.resolved_expressions.end() && found->second.constant)
+        found != facts.resolved_expressions.end()
+        && (found->second.constant || found->second.property_projection.has_value()))
         return HIRValueCategory::Value;
     const bool enum_variant = enum_variant_expressions_.contains(&expression);
     const bool is_location = local_value_expressions_.contains(&expression)
@@ -2347,6 +2348,24 @@ void TypeChecker::validate_type(const HIRType &type, std::size_t file_index,
     return *current;
 }
 
+[[nodiscard]] HIRType TypeChecker::representation_type(const HIRType &type) const
+{
+    auto current = resolve_alias(type);
+    std::unordered_set<SymbolId> represented;
+    while (current.kind == HIRType::Kind::Named) {
+        const auto *declaration = declaration_for(current);
+        if (declaration == nullptr || declaration->kind != TypeDecl::Kind::NewType
+            || !current.underlying.has_value()
+            || !represented.insert(symbols_.id(declaration)).second)
+            break;
+        const auto underlying = TypeSubstitution(
+            type_table_, symbols_.parameters.at(declaration), current.arguments)
+                                   .apply(*current.underlying);
+        current = resolve_alias(type_table_.records[underlying]);
+    }
+    return current;
+}
+
 [[nodiscard]] bool TypeChecker::representation_has_field(
     const TypeDecl &type, std::string_view field_name) const
 {
@@ -3164,13 +3183,13 @@ public:
         const auto default_integer = from_type(checker_.builtin_type(
             checker_.default_integer_type_, checker_.default_integer_type_->name));
         auto solution = solver_.solve_constraints(solver_.unify(), default_integer, false);
-        std::unordered_set<const Expr *> expanded_fields;
+        std::unordered_set<const Expr *> expanded_member_accesses;
         std::unordered_map<const Expr *, std::unordered_set<std::size_t>> expanded_method_bounds;
         std::unordered_map<const Expr *, std::unordered_set<std::size_t>> expanded;
         while (true) {
             bool added = false;
             for (const auto &[node, base] : indices_) {
-                if (expanded_fields.contains(node))
+                if (expanded_member_accesses.contains(node))
                     continue;
                 const auto type = to_type(solution.resolve(base));
                 if (!type)
@@ -3180,22 +3199,23 @@ public:
                     solver_.equate(nodes_.at(node),
                         std::get<TypeId>(from_argument(owner.arguments.front()).value),
                         origin(node->span));
-                    expanded_fields.insert(node);
+                    expanded_member_accesses.insert(node);
                     added = true;
                 }
             }
-            for (const auto &[field, base] : fields_) {
-                if (expanded_fields.contains(field))
+            for (const auto &[field, base] : member_accesses_) {
+                if (expanded_member_accesses.contains(field))
                     continue;
                 const auto type = to_type(solution.resolve(base));
                 if (!type.has_value())
                     continue;
-                expanded_fields.insert(field);
+                expanded_member_accesses.insert(field);
                 auto owner = checker_.resolve_alias(*type);
                 while (owner.kind == HIRType::Kind::Pointer) {
                     owner = checker_.resolve_alias(
                         checker_.type_table_.records[owner.arguments.front().type_id()]);
                 }
+                owner = checker_.representation_type(owner);
                 std::optional<TypeId> member;
                 if (owner.kind == HIRType::Kind::Array && field->value == "len") {
                     member = from_type(
@@ -3231,7 +3251,7 @@ public:
                 }
             }
             for (const auto &[node, child] : pointer_operations_) {
-                if (expanded_fields.contains(node))
+                if (expanded_member_accesses.contains(node))
                     continue;
                 const auto operand
                     = checker_.type_table_
@@ -3254,7 +3274,7 @@ public:
                     solver_.equate(nodes_.at(node), pointer(solution.resolve(child), *read_only),
                         origin(node->span));
                 }
-                expanded_fields.insert(node);
+                    expanded_member_accesses.insert(node);
                 added = true;
             }
             for (auto &[call, method] : methods_) {
@@ -3906,7 +3926,7 @@ private:
                 }
             }
         }
-        fields_.emplace(&expression, collect(base_syntax));
+        member_accesses_.emplace(&expression, collect(base_syntax));
     }
 
     void collect_call(const Expr &expression, const TypeId &result)
@@ -4312,7 +4332,7 @@ private:
     std::unordered_map<const Expr *, TypeId> checked_;
     std::unordered_map<const Expr *, TypeId> nodes_;
     std::vector<std::pair<const Expr *, const TypeDecl *>> enum_constructors_;
-    std::unordered_map<const Expr *, TypeId> fields_;
+    std::unordered_map<const Expr *, TypeId> member_accesses_;
     std::unordered_map<const Expr *, TypeId> indices_;
     std::unordered_map<const Expr *, TypeId> pointer_operations_;
     struct Call {
@@ -6251,13 +6271,37 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
         }
         facts_.resolved_expressions[&callee].type = type_declaration->declaration;
         auto target = builtin_type(type_declaration->declaration, callee.value);
+        const auto newtype_underlying = [&](const HIRType &type) -> std::optional<HIRType> {
+            const auto *declaration = declaration_for(resolve_alias(type));
+            if (declaration == nullptr || declaration->kind != TypeDecl::Kind::NewType
+                || !declaration->underlying.has_value())
+                return std::nullopt;
+            const auto underlying
+                = facts_.checked_type_expressions.find(&*declaration->underlying);
+            if (underlying == facts_.checked_type_expressions.end())
+                return std::nullopt;
+            return type_table_.records[TypeSubstitution(type_table_,
+                symbols_.parameters.at(declaration), type.arguments)
+                                          .apply(underlying->second)];
+        };
+        const auto target_underlying = newtype_underlying(target);
         if (arguments.size() != 1) {
             report(current_file_, "scalar conversion requires one argument");
         } else {
-            const auto actual = infer_expression(*arguments.front(), nullptr);
+            const auto actual = infer_expression(*arguments.front(),
+                target_underlying.has_value() ? &*target_underlying : nullptr);
             if (actual.has_value() && actual->kind != HIRType::Kind::Never
                 && !(is_numeric_type(*actual) && is_numeric_type(target))
-                && scalar_family(*actual) != scalar_family(target)) {
+                && scalar_family(*actual) != scalar_family(target)
+                && !(target_underlying.has_value()
+                    && type_table_.implicitly_convertible(type_table_.intern(*actual),
+                        type_table_.intern(*target_underlying)))
+                && !([&] {
+                    const auto actual_underlying = newtype_underlying(*actual);
+                    return actual_underlying.has_value()
+                        && type_table_.implicitly_convertible(
+                            type_table_.intern(*actual_underlying), type_table_.intern(target));
+                })()) {
                 report(current_file_, "scalar conversion requires compatible primitive types");
             }
         }
@@ -6541,18 +6585,23 @@ std::optional<HIRType> TypeChecker::infer_field(const Expr &expression)
     if (base->kind == HIRType::Kind::Never) {
         return never_type();
     }
+    std::size_t pointer_dereferences = 0;
     while (true) {
         const auto normalized = resolve_alias(*base);
         if (normalized.kind != HIRType::Kind::Pointer)
             break;
         base = type_table_.records[normalized.arguments.front().type_id()];
+        ++pointer_dereferences;
     }
-    base = resolve_alias(*base);
+    base = representation_type(*base);
     if (base->kind == HIRType::Kind::Array) {
         if (expression.value == "len") {
             const auto found = types_.find("usize");
             auto result = found == types_.end() ? named_type("usize")
                                                 : builtin_type(found->second.declaration, "usize");
+            auto &resolved = facts_.resolved_expressions[&expression];
+            resolved.property_projection = HIRPropertyProjection::ArrayLength;
+            resolved.property_base_dereferences = pointer_dereferences;
             auto length = ConstantExpression::unary(ScalarOperator::None, *base->array_length);
             length.kind = ConstantExpression::Kind::Contextual;
             length.integer_type = ConstantIntegerType { 64, false, true };
@@ -6566,10 +6615,16 @@ std::optional<HIRType> TypeChecker::infer_field(const Expr &expression)
     if (base->kind == HIRType::Kind::Slice) {
         if (expression.value == "len") {
             const auto found = types_.find("usize");
+            auto &resolved = facts_.resolved_expressions[&expression];
+            resolved.property_projection = HIRPropertyProjection::SliceLength;
+            resolved.property_base_dereferences = pointer_dereferences;
             return found == types_.end() ? named_type("usize")
                                          : builtin_type(found->second.declaration, "usize");
         }
         if (expression.value == "ptr") {
+            auto &resolved = facts_.resolved_expressions[&expression];
+            resolved.property_projection = HIRPropertyProjection::SlicePointer;
+            resolved.property_base_dereferences = pointer_dereferences;
             return type_table_.records[type_table_.pointer_type(
                 base->arguments.front().type_id(), base->read_only)];
         }

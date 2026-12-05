@@ -1,0 +1,42 @@
+import "std/testing";
+
+type Large struct { items [8]i64, pointer *i64, view []i64 }
+type Pause effect { pause(pointer *Large); }
+type Resumer struct { original *Large }
+
+func make(pointer *i64, view []i64) Large {
+    return Large{items: [8]i64{1, 2, 3, 4, 5, 6, 7, 8}, pointer: pointer, view: view};
+}
+effect Pause for Resumer {
+    control pause(self Self, pointer *Large) {
+        self.original.items[0] = 91;
+        pointer.items[1] = 22;
+        result := resume();
+        self.original.items[2] = 93;
+        return result;
+    }
+}
+func suspended(value Large, original *Large) Large uses [Pause, testing.Failure] {
+    address := &value;
+    testing.expect(address != original);
+    Pause.pause(address);
+    testing.expect(address == &value);
+    testing.expect_eq(1, value.items[0]);
+    testing.expect_eq(22, value.items[1]);
+    value.items[3] = 44;
+    return value;
+}
+
+test "parameter identity and copies survive suspension and resumption" {
+    scalar := i64(0);
+    storage := [1]i64{0};
+    original := make(&scalar, &storage);
+    copy := suspended(original, &original) with Resumer{original: &original};
+    testing.expect_eq(91, original.items[0]);
+    testing.expect_eq(2, original.items[1]);
+    testing.expect_eq(93, original.items[2]);
+    testing.expect_eq(1, copy.items[0]);
+    testing.expect_eq(22, copy.items[1]);
+    testing.expect_eq(3, copy.items[2]);
+    testing.expect_eq(44, copy.items[3]);
+}

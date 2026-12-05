@@ -1,0 +1,57 @@
+import "std/testing";
+
+type UserID i32;
+type String []const u8;
+
+func UserID.value(self UserID) i32 {
+    return i32(self);
+}
+
+func String.from_slice(s []const u8) Self {
+    return String(s);
+}
+
+func String.length(self Self) usize {
+    return self.len;
+}
+
+func String.first_byte(self Self) u8 {
+    return *self.ptr;
+}
+
+func identity[T](value T) T {
+    return value;
+}
+
+test "newtypes construct and convert explicitly" {
+    var raw i32 = 42;
+    var id UserID = UserID(raw);
+    testing.expect_eq(42, i32(id));
+    testing.expect_eq(42, id.value());
+
+    id = UserID(17);
+    testing.expect_eq(17, id.value());
+}
+
+test "newtypes preserve identity through calls, inference, and assignments" {
+    var id UserID = UserID(8);
+    var copied UserID = id;
+    copied = identity(id);
+    testing.expect_eq(8, copied.value());
+}
+
+func echo_string(value String) String {
+    return value;
+}
+
+test "slice-backed newtypes expose underlying slice properties" {
+    var bytes []const u8 = "ryo";
+    var text String = String.from_slice(bytes);
+    testing.expect_eq(3, text.length());
+    testing.expect_eq(u8('r'), text.first_byte());
+
+    text = String.from_slice("lang");
+    text = echo_string(text);
+    testing.expect_eq(4, text.length());
+    testing.expect_eq(u8('l'), text.first_byte());
+}

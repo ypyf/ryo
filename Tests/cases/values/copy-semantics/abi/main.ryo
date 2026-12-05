@@ -1,0 +1,44 @@
+type Large struct { items [8]i64, pointer *i64, view []i64 }
+type Transform effect { apply(value Large) Large; }
+type Transformer struct { saved Large }
+
+effect Transform for Transformer {
+    control apply(self Self, value Large) {
+        self.saved.items[0] += 1;
+        value.items[0] += self.saved.items[0];
+        result := resume(value);
+        self.saved.items[0] = 100;
+        return result;
+    }
+}
+func invoke(value Large) Large uses [Transform] { return Transform.apply(value); }
+
+test "handler dispatch preserves large-value ABI lowering" {
+    var scalar i64 = 0;
+    var storage [1]i64 = [1]i64{0};
+    var value Large = Large{
+        items: [8]i64{1, 2, 3, 4, 5, 6, 7, 8},
+        pointer: &scalar,
+        view: []i64(&storage[0], 1),
+    };
+    result := invoke(value) with Transformer{saved: value};
+}
+
+// RUN: test --emit=llvm-ir --opt-level=0 --target=aarch64-apple-macosx
+// ARTIFACT-REGEX: "call void @ryo_fn_[0-9]+\\(ptr sret\\([^\\n]+%handler\\.sret"
+// ARTIFACT-REGEX: "call void @ryo_fn_[0-9]+\\([^\\n]*ptr byval\\([^\\n]*ptr byval\\("
+// RUN: test --emit=llvm-ir --opt-level=0 --target=x86_64-apple-macosx
+// ARTIFACT-REGEX: "call void @ryo_fn_[0-9]+\\(ptr sret\\([^\\n]+%handler\\.sret"
+// ARTIFACT-REGEX: "call void @ryo_fn_[0-9]+\\([^\\n]*ptr byval\\([^\\n]*ptr byval\\("
+// RUN: test --emit=llvm-ir --opt-level=0 --target=aarch64-unknown-linux-gnu
+// ARTIFACT-REGEX: "call void @ryo_fn_[0-9]+\\(ptr sret\\([^\\n]+%handler\\.sret"
+// ARTIFACT-REGEX: "call void @ryo_fn_[0-9]+\\([^\\n]*ptr byval\\([^\\n]*ptr byval\\("
+// RUN: test --emit=llvm-ir --opt-level=0 --target=x86_64-unknown-linux-gnu
+// ARTIFACT-REGEX: "call void @ryo_fn_[0-9]+\\(ptr sret\\([^\\n]+%handler\\.sret"
+// ARTIFACT-REGEX: "call void @ryo_fn_[0-9]+\\([^\\n]*ptr byval\\([^\\n]*ptr byval\\("
+// RUN: test --emit=llvm-ir --opt-level=0 --target=aarch64-pc-windows-msvc
+// ARTIFACT-REGEX: "call void @ryo_fn_[0-9]+\\(ptr sret\\([^\\n]+%handler\\.sret"
+// ARTIFACT-REGEX: "call void @ryo_fn_[0-9]+\\([^\\n]*ptr byval\\([^\\n]*ptr byval\\("
+// RUN: test --emit=llvm-ir --opt-level=0 --target=x86_64-pc-windows-msvc
+// ARTIFACT-REGEX: "call void @ryo_fn_[0-9]+\\(ptr sret\\([^\\n]+%handler\\.sret"
+// ARTIFACT-REGEX: "call void @ryo_fn_[0-9]+\\([^\\n]*ptr byval\\([^\\n]*ptr byval\\("

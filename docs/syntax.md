@@ -612,9 +612,10 @@ variant selection. Semantic analysis resolves the leftmost expression to
 determine which form applies. A selector whose left side has the form
 `Interface(Type)` is an explicit Interface-instance owner selector; the
 parenthesized type is an owner argument, not a runtime call argument. For a
-fixed-array base, `.len` selects the
-array's type-level length as a `usize` value; for a slice base, `.len` selects
-the runtime length field.
+fixed-array base, `.len` selects the array's type-level length as a `usize`
+value. For a slice base, `.len` and `.ptr` select value properties of the
+slice; they are not source-level fields, and the property selection is not
+addressable or assignable.
 
 The source forms `value.method(args)` and `p.field` when `p` is a pointer
 require resolved types or declarations before their implied operations can be
@@ -714,6 +715,11 @@ func count(limit i32) i32 {
 ```
 
 ### 5.4 Scalar Operations and Conversions
+
+A new named type uses `Name(value)` for explicit construction from its
+underlying type, as specified in
+[Construction of new named types](semantic.md#construction-of-new-named-types).
+For example, `type String []const u8;` permits `String("hello")`.
 
 ```ryo
 type UserID i32;

@@ -1022,15 +1022,23 @@ length operand, evaluated in that order. A checked implicit conversion from
 constructs a descriptor using the array base address and length `N`. Both
 forms create a view over existing storage and retain their access and lifetime
 obligations. Construction performs no backing-storage allocation, read,
-initialization, or copy. Slice `.ptr` and `.len` resolve to canonical
-descriptor-field reads; the pointer field's type retains the slice's element
-access qualification.
+initialization, or copy. Array and slice properties are explicit HIR
+`PropertyProjection` expressions, not synthetic fields or field declarations.
+When member selection implicitly dereferences a pointer, HIR places explicit
+dereference expressions between the base and its property projection.
+Slice `.ptr` and `.len` lower to a MIR property projection over the slice value;
+the backend extracts the corresponding descriptor component, and `.ptr` retains
+the slice element's access qualification. These projections are non-addressable
+values.
 
-Fixed-array `.len` produces the checked array type's normalized or symbolic
-length as a `usize` constant. In an ordinary expression context the base is
-evaluated once; a location base is formed without reading its stored value.
-In a constant-expression context the base is typechecked but not evaluated
-or emitted. The length itself is obtained from the type in both contexts.
+Fixed-array `.len` is represented as an HIR property projection and lowers to
+the checked array type's normalized or symbolic length as a `usize` constant.
+In an ordinary expression context the base is evaluated once; a location base
+is formed without reading its stored value. In a constant-expression context
+the base is typechecked but not evaluated or emitted. The length itself is
+obtained from the type in both contexts. Member resolution unwraps newtype
+representations for these properties, while leaving their nominal type identity
+and method set unchanged.
 Indexing uses the LocationPath index projection below, including its bounds
 check and zero-sized-element rules.
 
