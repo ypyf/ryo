@@ -285,6 +285,7 @@ Function *LlvmBackend::handler_wrapper(FunctionId handler)
         }
     }
     auto *call = builder.CreateCall(function->second, call_arguments);
+    call->setAttributes(abi.attributes);
     auto *status_type = StructType::get(Type::getInt1Ty(context_), pointer);
     auto *suspended_flag = builder.CreateLoad(
         Type::getInt1Ty(context_), builder.CreateStructGEP(status_type, status, 0));
@@ -460,6 +461,23 @@ LlvmBackend::FunctionABI LlvmBackend::function_abi(const MirFunction &function)
     }
     result.result = classify_result(function.return_type);
     result.has_sret = result.result.kind == ABIKind::SRet;
+    if (result.has_sret) {
+        AttrBuilder attributes(context_);
+        attributes.addStructRetAttr(sret_storage_type(result.result));
+        attributes.addAlignmentAttr(Align(result.result.alignment));
+        result.attributes = result.attributes.addParamAttributes(context_, 0, attributes);
+    }
+    unsigned index = (result.has_sret ? 1 : 0)
+        + (result.external ? 0 : result.caller_metadata ? 6 : 5);
+    for (const auto &parameter : result.parameters) {
+        if (parameter.kind == ABIKind::ByVal) {
+            AttrBuilder attributes(context_);
+            attributes.addByValAttr(storage_type(parameter.type));
+            attributes.addAlignmentAttr(Align(parameter.alignment));
+            result.attributes = result.attributes.addParamAttributes(context_, index, attributes);
+        }
+        ++index;
+    }
     return result;
 }
 
@@ -937,28 +955,11 @@ Function *LlvmBackend::declare_function(const MirFunction &function)
             abi.external ? GlobalValue::ExternalLinkage : GlobalValue::InternalLinkage,
             abi.external ? *function.external_symbol : "ryo_fn_" + std::to_string(function.id),
             module_);
+    llvm_function->setAttributes(
+        AttributeList::get(context_, { llvm_function->getAttributes(), abi.attributes }));
     if (program_.types.records[function.return_type].kind == HIRType::Kind::Never
         && !function.has_continuation && !function.is_handler)
         llvm_function->addFnAttr(Attribute::NoReturn);
-    unsigned parameter_index = 0;
-    if (abi.has_sret) {
-        llvm_function->addParamAttr(parameter_index, Attribute::StructRet);
-        llvm_function->addParamAttr(parameter_index,
-            Attribute::getWithStructRetType(context_, sret_storage_type(abi.result)));
-        llvm_function->addParamAttr(
-            parameter_index, Attribute::getWithAlignment(context_, Align(abi.result.alignment)));
-    }
-    parameter_index = (abi.has_sret ? 1 : 0) + (abi.external ? 0 : abi.caller_metadata ? 6 : 5);
-    for (const auto &parameter : abi.parameters) {
-        if (parameter.kind == ABIKind::ByVal) {
-            llvm_function->addParamAttr(parameter_index, Attribute::ByVal);
-            llvm_function->addParamAttr(parameter_index,
-                Attribute::getWithByValType(context_, storage_type(parameter.type)));
-            llvm_function->addParamAttr(
-                parameter_index, Attribute::getWithAlignment(context_, Align(parameter.alignment)));
-        }
-        ++parameter_index;
-    }
     function_abis_.emplace(function.id, std::move(abi));
     functions_.emplace(function.id, llvm_function);
     return llvm_function;
@@ -2256,26 +2257,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             }
         }
         auto *call = builder_.CreateCall(callee, arguments);
-        unsigned call_parameter_index = (abi.has_sret ? 1 : 0)
-            + (abi.external               ? 0
-                    : abi.caller_metadata ? 6
-                                          : 5);
-        if (abi.has_sret) {
-            call->addParamAttr(0, Attribute::StructRet);
-            call->addParamAttr(
-                0, Attribute::getWithStructRetType(context_, sret_storage_type(abi.result)));
-            call->addParamAttr(
-                0, Attribute::getWithAlignment(context_, Align(abi.result.alignment)));
-        }
-        for (const auto &parameter : abi.parameters) {
-            if (parameter.kind == ABIKind::ByVal) {
-                call->addParamAttr(call_parameter_index,
-                    Attribute::getWithByValType(context_, storage_type(parameter.type)));
-                call->addParamAttr(call_parameter_index,
-                    Attribute::getWithAlignment(context_, Align(parameter.alignment)));
-            }
-            ++call_parameter_index;
-        }
+        call->setAttributes(abi.attributes);
         if (!abi.external && current_points_.contains(instruction.id)) {
             auto *status_type = StructType::get(Type::getInt1Ty(context_), pointer);
             auto *flag_field = builder_.CreateStructGEP(status_type, suspension_status_, 0);

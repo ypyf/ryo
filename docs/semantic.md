@@ -88,16 +88,14 @@ are specified in [Modules](modules.md#imports).
 
 ### Values and storage
 
-Values stored in variables, fields, and enum payloads have their declared
-type. Initialization, assignment, argument passing, return, and pattern
-binding copy the value; copying a structure copies its fields and copying an
-enum copies its active variant and payload. The source remains usable after
-the copy. A fixed-size array owns inline storage for its elements, so copying
-an array copies those elements into the destination value. Pointer and slice
-values remain non-owning references when copied; copying an aggregate does not
-copy the objects or storage they reference. See [Fixed-Size Arrays](fixed-arrays.md)
-and [Pointers and Slices](pointers-and-slices.md). The language does not
-implicitly allocate or release heap storage.
+Runtime values stored in variables, fields, and enum payloads have their
+declared type. Copying, parameter and result transfer, aggregate components,
+and the separation between value semantics and physical calling convention
+are specified in [Value Semantics and Parameter Passing](value-semantics.md).
+The language does not implicitly allocate or release heap storage. Array
+storage and pointer or slice access are specified in
+[Fixed-Size Arrays](fixed-arrays.md) and
+[Pointers and Slices](pointers-and-slices.md).
 
 In `switch` and `if case`, a payload pattern `_` matches the selected variant
 without introducing a name or copying its payload into a local binding. The
@@ -107,8 +105,9 @@ Array representation, inferred-length syntax, initialization, indexing,
 `.len`, and array-specific constant requirements are specified in
 [Fixed-Size Arrays](fixed-arrays.md).
 
-Deferred calls use ordinary argument-passing rules at registration and execute
-on lexical scope exit, as specified in [Defer](defer.md).
+Deferred calls use ordinary value-passing rules at registration and execute on
+lexical scope exit, as specified in [Defer](defer.md) and
+[Value Semantics and Parameter Passing](value-semantics.md).
 
 ## Type Inference
 

@@ -79,6 +79,7 @@ private:
     struct FunctionABI {
         std::vector<ABIArg> parameters;
         ABIArg result;
+        AttributeList attributes;
         bool has_sret = false;
         bool external = false;
         bool caller_metadata = false;
