@@ -74,6 +74,9 @@ constexpr unsigned f128_fraction_bits = 112;
 constexpr unsigned f128_precision = 113;
 constexpr int f128_bias = 16383;
 constexpr u128 f128_sign = u128 { 1 } << 127;
+// Software binary128 arithmetic chooses one positive canonical quiet NaN,
+// including when an input is signaling. Ryo permits either NaN class when
+// signaling NaN input participates; this is the deterministic qNaN choice.
 constexpr u128 f128_quiet_nan = (u128 { 0x7fff } << f128_fraction_bits)
     | (u128 { 1 } << 111);
 
