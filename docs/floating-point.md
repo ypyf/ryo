@@ -5,6 +5,15 @@ Literal grammar is defined in [Syntax](syntax.md#2-lexical-forms); exact untyped
 constants and their materialization are defined in [Constants](constants.md).
 Implementation work is tracked in [Implementation Status](implementation-status.md#floating-point).
 
+Ryo's floating-point model is based on [IEEE Std 754-2019, *IEEE Standard for
+Floating-Point Arithmetic*](https://doi.org/10.1109/IEEESTD.2019.8766229), for
+the binary32, binary64, and binary128 formats and their arithmetic. Where IEEE
+754 permits choices, Ryo fixes the rounding mode to roundTiesToEven and uses
+default nontrapping arithmetic behavior. Ryo exposes no dynamic rounding mode
+or floating-point status flags. Ryo's NaN propagation policy is informed by
+[Rust RFC 3514](https://rust-lang.github.io/rfcs/3514-float-semantics.html),
+while the rules below define Ryo's own guarantees.
+
 ## Types and representation
 
 `f32`, `f64`, and `f128` are predeclared primitive type names, following the
@@ -49,6 +58,11 @@ underflow; neither inputs nor outputs are flushed to zero. Overflow produces
 the infinity with the appropriate sign. Underflow may produce a subnormal
 or signed zero. Intermediate results do not use excess precision.
 
+Under roundTiesToEven, adding negative zero preserves every non-NaN operand:
+`x + (-0) = x`, including positive and negative zero, subnormal values, and
+infinities. In particular, `(-0) + (-0)` is negative zero. A NaN operand
+remains a NaN result; NaNs compare unequal to themselves under IEEE equality.
+
 Division follows IEEE 754 default nontrapping behavior. In particular, a
 finite nonzero value divided by zero produces a signed infinity; zero divided
 by zero and infinity divided by infinity produce NaN. Invalid arithmetic,
@@ -71,12 +85,27 @@ aggregate comparison follows its explicit [Equality Protocol](equality.md)
 implementation. IEEE equality cannot be replaced by byte comparison or assumed
 reflexive.
 
-Binary arithmetic and format conversions that produce NaN produce a quiet
-NaN. Signaling NaNs are accepted as input; these operations quiet them without
-a language-level trap. Comparisons are nontrapping. Ordinary storage copies
-preserve bits, and unary negation changes only the sign bit. The sign and
-payload of a NaN produced by binary arithmetic or a format conversion are
-unspecified. No operation may rely on a particular generated NaN payload.
+NaN propagation distinguishes quiet and signaling NaNs. If an operation with
+no NaN operand produces NaN, its result is quiet NaN. If its NaN operands are
+all quiet NaNs, its result is quiet NaN. If any operand is a signaling NaN,
+the result remains a NaN but may be quiet or signaling. This latitude permits
+an implementation to preserve a signaling NaN when it eliminates an
+operation such as multiplication by one. Ryo does not expose IEEE exception
+flags or traps; in particular, signaling a language-visible invalid-operation
+exception is not required. Comparisons are nontrapping. Ordinary storage
+copies preserve bits, and unary negation changes only the sign bit. The sign
+and payload of a NaN produced by arithmetic or conversion are unspecified.
+No operation may rely on a particular generated NaN payload.
+
+An IEEE binary interchange NaN has an all-ones exponent and a nonzero
+fraction; a quiet NaN has the quiet bit in the most significant fraction
+position set. The software binary128 arithmetic currently chooses the positive
+canonical quiet NaN encoding `0x7fff8000000000000000000000000000`. This is a
+valid IEEE binary128 encoding; the language does not require other
+implementations or binary32/binary64 target arithmetic to use the same sign
+or payload. Choosing a signaling NaN result when a signaling NaN operand is
+present does not permit an invalid IEEE encoding: the exponent and fraction
+must still encode a NaN in the corresponding interchange format.
 
 Ryo exposes neither a mutable rounding mode nor floating-point exception flags.
 All optimization levels preserve the rules above. Reassociation, replacing

@@ -4,6 +4,10 @@ func add_f32(left f32, right f32) f32 {
     return left + right;
 }
 
+func divide_f32(left f32, right f32) f32 {
+    return left / right;
+}
+
 func divide_f64(left f64, right f64) f64 {
     return left / right;
 }
@@ -16,8 +20,94 @@ func divide_f128(left f128, right f128) f128 {
     return left / right;
 }
 
+func f32_from_bits(bits u32) f32 {
+    return *ptr_cast[*f32](&bits);
+}
+
+func f32_bits(value f32) u32 {
+    return *ptr_cast[*u32](&value);
+}
+
+func f32_is_quiet_nan(value f32) bool {
+    bits := f32_bits(value);
+    return (bits & 0x7f800000) == 0x7f800000 && (bits & 0x00400000) != 0;
+}
+
+func f64_from_bits(bits u64) f64 {
+    return *ptr_cast[*f64](&bits);
+}
+
+func f64_bits(value f64) u64 {
+    return *ptr_cast[*u64](&value);
+}
+
+func f64_is_quiet_nan(value f64) bool {
+    bits := f64_bits(value);
+    return (bits & 0x7ff0000000000000) == 0x7ff0000000000000
+        && (bits & 0x0008000000000000) != 0;
+}
+
 func add_f128(left f128, right f128) f128 {
     return left + right;
+}
+
+test "NaN operations distinguish quieting guarantees from signaling NaN latitude" {
+    invalid_f32 := divide_f32(f32(0), f32(0));
+    testing.expect(f32_is_quiet_nan(invalid_f32));
+    qnan_f32 := f32_from_bits(0x7fc00001);
+    testing.expect(f32_is_quiet_nan(qnan_f32 * f32(1)));
+    snan_f32 := f32_from_bits(0x7f800001);
+    snan_result_f32 := snan_f32 * f32(1);
+    testing.expect(snan_result_f32 != snan_result_f32);
+
+    invalid_f64 := divide_f64(f64(0), f64(0));
+    testing.expect(f64_is_quiet_nan(invalid_f64));
+    qnan_f64 := f64_from_bits(0x7ff8000000000001);
+    testing.expect(f64_is_quiet_nan(qnan_f64 * f64(1)));
+    snan_f64 := f64_from_bits(0x7ff0000000000001);
+    snan_result_f64 := snan_f64 * f64(1);
+    testing.expect(snan_result_f64 != snan_result_f64);
+}
+
+test "negative zero is an IEEE addition identity" {
+    negative_zero_f32 := -f32(0);
+    testing.expect_eq(f32(1.5), add_f32(f32(1.5), negative_zero_f32));
+    testing.expect_eq(f32(-3.5), add_f32(f32(-3.5), negative_zero_f32));
+    testing.expect_eq(f32(1.0e-45), add_f32(f32(1.0e-45), negative_zero_f32));
+    testing.expect_eq(divide_f32(f32(-1), f32(0)),
+        divide_f32(f32(1), add_f32(negative_zero_f32, negative_zero_f32)));
+    testing.expect_eq(divide_f32(f32(1), f32(0)),
+        divide_f32(f32(1), add_f32(f32(0), negative_zero_f32)));
+    testing.expect_eq(divide_f32(f32(1), f32(0)),
+        add_f32(divide_f32(f32(1), f32(0)), negative_zero_f32));
+    testing.expect_eq(divide_f32(f32(-1), f32(0)),
+        add_f32(divide_f32(f32(-1), f32(0)), negative_zero_f32));
+
+    negative_zero_f64 := -f64(0);
+    testing.expect_eq(f64(1.5), f64(1.5) + negative_zero_f64);
+    testing.expect_eq(f64(-3.5), f64(-3.5) + negative_zero_f64);
+    testing.expect_eq(f64(1.0e-320), f64(1.0e-320) + negative_zero_f64);
+    testing.expect_eq(divide_f64(f64(-1), f64(0)),
+        divide_f64(f64(1), negative_zero_f64 + negative_zero_f64));
+    testing.expect_eq(divide_f64(f64(1), f64(0)),
+        divide_f64(f64(1), f64(0) + negative_zero_f64));
+    testing.expect_eq(divide_f64(f64(1), f64(0)),
+        divide_f64(f64(1), f64(0)) + negative_zero_f64);
+    testing.expect_eq(divide_f64(f64(-1), f64(0)),
+        divide_f64(f64(-1), f64(0)) + negative_zero_f64);
+
+    negative_zero_f128 := -f128(0);
+    testing.expect_eq(f128(1.5), add_f128(f128(1.5), negative_zero_f128));
+    testing.expect_eq(f128(-3.5), add_f128(f128(-3.5), negative_zero_f128));
+    testing.expect_eq(f128(1e-4950), add_f128(f128(1e-4950), negative_zero_f128));
+    testing.expect_eq(divide_f128(f128(-1), f128(0)),
+        divide_f128(f128(1), add_f128(negative_zero_f128, negative_zero_f128)));
+    testing.expect_eq(divide_f128(f128(1), f128(0)),
+        divide_f128(f128(1), add_f128(f128(0), negative_zero_f128)));
+    testing.expect_eq(divide_f128(f128(1), f128(0)),
+        add_f128(divide_f128(f128(1), f128(0)), negative_zero_f128));
+    testing.expect_eq(divide_f128(f128(-1), f128(0)),
+        add_f128(divide_f128(f128(-1), f128(0)), negative_zero_f128));
 }
 
 func widen_f64(value f64) f128 {

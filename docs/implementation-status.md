@@ -108,8 +108,10 @@ binary128.
 
 Tests cover typed arithmetic, NaNs and infinities, subnormals, signed zero,
 integer conversion boundaries, binary128 extremes, and exact floating-point
-output at optimization levels 0 and 3. The current test environment validates
-the host toolchain; cross-target native-call ABI and floating-point environment
+output at optimization levels 0 and 3. NaN tests check that invalid operations
+and quiet-NaN inputs produce quiet NaNs, while signaling-NaN inputs produce a
+NaN without requiring quieting. The current test environment validates the
+host toolchain; cross-target native-call ABI and floating-point environment
 behavior still require target-specific validation.
 
 No floating-point `Hash` instance, math library, parsing API, fused operation,
