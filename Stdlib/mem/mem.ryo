@@ -13,6 +13,7 @@ type HeapAlloc struct {}
 
 private extern func ryo_alloc(size usize, alignment usize) *u8;
 private extern func ryo_release(pointer *u8);
+private extern func ryo_memmove_bytes(destination *u8, source *const u8, byte_count usize);
 
 effect Alloc for HeapAlloc {
     func alloc(self HeapAlloc, size usize, alignment usize) *u8 {
@@ -59,4 +60,24 @@ func free[T](items []T) uses [Alloc] {
         return;
     }
     Alloc.free(ptr_cast[*u8](items.ptr));
+}
+
+// Copies min(destination.len, source.len) elements from `source` to
+// `destination` and returns that count. The slices may overlap. A zero count
+// or zero-sized T performs no memory access. This is a representation copy:
+// it does not allocate, call element-specific operations, or copy storage
+// referenced by pointers or slices. Both arguments must be valid slices; the
+// copied source prefix must be initialized and readable, the destination
+// prefix writable, and its byte size representable as `usize`.
+func copy[T](destination []T, source []const T) usize {
+    var count = destination.len;
+    if source.len < count {
+        count = source.len;
+    }
+    if count == 0 || sizeof(T) == 0 {
+        return count;
+    }
+    byte_count := count * sizeof(T);
+    ryo_memmove_bytes(ptr_cast[*u8](destination.ptr), ptr_cast[*const u8](source.ptr), byte_count);
+    return count;
 }

@@ -719,7 +719,7 @@ func count(limit i32) i32 {
 A new named type uses `Name(value)` for explicit construction from its
 underlying type, as specified in
 [Construction of new named types](semantic.md#construction-of-new-named-types).
-For example, `type String []const u8;` permits `String("hello")`.
+For example, `type ByteView []const u8;` permits `ByteView("hello")`.
 
 ```ryo
 type UserID i32;

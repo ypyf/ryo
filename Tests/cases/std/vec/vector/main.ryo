@@ -1,0 +1,135 @@
+import "std/mem";
+import "std/option";
+import "std/testing";
+import "std/vec";
+import { Result, Result.Ok, Result.Err } from "std/result";
+
+type Marker struct {}
+
+func unwrap[T](value Result[T, mem.AllocationError]) T {
+    switch value {
+    case Ok(item): return item;
+    case Err(_): panic();
+    }
+}
+
+func expect_overflow[T](value Result[T, mem.AllocationError]) {
+    switch value {
+    case Ok(_): testing.expect(false);
+    case Err(error):
+        if error case mem.AllocationError.Overflow { return; }
+        testing.expect(false);
+    }
+}
+
+test "Vec grows, mutates, pops, truncates, and clears" {
+    {
+        var values = vec.Vec[i32].new();
+        defer values.drop();
+        testing.expect(values.is_empty());
+        testing.expect_eq(0, values.len());
+        unwrap(values.reserve(3));
+        testing.expect(values.capacity() >= 3);
+        unwrap(values.push(10));
+        unwrap(values.push(20));
+        unwrap(values.reserve(8));
+        testing.expect_eq(10, values.as_slice()[0]);
+        testing.expect_eq(20, values.as_slice()[1]);
+        values.as_mut_slice()[0] = 11;
+        testing.expect_eq(11, values.as_slice()[0]);
+        testing.expect_eq(2, values.len());
+
+        popped := values.pop();
+        if popped case option.Option.Some(value) {
+            testing.expect_eq(20, value);
+        } else { testing.expect(false); }
+        if values.pop() case option.Option.Some(value) {
+            testing.expect_eq(11, value);
+        } else { testing.expect(false); }
+        if values.pop() case option.Option.None {} else { testing.expect(false); }
+
+        unwrap(values.push(1));
+        unwrap(values.push(2));
+        unwrap(values.push(3));
+        values.truncate(2);
+        testing.expect_eq(2, values.len());
+        testing.expect_eq(2, values.as_slice()[1]);
+        values.clear();
+        testing.expect(values.is_empty());
+        testing.expect(values.capacity() >= 3);
+    } with mem.HeapAlloc{};
+}
+
+test "Vec append handles source aliasing during growth" {
+    {
+        values := unwrap(vec.Vec[i32].from_slice(&[3]i32{4, 5, 6}));
+        defer values.drop();
+        source := values.as_slice();
+        unwrap(values.append(source));
+        testing.expect_eq(6, values.len());
+        expected := [6]i32{4, 5, 6, 4, 5, 6};
+        var index usize = 0;
+        while index < expected.len {
+            testing.expect_eq(expected[index], values.as_slice()[index]);
+            index += 1;
+        }
+
+        copy := unwrap(values.clone());
+        defer copy.drop();
+        testing.expect(copy.as_slice().ptr != values.as_slice().ptr);
+        copy.as_mut_slice()[0] = 99;
+        testing.expect_eq(4, values.as_slice()[0]);
+        testing.expect_eq(99, copy.as_slice()[0]);
+        unwrap(values.append([]const i32(nil, 0)));
+        testing.expect_eq(6, values.len());
+    } with mem.HeapAlloc{};
+}
+
+test "Vec append handles source aliasing within reserved capacity" {
+    {
+        values := unwrap(vec.Vec[i32].from_slice(&[3]i32{7, 8, 9}));
+        defer values.drop();
+        unwrap(values.reserve(8));
+        pointer := values.as_slice().ptr;
+        unwrap(values.append(values.as_slice()));
+        testing.expect(values.as_slice().ptr == pointer);
+        expected := [6]i32{7, 8, 9, 7, 8, 9};
+        var index usize = 0;
+        while index < expected.len {
+            testing.expect_eq(expected[index], values.as_slice()[index]);
+            index += 1;
+        }
+    } with mem.HeapAlloc{};
+}
+
+test "Vec handles zero-sized elements and allocation overflow" {
+    {
+        var markers = vec.Vec[Marker].new();
+        defer markers.drop();
+        unwrap(markers.push(Marker{}));
+        unwrap(markers.push(Marker{}));
+        testing.expect_eq(2, markers.len());
+        testing.expect(markers.as_slice().ptr == nil);
+        if markers.pop() case option.Option.Some(_) {} else { testing.expect(false); }
+        testing.expect_eq(1, markers.len());
+    } with mem.HeapAlloc{};
+
+    {
+        var values = vec.Vec[i32].new();
+        defer values.drop();
+        expect_overflow(values.reserve(~usize(0)));
+        testing.expect_eq(0, values.len());
+        testing.expect_eq(0, values.capacity());
+    } with mem.HeapAlloc{};
+}
+
+test "Vec construction from a slice copies its elements" {
+    {
+        source := [3]u8{1, 2, 3};
+        values := unwrap(vec.Vec[u8].from_slice(&source));
+        defer values.drop();
+        source[0] = 9;
+        testing.expect_eq(1, values.as_slice()[0]);
+        testing.expect_eq(3, values.capacity());
+    } with mem.HeapAlloc{};
+}

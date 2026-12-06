@@ -19,6 +19,7 @@ The runtime exports the following C ABI symbols:
 ```text
 ryo_alloc(byte_count: u64, alignment: u64) -> ptr
 ryo_release(pointer: ptr) -> ()
+ryo_memmove_bytes(destination: ptr, source: ptr, byte_count: u64) -> ()
 ryo_panic_abort() -> Never
 ryo_write_stdout(bytes: ptr, length: u64) -> bool
 ryo_time_unix_nanos() -> i64
@@ -35,6 +36,15 @@ in [External Functions](external-functions.md). The compiler also emits calls
 to these symbols for the corresponding checked language operations. A source
 declaration must match the native signature; it does not change the runtime
 contract or make it stable across compiler versions.
+
+The standard library uses a private external declaration for `ryo_memmove_bytes`.
+For a zero byte count it returns without accessing either pointer. For a nonzero
+count, the source and destination must each designate a valid byte range of that
+size. The ranges may overlap; the runtime delegates to the target C runtime's
+`memmove` implementation. The source-level [`std/mem.copy`](standard-library.md#stdmem)
+operation relies on its documented slice and size preconditions and supplies
+the byte count. This helper does not validate either range, allocate, inspect
+element types, or retain either pointer.
 
 The standard library HeapAlloc handler uses private external declarations for
 allocation and release. Its `usize` operands have the runtime's 64-bit width
