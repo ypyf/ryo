@@ -249,8 +249,20 @@ Those parameters are in scope throughout the instance header and method bodies.
 A resolved argument such as `i32` denotes that concrete type. For example,
 `instance I for Box[T] { ... }` covers the valid instantiations of `Box`, while
 `instance I for Box[i32] { ... }` covers one instantiation. These declarations
-overlap and cannot coexist. Constraints do not establish disjointness between
-otherwise overlapping instance declarations.
+overlap and cannot coexist. Coherence compares the resolved interface and target
+patterns together: if a single substitution can make both pairs identical, the
+declarations overlap. Generic constraints restrict which substitutions are
+valid, but they do not establish disjointness between otherwise overlapping
+patterns. The compiler does not use the currently declared set of implementations
+to prove that two patterns' constraints cannot both hold.
+This is a conservative rule: the compiler may reject declarations whose
+constraints in fact have no common satisfying instantiation, because it does not
+prove constraint disjointness during coherence checking.
+
+For example, `instance[T: Hash] Marker for Array[T]` overlaps
+`instance Marker for Array[User]` when `User` satisfies `Hash`; both select the
+same `Marker(Array[User])` instance. The declarations are rejected as a pair,
+even when their method bodies are never called.
 
 An explicit parameter list after `instance` binds type and constant parameters
 using the ordinary generic parameter rules:

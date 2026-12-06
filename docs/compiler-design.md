@@ -512,7 +512,12 @@ The parser retains each `instance I for T { ... }` header, including empty
 blocks. Its method declarations share that syntactic owner and use ordinary
 function syntax. Name binding establishes the header's explicit parameter scope, or inherits
 parameters from a named target when no parameter list is written; type checking resolves the interface and target types,
-authorization, overlap, and complete method signatures.
+authorization, overlap, and complete method signatures. Once all instance
+headers have been resolved and validated, the type checker runs a separate
+coherence pass over the complete instance table before checking prerequisites
+or implementation signatures. This prevents prerequisite lookup from observing
+an ambiguous table and makes overlap independent of declaration bodies or use
+sites.
 Header interface arguments bind `Self` to the resolved target before the
 canonical instance is registered, including for instances with empty bodies.
 
@@ -526,6 +531,12 @@ two patterns can unify. Generic bounds constrain valid arguments while the
 patterns determine overlap.
 Fully concrete instances and queries use canonical type equivalence directly
 for matching and overlap checks; they do not require an inference solver.
+Overlap is determined by joint unification of interface and target patterns;
+parameter constraints do not make otherwise unifiable patterns disjoint. The
+check is conservative and does not attempt to prove whether their bounds have a
+common satisfying type. It may therefore reject patterns whose constraints are
+in fact disjoint; missing implementations in the current compilation unit are
+not treated as proof of disjointness.
 
 Instance method tables index only directly declared methods. The checker
 substitutes embedded interfaces as prerequisite obligations and validates their

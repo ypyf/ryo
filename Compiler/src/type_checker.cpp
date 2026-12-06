@@ -198,6 +198,12 @@ TypeCheckResult TypeChecker::check()
     validate_declarations();
     if (!diagnostics_.empty())
         return TypeCheckResult { std::move(diagnostics_), { } };
+    validate_instance_headers();
+    if (!diagnostics_.empty())
+        return TypeCheckResult { std::move(diagnostics_), { } };
+    validate_instance_coherence();
+    if (!diagnostics_.empty())
+        return TypeCheckResult { std::move(diagnostics_), { } };
     validate_instances();
     collect_effect_implementations();
     validate_effect_implementations();
@@ -5217,7 +5223,7 @@ bool TypeChecker::instance_visible(const InterfaceInstance &instance) const
     return false;
 }
 
-void TypeChecker::validate_instances()
+void TypeChecker::validate_instance_headers()
 {
     for (std::size_t file = 0; file < files_.size(); ++file)
         for (const auto &syntax : files_[file].instances)
@@ -5266,9 +5272,27 @@ void TypeChecker::validate_instances()
                 "interface instance must be declared in the interface or target type definition "
                 "module",
                 instance.span);
+    }
+}
+
+void TypeChecker::validate_instance_coherence()
+{
+    for (std::size_t i = 0; i < symbols_.instances.entries.size(); ++i) {
+        const auto &instance = symbols_.instances.entries[i];
+        current_file_ = instance.file_index;
         for (std::size_t j = 0; j < i; ++j)
             if (symbols_.instances.overlaps(type_table_, i, j))
                 report(current_file_, "overlapping interface instances", instance.span);
+    }
+}
+
+void TypeChecker::validate_instances()
+{
+    for (std::size_t i = 0; i < symbols_.instances.entries.size(); ++i) {
+        const auto &instance = symbols_.instances.entries[i];
+        current_file_ = instance.file_index;
+        const auto interface = type_table_.records[instance.interface_type];
+        const auto target = type_table_.records[instance.target_type];
         for (const auto &prerequisite : interface_prerequisites(interface, target)) {
             std::unordered_set<std::string> active;
             if (!has_interface(target, prerequisite, active))
