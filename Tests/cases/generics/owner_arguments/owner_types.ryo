@@ -1,0 +1,3 @@
+type Marker[T] struct {}
+type Choice[T] enum { Some(T) }
+type ArrayBox[N: usize] struct { values [N]u8 }

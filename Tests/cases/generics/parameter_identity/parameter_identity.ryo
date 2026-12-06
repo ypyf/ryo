@@ -2,8 +2,8 @@ import "std/testing";
 type T struct { unrelated bool }
 type Box[T] struct { value T }
 type Wrapped[T] = Box[T];
-func Box[T].read(value *Self) T { return value.value; }
-func Box[T].make(value T) Self { return Self{value: value}; }
+func Box.read(value *Self) T { return value.value; }
+func Box.make(value T) Self { return Self{value: value}; }
 func identity[T](value T) T { return value; }
 func indirect[T](value *T) T { return identity(*value); }
 func shadow[i64](value i64) i64 { return value; }

@@ -599,6 +599,22 @@ HIRType TypeChecker::function_result_type(const FuncDecl &function) const
     return function.return_type.has_value() ? type_of(*function.return_type) : unit_type();
 }
 
+std::vector<std::string> TypeChecker::function_type_parameter_names(
+    const FuncDecl &function) const
+{
+    std::vector<std::string> result;
+    const auto &parameters = symbols_.parameters.at(&function);
+    const auto &scope = symbols_.scopes.at(&function);
+    result.reserve(parameters.size());
+    for (const auto parameter : parameters) {
+        const auto name = std::ranges::find_if(
+            scope, [&](const auto &entry) { return entry.second == parameter; });
+        if (name != scope.end())
+            result.push_back(name->first);
+    }
+    return result;
+}
+
 void TypeChecker::bind_type_syntax()
 {
     binding_syntax_ = true;
@@ -640,6 +656,33 @@ void TypeChecker::bind_type_syntax()
                 || (function_decl != nullptr && bool(function_decl->method_owner)))
                 parameters.emplace(self_type_name, symbols_.next++);
             symbols_.scopes.emplace(source, parameters);
+        }
+    }
+    for (std::size_t file = 0; file < files_.size(); ++file) {
+        for (const auto &top : files_[file].declarations) {
+            const auto *function = std::get_if<FuncDecl>(&top.value);
+            if (function == nullptr || !function->method_owner
+                || function->method_owner->interface)
+                continue;
+            const auto owner
+                = types_.find(local_symbol_key(function->method_owner->target.name, file));
+            if (owner == types_.end())
+                continue;
+            const auto &owner_parameters = symbols_.parameters.at(owner->second.declaration);
+            auto &function_parameters = symbols_.parameters.at(function);
+            auto &function_scope = symbols_.scopes.at(function);
+            for (std::size_t index = 0; index < owner_parameters.size(); ++index) {
+                const auto &name = owner->second.declaration->parameters[index];
+                if (const auto existing = function_scope.find(name);
+                    existing != function_scope.end() && existing->second != owner_parameters[index]) {
+                    report(file, "owner parameter conflicts with a method binding",
+                        function->method_owner->span);
+                    continue;
+                }
+                function_scope.insert_or_assign(name, owner_parameters[index]);
+            }
+            function_parameters.insert(function_parameters.begin(), owner_parameters.begin(),
+                owner_parameters.end());
         }
     }
     for (const auto &file : files_) {
@@ -734,24 +777,6 @@ void TypeChecker::bind_type_syntax()
                             active, classify);
                 }
             }
-        }
-    }
-    for (std::size_t file = 0; file < files_.size(); ++file) {
-        for (const auto &top : files_[file].declarations) {
-            if (std::holds_alternative<ConstDecl>(top.value))
-                continue;
-            const auto *function = std::get_if<FuncDecl>(&top.value);
-            if (!function || !function->method_owner || function->method_owner->interface)
-                continue;
-            const auto owner
-                = types_.find(local_symbol_key(function->method_owner->target.name, file));
-            if (owner == types_.end())
-                continue;
-            const auto &owner_ids = symbols_.parameters.at(owner->second.declaration);
-            const auto &ids = symbols_.parameters.at(function);
-            for (std::size_t index = 0; index < std::min(ids.size(), owner_ids.size()); ++index)
-                symbols_.generic_parameters[ids[index]].kind
-                    = symbols_.generic_parameters.at(owner_ids[index]).kind;
         }
     }
     for (const auto &file : files_) {
@@ -1149,8 +1174,29 @@ void TypeChecker::bind_type_syntax()
                 if (bool(function->method_owner)) {
                     bind(function->method_owner->target, bind);
                     owner = type_of(function->method_owner->target);
-                    if (function->method_owner->interface)
+                    if (function->method_owner->interface) {
                         bind(*function->method_owner->interface, bind);
+                    } else if (const auto *declaration = declaration_for(*owner)) {
+                        for (const auto parameter : symbols_.parameters.at(declaration)) {
+                            const auto &generic
+                                = symbols_.generic_parameters.at(parameter);
+                            if (generic.kind == GenericParameter::Kind::Type) {
+                                HIRType argument;
+                                argument.parameter = parameter;
+                                owner->arguments.emplace_back(
+                                    type_table_.intern(std::move(argument)));
+                            } else {
+                                auto argument = ConstantExpression::parameter_value(parameter);
+                                if (generic.kind == GenericParameter::Kind::Integer
+                                    && generic.constraint)
+                                    argument.integer_type = constant_integer_type(
+                                        type_table_.records[*generic.constraint]);
+                                owner->arguments.emplace_back(std::move(argument));
+                            }
+                        }
+                        facts_.checked_type_expressions.insert_or_assign(
+                            &function->method_owner->target, type_table_.intern(*owner));
+                    }
                 }
                 if (function->effect_owner) {
                     bind(function->effect_owner->target, bind);
@@ -2145,7 +2191,7 @@ void TypeChecker::validate_type_decl(const TypeDecl &type, std::size_t file_inde
 void TypeChecker::validate_func_decl(const FuncDecl &function, std::size_t file_index)
 {
     std::unordered_set<std::string> names;
-    const auto generic_parameters = function.generic_parameters;
+    const auto generic_parameters = function_type_parameter_names(function);
     const std::unordered_set<std::string> unique_generic_parameters(
         function.generic_parameters.begin(), function.generic_parameters.end());
     if (unique_generic_parameters.size() != function.generic_parameters.size())
@@ -2821,7 +2867,9 @@ void TypeChecker::check_statement(const Stmt &statement)
                 report(current_file_, "inferred array length requires an initializer",
                     statement.declared_type->span);
             } else if (declared.has_value()) {
-                validate_type(*declared, current_file_, current_function_->generic_parameters);
+                validate_type(
+                    *declared, current_file_,
+                    function_type_parameter_names(*current_function_));
                 add_local(statement.name, *declared);
             }
             break;
@@ -6169,7 +6217,7 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
             resolved = bind_self(resolved, type_of(*current_function_->owner_target()));
         validate_type(resolved, current_file_,
             current_function_ == nullptr ? std::vector<std::string> { }
-                                         : current_function_->generic_parameters);
+                                         : function_type_parameter_names(*current_function_));
         facts_.expression_generic_arguments[&expression]
             = { GenericArgument { type_table_.intern(resolved) } };
         const auto usize = types_.find("usize");
@@ -6414,7 +6462,7 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
                 owner_type.span = base.span;
                 validate_type(owner_type, current_file_,
                     current_function_ == nullptr ? std::vector<std::string> { }
-                                                 : current_function_->generic_parameters);
+                                                 : function_type_parameter_names(*current_function_));
                 const auto method = methods_.find(member_key(owner_type, callee.value));
                 if (method != methods_.end()) {
                     if (method->second.declaration->is_private
@@ -6894,7 +6942,7 @@ std::optional<std::vector<GenericArgument>> TypeChecker::infer_function_argument
             if (argument.is_type())
                 validate_type(type_table_.records[argument.type_id()], current_file_,
                     current_function_ == nullptr ? std::vector<std::string> { }
-                                                 : current_function_->generic_parameters);
+                                                 : function_type_parameter_names(*current_function_));
         auto normalized = explicit_arguments;
         for (auto &argument : normalized) {
             if (!argument.is_type())

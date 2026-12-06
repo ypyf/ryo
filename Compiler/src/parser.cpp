@@ -775,51 +775,11 @@ private:
         if (!name.has_value()) {
             return std::nullopt;
         }
-        std::vector<GenericArgumentSyntax> owner_arguments;
-        if (!external && at("[")) {
-            std::size_t depth = 0;
-            std::size_t close = position_;
-            for (; close < tokens_.size(); ++close) {
-                if (tokens_[close].lexeme == "[")
-                    ++depth;
-                else if (tokens_[close].lexeme == "]" && --depth == 0)
-                    break;
-            }
-            if (close + 1 < tokens_.size() && tokens_[close + 1].lexeme == ".") {
-                consume("[");
-                if (at("]")) {
-                    report("method owner type parameters cannot be empty");
-                    return std::nullopt;
-                }
-                while (!at("]") && !at_end()) {
-                    auto argument = parse_generic_argument();
-                    if (!argument.has_value())
-                        return std::nullopt;
-                    owner_arguments.push_back(std::move(*argument));
-                    if (!consume(","))
-                        break;
-                }
-                if (!expect("]"))
-                    return std::nullopt;
-            }
-        }
         if (!external && consume(".")) {
             TypeExpr owner;
             owner.kind = TypeExpr::Kind::Named;
             owner.name = std::move(*name);
-            owner.generic_arguments = std::move(owner_arguments);
             owner.span = span_from(start);
-            for (const auto &argument : owner.generic_arguments) {
-                if (!argument.type || argument.type->kind != TypeExpr::Kind::Named
-                    || !argument.type->generic_arguments.empty()
-                    || argument.type->name.find('.') != std::string::npos) {
-                    report("method owner type arguments must be parameter names");
-                    return std::nullopt;
-                }
-                declaration.generic_parameters.push_back(argument.type->name);
-                declaration.parameter_spans.push_back(argument.span);
-                declaration.parameter_constraints.push_back(std::nullopt);
-            }
             declaration.method_owner = std::make_shared<MethodOwnerSyntax>(
                 MethodOwnerSyntax { std::move(owner), std::nullopt, { }, { }, span_from(start) });
             name = take_name(true);

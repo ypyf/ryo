@@ -289,7 +289,7 @@ extern_func_decl ::= "extern" "func" identifier "(" [ parameter_list ] ")"
 method_decl     ::= "func" method_owner "." identifier
                     "(" [ parameter_list ] ")" [ return_type ]
                     [ "uses" effect_set ] block
-method_owner    ::= identifier [ "[" identifier { "," identifier } [ "," ] "]" ]
+method_owner    ::= identifier
 instance_decl   ::= "instance" [ type_params ] named_type "for" type_expr
                     "{" { instance_method } "}"
 instance_method ::= [ "private" ] "func" identifier [ type_params ]
@@ -334,16 +334,14 @@ both the interface and target type may use module qualification. The target
 names the implementation owner; member parameters explicitly declare value
 or pointer receivers.
 
-A Type-owned method on a parameterized type binds one identifier per owner
-parameter, in order, as in `func Box[T].get(...)`. The identifiers bind the
-owner's declared parameters positionally and inherit each parameter's kind;
-they may therefore name an integer or Boolean constant parameter as well as a
-type parameter. They are available in the method signature and body, and are
-not a second list of method type parameters. Type-owned methods use the
-owner binding list; Interface-instance methods may declare an additional
-method parameter list after the method name. The method has ordinary explicit
-parameters. In both method forms, `self` is an ordinary parameter name and
-its type is written explicitly. In an implementation, `Self` denotes the
+A Type-owned method on a parameterized type is written without repeating the
+owner's parameters, as in `func Box.get(...)`. The owner's declared type,
+integer, and Boolean parameters are available by name in the method signature
+and body; they are not additional method type parameters. Interface-instance
+methods may declare their own method parameter list after the method name. The
+method has ordinary explicit parameters. In both method forms, `self` is an
+ordinary parameter name and its type is written explicitly. In an
+implementation, `Self` denotes the
 resolved owner type; the interface declaration's receiver shorthands
 are available only in interface specifications. Methods can be called as
 `Owner.method(args)` or `value.method(args)`. The value form is a contextual
@@ -432,7 +430,7 @@ arguments on the owner, while a value call obtains them from the base type:
 ```ryo
 type Marker[T] struct {}
 
-func Marker[U].identity(value U) U {
+func Marker.identity(value T) T {
     return value;
 }
 
