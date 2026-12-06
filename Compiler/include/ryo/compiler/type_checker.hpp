@@ -160,6 +160,8 @@ private:
     using MemberKey = std::pair<SymbolId, std::string>;
     [[nodiscard]] MemberKey member_key(const HIRType &receiver, std::string_view name) const;
     void collect_methods();
+    void validate_instance_headers();
+    void validate_instance_coherence();
     void validate_instances();
     bool receiver_needs_address(const HIRType &parameter, const HIRType &argument, bool location);
     void collect_effect_implementations();

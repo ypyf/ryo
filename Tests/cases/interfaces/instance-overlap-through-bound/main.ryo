@@ -1,0 +1,13 @@
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "overlapping interface instances"
+type Hash interface {}
+type Marker interface {}
+type User struct {}
+type Array[T] struct { value T }
+
+instance Hash for User {}
+instance[T: Hash] Marker for Array[T] {}
+instance Marker for Array[User] {}
+
+test "bounded generic and concrete instances overlap" {}
