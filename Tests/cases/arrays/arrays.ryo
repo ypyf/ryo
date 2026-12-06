@@ -76,7 +76,7 @@ test "nested arrays copy elements and compare by value" {
 }
 
 type ArrayBox[N: usize, T] struct { values [N]T }
-func ArrayBox[N, T].size(self Self) usize { return N; }
+func ArrayBox.size(self Self) usize { return N; }
 type ArrayFlag[B: bool] struct {}
 func flag_value[B: bool](value ArrayFlag[B]) bool { return B; }
 type ArrayChoice[N: usize, T] enum { Some([N]T), None }

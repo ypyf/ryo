@@ -148,21 +148,21 @@ type Vec[T] struct {
     private cap usize,
 }
 
-func Vec[T].new() Self;
-func Vec[T].from_slice(items []const T) result.Result[Self, mem.AllocationError] uses [mem.Alloc];
-func Vec[T].len(self Self) usize;
-func Vec[T].capacity(self Self) usize;
-func Vec[T].is_empty(self Self) bool;
-func Vec[T].as_slice(self Self) []const T;
-func Vec[T].as_mut_slice(self *Self) []T;
-func Vec[T].reserve(self *Self, additional usize) result.Result[(), mem.AllocationError] uses [mem.Alloc];
-func Vec[T].append(self *Self, items []const T) result.Result[(), mem.AllocationError] uses [mem.Alloc];
-func Vec[T].push(self *Self, value T) result.Result[(), mem.AllocationError] uses [mem.Alloc];
-func Vec[T].pop(self *Self) option.Option[T];
-func Vec[T].truncate(self *Self, new_len usize);
-func Vec[T].clear(self *Self);
-func Vec[T].clone(self Self) result.Result[Self, mem.AllocationError] uses [mem.Alloc];
-func Vec[T].drop(self *Self) uses [mem.Alloc];
+func Vec.new() Self;
+func Vec.from_slice(items []const T) result.Result[Self, mem.AllocationError] uses [mem.Alloc];
+func Vec.len(self Self) usize;
+func Vec.capacity(self Self) usize;
+func Vec.is_empty(self Self) bool;
+func Vec.as_slice(self Self) []const T;
+func Vec.as_mut_slice(self *Self) []T;
+func Vec.reserve(self *Self, additional usize) result.Result[(), mem.AllocationError] uses [mem.Alloc];
+func Vec.append(self *Self, items []const T) result.Result[(), mem.AllocationError] uses [mem.Alloc];
+func Vec.push(self *Self, value T) result.Result[(), mem.AllocationError] uses [mem.Alloc];
+func Vec.pop(self *Self) option.Option[T];
+func Vec.truncate(self *Self, new_len usize);
+func Vec.clear(self *Self);
+func Vec.clone(self Self) result.Result[Self, mem.AllocationError] uses [mem.Alloc];
+func Vec.drop(self *Self) uses [mem.Alloc];
 ```
 
 `Vec[T]` owns a manually managed allocation described by `ptr`, `len`, and

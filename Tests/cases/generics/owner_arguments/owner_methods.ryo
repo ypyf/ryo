@@ -1,0 +1,6 @@
+func Marker.identity(value T) T {
+    var copied T = value;
+    return copied;
+}
+func Choice.tag(self Choice[T]) i64 { return 3; }
+func ArrayBox.size(self Self) usize { return N; }

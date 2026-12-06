@@ -8,11 +8,11 @@ type Vec[T] struct {
     private cap usize,
 }
 
-func Vec[T].new() Self {
+func Vec.new() Self {
     return Self{data: nil, length: 0, cap: 0};
 }
 
-func Vec[T].from_slice(items []const T) Result[Self, mem.AllocationError] uses [mem.Alloc] {
+func Vec.from_slice(items []const T) Result[Self, mem.AllocationError] uses [mem.Alloc] {
     switch mem.alloc[T](items.len) {
     case Ok(buffer):
         mem.copy[T](buffer, items);
@@ -22,27 +22,27 @@ func Vec[T].from_slice(items []const T) Result[Self, mem.AllocationError] uses [
     }
 }
 
-func Vec[T].len(self Self) usize {
+func Vec.len(self Self) usize {
     return self.length;
 }
 
-func Vec[T].capacity(self Self) usize {
+func Vec.capacity(self Self) usize {
     return self.cap;
 }
 
-func Vec[T].is_empty(self Self) bool {
+func Vec.is_empty(self Self) bool {
     return self.length == 0;
 }
 
-func Vec[T].as_slice(self Self) []const T {
+func Vec.as_slice(self Self) []const T {
     return []const T(self.data, self.length);
 }
 
-func Vec[T].as_mut_slice(self *Self) []T {
+func Vec.as_mut_slice(self *Self) []T {
     return []T(self.data, self.length);
 }
 
-private func Vec[T].ensure_capacity_and_append(self *Self, required usize, appended []const T) Result[(), mem.AllocationError] uses [mem.Alloc] {
+private func Vec.ensure_capacity_and_append(self *Self, required usize, appended []const T) Result[(), mem.AllocationError] uses [mem.Alloc] {
     if required <= self.cap {
         if appended.len > 0 {
             storage := []T(self.data, self.cap);
@@ -80,21 +80,21 @@ private func Vec[T].ensure_capacity_and_append(self *Self, required usize, appen
     }
 }
 
-func Vec[T].reserve(self *Self, additional usize) Result[(), mem.AllocationError] uses [mem.Alloc] {
+func Vec.reserve(self *Self, additional usize) Result[(), mem.AllocationError] uses [mem.Alloc] {
     if additional > ~usize(0) - self.length {
         return Err(mem.AllocationError.Overflow);
     }
     return Vec[T].ensure_capacity_and_append(self, self.length + additional, []const T(nil, 0));
 }
 
-func Vec[T].append(self *Self, items []const T) Result[(), mem.AllocationError] uses [mem.Alloc] {
+func Vec.append(self *Self, items []const T) Result[(), mem.AllocationError] uses [mem.Alloc] {
     if items.len > ~usize(0) - self.length {
         return Err(mem.AllocationError.Overflow);
     }
     return Vec[T].ensure_capacity_and_append(self, self.length + items.len, items);
 }
 
-func Vec[T].push(self *Self, value T) Result[(), mem.AllocationError] uses [mem.Alloc] {
+func Vec.push(self *Self, value T) Result[(), mem.AllocationError] uses [mem.Alloc] {
     switch Vec[T].reserve(self, 1) {
     case Err(error):
         return Err(error);
@@ -106,7 +106,7 @@ func Vec[T].push(self *Self, value T) Result[(), mem.AllocationError] uses [mem.
     }
 }
 
-func Vec[T].pop(self *Self) Option[T] {
+func Vec.pop(self *Self) Option[T] {
     if self.length == 0 {
         return None;
     }
@@ -115,21 +115,21 @@ func Vec[T].pop(self *Self) Option[T] {
     return Some(items[self.length]);
 }
 
-func Vec[T].truncate(self *Self, new_len usize) {
+func Vec.truncate(self *Self, new_len usize) {
     if new_len < self.length {
         self.length = new_len;
     }
 }
 
-func Vec[T].clear(self *Self) {
+func Vec.clear(self *Self) {
     self.length = 0;
 }
 
-func Vec[T].clone(self Self) Result[Self, mem.AllocationError] uses [mem.Alloc] {
+func Vec.clone(self Self) Result[Self, mem.AllocationError] uses [mem.Alloc] {
     return Vec[T].from_slice(self.as_slice());
 }
 
-func Vec[T].drop(self *Self) uses [mem.Alloc] {
+func Vec.drop(self *Self) uses [mem.Alloc] {
     if self.cap > 0 && sizeof(T) > 0 {
         mem.Alloc.free(ptr_cast[*u8](self.data));
     }

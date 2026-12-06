@@ -3,9 +3,9 @@ import "std/testing";
 type Left[T] struct { value T }
 type Right[T] struct { value T }
 type Empty[T] struct {}
-func Left[T].make(value T) Self { return Self{value: value}; }
-func Right[T].make(value T) Self { return Self{value: value}; }
-func Empty[T].make() Self { return Self{}; }
+func Left.make(value T) Self { return Self{value: value}; }
+func Right.make(value T) Self { return Self{value: value}; }
+func Empty.make() Self { return Self{}; }
 test "generic structure construction retains field declaration identity" {
     left := Left[i64].make(10);
     right := Right[i64].make(20);

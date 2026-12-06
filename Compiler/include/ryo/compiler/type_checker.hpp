@@ -58,6 +58,8 @@ private:
     SemanticMethod method_type(const InterfaceMethod &method) const;
     [[nodiscard]] HIRType operation_result_type(const InterfaceMethod &operation) const;
     [[nodiscard]] HIRType function_result_type(const FuncDecl &function) const;
+    [[nodiscard]] std::vector<std::string> function_type_parameter_names(
+        const FuncDecl &function) const;
 
     struct EnumPatternInfo {
         const VariantDecl *variant = nullptr;

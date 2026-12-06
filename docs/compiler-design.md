@@ -49,7 +49,12 @@ checked result type, so call inference and control-flow analysis use the same
 type representation as other non-completing expressions.
 An omitted callable result is represented as the canonical unit type. The
 parser rejects an explicitly written unit type in a result position; unit
-remains valid in other type positions.
+remains valid in other type positions. A Type-owned method's AST retains its
+written owner name without type arguments. Type checking resolves that name to
+the owner declaration, makes its generic parameters available in the method's
+semantic scope, and records the instantiated symbolic owner type in checked
+facts. This works across source files of the same module and does not alter the
+syntax tree or add method-level generic parameters.
 
 Calls whose callee is written as an explicit type expression use the same
 `Call` AST shape as other calls, with a `TypeConstructor` callee node. A named

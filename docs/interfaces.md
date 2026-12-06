@@ -289,14 +289,13 @@ including its pointer or slice qualification. It is also available in the
 header's interface arguments: `instance Eq[Self] for T` is equivalent to
 `instance Eq[T] for T`.
 
-For a parameterized Type-owned owner `Box[T]`, a declaration such as
-`func Box[U].get(self Box[U]) U` binds `U` to the owner's parameter by
-position. This binding list has the same length and parameter kinds as the
-owner's complete parameter list, including integer and Boolean constant
-parameters. The method has no additional generic parameter list. A call to
-`Box[i64].get(...)` substitutes `i64` for `U`; a value call obtains the same
-substitution from the base type. The concrete owner arguments must satisfy the
-owner's constraints and constant-parameter requirements.
+For a parameterized Type-owned owner `Box[T]`, write a declaration as
+`func Box.get(self Box[T]) T`. The owner's type and constant parameters are
+available by name in the method signature and body; do not repeat them after
+`Box`. A call to `Box[i64].get(...)` substitutes `i64` for `T`, while a value
+call obtains the same substitution from the base type. Concrete owner
+arguments must satisfy the owner's constraints and constant-parameter
+requirements.
 
 Method implementations use ordinary explicit parameters in both owner forms.
 The `self` name has no implicit type. For example, an implementation for
