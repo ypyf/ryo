@@ -35,22 +35,161 @@ The declaration is `option.Option`; its variants are
 `option.Option.Some(value)` and `option.Option.None`. Programs may declare a
 separate type with another name, but that type is not the standard `Option`.
 
+## `std/string`
+
+This module exports `String`, a byte string with explicitly allocated storage:
+
+```ryo
+type String struct { private storage vec.Vec[u8] }
+
+type StringError enum {
+    AllocationOverflow,
+    InvalidRange,
+    InvalidUtf8,
+    NotFound,
+}
+
+func String.empty() Self;
+func String.from_slice(bytes []const u8) result.Result[Self, StringError] uses [mem.Alloc];
+func String.clone(self Self) result.Result[Self, StringError] uses [mem.Alloc];
+func String.drop(self *Self) uses [mem.Alloc];
+func String.as_bytes(self Self) []const u8;
+func String.len(self Self) usize;
+func String.is_empty(self Self) bool;
+func String.byte_at(self Self, index usize) option.Option[u8];
+func String.append(self *Self, suffix []const u8) result.Result[(), StringError] uses [mem.Alloc];
+func String.clear(self *Self);
+func String.starts_with(self Self, prefix Self) bool;
+func String.ends_with(self Self, suffix Self) bool;
+func String.index_of(self Self, needle Self) option.Option[usize];
+func String.contains(self Self, needle Self) bool;
+func String.substring(self Self, start usize, end usize) result.Result[Self, StringError] uses [mem.Alloc];
+func String.strip_prefix(self Self, prefix Self) result.Result[Self, StringError] uses [mem.Alloc];
+func String.strip_suffix(self Self, suffix Self) result.Result[Self, StringError] uses [mem.Alloc];
+func String.compare(self Self, other Self) i32;
+func String.is_ascii(self Self) bool;
+func String.chars(self Self) result.Result[[]u32, StringError] uses [mem.Alloc];
+```
+
+`String.empty()` creates an empty string without allocating. `from_slice`
+validates UTF-8 and copies the bytes into independent storage; `clone` makes
+another independent copy. Both allocate exactly the byte length when nonempty.
+NUL is permitted and no NUL terminator is added. `from_slice` returns
+`InvalidUtf8` for malformed UTF-8. `len()` returns the byte length.
+
+`append` validates and copies a UTF-8 suffix after the existing bytes, reusing
+capacity when possible and growing geometrically otherwise. An empty suffix is
+a no-op.
+Appending the string's own byte view, or a subview of its initialized bytes,
+is supported, including when growth reallocates storage. A size overflow
+returns `InvalidUtf8` or `AllocationOverflow` without modifying the string.
+`clear` sets the length to zero while retaining capacity. `drop` releases the allocation and
+resets that particular descriptor to the empty state; calling it again on that
+reset descriptor is a no-op. Allocation and release follow
+[Allocation](allocation.md), including allocator identity and failure behavior.
+
+Owning storage is a library contract, not a new language ownership rule.
+Ordinary assignment and parameter passing shallow-copy the descriptor; they
+neither duplicate bytes nor transfer or invalidate the source. Callers must
+release each allocation exactly once and use `clone` for an independent owner.
+A descriptor copy must not be used after the allocation is freed or replaced by
+growth. Mutation through one descriptor does not update another descriptor's
+length or capacity. Reassigning a live owning descriptor does not free its
+previous allocation. All allocation and release operations must use the same
+underlying allocator; the string stores no allocator identity. There is no
+implicit destructor, reference count, or release on scope exit; callers can
+register `defer text.drop()` explicitly.
+
+`as_bytes()` returns a read-only view of the current contents. It does not
+allocate or extend the storage lifetime. In-place changes can be observed
+through existing views, while reallocation or release invalidates them. Normal
+slice and pointer validity rules apply. `byte_at` returns `Option.None` for an
+out-of-range index. Prefix, suffix, search, and comparison operations use bytes;
+`index_of` returns the first matching byte offset, or `Option.None`. The empty
+string matches at offset zero and is a prefix and suffix of every string.
+`compare` returns `-1`, `0`, or `1` in lexicographic unsigned-byte order, with
+proper prefixes ordered first. `is_ascii` returns true exactly when every byte
+is at most `0x7f`, including for the empty string.
+
+`substring(start, end)` copies the half-open byte range into a new owning
+string; it returns `InvalidRange` unless `start <= end <= len()`, and
+`InvalidUtf8` if either endpoint splits an encoded scalar. Empty ranges
+allocate nothing. `strip_prefix` and `strip_suffix` remove one matching prefix
+or suffix and return an independent copy of the remainder, or `NotFound` on a
+mismatch. These operations use byte boundaries, which need not be UTF-8 scalar
+boundaries.
+
+`String` maintains valid UTF-8 through its constructors and mutation methods.
+`chars()` decodes it into a newly allocated slice of Unicode scalar values
+(`[]u32`). Its elements are code points, not grapheme clusters. It performs no
+normalization. The decoder rejects stray continuation bytes, truncated
+sequences, overlong encodings, surrogate values, and values above U+10FFFF;
+malformed storage is not constructible through the safe API. Valid input is
+counted before allocating exactly the required number of `u32` elements; size overflow returns
+`AllocationOverflow`. Empty input returns an empty slice without allocation.
+The result is independent of the string; the caller releases it with
+`mem.free` using the allocator that produced it. It is not a view or cast of the
+UTF-8 bytes.
+
+`String` implements `ops.Eq[String]` by comparing byte contents and
+`hash.Hash` using the same length-prefixed byte sequence as `[]const u8`.
+Equal strings therefore hash identically, independently of their addresses or
+capacities. Comparisons and hashing do not allocate and require no `Alloc`
+handler.
+
 ## `std/vec`
 
 This module exports `Vec[T]`:
 
 ```ryo
 type Vec[T] struct {
-    ptr *T,
-    len usize,
-    cap usize,
+    private data *T,
+    private length usize,
+    private cap usize,
 }
+
+func Vec[T].new() Self;
+func Vec[T].from_slice(items []const T) result.Result[Self, mem.AllocationError] uses [mem.Alloc];
+func Vec[T].len(self Self) usize;
+func Vec[T].capacity(self Self) usize;
+func Vec[T].is_empty(self Self) bool;
+func Vec[T].as_slice(self Self) []const T;
+func Vec[T].as_mut_slice(self *Self) []T;
+func Vec[T].reserve(self *Self, additional usize) result.Result[(), mem.AllocationError] uses [mem.Alloc];
+func Vec[T].append(self *Self, items []const T) result.Result[(), mem.AllocationError] uses [mem.Alloc];
+func Vec[T].push(self *Self, value T) result.Result[(), mem.AllocationError] uses [mem.Alloc];
+func Vec[T].pop(self *Self) option.Option[T];
+func Vec[T].truncate(self *Self, new_len usize);
+func Vec[T].clear(self *Self);
+func Vec[T].clone(self Self) result.Result[Self, mem.AllocationError] uses [mem.Alloc];
+func Vec[T].drop(self *Self) uses [mem.Alloc];
 ```
 
-`Vec[T]` is an ordinary library structure with `ptr *T`, `len usize`, and
-`cap usize` fields. Its value and pointer behavior follow the ordinary
-structure and pointer rules. No constructors, methods, or implicit conversions
-are defined for it here.
+`Vec[T]` owns a manually managed allocation described by `ptr`, `len`, and
+`cap`. `new` is empty and allocation-free. `from_slice` and `clone` copy
+elements into independent storage using `mem.copy`. `as_slice` and `as_mut_slice` expose only
+the initialized prefix. `reserve(n)` ensures capacity for at least `len + n`
+elements, growing geometrically when needed. `push` adds one value; `append`
+copies all supplied values; `pop` removes and returns the last value, or
+`Option.None` when empty. `truncate` lowers the length when requested, and
+`clear` sets the length to zero while retaining capacity. These operations do
+not run destructors for truncated elements.
+
+`append` supports a source slice that aliases the vector, including when growth
+reallocates: it copies the old elements and appended elements before releasing
+the old allocation. `reserve`, `push`, `append`, `from_slice`, and `clone`
+return `mem.AllocationError.Overflow` when size arithmetic or the typed
+allocation count cannot be represented.
+Zero-sized element vectors track logical length and capacity without allocating
+storage. `drop` releases nonzero-sized backing storage and resets that
+descriptor to the empty state.
+
+As with `String`, this is a library resource contract, not compiler-enforced
+ownership. Copying a `Vec` copies its descriptor and aliases its allocation;
+use `clone` for independent storage. The caller must release each allocation
+exactly once, must not use descriptor copies after storage is released or
+reallocated, and must use the same underlying `Alloc` instance for growth and
+release. No automatic destructor or implicit allocation is provided.
 
 ## `std/ops`
 
@@ -215,7 +354,7 @@ provide neither unique seeds nor cryptographic entropy.
 ## `std/mem`
 
 This module exports the byte-level `Alloc` effect, the `HeapAlloc` handler
-type, the `AllocationError` enum, and the generic `alloc` and `free`
+type, the `AllocationError` enum, and the generic `alloc`, `free`, and `copy`
 functions:
 
 ```ryo
@@ -230,7 +369,18 @@ type AllocationError enum {
 
 func alloc[T](count usize) result.Result[[]T, AllocationError] uses [Alloc];
 func free[T](items []T) uses [Alloc];
+func copy[T](destination []T, source []const T) usize;
 ```
+
+`copy` transfers the common prefix of the source and destination slices and
+returns the number of elements copied. It supports overlapping regions, copies
+the ordinary value representation of each element, and does not allocate or
+require an `Alloc` handler. A zero-sized element type and an empty common prefix
+perform no memory access. The source elements and writable destination range
+must be valid, and the byte size of the copied prefix must be representable;
+the ordinary slice validity rules apply. The operation uses the Runtime's
+target-provided bulk move implementation, which can be optimized for the
+selected architecture. It makes no fixed throughput guarantee.
 
 `HeapAlloc` values provide the process-wide default heap allocator through
 the explicit `Alloc` implementation for that type. Allocation sizes, alignment,

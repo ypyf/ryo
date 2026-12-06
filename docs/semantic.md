@@ -637,19 +637,19 @@ primitive type exposes the represented value, as in `i32(user_id)`. This does
 not permit implicit conversion at assignments, arguments, or returns.
 
 ```ryo
-type String []const u8;
+type ByteView []const u8;
 
-text := String("hello");
+text := ByteView("hello");
 var bytes []const u8 = "hello";
-other := String(bytes);
-var explicit String = String("hello");
-// var invalid String = "hello"; // no implicit conversion to String
+other := ByteView(bytes);
+var explicit ByteView = ByteView("hello");
+// var invalid ByteView = "hello"; // no implicit conversion to ByteView
 ```
 
 Constructing a named slice type preserves the slice's data pointer and length.
 It does not copy the referenced bytes, allocate storage, or extend their
-lifetime. `String` above is a distinct type with a read-only byte-slice
-representation, not an owning string buffer.
+lifetime. `ByteView` above is a distinct type with a read-only byte-slice
+representation; this example is not the owning `std/string.String` type.
 
 ### Call compatibility
 

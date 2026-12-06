@@ -890,6 +890,13 @@ extern "C" void ryo_release(void *pointer)
 #endif
 }
 
+extern "C" void ryo_memmove_bytes(void *destination, const void *source,
+    std::uint64_t byte_count)
+{
+    if (byte_count == 0) return;
+    std::memmove(destination, source, static_cast<std::size_t>(byte_count));
+}
+
 extern "C" [[noreturn]] void ryo_panic_abort()
 {
     std::abort();

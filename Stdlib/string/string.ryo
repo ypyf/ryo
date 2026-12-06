@@ -1,0 +1,289 @@
+import "std/hash";
+import "std/mem";
+import "std/ops";
+import "std/vec";
+import { Option, Option.Some, Option.None } from "std/option";
+import { Result, Result.Ok, Result.Err } from "std/result";
+
+type StringError enum {
+    AllocationOverflow,
+    InvalidRange,
+    InvalidUtf8,
+    NotFound,
+}
+
+type String struct {
+    private storage vec.Vec[u8],
+}
+
+private type Utf8Step struct {
+    value u32,
+    width usize,
+}
+
+private func is_continuation(byte u8) bool {
+    return byte >= 0x80 && byte <= 0xbf;
+}
+
+private func decode_utf8(bytes []const u8, index usize) Result[Utf8Step, StringError] {
+    first := bytes[index];
+    if first <= 0x7f {
+        return Ok(Utf8Step{value: u32(first), width: 1});
+    }
+
+    if first >= 0xc2 && first <= 0xdf {
+        if bytes.len - index < 2 { return Err(StringError.InvalidUtf8); }
+        second := bytes[index + 1];
+        if !is_continuation(second) { return Err(StringError.InvalidUtf8); }
+        value := (u32(first & 0x1f) << 6) | u32(second & 0x3f);
+        return Ok(Utf8Step{value: value, width: 2});
+    }
+
+    if first >= 0xe0 && first <= 0xef {
+        if bytes.len - index < 3 { return Err(StringError.InvalidUtf8); }
+        second := bytes[index + 1];
+        third := bytes[index + 2];
+        if !is_continuation(second) || !is_continuation(third)
+            || (first == 0xe0 && second < 0xa0)
+            || (first == 0xed && second > 0x9f) {
+            return Err(StringError.InvalidUtf8);
+        }
+        value := (u32(first & 0x0f) << 12) | (u32(second & 0x3f) << 6)
+            | u32(third & 0x3f);
+        return Ok(Utf8Step{value: value, width: 3});
+    }
+
+    if first >= 0xf0 && first <= 0xf4 {
+        if bytes.len - index < 4 { return Err(StringError.InvalidUtf8); }
+        second := bytes[index + 1];
+        third := bytes[index + 2];
+        fourth := bytes[index + 3];
+        if !is_continuation(second) || !is_continuation(third)
+            || !is_continuation(fourth) || (first == 0xf0 && second < 0x90)
+            || (first == 0xf4 && second > 0x8f) {
+            return Err(StringError.InvalidUtf8);
+        }
+        value := (u32(first & 0x07) << 18) | (u32(second & 0x3f) << 12)
+            | (u32(third & 0x3f) << 6) | u32(fourth & 0x3f);
+        return Ok(Utf8Step{value: value, width: 4});
+    }
+    return Err(StringError.InvalidUtf8);
+}
+
+private func count_utf8(bytes []const u8) Result[usize, StringError] {
+    var byte_index usize = 0;
+    var count usize = 0;
+    while byte_index < bytes.len {
+        switch decode_utf8(bytes, byte_index) {
+        case Ok(step):
+            byte_index += step.width;
+            count += 1;
+        case Err(error):
+            return Err(error);
+        }
+    }
+    return Ok(count);
+}
+
+func String.empty() Self {
+    return Self{storage: vec.Vec[u8].new()};
+}
+
+func String.from_slice(bytes []const u8) Result[Self, StringError] uses [mem.Alloc] {
+    switch count_utf8(bytes) {
+    case Ok(_):
+    case Err(error): return Err(error);
+    }
+    switch vec.Vec[u8].from_slice(bytes) {
+    case Ok(storage):
+        return Ok(Self{storage: storage});
+    case Err(_):
+        return Err(StringError.AllocationOverflow);
+    }
+}
+
+func String.as_bytes(self Self) []const u8 {
+    return self.storage.as_slice();
+}
+
+func String.len(self Self) usize {
+    return self.storage.len();
+}
+
+func String.is_empty(self Self) bool {
+    return self.storage.is_empty();
+}
+
+func String.byte_at(self Self, index usize) Option[u8] {
+    if index >= self.storage.len() {
+        return None;
+    }
+    bytes := self.as_bytes();
+    return Some(bytes[index]);
+}
+
+func String.starts_with(self Self, prefix Self) bool {
+    left := self.as_bytes();
+    right := prefix.as_bytes();
+    if right.len > left.len { return false; }
+    var index usize = 0;
+    while index < right.len {
+        if left[index] != right[index] { return false; }
+        index += 1;
+    }
+    return true;
+}
+
+func String.ends_with(self Self, suffix Self) bool {
+    left := self.as_bytes();
+    right := suffix.as_bytes();
+    if right.len > left.len { return false; }
+    offset := left.len - right.len;
+    var index usize = 0;
+    while index < right.len {
+        if left[offset + index] != right[index] { return false; }
+        index += 1;
+    }
+    return true;
+}
+
+func String.index_of(self Self, needle Self) Option[usize] {
+    bytes := self.as_bytes();
+    search := needle.as_bytes();
+    if search.len == 0 { return Some(0); }
+    if search.len > bytes.len { return None; }
+    var start usize = 0;
+    last_start := bytes.len - search.len;
+    while start <= last_start {
+        var offset usize = 0;
+        while offset < search.len && bytes[start + offset] == search[offset] {
+            offset += 1;
+        }
+        if offset == search.len { return Some(start); }
+        start += 1;
+    }
+    return None;
+}
+
+func String.contains(self Self, needle Self) bool {
+    switch self.index_of(needle) {
+    case Some(_): return true;
+    case None: return false;
+    }
+}
+
+func String.substring(self Self, start usize, end usize) Result[Self, StringError] uses [mem.Alloc] {
+    if start > end || end > self.storage.len() { return Err(StringError.InvalidRange); }
+    bytes := self.as_bytes();
+    if start == end {
+        if start < bytes.len && is_continuation(bytes[start]) {
+            return Err(StringError.InvalidUtf8);
+        }
+        return String.from_slice([]const u8(nil, 0));
+    }
+    view := []const u8(&bytes[start], end - start);
+    switch count_utf8(view) {
+    case Ok(_):
+    case Err(error): return Err(error);
+    }
+    return String.from_slice(view);
+}
+
+func String.strip_prefix(self Self, prefix Self) Result[Self, StringError] uses [mem.Alloc] {
+    if !self.starts_with(prefix) { return Err(StringError.NotFound); }
+    return self.substring(prefix.storage.len(), self.storage.len());
+}
+
+func String.strip_suffix(self Self, suffix Self) Result[Self, StringError] uses [mem.Alloc] {
+    if !self.ends_with(suffix) { return Err(StringError.NotFound); }
+    return self.substring(0, self.storage.len() - suffix.storage.len());
+}
+
+func String.compare(self Self, other Self) i32 {
+    left := self.as_bytes();
+    right := other.as_bytes();
+    var index usize = 0;
+    while index < left.len && index < right.len {
+        if left[index] < right[index] { return -1; }
+        if left[index] > right[index] { return 1; }
+        index += 1;
+    }
+    if left.len < right.len { return -1; }
+    if left.len > right.len { return 1; }
+    return 0;
+}
+
+func String.is_ascii(self Self) bool {
+    bytes := self.as_bytes();
+    var index usize = 0;
+    while index < bytes.len {
+        if bytes[index] > 0x7f { return false; }
+        index += 1;
+    }
+    return true;
+}
+
+func String.chars(self Self) Result[[]u32, StringError] uses [mem.Alloc] {
+    bytes := self.as_bytes();
+    var count usize = 0;
+    switch count_utf8(bytes) {
+    case Ok(value): count = value;
+    case Err(error): return Err(error);
+    }
+    switch mem.alloc[u32](count) {
+    case Err(_): return Err(StringError.AllocationOverflow);
+    case Ok(characters):
+        var byte_index usize = 0;
+        var char_index usize = 0;
+        while byte_index < bytes.len {
+            switch decode_utf8(bytes, byte_index) {
+            case Ok(step):
+                characters[char_index] = step.value;
+                byte_index += step.width;
+                char_index += 1;
+            case Err(error):
+                mem.free(characters);
+                return Err(error);
+            }
+        }
+        return Ok(characters);
+    }
+}
+
+func String.clone(self Self) Result[Self, StringError] uses [mem.Alloc] {
+    return String.from_slice(self.as_bytes());
+}
+
+func String.append(self *Self, suffix []const u8) Result[(), StringError] uses [mem.Alloc] {
+    if suffix.len == 0 { return Ok(()); }
+    switch count_utf8(suffix) {
+    case Ok(_):
+    case Err(error): return Err(error);
+    }
+    switch self.storage.append(suffix) {
+    case Ok(_):
+        return Ok(());
+    case Err(_):
+        return Err(StringError.AllocationOverflow);
+    }
+}
+
+func String.clear(self *Self) {
+    vec.Vec[u8].clear(&self.storage);
+}
+
+func String.drop(self *Self) uses [mem.Alloc] {
+    vec.Vec[u8].drop(&self.storage);
+}
+
+instance ops.Eq[Self] for String {
+    func eq(self Self, other Self) bool {
+        return self.as_bytes() == other.as_bytes();
+    }
+}
+
+instance hash.Hash for String {
+    func hash[H: hash.Hasher](self Self, state *H) {
+        self.as_bytes().hash(state);
+    }
+}
