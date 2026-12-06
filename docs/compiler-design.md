@@ -376,6 +376,13 @@ table's interner, which also owns common-type normalization. Structural
 matching binds inference variables and records requirements involving rigid
 parameters or symbolic computations.
 
+`TypeSolution` resolves constant arguments and requirements with the same
+type bindings, including type operands nested in `sizeof` and `alignof`.
+Constant-variable substitution alone is insufficient: a constant expression
+can still refer to an inferred type. Before publishing a call's arguments or
+propagating its requirements, expression checking resolves both domains;
+requirements over the caller's rigid parameters remain symbolic.
+
 During call-argument discovery, a common-type node may still contain
 expression-inference variables whose types become available from the full
 argument check. The solver preserves requirements depending on such a node

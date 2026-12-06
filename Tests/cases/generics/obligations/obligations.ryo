@@ -5,6 +5,16 @@ func same[T](a T, b T) T { return a; }
 func forward[A, B](a A, b B) A { return sum_left(a, b); }
 func equal[E, T](a E, b T) bool { return a == b; }
 func negate[T](value T) T { return -value; }
+func layout_size[T](items []const T) usize {
+    if sizeof(T) == 0 { return 0; }
+    if alignof(T) > 1 { return items.len * sizeof(T); }
+    return items.len;
+}
+func forward_layout[T](items []const T) usize { return layout_size(items); }
+type Empty struct {}
+type Extent[N: usize] struct {}
+func extent[T](value T) Extent[sizeof(T)] { return Extent[sizeof(T)]{}; }
+func extent_size[N: usize](value Extent[N]) usize { return N; }
 test "generic obligations survive inference and are checked after substitution accepted" {
     testing.expect_eq(3, sum_left(i32(1), i32(2)));
     testing.expect_eq(3, sum_right(i32(1), i32(2)));
@@ -12,4 +22,12 @@ test "generic obligations survive inference and are checked after substitution a
     testing.expect_eq(3, forward(i32(1), i32(2)));
     testing.expect(equal(i32(1), i32(1)));
     testing.expect_eq(-1, negate(i32(1)));
+}
+
+test "inferred calls propagate layout constraints through generic callers" {
+    var values [3]i32 = [3]i32{1, 2, 3};
+    testing.expect_eq(12, forward_layout([]const i32(&values[0], values.len)));
+    testing.expect_eq(3, forward_layout("abc"));
+    testing.expect_eq(0, forward_layout([]const Empty(nil, 2)));
+    testing.expect_eq(8, extent_size(extent(i64(1))));
 }

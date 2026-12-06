@@ -181,6 +181,11 @@ and every parameter must be uniquely determined. An explicit argument list
 supplies the complete ordered list and is checked against the same signature
 requirements. Partial explicit argument lists are not defined.
 
+For example, given `func copy[T](destination []T, source []const T) usize`,
+`copy(destination, source)` infers `T` from the slice element types; the
+explicit call `copy[u8](destination, source)` remains available. In a generic
+caller, the inferred element type may be one of that caller's type parameters.
+
 An untyped constant argument contributes its category and exact value. Other
 arguments, the expected result, and propagated generic constraints may select
 an admissible concrete type. Conflicting types are an error. After signature

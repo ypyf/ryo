@@ -1,5 +1,5 @@
-#include <ryo/compiler/type_solver.hpp>
 #include <ryo/compiler/interface_instances.hpp>
+#include <ryo/compiler/type_solver.hpp>
 
 #include <algorithm>
 #include <set>
@@ -18,15 +18,31 @@ TypeId TypeSolution::resolve(TypeId id) const
         if (type.kind == HIRType::Kind::Inference)
             return id;
         for (auto &argument : type.arguments)
-            argument = argument.is_type()
-                ? GenericArgument { resolve(argument.type_id()) }
-                : GenericArgument { constants.resolve(argument.constant()) };
+            argument = argument.is_type() ? GenericArgument { resolve(argument.type_id()) }
+                                          : GenericArgument { resolve(argument.constant()) };
         if (type.array_length)
-            type.array_length = constants.resolve(*type.array_length);
+            type.array_length = resolve(*type.array_length);
         result = types_->intern(std::move(type));
     }
     resolved_.emplace(id, result);
     return result;
+}
+
+ConstantExpression TypeSolution::resolve(const ConstantExpression &expression) const
+{
+    // Constant bindings can themselves contain sizeof/alignof over inferred types.
+    const auto resolve_types
+        = [&](ConstantExpression value, const auto &self) -> ConstantExpression {
+        if (value.type_operand)
+            value.type_operand = resolve(*value.type_operand);
+        if (value.left)
+            value.left = std::make_shared<const ConstantExpression>(self(*value.left, self));
+        if (value.right)
+            value.right = std::make_shared<const ConstantExpression>(self(*value.right, self));
+        return value;
+    };
+    return TypeSubstitution(*types_, GenericBindings { })
+        .constant(resolve_types(constants.resolve(expression), resolve_types));
 }
 
 void TypeSolution::bind(TypeId variable, TypeId type)
@@ -60,8 +76,9 @@ void TypeSolver::coerce(TypeId source, TypeId target, std::size_t origin)
 
 void TypeSolver::require_numeric(TypeId term, std::size_t origin, bool floating)
 {
-    requirements_.push_back(
-        { term, origin, floating ? HIRTypeConstraint::Kind::Floating : HIRTypeConstraint::Kind::Numeric, std::nullopt });
+    requirements_.push_back({ term, origin,
+        floating ? HIRTypeConstraint::Kind::Floating : HIRTypeConstraint::Kind::Numeric,
+        std::nullopt });
 }
 
 void TypeSolver::require_integer(TypeId term, std::size_t origin)
@@ -244,7 +261,8 @@ TypeSolution TypeSolver::unify() const
         };
         context(left, right);
         context(right, left);
-        if (!instances_ || (!contextual_types.inspect(solution.resolve(left)).inference
+        if (!instances_
+            || (!contextual_types.inspect(solution.resolve(left)).inference
                 && !contextual_types.inspect(solution.resolve(right)).inference))
             continue;
         const auto bound = instances_->equality_bound(types_, solution.resolve(right));
@@ -262,7 +280,8 @@ TypeSolution TypeSolver::unify() const
         const auto target = substitution.apply(instance.target_type);
         const auto interface = substitution.apply(instance.interface_type);
         unify(left, target, requirement.origin, unify);
-        unify(right, types_.records[interface].arguments.front().type_id(), requirement.origin, unify);
+        unify(right, types_.records[interface].arguments.front().type_id(), requirement.origin,
+            unify);
     }
     solution.solve_constants();
     for (const auto origin : solution.constants.conflicts)
@@ -278,7 +297,8 @@ TypeSolution TypeSolver::solve_constraints(
     if (finalize && default_float)
         for (const auto &requirement : requirements_)
             if (requirement.kind == HIRTypeConstraint::Kind::Floating
-                && types_.records[solution.resolve(requirement.term)].kind == HIRType::Kind::Inference)
+                && types_.records[solution.resolve(requirement.term)].kind
+                    == HIRType::Kind::Inference)
                 solution.bind(solution.resolve(requirement.term), *default_float);
     if (finalize)
         for (const auto &requirement : requirements_) {
@@ -295,7 +315,8 @@ TypeSolution TypeSolver::solve_constraints(
             constraint.origins, types_);
     for (const auto &requirement : requirements_)
         pending.add(requirement.kind, solution.resolve(requirement.term),
-            requirement.right ? std::optional { solution.resolve(*requirement.right) } : std::nullopt,
+            requirement.right ? std::optional { solution.resolve(*requirement.right) }
+                              : std::nullopt,
             origins.at(requirement.origin), types_);
     solution.constraints = { };
     TypeAnalysis analysis(types_);
@@ -316,9 +337,12 @@ TypeSolution TypeSolver::solve_constraints(
             failure = analysis.inspect(*constraint.right).failed_common;
         if (!failure && constraint.kind == HIRTypeConstraint::Kind::EqualityComparable
             && equality_kind(types_, constraint.left, constraint.left) == EqualityKind::Intrinsic
-            && equality_kind(types_, *constraint.right, *constraint.right) == EqualityKind::Intrinsic)
-            failure = analysis.inspect(types_.common_type(constraint.left, *constraint.right)).failed_common;
-        const auto valid = failure ? std::optional<bool> { false } : constraint.satisfied(types_, instances_);
+            && equality_kind(types_, *constraint.right, *constraint.right)
+                == EqualityKind::Intrinsic)
+            failure = analysis.inspect(types_.common_type(constraint.left, *constraint.right))
+                          .failed_common;
+        const auto valid
+            = failure ? std::optional<bool> { false } : constraint.satisfied(types_, instances_);
         if (valid == true)
             continue;
         const bool pending_computation

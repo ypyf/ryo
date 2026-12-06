@@ -33,6 +33,7 @@ public:
     ConstantSolver constants;
 
     [[nodiscard]] TypeId resolve(TypeId id) const;
+    [[nodiscard]] ConstantExpression resolve(const ConstantExpression &expression) const;
     void bind(TypeId variable, TypeId type);
     void solve_constants();
 
