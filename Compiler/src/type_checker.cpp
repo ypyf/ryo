@@ -365,8 +365,9 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
         if (!target && !float_target)
             return std::nullopt;
         const auto value = operand_constant(*expression.children[1]);
-        if (!value || (value->category() != ConstantExpression::Category::Integer
-            && value->category() != ConstantExpression::Category::Floating))
+        if (!value
+            || (value->category() != ConstantExpression::Category::Integer
+                && value->category() != ConstantExpression::Category::Floating))
             return std::nullopt;
         check_constant_type(type, file);
         auto result = ConstantExpression::unary(ScalarOperator::None, *value);
@@ -388,7 +389,8 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
                 && left->category() != ConstantExpression::Category::Boolean)
             || (kind == ScalarOperatorKind::UnaryInteger
                 && left->category() != ConstantExpression::Category::Integer
-                && !(result.operation == ScalarOperator::Negate && left->category() == ConstantExpression::Category::Floating))
+                && !(result.operation == ScalarOperator::Negate
+                    && left->category() == ConstantExpression::Category::Floating))
             || (kind != ScalarOperatorKind::UnaryLogical
                 && kind != ScalarOperatorKind::UnaryInteger))
             return std::nullopt;
@@ -410,12 +412,15 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
         = kind == ScalarOperatorKind::Equality || kind == ScalarOperatorKind::Ordering;
     const bool logical = kind == ScalarOperatorKind::Logical;
     const bool equality = kind == ScalarOperatorKind::Equality;
-    if (a.category() == ConstantExpression::Category::Floating || b.category() == ConstantExpression::Category::Floating) {
+    if (a.category() == ConstantExpression::Category::Floating
+        || b.category() == ConstantExpression::Category::Floating) {
         const auto numeric = [](const ConstantExpression &v) {
             return v.category() == ConstantExpression::Category::Floating
                 || (v.category() == ConstantExpression::Category::Integer && !v.is_typed());
         };
-        if (!numeric(a) || !numeric(b) || (!comparison && (operation < ScalarOperator::Add || operation > ScalarOperator::Divide)))
+        if (!numeric(a) || !numeric(b)
+            || (!comparison
+                && (operation < ScalarOperator::Add || operation > ScalarOperator::Divide)))
             return std::nullopt;
         const auto bits = std::max(a.float_type.value_or(0), b.float_type.value_or(0));
         if (bits) {
@@ -425,10 +430,12 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
                 result.float_type = bits;
                 return result;
             };
-            a = convert(std::move(a)); b = convert(std::move(b));
+            a = convert(std::move(a));
+            b = convert(std::move(b));
         }
         auto result = ConstantExpression::binary(operation, std::move(a), std::move(b));
-        if (!comparison && bits) result.float_type = bits;
+        if (!comparison && bits)
+            result.float_type = bits;
         return result;
     }
     if (a.category() != b.category())
@@ -599,8 +606,7 @@ HIRType TypeChecker::function_result_type(const FuncDecl &function) const
     return function.return_type.has_value() ? type_of(*function.return_type) : unit_type();
 }
 
-std::vector<std::string> TypeChecker::function_type_parameter_names(
-    const FuncDecl &function) const
+std::vector<std::string> TypeChecker::function_type_parameter_names(const FuncDecl &function) const
 {
     std::vector<std::string> result;
     const auto &parameters = symbols_.parameters.at(&function);
@@ -661,8 +667,7 @@ void TypeChecker::bind_type_syntax()
     for (std::size_t file = 0; file < files_.size(); ++file) {
         for (const auto &top : files_[file].declarations) {
             const auto *function = std::get_if<FuncDecl>(&top.value);
-            if (function == nullptr || !function->method_owner
-                || function->method_owner->interface)
+            if (function == nullptr || !function->method_owner || function->method_owner->interface)
                 continue;
             const auto owner
                 = types_.find(local_symbol_key(function->method_owner->target.name, file));
@@ -674,15 +679,16 @@ void TypeChecker::bind_type_syntax()
             for (std::size_t index = 0; index < owner_parameters.size(); ++index) {
                 const auto &name = owner->second.declaration->parameters[index];
                 if (const auto existing = function_scope.find(name);
-                    existing != function_scope.end() && existing->second != owner_parameters[index]) {
+                    existing != function_scope.end()
+                    && existing->second != owner_parameters[index]) {
                     report(file, "owner parameter conflicts with a method binding",
                         function->method_owner->span);
                     continue;
                 }
                 function_scope.insert_or_assign(name, owner_parameters[index]);
             }
-            function_parameters.insert(function_parameters.begin(), owner_parameters.begin(),
-                owner_parameters.end());
+            function_parameters.insert(
+                function_parameters.begin(), owner_parameters.begin(), owner_parameters.end());
         }
     }
     for (const auto &file : files_) {
@@ -864,8 +870,7 @@ void TypeChecker::bind_type_syntax()
             auto &scope = symbols_.scopes[instance.get()];
             auto &ids = symbols_.parameters[instance.get()];
             bool explicit_parameters = false;
-            if constexpr (std::is_same_v<std::decay_t<decltype(*instance)>,
-                              MethodOwnerSyntax>) {
+            if constexpr (std::is_same_v<std::decay_t<decltype(*instance)>, MethodOwnerSyntax>) {
                 explicit_parameters = !instance->generic_parameters.empty();
                 for (std::size_t index = 0; index < instance->generic_parameters.size(); ++index) {
                     const auto &name = instance->generic_parameters[index];
@@ -886,10 +891,10 @@ void TypeChecker::bind_type_syntax()
                         continue;
                     std::unordered_set<SymbolId> active;
                     auto &parameter = symbols_.generic_parameters.at(ids[index]);
-                    parameter.kind = classify(
-                        resolve_type_syntax(*syntax, file, scope), active, classify);
-                    parameter.constraint = type_table_.intern(resolve_type_syntax(*syntax, file,
-                        scope));
+                    parameter.kind
+                        = classify(resolve_type_syntax(*syntax, file, scope), active, classify);
+                    parameter.constraint
+                        = type_table_.intern(resolve_type_syntax(*syntax, file, scope));
                     facts_.checked_type_expressions[&*syntax] = *parameter.constraint;
                 }
             }
@@ -1178,8 +1183,7 @@ void TypeChecker::bind_type_syntax()
                         bind(*function->method_owner->interface, bind);
                     } else if (const auto *declaration = declaration_for(*owner)) {
                         for (const auto parameter : symbols_.parameters.at(declaration)) {
-                            const auto &generic
-                                = symbols_.generic_parameters.at(parameter);
+                            const auto &generic = symbols_.generic_parameters.at(parameter);
                             if (generic.kind == GenericParameter::Kind::Type) {
                                 HIRType argument;
                                 argument.parameter = parameter;
@@ -1532,8 +1536,7 @@ std::optional<std::vector<GenericArgument>> TypeChecker::match_effect_implementa
                 return std::nullopt;
             result.emplace_back(type);
         } else {
-            result.emplace_back(
-                solution.constants.resolve(bindings.constants.at(parameter.symbol)));
+            result.emplace_back(solution.resolve(bindings.constants.at(parameter.symbol)));
         }
     }
     return result;
@@ -1757,9 +1760,8 @@ void TypeChecker::validate_imports()
         for (const auto &import : files_[file].imports) {
             const auto resolved = modules_.find(&import);
             const auto owner = resolved == modules_.end() ? import.path : resolved->second;
-            const auto module_name = [&](std::string_view name) {
-                return "@" + owner + "::" + std::string(name);
-            };
+            const auto module_name
+                = [&](std::string_view name) { return "@" + owner + "::" + std::string(name); };
             const auto binding_identity = [&](std::string_view local) {
                 return std::string("symbol:") + std::string(local);
             };
@@ -2174,8 +2176,7 @@ void TypeChecker::validate_type_decl(const TypeDecl &type, std::size_t file_inde
             }
             for (const auto &parameter : method.parameters)
                 validate_type(type_of(parameter.type), file_index, signature_parameters);
-            if (method.return_type.has_value()
-                && method.return_type->kind != TypeExpr::Kind::Never)
+            if (method.return_type.has_value() && method.return_type->kind != TypeExpr::Kind::Never)
                 validate_type(type_of(*method.return_type), file_index, signature_parameters);
             validate_effect_bound(method.uses, file_index, signature_parameters);
         }
@@ -2259,8 +2260,7 @@ void TypeChecker::validate_func_decl(const FuncDecl &function, std::size_t file_
         }
         validate_type(type_of(parameter.type), file_index, method_parameters);
     }
-    if (function.return_type.has_value()
-        && function.return_type->kind != TypeExpr::Kind::Never) {
+    if (function.return_type.has_value() && function.return_type->kind != TypeExpr::Kind::Never) {
         validate_type(type_of(*function.return_type), file_index, method_parameters);
     }
     validate_effect_bound(function.uses, file_index, method_parameters);
@@ -2410,9 +2410,9 @@ void TypeChecker::validate_type(const HIRType &type, std::size_t file_index,
             || !current.underlying.has_value()
             || !represented.insert(symbols_.id(declaration)).second)
             break;
-        const auto underlying = TypeSubstitution(
-            type_table_, symbols_.parameters.at(declaration), current.arguments)
-                                   .apply(*current.underlying);
+        const auto underlying
+            = TypeSubstitution(type_table_, symbols_.parameters.at(declaration), current.arguments)
+                  .apply(*current.underlying);
         current = resolve_alias(type_table_.records[underlying]);
     }
     return current;
@@ -2752,10 +2752,9 @@ void TypeChecker::check_function(const FuncDecl &function, std::size_t file_inde
     check_handler_dispatches();
     handler_checks_.clear();
     const auto result_type = resolve_alias(function_result_type(function));
-    if (result_type.kind != HIRType::Kind::Unit
-        && block_can_fall_through(function.body)) {
-        report(current_file_, function.return_type.has_value()
-                && function.return_type->kind == TypeExpr::Kind::Never
+    if (result_type.kind != HIRType::Kind::Unit && block_can_fall_through(function.body)) {
+        report(current_file_,
+            function.return_type.has_value() && function.return_type->kind == TypeExpr::Kind::Never
                 ? "noreturn function may complete normally"
                 : "function may exit without returning a value",
             function.span);
@@ -2868,8 +2867,7 @@ void TypeChecker::check_statement(const Stmt &statement)
                     statement.declared_type->span);
             } else if (declared.has_value()) {
                 validate_type(
-                    *declared, current_file_,
-                    function_type_parameter_names(*current_function_));
+                    *declared, current_file_, function_type_parameter_names(*current_function_));
                 add_local(statement.name, *declared);
             }
             break;
@@ -3230,7 +3228,8 @@ public:
 
     std::vector<TypeDiagnostic> solve(const Expr &expression, const HIRType *expected)
     {
-        solver_.default_float = from_type(checker_.constant_type(ConstantExpression::float_value(BigFloat {})));
+        solver_.default_float
+            = from_type(checker_.constant_type(ConstantExpression::float_value(BigFloat { })));
         const auto root = collect(expression);
         if (expected != nullptr)
             solver_.coerce(root, from_type(*expected), origin(expression.span));
@@ -3328,7 +3327,7 @@ public:
                     solver_.equate(nodes_.at(node), pointer(solution.resolve(child), *read_only),
                         origin(node->span));
                 }
-                    expanded_member_accesses.insert(node);
+                expanded_member_accesses.insert(node);
                 added = true;
             }
             for (auto &[call, method] : methods_) {
@@ -3456,14 +3455,16 @@ public:
                 checker_.record_type_constraint(obligation.kind, *left, right, span);
         }
         for (const auto &equation : solution.constants.unresolved) {
-            if (!has_inference_variable(equation.left) && !has_inference_variable(equation.right))
-                checker_.require_constant({ HIRConstantConstraint::Kind::Equal, equation.left,
-                    equation.right, std::nullopt, solver_.origins.at(equation.origin) });
+            const auto left = solution.resolve(equation.left);
+            const auto right = solution.resolve(equation.right);
+            if (!has_inference_variable(left) && !has_inference_variable(right))
+                checker_.require_constant({ HIRConstantConstraint::Kind::Equal, left, right,
+                    std::nullopt, solver_.origins.at(equation.origin) });
         }
         for (auto constraint : constant_requirements_.entries()) {
-            constraint.left = solution.constants.resolve(constraint.left);
+            constraint.left = solution.resolve(constraint.left);
             if (constraint.right)
-                constraint.right = solution.constants.resolve(*constraint.right);
+                constraint.right = solution.resolve(*constraint.right);
             if (constraint.type)
                 constraint.type = solution.resolve(*constraint.type);
             if (!has_inference_variable(constraint.left)
@@ -3484,8 +3485,7 @@ public:
                         break;
                     arguments.emplace_back(checker_.type_table_.intern(*type));
                 } else {
-                    auto value
-                        = solution.constants.resolve(std::get<ConstantExpression>(parameter.value));
+                    auto value = solution.resolve(parameter.constant());
                     if (has_inference_variable(value))
                         break;
                     arguments.emplace_back(std::move(value));
@@ -3512,7 +3512,7 @@ public:
                         break;
                     arguments.emplace_back(checker_.type_table_.intern(*type));
                 } else {
-                    auto value = solution.constants.resolve(argument.constant());
+                    auto value = solution.resolve(argument.constant());
                     if (has_inference_variable(value))
                         break;
                     arguments.emplace_back(std::move(value));
@@ -3636,9 +3636,11 @@ private:
         return checker_.type_table_.intern(std::move(type));
     }
 
-    static bool has_inference_variable(const ConstantExpression &value)
+    bool has_inference_variable(const ConstantExpression &value) const
     {
         return value.kind == ConstantExpression::Kind::Variable
+            || (value.type_operand
+                && TypeAnalysis(checker_.type_table_).inspect(*value.type_operand).inference)
             || (value.left && has_inference_variable(*value.left))
             || (value.right && has_inference_variable(*value.right));
     }
@@ -3731,9 +3733,11 @@ private:
             return result;
         }
         if (const auto constant = checker_.expression_constant(expression)) {
-            if (!constant->is_typed() && (constant->category() == ConstantExpression::Category::Integer
-                || constant->category() == ConstantExpression::Category::Floating))
-                solver_.require_numeric(result, origin(expression.span), constant->category() == ConstantExpression::Category::Floating);
+            if (!constant->is_typed()
+                && (constant->category() == ConstantExpression::Category::Integer
+                    || constant->category() == ConstantExpression::Category::Floating))
+                solver_.require_numeric(result, origin(expression.span),
+                    constant->category() == ConstantExpression::Category::Floating);
             else
                 equal(from_type(checker_.constant_type(*constant)));
             return result;
@@ -3824,7 +3828,8 @@ private:
                 equal(child);
                 if (expression.syntax_operator == SyntaxOperator::Negate)
                     solver_.require_numeric(result, origin(expression.span));
-                else solver_.require_integer(result, origin(expression.span));
+                else
+                    solver_.require_integer(result, origin(expression.span));
             } else if (kind == ScalarOperatorKind::UnaryLogical) {
                 const auto boolean = from_type(
                     checker_.builtin_type(checker_.bool_type_, checker_.bool_type_->name));
@@ -4135,8 +4140,8 @@ private:
                         origin(expression.children[index + 1]->span));
                 apply_function_constraints(function, parameters, found->file_index);
                 solver_.equate(result,
-                    from_type(checker_.function_result_type(function), parameters,
-                        found->file_index),
+                    from_type(
+                        checker_.function_result_type(function), parameters, found->file_index),
                     origin(expression.span));
                 return;
             }
@@ -4330,15 +4335,17 @@ private:
                 solver_.equate(left, substitution.apply(*constraint.right), origin);
             } else if (constraint.kind == HIRTypeConstraint::Kind::Convertible) {
                 solver_.coerce(left, substitution.apply(*constraint.right), origin);
-            } else if (constraint.kind == HIRTypeConstraint::Kind::Numeric || constraint.kind == HIRTypeConstraint::Kind::Floating) {
-                solver_.require_numeric(left, origin, constraint.kind == HIRTypeConstraint::Kind::Floating);
+            } else if (constraint.kind == HIRTypeConstraint::Kind::Numeric
+                || constraint.kind == HIRTypeConstraint::Kind::Floating) {
+                solver_.require_numeric(
+                    left, origin, constraint.kind == HIRTypeConstraint::Kind::Floating);
             } else if (constraint.kind == HIRTypeConstraint::Kind::Integer) {
                 solver_.require_integer(left, origin);
             } else if (constraint.kind == HIRTypeConstraint::Kind::Pointer) {
                 solver_.require_pointer(left, origin);
             } else {
-                solver_.require_equality_comparable(left,
-                    substitution.apply(*constraint.right), origin);
+                solver_.require_equality_comparable(
+                    left, substitution.apply(*constraint.right), origin);
             }
         }
     }
@@ -4465,16 +4472,16 @@ std::optional<HIRType> TypeChecker::check_expression(
                 && (is_current_type_parameter(*expected)
                     || (expected->kind == HIRType::Kind::Common
                         && contains_current_type_parameter(*expected)));
-            const auto target_float = expected
-                ? type_table_.float_type(type_table_.intern(*expected)) : std::nullopt;
-            if (expected
-                && ((untyped_integer && is_integer_type(*expected)) || target_float))
+            const auto target_float
+                = expected ? type_table_.float_type(type_table_.intern(*expected)) : std::nullopt;
+            if (expected && ((untyped_integer && is_integer_type(*expected)) || target_float))
                 type = *expected;
             else if (generic_expected) {
                 type = *expected;
                 (void)numeric_or_deferred_type(type, untyped_float);
             } else if (untyped_float && expected && is_integer_type(*expected)) {
-                report(current_file_, "floating-point constant requires an explicit integer conversion",
+                report(current_file_,
+                    "floating-point constant requires an explicit integer conversion",
                     expression.span);
             }
             if (is_integer_type(type) || type_table_.float_type(type_table_.intern(type))
@@ -4482,10 +4489,12 @@ std::optional<HIRType> TypeChecker::check_expression(
                 HIRConstantConstraint representable { HIRConstantConstraint::Kind::Representable,
                     *constant, std::nullopt, type_table_.intern(type), { active_span_ } };
                 if (const auto valid = representable.satisfied(type_table_); valid == false)
-                    report(current_file_, untyped_integer && is_integer_type(type)
+                    report(current_file_,
+                        untyped_integer && is_integer_type(type)
                             ? "integer constant is out of range for `" + type.name + "`"
                             : untyped_integer && type_table_.float_type(type_table_.intern(type))
-                            ? "integer constant cannot be represented exactly in `" + type.name + "`"
+                            ? "integer constant cannot be represented exactly in `" + type.name
+                                + "`"
                             : "numeric constant cannot be represented in `" + type.name + "`",
                         expression.span);
                 else if (!valid)
@@ -4573,7 +4582,8 @@ std::optional<HIRType> TypeChecker::check_expression(
         facts_.scalar_operators[&expression] = resolve_scalar_operator(expression.syntax_operator);
         result = infer_binary(facts_.scalar_operators.at(&expression), *expression.children[0],
             *expression.children[1], expression.span);
-        if (result && scalar_operator_kind(facts_.scalar_operators.at(&expression))
+        if (result
+            && scalar_operator_kind(facts_.scalar_operators.at(&expression))
                 == ScalarOperatorKind::Equality) {
             resolve_equality(expression);
         }
@@ -4702,8 +4712,8 @@ std::tuple<CheckedEffectDispatch, std::vector<HIRType>, bool> TypeChecker::check
     for (const auto &parameter : function.parameters)
         add_local(parameter.name, type_of(parameter.type));
     handler_result_type_ = result_type ? std::optional<HIRType>(*result_type) : std::nullopt;
-    resume_argument_type_ = TypeSubstitution(type_table_,
-        symbols_.parameters.at(selection.declaration), selection.effect.arguments)
+    resume_argument_type_ = TypeSubstitution(
+        type_table_, symbols_.parameters.at(selection.declaration), selection.effect.arguments)
                                 .apply(operation_result_type(operation));
     inferring_handler_result_ = !result_type;
     handler_result_undetermined_ = false;
@@ -5289,9 +5299,9 @@ void TypeChecker::validate_instance_headers()
         const auto *owner = declaration_for(target);
         validate_type(interface, current_file_, { }, true);
         validate_type(target, current_file_, { });
-        const bool supported_target = (target.kind == HIRType::Kind::Named
-                && !target.parameter && !target.effect_declaration
-                && (!owner || owner->kind != TypeDecl::Kind::Interface))
+        const bool supported_target = (target.kind == HIRType::Kind::Named && !target.parameter
+                                          && !target.effect_declaration
+                                          && (!owner || owner->kind != TypeDecl::Kind::Interface))
             || target.kind == HIRType::Kind::Pointer || target.kind == HIRType::Kind::Slice
             || target.kind == HIRType::Kind::Array || target.kind == HIRType::Kind::Unit;
         if (!supported_target)
@@ -5305,10 +5315,11 @@ void TypeChecker::validate_instance_headers()
         if (!instance.parameters.empty()) {
             const auto matches = symbols_.instances.find(
                 type_table_, instance.interface_type, instance.target_type);
-            if (std::ranges::none_of(matches,
-                    [&](const InstanceMatch &match) { return match.instance == i; }))
+            if (std::ranges::none_of(
+                    matches, [&](const InstanceMatch &match) { return match.instance == i; }))
                 report(current_file_,
-                    "interface instance parameters must be determined by its interface and target patterns",
+                    "interface instance parameters must be determined by its interface and target "
+                    "patterns",
                     instance.span);
         }
         const bool interface_module
@@ -5407,8 +5418,8 @@ void TypeChecker::validate_instances()
                     && type_table_.equivalent(implementation_type, required_type);
             }
             valid = valid
-                && type_table_.equivalent(type_table_.intern(
-                        alpha_substitution.apply(function_result_type(function))),
+                && type_table_.equivalent(
+                    type_table_.intern(alpha_substitution.apply(function_result_type(function))),
                     type_table_.intern(required.return_type.value_or(unit_type())));
             if (valid && function.uses)
                 for (const auto &effect : *function.uses) {
@@ -5855,7 +5866,8 @@ std::optional<HIRType> TypeChecker::infer_unary(const Expr &expression)
     const auto operation = facts_.scalar_operators.at(&expression);
     const auto kind = scalar_operator_kind(operation);
     if (kind == ScalarOperatorKind::UnaryInteger) {
-        if (!(operation == ScalarOperator::Negate ? numeric_or_deferred_type(*child) : integer_or_deferred_type(*child)))
+        if (!(operation == ScalarOperator::Negate ? numeric_or_deferred_type(*child)
+                                                  : integer_or_deferred_type(*child)))
             report(current_file_,
                 "unary `" + std::string(scalar_operator_spelling(operation))
                     + "` requires a compatible numeric operand");
@@ -5909,7 +5921,8 @@ void TypeChecker::resolve_equality(const Expr &expression)
     const auto valid = symbols_.instances.equality_comparable(type_table_, *left, *right);
     if (valid == false) {
         report(current_file_,
-            "equality requires an equality-comparable type with built-in support or an explicit std/ops.Eq instance",
+            "equality requires an equality-comparable type with built-in support or an explicit "
+            "std/ops.Eq instance",
             expression.span);
         return;
     }
@@ -5929,8 +5942,8 @@ void TypeChecker::resolve_equality(const Expr &expression)
     }
     if (!bound)
         return;
-    const auto candidates = method_candidates(type_table_.records[type_table_.resolve_alias(*left)],
-        "eq", type_table_.records[*bound]);
+    const auto candidates = method_candidates(
+        type_table_.records[type_table_.resolve_alias(*left)], "eq", type_table_.records[*bound]);
     if (candidates.size() != 1) {
         report(current_file_, "equality requires a unique applicable std/ops.Eq instance",
             expression.span);
@@ -5943,8 +5956,8 @@ void TypeChecker::resolve_equality(const Expr &expression)
     facts_.expression_generic_arguments[&expression] = candidate.arguments;
     if (current_function_ && resolved.function
         && !symbols_.parameters.at(resolved.function).empty())
-        record_generic_call_edge(*current_function_, *resolved.function, candidate.arguments,
-            expression.span);
+        record_generic_call_edge(
+            *current_function_, *resolved.function, candidate.arguments, expression.span);
 }
 
 std::optional<HIRType> TypeChecker::infer_binary(ScalarOperator operation,
@@ -5990,8 +6003,8 @@ std::optional<HIRType> TypeChecker::infer_binary(ScalarOperator operation,
     std::optional<HIRType> right;
     if (left_constant && !right_constant) {
         right = infer_expression(right_expression);
-        left = infer_expression(left_expression,
-            right.has_value() && numeric_context(*right) ? &*right : nullptr);
+        left = infer_expression(
+            left_expression, right.has_value() && numeric_context(*right) ? &*right : nullptr);
     } else {
         left = infer_expression(left_expression);
         right = infer_expression(right_expression,
@@ -6048,9 +6061,9 @@ std::optional<HIRType> TypeChecker::infer_binary(ScalarOperator operation,
         const bool floating_arithmetic = operation <= ScalarOperator::Divide;
         if (!(floating_arithmetic ? numeric_or_deferred_type(*common)
                                   : integer_or_deferred_type(*common)))
-            report(current_file_, floating_arithmetic
-                    ? "arithmetic operands require a common numeric type"
-                    : "arithmetic operands require a common integer type");
+            report(current_file_,
+                floating_arithmetic ? "arithmetic operands require a common numeric type"
+                                    : "arithmetic operands require a common integer type");
         return *common;
     }
     if (kind == ScalarOperatorKind::Shift) {
@@ -6348,32 +6361,31 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
             if (declaration == nullptr || declaration->kind != TypeDecl::Kind::NewType
                 || !declaration->underlying.has_value())
                 return std::nullopt;
-            const auto underlying
-                = facts_.checked_type_expressions.find(&*declaration->underlying);
+            const auto underlying = facts_.checked_type_expressions.find(&*declaration->underlying);
             if (underlying == facts_.checked_type_expressions.end())
                 return std::nullopt;
-            return type_table_.records[TypeSubstitution(type_table_,
-                symbols_.parameters.at(declaration), type.arguments)
-                                          .apply(underlying->second)];
+            return type_table_.records[TypeSubstitution(
+                type_table_, symbols_.parameters.at(declaration), type.arguments)
+                    .apply(underlying->second)];
         };
         const auto target_underlying = newtype_underlying(target);
         if (arguments.size() != 1) {
             report(current_file_, "scalar conversion requires one argument");
         } else {
-            const auto actual = infer_expression(*arguments.front(),
-                target_underlying.has_value() ? &*target_underlying : nullptr);
+            const auto actual = infer_expression(
+                *arguments.front(), target_underlying.has_value() ? &*target_underlying : nullptr);
             if (actual.has_value() && actual->kind != HIRType::Kind::Never
                 && !(is_numeric_type(*actual) && is_numeric_type(target))
                 && scalar_family(*actual) != scalar_family(target)
                 && !(target_underlying.has_value()
-                    && type_table_.implicitly_convertible(type_table_.intern(*actual),
-                        type_table_.intern(*target_underlying)))
+                    && type_table_.implicitly_convertible(
+                        type_table_.intern(*actual), type_table_.intern(*target_underlying)))
                 && !([&] {
-                    const auto actual_underlying = newtype_underlying(*actual);
-                    return actual_underlying.has_value()
-                        && type_table_.implicitly_convertible(
-                            type_table_.intern(*actual_underlying), type_table_.intern(target));
-                })()) {
+                       const auto actual_underlying = newtype_underlying(*actual);
+                       return actual_underlying.has_value()
+                           && type_table_.implicitly_convertible(
+                               type_table_.intern(*actual_underlying), type_table_.intern(target));
+                   })()) {
                 report(current_file_, "scalar conversion requires compatible primitive types");
             }
         }
@@ -6461,8 +6473,9 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
                 auto owner_type = named_type_with_arguments(enum_name, enum_arguments);
                 owner_type.span = base.span;
                 validate_type(owner_type, current_file_,
-                    current_function_ == nullptr ? std::vector<std::string> { }
-                                                 : function_type_parameter_names(*current_function_));
+                    current_function_ == nullptr
+                        ? std::vector<std::string> { }
+                        : function_type_parameter_names(*current_function_));
                 const auto method = methods_.find(member_key(owner_type, callee.value));
                 if (method != methods_.end()) {
                     if (method->second.declaration->is_private
@@ -6941,8 +6954,9 @@ std::optional<std::vector<GenericArgument>> TypeChecker::infer_function_argument
         for (const auto &argument : explicit_arguments)
             if (argument.is_type())
                 validate_type(type_table_.records[argument.type_id()], current_file_,
-                    current_function_ == nullptr ? std::vector<std::string> { }
-                                                 : function_type_parameter_names(*current_function_));
+                    current_function_ == nullptr
+                        ? std::vector<std::string> { }
+                        : function_type_parameter_names(*current_function_));
         auto normalized = explicit_arguments;
         for (auto &argument : normalized) {
             if (!argument.is_type())
@@ -7107,9 +7121,11 @@ bool TypeChecker::is_numeric_type(const HIRType &type)
 
 bool TypeChecker::numeric_or_deferred_type(const HIRType &type, bool floating)
 {
-    const HIRTypeConstraint constraint { floating ? HIRTypeConstraint::Kind::Floating : HIRTypeConstraint::Kind::Numeric,
-        type_table_.intern(type), std::nullopt, {} };
-    if (const auto valid = constraint.satisfied(type_table_)) return *valid;
+    const HIRTypeConstraint constraint { floating ? HIRTypeConstraint::Kind::Floating
+                                                  : HIRTypeConstraint::Kind::Numeric,
+        type_table_.intern(type), std::nullopt, { } };
+    if (const auto valid = constraint.satisfied(type_table_))
+        return *valid;
     record_type_constraint(constraint.kind, type, std::nullopt, active_span_);
     return true;
 }

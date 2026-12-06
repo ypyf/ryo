@@ -32,11 +32,12 @@ EqualityKind equality_kind(HIRTypeTable &types, TypeId left, TypeId right)
             return EqualityKind::Deferred;
         if (type.kind == HIRType::Kind::Pointer || type.kind == HIRType::Kind::Unit
             || type.kind == HIRType::Kind::Never
-            || (type.layout && (type.layout->scalar_boolean || type.layout->scalar_bits
+            || (type.layout
+                && (type.layout->scalar_boolean || type.layout->scalar_bits
                     || type.layout->pointer_sized)))
             return EqualityKind::Intrinsic;
         if ((type.kind == HIRType::Kind::Named && !type.effect_declaration
-            && type.declaration_kind != TypeDecl::Kind::Interface)
+                && type.declaration_kind != TypeDecl::Kind::Interface)
             || type.kind == HIRType::Kind::Array || type.kind == HIRType::Kind::Slice)
             return EqualityKind::Instance;
         return EqualityKind::Invalid;
@@ -50,8 +51,8 @@ EqualityKind equality_kind(HIRTypeTable &types, TypeId left, TypeId right)
     if (a == EqualityKind::Intrinsic && b == EqualityKind::Intrinsic) {
         const auto common = types.common_type(left, right);
         if (types.records[common].kind == HIRType::Kind::Common)
-            return TypeAnalysis(types).inspect(common).dependent
-                ? EqualityKind::Deferred : EqualityKind::Invalid;
+            return TypeAnalysis(types).inspect(common).dependent ? EqualityKind::Deferred
+                                                                 : EqualityKind::Invalid;
         return EqualityKind::Intrinsic;
     }
     return EqualityKind::Instance;
@@ -78,8 +79,8 @@ std::optional<bool> InterfaceInstances::equality_comparable(
         if (!equality_interface)
             return false;
         std::set<std::pair<TypeId, TypeId>> active;
-        const auto satisfies = [&](TypeId interface, TypeId target,
-                                   const auto &self) -> std::optional<bool> {
+        const auto satisfies
+            = [&](TypeId interface, TypeId target, const auto &self) -> std::optional<bool> {
             const auto &subject = types.records[types.resolve_alias(target)];
             if (subject.parameter || subject.kind == HIRType::Kind::Common
                 || subject.kind == HIRType::Kind::Inference)
@@ -88,7 +89,8 @@ std::optional<bool> InterfaceInstances::equality_comparable(
             if (matches.size() != 1) {
                 TypeAnalysis analysis(types);
                 return analysis.inspect(interface).dependent || analysis.inspect(target).dependent
-                    ? std::nullopt : std::optional { false };
+                    ? std::nullopt
+                    : std::optional { false };
             }
             if (!active.emplace(interface, target).second)
                 return true;
@@ -103,8 +105,8 @@ std::optional<bool> InterfaceInstances::equality_comparable(
                 const auto &parameter = entry.parameters[i];
                 if (parameter.kind != GenericParameter::Kind::Type || !parameter.constraint)
                     continue;
-                const auto valid = self(substitution.apply(*parameter.constraint),
-                    match.arguments[i].type_id(), self);
+                const auto valid = self(
+                    substitution.apply(*parameter.constraint), match.arguments[i].type_id(), self);
                 if (valid == false)
                     return false;
                 pending |= !valid.has_value();
@@ -126,7 +128,8 @@ std::vector<InstanceMatch> InterfaceInstances::find(
     std::vector<InstanceMatch> result;
     for (std::size_t index = 0; index < entries.size(); ++index) {
         const auto &entry = entries[index];
-        if (interface_type && types.records[types.resolve_alias(*interface_type)].symbol
+        if (interface_type
+            && types.records[types.resolve_alias(*interface_type)].symbol
                 != types.records[types.resolve_alias(entry.interface_type)].symbol)
             continue;
         const auto &target = types.records[types.resolve_alias(target_type)];
@@ -140,8 +143,7 @@ std::vector<InstanceMatch> InterfaceInstances::find(
             if (!analysis.inspect(target_type).dependent
                 && (!interface_type || !analysis.inspect(*interface_type).dependent)) {
                 if (types.equivalent(entry.target_type, target_type)
-                    && (!interface_type
-                        || types.equivalent(entry.interface_type, *interface_type)))
+                    && (!interface_type || types.equivalent(entry.interface_type, *interface_type)))
                     result.push_back({ index, { } });
                 continue;
             }
@@ -165,8 +167,7 @@ std::vector<InstanceMatch> InterfaceInstances::find(
                     break;
                 match.arguments.emplace_back(type);
             } else {
-                const auto value
-                    = solution.constants.resolve(bindings.constants.at(parameter.symbol));
+                const auto value = solution.resolve(bindings.constants.at(parameter.symbol));
                 if (unresolved(value))
                     break;
                 match.arguments.emplace_back(value);
@@ -188,8 +189,7 @@ bool InterfaceInstances::overlaps(HIRTypeTable &types, std::size_t left, std::si
     if (!left_target.parameter && !right_target.parameter
         && left_target.kind != HIRType::Kind::Inference
         && right_target.kind != HIRType::Kind::Inference
-        && left_target.kind != HIRType::Kind::Common
-        && right_target.kind != HIRType::Kind::Common
+        && left_target.kind != HIRType::Kind::Common && right_target.kind != HIRType::Kind::Common
         && (left_target.kind != right_target.kind || left_target.symbol != right_target.symbol))
         return false;
     if (entries[left].parameters.empty() && entries[right].parameters.empty())

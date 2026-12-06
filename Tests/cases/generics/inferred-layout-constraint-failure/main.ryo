@@ -1,0 +1,15 @@
+type Empty struct {}
+func inverse_size[T](value T) usize {
+    const quotient = 1 / sizeof(T);
+    return quotient;
+}
+func forward[T](value T) usize { return inverse_size(value); }
+
+test "inferred calls retain layout constant validity requirements" {
+    forward(Empty{});
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "constant expression is invalid"
+// DIAGNOSTIC-COUNT: 1
