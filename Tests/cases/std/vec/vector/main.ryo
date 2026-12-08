@@ -80,7 +80,7 @@ test "Vec append handles source aliasing during growth" {
         copy.as_mut_slice()[0] = 99;
         testing.expect_eq(4, values.as_slice()[0]);
         testing.expect_eq(99, copy.as_slice()[0]);
-        unwrap(values.append([]const i32(nil, 0)));
+        unwrap(values.append(nil));
         testing.expect_eq(6, values.len());
     } with mem.HeapAlloc{};
 }

@@ -631,6 +631,7 @@ p := &item;
 value := (*p).id;
 (*p).id = 4;
 var absent *Item = nil;
+var items []Item = nil;
 ```
 
 Pointer expressions use `&` for address-of and `*` for dereference. Pointer

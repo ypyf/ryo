@@ -73,7 +73,7 @@ test "slice qualifications and array conversions preserve the descriptor" {
     testing.expect_eq(20, array_view[1]);
     constructed := []const i32(writable.ptr, writable.len);
     testing.expect_eq(30, constructed[0]);
-    readonly = []const i32(nil, 0);
+    readonly = nil;
     testing.expect_eq(0, readonly.len);
     descriptor := &readonly;
     *descriptor = array_view;
@@ -93,7 +93,7 @@ effect Adjust for Cell {
 }
 test "readonly receivers work in ordinary and control dispatch" {
     number := 1;
-    cell := Cell{value: 42, pointer: &number, items: []i32(nil, 0), array: [2]i32{0, 0}};
+    cell := Cell{value: 42, pointer: &number, items: nil, array: [2]i32{0, 0}};
     var readonly *const Cell = &cell;
     testing.expect_eq(42, Get.value() with cell);
     testing.expect_eq(42, Get.value() with &cell);

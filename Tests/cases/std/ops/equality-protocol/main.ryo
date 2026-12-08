@@ -75,7 +75,9 @@ test "mutable and read-only slices compare by contents" {
     var const_left []const i32 = left;
     var const_right []const i32 = []const i32(&right_values[0], right_values.len);
     testing.expect(const_left != const_right);
-    testing.expect([]const i32(nil, 0) == []const i32(nil, 0));
+    const_left = nil;
+    const_right = nil;
+    testing.expect(const_left == const_right);
 }
 
 test "nested slices use element Eq recursively" {

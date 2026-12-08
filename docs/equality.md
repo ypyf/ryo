@@ -65,6 +65,17 @@ ordinary common-type rules. Otherwise, an ordered pair `(L, R)` requires an
 applicable `Eq[R]` instance for the left operand type `L`. The two operand
 types need not be equivalent. This protocol adds no implicit conversions.
 
+A `nil` operand receives the pointer or slice type of the other operand under
+[Pointers and Slices](pointers-and-slices.md). A slice compared with `nil`
+therefore uses the same homogeneous `Eq` instance as two slice values, including
+the element `Eq` requirement. There is no separate nil-comparison operation.
+For a supported slice type, `s == nil` and `nil == s` are true exactly when
+`s.len == 0`; `!=` is their negation. A non-null data pointer does not prevent
+an empty slice from comparing equal to `nil`, and a null data pointer does not
+make a nonempty slice of zero-sized elements compare equal to `nil`.
+Neither case reads elements. Binding `nil` to a slice variable preserves the
+same comparison behavior and type requirements.
+
 Operand order is part of instance selection: `left == right` looks up
 `Eq[R] for L`. The compiler never retries by exchanging operands. A program
 that also needs `right == left` must provide an applicable `Eq[L] for R`

@@ -1,0 +1,10 @@
+import { Eq } from "std/ops";
+type NoEquality struct {}
+test "nil slice comparison requires element equality" {
+    var items []NoEquality = nil;
+    var equal = items == nil;
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "equality-comparable type"

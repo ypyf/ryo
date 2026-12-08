@@ -143,8 +143,9 @@ TypeChecker::TypeChecker(
         const auto *primitive = core_primitive(type);
         if (primitive == nullptr)
             continue;
-        const auto id = type_table_.intern(builtin_type(&type, type.name));
-        type_table_.records[id].layout = primitive->layout;
+        auto primitive_type = builtin_type(&type, type.name);
+        primitive_type.layout = primitive->layout;
+        type_table_.define(std::move(primitive_type));
         if (primitive->layout.scalar_bits.has_value() || primitive->layout.pointer_sized
             || primitive->layout.scalar_boolean)
             scalar_types_.insert(&type);
@@ -1260,7 +1261,7 @@ void TypeChecker::bind_type_syntax()
             if (source == nullptr)
                 continue;
             const auto id = type_table_.intern(builtin_type(source, source->name));
-            auto &type = type_table_.records[id];
+            auto type = type_table_.records[id];
             type.declaration_kind = source->kind;
             for (const auto id : symbols_.parameters.at(source))
                 type.parameters.push_back(symbols_.generic_parameters.at(id));
@@ -1277,6 +1278,7 @@ void TypeChecker::bind_type_syntax()
                                     : std::nullopt,
                     variant.span });
             type.definition_complete = true;
+            type_table_.define(std::move(type));
         }
     }
 }
@@ -3548,6 +3550,10 @@ public:
                 ? "equality operand type cannot be inferred"
                 : error.kind == TypeConstraintError::Kind::NonPointer
                 ? "expression requires a pointer type"
+                : error.kind == TypeConstraintError::Kind::NonNilCompatible
+                ? "`nil` requires a pointer or slice type"
+                : error.kind == TypeConstraintError::Kind::UndeterminedNilCompatible
+                ? "`nil` requires an expected pointer or slice type"
                 : "pointer type cannot be inferred";
             errors.push_back({ span.file_index, span, std::move(message), related });
         }
@@ -3750,7 +3756,7 @@ private:
             solver_.require_numeric(result, origin(expression.span));
             break;
         case Expr::Kind::Null:
-            solver_.require_pointer(result, origin(expression.span));
+            solver_.require_nil_compatible(result, origin(expression.span));
             break;
         case Expr::Kind::String:
             equal(from_type(checker_.type_table_.records[checker_.byte_slice_type_]));
@@ -3859,6 +3865,9 @@ private:
                 equal(from_type(
                     checker_.builtin_type(checker_.bool_type_, checker_.bool_type_->name)));
                 if (kind == ScalarOperatorKind::Equality) {
+                    if ((expression.children[0]->kind == Expr::Kind::Null)
+                        != (expression.children[1]->kind == Expr::Kind::Null))
+                        solver_.equate(left, right, origin(expression.span));
                     solver_.require_equality_comparable(left, right, origin(expression.span));
                 } else {
                     const auto common = checker_.type_table_.common_type(left, right);
@@ -4343,6 +4352,8 @@ private:
                 solver_.require_integer(left, origin);
             } else if (constraint.kind == HIRTypeConstraint::Kind::Pointer) {
                 solver_.require_pointer(left, origin);
+            } else if (constraint.kind == HIRTypeConstraint::Kind::NilCompatible) {
+                solver_.require_nil_compatible(left, origin);
             } else {
                 solver_.require_equality_comparable(
                     left, substitution.apply(*constraint.right), origin);
@@ -4527,12 +4538,14 @@ std::optional<HIRType> TypeChecker::check_expression(
     case Expr::Kind::Null:
         if (expected != nullptr) {
             auto resolved = resolve_alias(*expected);
-            if (resolved.kind == HIRType::Kind::Pointer || is_current_type_parameter(*expected)) {
+            if (resolved.kind == HIRType::Kind::Pointer || resolved.kind == HIRType::Kind::Slice
+                || is_current_type_parameter(*expected)) {
                 result = *expected;
             }
         }
         if (!result.has_value()) {
-            report(current_file_, "`nil` requires an expected pointer type", expression.span);
+            report(
+                current_file_, "`nil` requires an expected pointer or slice type", expression.span);
         }
         break;
     case Expr::Kind::Unit:
@@ -5964,33 +5977,19 @@ std::optional<HIRType> TypeChecker::infer_binary(ScalarOperator operation,
     const Expr &left_expression, const Expr &right_expression, SourceSpan span, bool assignment)
 {
     const auto kind = scalar_operator_kind(operation);
-    if (kind == ScalarOperatorKind::Equality) {
-        if (left_expression.kind == Expr::Kind::Null && right_expression.kind != Expr::Kind::Null) {
-            const auto right = infer_expression(right_expression);
-            const auto left = right.has_value()
-                    && (resolve_alias(*right).kind == HIRType::Kind::Pointer
-                        || is_current_type_parameter(*right))
-                ? infer_expression(left_expression, &*right)
-                : infer_expression(left_expression);
-            if (!left.has_value() || !right.has_value())
-                return std::nullopt;
-            if (!same_or_deferred_type(*left, *right))
-                report(current_file_, "equality operands must have the same type");
-            return builtin_type(bool_type_, bool_type_->name);
-        }
-        if (right_expression.kind == Expr::Kind::Null && left_expression.kind != Expr::Kind::Null) {
-            const auto left = infer_expression(left_expression);
-            const auto right = left.has_value()
-                    && (resolve_alias(*left).kind == HIRType::Kind::Pointer
-                        || is_current_type_parameter(*left))
-                ? infer_expression(right_expression, &*left)
-                : infer_expression(right_expression);
-            if (!left.has_value() || !right.has_value())
-                return std::nullopt;
-            if (!same_or_deferred_type(*left, *right))
-                report(current_file_, "equality operands must have the same type");
-            return builtin_type(bool_type_, bool_type_->name);
-        }
+    if (kind == ScalarOperatorKind::Equality
+        && ((left_expression.kind == Expr::Kind::Null)
+            != (right_expression.kind == Expr::Kind::Null))) {
+        const bool left_nil = left_expression.kind == Expr::Kind::Null;
+        const auto &value_expression = left_nil ? right_expression : left_expression;
+        const auto &nil_expression = left_nil ? left_expression : right_expression;
+        const auto value = infer_expression(value_expression);
+        const auto nil = infer_expression(nil_expression, value ? &*value : nullptr);
+        if (!value || !nil)
+            return std::nullopt;
+        if (!same_or_deferred_type(*value, *nil))
+            report(current_file_, "equality operands must have the same type");
+        return builtin_type(bool_type_, bool_type_->name);
     }
     const auto numeric_context = [&](const HIRType &type) {
         if (kind == ScalarOperatorKind::Equality)
@@ -7025,7 +7024,7 @@ void TypeChecker::normalize_type_identity(HIRType &type) const
     auto bound = type;
     normalize_type_identity(bound);
     const auto id = type_table_.intern(std::move(bound));
-    type_table_.complete_instances();
+    type_table_.complete_instance(id);
     return type_table_.records[type_table_.resolve_alias(id)];
 }
 

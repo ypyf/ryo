@@ -1,0 +1,9 @@
+func absent[T]() T { return nil; }
+func forward[T]() T { return absent[T](); }
+test "nil requirements propagate through generic calls" {
+    value := forward[i32]();
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "pointer or slice type"

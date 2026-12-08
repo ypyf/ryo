@@ -1,4 +1,4 @@
-test "slice pointer address" { var s []i32 = []i32(nil,0); p := &s.ptr; }
+test "slice pointer address" { var s []i32 = nil; p := &s.ptr; }
 
 // RUN: test
 // EXIT: 1

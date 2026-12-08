@@ -1,5 +1,5 @@
-#include <ryo/compiler/type_constraints.hpp>
 #include <ryo/compiler/interface_instances.hpp>
+#include <ryo/compiler/type_constraints.hpp>
 
 #include <algorithm>
 
@@ -85,13 +85,19 @@ std::optional<bool> HIRTypeConstraint::satisfied(
         return equal(left, *right, equal);
     }
     case Kind::Numeric:
-        return open(id) ? std::nullopt : std::optional { types.integer_type(id).has_value() || types.float_type(id).has_value() };
+        return open(id) ? std::nullopt
+                        : std::optional { types.integer_type(id).has_value()
+                              || types.float_type(id).has_value() };
     case Kind::Floating:
         return open(id) ? std::nullopt : std::optional { types.float_type(id).has_value() };
     case Kind::Integer:
         return open(id) ? std::nullopt : std::optional { types.integer_type(id).has_value() };
     case Kind::Pointer:
         return open(id) ? std::nullopt : std::optional { type.kind == HIRType::Kind::Pointer };
+    case Kind::NilCompatible:
+        return open(id) ? std::nullopt
+                        : std::optional { type.kind == HIRType::Kind::Pointer
+                              || type.kind == HIRType::Kind::Slice };
     case Kind::EqualityComparable: {
         static const InterfaceInstances no_instances;
         return (instances ? *instances : no_instances).equality_comparable(types, id, *right);
@@ -159,10 +165,12 @@ std::optional<bool> HIRConstantConstraint::satisfied(const HIRTypeTable &types) 
     if (const auto bits = types.float_type(*type)) {
         if (integer)
             return BigFloat::integer_is_exactly_representable(*integer, *bits);
-        if (const auto *f = std::get_if<BigFloat>(&*value)) return !f->rounded(*bits).infinite();
+        if (const auto *f = std::get_if<BigFloat>(&*value))
+            return !f->rounded(*bits).infinite();
         return false;
     }
-    if (!integer) return false;
+    if (!integer)
+        return false;
     const auto &layout = types.records[types.resolve_alias(*type)].layout;
     if (!layout || !layout->scalar_signed)
         return false;

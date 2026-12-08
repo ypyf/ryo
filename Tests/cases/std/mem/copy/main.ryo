@@ -29,6 +29,6 @@ test "mem.copy is safe for overlapping source and destination" {
 }
 
 test "mem.copy handles empty and zero-sized slices without memory access" {
-    testing.expect_eq(0, mem.copy([]u8(nil, 0), []const u8(nil, 0)));
+    testing.expect_eq(0, mem.copy[u8](nil, nil));
     testing.expect_eq(2, mem.copy([]Marker(nil, 4), []const Marker(nil, 2)));
 }

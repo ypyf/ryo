@@ -91,6 +91,11 @@ void TypeSolver::require_pointer(TypeId term, std::size_t origin)
     requirements_.push_back({ term, origin, HIRTypeConstraint::Kind::Pointer, std::nullopt });
 }
 
+void TypeSolver::require_nil_compatible(TypeId term, std::size_t origin)
+{
+    requirements_.push_back({ term, origin, HIRTypeConstraint::Kind::NilCompatible, std::nullopt });
+}
+
 void TypeSolver::require_equality_comparable(TypeId left, TypeId right, std::size_t origin)
 {
     requirements_.push_back({ left, origin, HIRTypeConstraint::Kind::EqualityComparable, right });
@@ -390,6 +395,9 @@ TypeSolution TypeSolver::solve_constraints(
             : constraint.kind == HIRTypeConstraint::Kind::Pointer
             ? (valid ? TypeConstraintError::Kind::NonPointer
                      : TypeConstraintError::Kind::UndeterminedPointer)
+            : constraint.kind == HIRTypeConstraint::Kind::NilCompatible
+            ? (valid ? TypeConstraintError::Kind::NonNilCompatible
+                     : TypeConstraintError::Kind::UndeterminedNilCompatible)
             : constraint.kind == HIRTypeConstraint::Kind::EqualityComparable
             ? (valid ? TypeConstraintError::Kind::NonEqualityComparable
                      : TypeConstraintError::Kind::UndeterminedEqualityComparable)

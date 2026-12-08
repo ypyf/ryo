@@ -179,7 +179,7 @@ func String.substring(self Self, start usize, end usize) Result[Self, StringErro
         if start < bytes.len && is_continuation(bytes[start]) {
             return Err(StringError.InvalidUtf8);
         }
-        return String.from_slice([]const u8(nil, 0));
+        return String.from_slice(nil);
     }
     view := []const u8(&bytes[start], end - start);
     switch count_utf8(view) {

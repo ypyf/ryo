@@ -42,7 +42,7 @@ test "empty aggregates hash their zero length" {
     var array_state = hash.DefaultHasher.new();
     hash_value(empty_array, &array_state);
 
-    var empty_slice []u8 = []u8(nil, 0);
+    var empty_slice []u8 = nil;
     var slice_state = hash.DefaultHasher.new();
     hash_value(empty_slice, &slice_state);
     testing.expect_eq(array_state.finish(), slice_state.finish());

@@ -339,6 +339,7 @@ enum class MirOpcode {
     CleanupTest,
     CleanupEnter,
     Constant,
+    Null,
     Read,
     Initialize,
     Assign,

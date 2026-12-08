@@ -1,0 +1,11 @@
+import { Eq } from "std/ops";
+type NoEquality struct {}
+func is_absent[T](value T) bool { return value == nil; }
+test "generic nil comparison retains the element equality requirement" {
+    var items []NoEquality = nil;
+    var equal = is_absent(items);
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "equality-comparable type"

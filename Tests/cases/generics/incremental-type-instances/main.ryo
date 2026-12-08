@@ -1,0 +1,38 @@
+import "std/testing";
+
+type Value[T] = Box[T];
+type Box[T] struct { value T }
+type Nested[T] = Box[Box[T]];
+type Node[T] struct { value T, next *Node[T] }
+type Padded[T] struct { tag u8, value T }
+type Bytes[T] = [sizeof(Padded[T])]u8;
+type Maybe[T] enum { None, Some(T) }
+
+func wrap[T](value T) Value[T] { return Box[T]{value: value}; }
+func nested[T](value T) Nested[T] { return wrap(wrap(value)); }
+
+test "nested instances retain their fields through HIR publication" {
+    value := nested(i32(42));
+    testing.expect_eq(value.value.value, 42);
+    var payload Maybe[Value[i32]] = Maybe.Some(wrap(i32(7)));
+    switch payload {
+    case Maybe.Some(item): testing.expect_eq(item.value, 7);
+    case Maybe.None: testing.expect(false);
+    }
+}
+
+test "recursive pointer instances terminate and preserve pointee identity" {
+    tail := Node[i32]{value: 2, next: nil};
+    head := Node[i32]{value: 1, next: &tail};
+    testing.expect_eq(head.next.value, 2);
+    testing.expect(head.next.next == nil);
+    testing.expect_eq(sizeof(Node[i32]), 16);
+}
+
+test "layout constants see completed nested generic instances" {
+    var bytes Bytes[i64];
+    testing.expect_eq(bytes.len, 16);
+    testing.expect_eq(sizeof(Bytes[i64]), 16);
+    testing.expect_eq(sizeof(Nested[i32]), 4);
+    testing.expect_eq(alignof(Padded[i64]), 8);
+}

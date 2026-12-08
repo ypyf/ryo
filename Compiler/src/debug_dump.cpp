@@ -58,6 +58,8 @@ const char *opcode_text(MirOpcode opcode)
         return "CleanupTest";
     case MirOpcode::Constant:
         return "constant";
+    case MirOpcode::Null:
+        return "nil";
     case MirOpcode::Read:
         return "read";
     case MirOpcode::Initialize:

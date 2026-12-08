@@ -84,7 +84,7 @@ func Vec.reserve(self *Self, additional usize) Result[(), mem.AllocationError] u
     if additional > ~usize(0) - self.length {
         return Err(mem.AllocationError.Overflow);
     }
-    return Vec[T].ensure_capacity_and_append(self, self.length + additional, []const T(nil, 0));
+    return Vec[T].ensure_capacity_and_append(self, self.length + additional, nil);
 }
 
 func Vec.append(self *Self, items []const T) Result[(), mem.AllocationError] uses [mem.Alloc] {

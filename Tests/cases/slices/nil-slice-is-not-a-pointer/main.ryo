@@ -1,0 +1,8 @@
+test "accepting nil does not make a slice dereferenceable" {
+    var items []i32 = nil;
+    *items;
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "dereference requires a pointer"

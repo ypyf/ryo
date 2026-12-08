@@ -42,8 +42,9 @@ slice elements. `[N]T` is a fixed-size array type whose identity includes both
 its element type and its normalized integer length. These are distinct
 constructors: no substitution of `T` can make a pointer, slice, or array type
 equivalent to another constructor. Array rules are specified in
-[Fixed-Size Arrays](fixed-arrays.md). `nil` has no standalone pointer type and
-requires a pointer type from context.
+[Fixed-Size Arrays](fixed-arrays.md). `nil` has no standalone type and requires
+a pointer or slice type from context, as defined in
+[Pointers and Slices](pointers-and-slices.md).
 
 A function type consists of its parameter types, variadic status, result type,
 and exposed effect bound. A callable can be used where a function type is
@@ -389,7 +390,8 @@ substituting the rigid parameters. The current inferred constraint forms are:
 | `Numeric(T)` | Arithmetic `+`, `-`, `*`, `/`, ordering, unary `-`, or an untyped integer's numeric context requires a numeric type that is still represented by a rigid parameter. | `T` resolves to a supported integer or floating-point scalar type. |
 | `Floating(T)` | An untyped floating-point constant requires a floating-point context that is still represented by a rigid parameter. | `T` resolves to `f32`, `f64`, or `f128`. |
 | `Integer(T)` | Remainder, bitwise operations, shifts, unary `~`, or another integer-only rule requires an integer type that is still represented by a rigid parameter. | `T` resolves to a supported integer scalar type. `bool` does not satisfy it. |
-| `Pointer(T)` | A pointer-only context, including a context that gives `nil` its expected type, requires a pointer type that is still represented by a rigid parameter. | `T` resolves to a pointer type. |
+| `Pointer(T)` | A pointer-only operation requires a pointer type that is still represented by a rigid parameter. | `T` resolves to a pointer type. |
+| `NilCompatible(T)` | A `nil` literal has an expected type that is still represented by a rigid parameter. | `T` resolves to a pointer or slice type after alias normalization. |
 | `EqualityComparable(L, R)` | `==` or `!=` has an ordered operand pair whose support depends on rigid parameters. | The [Equality Protocol](equality.md) accepts the ordered operand pair. A non-intrinsic pair requires standard `Eq[R] for L` instance evidence, including the homogeneous array and slice instances. |
 
 A common-type expression `Common(A, B)` denotes the result of operand type

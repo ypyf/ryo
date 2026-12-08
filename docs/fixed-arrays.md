@@ -126,10 +126,12 @@ addresses. Such an element may be read or written when initialized, subject to
 the ordinary rules for zero-sized objects.
 
 For `N == 0`, no element index is in bounds and taking the address of a first
-element is invalid. A zero-length slice may still be formed with a valid
-pointer value and length zero, including `[]T(nil, 0)` and
-`[]const T(nil, 0)` when `nil` is valid for the corresponding pointer type.
-Taking `&x` for `x: [0]T` produces `*[0]T`, not `*T`.
+element is invalid. An empty slice can be initialized directly with `nil`,
+as in `var items []T = nil` or `var items []const T = nil`, under the contextual
+typing rules in [Pointers and Slices](pointers-and-slices.md). Explicit
+pointer-and-length construction remains available under the same specification.
+Taking `&x` for `x: [0]T` produces `*[0]T`; the pointer-to-array conversion
+described above can form a zero-length slice from it.
 
 Array comparability, element comparison order, and initialization requirements
 are defined in [Equality Protocol](equality.md#operand-types-and-selection).

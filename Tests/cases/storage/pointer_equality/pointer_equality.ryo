@@ -12,7 +12,7 @@ func accept_pointer(value *i32) *i32 { return value; }
 test "nil pointer context and address equality" {
     var pointer *i32 = nil;
     var supplied *i32 = accept_pointer(nil);
-    empty := []i32(nil, 0);
+    var empty []i32 = nil;
     testing.expect(pointer == nil);
     testing.expect(nil == pointer);
     testing.expect(supplied == nil);

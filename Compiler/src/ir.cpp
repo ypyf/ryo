@@ -76,7 +76,10 @@ void HIRProgram::finalize_types()
             interface = type(interface);
         if (record.underlying)
             record.underlying = type(*record.underlying);
-        checked.records[id] = std::move(record);
+        if (record.kind == HIRType::Kind::Named && record.symbol && record.arguments.empty())
+            checked.define(std::move(record));
+        else
+            checked.records[id] = std::move(record);
         return id;
     };
     // Keep checked declarations and type computations; local inference nodes have
@@ -176,6 +179,7 @@ void HIRProgram::finalize_types()
             if (clause.binding)
                 clause.binding->type = type(clause.binding->type);
     }
+    checked.complete_instances();
     types = std::move(checked);
 }
 
@@ -848,8 +852,8 @@ private:
                         }
                 return result;
             }
-            auto result = emit(
-                MirOpcode::PropertyProjection, expression.type, { }, { projected->id });
+            auto result
+                = emit(MirOpcode::PropertyProjection, expression.type, { }, { projected->id });
             if (result.has_value())
                 mir_.blocks[current_].instructions.back().property_projection
                     = expression.property_projection;
@@ -1037,9 +1041,11 @@ private:
         case HIRExpressionKind::Integer:
         case HIRExpressionKind::Bytes:
         case HIRExpressionKind::Boolean:
-        case HIRExpressionKind::Null:
         case HIRExpressionKind::Unit:
             opcode = MirOpcode::Constant;
+            break;
+        case HIRExpressionKind::Null:
+            opcode = MirOpcode::Null;
             break;
         case HIRExpressionKind::ConstructStruct:
             opcode = MirOpcode::ConstructStruct;
@@ -1522,15 +1528,17 @@ private:
             const auto type = register_type(program_.types.intern(core_type));
             if (types_by_name_.contains(source_declaration.name))
                 continue;
-            program_.types.records[type].declaration_kind = source_declaration.kind;
+            auto definition = program_.types.records[type];
+            definition.declaration_kind = source_declaration.kind;
             const auto *primitive = core_primitive(source_declaration);
-            program_.types.records[type].parameters = { };
+            definition.parameters = { };
             if (primitive != nullptr) {
-                program_.types.records[type].layout = primitive->layout;
+                definition.layout = primitive->layout;
             }
             const auto declaration_id = add_declaration(
                 HIRDeclarationKind::Type, source_declaration.name, type, std::nullopt, { });
-            program_.types.records[type].declaration = declaration_id;
+            definition.declaration = declaration_id;
+            program_.types.define(std::move(definition));
             types_by_name_.insert_or_assign(source_declaration.name, declaration_id);
         }
     }
@@ -1690,28 +1698,25 @@ private:
                     declared_type.span = type->span;
                     declared_type.symbol = symbols_.id(type);
                     const auto type_id = register_type(program_.types.intern(declared_type));
+                    auto definition = program_.types.records[type_id];
                     const auto declaration = add_declaration(
                         HIRDeclarationKind::Type, type->name, type_id, std::nullopt, type->span);
                     type_declarations_.emplace(type, declaration);
-                    for (auto &record : program_.types.records) {
-                        if (record.symbol == symbols_.id(type))
-                            record.declaration = declaration;
-                    }
-                    program_.types.records[type_id].declaration = declaration;
+                    definition.declaration = declaration;
                     types_by_name_.insert_or_assign(type->name, declaration);
-                    program_.types.records[type_id].fields.clear();
-                    program_.types.records[type_id].variants.clear();
-                    program_.types.records[type_id].interface_methods.clear();
-                    program_.types.records[type_id].embedded_interfaces.clear();
-                    program_.types.records[type_id].underlying.reset();
-                    program_.types.records[type_id].layout.reset();
-                    program_.types.records[type_id].declaration_kind = type->kind;
-                    program_.types.records[type_id].span = type->span;
-                    program_.types.records[type_id].span.file_index = current_file_;
+                    definition.fields.clear();
+                    definition.variants.clear();
+                    definition.interface_methods.clear();
+                    definition.embedded_interfaces.clear();
+                    definition.underlying.reset();
+                    definition.layout.reset();
+                    definition.declaration_kind = type->kind;
+                    definition.span = type->span;
+                    definition.span.file_index = current_file_;
                     if (type->underlying.has_value()) {
                         const auto underlying = register_type(
                             facts_->checked_type_expressions.at(&*type->underlying));
-                        program_.types.records[type_id].underlying = underlying;
+                        definition.underlying = underlying;
                     }
                     for (const auto &field : type->fields) {
                         const auto field_type
@@ -1721,7 +1726,7 @@ private:
                         const auto field_id = add_declaration(HIRDeclarationKind::Field, field.name,
                             field_type, declaration, field_span);
                         field_declarations_.emplace(&field, field_id);
-                        program_.types.records[type_id].fields.push_back(
+                        definition.fields.push_back(
                             { field_id, field.name, field_type, field.is_private, field_span });
                     }
                     for (const auto &variant : type->variants) {
@@ -1734,7 +1739,7 @@ private:
                         const auto variant_id = add_declaration(HIRDeclarationKind::Variant,
                             variant.name, payload.value_or(type_id), declaration, variant_span);
                         variant_declarations_.insert_or_assign(&variant, variant_id);
-                        program_.types.records[type_id].variants.push_back(
+                        definition.variants.push_back(
                             { variant_id, variant.name, payload, variant_span });
                     }
                     for (const auto &method : type->interface_methods) {
@@ -1757,13 +1762,13 @@ private:
                             for (const auto &effect : *method.uses)
                                 lowered_method.effect_bounds.push_back(
                                     register_type(facts_->checked_type_expressions.at(&effect)));
-                        program_.types.records[type_id].interface_methods.push_back(
-                            std::move(lowered_method));
+                        definition.interface_methods.push_back(std::move(lowered_method));
                     }
                     for (const auto &embedded : type->embedded_interfaces) {
-                        program_.types.records[type_id].embedded_interfaces.push_back(
+                        definition.embedded_interfaces.push_back(
                             register_type(facts_->checked_type_expressions.at(&embedded)));
                     }
+                    program_.types.define(std::move(definition));
                 } else if (const auto *function_pointer = std::get_if<FuncDecl>(&top.value)) {
                     const auto &function = *function_pointer;
                     const auto function_id = symbols_.functions.at(&function);
@@ -2129,8 +2134,10 @@ private:
             if (found != type_declarations_.end())
                 typed.declaration = found->second;
         }
-        typed.literal = source.kind == Expr::Kind::Integer ? std::string { } : source.value;
-        typed.operation = source.kind == Expr::Kind::Integer ? std::string { } : source.value;
+        if (source.kind != Expr::Kind::Integer && source.kind != Expr::Kind::Null) {
+            typed.literal = source.value;
+            typed.operation = source.value;
+        }
         typed.integer_value = source.integer_value;
         if (const auto found = facts_->expression_types.find(&source);
             found != facts_->expression_types.end()) {
@@ -2148,8 +2155,8 @@ private:
             typed.constant = resolution.constant;
             if (!source.children.empty()) {
                 auto base = build_expression(*source.children.front());
-                for (std::size_t index = 0;
-                    index < resolution.property_base_dereferences; ++index) {
+                for (std::size_t index = 0; index < resolution.property_base_dereferences;
+                    ++index) {
                     const auto pointer_type
                         = program_.types.resolve_alias(program_.expressions[base].type);
                     if (pointer_type >= program_.types.records.size())
@@ -2190,7 +2197,8 @@ private:
             if (resolution.evaluate_constant_base)
                 typed.operand = build_expression(*source.children.front());
             if (const auto value = TypeAnalysis(program_.types).inspect(typed.type).dependent
-                    ? std::nullopt : evaluate(*typed.constant)) {
+                    ? std::nullopt
+                    : evaluate(*typed.constant)) {
                 if (const auto *integer = std::get_if<BigInt>(&*value)) {
                     if (const auto bits = program_.types.float_type(typed.type)) {
                         typed.kind = HIRExpressionKind::Constant;
@@ -2208,8 +2216,10 @@ private:
                     typed.literal = typed.operation = *bytes;
                 } else {
                     typed.kind = HIRExpressionKind::Constant;
-                    typed.floating_value = std::get<BigFloat>(*value).rounded(
-                        program_.types.float_type(typed.type).value_or(64)).words();
+                    typed.floating_value
+                        = std::get<BigFloat>(*value)
+                              .rounded(program_.types.float_type(typed.type).value_or(64))
+                              .words();
                 }
                 typed.constant.reset();
             }
@@ -2794,19 +2804,24 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
             fail("HIR resume has an invalid argument");
         if (!type_exists(expression.type))
             fail("HIR expression has an invalid type");
+        else if (expression.kind == HIRExpressionKind::Null) {
+            const auto &type = program.types.records[program.types.resolve_alias(expression.type)];
+            if (type.kind != HIRType::Kind::Pointer && type.kind != HIRType::Kind::Slice
+                && !type.parameter)
+                fail("HIR nil value requires a pointer or slice type");
+        }
         if (expression.property_projection.has_value()
             != (expression.kind == HIRExpressionKind::PropertyProjection))
             fail("HIR property projection metadata does not match its expression kind");
         if (expression.kind == HIRExpressionKind::PropertyProjection) {
             if (!expression.property_projection) {
                 fail("HIR property projection is missing its projection kind");
-            } else if (!expression.operand
-                || *expression.operand >= program.expressions.size()
+            } else if (!expression.operand || *expression.operand >= program.expressions.size()
                 || expression.category != HIRValueCategory::Value) {
                 fail("HIR property projection has an invalid operand or value category");
             } else if (type_exists(expression.type)) {
-                auto base_type = program.types.resolve_alias(
-                    program.expressions[*expression.operand].type);
+                auto base_type
+                    = program.types.resolve_alias(program.expressions[*expression.operand].type);
                 std::unordered_set<TypeId> represented;
                 while (base_type < program.types.records.size()
                     && represented.insert(base_type).second) {
@@ -2826,17 +2841,16 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
                         fail("HIR property projection has an invalid result type");
                     } else {
                         const auto &result = program.types.records[result_type];
-                        const bool usize = result.kind == HIRType::Kind::Named
-                            && result.name == "usize";
+                        const bool usize
+                            = result.kind == HIRType::Kind::Named && result.name == "usize";
                         switch (*expression.property_projection) {
                         case HIRPropertyProjection::ArrayLength:
-                            if (base.kind != HIRType::Kind::Array || !base.array_length
-                                || !usize || !expression.constant)
+                            if (base.kind != HIRType::Kind::Array || !base.array_length || !usize
+                                || !expression.constant)
                                 fail("HIR array length projection is invalid");
                             break;
                         case HIRPropertyProjection::SliceLength:
-                            if (base.kind != HIRType::Kind::Slice || !usize
-                                || expression.constant)
+                            if (base.kind != HIRType::Kind::Slice || !usize || expression.constant)
                                 fail("HIR slice length projection is invalid");
                             break;
                         case HIRPropertyProjection::SlicePointer:
@@ -2844,8 +2858,7 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
                                 || result.kind != HIRType::Kind::Pointer
                                 || result.arguments.size() != 1
                                 || result.read_only != base.read_only
-                                || !program.types.equivalent(
-                                    result.arguments.front().type_id(),
+                                || !program.types.equivalent(result.arguments.front().type_id(),
                                     base.arguments.front().type_id())
                                 || expression.constant)
                                 fail("HIR slice pointer projection is invalid ("
@@ -2897,12 +2910,11 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
             if (expression.resolved_call->kind != HIRCallTarget::Kind::Requirement
                 || (requirement.interface_type && !type_exists(*requirement.interface_type))
                 || (!requirement.equality && !requirement.interface_type)
-                || !type_exists(requirement.target_type)
-                || !type_exists(requirement.return_type))
+                || !type_exists(requirement.target_type) || !type_exists(requirement.return_type))
                 fail("HIR interface requirement has an invalid owner or result");
             else if (requirement.interface_type
                 && program.types.records[*requirement.interface_type].declaration_kind
-                != TypeDecl::Kind::Interface)
+                    != TypeDecl::Kind::Interface)
                 fail("HIR interface requirement owner is not an interface");
             if (expression.arguments.size() != requirement.parameter_types.size())
                 fail("HIR interface call argument count does not match its requirement");
@@ -3509,10 +3521,9 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                     diagnose(function.id, block.id, instruction.span,
                         "MIR integer constant value does not match its literal marker");
                 if (instruction.property_projection.has_value()
-                    != (instruction.opcode == MirOpcode::PropertyProjection)
+                        != (instruction.opcode == MirOpcode::PropertyProjection)
                     || (instruction.opcode == MirOpcode::PropertyProjection
-                        && (*instruction.property_projection
-                            == HIRPropertyProjection::ArrayLength
+                        && (*instruction.property_projection == HIRPropertyProjection::ArrayLength
                             || instruction.constant.has_value())))
                     diagnose(function.id, block.id, instruction.span,
                         "MIR property projection metadata is invalid");
@@ -3548,6 +3559,20 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                             "MIR cleanup instruction has an invalid registration or result");
                     arity = 0;
                     break;
+                case MirOpcode::Null: {
+                    if (instruction.type < types.records.size()) {
+                        const auto &type = types.records[types.resolve_alias(instruction.type)];
+                        if (type.kind != HIRType::Kind::Pointer && type.kind != HIRType::Kind::Slice
+                            && !type.parameter)
+                            diagnose(function.id, block.id, instruction.span,
+                                "MIR nil value requires a pointer or slice type");
+                    }
+                    if (!instruction.result)
+                        diagnose(function.id, block.id, instruction.span,
+                            "MIR nil value requires a result");
+                    arity = 0;
+                    break;
+                }
                 case MirOpcode::Constant:
                 case MirOpcode::AddressOf:
                 case MirOpcode::TypeSize:
@@ -3887,15 +3912,14 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                         || program.types.records[result_id].name != "usize")
                         diagnose(function.id, block.id, instruction.span,
                             "MIR slice length projection has an invalid result type");
-                } else if (instruction.property_projection
-                    == HIRPropertyProjection::SlicePointer) {
+                } else if (instruction.property_projection == HIRPropertyProjection::SlicePointer) {
                     if (result_id >= program.types.records.size())
                         continue;
                     const auto &result = program.types.records[result_id];
                     if (result.kind != HIRType::Kind::Pointer || result.arguments.size() != 1
                         || result.read_only != base.read_only
-                        || !types.equivalent(result.arguments.front().type_id(),
-                            base.arguments.front().type_id()))
+                        || !types.equivalent(
+                            result.arguments.front().type_id(), base.arguments.front().type_id()))
                         diagnose(function.id, block.id, instruction.span,
                             "MIR slice pointer projection has an invalid result type");
                 }
@@ -4684,7 +4708,8 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                             "MIR interface call has an invalid requirement");
                     else {
                         if ((requirement.interface_type
-                                && program.types.records[*requirement.interface_type].declaration_kind
+                                && program.types.records[*requirement.interface_type]
+                                        .declaration_kind
                                     != TypeDecl::Kind::Interface)
                             || !equivalent_under_constraints(instruction.type,
                                 requirement.return_type, equivalent_under_constraints))
