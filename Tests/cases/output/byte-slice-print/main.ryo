@@ -7,7 +7,8 @@ test "byte formatting applies to slice storage" {
     print(Box{bytes: bytes});
     data[0] = 66;
     print(bytes);
-    print([]const u8(nil, 0));
+    bytes = nil;
+    print(bytes);
 }
 
 // RUN: test --opt-level=0

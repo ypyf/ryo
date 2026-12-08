@@ -1,0 +1,103 @@
+import "std/testing";
+import { Eq } from "std/ops";
+
+type Items = []i32;
+type ReadOnly[T] = []const T;
+type NoEquality struct {}
+type Box struct { items []i32 }
+type Maybe[T] enum { None, Some(T) }
+
+func identity[T](value T) T { return value; }
+func empty[T]() []T { return nil; }
+func absent[T]() T { return nil; }
+func forward[T]() T { return absent[T](); }
+func is_absent[T](value T) bool { return value == nil; }
+func is_absent_reverse[T](value T) bool { return nil == value; }
+func read_only(items []const i32) usize { return items.len; }
+func counted(calls *i32) []i32 {
+    *calls += 1;
+    return nil;
+}
+
+test "nil initializes and resets slice values at ordinary value boundaries" {
+    var items Items = nil;
+    testing.expect(items.ptr == nil);
+    testing.expect_eq(items.len, 0);
+    values := [1]i32{42};
+    items = &values;
+    testing.expect(items != nil);
+    items = nil;
+    testing.expect(items == nil);
+    var readonly ReadOnly[i32] = nil;
+    testing.expect(readonly.ptr == nil);
+    testing.expect_eq(read_only(nil), 0);
+    box := Box{items: nil};
+    testing.expect(box.items == nil);
+    array := [2][]i32{nil, nil};
+    testing.expect(array[0] == nil && array[1] == nil);
+    var maybe Maybe[[]i32] = Maybe.Some(nil);
+    switch maybe {
+    case Maybe.Some(value): testing.expect(value == nil);
+    case Maybe.None: testing.expect(false);
+    }
+}
+
+test "slice nil equality uses lengths and ignores empty data pointers" {
+    value := i32(7);
+    items := []i32(&value, 0);
+    testing.expect(items.ptr != nil);
+    testing.expect(items == nil);
+    testing.expect(nil == items);
+    testing.expect(!(items != nil));
+    testing.expect(!(nil != items));
+    items = []i32(&value, 1);
+    testing.expect(items != nil);
+    testing.expect(nil != items);
+    testing.expect(!(items == nil));
+    testing.expect(!(nil == items));
+    var zero []i32 = nil;
+    testing.expect(zero == []i32(&value, 0));
+    var readonly []const i32 = nil;
+    testing.expect(nil == readonly);
+    var text []const u8 = "";
+    testing.expect(text == nil);
+    text = "nil";
+    testing.expect(text != nil);
+    testing.expect_eq(text.len, 3);
+    testing.expect_eq(text[0], 'n');
+    calls := i32(0);
+    testing.expect(counted(&calls) == nil);
+    testing.expect(nil == counted(&calls));
+    testing.expect_eq(calls, 2);
+}
+
+test "nil contextual types survive generic inference and specialization" {
+    var items []i32 = identity(nil);
+    var readonly []const i32 = identity(identity(nil));
+    testing.expect(items == nil && readonly == nil);
+    testing.expect(empty[i32]() == nil);
+    testing.expect(forward[[]i32]() == nil);
+    testing.expect(forward[[]const i32]() == nil);
+    testing.expect(forward[*i32]() == nil);
+    testing.expect(forward[*const i32]() == nil);
+    testing.expect(is_absent(items));
+    testing.expect(is_absent_reverse(readonly));
+    testing.expect(is_absent(forward[*i32]()));
+    testing.expect_eq(items, nil);
+    testing.expect_eq(nil, readonly);
+    testing.expect(identity(nil) == items);
+    testing.expect(items == identity(nil));
+    // Construction needs no element Eq; only comparison does.
+    var opaque []NoEquality = nil;
+    testing.expect_eq(opaque.len, 0);
+    testing.expect(empty[NoEquality]().ptr == nil);
+}
+
+test "a null data pointer does not make a nonempty zero-sized slice empty" {
+    items := []()(nil, 2);
+    testing.expect(items.ptr == nil);
+    testing.expect(items != nil);
+    testing.expect(nil != items);
+    items = nil;
+    testing.expect(items == nil);
+}

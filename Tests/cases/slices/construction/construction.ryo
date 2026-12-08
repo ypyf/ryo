@@ -4,3 +4,12 @@ func read(value *i32, count usize) i32 {
     return items[0];
 }
 test "slice construction requires an element pointer and usize length 1" { value := 42; testing.expect_eq(42, read(&value, 1)); }
+
+test "explicit null pointer and zero length construct the same empty slice as nil" {
+    writable := []i32(nil, 0);
+    readonly := []const i32(nil, 0);
+    testing.expect(writable.ptr == nil && writable.len == 0);
+    testing.expect(readonly.ptr == nil && readonly.len == 0);
+    testing.expect(writable == nil);
+    testing.expect(readonly == nil);
+}

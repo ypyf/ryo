@@ -36,7 +36,7 @@ private func checked_mul(a usize, b usize) Result[usize, ()] {
 
 func alloc[T](count usize) Result[[]T, AllocationError] uses [Alloc] {
     if count == 0 {
-        return Ok([]T(nil, 0));
+        return Ok(nil);
     }
     element_size := sizeof(T);
     if element_size == 0 {

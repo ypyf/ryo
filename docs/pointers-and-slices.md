@@ -96,11 +96,16 @@ zero-sized temporaries need not have distinct addresses. This pointer is
 different from the non-object pointer produced by taking the address of a
 zero-sized slice element, which cannot be dereferenced.
 
-`nil` is an untyped null pointer literal. An expected pointer type such as
-`*T` or `*const T` gives it that type, including in initialization, argument,
-and return contexts. In a pointer equality comparison, the other operand supplies the type. Without
-an expected pointer type, `nil` has no inferable type and is a compile-time
-error.
+`nil` is an untyped literal that requires an expected pointer or slice type.
+For `*T` or `*const T`, it produces a null pointer. For `[]T` or `[]const T`,
+it produces an empty slice with a null `.ptr` and zero `.len`, without
+allocation. Contextual typing applies at initialization, assignment, argument,
+field or element initialization, and return boundaries. In `==` or `!=`, the
+other operand supplies the type, and ordinary equality rules then apply.
+Type aliases preserve these rules; distinct named types do not implicitly
+accept `nil` merely because their underlying type is a pointer or slice.
+Without an expected pointer or slice type, `nil` has no inferable type and is
+a compile-time error; this includes `value := nil` and `nil == nil`.
 
 A null value is valid for either pointer form when its representation satisfies
 `alignof(T)`. Pointer values may be copied, passed, returned, and compared
@@ -157,9 +162,9 @@ of slice storage are defined by [Allocation](allocation.md).
 The slice types are written `[]T` and `[]const T`:
 
 ```ryo
-var bytes []u8 = []u8(nil, 0);
-var users []User = []User(nil, 0);
-var text []const u8 = []const u8(nil, 0);
+var bytes []u8 = nil;
+var users []User = nil;
+var text []const u8 = nil;
 ```
 
 The element type is a complete source type. Conceptually, `[]T` has a pointer

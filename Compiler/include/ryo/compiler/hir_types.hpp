@@ -78,6 +78,10 @@ public:
     std::deque<HIRType> records;
 
     TypeId intern(HIRType type);
+    // Publish a nominal definition; existing instances are refreshed at the
+    // next completion boundary. Interning alone only establishes type identity.
+    TypeId define(HIRType type);
+    void complete_instance(TypeId id);
     void complete_instances();
     [[nodiscard]] std::optional<unsigned> float_type(TypeId id) const;
     [[nodiscard]] std::optional<ConstantIntegerType> integer_type(TypeId id) const;
@@ -96,6 +100,15 @@ private:
     using NodeKey = std::tuple<HIRType::Kind, SymbolId, SymbolId, SymbolId, std::string,
         std::vector<std::variant<TypeId, std::string>>, std::optional<std::string>, bool>;
     std::map<NodeKey, TypeId> nodes_;
+    std::unordered_map<SymbolId, TypeId> definitions_;
+    struct InstanceState {
+        std::size_t revision = 0;
+        bool completing = false;
+    };
+    std::unordered_map<TypeId, InstanceState> instance_states_;
+    std::vector<TypeId> instances_;
+    std::size_t definition_revision_ = 1;
+    std::size_t next_instance_ = 0;
 };
 
 struct TypeProperties {

@@ -354,6 +354,23 @@ constant expressions. Shared subgraphs are substituted once within that
 operation. Constraint sets merge requirements that become identical after
 substitution.
 
+Type interning establishes identity only. Nominal definitions are published
+through `HIRTypeTable::define`; publishing a definition starts a new definition
+revision and invalidates existing instance completion results. This includes
+HIR publication of field, variant, and type declaration identities. Consumers
+must not mutate published nominal definitions directly.
+
+The type table indexes definitions by symbol and queues newly interned nominal
+instances. Within a definition revision, each instance is completed once;
+completion substitutes its members and completes newly encountered dependencies.
+An in-progress instance breaks nominal recursion through pointers without
+changing type identity. Completion boundaries drain the pending queue, including
+instances created during substitution. Repeated completion without new types or
+definition publication performs no traversal of the type graph. Copies of a type
+table own their completion state; final HIR type remapping republishes definitions
+in the destination table. Alias lookup itself only follows established type IDs;
+the checker ensures the queried instance is complete before resolving it.
+
 `TypeConstraints` owns each function's normalized type requirements. Its semantic
 key is the constraint kind and normalized operand IDs. Equality orders its
 operands; conversion retains source-to-target order. Each entry separately
@@ -808,6 +825,7 @@ HIR expressions are semantic operations. The expression set is:
 
 ```text
 Literal(value, type)
+Null(type)
 Location(path)
 Read(location, type)
 FunctionValue(target, function_type)
@@ -1171,6 +1189,19 @@ requirement resolution path. If a generic pair specializes to built-in numeric
 or pointer comparison, specialization makes its common-type conversions
 explicit before emitting the intrinsic operation. Array and slice comparison loops are ordinary standard library bodies.
 Neither MIR lowering nor LLVM synthesizes aggregate equality helpers.
+
+`nil` contextual typing generates `NilCompatible(T)`, independently of the
+`Pointer(T)` requirement used by pointer-only operations. In equality with
+one `nil` literal, constraint collection equates its contextual type with the
+other operand's type before ordinary equality selection. Slice comparisons
+with `nil` use the same checked `Eq` calls as other slice comparisons.
+
+HIR `Null(type)` lowers to a zero-operand MIR `Null` instruction. Its type is
+a pointer, a slice, or a rigid parameter with a retained `NilCompatible`
+obligation. Specialization substitutes that type and validates the obligation;
+LLVM emits a null pointer or a slice descriptor containing a null pointer and
+zero length. Nil identity is carried by the instruction kind, never inferred
+from literal text, so byte constants such as `"nil"` remain distinct.
 
 MIR and LLVM consume established calls and semantic operation identities.
 Diagnostic rendering derives operator spelling from the semantic identity.
@@ -1547,6 +1578,8 @@ It verifies:
 - every referenced type, declaration, template, requirement, operation,
   interface-instance record, scope, and boundary exists;
 - every expression has a canonical result type;
+- every nil value has a pointer or slice type, or a generic type subject to
+  its retained nil-compatibility obligation;
 - every operation has the required operand count and operand form;
 - every expression with category `Location` carries a valid `LocationPath`;
 - every `Read` and `AddressOf` operand, and every `Assign` destination, has

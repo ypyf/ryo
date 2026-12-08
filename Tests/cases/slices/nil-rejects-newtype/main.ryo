@@ -1,0 +1,8 @@
+type Items []i32;
+test "nil does not implicitly construct a nominal slice type" {
+    var items Items = nil;
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "expected pointer or slice type"

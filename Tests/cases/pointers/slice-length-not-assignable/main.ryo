@@ -1,4 +1,4 @@
-test "slice length assignment" { var s []i32 = []i32(nil,0); s.len = 1; }
+test "slice length assignment" { var s []i32 = nil; s.len = 1; }
 
 // RUN: test
 // EXIT: 1

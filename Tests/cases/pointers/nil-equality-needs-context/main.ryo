@@ -1,0 +1,7 @@
+test "two nil literals cannot infer an operand type" {
+    var equal = nil == nil;
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "expected pointer or slice type"

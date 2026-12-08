@@ -346,6 +346,19 @@ TEST_CASE("MIR verification rejects malformed storage before LLVM lowering")
         program.functions[0].blocks[0].instructions[0].opcode = MirOpcode::ConstructStruct;
         expected = "structure construction requires a structure type";
     }
+    SUBCASE("nil cannot produce a scalar")
+    {
+        program.functions[0].blocks[0].instructions[0].opcode = MirOpcode::Null;
+        expected = "nil value requires a pointer or slice type";
+        HIRProgram hir;
+        hir.types = program.types;
+        hir.expressions.push_back({ .kind = HIRExpressionKind::Null, .type = 1 });
+        const auto checked = verify_hir(hir);
+        CHECK_FALSE(checked.valid());
+        CHECK(std::ranges::any_of(checked.diagnostics, [&](const std::string &diagnostic) {
+            return diagnostic.find(expected) != std::string::npos;
+        }));
+    }
     SUBCASE("underlying representations cannot form cycles")
     {
         program.types.records[1].underlying = 1;
@@ -647,6 +660,47 @@ TEST_CASE("common type identities retain failure through repeated and never oper
     auto independent = copy;
     CHECK(independent.common_type(second, first) == failure);
     CHECK(TypeAnalysis(independent).inspect(failure).failed_common == failure);
+}
+
+TEST_CASE("type instances follow published definitions across phase boundaries")
+{
+    using namespace ryo::compiler;
+    HIRTypeTable types;
+    const auto integer = types.intern(HIRType { .name = "i32" });
+    const auto parameter = types.intern(HIRType { .name = "T", .parameter = 2 });
+    const auto instance = types.intern(
+        HIRType { .name = "Box", .arguments = { GenericArgument { integer } }, .symbol = 1 });
+    types.complete_instances();
+    CHECK(types.records[instance].fields.empty());
+
+    HIRType definition { .name = "Box",
+        .symbol = 1,
+        .definition_complete = true,
+        .parameters = { GenericParameter { .symbol = 2 } },
+        .fields = { HIRField { .name = "value", .type = parameter } } };
+    types.define(definition);
+    types.complete_instances();
+    REQUIRE(types.records[instance].fields.size() == 1);
+    CHECK(types.records[instance].fields[0].type == integer);
+
+    // HIR publication adds declaration identities to already checked types.
+    definition.declaration = 10;
+    definition.fields[0].declaration = 11;
+    types.define(definition);
+    types.complete_instance(instance);
+    CHECK(types.records[instance].declaration == 10);
+    CHECK(types.records[instance].fields[0].declaration == 11);
+    CHECK(types.intern(
+              HIRType { .name = "Box", .arguments = { GenericArgument { integer } }, .symbol = 1 })
+        == instance);
+
+    // A copied table owns both its definition state and its pending instances.
+    auto copy = types;
+    definition.fields[0].declaration = 12;
+    copy.define(definition);
+    copy.complete_instances();
+    CHECK(copy.records[instance].fields[0].declaration == 12);
+    CHECK(types.records[instance].fields[0].declaration == 11);
 }
 
 TEST_CASE("local inference resolves shared computations without expanding their trees")

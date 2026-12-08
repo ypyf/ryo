@@ -15,8 +15,10 @@ struct TypeConstraintError {
         NonNumeric,
         NonFloating,
         NonPointer,
+        NonNilCompatible,
         NonEqualityComparable,
         UndeterminedPointer,
+        UndeterminedNilCompatible,
         UndeterminedEqualityComparable
     } kind = Kind::Conflict;
     std::optional<TypeId> subject = std::nullopt;
@@ -57,6 +59,7 @@ public:
     std::optional<TypeId> default_float;
     void require_integer(TypeId term, std::size_t origin);
     void require_pointer(TypeId term, std::size_t origin);
+    void require_nil_compatible(TypeId term, std::size_t origin);
     void require_equality_comparable(TypeId left, TypeId right, std::size_t origin);
     [[nodiscard]] TypeSolution unify() const;
     [[nodiscard]] TypeSolution solve_constraints(

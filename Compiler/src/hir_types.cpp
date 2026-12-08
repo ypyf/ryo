@@ -2,6 +2,7 @@
 #include <ryo/compiler/storage_layout.hpp>
 
 #include <algorithm>
+#include <cassert>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -171,14 +172,33 @@ TypeId HIRTypeTable::intern(HIRType type)
     record.id = id;
     records.push_back(std::move(record));
     nodes_.emplace(std::move(key), id);
+    if (records[id].kind == HIRType::Kind::Named && records[id].symbol
+        && !records[id].arguments.empty()) {
+        instances_.push_back(id);
+        instance_states_.emplace(id, InstanceState { });
+    }
+    return id;
+}
+
+TypeId HIRTypeTable::define(HIRType type)
+{
+    assert(type.kind == HIRType::Kind::Named && type.symbol && type.arguments.empty());
+    const auto id = intern(type);
+    type.id = id;
+    definitions_.insert_or_assign(type.symbol, id);
+    records[id] = std::move(type);
+    ++definition_revision_;
+    next_instance_ = 0;
     return id;
 }
 
 std::optional<unsigned> HIRTypeTable::float_type(TypeId id) const
 {
     const auto &type = records[resolve_alias(id)];
-    return type.kind == HIRType::Kind::Named && !type.underlying && type.layout && type.layout->scalar_floating
-        ? type.layout->scalar_bits : std::nullopt;
+    return type.kind == HIRType::Kind::Named && !type.underlying && type.layout
+            && type.layout->scalar_floating
+        ? type.layout->scalar_bits
+        : std::nullopt;
 }
 
 std::optional<ConstantIntegerType> HIRTypeTable::integer_type(TypeId id) const
@@ -319,6 +339,7 @@ TypeId TypeSubstitution::apply(TypeId source)
     if (type.parameter != 0) {
         if (const auto found = bindings_.types.find(type.parameter);
             found != bindings_.types.end()) {
+            types_.complete_instance(found->second);
             results_.emplace(source, found->second);
             return found->second;
         }
@@ -329,6 +350,7 @@ TypeId TypeSubstitution::apply(TypeId source)
     if (type.array_length)
         type.array_length = constant(*type.array_length);
     const auto result = types_.intern(std::move(type));
+    types_.complete_instance(result);
     results_.emplace(source, result);
     return result;
 }
@@ -349,6 +371,7 @@ ConstantExpression TypeSubstitution::constant(const ConstantExpression &expressi
         return ryo::compiler::substitute_constant(result, bindings_.constants);
     if (result.type_operand) {
         result.type_operand = apply(*result.type_operand);
+        types_.complete_instances();
         if (const auto layout = storage_layout(types_, *result.type_operand)) {
             const auto value
                 = result.kind == ConstantExpression::Kind::Size ? layout->size : layout->alignment;
@@ -365,52 +388,59 @@ ConstantExpression TypeSubstitution::constant(const ConstantExpression &expressi
 
 void HIRTypeTable::complete_instances()
 {
-    for (TypeId id = 0; id < records.size(); ++id) {
-        const auto type = records[id];
-        if (type.kind != HIRType::Kind::Named || type.arguments.empty() || type.symbol == 0)
-            continue;
-        const auto definition
-            = std::find_if(records.begin(), records.end(), [&](const HIRType &candidate) {
-                  return candidate.kind == HIRType::Kind::Named && candidate.symbol == type.symbol
-                      && candidate.arguments.empty()
-                      && candidate.parameters.size() == type.arguments.size();
-              });
-        if (definition == records.end())
-            continue;
-        const auto &source = *definition;
-        GenericBindings bindings;
-        for (std::size_t index = 0; index < source.parameters.size(); ++index)
-            bindings.bind(source.parameters[index].symbol, type.arguments[index]);
-        TypeSubstitution substitution(*this, bindings);
-        auto instance = source;
-        instance.id = id;
-        instance.arguments = type.arguments;
-        instance.span = type.span;
-        for (auto &parameter : instance.parameters)
+    while (next_instance_ < instances_.size())
+        complete_instance(instances_[next_instance_++]);
+}
+
+void HIRTypeTable::complete_instance(TypeId id)
+{
+    const auto found = instance_states_.find(id);
+    if (found == instance_states_.end() || found->second.revision == definition_revision_
+        || found->second.completing)
+        return;
+    const auto &type = records[id];
+    const auto definition = definitions_.find(type.symbol);
+    if (definition == definitions_.end())
+        return;
+    const auto &source = records[definition->second];
+    if (source.parameters.size() != type.arguments.size())
+        return;
+    auto &state = found->second;
+    state.completing = true;
+    GenericBindings bindings;
+    for (std::size_t index = 0; index < source.parameters.size(); ++index)
+        bindings.bind(source.parameters[index].symbol, type.arguments[index]);
+    TypeSubstitution substitution(*this, bindings);
+    auto instance = source;
+    instance.id = id;
+    instance.arguments = type.arguments;
+    instance.span = type.span;
+    for (auto &parameter : instance.parameters)
+        if (parameter.constraint)
+            parameter.constraint = substitution.apply(*parameter.constraint);
+    for (auto &field : instance.fields)
+        field.type = substitution.apply(field.type);
+    for (auto &variant : instance.variants)
+        if (variant.payload.has_value())
+            variant.payload = substitution.apply(*variant.payload);
+    for (auto &method : instance.interface_methods) {
+        for (auto &parameter : method.generic_parameters)
             if (parameter.constraint)
                 parameter.constraint = substitution.apply(*parameter.constraint);
-        for (auto &field : instance.fields)
-            field.type = substitution.apply(field.type);
-        for (auto &variant : instance.variants)
-            if (variant.payload.has_value())
-                variant.payload = substitution.apply(*variant.payload);
-        for (auto &method : instance.interface_methods) {
-            for (auto &parameter : method.generic_parameters)
-                if (parameter.constraint)
-                    parameter.constraint = substitution.apply(*parameter.constraint);
-            for (auto &parameter : method.parameter_types)
-                parameter = substitution.apply(parameter);
-            if (method.return_type.has_value())
-                method.return_type = substitution.apply(*method.return_type);
-            for (auto &effect : method.effect_bounds)
-                effect = substitution.apply(effect);
-        }
-        for (auto &interface : instance.embedded_interfaces)
-            interface = substitution.apply(interface);
-        if (instance.underlying.has_value())
-            instance.underlying = substitution.apply(*instance.underlying);
-        records[id] = std::move(instance);
+        for (auto &parameter : method.parameter_types)
+            parameter = substitution.apply(parameter);
+        if (method.return_type.has_value())
+            method.return_type = substitution.apply(*method.return_type);
+        for (auto &effect : method.effect_bounds)
+            effect = substitution.apply(effect);
     }
+    for (auto &interface : instance.embedded_interfaces)
+        interface = substitution.apply(interface);
+    if (instance.underlying.has_value())
+        instance.underlying = substitution.apply(*instance.underlying);
+    records[id] = std::move(instance);
+    state.revision = definition_revision_;
+    state.completing = false;
 }
 
 TypeId HIRTypeTable::resolve_alias(TypeId id) const
