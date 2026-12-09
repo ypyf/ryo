@@ -1,0 +1,6 @@
+name = "project-native-config"
+
+[native.fixture]
+sources = ["native/value.c"]
+include_dirs = ["native/include"]
+libraries = ["m"]

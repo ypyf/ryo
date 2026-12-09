@@ -34,7 +34,7 @@ std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
             worklist.push_back(id);
     };
     for (const auto &function : templates) {
-        if (function.is_entry && function.generic_parameters.empty())
+        if ((function.is_entry || function.export_symbol) && function.generic_parameters.empty())
             enqueue_root(function.id);
         if (function.is_test_entry && function.generic_parameters.empty())
             enqueue_root(function.id);
@@ -138,14 +138,16 @@ std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
                         instruction.text = *bytes;
                     } else {
                         const auto bits = program.types.float_type(instruction.type).value_or(64);
-                        instruction.floating_value = std::get<BigFloat>(*value).rounded(bits).words();
+                        instruction.floating_value
+                            = std::get<BigFloat>(*value).rounded(bits).words();
                     }
                     instruction.constant.reset();
                 }
                 if (instruction.requirement) {
                     auto &requirement = *instruction.requirement;
                     if (requirement.interface_type)
-                        requirement.interface_type = substitution.apply(*requirement.interface_type);
+                        requirement.interface_type
+                            = substitution.apply(*requirement.interface_type);
                     requirement.target_type = substitution.apply(requirement.target_type);
                     requirement.return_type = substitution.apply(requirement.return_type);
                     for (auto &parameter : requirement.parameter_types)
@@ -324,13 +326,16 @@ std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
                             }
                         }
                 }
+                if (instruction.opcode == MirOpcode::FunctionAddress && instruction.callee)
+                    enqueue_root(*instruction.callee);
                 if (instruction.opcode != MirOpcode::Call)
                     continue;
                 if (instruction.requirement) {
                     const auto requirement = *instruction.requirement;
                     if (requirement.equality
                         && equality_kind(program.types, requirement.parameter_types[0],
-                               requirement.parameter_types[1]) == EqualityKind::Intrinsic) {
+                               requirement.parameter_types[1])
+                            == EqualityKind::Intrinsic) {
                         const auto common = program.types.common_type(
                             requirement.parameter_types[0], requirement.parameter_types[1]);
                         for (std::size_t i = 0; i < 2; ++i) {

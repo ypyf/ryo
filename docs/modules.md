@@ -411,6 +411,50 @@ as Entry Module, `server.main` is an ordinary function and is not used as the
 entry point. Unimported subdirectories do not participate in the compilation
 unit.
 
-The module system defines source organization and name resolution only. It
-does not define package registries, external dependency lookup, version
-selection, conditional compilation, or separate compiled module artifacts.
+The module system defines source organization and name resolution. Native
+project tables separately list compile and link inputs; the compiler does not
+define package registries, automatic dependency lookup, version selection,
+conditional compilation, or separate compiled Ryo module artifacts.
+
+## Native dependencies
+
+Executable builds may compile C11 sources with `--c-source=path`, add individual
+object files with `--object=path`, and link prebuilt library files from project
+`library_files` entries or libraries with `-Lpath -lname` or
+Apple frameworks with `--framework=Name`. `-Ipath` supplies C header search
+paths. These options are repeatable and use the invocation directory for
+relative paths; they do not introduce Ryo modules. `compile` emits only the Ryo
+object/IR and does not process native inputs. Target, sysroot and optimization
+settings are shared with C compilation. The project may declare these inputs
+under `[native.NAME]` tables:
+
+```toml
+[native.raylib]
+include_dirs = ["/opt/homebrew/include"]
+library_dirs = ["/opt/homebrew/lib"]
+libraries = ["raylib"]
+objects = ["native/extra.o"]
+library_files = ["native/libhelper.a", "native/libgraphics.dylib"]
+c_args = ["-DUSE_FEATURE=1"]
+link_args = ["-Wl,-rpath,@loader_path"]
+```
+
+`objects` contains individual compiled object files. `library_files` contains
+prebuilt static or dynamic library files and is passed to the linker by path;
+it is separate from `objects` so archives and shared libraries are not confused
+with single object files. Supported fields are `sources`, `objects`,
+`library_files`, `include_dirs`, `library_dirs`, `c_args`, `link_args`,
+`libraries`, and `frameworks`; each is an array of strings. Relative paths are
+resolved against the project root, while absolute paths are accepted. This
+project-file rule applies to all path-valued fields. Command-line paths instead
+resolve against the command's working directory. Libraries
+and frameworks are passed directly to the platform linker in declaration order.
+`c_args` are passed to C source compilation; `link_args` are passed only to the
+final link command. ABI-changing options that alter scalar representations,
+alignment, record layout or calling conventions are unsupported unless the
+selected Ryo ABI profile explicitly accounts for them.
+These fields describe native inputs; they do not select or invoke a discovery
+tool. `pkg_config` and `link` are not supported fields. Use command-line linker
+options or explicit project arrays instead. There is no automatic discovery,
+version resolution, or package download. See
+[C Interoperability](c-interop.md#declarations-and-linking).

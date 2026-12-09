@@ -14,7 +14,7 @@ qualified_import ::= "import" string_lit [ "as" identifier ]
 named_import ::= "import" "{" import_item { "," import_item } [ "," ] "}" "from" string_lit
 import_item ::= import_name [ "as" identifier ]
 import_name ::= identifier { "." identifier }
-top_decl   ::= [ "private" ] ( type_decl | function_decl | extern_func_decl | method_decl | effect_impl_decl )
+top_decl   ::= [ "private" ] ( type_decl | function_decl | extern_func_decl | c_export_decl | method_decl | effect_impl_decl )
              | [ "private" ] const_decl ";" | instance_decl | test_decl
 test_decl  ::= "test" [ identifier | string_lit ] block
 ```
@@ -77,6 +77,11 @@ interpreted as further escapes. String literals remain untyped byte constants
 until contextual typing or defaulting selects `[]const u8`, as defined in
 [Constants](constants.md).
 
+An adjacent `c"..."` is a C string literal with the same byte escapes and an
+appended NUL. It has type `*const ffi.c_char`; unlike ordinary strings it is not an
+untyped slice constant. Its storage and validity rules are defined in
+[C Interoperability](c-interop.md#records-pointers-and-strings).
+
 A character literal denotes exactly one Unicode scalar value: a code point
 from U+0000 through U+10FFFF, excluding U+D800 through U+DFFF. Its source text
 must contain one UTF-8 encoded scalar or one escape. The escapes `\xHH`,
@@ -109,6 +114,9 @@ import as from private type struct enum interface instance for effect func if el
 return var true false nil mut const control with resume uses Self extern defer noreturn
 ```
 
+`export` and `opaque` are contextual declaration markers, not reserved lexer
+keywords. The string following `extern` or `export` must decode to `"C"`.
+
 `&`, `*`, `:=`, `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `+`, `-`, `!`, `~`, `/`, `%`, `<<`, `>>`, `|`, `^`, `:`, `.`, `...`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
 
 The lexer recognizes `;` as an explicit semicolon token. Line breaks are
@@ -133,7 +141,7 @@ independent of line breaks.
 ### 3.1 Type Expressions
 
 ```ebnf
-type_expr      ::= named_type | pointer_type | slice_type | array_type | unit_type | function_type | self_type
+type_expr      ::= named_type | pointer_type | slice_type | array_type | unit_type | function_type | c_function_type | self_type
 named_type     ::= qualified_name [ "[" type_arg_list "]" ]
 self_type      ::= "Self"
 qualified_name ::= identifier [ "." identifier ]
@@ -142,6 +150,8 @@ slice_type     ::= "[" "]" [ "const" ] type_expr
 array_type     ::= "[" expression "]" type_expr
 inferred_array_type ::= "[" "_" "]" type_expr
 unit_type      ::= "(" ")"
+c_function_type ::= "extern" '"C"' "func" "(" [ c_type_list ] ")" [ return_type ]
+c_type_list     ::= type_expr { "," type_expr } [ "," [ "..." ] ]
 type_arg_list  ::= generic_argument { "," generic_argument }
 generic_argument ::= type_expr | expression
 ```
@@ -201,6 +211,10 @@ type_decl       ::= "type" identifier [ type_params ] "struct" "{" [ field_decl 
                     "{" effect_operation { effect_operation } "}"
                   | "type" identifier [ type_params ] "=" type_expr ";"
                   | "type" identifier type_expr ";"
+                  | c_record_decl | opaque_decl
+c_record_decl   ::= "type" identifier "extern" '"C"' "struct"
+                    "{" field_decl { "," field_decl } [ "," ] "}"
+opaque_decl     ::= "type" identifier "opaque" ";"
 type_params     ::= "[" type_parameter { "," type_parameter } "]"
 type_parameter  ::= identifier [ ":" constraint ]
 constraint      ::= qualified_name [ "[" type_arg_list "]" ]
@@ -285,7 +299,12 @@ type Ask effect {
 function_decl   ::= "func" identifier [ type_params ] "(" [ parameter_list ] ")"
                     [ return_type ] [ "uses" effect_set ] block
 extern_func_decl ::= "extern" "func" identifier "(" [ parameter_list ] ")"
-                     [ return_type ] [ "uses" effect_set ] ";"
+                     [ return_type ] [ "uses" effect_set ] [ "as" string ] ";"
+                   | "extern" '"C"' "func" identifier "(" [ c_parameter_list ] ")"
+                     [ return_type ] [ "as" string ] ";"
+c_parameter_list ::= parameter_list_fixed | parameter { "," parameter } "," "..."
+c_export_decl    ::= "export" '"C"' "func" identifier "(" [ parameter_list_fixed ] ")"
+                     [ return_type ] [ "as" string ] block
 method_decl     ::= "func" method_owner "." identifier
                     "(" [ parameter_list ] ")" [ return_type ]
                     [ "uses" effect_set ] block
@@ -385,6 +404,13 @@ upper bound. Function types and declarations without bodies use `uses` as a
 call contract; when omitted, their bound is empty. Implementation matching,
 adaptation, and control-body result rules are defined in
 [Effect System](effect-system.md).
+
+Explicit C records, opaque types, native function pointers, `extern "C"`
+imports and `export "C"` definitions are specified in
+[C Interoperability](c-interop.md). Native function pointer parameter lists
+contain types, without parameter names. Explicit C signatures do not accept
+`uses`; C exports cannot be private or variadic. C record construction keeps
+the existing `Color{r: 230, g: 41, b: 55, a: 255}` form.
 
 An `extern func` declaration has no type parameter list or body and ends with
 `;`. Its parameter and result types are concrete. It does not define or expand
@@ -544,11 +570,13 @@ primary          ::= int_lit
                    | unit_lit
                    | slice_conversion
                    | qualified_name [ "[" type_arg_list "]" ]
+                   | c_string_literal
                    | struct_literal
                    | array_literal
                    | resume_expr
                    | "(" expression ")"
 argument_list    ::= expression { "," expression } [ "," ]
+c_string_literal ::= "c" string  (* no intervening whitespace *)
 struct_literal   ::= named_type "{" [ field_init { "," field_init } [ "," ] ] "}"
 array_literal    ::= ( array_type | inferred_array_type )
                      "{" [ expression { "," expression } [ "," ] ] "}"

@@ -1,0 +1,6 @@
+type V extern "C" struct { x i32 }
+extern "C" func sink(tag i32, ...);
+func main() { sink(1, V{x: 1}); }
+// RUN: compile --emit=llvm-ir
+// EXIT: 1
+// STDERR-CONTAINS: "C variadic arguments require a supported scalar or pointer type"

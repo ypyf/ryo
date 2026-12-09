@@ -16,6 +16,10 @@ width types; there is no predeclared `int` or `string` type.
 `[]T` and `[]const T` are core non-owning slice types. Their representation
 and access rules are defined in [Pointers and Slices](pointers-and-slices.md).
 
+`__c_char`, `__c_long` and `__c_ulong` are toolchain-internal target-selected
+aliases used to implement `std/ffi`. Source bindings should use the public
+[C scalar aliases](c-interop.md#c-scalar-types).
+
 ## Built-in Operations
 
 `print` is a predeclared function-like operation. It accepts one value and

@@ -57,6 +57,12 @@ void print_help(std::ostream &output)
               "  --emit=llvm-ir         Emit LLVM IR with `compile` or `test`; skip execution\n"
               "  --target=<triple>      Select the LLVM target (default host)\n"
               "  --sysroot=<path>       Target system root for compiling and linking\n"
+              "  --c-source=<path>      Compile and link a C source file (repeatable)\n"
+              "  --object=<path>        Link a native object or archive (repeatable)\n"
+              "  -I <path>              C header search directory (repeatable)\n"
+              "  -L <path>              Native library search directory (repeatable)\n"
+              "  -l <name>              Link a native library (repeatable)\n"
+              "  --framework=<name>     Link a macOS framework (repeatable)\n"
               "  --opt-level=<0|1|2|3> LLVM optimization level (default 3)\n"
               "  -check-unsafe          Prove pointer operations statically\n"
               "  --emit-hir             Dump Typed HIR after type checking\n"
@@ -165,6 +171,41 @@ ParseResult parse_command_line(int argc, char **argv)
                     break;
                 start = end + 1;
             }
+            continue;
+        }
+        if (argument == "--c-source" || argument.starts_with("--c-source=")
+            || argument == "--object" || argument.starts_with("--object=")
+            || argument == "--framework" || argument.starts_with("--framework=")
+            || argument.starts_with("-I") || argument.starts_with("-L")
+            || argument.starts_with("-l")) {
+            const auto equals = argument.find('=');
+            const bool short_option = argument.starts_with("-I") || argument.starts_with("-L")
+                || argument.starts_with("-l");
+            const auto option = short_option ? argument.substr(0, 2) : argument.substr(0, equals);
+            std::string_view value;
+            if (short_option && argument.size() > 2)
+                value = argument.substr(2);
+            else if (equals != std::string_view::npos)
+                value = argument.substr(equals + 1);
+            else if (index + 1 < argc)
+                value = argv[++index];
+            if (value.empty()) {
+                result.error = std::string(option) + " requires a value";
+                return result;
+            }
+            auto &options = result.command.compile;
+            if (option == "--c-source")
+                options.c_sources.emplace_back(value);
+            else if (option == "--object")
+                options.native_objects.emplace_back(value);
+            else if (option == "-I")
+                options.include_directories.emplace_back(value);
+            else if (option == "-L")
+                options.library_directories.emplace_back(value);
+            else if (option == "-l")
+                options.libraries.emplace_back(value);
+            else
+                options.frameworks.emplace_back(value);
             continue;
         }
         if (argument == "--target") {

@@ -1,0 +1,4 @@
+name = "reject-native-discovery-field"
+
+[native.raylib]
+pkg_config = "raylib"

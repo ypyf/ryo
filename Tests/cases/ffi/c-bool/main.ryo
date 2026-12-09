@@ -1,0 +1,58 @@
+import "std/ffi";
+import "std/testing";
+
+type BoolRecord extern "C" struct { flag ffi.c_bool, marker ffi.c_uchar }
+
+extern "C" func c_bool_toggle(value ffi.c_bool) ffi.c_bool;
+extern "C" func c_bool_record(value BoolRecord) BoolRecord;
+extern "C" func c_bool_layout_size() ffi.c_size_t;
+extern "C" func call_ryo_bool() ffi.c_bool;
+
+export "C" func ryo_bool(value ffi.c_bool) ffi.c_bool {
+    return !value;
+}
+
+type Toggle = extern "C" func(ffi.c_bool) ffi.c_bool;
+extern "C" func c_bool_size() usize;
+extern "C" func c_bool_align() usize;
+extern "C" func c_record_align() usize;
+extern "C" func c_bool_bytes(value *ffi.c_bool) ffi.c_int;
+extern "C" func c_bool_callback(callback Toggle) ffi.c_bool;
+extern "C" func c_check_record() ffi.c_bool;
+export "C" func ryo_bool_record(value BoolRecord) BoolRecord {
+    return BoolRecord{flag: !value.flag, marker: value.marker + 1};
+}
+
+test "C bool uses one-byte storage and the C scalar ABI" {
+    testing.expect_eq(sizeof(ffi.c_bool), c_bool_size());
+    testing.expect_eq(alignof(ffi.c_bool), c_bool_align());
+    testing.expect_eq(alignof(BoolRecord), c_record_align());
+    var flag ffi.c_bool = false;
+    testing.expect_eq(1, c_bool_bytes(&flag));
+    testing.expect(flag);
+    testing.expect(c_bool_callback(ryo_bool));
+    testing.expect(c_check_record());
+    toggle := c_bool_toggle;
+    testing.expect(toggle(false) && !toggle(true));
+    testing.expect(c_bool_toggle(false));
+    testing.expect(!c_bool_toggle(true));
+    testing.expect(call_ryo_bool());
+    testing.expect_eq(sizeof(BoolRecord), c_bool_layout_size());
+    value := c_bool_record(BoolRecord{flag: true, marker: 7});
+    testing.expect(!value.flag && value.marker == 8);
+}
+
+// RUN: test --c-source=native.c --opt-level=0
+// RUN: test --c-source=native.c --opt-level=3
+// RUN: test --emit=llvm-ir --opt-level=0 --target=aarch64-unknown-linux-gnu
+// ARTIFACT-CONTAINS: "declare i1 @c_bool_toggle(i1)"
+// ARTIFACT-CONTAINS: "define i1 @ryo_bool(i1"
+// RUN: test --emit=llvm-ir --opt-level=0 --target=aarch64-apple-macosx
+// ARTIFACT-CONTAINS: "declare zeroext i1 @c_bool_toggle(i1 zeroext)"
+// ARTIFACT-CONTAINS: "define zeroext i1 @ryo_bool(i1 zeroext"
+// RUN: test --emit=llvm-ir --opt-level=0 --target=x86_64-unknown-linux-gnu
+// ARTIFACT-CONTAINS: "declare zeroext i1 @c_bool_toggle(i1 zeroext)"
+// ARTIFACT-CONTAINS: "define zeroext i1 @ryo_bool(i1 zeroext"
+// RUN: test --emit=llvm-ir --opt-level=0 --target=x86_64-pc-windows-msvc
+// ARTIFACT-CONTAINS: "declare zeroext i1 @c_bool_toggle(i1 zeroext)"
+// ARTIFACT-CONTAINS: "define zeroext i1 @ryo_bool(i1 zeroext"

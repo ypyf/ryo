@@ -1,0 +1,21 @@
+import "std/ffi/scalars";
+
+type c_char = __c_char;
+type c_schar = i8;
+type c_uchar = u8;
+type c_short = i16;
+type c_ushort = u16;
+type c_int = i32;
+type c_uint = u32;
+type c_long = __c_long;
+type c_ulong = __c_ulong;
+type c_longlong = i64;
+type c_ulonglong = u64;
+type c_float = f32;
+type c_double = f64;
+type c_bool = scalars.Bool;
+type c_size_t = usize;
+type c_ptrdiff_t = isize;
+type c_intptr_t = isize;
+type c_uintptr_t = usize;
+type c_void opaque;

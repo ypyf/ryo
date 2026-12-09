@@ -1,0 +1,6 @@
+type V struct { x i32 }
+extern "C" func sink(value V);
+func main() {}
+// RUN: compile --emit=llvm-ir
+// EXIT: 1
+// STDERR-CONTAINS: "parameter is not a supported C boundary type"

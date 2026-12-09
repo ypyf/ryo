@@ -22,8 +22,9 @@ std::optional<bool> HIRTypeConstraint::satisfied(
             return true;
         if (open(x) || open(y))
             return std::nullopt;
-        if (a.kind != b.kind || a.read_only != b.read_only || a.symbol != b.symbol
-            || a.parameter != b.parameter || a.effect_declaration != b.effect_declaration
+        if (a.kind != b.kind || a.read_only != b.read_only || a.c_variadic != b.c_variadic
+            || a.symbol != b.symbol || a.parameter != b.parameter
+            || a.effect_declaration != b.effect_declaration
             || a.arguments.size() != b.arguments.size()
             || (!a.symbol && !a.effect_declaration && a.name != b.name))
             return false;
@@ -95,9 +96,10 @@ std::optional<bool> HIRTypeConstraint::satisfied(
     case Kind::Pointer:
         return open(id) ? std::nullopt : std::optional { type.kind == HIRType::Kind::Pointer };
     case Kind::NilCompatible:
-        return open(id) ? std::nullopt
-                        : std::optional { type.kind == HIRType::Kind::Pointer
-                              || type.kind == HIRType::Kind::Slice };
+        return open(id)
+            ? std::nullopt
+            : std::optional { type.kind == HIRType::Kind::Pointer
+                  || type.kind == HIRType::Kind::CFunction || type.kind == HIRType::Kind::Slice };
     case Kind::EqualityComparable: {
         static const InterfaceInstances no_instances;
         return (instances ? *instances : no_instances).equality_comparable(types, id, *right);

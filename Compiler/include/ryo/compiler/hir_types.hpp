@@ -42,6 +42,7 @@ struct HIRInterfaceMethod {
 struct HIRType {
     enum class Kind {
         Named,
+        CFunction,
         Pointer,
         Slice,
         Array,
@@ -67,8 +68,11 @@ struct HIRType {
     std::vector<TypeId> embedded_interfaces = { };
     std::optional<TypeId> underlying = std::nullopt;
     TypeDecl::Kind declaration_kind = TypeDecl::Kind::Struct;
+    bool c_layout = false;
+    bool opaque = false;
     std::optional<ConstantExpression> array_length;
     bool read_only = false;
+    bool c_variadic = false;
 };
 
 // One type graph is built during checking and carried through HIR and MIR.
@@ -98,7 +102,7 @@ public:
 
 private:
     using NodeKey = std::tuple<HIRType::Kind, SymbolId, SymbolId, SymbolId, std::string,
-        std::vector<std::variant<TypeId, std::string>>, std::optional<std::string>, bool>;
+        std::vector<std::variant<TypeId, std::string>>, std::optional<std::string>, bool, bool>;
     std::map<NodeKey, TypeId> nodes_;
     std::unordered_map<SymbolId, TypeId> definitions_;
     struct InstanceState {

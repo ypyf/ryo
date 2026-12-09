@@ -1,0 +1,6 @@
+type Callback = extern "C" func(i32) i32;
+export "C" func wrong(value f64) i32 { return 1; }
+func main() { var callback Callback = wrong; }
+// RUN: compile --emit=llvm-ir
+// EXIT: 1
+// STDERR-CONTAINS: "type"

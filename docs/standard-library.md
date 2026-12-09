@@ -4,6 +4,14 @@ The standard library is a set of modules supplied by the active Ryo toolchain.
 This document lists their exported declarations and behavior. Standard library
 modules use the ordinary type, function, enum, effect, and visibility rules.
 
+## `std/ffi`
+
+Provides C scalar aliases with collision-resistant names such as
+`ffi.c_char`, `ffi.c_int`, `ffi.c_bool`, `ffi.c_size_t`, and `ffi.c_void`.
+The complete alias list, target mappings, and boundary rules are in
+[C Interoperability](c-interop.md#c-scalar-types). `std/ffi/scalars` is an
+implementation helper.
+
 ## `std/result`
 
 This module exports `Result[T, E]`, an ordinary generic enum representing a

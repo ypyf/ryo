@@ -1,0 +1,6 @@
+type E effect { read() i32; }
+export "C" func callback() i32 { return E.read(); }
+func main() {}
+// RUN: compile --emit=llvm-ir
+// EXIT: 1
+// STDERR-CONTAINS: "C exports must handle all effects within the callback"

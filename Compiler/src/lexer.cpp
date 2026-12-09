@@ -258,42 +258,56 @@ LexResult Lexer::lex(std::string_view source)
                 advance(source[position]);
             }
             const auto digit = [&](std::size_t offset) {
-                if (offset >= source.size()) return false;
+                if (offset >= source.size())
+                    return false;
                 const auto c = static_cast<unsigned char>(source[offset]);
                 return base == 16 ? std::isxdigit(c) != 0
-                    : base == 2 ? c == '0' || c == '1' : std::isdigit(c) != 0;
+                    : base == 2   ? c == '0' || c == '1'
+                                  : std::isdigit(c) != 0;
             };
             const auto first = position;
-            while (digit(position)) advance(source[position]);
+            while (digit(position))
+                advance(source[position]);
             if (position == first)
-                result.diagnostics.push_back({ token_line, token_column, "numeric literal requires a digit" });
+                result.diagnostics.push_back(
+                    { token_line, token_column, "numeric literal requires a digit" });
             bool floating = false;
-            if (base != 2 && position < source.size() && source[position] == '.' && digit(position + 1)) {
+            if (base != 2 && position < source.size() && source[position] == '.'
+                && digit(position + 1)) {
                 floating = true;
                 advance(source[position]);
-                while (digit(position)) advance(source[position]);
+                while (digit(position))
+                    advance(source[position]);
             }
-            const bool exponent = position < source.size() && (base == 16
-                ? source[position] == 'p' || source[position] == 'P'
-                : base == 10 && (source[position] == 'e' || source[position] == 'E'));
+            const bool exponent = position < source.size()
+                && (base == 16
+                        ? source[position] == 'p' || source[position] == 'P'
+                        : base == 10 && (source[position] == 'e' || source[position] == 'E'));
             if (exponent) {
                 floating = true;
                 advance(source[position]);
-                if (position < source.size() && (source[position] == '+' || source[position] == '-'))
+                if (position < source.size()
+                    && (source[position] == '+' || source[position] == '-'))
                     advance(source[position]);
                 const auto start_exponent = position;
-                while (position < source.size() && std::isdigit(static_cast<unsigned char>(source[position])))
+                while (position < source.size()
+                    && std::isdigit(static_cast<unsigned char>(source[position])))
                     advance(source[position]);
                 if (position == start_exponent)
-                    result.diagnostics.push_back({ token_line, token_column, "floating-point exponent requires a digit" });
+                    result.diagnostics.push_back(
+                        { token_line, token_column, "floating-point exponent requires a digit" });
             } else if (floating && base == 16) {
-                result.diagnostics.push_back({ token_line, token_column, "hexadecimal floating-point literal requires a binary exponent" });
+                result.diagnostics.push_back({ token_line, token_column,
+                    "hexadecimal floating-point literal requires a binary exponent" });
             }
             if (position < source.size() && is_identifier_part(source[position])) {
-                result.diagnostics.push_back({ token_line, token_column, "invalid numeric literal digit or suffix" });
-                while (position < source.size() && is_identifier_part(source[position])) advance(source[position]);
+                result.diagnostics.push_back(
+                    { token_line, token_column, "invalid numeric literal digit or suffix" });
+                while (position < source.size() && is_identifier_part(source[position]))
+                    advance(source[position]);
             }
-            emit(floating ? TokenKind::Floating : TokenKind::Integer, start, token_line, token_column);
+            emit(floating ? TokenKind::Floating : TokenKind::Integer, start, token_line,
+                token_column);
             continue;
         }
 

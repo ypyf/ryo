@@ -2412,8 +2412,8 @@ checked ABI bridge.
 
 ### External Calls
 
-An external declaration records an unmangled link symbol derived from its
-declared function name, a native target calling convention, and concrete
+An external declaration records an unmangled link symbol from its declared
+name or explicit symbol alias, a native target calling convention, and concrete
 parameter and result types. Its implementation is supplied at link time; the
 same declaration is used across generic specializations. External declarations
 have neither a Ryo body nor generic parameters. Prepared external calls pass
@@ -2432,6 +2432,78 @@ Source effect bounds still constrain callers but do not cause native work to
 be intercepted by Handle. Ryo function values and native callback pointers
 are not interchangeable without a prepared ABI bridge. No automatic export of
 ordinary Ryo functions to a public native ABI is implied.
+
+### Explicit C Boundary
+
+[C Interoperability](c-interop.md) owns the source contract. Parsing preserves
+ABI markers, symbol aliases, C record/opaque declarations, C string literals
+and C variadic syntax. Resolution binds source declarations normally. The type
+checker owns C signature compatibility, field validity, function-pointer
+identity, export effect restrictions and variadic promotion decisions. Promotions
+are recorded as checked implicit conversions and emitted as HIR conversions;
+the backend must not infer numeric source intent or repeat these checks. For the
+currently supported C ABI profiles, the checker derives variadic integer
+promotions from the resolved Ryo primitive type and target profile. C rank is
+not a separate Ryo type identity; profiles that eventually need distinctions
+between C types with the same Ryo representation may add internal metadata at
+the type-resolution boundary. All currently supported profiles use a 32-bit C
+`int`, so the current checker does not implement a general arbitrary-range
+promotion model.
+
+The Driver resolves the target triple once for semantic ABI selection and LLVM
+code generation. Runtime compilation, native C compilation and linking share
+Clang target arguments, including an explicitly selected sysroot. Architecture
+comes from that triple; the backend does not consume SDK headers. Prebuilt
+native inputs must match the selected ABI profile.
+
+The type table owns `c_layout`, `opaque` and the `CFunction` signature (result
+followed by parameter types, plus a variadic flag). The `CFunction` kind itself
+encodes the C ABI and participates in type identity. LLVM indirect calls derive
+signature classification and attributes from the callee operand's semantic
+type, not from its originating declaration or LLVM's opaque pointer type.
+Function-address lowering selects the C wrapper for exports, never the internal
+Ryo body. HIR makes native function
+addresses and indirect calls explicit. MIR retains `FunctionAddress` and
+`IndirectCall`, native symbols and C ABI flags. The target is evaluated once;
+`defer` captures it together with the argument values. Exported functions are
+reachability roots during monomorphization and effect simplification, and
+function-address instructions retain their callees.
+
+C Boolean storage uses `i8` (size/alignment 1, canonical bytes 0/1), while
+scalar call values use `i1`. C signature preparation explicitly selects
+`zeroext` for bool parameters/results on x86-64 and Darwin AArch64; AAPCS64
+uses `i1` without an extension attribute. Indirect calls and export wrappers
+share this rule. This is a native ABI decision, not a consequence of using
+LLVM `i1` internally. Bool fields and arrays use byte storage before aggregate
+classification. Variadic bool operands have already been promoted to `i32` by
+semantic checking.
+
+LLVM owns physical ABI classification, including scalar extension attributes,
+SysV integer/SSE eightbytes and register exhaustion, AArch64 homogeneous float
+aggregates and integer coercions, Windows x64 small-record coercions, and
+indirect/byval/sret storage. Classification for explicit C records is separate
+from the internal Ryo ABI. Direct native calls, indirect calls and export
+wrappers share signature preparation. Coercion temporaries accommodate both
+representations and initialize padding before transfer. LLVM module verification
+runs after generation and optimization.
+
+For an explicit C record, LLVM `DataLayout` is the single layout authority:
+record size and alignment, field offsets, field GEPs, nested records, and fixed
+array element strides all use that layout. The ordinary Ryo record layout
+algorithm is not used to compute C field addresses. Fixed arrays are emitted as
+LLVM arrays, whose element allocation size supplies the C stride and whose total
+allocation size supplies the containing field's size. Compile-time
+`sizeof`/`alignof` folding uses the shared C-compatible storage-layout facts;
+for the currently supported 64-bit profiles those facts match the target
+`DataLayout`. Adding a target with different aggregate rules must update that
+profile before constant folding is enabled for it.
+
+An export wrapper accepts the physical C signature, reconstructs Ryo arguments,
+creates independent Ryo invocation state and calls the ordinary internal body.
+It converts the result back to the C representation. No lexical effect context
+is inherited through C. Unexpected suspension aborts; panic cannot unwind
+across the boundary. Cross-thread entry is unsupported, with no runtime thread
+check. C strings lower to immutable NUL-terminated globals.
 
 ### MIR Lowering
 

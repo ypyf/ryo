@@ -11,6 +11,25 @@ Numeric ranges and conversions are detailed in
 satisfaction are specified in [Interfaces](interfaces.md); effect bounds are in
 [Effect System](effect-system.md).
 
+## C boundary types
+
+[C Interoperability](c-interop.md) defines the C-compatible subset, native
+symbols, promotions, callbacks and pointer lifetime obligations. Explicit C
+records remain nominal and use target C layout. Opaque types have identity but
+no by-value representation. C function pointers are structural types whose
+identity includes the C ABI category, result, ordered parameters and the
+variadic marker. The ABI belongs to the type and survives storage, parameter
+passing and returns; it is not a property only of the original declaration. They
+accept contextually typed `nil` and equality comparison; ordinary Ryo functions
+do not implicitly convert to them. `std/ffi` scalar names such as `ffi.c_int` are target-selected
+aliases, so ordinary type annotation and explicit conversion rules apply.
+
+C declarations are checked before lowering. Native signature incompatibility,
+unsupported by-value types, untyped numeric variadic arguments, and effects
+escaping an export are source errors. Calls have no implicit foreign lifetime,
+ownership, purity, non-aliasing or callback-thread guarantees. C callbacks must
+resolve all effects within their bodies, including through local handlers.
+
 ## Type Representation
 
 ### Type identities and constructors

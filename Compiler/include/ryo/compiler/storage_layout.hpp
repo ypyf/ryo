@@ -12,7 +12,10 @@ struct StorageLayout {
 };
 
 // All supported targets use the 64-bit data model. Aggregate layout follows
-// natural alignment, including trailing padding and zero-length arrays.
+// the selected C-compatible natural alignment, including trailing padding and
+// fixed-array element allocation strides. The concrete LLVM backend uses its
+// target DataLayout for field addresses and ABI lowering; this helper supplies
+// the same profile's compile-time sizeof/alignof facts.
 std::optional<StorageLayout> storage_layout(const HIRTypeTable &types, TypeId type);
 
 }

@@ -404,3 +404,12 @@ func release_bytes(bytes []u8) uses [mem.Alloc] {
     mem.free(bytes);
 }
 ```
+
+## Native C function pointers
+
+`extern "C" func(...) Result` is a native function pointer type, distinct from
+a data pointer and an ordinary Ryo function contract. It supports typed `nil`,
+equality, storage and indirect calls. Function signatures, exports, userdata,
+and callback lifetime/thread restrictions are specified in
+[C Interoperability](c-interop.md#function-pointers-and-callbacks). `ptr_cast`
+continues to convert data pointers; it does not erase C function signatures.

@@ -77,6 +77,8 @@ enum class HIRExpressionKind {
     Constant,
     Integer,
     Bytes,
+    FunctionAddress,
+    IndirectCall,
     Boolean,
     Null,
     Unit,
@@ -254,6 +256,9 @@ struct HIRFunction {
     bool is_test_failure_handler = false;
     std::string test_name;
     std::optional<std::string> external_symbol;
+    std::optional<std::string> export_symbol;
+    bool external_c_abi = false;
+    bool c_variadic = false;
     SourceSpan span;
 };
 
@@ -339,6 +344,8 @@ enum class MirOpcode {
     CleanupTest,
     CleanupEnter,
     Constant,
+    FunctionAddress,
+    IndirectCall,
     Null,
     Read,
     Initialize,
@@ -491,6 +498,9 @@ struct MirFunction {
     bool is_test_failure_handler = false;
     std::string test_name;
     std::optional<std::string> external_symbol;
+    std::optional<std::string> export_symbol;
+    bool external_c_abi = false;
+    bool c_variadic = false;
     bool has_continuation = false;
     std::vector<GenericParameter> generic_parameters;
     TypeConstraints type_constraints;
@@ -548,6 +558,7 @@ struct MirVerificationResult {
 };
 
 struct ResolvedExpression {
+    bool indirect_call = false;
     const Expr *applied_reference = nullptr;
     std::optional<ConstantExpression> constant;
     bool evaluate_constant_base = false;
