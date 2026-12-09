@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include <ryo/compiler/compile_time_value.hpp>
 #include <ryo/compiler/scalar_operator.hpp>
@@ -57,6 +58,7 @@ struct ConstantExpression {
         Contextual,
         Size,
         Alignment,
+        Aggregate,
         Deferred,
         Invalid
     } kind = Kind::Integer;
@@ -72,13 +74,22 @@ struct ConstantExpression {
     ScalarOperator operation = ScalarOperator::None;
     std::shared_ptr<const ConstantExpression> left;
     std::shared_ptr<const ConstantExpression> right;
+    // Aggregate constants stay symbolic rather than being forced through
+    // CompileTimeValue's scalar representation.
+    std::uint32_t aggregate_type = 0;
+    std::vector<std::shared_ptr<const ConstantExpression>> elements;
+    std::vector<std::string> member_names;
+    std::string variant_name;
 
     static ConstantExpression float_value(BigFloat value);
     static ConstantExpression integer_value(BigInt value);
     static ConstantExpression boolean_value(bool value);
     static ConstantExpression string_value(std::string value);
+    static ConstantExpression aggregate_value(std::uint32_t type,
+        std::vector<ConstantExpression> values, std::vector<std::string> names = { },
+        std::string variant = { });
     static ConstantExpression from_value(const CompileTimeValue &value);
-    enum class Category { Integer, Boolean, String, Floating };
+    enum class Category { Integer, Boolean, String, Floating, Aggregate };
     [[nodiscard]] Category category() const;
     [[nodiscard]] bool is_typed() const;
     static ConstantExpression parameter_value(std::uint32_t id);

@@ -141,7 +141,7 @@ independent of line breaks.
 ### 3.1 Type Expressions
 
 ```ebnf
-type_expr      ::= named_type | pointer_type | slice_type | array_type | unit_type | function_type | c_function_type | self_type
+type_expr      ::= named_type | pointer_type | slice_type | array_type | tuple_type | anonymous_struct_type | unit_type | function_type | c_function_type | self_type
 named_type     ::= qualified_name [ "[" type_arg_list "]" ]
 self_type      ::= "Self"
 qualified_name ::= identifier [ "." identifier ]
@@ -149,6 +149,9 @@ pointer_type   ::= "*" [ "const" ] type_expr
 slice_type     ::= "[" "]" [ "const" ] type_expr
 array_type     ::= "[" expression "]" type_expr
 inferred_array_type ::= "[" "_" "]" type_expr
+tuple_type     ::= "(" type_expr "," [ type_expr { "," type_expr } [ "," ] ] ")"
+anonymous_struct_type ::= "struct" "{" [ anonymous_field_decl { "," anonymous_field_decl } [ "," ] ] "}"
+anonymous_field_decl ::= identifier type_expr
 unit_type      ::= "(" ")"
 c_function_type ::= "extern" '"C"' "func" "(" [ c_type_list ] ")" [ return_type ]
 c_type_list     ::= type_expr { "," type_expr } [ "," [ "..." ] ]
@@ -326,8 +329,8 @@ parameter_list_variadic ::= [ parameter { "," parameter } "," ]
 parameter       ::= identifier type_expr
 variadic_parameter ::= identifier "..." type_expr
 return_type     ::= result_type | "noreturn"
-result_type     ::= named_type | pointer_type | slice_type | array_type
-                  | function_type | self_type
+result_type     ::= named_type | pointer_type | slice_type | array_type | tuple_type
+                  | anonymous_struct_type | unit_type | function_type | self_type
 effect_name     ::= named_type
 effect_set      ::= "[" [ effect_name { "," effect_name } ] "]"
 function_type   ::= "func" "(" [ type_list ] ")" [ return_type ]
@@ -336,8 +339,8 @@ type_list       ::= type_expr { "," type_expr }
 ```
 
 Omitting a callable result type means `()`; a function body may reach its end
-normally with that result. The unit type remains available in other type
-positions, but it cannot be written as a result type. `noreturn` is a special
+normally with that result. `()` may also be written explicitly as a result
+type. `noreturn` is a special
 return type denoting the built-in `Never` type. It may appear only in callable
 return type positions and cannot be used as a general-purpose type name. A
 `control` implementation has no operation result annotation and cannot use
@@ -411,6 +414,13 @@ imports and `export "C"` definitions are specified in
 contain types, without parameter names. Explicit C signatures do not accept
 `uses`; C exports cannot be private or variadic. C record construction keeps
 the existing `Color{r: 230, g: 41, b: 55, a: 255}` form.
+
+Tuple types and values are positional. Parentheses without a comma are grouping,
+so a one-element tuple requires a trailing comma. Anonymous structure types use
+`struct { field Type }`; contextual structure initializers use
+`{ field: expression }` and require an expected nominal or anonymous structure
+type. These forms and their ambiguity rules are defined in
+[Product types](semantic.md#product-types).
 
 An `extern func` declaration has no type parameter list or body and ends with
 `;`. Its parameter and result types are concrete. It does not define or expand
@@ -572,12 +582,16 @@ primary          ::= int_lit
                    | qualified_name [ "[" type_arg_list "]" ]
                    | c_string_literal
                    | struct_literal
+                   | contextual_struct_literal
+                   | tuple_literal
                    | array_literal
                    | resume_expr
                    | "(" expression ")"
 argument_list    ::= expression { "," expression } [ "," ]
 c_string_literal ::= "c" string  (* no intervening whitespace *)
 struct_literal   ::= named_type "{" [ field_init { "," field_init } [ "," ] ] "}"
+contextual_struct_literal ::= "{" [ field_init { "," field_init } [ "," ] ] "}"
+tuple_literal    ::= "(" expression "," [ expression { "," expression } [ "," ] ] ")"
 array_literal    ::= ( array_type | inferred_array_type )
                      "{" [ expression { "," expression } [ "," ] ] "}"
 slice_conversion ::= "[" "]" [ "const" ] type_expr "(" expression "," expression ")"

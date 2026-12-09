@@ -1,7 +1,21 @@
 #include <ryo/compiler/core.hpp>
+
+#include <algorithm>
 #include <ryo/compiler/type_checker.hpp>
 
 namespace ryo::compiler {
+
+namespace {
+
+bool complete_constant(const ConstantExpression &value)
+{
+    if (value.kind == ConstantExpression::Kind::Aggregate)
+        return std::all_of(value.elements.begin(), value.elements.end(),
+            [](const auto &element) { return element && complete_constant(*element); });
+    return value.dependent() || evaluate(value).has_value();
+}
+
+} // namespace
 
 const std::unordered_map<std::string, SymbolId> &TypeChecker::current_parameters() const
 {
@@ -57,6 +71,9 @@ void TypeChecker::resolve_constant_queries(const ConstantExpression &expression)
         resolve_constant_queries(*expression.left);
     if (expression.right)
         resolve_constant_queries(*expression.right);
+    for (const auto &element : expression.elements)
+        if (element)
+            resolve_constant_queries(*element);
 }
 
 const TypeChecker::LocalBinding *TypeChecker::local_binding(std::string_view name) const
@@ -97,6 +114,9 @@ std::optional<ConstantIntegerType> TypeChecker::constant_integer_type(HIRType ty
 
 HIRType TypeChecker::constant_type(const ConstantExpression &constant)
 {
+    if (constant.kind == ConstantExpression::Kind::Aggregate
+        && constant.aggregate_type < type_table_.records.size())
+        return type_table_.records[constant.aggregate_type];
     if (constant.category() == ConstantExpression::Category::Floating) {
         const auto name = "f" + std::to_string(constant.float_type.value_or(64));
         for (const auto *declaration : scalar_types_)
@@ -125,13 +145,56 @@ HIRType TypeChecker::constant_type(const ConstantExpression &constant)
     return builtin_type(default_integer_type_, default_integer_type_->name);
 }
 
+bool TypeChecker::constant_matches_type(const ConstantExpression &value, const HIRType &target)
+{
+    if (value.kind == ConstantExpression::Kind::Aggregate)
+        return type_table_.equivalent(value.aggregate_type, type_table_.intern(target));
+    const auto category = value.category();
+    return (category == ConstantExpression::Category::Integer
+            && (constant_integer_type(target)
+                || (!value.is_typed() && type_table_.float_type(type_table_.intern(target)))))
+        || (category == ConstantExpression::Category::Floating
+            && type_table_.float_type(type_table_.intern(target)))
+        || (category == ConstantExpression::Category::Boolean
+            && constant_primitive(target) == bool_type_)
+        || (category == ConstantExpression::Category::String
+            && type_table_.is_byte_slice(type_table_.intern(target)));
+}
+
+ConstantExpression TypeChecker::contextualize_constant(
+    ConstantExpression value, const HIRType &target)
+{
+    const auto integer = constant_integer_type(target);
+    if (integer && value.category() == ConstantExpression::Category::Integer
+        && !value.is_typed()) {
+        auto result = ConstantExpression::unary(ScalarOperator::None, std::move(value));
+        result.kind = ConstantExpression::Kind::Contextual;
+        result.integer_type = integer;
+        result.typed = true;
+        return result;
+    }
+    if (const auto bits = type_table_.float_type(type_table_.intern(target)); bits
+        && (value.category() == ConstantExpression::Category::Floating
+            || (value.category() == ConstantExpression::Category::Integer
+                && !value.is_typed()))) {
+        auto result = ConstantExpression::unary(ScalarOperator::None, std::move(value));
+        result.kind = ConstantExpression::Kind::Contextual;
+        result.float_type = bits;
+        result.typed = true;
+        return result;
+    }
+    return value;
+}
+
 std::optional<ConstantExpression> TypeChecker::check_const_binding(const Expr &initializer,
     const std::optional<TypeExpr> &annotation, std::size_t file,
     const std::unordered_map<std::string, SymbolId> &parameters)
 {
+    const auto previous_diagnostics = diagnostics_.size();
     auto value = resolve_constant_syntax(initializer, file, parameters);
     if (!value) {
-        report(file, "const initializer must be a constant expression", initializer.span);
+        if (diagnostics_.size() == previous_diagnostics)
+            report(file, "const initializer must be a constant expression", initializer.span);
         return std::nullopt;
     }
     if (annotation) {
@@ -144,9 +207,7 @@ std::optional<ConstantExpression> TypeChecker::check_const_binding(const Expr &i
                     file, "const initializer type does not match declared type", annotation->span);
                 return std::nullopt;
             }
-            *value = ConstantExpression::unary(ScalarOperator::None, std::move(*value));
-            value->kind = ConstantExpression::Kind::Contextual;
-            value->integer_type = integer;
+            value = contextualize_constant(std::move(*value), type);
         } else if (const auto bits = type_table_.float_type(type_table_.intern(type)); bits
             && (value->category() == ConstantExpression::Category::Floating
                 || (value->category() == ConstantExpression::Category::Integer
@@ -156,11 +217,11 @@ std::optional<ConstantExpression> TypeChecker::check_const_binding(const Expr &i
                     file, "const initializer type does not match declared type", annotation->span);
                 return std::nullopt;
             }
-            *value = ConstantExpression::unary(ScalarOperator::None, std::move(*value));
-            value->kind = ConstantExpression::Kind::Contextual;
-            value->float_type = bits;
-        } else if ((value->category() == ConstantExpression::Category::Boolean
-                       && constant_primitive(type) == bool_type_)
+            value = contextualize_constant(std::move(*value), type);
+        } else if ((value->category() == ConstantExpression::Category::Aggregate
+                       && type_table_.equivalent(value->aggregate_type, type_table_.intern(type)))
+            || (value->category() == ConstantExpression::Category::Boolean
+                && constant_primitive(type) == bool_type_)
             || (value->category() == ConstantExpression::Category::String
                 && type_table_.is_byte_slice(type_table_.intern(type)))) {
             value->typed = true;
@@ -170,7 +231,7 @@ std::optional<ConstantExpression> TypeChecker::check_const_binding(const Expr &i
         }
     }
     *value = TypeSubstitution(type_table_, effect_arguments_).constant(*value);
-    if (!value->dependent() && !evaluate(*value)) {
+    if (!value->dependent() && !complete_constant(*value)) {
         report(file, "invalid constant expression in const initializer", initializer.span);
         return std::nullopt;
     }

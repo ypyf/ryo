@@ -1,5 +1,7 @@
 #include <ryo/compiler/constant_expression.hpp>
 
+#include <algorithm>
+
 namespace ryo::compiler {
 
 ConstantExpression ConstantExpression::float_value(BigFloat value)
@@ -47,7 +49,10 @@ bool ConstantExpression::dependent() const
 {
     return kind == Kind::Deferred || kind == Kind::Parameter || kind == Kind::Variable
         || kind == Kind::Size || kind == Kind::Alignment || (left && left->dependent())
-        || (right && right->dependent());
+        || (right && right->dependent())
+        || std::any_of(elements.begin(), elements.end(), [](const auto &element) {
+               return element && element->dependent();
+           });
 }
 
 ConstantExpression ConstantExpression::string_value(std::string value)
@@ -55,6 +60,23 @@ ConstantExpression ConstantExpression::string_value(std::string value)
     ConstantExpression result;
     result.kind = Kind::String;
     result.bytes = std::move(value);
+    return result;
+}
+
+ConstantExpression ConstantExpression::aggregate_value(std::uint32_t type,
+    std::vector<ConstantExpression> values, std::vector<std::string> names,
+    std::string variant)
+{
+    ConstantExpression result;
+    result.kind = Kind::Aggregate;
+    result.aggregate_type = type;
+    result.member_names = std::move(names);
+    result.variant_name = std::move(variant);
+    result.elements.reserve(values.size());
+    for (auto &value : values)
+        result.elements.push_back(
+            std::make_shared<const ConstantExpression>(std::move(value)));
+    result.typed = true;
     return result;
 }
 
@@ -73,6 +95,8 @@ ConstantExpression ConstantExpression::from_value(const CompileTimeValue &value)
 
 ConstantExpression::Category ConstantExpression::category() const
 {
+    if (kind == Kind::Aggregate)
+        return Category::Aggregate;
     if (kind == Kind::String)
         return Category::String;
     if (kind == Kind::Boolean || (kind == Kind::Parameter && !integer_type)
@@ -97,7 +121,7 @@ bool ConstantExpression::is_typed() const
 {
     return typed || integer_type.has_value() || float_type.has_value() || kind == Kind::Parameter
         || kind == Kind::Size || kind == Kind::Alignment || (left && left->is_typed())
-        || (right && right->is_typed());
+        || (right && right->is_typed()) || kind == Kind::Aggregate;
 }
 
 ConstantExpression ConstantExpression::unary(ScalarOperator operation, ConstantExpression operand)
@@ -135,6 +159,16 @@ std::string ConstantExpression::canonical() const
         return boolean ? "b(1)" : "b(0)";
     case Kind::String:
         return "s(" + std::to_string(bytes.size()) + ":" + bytes + ")";
+    case Kind::Aggregate: {
+        std::string result = "a(" + std::to_string(aggregate_type) + ":" + variant_name;
+        for (std::size_t index = 0; index < elements.size(); ++index) {
+            result += ',';
+            if (index < member_names.size())
+                result += member_names[index] + "=";
+            result += elements[index]->canonical();
+        }
+        return result + ")";
+    }
     case Kind::Parameter:
         return "p(" + std::to_string(parameter) + ")";
     case Kind::Variable:
@@ -205,6 +239,11 @@ ConstantExpression substitute_constant(
     if (expression.right != nullptr)
         result.right = std::make_shared<const ConstantExpression>(
             substitute_constant(*expression.right, bindings));
+    result.elements.clear();
+    result.elements.reserve(expression.elements.size());
+    for (const auto &element : expression.elements)
+        result.elements.push_back(std::make_shared<const ConstantExpression>(
+            substitute_constant(*element, bindings)));
     if (const auto value = evaluate(result); value.has_value()) {
         auto folded = ConstantExpression::from_value(*value);
         folded.integer_type = result.integer_type;

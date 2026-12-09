@@ -85,11 +85,13 @@ qualified and named imports, and direct member imports.
 
 ## Product types and aggregate constants differences
 
-[Structures, tuples, and aggregate constants](product-types-and-constants.md)
-defines positional tuples, anonymous structures, aggregate constants,
-contextual aggregate initialization, tuple projections and destructuring. These
-forms are not implemented yet; the current language supports nominal structures,
-fixed arrays, unit, and scalar/string constants only.
+The [Type System Specification](semantic.md#product-types) defines positional
+tuples, anonymous structures, contextual aggregate initialization, tuple
+projections and destructuring. These forms are not implemented yet. Aggregate
+constants for nominal structures, fixed arrays, and enum constructors are
+implemented, including constant field and fixed-array index projections. The
+remaining tuple, anonymous-structure, contextual-initializer, and destructuring
+forms are still unavailable.
 
 ## C interoperability differences
 
