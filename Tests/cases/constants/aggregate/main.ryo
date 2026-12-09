@@ -1,0 +1,27 @@
+import "std/testing";
+
+type Color struct { r u8, g u8, b u8, a u8 }
+type Option enum { Some(i32), None }
+
+const RED Color = Color{r: 230, g: 41, b: 55, a: 255};
+const LEVELS = [3]u8{0, 128, 255};
+const CHANNEL = RED.r;
+const SECOND = LEVELS[1];
+const SELECTED = Option.Some(42);
+
+test "aggregate constants" {
+    testing.expect_eq(230, CHANNEL);
+    testing.expect_eq(128, SECOND);
+    var color Color = RED;
+    testing.expect_eq(55, color.b);
+    var values [3]u8 = LEVELS;
+    testing.expect_eq(0, values[0]);
+    testing.expect_eq(255, values[2]);
+    var selected Option = SELECTED;
+    switch selected {
+    case Option.Some(value):
+        testing.expect_eq(42, value);
+    case Option.None:
+        testing.expect(false);
+    }
+}

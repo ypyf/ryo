@@ -148,6 +148,15 @@ std::optional<bool> HIRConstantConstraint::satisfied(const HIRTypeTable &types) 
 {
     if (left.dependent() || (right && right->dependent()))
         return std::nullopt;
+    if (kind == Kind::Defined && left.kind == ConstantExpression::Kind::Aggregate) {
+        const auto complete = [](const ConstantExpression &value, const auto &self) -> bool {
+            if (value.kind != ConstantExpression::Kind::Aggregate)
+                return evaluate(value).has_value();
+            return std::ranges::all_of(value.elements,
+                [&](const auto &element) { return element && self(*element, self); });
+        };
+        return complete(left, complete);
+    }
     const auto value = evaluate(left);
     if (!value)
         return false;

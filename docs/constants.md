@@ -1,11 +1,12 @@
 # Constants Specification
 
-This document defines integer, floating-point, Boolean, and untyped string constants, constant
-expressions, contextual typing, defaulting, and their boundary with runtime
-values. Lexical forms are defined in [Syntax](syntax.md). Primitive ranges and
-typed arithmetic are defined in [Primitive Types](primitive-types.md). A string
-literal is an untyped sequence of bytes that can implicitly convert to
-`[]const u8`.
+This document defines scalar and aggregate constants, constant expressions,
+contextual typing, defaulting, and their boundary with runtime values. Product
+type identity and aggregate construction are defined in the [Type System
+Specification](semantic.md#product-types). Lexical forms are defined in
+[Syntax](syntax.md). Primitive ranges and typed arithmetic are defined in
+[Primitive Types](primitive-types.md). A string literal is an untyped sequence
+of bytes that can implicitly convert to `[]const u8`.
 
 ## Value Categories
 
@@ -93,8 +94,8 @@ const greeting = "hello" + " world";
 
 The initializer is required and must be a constant expression defined by this
 specification. `const` does not enable execution of ordinary function calls or
-reads of runtime variables during compilation. Bindings contain integer,
-floating-point, Boolean, or string constants.
+reads of runtime variables during compilation. Bindings contain scalar or
+aggregate constants whose components satisfy these rules.
 
 Without a type annotation, the binding preserves the initializer's constant
 category and typed or untyped status. Declaring or referencing the binding does
@@ -135,6 +136,58 @@ and shadowing rules apply. Inside a generic body, a binding may depend on
 compile-time value parameters or supported layout queries. Such a binding
 retains its symbolic constant expression and obligations until substitution;
 each concrete instance must satisfy them.
+
+## Aggregate constants
+
+An aggregate constant is a compile-time value of an existing aggregate type.
+It is not another type constructor: a constant `Color` has type `Color`, and a
+constant tuple has the same type as a runtime tuple with those component types.
+Neither form implies a heap allocation or shared mutable state. Product types
+and contextual aggregate construction are specified in the [Type System
+Specification](semantic.md#product-types).
+
+Extend constant evaluation over typed aggregate construction and projection.
+The same constant mechanism handles nominal and anonymous structures, arrays,
+tuples, unit, and enum constructors with constant payloads.
+
+```ryo
+type Color struct { r u8, g u8, b u8, a u8 }
+
+const RED = Color{r: 230, g: 41, b: 55, a: 255};
+const ORIGIN (u8, u8) = (0, 0);
+const LEVELS = [3]u8{0, 128, 255};
+const RED_CHANNEL = RED.r;
+```
+
+Every component must satisfy the supported constant-expression rules. Constant
+field selection and constant-index array or tuple projection produce typed
+constant values; invalid indexes are compile-time errors. A runtime variable
+remains a runtime value even if its initializer is constant. User-defined
+equality or other ordinary function calls do not become compile-time operations
+automatically.
+
+The first implementation need not introduce arbitrary constant pointers,
+mutable slice backing, function values, or pointer arithmetic. Existing string
+constants may materialize read-only static byte storage inside an aggregate.
+Typed null pointers and slices can be a separate explicit extension; they are
+not required for the product and constant design.
+
+A `const` binding has no addressable runtime location: `&RED` is invalid.
+`var color = RED` materializes an ordinary mutable value copy. The compiler may
+choose immediate values, read-only data, or copies without promising constant
+address identity. Pointer and slice members retain their own access and
+lifetime rules; `const` does not recursively freeze external storage.
+
+Aggregate constants do not automatically become legal generic value arguments.
+Keep the existing integer and Boolean parameter domain. Projections such as
+`RED.r` can be used where their resulting integer type and value are accepted.
+Generic constant dependencies and target layout queries remain symbolic until
+substitution, under the existing constant-evaluation rules.
+
+An unannotated aggregate constant fixes its type once. It does not become an
+untyped aggregate that changes type at every use. Untyped scalar constants keep
+their existing behavior until placed in a concretely typed aggregate. `nil`
+components still need a type context.
 
 ## Integer Lexical Forms
 
@@ -252,9 +305,10 @@ constants participate in the constant concatenation and equality rules below.
 
 The compile-time constant sources are integer, floating-point, character, Boolean, and string
 literals; references to `const` bindings; integer and Boolean generic value parameters;
-the operators listed below over
-constant operands; explicit numeric conversions of constants; `sizeof(T)`;
-`alignof(T)`; and `.len` on a fixed-size array. This list is exhaustive. Generic
+the operators listed below over constant operands; explicit numeric conversions
+of constants; typed aggregate construction; constant field selection and
+constant-index projection; `sizeof(T)`; `alignof(T)`; and `.len` on a
+fixed-size array. This list is exhaustive. Generic
 value parameters retain their declared types; layout queries and array lengths
 retain their specified types. String constants do not add string-valued generic
 parameters. Generic parameter kinds are defined in

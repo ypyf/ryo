@@ -1,0 +1,12 @@
+import "std/ffi";
+import "std/testing";
+
+type Vector2 extern "C" struct { x ffi.c_float, y ffi.c_float }
+
+const ZERO = Vector2{x: 0, y: 0};
+const UNIT Vector2 = Vector2{x: 1, y: 0};
+
+test "integer literals initialize floating C record fields in constants" {
+    testing.expect(ZERO.x == 0.0 && ZERO.y == 0.0);
+    testing.expect(UNIT.x == 1.0 && UNIT.y == 0.0);
+}

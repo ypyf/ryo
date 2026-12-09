@@ -1,0 +1,8 @@
+test "unknown aggregate type is diagnosed during constant checking" {
+    const value = Missing{x: 0};
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "unknown type `Missing`"
+// STDERR-ABSENT: "const initializer must be a constant expression"

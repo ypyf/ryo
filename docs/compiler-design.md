@@ -3,8 +3,9 @@
 This document describes the Ryo compiler architecture and its design rationale. It covers phase responsibilities, semantic data ownership, IR representations, analysis and lowering algorithms, and the invariants verified at phase boundaries.
 
 Language behavior and program validity are defined in the domain
-specifications, including [Type System](semantic.md), [Effects](effect-system.md),
-[Fixed-Size Arrays](fixed-arrays.md), and [Modules](modules.md). Those
+specifications, including [Type System](semantic.md), [Constants](constants.md),
+[Effects](effect-system.md), [Fixed-Size Arrays](fixed-arrays.md), and
+[Modules](modules.md). Those
 specifications are authoritative for source semantics. This document explains
 how the compiler implements them; [Implementation Status](implementation-status.md)
 records coverage separately.
@@ -47,9 +48,9 @@ only in callable and operation result positions; type checking rejects
 `Never` in every source storage-type position. HIR carries `Never` as the
 checked result type, so call inference and control-flow analysis use the same
 type representation as other non-completing expressions.
-An omitted callable result is represented as the canonical unit type. The
-parser rejects an explicitly written unit type in a result position; unit
-remains valid in other type positions. A Type-owned method's AST retains its
+An omitted callable result is represented as the canonical unit type. An
+explicitly written unit type is accepted in a result position. A Type-owned
+method's AST retains its
 written owner name without type arguments. Type checking resolves that name to
 the owner declaration, makes its generic parameters available in the method's
 semantic scope, and records the instantiated symbolic owner type in checked
@@ -1240,6 +1241,32 @@ HIR construction consumes resolved binding references and checked constants.
 A `const` declaration creates no runtime local slot, initializer instruction,
 or effect requirement. Concrete constant values flow through the ordinary
 constant lowering path; symbolic constants are resolved during specialization.
+
+#### Product Types and Aggregate Constants
+
+The parser retains tuple, anonymous-structure, contextual-initializer, and
+destructuring syntax with source locations. Type checking owns product identity,
+field resolution, expected-type construction, and constant eligibility. The
+constant evaluator owns typed component values and symbolic dependencies. HIR
+makes construction, projection, and destructuring explicit; MIR preserves
+evaluation order and storage lifetime; the backend consumes prepared layouts.
+Do not implement structural types by generating a fresh nominal declaration at
+each literal site, or implement constants as hidden mutable globals.
+
+Implementation should add aggregate constants for existing types first, then
+positional tuples and anonymous structures with shared aggregate
+construction/projection machinery, followed by contextual structure
+initialization and tuple destructuring. This does not require closures,
+reflection, general CTFE, implicit allocation, named-return variables, or a
+multiple-result ABI.
+
+Acceptance coverage must include repeated structural type identity, nominal
+incompatibility, field order versus initializer order, empty and singleton
+products, contextual inference, constant projection, invalid indexes,
+once-only evaluation, addressability, generic substitution, protocol
+selection, and effectful component evaluation. Brace parsing tests must cover
+empty and nonempty initializers, blocks, handler groups, nested fields, return
+expressions, and function arguments.
 
 #### Integer Literal Constants
 

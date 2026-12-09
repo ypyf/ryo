@@ -29,6 +29,15 @@ void HIRProgram::finalize_types()
             value.left = std::make_shared<const ConstantExpression>(self(*value.left, self));
         if (value.right)
             value.right = std::make_shared<const ConstantExpression>(self(*value.right, self));
+        value.elements = [&] {
+            std::vector<std::shared_ptr<const ConstantExpression>> result;
+            result.reserve(value.elements.size());
+            for (const auto &element : value.elements)
+                result.push_back(std::make_shared<const ConstantExpression>(self(*element, self)));
+            return result;
+        }();
+        if (value.kind == ConstantExpression::Kind::Aggregate)
+            value.aggregate_type = type(value.aggregate_type);
         return value;
     };
     const auto argument = [&](const GenericArgument &value) {
@@ -2210,6 +2219,50 @@ private:
             return projection_id;
         }
         if (resolution.constant) {
+            if (resolution.constant->kind == ConstantExpression::Kind::Aggregate) {
+                const auto &constant = *resolution.constant;
+                const auto aggregate_type = register_type(constant.aggregate_type);
+                const auto &record = program_.types.records[program_.types.resolve_alias(aggregate_type)];
+                HIRExpression aggregate;
+                aggregate.id = static_cast<NodeId>(program_.expressions.size());
+                aggregate.span = source.span;
+                aggregate.span.file_index = current_file_;
+                aggregate.type = aggregate_type;
+                aggregate.category = HIRValueCategory::Value;
+                if (record.kind == HIRType::Kind::Array) {
+                    aggregate.kind = HIRExpressionKind::ConstructArray;
+                    for (const auto &element : constant.elements) {
+                        const auto child = build_constant_expression(*element,
+                            record.arguments.front().type_id(), source.span);
+                        aggregate.arguments.push_back({ child, program_.expressions[child].type });
+                    }
+                } else if (record.declaration_kind == TypeDecl::Kind::Enum) {
+                    aggregate.kind = HIRExpressionKind::ConstructEnum;
+                    const auto variant = std::find_if(record.variants.begin(), record.variants.end(),
+                        [&](const auto &candidate) { return candidate.name == constant.variant_name; });
+                    if (variant != record.variants.end()) {
+                        aggregate.variant = variant->declaration;
+                        if (!constant.elements.empty())
+                            aggregate.operand = build_constant_expression(*constant.elements.front(),
+                                variant->payload.value_or(0), source.span);
+                    }
+                } else {
+                    aggregate.kind = HIRExpressionKind::ConstructStruct;
+                    for (std::size_t index = 0; index < constant.elements.size(); ++index) {
+                        if (index >= constant.member_names.size())
+                            continue;
+                        const auto field = std::find_if(record.fields.begin(), record.fields.end(),
+                            [&](const auto &candidate) { return candidate.name == constant.member_names[index]; });
+                        if (field == record.fields.end())
+                            continue;
+                        const auto child = build_constant_expression(*constant.elements[index],
+                            field->type, source.span);
+                        aggregate.field_values.emplace_back(field->declaration, child);
+                    }
+                }
+                program_.expressions.push_back(std::move(aggregate));
+                return static_cast<NodeId>(program_.expressions.size() - 1);
+            }
             const auto conversion = facts_->implicit_conversions.find(&source);
             if (conversion != facts_->implicit_conversions.end()) {
                 if (const auto original = facts_->implicit_conversion_sources.find(&source);
@@ -2687,6 +2740,70 @@ private:
         program_.expressions.push_back(std::move(typed));
         const auto source_id = static_cast<NodeId>(program_.expressions.size() - 1);
         return source_id;
+    }
+
+    NodeId build_constant_expression(const ConstantExpression &constant, TypeId expected,
+        SourceSpan span)
+    {
+        HIRExpression expression;
+        expression.id = static_cast<NodeId>(program_.expressions.size());
+        expression.span = span;
+        expression.type = register_type(expected);
+        if (constant.kind == ConstantExpression::Kind::Aggregate) {
+            const auto &record
+                = program_.types.records[program_.types.resolve_alias(constant.aggregate_type)];
+            expression.type = register_type(constant.aggregate_type);
+            if (record.kind == HIRType::Kind::Array) {
+                expression.kind = HIRExpressionKind::ConstructArray;
+                for (const auto &element : constant.elements)
+                    expression.arguments.push_back({
+                        build_constant_expression(*element, record.arguments.front().type_id(), span),
+                        record.arguments.front().type_id() });
+            } else if (record.declaration_kind == TypeDecl::Kind::Enum) {
+                expression.kind = HIRExpressionKind::ConstructEnum;
+                const auto variant = std::find_if(record.variants.begin(), record.variants.end(),
+                    [&](const auto &candidate) { return candidate.name == constant.variant_name; });
+                if (variant != record.variants.end()) {
+                    expression.variant = variant->declaration;
+                    if (!constant.elements.empty() && variant->payload)
+                        expression.operand
+                            = build_constant_expression(*constant.elements.front(), *variant->payload, span);
+                }
+            } else {
+                expression.kind = HIRExpressionKind::ConstructStruct;
+                for (std::size_t index = 0; index < constant.elements.size(); ++index) {
+                    if (index >= constant.member_names.size())
+                        continue;
+                    const auto field = std::find_if(record.fields.begin(), record.fields.end(),
+                        [&](const auto &candidate) {
+                            return candidate.name == constant.member_names[index];
+                        });
+                    if (field == record.fields.end())
+                        continue;
+                    expression.field_values.emplace_back(field->declaration,
+                        build_constant_expression(*constant.elements[index], field->type, span));
+                }
+            }
+            program_.expressions.push_back(std::move(expression));
+            return static_cast<NodeId>(program_.expressions.size() - 1);
+        }
+        expression.kind = HIRExpressionKind::Constant;
+        expression.constant = constant;
+        if (const auto value = evaluate(constant)) {
+            if (const auto *integer = std::get_if<BigInt>(&*value)) {
+                expression.kind = HIRExpressionKind::Integer;
+                expression.integer_value = *integer;
+            } else if (const auto *boolean = std::get_if<bool>(&*value)) {
+                expression.kind = HIRExpressionKind::Boolean;
+                expression.literal = expression.operation = *boolean ? "true" : "false";
+            } else if (const auto *bytes = std::get_if<std::string>(&*value)) {
+                expression.kind = HIRExpressionKind::Bytes;
+                expression.literal = expression.operation = *bytes;
+            }
+            expression.constant.reset();
+        }
+        program_.expressions.push_back(std::move(expression));
+        return static_cast<NodeId>(program_.expressions.size() - 1);
     }
 
     std::optional<DeclarationId> resolve_name(const std::string &name) const

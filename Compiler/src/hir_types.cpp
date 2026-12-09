@@ -377,6 +377,15 @@ ConstantExpression TypeSubstitution::constant(const ConstantExpression &expressi
     auto result = expression;
     if (result.kind == ConstantExpression::Kind::Parameter)
         return ryo::compiler::substitute_constant(result, bindings_.constants);
+    if (result.kind == ConstantExpression::Kind::Aggregate) {
+        result.aggregate_type = apply(result.aggregate_type);
+        result.elements.clear();
+        result.elements.reserve(expression.elements.size());
+        for (const auto &element : expression.elements)
+            result.elements.push_back(std::make_shared<const ConstantExpression>(
+                constant(*element)));
+        return ryo::compiler::substitute_constant(result, { });
+    }
     if (result.type_operand) {
         result.type_operand = apply(*result.type_operand);
         types_.complete_instances();

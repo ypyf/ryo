@@ -35,10 +35,10 @@ resolve all effects within their bodies, including through local handlers.
 ### Type identities and constructors
 
 The type system distinguishes primitive types, declared nominal types,
-parameterized types, pointers, slices, fixed-size arrays, the unit type, and
-function types. Type identity is determined by the declaration and its
-ordered generic arguments, except where an alias is defined to be equivalent
-to its target.
+parameterized types, pointers, slices, fixed-size arrays, tuples, anonymous
+structures, the unit type, and function types. Type identity is determined by
+the declaration and its ordered generic arguments, except where an alias is
+defined to be equivalent to its target.
 
 The core scalar types are `i8`, `i16`, `i32`, `i64`, `isize`, `u8`, `u16`,
 `u32`, `u64`, `usize`, `f32`, `f64`, `f128`, and `bool`. Integer types are
@@ -48,11 +48,11 @@ an integer nor a floating-point type. `Unit` has the source spelling `()`.
 
 A type alias is equivalent to its target after its arguments are substituted.
 A newly declared named type is nominally distinct from its underlying type,
-even when both have the same representation. Structures and enums are nominal
-types; each parameterized instance includes its declaration identity and
-ordered type and constant arguments. Type declarations must have a finite
-by-value representation. A pointer or slice does not embed its referent by
-value.
+even when both have the same representation. Named structures and enums are
+nominal types; tuples and anonymous structures are structural types. Each
+parameterized nominal instance includes its declaration identity and ordered
+type and constant arguments. Type declarations must have a finite by-value
+representation. A pointer or slice does not embed its referent by value.
 
 `*T` and `*const T` are pointer types; `[]T` and `[]const T` are slice types.
 Their element or pointee types and direct access qualification are part of
@@ -71,6 +71,190 @@ expected only when its parameter and result types agree and its effect bound
 is no wider than the destination bound. Function values do not capture a
 handler. See [External Functions](external-functions.md) for native callback
 and ABI rules.
+
+## Product types
+
+Ryo supports nominal structures, positional tuples, and anonymous structures.
+These forms answer different questions:
+
+| Feature | Purpose |
+| --- | --- |
+| Nominal structure | A declared type with its own identity, visibility, and methods |
+| Anonymous structure | A structural type whose components have field names |
+| Positional tuple | A structural product whose components have positions |
+| Aggregate constant | A compile-time value of an existing aggregate type; its rules are in [Constants](constants.md#aggregate-constants) |
+| Contextual initializer | Construction syntax that obtains its type from context |
+
+Equal field shapes do not make two nominal declarations the same type. Aliases
+preserve type identity; newtypes create a distinct identity. Aggregate transfer
+copies component values, including shallow pointer and slice copies. Constant
+evaluation does not add ownership or lifetime extension. Ordinary functions do
+not become callable at compile time merely because all arguments happen to be
+constants.
+
+### Tuple syntax and identity
+
+Use parentheses for tuple types and values. Components are positional and have
+no field labels.
+
+| Form | Type | Value |
+| --- | --- | --- |
+| Empty product | `()` | `()` |
+| One positional component | `(i32,)` | `(1,)` |
+| Positional product | `(i32, bool)` | `(1, true)` |
+
+`(T)` and `(value)` are grouping, so a one-component tuple requires the comma.
+Trailing commas are permitted. The empty tuple is the unit type. Named empty
+structures remain distinct from `()`.
+
+A tuple is interned by its ordered component types after alias normalization.
+`type Pair = (i32, i32);` creates an alias with no new nominal identity or
+method owner. There is no implicit conversion between a tuple and a nominal
+structure, even when their component types match.
+
+### Anonymous structure types
+
+Allow `struct { field Type, ... }` wherever an ordinary value type is accepted,
+including function results, parameters, annotations, aliases, and generic type
+arguments. Reuse structure field declaration syntax, without private fields.
+
+```ryo
+func size() struct { width i32, height i32 } {
+    return {width: 800, height: 450};
+}
+
+dimensions := size();
+print(dimensions.width);
+```
+
+The return annotation is a type; its field names do not declare local variables.
+Type entries use `name Type`; initializer entries use `name: expression`.
+Anonymous structure identity consists of the ordered field names and normalized
+field types. Repeated identical shapes denote the same type; changing field
+order changes the type. Duplicate field names are invalid. The empty anonymous
+`struct {}` is distinct from `()` and from nominal empty structures.
+
+`type Size = struct { width i32, height i32 };` aliases the structural type.
+Existing `type Size struct { width i32, height i32 }` declares a nominal type.
+An alias creates no method owner. There is no implicit conversion between
+anonymous and nominal structures, between differently ordered structure types,
+or between structures and tuples. Anonymous structures use `.field` access and
+the existing component-copy and addressability rules.
+
+### Product inference and construction
+
+Expected tuple types provide component contexts. Without an expected type,
+infer each component separately and apply ordinary scalar defaulting; unrelated
+tuple components do not need a common numeric type. Ordinary representability
+checks, lossless implicit scalar conversions, and explicit scalar conversions
+apply independently to each initializer component.
+
+Tuple initializers evaluate their components once in written order. An already
+typed tuple value does not acquire another tuple type through implicit
+per-element conversion; reconstruct it with the required element conversions
+explicitly. `nil` components still need a type context. Constant-specific rules
+are defined in
+[Constants](constants.md#aggregate-constants).
+
+### Tuple results, access, and destructuring
+
+Every function still has exactly one result type. Multiple-result notation is
+simply a tuple result:
+
+```ryo
+func dimensions() (i32, i32) { return (800, 450); }
+
+size := dimensions();
+print(size[0]);
+(width, height) := dimensions();
+```
+
+Reuse indexing for positional tuple projection. The index must be a
+nonnegative compile-time integer less than the arity; its selected component
+determines the result type. A runtime index is invalid even when all components
+have the same type; use an array for homogeneous dynamic indexing. This avoids
+new `.0` selector syntax and its lexical interactions with floating literals.
+
+Allow tuple types wherever an ordinary value type is allowed, including arrays,
+generic arguments, enum payloads, and function results. Accept explicitly
+written `()` results as well as omitted unit results. Return a nominal or
+anonymous structure when the result needs named fields. Tuple result types do
+not declare named return variables.
+
+Initial destructuring supports positional tuple local declarations with nested
+patterns and `_` for discarded components. Evaluate the right-hand side once;
+bindings receive ordinary component-value copies, not implicit references. No
+declaration mixing existing and new names, destructuring assignment, implicit
+argument spreading, or special `return a, b` syntax is needed.
+
+Component projections of an addressable mutable tuple are mutable locations.
+Value-only projections are not addressable. Taking a tuple literal's address
+materializes lexical-block storage, without extending its lifetime on escape.
+
+### Contextual structure initialization
+
+Use `{ ... }` as an expression when a unique expected nominal or anonymous
+structure type is available:
+
+```ryo
+const RED Color = {r: 230, g: 41, b: 55, a: 255};
+```
+
+Expected types may also come from checked function parameters, return types,
+assignments, or enclosing aggregate fields. `value := {x: 1, y: 2}` remains
+invalid without a type context. Anonymous types can be written explicitly;
+the language does not infer an anonymous structure type from an unannotated
+initializer. No search through all declared structures is performed. Privacy,
+required fields, duplicate fields, conversions, and evaluation order match the
+ordinary constructor. Existing `Color{...}` remains available everywhere.
+
+Initializers check the complete field set and use the expected type's field
+order for storage. Evaluate fields in written initializer order. A differently
+ordered initializer can construct the expected type; an already typed structure
+value does not implicitly change type through field reordering.
+
+Type expressions retain `struct { field Type }`; contextual initializers use
+`{ field: expression }` without a prefix. Do not additionally support
+`struct { field: expression }`, `.{...}`, or labeled tuple literals.
+
+The parser recognizes initializer syntax without resolving its expected type.
+Type checking supplies and validates that type later. At the start of a
+statement, or where a control-flow or function body is required, `{` begins a
+block; a standalone initializer expression must be parenthesized. Immediately
+after `with`, `{` begins a handler group. In expression position, `{ identifier :`
+begins a field initializer; other nonempty brace forms retain the existing
+block-with-handler grammar. In expression position, empty `{}` is an initializer,
+except that `{} with ...` retains its existing empty-block meaning. Parenthesize
+an empty initializer as `({})` when it is the expression being handled by a
+following `with`.
+
+Empty initialization is valid only when the expected structure has no required
+fields; it introduces no implicit zero initialization or field defaults.
+Initializer fields use `name: expression`, which is not a statement form.
+
+### Product methods, protocols, and layout
+
+Tuples and anonymous structures have no declaration-owning module or private
+fields. Aliases do not create ownership. Use nominal structures when custom
+methods, private representation, or domain identity matter. User interface
+instances for a tuple or anonymous structure follow interface-module
+authorization; a local alias must not grant new authority to implement foreign
+interfaces.
+
+Provide standard structural equality for identical tuple or anonymous
+structure types when each component satisfies the existing `Eq` requirements.
+Resolve the existing `std/ops.Eq` identity and prepare component comparisons
+before lowering; do not compare storage bytes. Structural equality does not
+imply automatic equality for nominal structures or newtypes. Supporting tuples
+of arbitrary arity needs compiler-supported standard instance schemas, not an
+incidental new variadic-generics feature. Hash support can follow the same
+component-based design when supported by each component's protocol.
+
+Use shared product storage and projection machinery while preserving nominal
+identity and field/position distinctions in semantic types. Source field order
+does not promise a portable C ABI. Tuples and anonymous structures are ordinary
+Ryo values; C records still require the explicit representation and boundary
+rules of [C Interoperability](c-interop.md).
 
 Interfaces are compile-time method-set constraints, not runtime value types.
 An interface constraint is discharged by a unique explicit interface instance
@@ -627,8 +811,8 @@ Ordinary functions and methods may reach the end of their body normally in
 this case; this is equivalent to returning unit. Effect operations and function
 types with no written result type also have result type `()`. A non-unit result
 must be produced on every reachable normal exit. `noreturn` declares that no
-normal result is produced. Although `()` is a valid type in value positions,
-it is not permitted as an explicitly written callable result type.
+normal result is produced. `()` is also permitted as an explicitly written
+callable result type.
 
 ### Type compatibility
 
@@ -641,9 +825,9 @@ Floating-point widening follows [Floating-Point Types](floating-point.md#convers
 Typed integers and floating-point values require explicit conversion between
 the two families, even when every source value would fit the destination.
 Composite types match their constituent types by equivalence; widening a
-numeric element does not convert an entire array, slice, pointer, or generic
-instance to a different element type. Distinct newtypes retain their nominal
-identity. A pointer to a fixed-size array has the specific implicit conversion
+numeric element does not convert an entire array, slice, pointer, tuple,
+anonymous structure, or generic instance to a different element type. Distinct
+newtypes retain their nominal identity. A pointer to a fixed-size array has the specific implicit conversion
 to a slice defined in [Pointers and Slices](pointers-and-slices.md). Explicit
 conversions follow [Primitive Types](primitive-types.md) and
 [Pointers and Slices](pointers-and-slices.md). Untyped constants and `Never`

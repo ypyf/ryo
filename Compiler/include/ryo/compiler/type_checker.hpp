@@ -211,6 +211,8 @@ private:
     const TypeDecl *constant_primitive(HIRType type);
     std::optional<ConstantIntegerType> constant_integer_type(HIRType type);
     HIRType constant_type(const ConstantExpression &constant);
+    ConstantExpression contextualize_constant(ConstantExpression value, const HIRType &target);
+    bool constant_matches_type(const ConstantExpression &value, const HIRType &target);
     void check_constant_type(const HIRType &type, std::size_t file);
     const std::unordered_map<std::string, SymbolId> &current_parameters() const;
     const std::vector<std::string> &current_parameter_names() const;
