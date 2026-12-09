@@ -1,0 +1,48 @@
+import "std/ffi";
+import "std/testing";
+
+type Color extern "C" struct { r ffi.c_uchar, g ffi.c_uchar, b ffi.c_uchar, a ffi.c_uchar }
+type Log = extern "C" func(ffi.c_int, *const ffi.c_char, ffi.c_size_t);
+extern "C" func InitWindow(width ffi.c_int, height ffi.c_int, title *const ffi.c_char);
+extern "C" func WindowShouldClose() ffi.c_bool;
+extern "C" func CloseWindow();
+extern "C" func BeginDrawing();
+extern "C" func EndDrawing();
+extern "C" func ClearBackground(color Color);
+extern "C" func DrawText(text *const ffi.c_char, x ffi.c_int, y ffi.c_int, size ffi.c_int, color Color);
+extern "C" func GetColor(value ffi.c_uint) Color;
+extern "C" func ColorToInt(value Color) ffi.c_int;
+extern "C" func TraceLog(level ffi.c_int, text *const ffi.c_char, ...);
+extern "C" func set_log(callback Log) as "ryo_raylib_set_log";
+
+export "C" func show_log(level ffi.c_int, message *const ffi.c_char, length ffi.c_size_t) {
+    print([]const u8(ptr_cast[*const u8](message), length));
+}
+
+func main() {
+    set_log(show_log);
+    defer set_log(nil);
+    InitWindow(800, 450, c"Ryo + raylib");
+    defer CloseWindow();
+    red := Color{r: 230, g: 41, b: 55, a: 255};
+    while !WindowShouldClose() {
+        BeginDrawing();
+        ClearBackground(Color{r: 245, g: 245, b: 245, a: 255});
+        DrawText(c"Hello from Ryo", 240, 200, 32, red);
+        EndDrawing();
+    }
+}
+
+export "C" func check_log(level ffi.c_int, message *const ffi.c_char, length ffi.c_size_t) {
+    if level != 3 { panic(); }
+    if []const u8(ptr_cast[*const u8](message), length) != "value=7" { panic(); }
+}
+
+test "raylib aggregates and formatted log callback without a window" {
+    color := GetColor(0x12345678);
+    testing.expect(color.r == 0x12 && color.g == 0x34 && color.b == 0x56 && color.a == 0x78);
+    testing.expect_eq(0x12345678, ColorToInt(color));
+    set_log(check_log);
+    defer set_log(nil);
+    TraceLog(3, c"value=%d", ffi.c_int(7));
+}

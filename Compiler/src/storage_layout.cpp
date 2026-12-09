@@ -29,7 +29,7 @@ std::optional<StorageLayout> storage_layout(const HIRTypeTable &types, TypeId ty
             return std::nullopt;
         if (record.kind == HIRType::Kind::Unit)
             return StorageLayout { 0, 1 };
-        if (record.kind == HIRType::Kind::Pointer)
+        if (record.kind == HIRType::Kind::Pointer || record.kind == HIRType::Kind::CFunction)
             return StorageLayout { 8, 8 };
         if (record.kind == HIRType::Kind::Slice)
             return StorageLayout { 16, 8 };

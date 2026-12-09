@@ -30,8 +30,8 @@ EqualityKind equality_kind(HIRTypeTable &types, TypeId left, TypeId right)
         if (type.parameter || type.kind == HIRType::Kind::Inference
             || type.kind == HIRType::Kind::Common)
             return EqualityKind::Deferred;
-        if (type.kind == HIRType::Kind::Pointer || type.kind == HIRType::Kind::Unit
-            || type.kind == HIRType::Kind::Never
+        if (type.kind == HIRType::Kind::Pointer || type.kind == HIRType::Kind::CFunction
+            || type.kind == HIRType::Kind::Unit || type.kind == HIRType::Kind::Never
             || (type.layout
                 && (type.layout->scalar_boolean || type.layout->scalar_bits
                     || type.layout->pointer_sized)))

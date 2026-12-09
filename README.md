@@ -313,6 +313,7 @@ The language is specified in focused documents:
 | Memory allocation | [Allocation](docs/allocation.md) |
 | Pointers and slices | [Pointers and Slices](docs/pointers-and-slices.md) |
 | Static interfaces | [Interfaces](docs/interfaces.md) |
+| C libraries and callbacks | [C Interoperability](docs/c-interop.md) |
 | Standard library | [Standard Library](docs/standard-library.md) |
 | Modules | [Modules](docs/modules.md) |
 | Testing | [Testing](docs/testing.md) |

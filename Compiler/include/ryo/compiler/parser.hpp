@@ -7,8 +7,8 @@
 #include <variant>
 #include <vector>
 
-#include <ryo/compiler/big_int.hpp>
 #include <ryo/compiler/big_float.hpp>
+#include <ryo/compiler/big_int.hpp>
 #include <ryo/compiler/lexer.hpp>
 
 namespace ryo::compiler {
@@ -82,6 +82,7 @@ struct TestDecl {
 struct TypeExpr {
     enum class Kind {
         Named,
+        CFunction,
         Pointer,
         Slice,
         Array,
@@ -95,6 +96,7 @@ struct TypeExpr {
     std::shared_ptr<Expr> array_length;
     bool omitted_array_length = false;
     bool read_only = false;
+    bool c_variadic = false;
 };
 
 struct Expr {
@@ -118,6 +120,7 @@ struct Expr {
         Resume,
     } kind = Kind::Name;
     std::string value; // String expressions contain decoded bytes; their span retains the spelling.
+    bool c_string = false;
     SyntaxOperator syntax_operator = SyntaxOperator::None;
     std::optional<BigInt> integer_value;
     std::optional<BigFloat> float_value;
@@ -222,6 +225,8 @@ struct TypeDecl {
         NewType,
     } kind = Kind::Struct;
     bool is_private = false;
+    bool c_layout = false;
+    bool opaque = false;
     std::string name;
     std::vector<std::string> parameters;
     std::vector<std::optional<TypeExpr>> parameter_constraints;
@@ -273,6 +278,9 @@ struct FuncDecl {
     std::string test_name;
     std::optional<std::vector<TypeExpr>> uses;
     std::optional<std::string> external_symbol;
+    std::optional<std::string> export_symbol;
+    bool external_c_abi = false;
+    bool c_variadic = false;
     SourceSpan span;
 };
 

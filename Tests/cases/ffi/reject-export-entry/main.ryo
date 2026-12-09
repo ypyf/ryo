@@ -1,0 +1,5 @@
+export "C" func callback() as "main" {}
+func main() {}
+// RUN: compile --emit=llvm-ir
+// EXIT: 1
+// STDERR-CONTAINS: "C export symbol `main` is reserved"

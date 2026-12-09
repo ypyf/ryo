@@ -1,0 +1,3 @@
+import "std/ffi";
+type Callback = extern "C" func(ffi.c_int, *ffi.c_void) ffi.c_int;
+extern "C" func get_callback() Callback;

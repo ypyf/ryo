@@ -516,7 +516,7 @@ private:
         std::unordered_set<FunctionId> live;
         std::vector<FunctionId> pending;
         for (const auto &function : program_.functions)
-            if (function.is_entry || function.is_test_entry)
+            if (function.is_entry || function.is_test_entry || function.export_symbol)
                 pending.push_back(function.id);
         while (!pending.empty()) {
             const auto id = pending.back();

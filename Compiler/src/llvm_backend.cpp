@@ -95,6 +95,11 @@ LlvmBackendResult LlvmBackend::lower()
     if (!result_.diagnostics.empty())
         return result_;
     for (const auto &function : program_.functions)
+        if (function.export_symbol)
+            declare_c_export(function);
+    if (!result_.diagnostics.empty())
+        return result_;
+    for (const auto &function : program_.functions)
         if (function.has_continuation)
             declare_continuation(function);
     for (const auto &function : program_.functions) {
@@ -437,7 +442,7 @@ LlvmBackend::ABIArg LlvmBackend::classify_argument(
 LlvmBackend::ABIArg LlvmBackend::classify_result(TypeId id)
 {
     if (auto *result_type = value_type(id); result_type->isVoidTy()) {
-        return ABIArg { ABIKind::Direct, id, result_type };
+        return ABIArg { ABIKind::Direct, id, result_type, 1, { } };
     }
     ABIArg result = classify_argument(id);
     if (result.kind == ABIKind::ByVal) {
@@ -448,18 +453,141 @@ LlvmBackend::ABIArg LlvmBackend::classify_result(TypeId id)
     return result;
 }
 
+// C record classification is separate from Ryo's internal value ABI. Only
+// naturally aligned, nonempty records validated by the frontend reach here.
+LlvmBackend::ABIArg LlvmBackend::classify_c_value(TypeId id, bool returning)
+{
+    if (!is_aggregate_type(id))
+        return returning ? classify_result(id) : classify_argument(id);
+    ABIArg result;
+    result.type = id;
+    auto *storage = storage_type(id);
+    const auto &layout = module_.getDataLayout();
+    const auto size = layout.getTypeAllocSize(storage).getFixedValue();
+    result.alignment = layout.getABITypeAlign(storage).value();
+    const auto indirect = [&] {
+        result.kind = returning                    ? ABIKind::SRet
+            : target_abi_ == TargetABI::X86_64SysV ? ABIKind::ByVal
+                                                   : ABIKind::Indirect;
+        result.llvm_type = PointerType::getUnqual(context_);
+        if (!returning && target_abi_ == TargetABI::X86_64SysV)
+            result.alignment = std::max<std::uint64_t>(8, result.alignment);
+        return result;
+    };
+    if (target_abi_ == TargetABI::X86_64Windows) {
+        if (size != 1 && size != 2 && size != 4 && size != 8)
+            return indirect();
+        result.kind = ABIKind::Coerce;
+        result.llvm_type = IntegerType::get(context_, size * 8);
+        result.pieces = { result.llvm_type };
+        return result;
+    }
+    std::vector<std::pair<Type *, std::uint64_t>> leaves;
+    const auto flatten = [&](Type *type, std::uint64_t offset, const auto &self) -> void {
+        if (auto *structure = dyn_cast<StructType>(type)) {
+            const auto *fields = layout.getStructLayout(structure);
+            for (unsigned index = 0; index < structure->getNumElements(); ++index)
+                self(structure->getElementType(index), offset + fields->getElementOffset(index),
+                    self);
+        } else if (auto *array = dyn_cast<ArrayType>(type)) {
+            // Only four elements are needed to disprove a homogeneous aggregate.
+            // Large non-HFAs are indirect and never require traversing their arrays.
+            const auto stride = layout.getTypeAllocSize(array->getElementType()).getFixedValue();
+            for (std::uint64_t index = 0;
+                index < array->getNumElements() && (size <= 16 || leaves.size() <= 4); ++index)
+                self(array->getElementType(), offset + index * stride, self);
+        } else {
+            leaves.emplace_back(type, offset);
+        }
+    };
+    flatten(storage, 0, flatten);
+    if (target_abi_ == TargetABI::AArch64) {
+        const bool hfa = !leaves.empty() && leaves.size() <= 4
+            && (leaves.front().first->isFloatTy() || leaves.front().first->isDoubleTy())
+            && std::ranges::all_of(
+                leaves, [&](const auto &leaf) { return leaf.first == leaves.front().first; })
+            && size
+                == leaves.size() * layout.getTypeAllocSize(leaves.front().first).getFixedValue();
+        result.kind = ABIKind::Coerce;
+        if (hfa) {
+            result.llvm_type = returning
+                ? storage
+                : static_cast<Type *>(ArrayType::get(leaves.front().first, leaves.size()));
+        } else if (size <= 16) {
+            result.llvm_type = size <= 8
+                ? static_cast<Type *>(IntegerType::get(context_, returning ? size * 8 : 64))
+                : static_cast<Type *>(ArrayType::get(Type::getInt64Ty(context_), 2));
+        } else {
+            return indirect();
+        }
+        result.pieces = { result.llvm_type };
+        return result;
+    }
+    if (size > 16)
+        return indirect();
+    // SysV classifies each eightbyte. Integer fields dominate SSE fields in
+    // the same eightbyte. The supported records contain no vector/x87 fields.
+    leaves.clear();
+    flatten(storage, 0, flatten);
+    for (std::uint64_t offset = 0; offset < size; offset += 8) {
+        bool integer = false;
+        std::vector<std::pair<Type *, std::uint64_t>> floating;
+        for (const auto &leaf : leaves) {
+            const auto bytes = layout.getTypeStoreSize(leaf.first).getFixedValue();
+            if (leaf.second >= offset + 8 || leaf.second + bytes <= offset)
+                continue;
+            if (leaf.first->isFloatingPointTy())
+                floating.push_back(leaf);
+            else
+                integer = true;
+        }
+        Type *part;
+        if (integer || floating.empty())
+            part = IntegerType::get(context_, std::min<std::uint64_t>(8, size - offset) * 8);
+        else if (floating.size() == 1)
+            part = floating.front().first;
+        else
+            part = FixedVectorType::get(Type::getFloatTy(context_), 2);
+        result.pieces.push_back(part);
+    }
+    result.kind = ABIKind::Coerce;
+    result.llvm_type = result.pieces.size() == 1
+        ? result.pieces.front()
+        : static_cast<Type *>(StructType::get(context_, result.pieces));
+    return result;
+}
+
+Value *LlvmBackend::abi_coerce(Value *value, Type *target)
+{
+    if (value->getType() == target)
+        return value;
+    const auto &layout = module_.getDataLayout();
+    const auto size = std::max(layout.getTypeAllocSize(value->getType()).getFixedValue(),
+        layout.getTypeAllocSize(target).getFixedValue());
+    const auto alignment
+        = std::max(layout.getABITypeAlign(value->getType()), layout.getABITypeAlign(target));
+    auto *storage = create_alloca(
+        ArrayType::get(Type::getInt8Ty(context_), size), alignment.value(), "c.abi.coerce");
+    builder_.CreateMemSet(storage, builder_.getInt8(0), size, alignment);
+    builder_.CreateStore(value, storage);
+    return builder_.CreateLoad(target, storage);
+}
+
 LlvmBackend::FunctionABI LlvmBackend::function_abi(const MirFunction &function)
 {
     FunctionABI result;
     result.external = function.external_symbol.has_value();
+    result.c_variadic = function.c_variadic;
     result.caller_metadata = program_.test_mode && !result.external && !function.is_test_entry
         && !function.is_test_body;
     for (const auto slot : function.parameter_slots) {
         if (slot < function.slots.size())
-            result.parameters.push_back(
-                classify_argument(function.slots[slot].type, &function, slot));
+            result.parameters.push_back(function.external_c_abi
+                    ? classify_c_value(function.slots[slot].type, false)
+                    : classify_argument(function.slots[slot].type, &function, slot));
     }
-    result.result = classify_result(function.return_type);
+    result.result = function.external_c_abi ? classify_c_value(function.return_type, true)
+                                            : classify_result(function.return_type);
     result.has_sret = result.result.kind == ABIKind::SRet;
     if (result.has_sret) {
         AttrBuilder attributes(context_);
@@ -467,18 +595,75 @@ LlvmBackend::FunctionABI LlvmBackend::function_abi(const MirFunction &function)
         attributes.addAlignmentAttr(Align(result.result.alignment));
         result.attributes = result.attributes.addParamAttributes(context_, 0, attributes);
     }
+    const auto extension = [&](const ABIArg &argument) -> std::optional<Attribute::AttrKind> {
+        const auto *type = semantic_type(argument.type);
+        if (!function.external_c_abi || !type || !type->layout
+            || !argument.llvm_type->isIntegerTy())
+            return std::nullopt;
+        const auto &layout = *type->layout;
+        const bool extend = target_abi_ == TargetABI::X86_64SysV
+            || (target_abi_ == TargetABI::AArch64 && module_.getTargetTriple().isOSDarwin());
+        // _Bool has byte storage but an i1 scalar ABI. Extension is target-specific:
+        // Darwin AArch64 and x86-64 extend; AAPCS64 does not.
+        if (layout.scalar_boolean)
+            return extend || target_abi_ == TargetABI::X86_64Windows
+                ? std::optional { Attribute::ZExt }
+                : std::nullopt;
+        if (extend && layout.scalar_bits.value_or(64) < 32)
+            return layout.scalar_signed.value_or(false) ? Attribute::SExt : Attribute::ZExt;
+        return std::nullopt;
+    };
+    if (const auto attr = extension(result.result))
+        result.attributes = result.attributes.addRetAttribute(context_, *attr);
     unsigned index = (result.has_sret ? 1 : 0)
         + (result.external               ? 0
                 : result.caller_metadata ? 6
                                          : 5);
-    for (const auto &parameter : result.parameters) {
+    unsigned integer_registers = result.has_sret ? 1 : 0;
+    unsigned float_registers = 0;
+    for (auto &parameter : result.parameters) {
+        if (function.external_c_abi && target_abi_ == TargetABI::X86_64SysV) {
+            unsigned integers = 0, floats = 0;
+            const auto count = [&](Type *type) {
+                if (type->isFloatingPointTy() || type->isVectorTy())
+                    ++floats;
+                else
+                    ++integers;
+            };
+            if (parameter.kind == ABIKind::Coerce)
+                for (auto *piece : parameter.pieces)
+                    count(piece);
+            else if (parameter.kind == ABIKind::Direct)
+                count(parameter.llvm_type);
+            if (parameter.kind == ABIKind::Coerce
+                && (integer_registers + integers > 6 || float_registers + floats > 8)) {
+                parameter.kind = ABIKind::ByVal;
+                parameter.llvm_type = PointerType::getUnqual(context_);
+                parameter.alignment = std::max<std::uint64_t>(8, parameter.alignment);
+            } else {
+                integer_registers += integers;
+                float_registers += floats;
+            }
+        }
         if (parameter.kind == ABIKind::ByVal) {
             AttrBuilder attributes(context_);
             attributes.addByValAttr(storage_type(parameter.type));
             attributes.addAlignmentAttr(Align(parameter.alignment));
             result.attributes = result.attributes.addParamAttributes(context_, index, attributes);
         }
-        ++index;
+        if (const auto attr = extension(parameter))
+            result.attributes = result.attributes.addParamAttribute(context_, index, *attr);
+        if (function.external_c_abi && target_abi_ == TargetABI::AArch64
+            && !module_.getTargetTriple().isOSDarwin() && !module_.getTargetTriple().isOSWindows()
+            && parameter.kind == ABIKind::Coerce) {
+            AttrBuilder attributes(context_);
+            attributes.addStackAlignmentAttr(
+                Align(std::max<std::uint64_t>(8, parameter.alignment)));
+            result.attributes = result.attributes.addParamAttributes(context_, index, attributes);
+        }
+        index += parameter.kind == ABIKind::Coerce && target_abi_ == TargetABI::X86_64SysV
+            ? parameter.pieces.size()
+            : 1;
     }
     return result;
 }
@@ -596,6 +781,7 @@ Type *LlvmBackend::storage_type(TypeId id)
         result = Type::getVoidTy(context_);
         break;
     case HIRType::Kind::Pointer:
+    case HIRType::Kind::CFunction:
         result = PointerType::getUnqual(context_);
         break;
     case HIRType::Kind::Slice:
@@ -915,9 +1101,25 @@ void LlvmBackend::declare_program_entry()
     entry_builder.CreateRet(ConstantInt::get(Type::getInt32Ty(context_), 0));
 }
 
-Function *LlvmBackend::declare_function(const MirFunction &function)
+LlvmBackend::FunctionABI LlvmBackend::c_pointer_abi(TypeId id)
 {
-    auto abi = function_abi(function);
+    const auto &type = *semantic_type(id);
+    MirFunction signature;
+    signature.external_symbol = "";
+    signature.external_c_abi = true;
+    signature.c_variadic = type.c_variadic;
+    signature.return_type = type.arguments.front().type_id();
+    for (std::size_t index = 1; index < type.arguments.size(); ++index) {
+        signature.parameter_slots.push_back(signature.slots.size());
+        MirSlot slot;
+        slot.type = type.arguments[index].type_id();
+        signature.slots.push_back(slot);
+    }
+    return function_abi(signature);
+}
+
+FunctionType *LlvmBackend::abi_signature(const FunctionABI &abi)
+{
     auto *pointer = PointerType::getUnqual(context_);
     std::vector<Type *> parameters;
     if (abi.has_sret)
@@ -925,34 +1127,30 @@ Function *LlvmBackend::declare_function(const MirFunction &function)
     if (!abi.external)
         parameters.insert(parameters.end(), abi.caller_metadata ? 6 : 5, pointer);
     for (const auto &parameter : abi.parameters) {
-        parameters.push_back(parameter.llvm_type);
+        if (parameter.kind == ABIKind::Coerce && target_abi_ == TargetABI::X86_64SysV)
+            parameters.insert(parameters.end(), parameter.pieces.begin(), parameter.pieces.end());
+        else
+            parameters.push_back(parameter.llvm_type);
     }
-    auto *signature = FunctionType::get(
-        abi.has_sret ? Type::getVoidTy(context_) : abi.result.llvm_type, parameters, false);
+    return FunctionType::get(abi.has_sret ? Type::getVoidTy(context_) : abi.result.llvm_type,
+        parameters, abi.c_variadic);
+}
+
+Function *LlvmBackend::declare_function(const MirFunction &function)
+{
+    auto abi = function_abi(function);
+    auto *signature = abi_signature(abi);
     auto *llvm_function = abi.external ? module_.getFunction(*function.external_symbol) : nullptr;
     bool incompatible = llvm_function != nullptr && llvm_function->getFunctionType() != signature;
     if (llvm_function != nullptr && !incompatible) {
-        for (unsigned index = 0; index < parameters.size(); ++index) {
-            const bool sret = abi.has_sret && index == 0;
-            const auto *parameter
-                = sret ? nullptr : &abi.parameters[index - (abi.has_sret ? 1 : 0)];
-            const bool byval = parameter != nullptr && parameter->kind == ABIKind::ByVal;
-            if (llvm_function->hasParamAttribute(index, Attribute::StructRet) != sret
-                || llvm_function->hasParamAttribute(index, Attribute::ByVal) != byval) {
+        for (unsigned index = 0; index < signature->getNumParams(); ++index)
+            if (llvm_function->getAttributes().getParamAttrs(index)
+                != abi.attributes.getParamAttrs(index)) {
                 incompatible = true;
                 break;
             }
-            if (sret)
-                incompatible
-                    = llvm_function->getParamStructRetType(index) != sret_storage_type(abi.result)
-                    || llvm_function->getParamAlign(index) != MaybeAlign(abi.result.alignment);
-            if (byval)
-                incompatible
-                    = llvm_function->getParamByValType(index) != storage_type(parameter->type)
-                    || llvm_function->getParamAlign(index) != MaybeAlign(parameter->alignment);
-            if (incompatible)
-                break;
-        }
+        incompatible
+            |= llvm_function->getAttributes().getRetAttrs() != abi.attributes.getRetAttrs();
     }
     if (incompatible) {
         result_.diagnostics.push_back(
@@ -972,6 +1170,113 @@ Function *LlvmBackend::declare_function(const MirFunction &function)
     function_abis_.emplace(function.id, std::move(abi));
     functions_.emplace(function.id, llvm_function);
     return llvm_function;
+}
+
+void LlvmBackend::declare_c_export(const MirFunction &function)
+{
+    auto native = function;
+    native.external_symbol = function.export_symbol;
+    native.external_c_abi = true;
+    const auto abi = function_abi(native);
+    const auto &internal = function_abis_.at(function.id);
+    auto *wrapper = module_.getFunction(*function.export_symbol);
+    if (module_.getNamedValue(*function.export_symbol)
+        && (!wrapper || !wrapper->empty() || wrapper->getFunctionType() != abi_signature(abi))) {
+        result_.diagnostics.push_back(
+            "duplicate C export symbol `" + *function.export_symbol + "`");
+        return;
+    }
+    if (wrapper) {
+        bool incompatible = wrapper->getAttributes().getRetAttrs() != abi.attributes.getRetAttrs();
+        for (unsigned index = 0; index < wrapper->arg_size(); ++index)
+            incompatible |= wrapper->getAttributes().getParamAttrs(index)
+                != abi.attributes.getParamAttrs(index);
+        if (incompatible) {
+            result_.diagnostics.push_back(
+                "incompatible declarations of external symbol `" + *function.export_symbol + "`");
+            return;
+        }
+    }
+    if (!wrapper)
+        wrapper = Function::Create(
+            abi_signature(abi), GlobalValue::ExternalLinkage, *function.export_symbol, module_);
+    wrapper->setAttributes(abi.attributes);
+    c_exports_.emplace(function.id, wrapper);
+    current_function_ = wrapper;
+    builder_.SetInsertPoint(BasicBlock::Create(context_, "entry", wrapper));
+    auto *pointer = PointerType::getUnqual(context_);
+    auto *null = ConstantPointerNull::get(pointer);
+    auto *status_type = StructType::get(Type::getInt1Ty(context_), pointer);
+    auto *status = builder_.CreateAlloca(status_type);
+    builder_.CreateStore(Constant::getNullValue(status_type), status);
+    std::vector<Value *> arguments;
+    Value *result_slot = nullptr;
+    if (internal.has_sret) {
+        result_slot = create_alloca(
+            sret_storage_type(internal.result), internal.result.alignment, "callback.result");
+        arguments.push_back(result_slot);
+    }
+    arguments.insert(arguments.end(), { null, null, null, null, status });
+    if (internal.caller_metadata)
+        arguments.push_back(null);
+    unsigned physical = abi.has_sret ? 1 : 0;
+    for (std::size_t index = 0; index < abi.parameters.size(); ++index) {
+        const auto &parameter = abi.parameters[index];
+        const auto &target = internal.parameters[index];
+        Value *value;
+        if (parameter.kind == ABIKind::ByVal || parameter.kind == ABIKind::Indirect) {
+            value = builder_.CreateLoad(storage_type(parameter.type), wrapper->getArg(physical++));
+        } else if (parameter.kind == ABIKind::Coerce) {
+            if (target_abi_ == TargetABI::X86_64SysV && parameter.pieces.size() > 1) {
+                value = UndefValue::get(parameter.llvm_type);
+                for (unsigned part = 0; part < parameter.pieces.size(); ++part)
+                    value = builder_.CreateInsertValue(value, wrapper->getArg(physical++), part);
+            } else {
+                value = wrapper->getArg(physical++);
+            }
+            value = abi_coerce(value, argument_type(parameter.type));
+        } else {
+            value = wrapper->getArg(physical++);
+        }
+        if (target.kind == ABIKind::ByVal) {
+            auto *copy
+                = create_alloca(storage_type(target.type), target.alignment, "callback.argument");
+            builder_.CreateStore(coerce(value, storage_type(target.type)), copy);
+            arguments.push_back(copy);
+        } else {
+            arguments.push_back(coerce(value, target.llvm_type));
+        }
+    }
+    auto *call = builder_.CreateCall(functions_.at(function.id), arguments);
+    call->setAttributes(internal.attributes);
+    auto *suspended = builder_.CreateLoad(
+        Type::getInt1Ty(context_), builder_.CreateStructGEP(status_type, status, 0));
+    auto *failed = BasicBlock::Create(context_, "callback.invalid-suspension", wrapper);
+    auto *done = BasicBlock::Create(context_, "callback.return", wrapper);
+    builder_.CreateCondBr(suspended, failed, done);
+    builder_.SetInsertPoint(failed);
+    builder_.CreateCall(module_.getFunction("ryo_panic_abort"));
+    builder_.CreateUnreachable();
+    builder_.SetInsertPoint(done);
+    if (semantic_type(function.return_type)->kind == HIRType::Kind::Never) {
+        wrapper->addFnAttr(Attribute::NoReturn);
+        builder_.CreateUnreachable();
+        return;
+    }
+    Value *returned = internal.has_sret
+        ? builder_.CreateLoad(sret_storage_type(internal.result), result_slot)
+        : static_cast<Value *>(call);
+    if (abi.has_sret) {
+        builder_.CreateStore(
+            coerce(returned, storage_type(function.return_type)), wrapper->getArg(0));
+        builder_.CreateRetVoid();
+    } else if (abi.result.llvm_type->isVoidTy()) {
+        builder_.CreateRetVoid();
+    } else {
+        builder_.CreateRet(abi.result.kind == ABIKind::Coerce
+                ? abi_coerce(returned, abi.result.llvm_type)
+                : coerce(returned, abi.result.llvm_type));
+    }
 }
 
 Function *LlvmBackend::declare_continuation(const MirFunction &function)
@@ -1038,6 +1343,12 @@ Value *LlvmBackend::constant(TypeId id, std::string_view text,
         auto *ptr = ConstantExpr::getInBoundsGetElementPtr(global->getValueType(), global, indices);
         return ConstantStruct::get(
             structure, ptr, ConstantInt::get(Type::getInt64Ty(context_), text.size()));
+    }
+    if (mir_type(id) != nullptr && mir_type(id)->kind == HIRType::Kind::Pointer) {
+        auto *global = builder_.CreateGlobalString(StringRef(text.data(), text.size()), "ryo.cstr");
+        const std::vector<Constant *> indices { ConstantInt::get(Type::getInt32Ty(context_), 0),
+            ConstantInt::get(Type::getInt32Ty(context_), 0) };
+        return ConstantExpr::getInBoundsGetElementPtr(global->getValueType(), global, indices);
     }
     return undef(type);
 }
@@ -2244,9 +2555,17 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         result = builder_.CreateInsertValue(value, ConstantInt::get(usize, length), { 1 });
         break;
     }
+    case MirOpcode::FunctionAddress:
+        result = c_exports_.contains(*instruction.callee) ? c_exports_.at(*instruction.callee)
+                                                          : functions_.at(*instruction.callee);
+        break;
+    case MirOpcode::IndirectCall:
     case MirOpcode::Call: {
-        auto *callee = functions_.at(*instruction.callee);
-        const auto &abi = function_abis_.at(*instruction.callee);
+        const bool indirect = instruction.opcode == MirOpcode::IndirectCall;
+        const auto abi = indirect ? c_pointer_abi(value_type_ids_.at(instruction.operands.front()))
+                                  : function_abis_.at(*instruction.callee);
+        Value *callee = indirect ? operand(0) : functions_.at(*instruction.callee);
+        const std::size_t first = indirect ? 1 : 0;
         auto *pointer = PointerType::getUnqual(context_);
         std::vector<Value *> arguments;
         if (!abi.external) {
@@ -2267,19 +2586,34 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                 = create_alloca(sret_storage_type(abi.result), abi.result.alignment, "sret.result");
             arguments.insert(arguments.begin(), sret_slot);
         }
-        for (std::size_t index = 0; index < instruction.operands.size(); ++index) {
-            const auto &parameter = abi.parameters[index];
-            auto *argument = typed_value(instruction.operands[index], parameter.type);
-            if (parameter.kind == ABIKind::ByVal) {
-                auto *temporary = create_alloca(
-                    storage_type(parameter.type), parameter.alignment, "byval.argument");
-                builder_.CreateStore(coerce(argument, storage_type(parameter.type)), temporary);
-                arguments.push_back(temporary);
+        for (std::size_t index = 0; index + first < instruction.operands.size(); ++index) {
+            if (index < abi.parameters.size()) {
+                const auto &parameter = abi.parameters[index];
+                auto *argument = typed_value(instruction.operands[index + first], parameter.type);
+                if (parameter.kind == ABIKind::Coerce) {
+                    argument = abi_coerce(argument, parameter.llvm_type);
+                    if (target_abi_ == TargetABI::X86_64SysV && parameter.pieces.size() > 1) {
+                        for (unsigned part = 0; part < parameter.pieces.size(); ++part)
+                            arguments.push_back(builder_.CreateExtractValue(argument, part));
+                    } else {
+                        arguments.push_back(argument);
+                    }
+                } else if (parameter.kind == ABIKind::ByVal
+                    || parameter.kind == ABIKind::Indirect) {
+                    auto *temporary = create_alloca(
+                        storage_type(parameter.type), parameter.alignment, "byval.argument");
+                    builder_.CreateStore(coerce(argument, storage_type(parameter.type)), temporary);
+                    arguments.push_back(temporary);
+                } else {
+                    arguments.push_back(coerce(argument, parameter.llvm_type));
+                }
             } else {
-                arguments.push_back(coerce(argument, parameter.llvm_type));
+                const auto type = value_type_ids_.at(instruction.operands[index + first]);
+                auto *argument = typed_value(instruction.operands[index + first], type);
+                arguments.push_back(argument);
             }
         }
-        auto *call = builder_.CreateCall(callee, arguments);
+        auto *call = builder_.CreateCall(abi_signature(abi), callee, arguments);
         call->setAttributes(abi.attributes);
         if (!abi.external && current_points_.contains(instruction.id)) {
             auto *status_type = StructType::get(Type::getInt1Ty(context_), pointer);
@@ -2295,7 +2629,9 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         if (abi.has_sret && sret_slot != nullptr) {
             result = builder_.CreateLoad(sret_storage_type(abi.result), sret_slot, "sret.value");
         } else if (!call->getType()->isVoidTy()) {
-            result = call;
+            result = abi.result.kind == ABIKind::Coerce
+                ? abi_coerce(call, argument_type(instruction.type))
+                : call;
         }
         if (result == nullptr)
             result = undef(argument_type(instruction.type));

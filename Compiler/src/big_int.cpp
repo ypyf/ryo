@@ -105,8 +105,8 @@ std::vector<std::uint64_t> BigInt::words(unsigned bits) const
         representation += modulus;
     std::vector<std::uint64_t> result((bits + 63U) / 64U);
     std::size_t written = 0;
-    mpz_export(result.data(), &written, -1, sizeof(std::uint64_t), 0, 0,
-        representation.get_mpz_t());
+    mpz_export(
+        result.data(), &written, -1, sizeof(std::uint64_t), 0, 0, representation.get_mpz_t());
     result.resize((bits + 63U) / 64U);
     return result;
 }
@@ -121,10 +121,10 @@ BigInt BigInt::left_shift(unsigned count) const
     return BigInt(std::make_shared<Impl>(Impl { value_->value << count }));
 }
 
-#define RYO_INTEGER_BINARY_OPERATOR(symbol, operation) \
-    BigInt operator symbol(const BigInt &left, const BigInt &right) \
-    { \
-        return BigInt(std::make_shared<BigInt::Impl>( \
+#define RYO_INTEGER_BINARY_OPERATOR(symbol, operation)                           \
+    BigInt operator symbol(const BigInt &left, const BigInt &right)              \
+    {                                                                            \
+        return BigInt(std::make_shared<BigInt::Impl>(                            \
             BigInt::Impl { left.value_->value operation right.value_->value })); \
     }
 
@@ -141,20 +141,18 @@ RYO_INTEGER_BINARY_OPERATOR(^, ^)
 
 BigInt operator-(const BigInt &value)
 {
-    return BigInt(
-        std::make_shared<BigInt::Impl>(BigInt::Impl { -value.value_->value }));
+    return BigInt(std::make_shared<BigInt::Impl>(BigInt::Impl { -value.value_->value }));
 }
 
 BigInt operator~(const BigInt &value)
 {
-    return BigInt(
-        std::make_shared<BigInt::Impl>(BigInt::Impl { ~value.value_->value }));
+    return BigInt(std::make_shared<BigInt::Impl>(BigInt::Impl { ~value.value_->value }));
 }
 
-#define RYO_INTEGER_COMPARISON_OPERATOR(symbol, operation) \
+#define RYO_INTEGER_COMPARISON_OPERATOR(symbol, operation)        \
     bool operator symbol(const BigInt &left, const BigInt &right) \
-    { \
-        return left.value_->value operation right.value_->value; \
+    {                                                             \
+        return left.value_->value operation right.value_->value;  \
     }
 
 RYO_INTEGER_COMPARISON_OPERATOR(==, ==)

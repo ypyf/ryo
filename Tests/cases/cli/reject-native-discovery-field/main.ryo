@@ -1,0 +1,5 @@
+func main() {}
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "unsupported field `pkg_config` in native dependency"
+// PROJECT: .

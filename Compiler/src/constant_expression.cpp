@@ -6,7 +6,8 @@ ConstantExpression ConstantExpression::float_value(BigFloat value)
 {
     ConstantExpression result;
     result.kind = Kind::Floating;
-    if (value.format()) result.float_type = value.format();
+    if (value.format())
+        result.float_type = value.format();
     result.floating = std::move(value);
     return result;
 }
@@ -94,8 +95,9 @@ bool ConstantExpression::is_boolean() const { return category() == Category::Boo
 
 bool ConstantExpression::is_typed() const
 {
-    return typed || integer_type.has_value() || float_type.has_value() || kind == Kind::Parameter || kind == Kind::Size
-        || kind == Kind::Alignment || (left && left->is_typed()) || (right && right->is_typed());
+    return typed || integer_type.has_value() || float_type.has_value() || kind == Kind::Parameter
+        || kind == Kind::Size || kind == Kind::Alignment || (left && left->is_typed())
+        || (right && right->is_typed());
 }
 
 ConstantExpression ConstantExpression::unary(ScalarOperator operation, ConstantExpression operand)
@@ -120,9 +122,10 @@ ConstantExpression ConstantExpression::binary(
 
 std::string ConstantExpression::canonical() const
 {
-    const auto suffix = float_type ? ":f" + std::to_string(*float_type) : integer_type ? ":" + std::to_string(integer_type->bits)
+    const auto suffix = float_type ? ":f" + std::to_string(*float_type)
+        : integer_type             ? ":" + std::to_string(integer_type->bits)
             + (integer_type->is_signed ? "s" : "u") + (integer_type->pointer_sized ? "p" : "")
-                                     : "";
+                       : "";
     switch (kind) {
     case Kind::Floating:
         return "f(" + floating.canonical() + ")" + suffix;

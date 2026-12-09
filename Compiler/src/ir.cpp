@@ -226,6 +226,9 @@ public:
         mir_.is_test_failure_handler = function_.is_test_failure_handler;
         mir_.test_name = function_.test_name;
         mir_.external_symbol = function_.external_symbol;
+        mir_.export_symbol = function_.export_symbol;
+        mir_.external_c_abi = function_.external_c_abi;
+        mir_.c_variadic = function_.c_variadic;
         mir_.effect_bounds = function_.effect_bounds;
         mir_.file_index = function_.file_index;
         active_span_ = function_.span;
@@ -981,6 +984,12 @@ private:
                 return std::nullopt;
             operands.push_back(receiver->id);
         }
+        if (expression.kind == HIRExpressionKind::IndirectCall) {
+            const auto pointer = lower_expression(*expression.operand, false);
+            if (!pointer)
+                return std::nullopt;
+            operands.push_back(pointer->id);
+        }
         for (const auto &argument_info : expression.arguments) {
             std::optional<Value> argument;
             argument = lower_expression(argument_info.value, true);
@@ -1075,6 +1084,12 @@ private:
             break;
         case HIRExpressionKind::PropertyProjection:
             return std::nullopt;
+        case HIRExpressionKind::FunctionAddress:
+            opcode = MirOpcode::FunctionAddress;
+            break;
+        case HIRExpressionKind::IndirectCall:
+            opcode = MirOpcode::IndirectCall;
+            break;
         case HIRExpressionKind::Call:
             opcode = MirOpcode::Call;
             break;
@@ -1532,7 +1547,7 @@ private:
             definition.declaration_kind = source_declaration.kind;
             const auto *primitive = core_primitive(source_declaration);
             definition.parameters = { };
-            if (primitive != nullptr) {
+            if (primitive != nullptr && !definition.layout) {
                 definition.layout = primitive->layout;
             }
             const auto declaration_id = add_declaration(
@@ -1711,6 +1726,8 @@ private:
                     definition.underlying.reset();
                     definition.layout.reset();
                     definition.declaration_kind = type->kind;
+                    definition.c_layout = type->c_layout;
+                    definition.opaque = type->opaque;
                     definition.span = type->span;
                     definition.span.file_index = current_file_;
                     if (type->underlying.has_value()) {
@@ -1831,6 +1848,9 @@ private:
         typed.is_entry = function.name == "main" && !function.method_owner && !function.effect_owner
             && files_[file].is_entry_module;
         typed.external_symbol = function.external_symbol;
+        typed.export_symbol = function.export_symbol;
+        typed.external_c_abi = function.external_c_abi;
+        typed.c_variadic = function.c_variadic;
         typed.span = function.span;
         typed.span.file_index = file;
         typed.return_type = function.return_type.has_value()
@@ -2190,6 +2210,12 @@ private:
             return projection_id;
         }
         if (resolution.constant) {
+            const auto conversion = facts_->implicit_conversions.find(&source);
+            if (conversion != facts_->implicit_conversions.end()) {
+                if (const auto original = facts_->implicit_conversion_sources.find(&source);
+                    original != facts_->implicit_conversion_sources.end())
+                    typed.type = register_type(original->second);
+            }
             typed.kind = HIRExpressionKind::Constant;
             typed.constant = resolution.constant;
             typed.integer_value.reset();
@@ -2225,7 +2251,10 @@ private:
             }
             typed.id = static_cast<NodeId>(program_.expressions.size());
             program_.expressions.push_back(std::move(typed));
-            return static_cast<NodeId>(program_.expressions.size() - 1);
+            const auto result = static_cast<NodeId>(program_.expressions.size() - 1);
+            return conversion != facts_->implicit_conversions.end()
+                ? append_conversion(result, conversion->second)
+                : result;
         }
         if (typed.kind == HIRExpressionKind::Unary || typed.kind == HIRExpressionKind::Binary)
             typed.scalar_operator = facts_->scalar_operators.at(&source);
@@ -2593,10 +2622,41 @@ private:
                                 typed.arguments.push_back(
                                     { children[index - inserted + 1], parameter });
                             }
+                            if (function->second->c_variadic) {
+                                for (std::size_t index
+                                    = function->second->parameters.size() - inserted + 1;
+                                    index < children.size(); ++index) {
+                                    const auto child = children[index];
+                                    typed.arguments.push_back(
+                                        { child, program_.expressions[child].type });
+                                }
+                            }
                         }
                     }
                 }
             }
+        }
+        if (resolution.function
+            && (source.kind == Expr::Kind::Name || source.kind == Expr::Kind::Selector)
+            && program_.types.records[program_.types.resolve_alias(typed.type)].kind
+                == HIRType::Kind::CFunction
+            && (resolution.function->external_c_abi || resolution.function->export_symbol)) {
+            typed.kind = HIRExpressionKind::FunctionAddress;
+            HIRCallTarget target;
+            target.function = function_ids_.at(resolution.function);
+            typed.resolved_call = target;
+        }
+        if (resolution.indirect_call) {
+            typed.kind = HIRExpressionKind::IndirectCall;
+            typed.operand = children.front();
+            typed.arguments.clear();
+            const auto &signature = program_.types.records[program_.types.resolve_alias(
+                program_.expressions[children.front()].type)];
+            for (std::size_t index = 1; index < children.size(); ++index)
+                typed.arguments.push_back({ children[index],
+                    index < signature.arguments.size()
+                        ? signature.arguments[index].type_id()
+                        : program_.expressions[children[index]].type });
         }
         if (typed.kind == HIRExpressionKind::ConstructStruct) {
             for (std::size_t index = 0; index < resolution.fields.size() && index < children.size();
@@ -2807,7 +2867,7 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
         else if (expression.kind == HIRExpressionKind::Null) {
             const auto &type = program.types.records[program.types.resolve_alias(expression.type)];
             if (type.kind != HIRType::Kind::Pointer && type.kind != HIRType::Kind::Slice
-                && !type.parameter)
+                && type.kind != HIRType::Kind::CFunction && !type.parameter)
                 fail("HIR nil value requires a pointer or slice type");
         }
         if (expression.property_projection.has_value()
@@ -2944,6 +3004,34 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
             && !function_exists(expression.resolved_call->function)) {
             fail("HIR call has an invalid target");
         }
+        if (expression.kind == HIRExpressionKind::IndirectCall) {
+            if (!expression.operand || *expression.operand >= program.expressions.size()) {
+                fail("HIR indirect call has no function pointer");
+            } else {
+                const auto &signature = program.types.records[program.types.resolve_alias(
+                    program.expressions[*expression.operand].type)];
+                if (signature.kind != HIRType::Kind::CFunction || signature.arguments.empty()) {
+                    fail("HIR indirect call requires a C function pointer");
+                } else {
+                    const auto count = signature.arguments.size() - 1;
+                    if (expression.arguments.size() < count
+                        || (!signature.c_variadic && expression.arguments.size() != count)
+                        || !program.types.equivalent(
+                            expression.type, signature.arguments.front().type_id()))
+                        fail("HIR indirect call does not match its signature");
+                    for (std::size_t index = 0;
+                        index < count && index < expression.arguments.size(); ++index)
+                        if (!program.types.equivalent(expression.arguments[index].parameter_type,
+                                signature.arguments[index + 1].type_id()))
+                            fail("HIR indirect call argument type mismatch");
+                }
+            }
+        }
+        if (expression.kind == HIRExpressionKind::FunctionAddress
+            && (!expression.resolved_call || !function_exists(expression.resolved_call->function)
+                || program.types.records[program.types.resolve_alias(expression.type)].kind
+                    != HIRType::Kind::CFunction))
+            fail("HIR function address requires a native function and pointer type");
         if (expression.kind == HIRExpressionKind::Call && expression.resolved_call.has_value()
             && !expression.resolved_call->requirement) {
             const auto function = std::find_if(
@@ -2964,7 +3052,9 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
                         || (type_argument != nullptr && !type_exists(*type_argument)))
                         fail("HIR call has an invalid generic argument");
                 }
-                if (expression.arguments.size() != function->parameters.size()) {
+                if (expression.arguments.size() < function->parameters.size()
+                    || (!function->c_variadic
+                        && expression.arguments.size() != function->parameters.size())) {
                     fail("HIR call argument count does not match its target");
                 }
             }
@@ -3035,7 +3125,8 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
         }
         const auto kind = program.expressions[*statement.expression].kind;
         if (kind != HIRExpressionKind::Call && kind != HIRExpressionKind::Perform
-            && kind != HIRExpressionKind::Print && kind != HIRExpressionKind::Panic)
+            && kind != HIRExpressionKind::IndirectCall && kind != HIRExpressionKind::Print
+            && kind != HIRExpressionKind::Panic)
             fail("HIR defer requires an executable call");
     }
     for (const auto &function : program.functions) {
@@ -3563,7 +3654,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                     if (instruction.type < types.records.size()) {
                         const auto &type = types.records[types.resolve_alias(instruction.type)];
                         if (type.kind != HIRType::Kind::Pointer && type.kind != HIRType::Kind::Slice
-                            && !type.parameter)
+                            && type.kind != HIRType::Kind::CFunction && !type.parameter)
                             diagnose(function.id, block.id, instruction.span,
                                 "MIR nil value requires a pointer or slice type");
                     }
@@ -4109,8 +4200,9 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                 return true;
             const auto &a = types.records[types.resolve_alias(left)];
             const auto &b = types.records[types.resolve_alias(right)];
-            if (a.kind != b.kind || a.read_only != b.read_only || a.symbol != b.symbol
-                || a.parameter != b.parameter || a.effect_declaration != b.effect_declaration
+            if (a.kind != b.kind || a.c_variadic != b.c_variadic || a.read_only != b.read_only
+                || a.symbol != b.symbol || a.parameter != b.parameter
+                || a.effect_declaration != b.effect_declaration
                 || a.arguments.size() != b.arguments.size() || a.array_length != b.array_length)
                 return false;
             for (std::size_t index = 0; index < a.arguments.size(); ++index) {
@@ -4345,6 +4437,61 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                                 "MIR write targets a read-only location");
                         validate_value_type(function.id, block.id, instruction.span,
                             instruction.operands.back(), *destination_type, "assignment operand");
+                    }
+                }
+                if (instruction.opcode == MirOpcode::FunctionAddress) {
+                    const auto callee = std::find_if(program.functions.begin(),
+                        program.functions.end(), [&](const MirFunction &candidate) {
+                            return instruction.callee && candidate.id == *instruction.callee;
+                        });
+                    const auto &signature = types.records[types.resolve_alias(instruction.type)];
+                    if (callee == program.functions.end()
+                        || (!callee->external_c_abi && !callee->export_symbol)
+                        || signature.kind != HIRType::Kind::CFunction
+                        || signature.arguments.empty()) {
+                        diagnose(function.id, block.id, instruction.span,
+                            "MIR function address requires a native function and C pointer type");
+                    } else {
+                        if (signature.c_variadic != callee->c_variadic
+                            || signature.arguments.size() != callee->parameter_slots.size() + 1
+                            || !types.equivalent(
+                                signature.arguments.front().type_id(), callee->return_type))
+                            diagnose(function.id, block.id, instruction.span,
+                                "MIR function address signature mismatch");
+                        for (std::size_t index = 0; index < callee->parameter_slots.size()
+                            && index + 1 < signature.arguments.size();
+                            ++index)
+                            if (!types.equivalent(signature.arguments[index + 1].type_id(),
+                                    callee->slots[callee->parameter_slots[index]].type))
+                                diagnose(function.id, block.id, instruction.span,
+                                    "MIR function address parameter mismatch");
+                    }
+                }
+                if (instruction.opcode == MirOpcode::IndirectCall) {
+                    const auto target = instruction.operands.empty()
+                        ? std::nullopt
+                        : value_type(instruction.operands.front());
+                    if (!target
+                        || types.records[types.resolve_alias(*target)].kind
+                            != HIRType::Kind::CFunction
+                        || types.records[types.resolve_alias(*target)].arguments.empty()) {
+                        diagnose(function.id, block.id, instruction.span,
+                            "MIR indirect call requires a C function pointer");
+                    } else {
+                        const auto &signature = types.records[types.resolve_alias(*target)];
+                        if (instruction.operands.size() < signature.arguments.size()
+                            || (!signature.c_variadic
+                                && instruction.operands.size() != signature.arguments.size())
+                            || !types.equivalent(
+                                instruction.type, signature.arguments.front().type_id()))
+                            diagnose(function.id, block.id, instruction.span,
+                                "MIR indirect call signature mismatch");
+                        for (std::size_t index = 1; index < signature.arguments.size()
+                            && index < instruction.operands.size();
+                            ++index)
+                            validate_value_type(function.id, block.id, instruction.span,
+                                instruction.operands[index], signature.arguments[index].type_id(),
+                                "C indirect argument");
                     }
                 }
                 if (instruction.opcode == MirOpcode::Call && instruction.callee.has_value()) {
@@ -4745,7 +4892,10 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                             return candidate.id == *instruction.callee;
                         });
                     if (callee != program.functions.end()
-                        && instruction.operands.size() != callee->parameter_slots.size()) {
+                        && (instruction.operands.size() < callee->parameter_slots.size()
+                            || (!callee->c_variadic
+                                && instruction.operands.size()
+                                    != callee->parameter_slots.size()))) {
                         diagnose(function.id, block.id, instruction.span,
                             "MIR call argument count does not match its callee");
                     }

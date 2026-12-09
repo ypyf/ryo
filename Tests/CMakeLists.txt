@@ -1,6 +1,10 @@
 find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
 add_test(NAME RyoTestRunner COMMAND Python3::Interpreter
     "${CMAKE_CURRENT_SOURCE_DIR}/test_runner.py")
+if(UNIX)
+    add_test(NAME RyoDriverTarget COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_driver_target.py" "$<TARGET_FILE:ryo>")
+endif()
 
 add_executable(RyoInternalTest main.cpp internal_test.cpp runtime_test.cpp)
 target_link_libraries(RyoInternalTest PRIVATE project_options compiler::compiler)

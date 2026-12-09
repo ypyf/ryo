@@ -83,6 +83,32 @@ independent local bindings while the compiler deduplicates module dependencies
 by resolved identity. Coverage includes repeated imports, aliases, mixed
 qualified and named imports, and direct member imports.
 
+## Product types and aggregate constants differences
+
+[Structures, tuples, and aggregate constants](product-types-and-constants.md)
+defines positional tuples, anonymous structures, aggregate constants,
+contextual aggregate initialization, tuple projections and destructuring. These
+forms are not implemented yet; the current language supports nominal structures,
+fixed arrays, unit, and scalar/string constants only.
+
+## C interoperability differences
+
+The following parts of the C interoperability specification are not implemented:
+
+- Foreign-thread callbacks and direct `va_list` values.
+- Direct by-value support for unions, packed or over-aligned records, bitfields,
+  flexible-array members, `long double`, C++ ABI types, and volatile objects.
+- Native global/thread-local variable declarations and `offsetof` queries.
+- Static/shared-library packaging for exported Ryo functions.
+- Header translation, automatic native dependency discovery, and package-manager
+  integration.
+
+The C string literal restriction remains: a `c"..."` expression cannot be used
+as a compile-time `const` initializer. Runtime C/ABI execution coverage is
+currently native on macOS AArch64 and x86-64; Linux and Windows coverage is
+limited to target emission and IR checks. See [C Interoperability](c-interop.md)
+for the implemented boundary and its supported shim paths.
+
 ## Runtime and Output
 
 - The distributed runtime source implements `ryo_alloc`, `ryo_release`,

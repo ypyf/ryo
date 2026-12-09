@@ -1,0 +1,5 @@
+type Callback = extern "C" func(extern "C" func([]u8));
+func main() {}
+// RUN: compile --emit=llvm-ir
+// EXIT: 1
+// STDERR-CONTAINS: "C function pointer signature has an unsupported type"

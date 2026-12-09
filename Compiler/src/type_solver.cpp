@@ -150,8 +150,8 @@ TypeSolution TypeSolver::unify() const
             add_constraint(HIRTypeConstraint::Kind::Equal, left, right, origin);
             return;
         }
-        if (a.kind != b.kind || a.read_only != b.read_only || a.symbol != b.symbol
-            || a.effect_declaration != b.effect_declaration
+        if (a.kind != b.kind || a.read_only != b.read_only || a.c_variadic != b.c_variadic
+            || a.symbol != b.symbol || a.effect_declaration != b.effect_declaration
             || (!a.symbol && !a.effect_declaration && a.name != b.name)
             || a.arguments.size() != b.arguments.size()) {
             solution.errors.push_back({ origins.at(origin), TypeConstraintError::Kind::Conflict });

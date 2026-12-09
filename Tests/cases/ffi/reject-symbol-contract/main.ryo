@@ -1,0 +1,6 @@
+extern "C" func signed(value i32) as "same";
+extern "C" func unsigned(value u32) as "same";
+func main() {}
+// RUN: compile --emit=llvm-ir
+// EXIT: 1
+// STDERR-CONTAINS: "incompatible declarations of external symbol"

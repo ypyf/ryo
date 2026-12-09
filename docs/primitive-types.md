@@ -325,3 +325,14 @@ handles counts at least the operand width with the specified zero-fill or
 sign-fill result. No emitted LLVM shift executes with an out-of-range count,
 including when a select is used for the final result. These checks preserve
 the source count's meaning rather than masking it to the operand width.
+
+## C scalar aliases
+
+`std/ffi` supplies target-selected C scalar aliases such as `ffi.c_int`. They
+retain ordinary Ryo annotation, conversion and arithmetic rules; they do not introduce distinct
+C integer-rank identities. The current implementation derives C variadic
+promotions from the resolved Ryo primitive types and selected target profile;
+this is sufficient for the supported ABI profiles. A future profile that needs
+to distinguish C ranks sharing one Ryo representation may add compiler-internal
+metadata while preserving these aliases. The authoritative mappings and C
+variadic promotion rules are in [C Interoperability](c-interop.md#c-scalar-types).

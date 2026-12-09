@@ -1,0 +1,5 @@
+extern "C" func sink(tag i32, ...);
+func main() { sink(1, 123); }
+// RUN: compile --emit=llvm-ir
+// EXIT: 1
+// STDERR-CONTAINS: "C variadic arguments require an explicit numeric type"

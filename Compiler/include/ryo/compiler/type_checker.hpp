@@ -32,8 +32,8 @@ struct TypeCheckResult {
 
 class TypeChecker {
 public:
-    explicit TypeChecker(
-        const std::vector<SourceFile> &files, ModuleBindings imports = { }, bool test_mode = false);
+    explicit TypeChecker(const std::vector<SourceFile> &files, ModuleBindings imports = { },
+        bool test_mode = false, bool c_long_32 = false, bool c_char_unsigned = false);
     [[nodiscard]] TypeCheckResult check();
 
 private:
@@ -153,6 +153,9 @@ private:
     };
 
     void report(std::size_t file_index, std::string message, SourceSpan span = { });
+    bool c_compatible(TypeId id, bool field = false) const;
+    HIRType c_function_type(const FuncDecl &function);
+    void check_c_vararg(const Expr &expression, const HIRType &actual);
     const FunctionRef *effect_member(std::string_view name) const;
     const FunctionRef *lookup_function(std::string_view name, std::size_t file) const;
     [[nodiscard]] std::string symbol_key(std::string_view name, std::size_t file_index) const;

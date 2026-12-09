@@ -1,0 +1,57 @@
+import "std/ffi";
+import "std/testing";
+
+type Vector2 extern "C" struct { x f32, y f32 }
+type Vector3 extern "C" struct { x f32, y f32, z f32 }
+type Color extern "C" struct { r u8, g u8, b u8, a u8 }
+type Texture extern "C" struct { id u32, width i32, height i32, mipmaps i32, format i32 }
+type Matrix extern "C" struct { elements [4]f64 }
+type Nested extern "C" struct { colors [2]Color, value Vector2 }
+type Padded extern "C" struct { tag ffi.c_uchar, value ffi.c_longlong }
+extern "C" func matrix(value Matrix) Matrix;
+extern "C" func nested(value Nested) Nested;
+extern "C" func matrix_size() usize;
+extern "C" func matrix_align() usize;
+extern "C" func padded() Padded;
+extern "C" func padded_size() usize;
+extern "C" func padded_align() usize;
+extern "C" func nested_size() usize;
+extern "C" func nested_align() usize;
+
+type Mixed extern "C" struct { x f64, y i32 }
+
+extern "C" func vector2(value Vector2) Vector2;
+extern "C" func vector3(value Vector3) Vector3;
+extern "C" func color(value Color) Color;
+extern "C" func texture(value Texture) Texture;
+extern "C" func mixed(value Mixed) Mixed;
+extern "C" func crowded(a i64, b i64, c i64, d i64, e i64, f i64, value Mixed) f64;
+
+test "C records pass and return according to the target ABI" {
+    mat := matrix(Matrix{elements: [4]f64{1, 2, 3, 4}});
+    testing.expect(mat.elements[0] == 4 && mat.elements[3] == 1);
+    testing.expect_eq(sizeof(Matrix), matrix_size());
+    testing.expect_eq(alignof(Matrix), matrix_align());
+    padded_value := padded();
+    testing.expect(padded_value.tag == 7 && padded_value.value == 0x1122334455667788);
+    testing.expect_eq(sizeof(Padded), padded_size());
+    testing.expect_eq(alignof(Padded), padded_align());
+    testing.expect_eq(sizeof(Nested), nested_size());
+    testing.expect_eq(alignof(Nested), nested_align());
+    item := nested(Nested{colors: [2]Color{Color{r: 1, g: 2, b: 3, a: 4}, Color{r: 5, g: 6, b: 7, a: 8}}, value: Vector2{x: 2, y: 3}});
+    testing.expect(item.colors[0].r == 5 && item.colors[1].r == 1 && item.value.x == 3);
+    v2 := vector2(Vector2{x: 2, y: 3});
+    testing.expect(v2.x == 3 && v2.y == 2);
+    v3 := vector3(Vector3{x: 2, y: 3, z: 4});
+    testing.expect(v3.x == 4 && v3.y == 2 && v3.z == 3);
+    c := color(Color{r: 230, g: 41, b: 55, a: 255});
+    testing.expect(c.r == 255 && c.g == 55 && c.b == 41 && c.a == 230);
+    t := texture(Texture{id: 7, width: 800, height: 450, mipmaps: 1, format: 4});
+    testing.expect(t.id == 8 && t.width == 450 && t.height == 800 && t.mipmaps == 1 && t.format == 4);
+    m := mixed(Mixed{x: 1.5, y: 42});
+    testing.expect(m.x == 3 && m.y == 43);
+    testing.expect_eq(66.5, crowded(1, 2, 3, 4, 5, 6, Mixed{x: 3.5, y: 42}));
+}
+
+// RUN: test --c-source=native.c --opt-level=0
+// RUN: test --c-source=native.c --opt-level=3

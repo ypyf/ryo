@@ -78,6 +78,10 @@ const char *opcode_text(MirOpcode opcode)
         return "construct-array";
     case MirOpcode::ConstructEnum:
         return "construct-enum";
+    case MirOpcode::FunctionAddress:
+        return "function-address";
+    case MirOpcode::IndirectCall:
+        return "indirect-call";
     case MirOpcode::Call:
         return "call";
     case MirOpcode::Perform:
@@ -234,6 +238,10 @@ std::string hir_pseudo_expression(const HIRProgram &program, NodeId id)
         return expression.operand.has_value() ? child(*expression.operand) : "<missing>";
     };
     switch (expression.kind) {
+    case HIRExpressionKind::FunctionAddress:
+        return "function-address";
+    case HIRExpressionKind::IndirectCall:
+        return "indirect-call";
     case HIRExpressionKind::Constant:
         return "constant";
     case HIRExpressionKind::Integer:

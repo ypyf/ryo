@@ -27,6 +27,13 @@ std::vector<std::string> HIRTypeTable::validate() const
                 reference(child.type_id());
         if (type.kind != HIRType::Kind::Named && !type.fields.empty())
             errors.push_back("only named types can declare fields");
+        if (type.kind == HIRType::Kind::CFunction
+            && (type.arguments.empty() || (type.c_variadic && type.arguments.size() < 2)
+                || std::ranges::any_of(
+                    type.arguments, [](const auto &argument) { return !argument.is_type(); })))
+            errors.push_back("C function type requires a result and valid parameter types");
+        if (type.c_variadic && type.kind != HIRType::Kind::CFunction)
+            errors.push_back("only C function types carry C variadic metadata");
         for (const auto &parameter : type.parameters)
             if (parameter.constraint)
                 reference(*parameter.constraint);
@@ -155,12 +162,13 @@ TypeId HIRTypeTable::intern(HIRType type)
         type.symbol || type.effect_declaration || type.parameter ? std::string { } : type.name,
         std::move(arguments),
         type.array_length ? std::optional { type.array_length->identity() } : std::nullopt,
-        type.read_only };
+        type.read_only, type.c_variadic };
     if (const auto found = nodes_.find(key); found != nodes_.end())
         return found->second;
     const auto id = static_cast<TypeId>(records.size());
     HIRType record;
     record.kind = type.kind;
+    record.c_variadic = type.c_variadic;
     record.read_only = type.read_only;
     record.name = std::move(type.name);
     record.arguments = std::move(type.arguments);
@@ -464,9 +472,10 @@ bool HIRTypeTable::equivalent(TypeId left, TypeId right) const
     const auto &b = records[right];
     if (a.kind == HIRType::Kind::Inference || b.kind == HIRType::Kind::Inference)
         return false;
-    if (a.kind != b.kind || a.read_only != b.read_only || a.symbol != b.symbol
-        || a.parameter != b.parameter || a.effect_declaration != b.effect_declaration
-        || a.arguments.size() != b.arguments.size() || a.array_length != b.array_length)
+    if (a.kind != b.kind || a.read_only != b.read_only || a.c_variadic != b.c_variadic
+        || a.symbol != b.symbol || a.parameter != b.parameter
+        || a.effect_declaration != b.effect_declaration || a.arguments.size() != b.arguments.size()
+        || a.array_length != b.array_length)
         return false;
     if (a.symbol == 0 && a.parameter == 0 && a.effect_declaration == 0 && a.name != b.name)
         return false;
@@ -504,6 +513,17 @@ std::string HIRTypeTable::display(TypeId id) const
         return type.arguments.size() == 1 ? std::string(type.read_only ? "*const " : "*")
                 + display(type.arguments.front().type_id())
                                           : "*<?>";
+    case HIRType::Kind::CFunction: {
+        std::string text = "extern \"C\" func(";
+        for (std::size_t index = 1; index < type.arguments.size(); ++index) {
+            if (index > 1)
+                text += ", ";
+            text += display(type.arguments[index].type_id());
+        }
+        if (type.c_variadic)
+            text += ", ...";
+        return text + ") " + display(type.arguments.front().type_id());
+    }
     case HIRType::Kind::Slice:
         return type.arguments.size() == 1 ? std::string(type.read_only ? "[]const " : "[]")
                 + display(type.arguments.front().type_id())

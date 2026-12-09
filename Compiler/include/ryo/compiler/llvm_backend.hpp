@@ -51,7 +51,7 @@ public:
     [[nodiscard]] std::optional<std::string> emit_object(const std::filesystem::path &path);
 
 private:
-    enum class ABIKind { Direct, ByVal, SRet };
+    enum class ABIKind { Direct, ByVal, SRet, Coerce, Indirect };
 
     enum class TargetABI {
         AArch64,
@@ -74,6 +74,7 @@ private:
         TypeId type = 0;
         Type *llvm_type = nullptr;
         std::uint64_t alignment = 1;
+        std::vector<Type *> pieces;
     };
 
     struct FunctionABI {
@@ -82,6 +83,7 @@ private:
         AttributeList attributes;
         bool has_sret = false;
         bool external = false;
+        bool c_variadic = false;
         bool caller_metadata = false;
     };
 
@@ -97,8 +99,13 @@ private:
         std::optional<SlotId> slot = std::nullopt);
 
     ABIArg classify_result(TypeId id);
+    ABIArg classify_c_value(TypeId id, bool returning);
+    Value *abi_coerce(Value *value, Type *target);
 
     FunctionABI function_abi(const MirFunction &function);
+    FunctionABI c_pointer_abi(TypeId id);
+    FunctionType *abi_signature(const FunctionABI &abi);
+    void declare_c_export(const MirFunction &function);
 
     const HIRType *semantic_type(TypeId id) const;
 
@@ -250,6 +257,7 @@ private:
     std::unordered_set<TypeId> building_storage_types_;
 
     std::unordered_map<FunctionId, Function *> functions_;
+    std::unordered_map<FunctionId, Function *> c_exports_;
 
     std::unordered_map<FunctionId, FunctionABI> function_abis_;
 

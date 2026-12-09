@@ -260,9 +260,30 @@ private:
             return true;
         }
         bool is_private = consume("private");
+        const bool export_decl = consume("export");
+        if (export_decl) {
+            if (!at(TokenKind::String) || current().decoded_string != "C") {
+                report("export requires the C ABI");
+                return false;
+            }
+            ++position_;
+        }
+        if (export_decl && !at("func")) {
+            report("expected `func` after C export");
+            return false;
+        }
         bool external_decl = false;
+        bool external_c_abi = false;
         if (consume("extern")) {
             external_decl = true;
+            if (at(TokenKind::String)) {
+                external_c_abi = current().decoded_string == "C";
+                if (!external_c_abi) {
+                    report("unsupported external ABI; expected `\"C\"`");
+                    return false;
+                }
+                ++position_;
+            }
             if (!at("func")) {
                 report("expected `func` after external symbol");
                 return false;
@@ -341,10 +362,9 @@ private:
             auto target = parse_type();
             if (!target || !expect("{"))
                 return false;
-            auto owner = std::make_shared<MethodOwnerSyntax>(
-                MethodOwnerSyntax { std::move(*target), std::move(*interface),
-                    std::move(generic_parameters), std::move(parameter_constraints),
-                    span_from(start) });
+            auto owner = std::make_shared<MethodOwnerSyntax>(MethodOwnerSyntax { std::move(*target),
+                std::move(*interface), std::move(generic_parameters),
+                std::move(parameter_constraints), span_from(start) });
             while (!at("}") && !at_end()) {
                 const bool private_method = consume("private");
                 if (!at("func")) {
@@ -368,11 +388,18 @@ private:
             return true;
         }
         if (at("func")) {
-            auto function = parse_func_decl(is_private, external_decl);
+            auto function = parse_func_decl(is_private, external_decl, false, export_decl);
             if (!function.has_value())
                 return false;
-            if (external_decl)
-                function->external_symbol = function->name;
+            if (external_decl) {
+                function->external_c_abi = external_c_abi;
+                if (!function->external_symbol.has_value())
+                    function->external_symbol = function->name;
+            }
+            if (export_decl) {
+                function->export_symbol = function->external_symbol.value_or(function->name);
+                function->external_symbol.reset();
+            }
             source.declarations.push_back(TopDecl { std::move(*function) });
             return true;
         }
@@ -547,6 +574,25 @@ private:
             }
         }
 
+        if (consume("opaque")) {
+            declaration.opaque = true;
+            if (!expect(";"))
+                return std::nullopt;
+            declaration.span = span_from(start);
+            return declaration;
+        }
+        if (consume("extern")) {
+            if (!at(TokenKind::String) || current().decoded_string != "C") {
+                report("C record layout requires `extern \"C\" struct`");
+                return std::nullopt;
+            }
+            ++position_;
+            declaration.c_layout = true;
+            if (!at("struct")) {
+                report("expected `struct` after C record layout");
+                return std::nullopt;
+            }
+        }
         if (consume("struct")) {
             declaration.kind = TypeDecl::Kind::Struct;
             if (!expect("{")) {
@@ -764,7 +810,7 @@ private:
     }
 
     std::optional<FuncDecl> parse_func_decl(
-        bool is_private, bool external = false, bool control = false)
+        bool is_private, bool external = false, bool control = false, bool exported = false)
     {
         const auto start = current();
         expect(control ? "control" : "func");
@@ -827,6 +873,10 @@ private:
                 if (!consume(",")) {
                     break;
                 }
+                if (external && consume("...")) {
+                    declaration.c_variadic = true;
+                    break;
+                }
                 if (at(")"))
                     break;
                 if (declaration.parameters.back().variadic) {
@@ -844,8 +894,7 @@ private:
             result.kind = TypeExpr::Kind::Never;
             result.span = span_from(result_start);
             declaration.return_type = std::move(result);
-        } else if (!at("{") && !at("uses") && !at(";")
-            && !at(TokenKind::Semicolon)) {
+        } else if (!at("{") && !at("uses") && !at("as") && !at(";") && !at(TokenKind::Semicolon)) {
             auto return_type = parse_return_type();
             if (!return_type.has_value()) {
                 return std::nullopt;
@@ -856,6 +905,16 @@ private:
             declaration.uses = parse_effect_set();
             if (!declaration.uses.has_value())
                 return std::nullopt;
+        }
+        if (external || exported) {
+            if (consume("as")) {
+                if (!at(TokenKind::String)) {
+                    report("expected a string literal after `as`");
+                    return std::nullopt;
+                }
+                declaration.external_symbol = current().decoded_string;
+                ++position_;
+            }
         }
         if (external) {
             if (!expect(";"))
@@ -942,6 +1001,47 @@ private:
     std::optional<TypeExpr> parse_type(bool allow_omitted_length = false)
     {
         const auto start = current();
+        if (consume("extern")) {
+            if (!at(TokenKind::String) || current().decoded_string != "C") {
+                report("function pointer types require the C ABI");
+                return std::nullopt;
+            }
+            ++position_;
+            if (!expect("func") || !expect("("))
+                return std::nullopt;
+            TypeExpr type;
+            type.kind = TypeExpr::Kind::CFunction;
+            while (!at(")") && !at_end()) {
+                if (consume("...")) {
+                    type.c_variadic = true;
+                    break;
+                }
+                auto parameter = parse_type();
+                if (!parameter)
+                    return std::nullopt;
+                GenericArgumentSyntax argument;
+                argument.type = std::make_shared<TypeExpr>(std::move(*parameter));
+                type.generic_arguments.push_back(std::move(argument));
+                if (!consume(","))
+                    break;
+            }
+            if (!expect(")"))
+                return std::nullopt;
+            TypeExpr result;
+            result.kind = TypeExpr::Kind::Unit;
+            if (consume("noreturn"))
+                result.kind = TypeExpr::Kind::Never;
+            else if (!at(";") && !at(",") && !at(")") && !at("}") && !at("=") && !at("{")
+                && !at("]") && !at("uses") && !at("as")) {
+                auto parsed = parse_type();
+                if (!parsed)
+                    return std::nullopt;
+                result = std::move(*parsed);
+            }
+            type.element = std::make_shared<TypeExpr>(std::move(result));
+            type.span = span_from(start);
+            return type;
+        }
         if (at("noreturn")) {
             report("`noreturn` is only allowed as a function or operation result");
             return std::nullopt;
@@ -1578,6 +1678,17 @@ private:
 
     ExprPtr parse_primary()
     {
+        if (at("c") && lookahead(1).kind == TokenKind::String
+            && current().end_offset == lookahead(1).begin_offset) {
+            const auto start = current();
+            auto expression = std::make_unique<Expr>();
+            expression->kind = Expr::Kind::String;
+            expression->c_string = true;
+            expression->value = lookahead(1).decoded_string;
+            position_ += 2;
+            expression->span = span_from(start);
+            return expression;
+        }
         if (at("{")) {
             const auto start = current();
             auto body = parse_block();

@@ -1,0 +1,5 @@
+import "std/ffi";
+func main() { var value ffi.c_long = 2147483648; print(value); }
+// RUN: compile --emit=llvm-ir --target=x86_64-pc-windows-msvc
+// EXIT: 1
+// STDERR-CONTAINS: "integer constant is out of range"

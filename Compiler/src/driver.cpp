@@ -19,6 +19,7 @@
 #include <system_error>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace ryo::compiler {
 namespace {
@@ -72,10 +73,96 @@ using std::filesystem::path;
     return text;
 }
 
+struct NativeDependency {
+    std::string name;
+    std::vector<path> sources;
+    std::vector<path> objects;
+    std::vector<path> library_files;
+    std::vector<path> include_directories;
+    std::vector<path> library_directories;
+    std::vector<std::string> c_args;
+    std::vector<std::string> link_args;
+    std::vector<std::string> libraries;
+    std::vector<std::string> frameworks;
+    std::unordered_set<std::string> fields;
+};
+
 struct ProjectMetadata {
     std::string name;
     std::optional<std::string> version;
+    std::vector<NativeDependency> native_dependencies;
 };
+
+[[nodiscard]] std::string_view strip_toml_comment(std::string_view line)
+{
+    bool quoted = false;
+    bool escaped = false;
+    for (std::size_t index = 0; index < line.size(); ++index) {
+        const char character = line[index];
+        if (escaped) {
+            escaped = false;
+            continue;
+        }
+        if (quoted && character == '\\') {
+            escaped = true;
+            continue;
+        }
+        if (character == '"') {
+            quoted = !quoted;
+            continue;
+        }
+        if (character == '#' && !quoted)
+            return line.substr(0, index);
+    }
+    return line;
+}
+
+[[nodiscard]] std::optional<std::vector<std::string>> parse_toml_string_array(
+    std::string_view value, std::string_view key, std::string &message)
+{
+    value = trim(value);
+    if (value.size() < 2 || value.front() != '[' || value.back() != ']') {
+        message = "`" + std::string(key) + "` in native dependency must be an array of strings";
+        return std::nullopt;
+    }
+    value.remove_prefix(1);
+    value.remove_suffix(1);
+    std::vector<std::string> result;
+    while (!trim(value).empty()) {
+        value = trim(value);
+        if (value.size() < 2 || value.front() != '"') {
+            message = "`" + std::string(key) + "` in native dependency must contain strings";
+            return std::nullopt;
+        }
+        value.remove_prefix(1);
+        const auto quote = value.find('"');
+        if (quote == std::string_view::npos
+            || value.substr(0, quote).find('\\') != std::string_view::npos) {
+            message = "`" + std::string(key) + "` in native dependency has an invalid string";
+            return std::nullopt;
+        }
+        auto item = value.substr(0, quote);
+        if (item.empty()) {
+            message
+                = "`" + std::string(key) + "` in native dependency cannot contain empty strings";
+            return std::nullopt;
+        }
+        result.emplace_back(item);
+        value.remove_prefix(quote + 1);
+        value = trim(value);
+        if (value.empty())
+            break;
+        if (value.front() != ',') {
+            message = "`" + std::string(key) + "` in native dependency has an invalid array";
+            return std::nullopt;
+        }
+        value.remove_prefix(1);
+        value = trim(value);
+        if (value.empty())
+            break;
+    }
+    return result;
+}
 
 [[nodiscard]] std::optional<ProjectMetadata> parse_project_metadata(
     std::string_view contents, std::string &message)
@@ -83,37 +170,106 @@ struct ProjectMetadata {
     ProjectMetadata metadata;
     bool name_seen = false;
     bool version_seen = false;
+    std::optional<std::size_t> active_native;
+    bool root_table = true;
+    std::unordered_set<std::string> native_names;
     std::size_t offset = 0;
     while (offset <= contents.size()) {
         const auto end = contents.find('\n', offset);
-        auto line = trim(contents.substr(
-            offset, end == std::string_view::npos ? contents.size() - offset : end - offset));
-        if (const auto comment = line.find('#'); comment != std::string_view::npos)
-            line = trim(line.substr(0, comment));
+        auto line = trim(strip_toml_comment(contents.substr(
+            offset, end == std::string_view::npos ? contents.size() - offset : end - offset)));
         if (!line.empty()) {
-            const auto equals = line.find('=');
-            if (equals != std::string_view::npos) {
-                const auto key = trim(line.substr(0, equals));
-                if (key == "name" || key == "version") {
-                    const bool is_name = key == "name";
-                    auto &seen = is_name ? name_seen : version_seen;
-                    if (seen) {
-                        message = "duplicate `" + std::string(key) + "` assignment in ryo.toml";
+            if (line.front() == '[' && line.back() == ']') {
+                const auto table = trim(line.substr(1, line.size() - 2));
+                active_native.reset();
+                root_table = false;
+                if (table.starts_with("native.")) {
+                    const auto name = table.substr(7);
+                    if (name.empty() || name.find('.') != std::string_view::npos
+                        || !std::ranges::all_of(name, [](unsigned char character) {
+                               return std::isalnum(character) || character == '_'
+                                   || character == '-';
+                           })) {
+                        message = "invalid native dependency table in ryo.toml";
                         return std::nullopt;
                     }
-                    seen = true;
-                    auto value = trim(line.substr(equals + 1));
-                    if (value.size() < 2 || value.front() != '"' || value.back() != '"'
-                        || value.find('\\') != std::string_view::npos) {
-                        message = "`" + std::string(key)
-                            + "` in ryo.toml must be a simple double-quoted string";
+                    if (!native_names.emplace(name).second) {
+                        message = "duplicate native dependency table `" + std::string(name) + "`";
                         return std::nullopt;
                     }
-                    auto parsed = std::string(value.substr(1, value.size() - 2));
-                    if (is_name)
-                        metadata.name = std::move(parsed);
-                    else
-                        metadata.version = std::move(parsed);
+                    NativeDependency dependency;
+                    dependency.name = name;
+                    metadata.native_dependencies.push_back(std::move(dependency));
+                    active_native = metadata.native_dependencies.size() - 1;
+                }
+            } else {
+                const auto equals = line.find('=');
+                if (equals != std::string_view::npos) {
+                    const auto key = trim(line.substr(0, equals));
+                    const auto value = trim(line.substr(equals + 1));
+                    if (active_native) {
+                        auto &dependency = metadata.native_dependencies[*active_native];
+                        static const std::unordered_set<std::string_view> supported_fields {
+                            "sources", "objects", "library_files", "include_dirs", "library_dirs",
+                            "c_args", "link_args", "libraries", "frameworks"
+                        };
+                        if (!supported_fields.contains(key)) {
+                            message = "unsupported field `" + std::string(key)
+                                + "` in native dependency `" + dependency.name
+                                + "`; specify sources, objects, library_files, include_dirs, library_dirs, "
+                                  "c_args, link_args, libraries, or frameworks";
+                            return std::nullopt;
+                        }
+                        if (!dependency.fields.emplace(key).second) {
+                            message = "duplicate `" + std::string(key)
+                                + "` field in native dependency `" + dependency.name + "`";
+                            return std::nullopt;
+                        }
+                        const auto array = parse_toml_string_array(value, key, message);
+                        if (!array)
+                            return std::nullopt;
+                        const auto paths = [&](std::vector<path> &target) {
+                            for (const auto &item : *array)
+                                target.emplace_back(item);
+                        };
+                        if (key == "sources")
+                            paths(dependency.sources);
+                        else if (key == "objects")
+                            paths(dependency.objects);
+                        else if (key == "library_files")
+                            paths(dependency.library_files);
+                        else if (key == "include_dirs")
+                            paths(dependency.include_directories);
+                        else if (key == "library_dirs")
+                            paths(dependency.library_directories);
+                        else if (key == "c_args")
+                            dependency.c_args = *array;
+                        else if (key == "link_args")
+                            dependency.link_args = *array;
+                        else if (key == "libraries")
+                            dependency.libraries = *array;
+                        else if (key == "frameworks")
+                            dependency.frameworks = *array;
+                    } else if (root_table && (key == "name" || key == "version")) {
+                        const bool is_name = key == "name";
+                        auto &seen = is_name ? name_seen : version_seen;
+                        if (seen) {
+                            message = "duplicate `" + std::string(key) + "` assignment in ryo.toml";
+                            return std::nullopt;
+                        }
+                        seen = true;
+                        if (value.size() < 2 || value.front() != '"' || value.back() != '"'
+                            || value.find('\\') != std::string_view::npos) {
+                            message = "`" + std::string(key)
+                                + "` in ryo.toml must be a simple double-quoted string";
+                            return std::nullopt;
+                        }
+                        auto parsed = std::string(value.substr(1, value.size() - 2));
+                        if (is_name)
+                            metadata.name = std::move(parsed);
+                        else
+                            metadata.version = std::move(parsed);
+                    }
                 }
             }
         }
@@ -508,6 +664,7 @@ CompileResult Driver::compile(const CompileOptions &options)
             error("cannot inspect project metadata: " + ec.message(), metadata_path));
         return result;
     }
+    ProjectMetadata project_metadata;
     if (has_metadata) {
         std::ifstream metadata_input(metadata_path, std::ios::binary);
         if (!metadata_input) {
@@ -517,10 +674,12 @@ CompileResult Driver::compile(const CompileOptions &options)
         std::ostringstream metadata_contents;
         metadata_contents << metadata_input.rdbuf();
         std::string metadata_message;
-        if (!parse_project_metadata(metadata_contents.str(), metadata_message).has_value()) {
+        auto parsed_metadata = parse_project_metadata(metadata_contents.str(), metadata_message);
+        if (!parsed_metadata) {
             result.diagnostics.push_back(error(std::move(metadata_message), metadata_path));
             return result;
         }
+        project_metadata = std::move(*parsed_metadata);
     }
     const auto entry_key = normalize_entry_module_path(options.entry_module);
     if (!entry_key.has_value()) {
@@ -835,8 +994,11 @@ CompileResult Driver::compile(const CompileOptions &options)
                       locate("note: the same requirement also originates here", origin));
               return entry;
           };
-    const auto semantic
-        = TypeChecker { parsed_files, std::move(module_bindings), options.test_mode }.check();
+    const auto triple = selected_target(options);
+    const llvm::Triple c_target(triple);
+    const auto semantic = TypeChecker { parsed_files, std::move(module_bindings), options.test_mode,
+        c_target.isOSWindows(), c_target.isAArch64() && c_target.isOSLinux() }
+                              .check();
     if (options.emit_hir)
         result.debug_output = dump_hir(semantic.hir_program);
     for (const auto &diagnostic : semantic.diagnostics) {
@@ -977,7 +1139,7 @@ CompileResult Driver::compile(const CompileOptions &options)
 
     emit_stage(MirDumpStage::Verified);
 
-    auto backend = LlvmBackend { mir, options.target_triple, options.opt_level };
+    auto backend = LlvmBackend { mir, triple, options.opt_level };
     const auto llvm = backend.lower();
     for (const auto &diagnostic : llvm.diagnostics) {
         result.diagnostics.push_back(error(diagnostic, root));
@@ -1002,7 +1164,6 @@ CompileResult Driver::compile(const CompileOptions &options)
         return result;
     }
 
-    const auto triple = selected_target(options);
     const auto current_directory = std::filesystem::current_path(ec);
     if (ec) {
         result.diagnostics.push_back(error("cannot determine current directory: " + ec.message()));
@@ -1054,8 +1215,11 @@ CompileResult Driver::compile(const CompileOptions &options)
         result.success = true;
         return result;
     }
-    std::vector<std::string> runtime_command {
-        "--target=" + triple,
+    std::vector<std::string> target_arguments { "--target=" + triple };
+    if (!options.sysroot.empty())
+        target_arguments.push_back("--sysroot=" + options.sysroot.string());
+    auto runtime_command = target_arguments;
+    runtime_command.insert(runtime_command.end(), {
         "-x",
         "c++",
         "-std=c++23",
@@ -1066,11 +1230,7 @@ CompileResult Driver::compile(const CompileOptions &options)
         runtime_source_path->string(),
         "-o",
         runtime->string(),
-    };
-    if (!options.sysroot.empty()) {
-        runtime_command.insert(
-            runtime_command.begin() + 1, "--sysroot=" + options.sysroot.string());
-    }
+    });
     if (const auto diagnostic = run_clang(
             std::move(runtime_command), target_directory / "runtime.stderr", "runtime compilation");
         diagnostic.has_value()) {
@@ -1086,15 +1246,92 @@ CompileResult Driver::compile(const CompileOptions &options)
             error("cannot create executable directory: " + ec.message(), output.parent_path()));
         return result;
     }
-    std::vector<std::string> link_command {
-        "--target=" + triple,
+    auto link_command = target_arguments;
+    link_command.insert(link_command.end(), {
         object_path.string(),
         runtime->string(),
         "-o",
         output.string(),
-    };
-    if (!options.sysroot.empty()) {
-        link_command.insert(link_command.begin() + 1, "--sysroot=" + options.sysroot.string());
+    });
+    std::vector<path> configured_sources;
+    std::vector<path> configured_objects;
+    std::vector<path> configured_library_files;
+    std::vector<path> configured_include_directories;
+    std::vector<path> configured_library_directories;
+    std::vector<std::string> configured_c_args;
+    std::vector<std::string> configured_link_args;
+    std::vector<std::string> configured_libraries;
+    std::vector<std::string> configured_frameworks;
+    const auto project_path
+        = [&](const path &value) { return value.is_absolute() ? value : root / value; };
+    for (const auto &dependency : project_metadata.native_dependencies) {
+        for (const auto &source : dependency.sources)
+            configured_sources.push_back(project_path(source));
+        for (const auto &object : dependency.objects)
+            configured_objects.push_back(project_path(object));
+        for (const auto &library_file : dependency.library_files)
+            configured_library_files.push_back(project_path(library_file));
+        for (const auto &directory : dependency.include_directories)
+            configured_include_directories.push_back(project_path(directory));
+        for (const auto &directory : dependency.library_directories)
+            configured_library_directories.push_back(project_path(directory));
+        configured_c_args.insert(
+            configured_c_args.end(), dependency.c_args.begin(), dependency.c_args.end());
+        configured_link_args.insert(
+            configured_link_args.end(), dependency.link_args.begin(), dependency.link_args.end());
+        configured_libraries.insert(
+            configured_libraries.end(), dependency.libraries.begin(), dependency.libraries.end());
+        configured_frameworks.insert(configured_frameworks.end(), dependency.frameworks.begin(),
+            dependency.frameworks.end());
+    }
+    configured_sources.insert(
+        configured_sources.end(), options.c_sources.begin(), options.c_sources.end());
+    configured_objects.insert(
+        configured_objects.end(), options.native_objects.begin(), options.native_objects.end());
+    configured_library_files.insert(configured_library_files.end(),
+        options.native_library_files.begin(), options.native_library_files.end());
+    configured_c_args.insert(
+        configured_c_args.end(), options.native_c_args.begin(), options.native_c_args.end());
+    configured_link_args.insert(
+        configured_link_args.end(), options.native_link_args.begin(), options.native_link_args.end());
+    configured_include_directories.insert(configured_include_directories.end(),
+        options.include_directories.begin(), options.include_directories.end());
+    configured_library_directories.insert(configured_library_directories.end(),
+        options.library_directories.begin(), options.library_directories.end());
+    configured_libraries.insert(
+        configured_libraries.end(), options.libraries.begin(), options.libraries.end());
+    configured_frameworks.insert(
+        configured_frameworks.end(), options.frameworks.begin(), options.frameworks.end());
+    for (std::size_t index = 0; index < configured_sources.size(); ++index) {
+        const auto &source = configured_sources[index];
+        const auto object = target_directory / ("native-" + std::to_string(index) + ".o");
+        auto command = target_arguments;
+        command.insert(command.end(), { "-x", "c", "-std=c11",
+            "-O" + std::to_string(static_cast<int>(options.opt_level)), "-c", source.string(), "-o",
+            object.string() });
+        for (const auto &directory : configured_include_directories)
+            command.push_back("-I" + directory.string());
+        command.insert(command.end(), configured_c_args.begin(), configured_c_args.end());
+        if (const auto diagnostic = run_clang(std::move(command),
+                target_directory / ("native-" + std::to_string(index) + ".stderr"),
+                "C source compilation")) {
+            result.diagnostics.push_back(error(*diagnostic, source));
+            return result;
+        }
+        link_command.push_back(object.string());
+    }
+    for (const auto &object : configured_objects)
+        link_command.push_back(object.string());
+    for (const auto &library_file : configured_library_files)
+        link_command.push_back(library_file.string());
+    link_command.insert(link_command.end(), configured_link_args.begin(), configured_link_args.end());
+    for (const auto &directory : configured_library_directories)
+        link_command.push_back("-L" + directory.string());
+    for (const auto &library : configured_libraries)
+        link_command.push_back("-l" + library);
+    for (const auto &framework : configured_frameworks) {
+        link_command.push_back("-framework");
+        link_command.push_back(framework);
     }
     if (const auto diagnostic
         = run_clang(std::move(link_command), target_directory / "link.stderr", "linker");

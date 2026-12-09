@@ -493,3 +493,10 @@ value. `var b u8 = a` is not an untyped-constant conversion. In `u8(256)`, the
 explicit conversion applies the target-width conversion semantics, whereas
 `var c u8 = 256` is rejected because contextual initialization requires
 representability.
+
+## C string expressions
+
+`c"..."` produces a typed native pointer to static NUL-terminated storage;
+it is not an ordinary untyped string constant and is currently rejected in a
+`const` initializer. Its boundary rules are defined in
+[C Interoperability](c-interop.md#records-pointers-and-strings).

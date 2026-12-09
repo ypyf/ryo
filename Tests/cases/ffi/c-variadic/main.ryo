@@ -1,0 +1,17 @@
+import "std/ffi";
+import "std/testing";
+
+extern "C" func inspect(tag i32, ...) i32 as "inspect_varargs";
+extern "C" func read_text(text *const ffi.c_char) i32;
+extern "C" func touch() as "touch_native";
+
+test "C default promotions and static terminated strings" {
+    testing.expect_eq(1234, inspect(1, i8(-7), u16(60000), f32(1.25), true, c"ok"));
+    testing.expect_eq(1, read_text(c"ok"));
+    pointer := inspect;
+    testing.expect_eq(1234, pointer(1, ffi.c_schar(-7), ffi.c_ushort(60000), ffi.c_float(1.25), true, c"ok"));
+    touch();
+}
+
+// RUN: test --c-source=native.c --opt-level=0
+// RUN: test --c-source=native.c --opt-level=3

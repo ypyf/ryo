@@ -1,9 +1,16 @@
+import "std/ffi";
 import "std/testing";
 extern func ryo_alloc(size usize, alignment usize) *u8;
 extern func ryo_release(pointer *u8);
+extern "C" func c_printf(format *const ffi.c_char, ...) i32 as "printf";
 
 test "extern declarations call the symbol named by the declaration" {
     pointer := ryo_alloc(8, 8);
     testing.expect(pointer != nil);
     ryo_release(pointer);
+}
+
+test "C variadic calls apply the default integer promotion" {
+    written := c_printf(c"%c\n", i8(65));
+    testing.expect(written == 2);
 }
