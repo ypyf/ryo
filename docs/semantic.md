@@ -290,6 +290,28 @@ bindings and targets that are private, absent, or not exported are compile-time
 errors. Complete lookup and import-graph rules
 are specified in [Modules](modules.md#imports).
 
+### Global variables
+
+A `var` declaration at module level declares one mutable storage location for
+that module binding, with program lifetime. Functions, test blocks, qualified
+imports, and named imports refer to the same location. Ordinary type inference,
+assignment, copying, and addressability rules apply. A global participates in
+the module declaration namespace and may be `private`; local bindings shadow it.
+Typed module-level `const` bindings remain compile-time values and also have
+read-only locations when their addresses are taken, with program lifetime.
+Untyped constants have no addressable location; the distinction is specified in
+[Constants](constants.md#compile-time-value-bindings).
+
+Global storage is zero-initialized before any explicit initializer runs.
+An explicit initializer runs once before program entry or the first test.
+Imported modules initialize before their importers. Within a module, files are
+visited in lexical filename order and declarations in source order. A global
+referenced directly by another initializer is initialized first, including
+forward references; cycles in these direct dependencies are errors. Calls in
+initializers observe the current contents of global storage and do not add
+implicit dependency edges from the called function's body. Unhandled effects
+cannot escape an initializer.
+
 ### Values and storage
 
 Runtime values stored in variables, fields, and enum payloads have their
@@ -905,6 +927,8 @@ dereference, field projection, and indexing are defined in
 [Pointers and Slices](pointers-and-slices.md). Reading from a read-only location
 produces a value of its ordinary type; access qualification belongs to the
 location and pointer or slice constructor, not to a standalone `const T` type.
+A typed `const` binding is a read-only location when addressed; an untyped
+constant remains a compile-time value without a location.
 
 An assignment evaluates its destination location before its right-hand value,
 then stores the value in that location. Compound assignment `target op= value`

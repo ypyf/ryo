@@ -1,0 +1,9 @@
+import "std/testing";
+type Input effect { read() i32; }
+type Source struct {}
+effect Input for Source {
+    control read(self Self) { return resume(21) + 1; }
+}
+func read() i32 { return Input.read() * 2; }
+var initialized = read() with Source{};
+test { testing.expect_eq(initialized, 43); }

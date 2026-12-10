@@ -1,0 +1,6 @@
+var first = second;
+var second = first;
+test {}
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "cyclic global variable initialization"

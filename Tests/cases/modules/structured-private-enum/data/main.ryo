@@ -1,0 +1,2 @@
+type Choice[T] enum { Some(T), None }
+private type Hidden[T] = Choice[T];

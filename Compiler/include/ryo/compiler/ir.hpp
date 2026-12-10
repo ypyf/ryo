@@ -35,7 +35,7 @@ enum class HIRValueCategory {
 };
 
 struct HIRLocationRoot {
-    enum class Kind { Local, Parameter, Receiver, Temporary, Indirect } kind = Kind::Local;
+    enum class Kind { Local, Parameter, Receiver, Temporary, Indirect, Global } kind = Kind::Local;
     std::optional<DeclarationId> declaration;
     std::optional<NodeId> initializer;
     std::optional<NodeId> pointer_value;
@@ -132,6 +132,7 @@ enum class HIRDeclarationKind {
     Variant,
     Parameter,
     Local,
+    Global,
 };
 
 struct HIRDeclaration {
@@ -142,6 +143,7 @@ struct HIRDeclaration {
     std::optional<DeclarationId> parent;
     TypeId type = 0;
     SourceSpan span;
+    bool read_only = false;
 };
 
 struct HIRParameter {
@@ -225,6 +227,7 @@ struct HIRStatement {
     SourceSpan span;
     HIRStatementKind kind = HIRStatementKind::Expression;
     bool is_if_case = false;
+    bool is_initialization = false;
     ScalarOperator assignment_operator = ScalarOperator::None;
     std::string name;
     std::optional<NodeId> expression;
@@ -251,6 +254,7 @@ struct HIRFunction {
     bool is_private = false;
     bool is_handler = false;
     bool is_entry = false;
+    bool is_initializer = false;
     bool is_test_body = false;
     bool is_test_entry = false;
     bool is_test_failure_handler = false;
@@ -276,10 +280,12 @@ struct HIRProgram {
 enum class MirDeclarationKind {
     Type,
     Function,
+    Value,
     Field,
     Variant,
     Parameter,
     Local,
+    Global,
 };
 
 struct MirDeclaration {
@@ -290,6 +296,7 @@ struct MirDeclaration {
     std::optional<DeclarationId> parent;
     TypeId type = 0;
     SourceSpan span;
+    bool read_only = false;
 };
 
 struct HIRVerificationResult;
@@ -313,6 +320,7 @@ enum class LocationRootKind {
     Temporary,
     ReturnSlot,
     Indirect,
+    Global,
 };
 
 struct LocationProjection {
@@ -493,6 +501,7 @@ struct MirFunction {
     bool has_receiver = false;
     bool is_handler = false;
     bool is_entry = false;
+    bool is_initializer = false;
     bool is_test_body = false;
     bool is_test_entry = false;
     bool is_test_failure_handler = false;
@@ -568,6 +577,8 @@ struct ResolvedExpression {
         Address,
     } method_base = MethodBase::None;
     const FuncDecl *function = nullptr;
+    const VarDecl *global = nullptr;
+    const VarDecl *constant_binding = nullptr;
     std::optional<InterfaceRequirement> requirement;
     const VariantDecl *variant = nullptr;
     const TypeDecl *type = nullptr;
@@ -589,6 +600,11 @@ struct CheckedHandlerScope {
 };
 
 struct CheckedExpressions {
+    std::unordered_map<const VarDecl *, TypeId> global_types;
+    std::vector<const VarDecl *> global_initialization_order;
+    std::optional<FunctionId> global_initializer;
+    std::unordered_map<const VarDecl *, TypeId> constant_binding_types;
+    std::unordered_map<const VarDecl *, ConstantExpression> constant_binding_values;
     std::unordered_map<const Expr *, ScalarOperator> scalar_operators;
     std::unordered_map<const Stmt *, ScalarOperator> assignment_operators;
     std::unordered_map<const Expr *, TypeId> expression_types;

@@ -21,7 +21,10 @@ Each test block has its own local scope. It has no parameters or source-level
 result value. A `return;` exits the current test block, skips its remaining
 statements, and completes it normally. Test blocks do not accept a return value.
 The test runner executes each block as an independent ordinary computation.
-Locals and execution state are not shared between test blocks.
+Local scopes and handler state are separate for each test block. Global
+variables retain their shared storage across test blocks and are not reset by
+the runner. Their initialization follows
+[Global variables](semantic.md#global-variables).
 
 The runner supplies the `std/testing.Failure` handler at the test entry
 boundary. This boundary is part of test execution, not a special rule for

@@ -28,7 +28,32 @@ adjacent phases in one pass, provided each phase's output requirements are met
 before later decisions use them. The validation gates below remain distinct
 even when their implementation shares traversal code.
 
+### Global storage and initialization
+
+Name resolution binds global references to their source declarations and applies
+module visibility. Type checking owns global types and initialization order,
+checks initializer expressions with an empty outward effect bound, and detects
+direct initialization cycles. These results live in checked facts, not the AST.
+HIR publishes global declaration identities, global location roots, and a
+compiler-generated initialization function containing ordinary assignments.
+MIR preserves these roots as shared storage, distinct from invocation-owned slots.
+The initializer is a reachability root during monomorphization and effect
+simplification. LLVM emits zero-initialized global storage and a module constructor
+that calls the initializer using the ordinary internal ABI. Both HIR and MIR
+verify global root declaration identities and types.
+
 ### Parser and AST Invariants
+
+`VarDecl` represents both `var` and `const`, retaining the written declaration
+kind and shared name, type, initializer, and source span. Statement blocks and
+top-level declarations reuse this node; its enclosing position determines scope.
+There is no separate global-variable AST node or semantic storage flag.
+
+`VarRef` pairs a `VarDecl` reference with its defining source-file index. Module
+variable and constant bindings, including imported bindings, share this reference
+type. Declaration collection uses `VarDecl::Kind` to route each binding to
+runtime-variable checking or compile-time constant evaluation. `VarRef` carries
+source identity; checked types and constant values remain in semantic tables.
 
 The parsed AST is an immutable input to semantic analysis. A type expression
 records written names, type arguments, pointer/slice/array structure, written
@@ -39,7 +64,7 @@ syntax. Type checking resolves a bare name against the declared parameter
 kind. The AST retains each syntactically valid interpretation of an ambiguous
 type/value form; the responsible semantic phase selects its meaning once.
 An inferred array length is represented by the written `_` marker. The marker
-is valid only for array literals and initialized local declarations; type
+is valid only for array literals and initialized variable declarations; type
 checking determines the resulting length.
 
 The parser represents `noreturn` in the same result-type slot as an ordinary
@@ -78,6 +103,24 @@ bindings while equal dependency edges are merged. HIR stores the resolved
 symbol identity, including the owner and member identity of imported variants
 and effect operations. It stores no import-specific semantic copy or
 unresolved import spelling, and imports add no runtime values.
+
+Module paths are interned once per compilation as `ModuleId`s. Declaration
+indexes use `(ModuleId, identifier)` keys; core types occupy a separate module.
+Qualified type syntax and structure literals retain the qualifier separately
+from the member name. Resolution reads these components directly and never
+serializes or splits a qualified symbol key. Import conflicts compare module
+or declaration identities, including variant and operation identities.
+Declaration references are indexed directly by `SymbolId` during collection.
+Once bound, type and effect validation and declaration dependency graphs use
+these identities; they must not scan declaration tables or resolve display names.
+
+Selector binding produces a compilation-owned `SelectorResolution` shared by
+constraint collection and final checking, including module functions, owner
+types, enum variants, and effect operations. These bindings are scoped to an
+expression-checking context so local shadowing and nested handler checks cannot
+reuse bindings from another environment. Visibility and argument checks consume
+the selected declarations. Effect sets use `TypeId`; interface recursion tracks
+pairs of `TypeId`s. Neither serializes semantic identities as strings.
 
 An effect implementation AST retains its effect and target type syntax and
 its member declaration kinds. `func` members retain ordinary function bodies;
@@ -1141,6 +1184,12 @@ values with ordinary types. `AddressOf` uses `*T` for writable locations and
 `*const T` for read-only locations; dereferencing a loaded pointer or indexing
 a loaded slice establishes a new location using that value's qualification.
 HIR and MIR verification check these rules independently of source syntax.
+A typed `const` reference remains a constant value in ordinary expressions.
+When it is the operand of address-taking, HIR resolves it to its declaration's
+immutable storage root; aggregate projections preserve that access capability.
+Untyped constants have no such root. Local and module-level const initializers
+use initialization operations, while subsequent writes through their locations
+are rejected.
 A Read produces a Value. Root initializers, pointer
 values, and indices are typed semantic operands. HIR expands field selection
 through multiple pointer levels into explicit intermediate pointer reads and
@@ -1209,10 +1258,10 @@ Diagnostic rendering derives operator spelling from the semantic identity.
 
 #### Compile-time Value Bindings
 
-The parser retains each `const` declaration's name, optional type annotation,
-initializer, and source span. Name resolution binds local references in lexical
-order and module-level references after declaration collection. An imported
-binding retains its declaration identity.
+The parser represents `const` with `VarDecl::Kind::Const`, using the shared
+[declaration representation](#parser-and-ast-invariants). Name resolution binds
+local references in lexical order and module-level references after declaration
+collection. An imported binding retains its declaration identity through `VarRef`.
 
 Type checking validates constant initializers and their dependency graph,
 rejects cycles, and records the constant category, value or symbolic expression,
@@ -1225,8 +1274,10 @@ records its validated constant separately from its contextual runtime type.
 Constraint collection and validation consume the same candidate; HIR consumes
 only the validated result. Integer domains, exact untyped rational values,
 typed floating-point formats and encodings, typed Boolean values, and typed
-slice targets for byte constants survive folding and substitution. Local
-environments distinguish runtime locations from compile-time bindings.
+slice targets for byte constants survive folding and substitution. Local typed
+bindings share one location model: variables are writable and typed constants
+are read-only. Untyped constants remain compile-time bindings without a runtime
+location.
 
 Module bindings are resolved once per declaration with active-dependency cycle
 checks. Layout operands and annotations undergo ordinary type validation even
@@ -1238,9 +1289,12 @@ substitution removes resolved deferred nodes. Generic-dependent values retain
 their symbolic expression and validity obligations until specialization.
 
 HIR construction consumes resolved binding references and checked constants.
-A `const` declaration creates no runtime local slot, initializer instruction,
-or effect requirement. Concrete constant values flow through the ordinary
-constant lowering path; symbolic constants are resolved during specialization.
+Typed constants have declaration storage initialized from their validated
+constant values; taking their address lowers through that read-only location.
+Untyped constants have no storage or initializer instruction and lower directly
+from their constant expression. Constant initialization does not evaluate a
+runtime expression or introduce an effect requirement; symbolic constants are
+resolved during specialization.
 
 #### Product Types and Aggregate Constants
 

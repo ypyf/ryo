@@ -216,7 +216,8 @@ struct ProjectMetadata {
                         if (!supported_fields.contains(key)) {
                             message = "unsupported field `" + std::string(key)
                                 + "` in native dependency `" + dependency.name
-                                + "`; specify sources, objects, library_files, include_dirs, library_dirs, "
+                                + "`; specify sources, objects, library_files, include_dirs, "
+                                  "library_dirs, "
                                   "c_args, link_args, libraries, or frameworks";
                             return std::nullopt;
                         }
@@ -571,18 +572,17 @@ void lower_test_declarations(std::vector<SourceFile> &sources, const std::vector
             body_function.name = "__ryo_test_body_" + std::to_string(test_index);
             body_function.body = std::move(test.body);
             body_function.span = test.span;
-            std::string failure_name = "Failure";
+            auto failure_type = generated_named_type("Failure", test.span);
             if (source.module_path != "std/testing") {
                 const auto imported
                     = std::ranges::find_if(source.imports, [](const ImportDecl &import) {
                           return import.kind == ImportDecl::Kind::Module
                               && import.path == "std/testing";
                       });
-                failure_name = imported->module_alias.value_or("testing") + ".Failure";
+                failure_type.qualifier = imported->module_alias.value_or("testing");
             }
-            effect_owner->effect = generated_named_type(failure_name, test.span);
-            body_function.uses
-                = std::vector<TypeExpr> { generated_named_type(failure_name, test.span) };
+            effect_owner->effect = failure_type;
+            body_function.uses = std::vector<TypeExpr> { failure_type };
             auto body_call = std::make_unique<Expr>();
             body_call->kind = Expr::Kind::Call;
             body_call->span = test.span;
@@ -1219,18 +1219,19 @@ CompileResult Driver::compile(const CompileOptions &options)
     if (!options.sysroot.empty())
         target_arguments.push_back("--sysroot=" + options.sysroot.string());
     auto runtime_command = target_arguments;
-    runtime_command.insert(runtime_command.end(), {
-        "-x",
-        "c++",
-        "-std=c++23",
-        "-O" + std::to_string(static_cast<int>(options.opt_level)),
-        "-fno-exceptions",
-        "-fno-rtti",
-        "-c",
-        runtime_source_path->string(),
-        "-o",
-        runtime->string(),
-    });
+    runtime_command.insert(runtime_command.end(),
+        {
+            "-x",
+            "c++",
+            "-std=c++23",
+            "-O" + std::to_string(static_cast<int>(options.opt_level)),
+            "-fno-exceptions",
+            "-fno-rtti",
+            "-c",
+            runtime_source_path->string(),
+            "-o",
+            runtime->string(),
+        });
     if (const auto diagnostic = run_clang(
             std::move(runtime_command), target_directory / "runtime.stderr", "runtime compilation");
         diagnostic.has_value()) {
@@ -1247,12 +1248,13 @@ CompileResult Driver::compile(const CompileOptions &options)
         return result;
     }
     auto link_command = target_arguments;
-    link_command.insert(link_command.end(), {
-        object_path.string(),
-        runtime->string(),
-        "-o",
-        output.string(),
-    });
+    link_command.insert(link_command.end(),
+        {
+            object_path.string(),
+            runtime->string(),
+            "-o",
+            output.string(),
+        });
     std::vector<path> configured_sources;
     std::vector<path> configured_objects;
     std::vector<path> configured_library_files;
@@ -1292,8 +1294,8 @@ CompileResult Driver::compile(const CompileOptions &options)
         options.native_library_files.begin(), options.native_library_files.end());
     configured_c_args.insert(
         configured_c_args.end(), options.native_c_args.begin(), options.native_c_args.end());
-    configured_link_args.insert(
-        configured_link_args.end(), options.native_link_args.begin(), options.native_link_args.end());
+    configured_link_args.insert(configured_link_args.end(), options.native_link_args.begin(),
+        options.native_link_args.end());
     configured_include_directories.insert(configured_include_directories.end(),
         options.include_directories.begin(), options.include_directories.end());
     configured_library_directories.insert(configured_library_directories.end(),
@@ -1306,9 +1308,9 @@ CompileResult Driver::compile(const CompileOptions &options)
         const auto &source = configured_sources[index];
         const auto object = target_directory / ("native-" + std::to_string(index) + ".o");
         auto command = target_arguments;
-        command.insert(command.end(), { "-x", "c", "-std=c11",
-            "-O" + std::to_string(static_cast<int>(options.opt_level)), "-c", source.string(), "-o",
-            object.string() });
+        command.insert(command.end(),
+            { "-x", "c", "-std=c11", "-O" + std::to_string(static_cast<int>(options.opt_level)),
+                "-c", source.string(), "-o", object.string() });
         for (const auto &directory : configured_include_directories)
             command.push_back("-I" + directory.string());
         command.insert(command.end(), configured_c_args.begin(), configured_c_args.end());
@@ -1324,7 +1326,8 @@ CompileResult Driver::compile(const CompileOptions &options)
         link_command.push_back(object.string());
     for (const auto &library_file : configured_library_files)
         link_command.push_back(library_file.string());
-    link_command.insert(link_command.end(), configured_link_args.begin(), configured_link_args.end());
+    link_command.insert(
+        link_command.end(), configured_link_args.begin(), configured_link_args.end());
     for (const auto &directory : configured_library_directories)
         link_command.push_back("-L" + directory.string());
     for (const auto &library : configured_libraries)

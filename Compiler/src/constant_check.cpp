@@ -84,6 +84,37 @@ const TypeChecker::LocalBinding *TypeChecker::local_binding(std::string_view nam
     return nullptr;
 }
 
+const VarDecl *TypeChecker::lookup_constant_binding(const Expr &expression) const
+{
+    if (expression.kind != Expr::Kind::Name && expression.kind != Expr::Kind::Selector)
+        return nullptr;
+    const auto key = expression_symbol(expression, current_file_);
+    if (!key)
+        return nullptr;
+    const auto found = constant_bindings_.find(*key);
+    return found == constant_bindings_.end() ? nullptr : found->second.declaration;
+}
+
+const VarDecl *TypeChecker::constant_location_root(const Expr &expression) const
+{
+    if (expression.kind == Expr::Kind::Name && is_local_name(expression.value)) {
+        const auto *binding = local_binding(expression.value);
+        return binding && binding->read_only && binding->type && binding->constant_declaration
+                && binding->constant && binding->constant->is_typed()
+            ? binding->constant_declaration
+            : nullptr;
+    }
+    if (const auto *binding = lookup_constant_binding(expression)) {
+        const auto value = constant_values_.find(binding);
+        if (value != constant_values_.end() && value->second && value->second->is_typed())
+            return binding;
+    }
+    if ((expression.kind == Expr::Kind::Selector || expression.kind == Expr::Kind::Bracket)
+        && !expression.children.empty())
+        return constant_location_root(*expression.children.front());
+    return nullptr;
+}
+
 const TypeDecl *TypeChecker::constant_primitive(HIRType type)
 {
     std::unordered_set<SymbolId> seen;
@@ -151,8 +182,8 @@ bool TypeChecker::constant_matches_type(const ConstantExpression &value, const H
         return type_table_.equivalent(value.aggregate_type, type_table_.intern(target));
     const auto category = value.category();
     return (category == ConstantExpression::Category::Integer
-            && (constant_integer_type(target)
-                || (!value.is_typed() && type_table_.float_type(type_table_.intern(target)))))
+               && (constant_integer_type(target)
+                   || (!value.is_typed() && type_table_.float_type(type_table_.intern(target)))))
         || (category == ConstantExpression::Category::Floating
             && type_table_.float_type(type_table_.intern(target)))
         || (category == ConstantExpression::Category::Boolean
@@ -165,8 +196,7 @@ ConstantExpression TypeChecker::contextualize_constant(
     ConstantExpression value, const HIRType &target)
 {
     const auto integer = constant_integer_type(target);
-    if (integer && value.category() == ConstantExpression::Category::Integer
-        && !value.is_typed()) {
+    if (integer && value.category() == ConstantExpression::Category::Integer && !value.is_typed()) {
         auto result = ConstantExpression::unary(ScalarOperator::None, std::move(value));
         result.kind = ConstantExpression::Kind::Contextual;
         result.integer_type = integer;
@@ -175,8 +205,7 @@ ConstantExpression TypeChecker::contextualize_constant(
     }
     if (const auto bits = type_table_.float_type(type_table_.intern(target)); bits
         && (value.category() == ConstantExpression::Category::Floating
-            || (value.category() == ConstantExpression::Category::Integer
-                && !value.is_typed()))) {
+            || (value.category() == ConstantExpression::Category::Integer && !value.is_typed()))) {
         auto result = ConstantExpression::unary(ScalarOperator::None, std::move(value));
         result.kind = ConstantExpression::Kind::Contextual;
         result.float_type = bits;
@@ -244,7 +273,7 @@ std::optional<ConstantExpression> TypeChecker::check_const_binding(const Expr &i
     return value;
 }
 
-std::optional<ConstantExpression> TypeChecker::resolve_const_binding(const ConstRef &binding)
+std::optional<ConstantExpression> TypeChecker::resolve_const_binding(const VarRef &binding)
 {
     if (const auto found = constant_values_.find(binding.declaration);
         found != constant_values_.end())

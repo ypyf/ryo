@@ -34,7 +34,8 @@ std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
             worklist.push_back(id);
     };
     for (const auto &function : templates) {
-        if ((function.is_entry || function.export_symbol) && function.generic_parameters.empty())
+        if ((function.is_entry || function.is_initializer || function.export_symbol)
+            && function.generic_parameters.empty())
             enqueue_root(function.id);
         if (function.is_test_entry && function.generic_parameters.empty())
             enqueue_root(function.id);

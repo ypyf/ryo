@@ -4,6 +4,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -38,6 +39,25 @@ public:
 
 private:
     class ExpressionConstraints;
+    using ModuleId = std::size_t;
+    static constexpr ModuleId core_module = 0;
+    static constexpr ModuleId invalid_module = static_cast<ModuleId>(-1);
+
+    struct SymbolKey {
+        ModuleId module = invalid_module;
+        std::string name;
+
+        friend bool operator==(const SymbolKey &, const SymbolKey &) = default;
+    };
+
+    struct SymbolKeyHash {
+        std::size_t operator()(const SymbolKey &key) const noexcept
+        {
+            const auto module = std::hash<ModuleId> { }(key.module);
+            const auto name = std::hash<std::string> { }(key.name);
+            return module ^ (name + 0x9e3779b9U + (module << 6U) + (module >> 2U));
+        }
+    };
     void require_constant(HIRConstantConstraint constraint);
     void check_generic_argument(const GenericArgument &argument, GenericParameter::Kind kind,
         const std::optional<HIRType> &bound, SourceSpan span);
@@ -83,18 +103,16 @@ private:
         std::size_t file_index = 0;
     };
 
-    struct ConstRef {
-        const ConstDecl *declaration = nullptr;
+    struct VarRef {
+        const VarDecl *declaration = nullptr;
         std::size_t file_index = 0;
     };
+
     struct LocalBinding {
         std::optional<TypeId> type;
         std::optional<ConstantExpression> constant;
-    };
-
-    struct ValueRef {
-        const TypeDecl *declaration = nullptr;
-        std::size_t file_index = 0;
+        bool read_only = false;
+        const VarDecl *constant_declaration = nullptr;
     };
 
     struct HandlerScope {
@@ -127,7 +145,7 @@ private:
         std::size_t implementation = 0;
         std::vector<GenericArgument> arguments;
         std::vector<std::shared_ptr<HandlerScope>> environment;
-        std::vector<std::pair<const CheckedHandlerScope *, std::string>> masks;
+        std::vector<std::pair<const CheckedHandlerScope *, TypeId>> masks;
     };
 
     struct VariantRef {
@@ -146,10 +164,19 @@ private:
     };
 
     struct ImportedSymbol {
-        std::string key;
-        std::variant<TypeRef, EffectRef, FunctionRef, ConstRef, ImportedVariant,
+        SymbolKey key;
+        std::variant<TypeRef, EffectRef, FunctionRef, VarRef, ImportedVariant,
             ImportedEffectOperation>
             target;
+    };
+
+    struct SelectorResolution {
+        const FunctionRef *module_function = nullptr;
+        const TypeRef *owner_type = nullptr;
+        const EffectRef *owner_effect = nullptr;
+        const TypeDecl *enum_type = nullptr;
+        const VariantDecl *variant = nullptr;
+        const InterfaceMethod *operation = nullptr;
     };
 
     void report(std::size_t file_index, std::string message, SourceSpan span = { });
@@ -158,10 +185,15 @@ private:
     void check_c_vararg(const Expr &expression, const HIRType &actual);
     const FunctionRef *effect_member(std::string_view name) const;
     const FunctionRef *lookup_function(std::string_view name, std::size_t file) const;
-    [[nodiscard]] std::string symbol_key(std::string_view name, std::size_t file_index) const;
-    [[nodiscard]] std::string local_symbol_key(std::string_view name, std::size_t file_index) const;
-    [[nodiscard]] std::string module_key(std::size_t file_index) const;
-    [[nodiscard]] std::string type_declaration_key(const TypeDecl *declaration) const;
+    [[nodiscard]] SymbolKey symbol_key(std::string_view name, std::size_t file_index) const;
+    [[nodiscard]] SymbolKey local_symbol_key(std::string_view name, std::size_t file_index) const;
+    [[nodiscard]] static SymbolKey module_symbol_key(ModuleId module, std::string_view name);
+    [[nodiscard]] ModuleId module_key(std::size_t file_index) const;
+    [[nodiscard]] SymbolKey qualified_symbol(
+        std::string_view qualifier, std::string_view name, std::size_t file_index) const;
+    [[nodiscard]] SymbolKey syntax_symbol(const TypeExpr &syntax, std::size_t file) const;
+    [[nodiscard]] std::optional<SymbolKey> expression_symbol(
+        const Expr &expression, std::size_t file) const;
     using MemberKey = std::pair<SymbolId, std::string>;
     [[nodiscard]] MemberKey member_key(const HIRType &receiver, std::string_view name) const;
     void collect_methods();
@@ -180,7 +212,7 @@ private:
     std::vector<TypeId> interface_bounds(
         const HIRType &subject, std::optional<HIRType> root = std::nullopt) const;
     bool has_interface(const HIRType &type, const HIRType &interface,
-        std::unordered_set<std::string> &active) const;
+        std::set<std::pair<TypeId, TypeId>> &active) const;
     struct MethodSelection {
         FunctionRef function;
         std::vector<GenericArgument> arguments;
@@ -197,6 +229,8 @@ private:
     std::unordered_map<FunctionId, FunctionRef> function_sources_;
 
     [[nodiscard]] const TypeRef *lookup_type(std::string_view name, std::size_t file) const;
+    [[nodiscard]] const TypeRef *lookup_type(const TypeExpr &syntax, std::size_t file) const;
+    [[nodiscard]] const TypeRef *lookup_type(const Expr &syntax, std::size_t file) const;
     [[nodiscard]] const TypeRef *type_ref(const HIRType &type) const;
     void collect_declarations();
     void validate_imports();
@@ -228,16 +262,18 @@ private:
     const std::unordered_map<std::string, SymbolId> *constant_parameters_ = nullptr;
     void resolve_constant_queries(const ConstantExpression &expression);
     const LocalBinding *local_binding(std::string_view name) const;
-    std::optional<ConstantExpression> resolve_const_binding(const ConstRef &binding);
+    const VarDecl *lookup_constant_binding(const Expr &expression) const;
+    const VarDecl *constant_location_root(const Expr &expression) const;
+    std::optional<ConstantExpression> resolve_const_binding(const VarRef &binding);
     std::optional<ConstantExpression> check_const_binding(const Expr &initializer,
         const std::optional<TypeExpr> &annotation, std::size_t file,
         const std::unordered_map<std::string, SymbolId> &parameters);
     std::optional<ConstantExpression> expression_constant(const Expr &expression);
     std::optional<CompileTimeValue> constant_value(const Expr &expression);
     std::optional<ConstantExpression> untyped_numeric(const Expr &expression);
-    std::unordered_map<std::string, ConstRef> constant_bindings_;
-    std::unordered_map<const ConstDecl *, std::optional<ConstantExpression>> constant_values_;
-    std::unordered_set<const ConstDecl *> active_constants_;
+    std::unordered_map<SymbolKey, VarRef, SymbolKeyHash> constant_bindings_;
+    std::unordered_map<const VarDecl *, std::optional<ConstantExpression>> constant_values_;
+    std::unordered_set<const VarDecl *> active_constants_;
 
     std::optional<ConstantExpression> resolve_constant_syntax(const Expr &expression,
         std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters,
@@ -250,8 +286,8 @@ private:
     std::vector<GenericArgument> generic_arguments_of(
         const std::vector<GenericArgumentSyntax> &syntax) const;
     HIRType builtin_type(const TypeDecl *declaration, std::string name) const;
-    void visit_type_declaration(const std::string &name,
-        std::unordered_map<std::string, int> &colors, std::unordered_set<std::string> &reported);
+    void visit_type_declaration(SymbolId name, std::unordered_map<SymbolId, int> &colors,
+        std::unordered_set<SymbolId> &reported);
     [[nodiscard]] HIRType representation_type(const HIRType &type) const;
     void validate_type_decl(const TypeDecl &type, std::size_t file_index);
     void validate_effect_decl(const EffectDecl &effect, std::size_t file_index);
@@ -278,6 +314,10 @@ private:
     void check_function(const FuncDecl &function, std::size_t file_index);
     void check_block(const std::vector<StmtPtr> &statements, bool create_scope);
     void check_statement(const Stmt &statement);
+    std::optional<HIRType> check_variable(const VarDecl &declaration);
+    const VarRef *lookup_global(const Expr &expression) const;
+    std::optional<HIRType> check_global(const VarRef &global);
+    void check_globals();
     [[nodiscard]] bool block_can_fall_through(const std::vector<StmtPtr> &statements) const;
     [[nodiscard]] bool statement_can_fall_through(const Stmt &statement) const;
     void add_local(const std::string &name, const HIRType &type);
@@ -296,7 +336,10 @@ private:
     [[nodiscard]] bool is_local_name(const std::string &name) const;
     [[nodiscard]] bool is_location(const Expr &expression) const;
     [[nodiscard]] bool is_read_only(const Expr &expression) const;
-    [[nodiscard]] bool is_conversion_name(const std::string &name) const;
+    [[nodiscard]] const TypeRef *lookup_conversion_type(
+        const Expr &callee, std::size_t file_index) const;
+    [[nodiscard]] const SelectorResolution &resolve_selector(
+        const Expr &expression, std::size_t file_index);
     [[nodiscard]] const TypeDecl *declaration_for(const HIRType &type) const;
     [[nodiscard]] const TypeDecl *scalar_family(const HIRType &type) const;
     [[nodiscard]] bool is_scalar_value(const HIRType &type, const TypeDecl *kind) const;
@@ -328,7 +371,7 @@ private:
     std::optional<HIRType> infer_resume(const Expr &expression);
     void require_effect(const HIRType &effect, SourceSpan span);
     std::vector<HIRType> checked_effect_bound(const FuncDecl &function,
-        const std::unordered_set<std::string> &escaping_effects, bool validate);
+        const std::unordered_set<TypeId> &escaping_effects, bool validate);
     void require_function_effects(
         const FuncDecl &function, const std::vector<GenericArgument> &arguments, SourceSpan span);
     std::optional<HIRType> infer_field(const Expr &expression);
@@ -348,8 +391,6 @@ private:
     [[nodiscard]] const TypeDecl *find_enum(const HIRType &type) const;
     [[nodiscard]] static const VariantDecl *find_variant(
         const TypeDecl &enum_type, std::string_view name);
-    [[nodiscard]] HIRType named_type_with_arguments(
-        const std::string &name, const std::vector<GenericArgument> &arguments) const;
     [[nodiscard]] HIRType substitute_payload(
         const HIRType &enum_type, const HIRType &payload) const;
     std::optional<std::vector<GenericArgument>> infer_function_arguments(const Expr &call,
@@ -370,10 +411,11 @@ private:
     bool convert_expression(const Expr &expression, const HIRType &source, const HIRType &target);
     void record_type_constraint(HIRTypeConstraint::Kind kind, const HIRType &left,
         std::optional<HIRType> right = std::nullopt, SourceSpan span = { });
-    [[nodiscard]] std::string type_key(const HIRType &type) const;
 
     const std::vector<SourceFile> &files_;
-    ModuleBindings modules_;
+    std::unordered_map<std::string, ModuleId> module_ids_;
+    std::vector<ModuleId> file_modules_;
+    std::unordered_map<const ImportDecl *, ModuleId> import_modules_;
     bool test_mode_ = false;
     SourceBindings symbols_;
     mutable HIRTypeTable type_table_;
@@ -381,13 +423,17 @@ private:
     // import. They participate in ordinary type lookup just like source
     // declarations, but are never emitted as user source declarations.
     std::vector<TypeDiagnostic> diagnostics_;
-    std::unordered_map<std::string, TypeRef> types_;
-    std::unordered_map<std::string, EffectRef> effects_;
-    std::unordered_map<std::string, ValueRef> values_;
-    std::unordered_map<std::string, FunctionRef> functions_;
-    std::unordered_set<std::string> user_type_names_;
-    std::unordered_set<std::string> user_function_names_;
-    std::unordered_set<std::string> user_effect_names_;
+    std::unordered_map<SymbolKey, TypeRef, SymbolKeyHash> types_;
+    std::unordered_map<SymbolId, const TypeRef *> type_references_;
+    std::unordered_map<SymbolId, const EffectRef *> effect_references_;
+    std::unordered_map<SymbolKey, EffectRef, SymbolKeyHash> effects_;
+    std::unordered_map<SymbolKey, FunctionRef, SymbolKeyHash> functions_;
+    std::unordered_map<SymbolKey, VarRef, SymbolKeyHash> globals_;
+    std::unordered_set<const VarDecl *> active_globals_;
+    FuncDecl global_initializer_;
+    std::unordered_set<SymbolKey, SymbolKeyHash> user_type_names_;
+    std::unordered_set<SymbolKey, SymbolKeyHash> user_function_names_;
+    std::unordered_set<SymbolKey, SymbolKeyHash> user_effect_names_;
     std::map<MemberKey, FunctionRef> methods_;
     std::vector<EffectImplementation> effect_implementations_;
     const TypeDecl *default_integer_type_ = nullptr;
@@ -395,16 +441,15 @@ private:
     const TypeDecl *bool_type_ = nullptr;
     TypeId byte_slice_type_ = 0;
     std::unordered_set<const TypeDecl *> scalar_types_;
-    std::unordered_map<std::string, std::size_t> generic_parameter_counts_;
     std::vector<std::unordered_map<std::string, ImportedSymbol>> imported_symbols_;
-    std::vector<std::unordered_map<std::string, std::string>> module_aliases_;
+    std::vector<std::unordered_map<std::string, ModuleId>> module_aliases_;
     std::size_t main_count_ = 0;
     std::size_t main_file_ = 0;
     std::size_t current_file_ = 0;
     const FuncDecl *current_function_ = nullptr;
     std::vector<std::unordered_map<std::string, LocalBinding>> scopes_;
     std::vector<std::shared_ptr<HandlerScope>> handler_scopes_;
-    std::vector<std::pair<const CheckedHandlerScope *, std::string>> disabled_handlers_;
+    std::vector<std::pair<const CheckedHandlerScope *, TypeId>> disabled_handlers_;
     std::optional<HIRType> handler_result_type_;
     std::optional<HIRType> resume_argument_type_;
     bool inferring_handler_result_ = false;
@@ -413,12 +458,12 @@ private:
     std::size_t loop_depth_ = 0;
     std::size_t expression_depth_ = 0;
     std::unordered_map<const Expr *, TypeId> solved_expression_types_;
+    std::unordered_map<const Expr *, SelectorResolution> selector_resolutions_;
     std::unordered_map<const Expr *, std::vector<GenericArgument>> solved_call_arguments_;
     std::unordered_map<const Expr *, std::vector<GenericArgument>> solved_method_arguments_;
     SourceSpan active_span_;
-    std::unordered_map<const FuncDecl *, std::unordered_set<std::string>> direct_effects_;
-    std::unordered_map<const FuncDecl *, std::unordered_set<std::string>> inferred_effects_;
-    std::unordered_map<std::string, TypeId> effect_types_;
+    std::unordered_map<const FuncDecl *, std::unordered_set<TypeId>> direct_effects_;
+    std::unordered_map<const FuncDecl *, std::unordered_set<TypeId>> inferred_effects_;
     std::vector<HandlerSelection> handler_checks_;
     CheckedExpressions facts_;
     GenericBindings effect_arguments_;

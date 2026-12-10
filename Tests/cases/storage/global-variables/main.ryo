@@ -1,0 +1,47 @@
+import "std/testing";
+
+type Vector struct { x f32, y f32 }
+var lean = Vector{x: 0, y: 0};
+var count i32;
+var empty []i32;
+var absent *i32;
+var zero Vector;
+private var calls = 0;
+var initial = make_initial();
+var forward = later + 1;
+var later = 40;
+var values [_]i32 = [3]i32{1, 2, 3};
+var pointer = &count;
+
+func make_initial() i32 { calls += 1; return 7; }
+func bump() { count += 1; lean.x = 2; values[1] = 8; }
+func identity[T](value T) T { return value; }
+var generic = identity(13);
+var nested = 0;
+func scoped() i32 {
+    if true { nested = 3; }
+    { nested += 1; }
+    return nested;
+}
+
+test "global storage and initialization" {
+    testing.expect_eq(count, 0);
+    testing.expect_eq(empty.len, 0);
+    testing.expect(absent == nil);
+    testing.expect_eq(zero.x, 0);
+    testing.expect_eq(initial, 7);
+    testing.expect_eq(calls, 1);
+    testing.expect_eq(forward, 41);
+    testing.expect_eq(generic, 13);
+    bump();
+    testing.expect_eq(count, 1);
+    testing.expect_eq(*pointer, 1);
+    testing.expect_eq(lean.x, 2);
+    testing.expect_eq(values[1], 8);
+    var copy = lean;
+    copy.x = 99;
+    testing.expect_eq(lean.x, 2);
+    testing.expect_eq(scoped(), 4);
+    var count = 10;
+    testing.expect_eq(count, 10);
+}

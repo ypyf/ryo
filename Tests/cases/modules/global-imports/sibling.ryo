@@ -1,0 +1,2 @@
+import "state";
+func sibling() i32 { return state.value; }

@@ -289,17 +289,11 @@ private:
                 return false;
             }
         }
-        if (at("const")) {
-            if (external_decl) {
-                report("const declarations cannot be extern");
+        if (at("var") || at("const")) {
+            auto declaration = parse_binding(is_private);
+            if (!declaration)
                 return false;
-            }
-            auto statement = parse_statement();
-            if (!statement)
-                return false;
-            auto &binding = **statement;
-            source.declarations.push_back(TopDecl { ConstDecl { is_private, std::move(binding.name),
-                std::move(binding.declared_type), std::move(binding.expression), binding.span } });
+            source.declarations.push_back(TopDecl { std::move(*declaration) });
             return true;
         }
         if (at("type")) {
@@ -435,7 +429,7 @@ private:
             source.effect_implementations.push_back(std::move(owner));
             return true;
         }
-        report("expected type, func, instance, effect, or test declaration");
+        report("expected type, func, var, const, instance, effect, or test declaration");
         return false;
     }
 
@@ -977,7 +971,8 @@ private:
             auto member = take_name(true);
             if (!member.has_value())
                 return std::nullopt;
-            type.name += "." + *member;
+            type.qualifier = std::move(type.name);
+            type.name = std::move(*member);
         }
         if (consume("[")) {
             while (!at("]") && !at_end()) {
@@ -1084,7 +1079,7 @@ private:
             const bool omitted_length = consume("_");
             if (omitted_length && !allow_omitted_length) {
                 report("inferred array length is only allowed in array literals and initialized "
-                       "local declarations");
+                       "variable declarations");
                 return std::nullopt;
             }
             ExprPtr length;
@@ -1166,6 +1161,45 @@ private:
             return std::nullopt;
         }
         return statements;
+    }
+
+    std::optional<VarDecl> parse_binding(bool is_private = false)
+    {
+        const auto start = current();
+        const auto kind = consume("const") ? VarDecl::Kind::Const : VarDecl::Kind::Var;
+        if (kind == VarDecl::Kind::Var)
+            consume("var");
+        auto name = take_name(true);
+        if (!name)
+            return std::nullopt;
+        VarDecl declaration;
+        declaration.kind = kind;
+        declaration.is_private = is_private;
+        declaration.name = std::move(*name);
+        if (!at("=")) {
+            auto type = parse_type(true);
+            if (!type)
+                return std::nullopt;
+            declaration.declared_type = std::move(*type);
+        }
+        if (consume("=")) {
+            declaration.expression = parse_expression();
+            if (!declaration.expression)
+                return std::nullopt;
+        } else if (declaration.declared_type && declaration.declared_type->omitted_array_length) {
+            report("inferred array length requires an initializer");
+            return std::nullopt;
+        }
+        if (kind == VarDecl::Kind::Const) {
+            if (!declaration.expression) {
+                report("const declaration requires an initializer");
+                return std::nullopt;
+            }
+        }
+        if (!expect(";"))
+            return std::nullopt;
+        declaration.span = span_from(start);
+        return declaration;
     }
 
     std::optional<StmtPtr> parse_statement()
@@ -1260,58 +1294,28 @@ private:
             return statement;
         }
         if (at("var") || at("const")) {
-            const auto start = current();
-            const bool constant = consume("const");
-            if (!constant)
-                consume("var");
-            auto name = take_name(true);
-            if (!name.has_value()) {
+            auto declaration = parse_binding();
+            if (!declaration)
                 return std::nullopt;
-            }
             auto statement = std::make_unique<Stmt>();
-            statement->kind = constant ? Stmt::Kind::Const : Stmt::Kind::Local;
-            statement->name = std::move(*name);
-            if (consume("=")) {
-                statement->expression = parse_expression();
-                if (!statement->expression) {
-                    return std::nullopt;
-                }
-            } else {
-                auto type = parse_type(true);
-                if (!type.has_value())
-                    return std::nullopt;
-                statement->declared_type = std::move(*type);
-                if (consume("=")) {
-                    statement->expression = parse_expression();
-                    if (!statement->expression)
-                        return std::nullopt;
-                } else if (statement->declared_type->omitted_array_length) {
-                    report("inferred array length requires an initializer");
-                    return std::nullopt;
-                }
-            }
-            if (constant && !statement->expression) {
-                report("const declaration requires an initializer");
-                return std::nullopt;
-            }
-            if (!expect(";")) {
-                return std::nullopt;
-            }
-            statement->span = span_from(start);
+            statement->kind = Stmt::Kind::Declaration;
+            statement->span = declaration->span;
+            statement->declaration = std::move(*declaration);
             return statement;
         }
         if (is_value_name_token(current()) && at_next(":=")) {
             const auto start = current();
-            auto name = take_name(true);
+            VarDecl declaration;
+            declaration.name = *take_name(true);
             consume(":=");
-            auto statement = std::make_unique<Stmt>();
-            statement->kind = Stmt::Kind::Local;
-            statement->name = std::move(*name);
-            statement->expression = parse_expression();
-            if (!statement->expression || !expect(";")) {
+            declaration.expression = parse_expression();
+            if (!declaration.expression || !expect(";"))
                 return std::nullopt;
-            }
-            statement->span = span_from(start);
+            declaration.span = span_from(start);
+            auto statement = std::make_unique<Stmt>();
+            statement->kind = Stmt::Kind::Declaration;
+            statement->span = declaration.span;
+            statement->declaration = std::move(declaration);
             return statement;
         }
 
@@ -1453,7 +1457,8 @@ private:
             if (!member.has_value())
                 return std::nullopt;
             if (at("[") || at(".")) {
-                type.name += "." + *member;
+                type.qualifier = std::move(type.name);
+                type.name = std::move(*member);
                 if (consume("[")) {
                     while (!at("]") && !at_end()) {
                         auto argument = parse_generic_argument();
@@ -1614,13 +1619,16 @@ private:
                 if (at("{") && !parsing_condition_) {
                     const auto &base = expression->reference();
                     std::string name;
+                    std::optional<std::string> qualifier;
                     if (base.kind == Expr::Kind::Name)
                         name = base.value;
                     else if (base.kind == Expr::Kind::Selector && base.children.size() == 1
-                        && base.children.front()->kind == Expr::Kind::Name)
-                        name = base.children.front()->value + "." + base.value;
+                        && base.children.front()->kind == Expr::Kind::Name) {
+                        qualifier = base.children.front()->value;
+                        name = base.value;
+                    }
                     if (!name.empty()) {
-                        auto literal = parse_struct_literal(std::move(name));
+                        auto literal = parse_struct_literal(std::move(name), std::move(qualifier));
                         if (!literal)
                             return nullptr;
                         literal->generic_arguments = std::move(expression->generic_arguments);
@@ -1822,6 +1830,7 @@ private:
         if (is_expression_name_token(current())) {
             const auto start = current();
             auto name = current().lexeme;
+            std::optional<std::string> qualifier;
             ++position_;
             const auto starts_struct_literal = [&](std::size_t brace_offset) {
                 if (!parsing_condition_)
@@ -1838,11 +1847,12 @@ private:
             if (at(".") && lookahead(1).kind == TokenKind::Identifier && lookahead(2).lexeme == "{"
                 && starts_struct_literal(2)) {
                 consume(".");
-                name += "." + current().lexeme;
+                qualifier = std::move(name);
+                name = current().lexeme;
                 ++position_;
             }
             if (at("{") && starts_struct_literal(0)) {
-                auto expression = parse_struct_literal(std::move(name));
+                auto expression = parse_struct_literal(std::move(name), std::move(qualifier));
                 if (expression)
                     expression->span = span_from(start);
                 return expression;
@@ -1857,12 +1867,13 @@ private:
         return nullptr;
     }
 
-    ExprPtr parse_struct_literal(std::string name)
+    ExprPtr parse_struct_literal(std::string name, std::optional<std::string> qualifier = { })
     {
         const auto start = current();
         auto expression = std::make_unique<Expr>();
         expression->kind = Expr::Kind::StructLiteral;
         expression->value = std::move(name);
+        expression->qualifier = std::move(qualifier);
         if (!expect("{")) {
             return nullptr;
         }

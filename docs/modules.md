@@ -321,18 +321,22 @@ equal nodes are merged. All files in a dependency node are parsed and checked
 together. A module has one shared
 top-level declaration namespace across its files. Top-level declaration
 names follow the language-wide collision rules: types, aliases, effects,
-interfaces, functions, and `const` bindings share one namespace and cannot be
-defined more than once under the same name. Methods, fields, and enum variants belong to their containing
-declarations, not the module-level namespace.
+interfaces, functions, `var` declarations, and `const` bindings share one namespace
+and cannot be defined more than once under the same name. Methods, fields, and
+enum variants belong to their containing declarations, not the module-level
+namespace.
 
 All files are parsed and their declarations collected before cross-file or
 cross-module dependencies are checked. Declaration references therefore do
 not depend on source-file order. Module-level `const` initializers are evaluated
 at compile time under [Constants](constants.md#compile-time-value-bindings).
 Public `const` bindings support qualified and named imports, which preserve their
-constant values and typed or untyped status. The language defines no top-level
-runtime initializer, so module loading does not execute source declarations
-and has no runtime initialization order.
+constant values and typed or untyped status. Public `var` declarations also
+support both import forms; every reference denotes the original global storage
+location, so writes through either spelling are visible through the other.
+Module loading does not execute source declarations. Runtime initialization of
+module-level `var` declarations follows
+[Global variables](semantic.md#global-variables).
 
 Module dependencies are separate from symbol imports. The dependency graph has
 one node per resolved local module directory or canonical standard library

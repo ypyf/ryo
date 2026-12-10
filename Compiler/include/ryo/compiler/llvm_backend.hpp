@@ -153,6 +153,7 @@ private:
     void declare_runtime();
 
     void declare_program_entry();
+    void declare_global_initializer();
 
     Function *declare_function(const MirFunction &function);
 
@@ -251,6 +252,7 @@ private:
     std::unordered_map<TypeId, Type *> value_types_;
 
     std::unordered_map<TypeId, Type *> storage_types_;
+    std::unordered_map<DeclarationId, llvm::GlobalVariable *> globals_;
 
     std::unordered_map<TypeId, EnumLayout> enum_layouts_;
 

@@ -1,0 +1,5 @@
+var value = 12;
+private var delta = 1;
+func read() i32 { return value; }
+func bump() { value += delta; }
+func address() *i32 { return &value; }

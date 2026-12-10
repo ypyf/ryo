@@ -2,7 +2,9 @@
 
 This document defines Ryo undefined behavior, compiler handling, and LLVM
 optimization constraints. The language has no assembly, reflection, concurrent
-tasks, channels, globals, arrays, maps, or closures. Pointer and slice semantics
+tasks, channels, maps, or closures. Global storage and initialization are defined
+in [Global variables](semantic.md#global-variables), and fixed arrays in
+[Fixed-Size Arrays](fixed-arrays.md). Pointer and slice semantics
 are defined in [Pointers and Slices](pointers-and-slices.md); native symbol
 declarations are defined in [External Functions](external-functions.md).
 

@@ -1,0 +1,15 @@
+import "std/ffi";
+import "std/testing";
+
+func runtime_integer() i32 { return 1; }
+func runtime_float() f32 { return 1.5; }
+
+test "qualified FFI scalar conversions accept runtime values" {
+    character := ffi.c_char(runtime_integer());
+    single := ffi.c_float(runtime_float());
+
+    testing.expect_eq(1, i32(character));
+    testing.expect_eq(f32(1.5), single);
+}
+
+// RUN: test

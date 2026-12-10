@@ -1,0 +1,8 @@
+test "typed constants remain immutable" {
+    const value = u8(1);
+    value = 2;
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "assignment target is read-only"

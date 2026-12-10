@@ -240,7 +240,8 @@ private:
             return found->second;
         auto function = get(source);
         function.name += "$providers";
-        function.is_entry = function.is_test_entry = function.is_test_body = false;
+        function.is_entry = function.is_initializer = function.is_test_entry = function.is_test_body
+            = false;
         function.effect_bounds.clear();
         const auto id = append(MirFunction { });
         specialized_[key] = id;
@@ -516,7 +517,8 @@ private:
         std::unordered_set<FunctionId> live;
         std::vector<FunctionId> pending;
         for (const auto &function : program_.functions)
-            if (function.is_entry || function.is_test_entry || function.export_symbol)
+            if (function.is_entry || function.is_initializer || function.is_test_entry
+                || function.export_symbol)
                 pending.push_back(function.id);
         while (!pending.empty()) {
             const auto id = pending.back();

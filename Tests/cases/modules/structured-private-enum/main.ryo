@@ -1,0 +1,11 @@
+import "data" as d;
+
+test "enum alias visibility uses the selected owner" {
+    d.Hidden[i32].None;
+    d.Hidden[i32].Some(1);
+}
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 2
+// STDERR-CONTAINS: "private type cannot be referenced from another module"
