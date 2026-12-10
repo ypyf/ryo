@@ -846,6 +846,9 @@ boundaries permit the lossless conversions defined in [Primitive Types](primitiv
 Floating-point widening follows [Floating-Point Types](floating-point.md#conversions).
 Typed integers and floating-point values require explicit conversion between
 the two families, even when every source value would fit the destination.
+An explicit conversion from `bool` to an integer primitive is permitted and
+maps `false` to zero and `true` to one. This conversion is not implicit;
+integer-to-`bool` conversion is invalid.
 Composite types match their constituent types by equivalence; widening a
 numeric element does not convert an entire array, slice, pointer, tuple,
 anonymous structure, or generic instance to a different element type. Distinct

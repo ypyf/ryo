@@ -2449,9 +2449,12 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         auto *input = operand(0);
         auto *target = argument_type(instruction.type);
         if (input->getType()->isIntegerTy() && target->isIntegerTy()) {
-            result = builder_.CreateIntCast(input, target,
-                source != nullptr && source->layout.has_value()
-                    && source->layout->scalar_signed.value_or(false));
+            if (source != nullptr && source->layout.has_value() && source->layout->scalar_boolean)
+                result = builder_.CreateZExtOrTrunc(input, target);
+            else
+                result = builder_.CreateIntCast(input, target,
+                    source != nullptr && source->layout.has_value()
+                        && source->layout->scalar_signed.value_or(false));
         } else if (input->getType()->isIntegerTy() && target->isFP128Ty()) {
             const bool is_signed = source != nullptr && source->layout.has_value()
                 && source->layout->scalar_signed.value_or(false);

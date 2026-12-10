@@ -179,3 +179,22 @@ test "explicit integer conversions wrap constants to the target width" {
     testing.expect_eq(-1, i8(255));
     testing.expect_eq(0, u64(0x10000000000000000));
 }
+
+test "explicit Boolean conversions materialize zero or one" {
+    testing.expect_eq(0, i32(false));
+    testing.expect_eq(1, i32(true));
+
+    const enabled = true;
+    testing.expect_eq(1, i64(enabled));
+
+    var flag = true;
+    testing.expect_eq(1, i8(flag));
+    testing.expect_eq(0, usize(false));
+}
+
+func convert_boolean(value bool) i32 { return i32(value); }
+
+test "explicit Boolean conversion handles runtime values" {
+    testing.expect_eq(0, convert_boolean(false));
+    testing.expect_eq(1, convert_boolean(true));
+}

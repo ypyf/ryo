@@ -488,9 +488,10 @@ other origins as related locations. Shared failure diagnostics distinguish an
 undefined type computation from a valid type that fails an operator requirement.
 
 Type checking records each accepted implicit conversion's source and target
-types. HIR construction materializes integer conversions as `Convert` and
-array-pointer conversions as `ArrayToSlice`. Binary operations consume operands
-of their checked common type; shifts retain independent operand types.
+types. HIR construction materializes scalar conversions, including explicit
+Boolean-to-integer conversion, as `Convert`, and array-pointer conversions as
+`ArrayToSlice`. Binary operations consume operands of their checked common
+type; shifts retain independent operand types.
 Monomorphization substitutes types in both conversions and operations. Concrete
 verification requires resolved common types and satisfied conversion
 requirements before LLVM lowering consumes these operations.
