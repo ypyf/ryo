@@ -137,6 +137,12 @@ zero-extended. When `N < M`, the high bits are discarded. The resulting bit
 pattern is interpreted using the target's signedness. An explicit conversion performs no
 runtime range check.
 
+An explicit conversion from `bool` to any integer primitive is also permitted.
+It materializes `false` as integer zero and `true` as integer one. This is a
+one-way explicit conversion: it is not an implicit conversion, and integer to
+`bool` conversion remains invalid. The resulting integer then follows the
+target type's ordinary width and signedness rules.
+
 An explicit conversion is never used to resolve an otherwise conflicting
 operator or call constraint. It changes the type of the converted expression
 at the conversion site; the resulting value must then satisfy the surrounding
@@ -157,8 +163,9 @@ Primitive semantics include:
 The language values of `bool` are exactly `false` and `true`. Their memory
 encodings are byte `0` and byte `1`. Integer values are not implicitly or
 explicitly convertible to `bool`; use a comparison such as `x != 0` when a
-Boolean condition is intended. `bool` values are produced by Boolean literals,
-comparisons, `!`, `&&`, and `||`.
+Boolean condition is intended. A `bool` may be explicitly converted to an
+integer, with `false` becoming `0` and `true` becoming `1`. `bool` values are
+produced by Boolean literals, comparisons, `!`, `&&`, and `||`.
 
 Boolean operators accept only `bool` operands. `&&` and `||` short-circuit,
 and `==` and `!=` compare Boolean values. Every Boolean operator produces a

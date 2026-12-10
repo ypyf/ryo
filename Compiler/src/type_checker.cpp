@@ -616,7 +616,8 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
         const auto value = operand_constant(*expression.children[1]);
         if (!value
             || (value->category() != ConstantExpression::Category::Integer
-                && value->category() != ConstantExpression::Category::Floating))
+                && value->category() != ConstantExpression::Category::Floating
+                && !(target && value->category() == ConstantExpression::Category::Boolean)))
             return std::nullopt;
         check_constant_type(type, file);
         auto result = ConstantExpression::unary(ScalarOperator::None, *value);
@@ -7113,8 +7114,17 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
         } else {
             const auto actual = infer_expression(
                 *arguments.front(), target_underlying.has_value() ? &*target_underlying : nullptr);
+            const auto explicit_scalar_conversion
+                = [&](const HIRType &source, const HIRType &destination) {
+                      if (is_numeric_type(source) && is_numeric_type(destination))
+                          return true;
+                      // Booleans have a distinct type domain and never participate in
+                      // implicit numeric conversions. An explicit conversion materializes
+                      // false as zero and true as one.
+                      return is_scalar_value(source, bool_type_) && is_integer_type(destination);
+                  };
             if (actual.has_value() && actual->kind != HIRType::Kind::Never
-                && !(is_numeric_type(*actual) && is_numeric_type(target))
+                && !explicit_scalar_conversion(*actual, target)
                 && scalar_family(*actual) != scalar_family(target)
                 && !(target_underlying.has_value()
                     && type_table_.implicitly_convertible(

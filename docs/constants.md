@@ -311,7 +311,7 @@ constants participate in the constant concatenation and equality rules below.
 
 The compile-time constant sources are integer, floating-point, character, Boolean, and string
 literals; references to `const` bindings; integer and Boolean generic value parameters;
-the operators listed below over constant operands; explicit numeric conversions
+the operators listed below over constant operands; explicit scalar conversions
 of constants; typed aggregate construction; constant field selection and
 constant-index projection; `sizeof(T)`; `alignof(T)`; and `.len` on a
 fixed-size array. This list is exhaustive. Generic
@@ -553,6 +553,13 @@ value. `var b u8 = a` is not an untyped-constant conversion. In `u8(256)`, the
 explicit conversion applies the target-width conversion semantics, whereas
 `var c u8 = 256` is rejected because contextual initialization requires
 representability.
+
+An explicit conversion from a Boolean constant to an integer produces the
+integer constant `0` for `false` or `1` for `true`, with the target integer
+type. For example, `i32(false)` is the typed integer constant `0` and
+`u8(true)` is the typed integer constant `1`. This conversion is explicit;
+Boolean values do not implicitly convert to integers, and integers do not
+convert to Booleans.
 
 ## C string expressions
 

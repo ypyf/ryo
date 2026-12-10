@@ -174,6 +174,11 @@ std::optional<CompileTimeValue> evaluate(const ConstantExpression &expression)
                 return *integer;
             return std::nullopt;
         }
+        if (const auto *boolean = std::get_if<bool>(&*left); boolean && expression.integer_type) {
+            if (expression.kind != ConstantExpression::Kind::Convert)
+                return std::nullopt;
+            return BigInt(*boolean ? 1 : 0);
+        }
     }
     const auto normalize
         = [&](std::optional<CompileTimeValue> value) -> std::optional<CompileTimeValue> {

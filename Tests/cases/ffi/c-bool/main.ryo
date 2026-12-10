@@ -36,6 +36,8 @@ test "C bool uses one-byte storage and the C scalar ABI" {
     testing.expect(toggle(false) && !toggle(true));
     testing.expect(c_bool_toggle(false));
     testing.expect(!c_bool_toggle(true));
+    testing.expect_eq(1, i32(c_bool_toggle(false)));
+    testing.expect_eq(0, i32(c_bool_toggle(true)));
     testing.expect(call_ryo_bool());
     testing.expect_eq(sizeof(BoolRecord), c_bool_layout_size());
     value := c_bool_record(BoolRecord{flag: true, marker: 7});
