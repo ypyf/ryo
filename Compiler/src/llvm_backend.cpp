@@ -3,6 +3,7 @@
 #include <llvm/ADT/APFloat.h>
 #include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/FileSystem.h>
+#include <llvm/Transforms/Utils/ModuleUtils.h>
 
 #include <algorithm>
 #include <cassert>
@@ -89,6 +90,15 @@ LlvmBackendResult LlvmBackend::lower()
         return result_;
     initialize_effect_dispatch();
     declare_runtime();
+    for (const auto &declaration : program_.declarations) {
+        if (declaration.kind != MirDeclarationKind::Global)
+            continue;
+        auto *type = slot_value_type(MirSlot { .type = declaration.type });
+        auto *global = new GlobalVariable(module_, type, false, GlobalValue::InternalLinkage,
+            Constant::getNullValue(type),
+            "ryo.global." + std::to_string(declaration.id) + "." + declaration.name);
+        globals_.emplace(declaration.id, global);
+    }
     for (const auto &function : program_.functions) {
         declare_function(function);
     }
@@ -108,6 +118,7 @@ LlvmBackendResult LlvmBackend::lower()
     for (const auto &function : program_.functions)
         if (function.has_continuation)
             lower_continuation(function);
+    declare_global_initializer();
     declare_program_entry();
 
     std::string verification;
@@ -1023,6 +1034,29 @@ void LlvmBackend::declare_runtime()
     dyn_cast<Function>(write.getCallee())->addFnAttr(Attribute::NoUnwind);
 }
 
+void LlvmBackend::declare_global_initializer()
+{
+    const auto found = std::ranges::find_if(
+        program_.functions, [](const MirFunction &function) { return function.is_initializer; });
+    if (found == program_.functions.end())
+        return;
+    auto *signature = FunctionType::get(Type::getVoidTy(context_), { }, false);
+    auto *wrapper
+        = Function::Create(signature, GlobalValue::InternalLinkage, "ryo.initialize", module_);
+    IRBuilder<> builder(BasicBlock::Create(context_, "entry", wrapper));
+    auto *pointer = PointerType::getUnqual(context_);
+    auto *status_type = StructType::get(Type::getInt1Ty(context_), pointer);
+    auto *status = builder.CreateAlloca(status_type);
+    builder.CreateStore(Constant::getNullValue(status_type), status);
+    auto *null = ConstantPointerNull::get(pointer);
+    std::vector<Value *> arguments { null, null, null, null, status };
+    if (function_abis_.at(found->id).caller_metadata)
+        arguments.push_back(null);
+    builder.CreateCall(functions_.at(found->id), arguments);
+    builder.CreateRetVoid();
+    appendToGlobalCtors(module_, wrapper, 65535);
+}
+
 void LlvmBackend::declare_program_entry()
 {
     if (program_.test_mode) {
@@ -1561,6 +1595,10 @@ void LlvmBackend::create_slots(const MirFunction &function)
     for (const auto &slot : function.slots) {
         if (slot.root_kind == LocationRootKind::Indirect || !slot.projections.empty())
             continue;
+        if (slot.root_kind == LocationRootKind::Global) {
+            slots_[slot.id] = globals_.at(slot.root_declaration);
+            continue;
+        }
         builder_.SetInsertPoint(
             &current_function_->getEntryBlock(), current_function_->getEntryBlock().begin());
         auto *slot_type

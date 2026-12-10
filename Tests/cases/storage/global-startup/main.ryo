@@ -1,0 +1,15 @@
+var count i32;
+var value = initialize();
+func initialize() i32 { count += 1; return 42; }
+func main() {
+    if value != 42 || count != 1 { panic(); }
+    value = 5;
+    if value != 5 { panic(); }
+}
+// RUN: run --opt-level=0
+// RUN: run --opt-level=3
+// RUN: compile --emit=llvm-ir --opt-level=0
+// ARTIFACT-CONTAINS: "@llvm.global_ctors"
+// ARTIFACT-CONTAINS: "ryo.global."
+// RUN: compile --emit=llvm-ir --target=x86_64-pc-windows-msvc --opt-level=0
+// ARTIFACT-CONTAINS: "@llvm.global_ctors"

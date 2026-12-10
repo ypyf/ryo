@@ -1,0 +1,6 @@
+import { hidden } from "state";
+test {}
+// PROJECT: .
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "private symbol cannot be imported"

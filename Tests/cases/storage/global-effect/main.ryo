@@ -1,0 +1,7 @@
+type Input effect { read() i32; }
+func read() i32 { return Input.read(); }
+var value = read();
+test {}
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "exceeds uses bound"

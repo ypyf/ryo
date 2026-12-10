@@ -1,0 +1,5 @@
+var value i32 = true;
+test {}
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "global initializer type does not match"

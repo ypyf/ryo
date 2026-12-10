@@ -1,0 +1,6 @@
+import "state";
+test { var value = state.hidden; }
+// PROJECT: .
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "private global variable cannot be referenced from another module"

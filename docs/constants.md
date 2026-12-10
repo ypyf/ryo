@@ -76,7 +76,10 @@ For example, `100 + 1` is an untyped integer constant, `var a = 100 + 1`
 initializes an `i32` variable, and later reads of `a` produce `i32` values.
 Similarly, `var flag = true` and `var text = "hello"` create variables of type
 `bool` and `[]const u8`, not untyped constant bindings. Their storage and
-lifetime follow the ordinary rules for those types.
+lifetime follow the ordinary rules for those types. This distinction also
+applies at module level: `const` binds a compile-time value, while `var`
+creates [global storage](semantic.md#global-variables), even when initialized
+with a constant.
 
 ## Compile-time Value Bindings
 
@@ -117,11 +120,14 @@ const next = count + 1;      // untyped integer constant
 const large = 2147483648;    // no defaulting at the binding
 ```
 
-A `const` binding is a value, not an assignable or addressable location. It
-cannot be reassigned or addressed with `&`. A typed binding also remains a
-compile-time constant when referenced; its type is preserved. The declaration
-creates no runtime variable or initialization action. Byte constants follow
-the materialization rules below.
+A `const` binding cannot be reassigned. A typed binding has an immutable
+addressable location: `&binding` produces `*const T`, and addressable aggregate
+fields or array elements retain that read-only access. Repeated address-taking
+for one binding identifies the same object. Its ordinary value references
+remain compile-time constants with the selected type. An untyped binding has no
+concrete runtime type or location and cannot be addressed; use an explicit
+annotation or typed conversion when an address is needed. Byte constants
+follow the materialization rules below.
 
 Declarations may appear at module level or in statement blocks. Module-level
 bindings follow ordinary module visibility and import rules. References to
@@ -172,11 +178,11 @@ constants may materialize read-only static byte storage inside an aggregate.
 Typed null pointers and slices can be a separate explicit extension; they are
 not required for the product and constant design.
 
-A `const` binding has no addressable runtime location: `&RED` is invalid.
-`var color = RED` materializes an ordinary mutable value copy. The compiler may
-choose immediate values, read-only data, or copies without promising constant
-address identity. Pointer and slice members retain their own access and
-lifetime rules; `const` does not recursively freeze external storage.
+A typed aggregate `const` has an immutable backing location when addressed;
+`&RED` has type `*const Color`, and `&RED.r` has type `*const u8`. An untyped
+aggregate binding has no such location. `var color = RED` materializes an
+ordinary mutable value copy. Pointer and slice members retain their own access
+and lifetime rules; `const` does not recursively freeze external storage.
 
 Aggregate constants do not automatically become legal generic value arguments.
 Keep the existing integer and Boolean parameter domain. Projections such as
@@ -502,8 +508,8 @@ does not search for a wider format when the value overflows `f64`.
 var a = "aaa"; // no target type supplied; defaults to []const u8
 ```
 
-Defaulting applies to inferred local declarations and otherwise unconstrained
-generic call arguments. With `func identity[T](value T) T`, `identity(10)`
+Defaulting applies to inferred local and module-level `var` declarations and
+otherwise unconstrained generic call arguments. With `func identity[T](value T) T`, `identity(10)`
 infers `T = i32`, `identity(0.5)` infers `T = f64`, `identity(true)` infers `T = bool`, and `identity("hello")`
 infers `T = []const u8`. A function call produces its declared typed result,
 not an untyped constant. `var x = expression` and `x := expression` use the same rules.

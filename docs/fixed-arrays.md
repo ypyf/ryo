@@ -54,7 +54,7 @@ temporary lifetime defined in [Pointers and Slices](pointers-and-slices.md).
 This permits the pointer-to-array-to-slice conversion without copying the
 array.
 
-A local declaration may infer its array length from an initializer by writing
+A local or module-level variable declaration may infer its array length by writing
 `var x [_]T = initializer`. The initializer must have a fixed-array type with
 element type `T`; its length becomes the declared type's length. This supports
 both a concrete initializer such as `[3]T{...}` and an initializer whose array
@@ -64,8 +64,8 @@ declaration is ill-typed. The marker is invalid without an initializer because
 there is no value from which to determine the length. This is direct length
 matching; the compiler does not solve an arithmetic equation backward.
 
-The inferred-length form is limited to array literals and initialized local
-`var` declarations. Array types in fields, parameters, results, generic
+The inferred-length form is limited to array literals and initialized `var`
+declarations. Array types in fields, parameters, results, generic
 arguments, aliases, and other type positions require an explicit length.
 
 Array values are copied by value. Each copy owns its own element storage and

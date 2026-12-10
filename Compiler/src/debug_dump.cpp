@@ -152,7 +152,8 @@ std::string slot_text(const MirSlot &slot)
     if (slot.root_kind == LocationRootKind::Indirect && slot.pointer_value.has_value())
         out << "indirect(%" << *slot.pointer_value << ")";
     else
-        out << "root#" << slot.root_declaration;
+        out << (slot.root_kind == LocationRootKind::Global ? "global#" : "root#")
+            << slot.root_declaration;
     for (const auto &projection : slot.projections) {
         out << (projection.kind == LocationProjection::Kind::Field         ? ".field#"
                 : projection.kind == LocationProjection::Kind::EnumPayload ? ".payload#"

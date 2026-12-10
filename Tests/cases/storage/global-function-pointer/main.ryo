@@ -1,0 +1,4 @@
+import "std/testing";
+export "C" func increment(value i32) i32 { return value + 1; }
+var callback = increment;
+test { testing.expect_eq(callback(41), 42); }

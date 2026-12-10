@@ -1,0 +1,13 @@
+import "data" as d;
+
+func runtime_value() i32 { return 1; }
+
+test "private named types cannot be used as conversions" {
+    d.Secret(runtime_value());
+}
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "private type cannot be referenced from another module"
+// PROJECT: .

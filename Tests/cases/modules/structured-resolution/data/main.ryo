@@ -1,0 +1,10 @@
+type Box[T] struct { value T }
+type Choice[T] enum { Some(T), None }
+type Alias[T] = Choice[T];
+type Fixed = Choice[i32];
+type Pair[A, B] enum { First(A), Second(B), Empty }
+type Reversed[A, B] = Pair[B, A];
+type Nested[T] = Alias[T];
+const answer i32 = 42;
+var values = [2]i32{7, 9};
+export "C" func next(value i32) i32 as "ryo_resolution_next" { return value + 1; }

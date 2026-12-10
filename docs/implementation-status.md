@@ -25,6 +25,12 @@ Repository test organization and execution are documented in
   Tests cover loop exits, nested handlers, resumption, interrupted cleanup,
   argument evaluation, and panic. Function-value calls remain subject to the
   compiler's ordinary indirect-call implementation coverage.
+- Module-level `var` declarations with inferred or explicit types, shared mutable
+  storage, address-taking, private visibility, and qualified or named imports.
+  Initializers support ordinary calls and handled effects. Regression coverage
+  includes startup, forward references, direct initialization cycles, aggregate
+  storage, and access across nested blocks and modules. Initialization semantics
+  are defined in [Global variables](semantic.md#global-variables).
 - Typed HIR construction and HIR verification.
 - MIR construction with CFG blocks, Slots, typed instructions, terminators, loop edges, switch edges, and source spans.
 - Compound assignment for arithmetic, bitwise, and shift operators, with one
@@ -77,8 +83,8 @@ Repository test organization and execution are documented in
   dependent compiler and test targets, so changed library sources do not require
   a separate CMake reconfiguration.
 
-Named imports bind public types, effects, functions, enum variants, and effect
-operations to their original symbols. Repeated import declarations contribute
+Named imports bind public types, effects, functions, variables, constants, enum
+variants, and effect operations to their original symbols. Repeated import declarations contribute
 independent local bindings while the compiler deduplicates module dependencies
 by resolved identity. Coverage includes repeated imports, aliases, mixed
 qualified and named imports, and direct member imports.

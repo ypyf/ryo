@@ -1,0 +1,8 @@
+func main() {
+    var value missing.i32;
+}
+
+// RUN: build
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "unknown type `missing.i32`"

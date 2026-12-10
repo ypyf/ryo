@@ -1,0 +1,13 @@
+import "left" as a;
+import "right" as b;
+
+func consume(value a.Value) {}
+
+test "equal spellings from different modules retain different identities" {
+    consume(b.Value{value: 1});
+}
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "argument 1 type mismatch"

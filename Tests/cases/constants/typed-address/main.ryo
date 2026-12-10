@@ -1,0 +1,27 @@
+import "std/testing";
+
+type Pair struct { value u8 }
+
+const top u8 = 31;
+const top_pair Pair = Pair{value: 37};
+
+test "typed constants have stable read-only addresses" {
+    const inferred = u8(17);
+    const annotated u8 = 23;
+    const pair Pair = Pair{value: 29};
+
+    first := &inferred;
+    second := &inferred;
+    testing.expect(first == second);
+    testing.expect_eq(17, *first);
+    testing.expect_eq(23, *&annotated);
+
+    field := &pair.value;
+    testing.expect(field == &pair.value);
+    testing.expect_eq(29, *field);
+
+    testing.expect(&top == &top);
+    testing.expect_eq(31, *&top);
+    testing.expect(&top_pair.value == &top_pair.value);
+    testing.expect_eq(37, *&top_pair.value);
+}

@@ -1,0 +1,16 @@
+import "std/testing";
+import "state";
+import { value as shared, bump } from "state";
+var startup = state.read();
+test "imports share global storage" {
+    testing.expect_eq(startup, 12);
+    testing.expect_eq(shared, 12);
+    bump();
+    testing.expect_eq(state.value, 13);
+    shared = 20;
+    testing.expect_eq(state.read(), 20);
+    *state.address() = 25;
+    testing.expect_eq(shared, 25);
+    testing.expect_eq(sibling(), 25);
+}
+// PROJECT: .

@@ -89,6 +89,7 @@ struct TypeExpr {
         Unit,
         Never,
     } kind = Kind::Named;
+    std::optional<std::string> qualifier;
     std::string name;
     std::shared_ptr<TypeExpr> element;
     std::vector<GenericArgumentSyntax> generic_arguments;
@@ -120,6 +121,7 @@ struct Expr {
         Resume,
     } kind = Kind::Name;
     std::string value; // String expressions contain decoded bytes; their span retains the spelling.
+    std::optional<std::string> qualifier; // Qualified structure literal type.
     bool c_string = false;
     SyntaxOperator syntax_operator = SyntaxOperator::None;
     std::optional<BigInt> integer_value;
@@ -157,10 +159,18 @@ struct SwitchCase {
     std::vector<StmtPtr> body;
 };
 
+struct VarDecl {
+    enum class Kind { Var, Const } kind = Kind::Var;
+    bool is_private = false;
+    std::string name;
+    std::optional<TypeExpr> declared_type;
+    ExprPtr expression;
+    SourceSpan span;
+};
+
 struct Stmt {
     enum class Kind {
-        Local,
-        Const,
+        Declaration,
         Assignment,
         Expression,
         Defer,
@@ -172,9 +182,8 @@ struct Stmt {
         Continue,
         Return,
     } kind = Kind::Expression;
-    std::string name;
+    std::optional<VarDecl> declaration;
     SyntaxOperator assignment_operator = SyntaxOperator::Assign;
-    std::optional<TypeExpr> declared_type;
     ExprPtr expression;
     std::optional<EnumPattern> pattern;
     ExprPtr second_expression;
@@ -310,16 +319,8 @@ struct ImportDecl {
     SourceSpan span;
 };
 
-struct ConstDecl {
-    bool is_private = false;
-    std::string name;
-    std::optional<TypeExpr> declared_type;
-    ExprPtr expression;
-    SourceSpan span;
-};
-
 struct TopDecl {
-    std::variant<TypeDecl, FuncDecl, EffectDecl, ConstDecl> value;
+    std::variant<TypeDecl, FuncDecl, EffectDecl, VarDecl> value;
 };
 
 struct SourceFile {

@@ -230,6 +230,7 @@ public:
         mir_.has_receiver = function_.receiver.has_value();
         mir_.is_handler = function_.is_handler;
         mir_.is_entry = function_.is_entry;
+        mir_.is_initializer = function_.is_initializer;
         mir_.is_test_body = function_.is_test_body;
         mir_.is_test_entry = function_.is_test_entry;
         mir_.is_test_failure_handler = function_.is_test_failure_handler;
@@ -587,6 +588,19 @@ private:
                 const auto pointer = lower_expression(*path.root.pointer_value, false);
                 if (pointer.has_value()) {
                     current = indirect_slot(path.root_type, pointer->id);
+                }
+            } else if (path.root.kind == HIRLocationRoot::Kind::Global
+                && path.root.declaration.has_value()) {
+                const auto declaration = *path.root.declaration;
+                const auto found = slots_by_declaration_.find(declaration);
+                if (found != slots_by_declaration_.end())
+                    current = found->second;
+                else {
+                    current = make_slot(LocationRootKind::Global, declaration, path.root_type);
+                    mir_.slots[*current].scope = 0;
+                    mir_.slots[*current].scope_depth = 0;
+                    mir_.slots[*current].read_only = path.read_only;
+                    slots_by_declaration_.emplace(declaration, *current);
                 }
             } else if (path.root.kind == HIRLocationRoot::Kind::Temporary
                 && path.root.initializer.has_value()) {
@@ -1223,6 +1237,8 @@ private:
         if (statement.kind == HIRStatementKind::Local && statement.binding.has_value()) {
             const auto &binding = *statement.binding;
             const auto slot = make_slot(LocationRootKind::Local, binding.declaration, binding.type);
+            if (const auto *source = declaration(binding.declaration))
+                mir_.slots[slot].read_only = source->read_only;
             slots_by_declaration_.emplace(binding.declaration, slot);
             scopes_.back().push_back(slot);
             const auto initial = statement.expression.has_value()
@@ -1264,8 +1280,8 @@ private:
                 mir_.blocks[current_].instructions.back().scalar_operator
                     = statement.assignment_operator;
             }
-            emit(MirOpcode::Assign, mir_.slots[*destination].type, { }, { value->id }, { },
-                *destination, false);
+            emit(statement.is_initialization ? MirOpcode::Initialize : MirOpcode::Assign,
+                mir_.slots[*destination].type, { }, { value->id }, { }, *destination, false);
             return;
         }
         if (statement.kind == HIRStatementKind::Expression && statement.expression.has_value()) {
@@ -1468,6 +1484,7 @@ public:
             build_dispatch(dispatches_[i], static_cast<FunctionId>(symbols_.functions.size() + i));
         }
         facts_ = ordinary_facts;
+        build_global_initializer();
         program_.types.complete_instances();
         finalize_semantic_operands();
         program_.finalize_types();
@@ -1577,6 +1594,7 @@ private:
     HIRProgram program_;
     DeclarationId next_declaration_ = 0;
     std::unordered_map<const FuncDecl *, DeclarationId> function_declarations_;
+    std::unordered_map<const VarDecl *, DeclarationId> global_declarations_;
     std::unordered_map<const FuncDecl *, FunctionId> function_ids_;
     std::unordered_map<FunctionId, const FuncDecl *> function_sources_;
     std::unordered_map<const TypeDecl *, DeclarationId> type_declarations_;
@@ -1632,7 +1650,9 @@ private:
             if (declaration == nullptr || declaration->kind == HIRDeclarationKind::Field
                 || declaration->kind == HIRDeclarationKind::Variant)
                 return std::nullopt;
-            HIRLocationRoot::Kind root = HIRLocationRoot::Kind::Local;
+            HIRLocationRoot::Kind root = declaration->kind == HIRDeclarationKind::Global
+                ? HIRLocationRoot::Kind::Global
+                : HIRLocationRoot::Kind::Local;
             if (declaration->kind == HIRDeclarationKind::Parameter) {
                 root = HIRLocationRoot::Kind::Parameter;
                 for (const auto &function : program_.functions) {
@@ -1646,6 +1666,7 @@ private:
             expression.location = HIRLocationPath { HIRLocationRoot { root, declaration->id,
                                                         std::nullopt, std::nullopt },
                 { }, declaration->type, declaration->type };
+            expression.location->read_only = declaration->read_only;
             return expression.location;
         }
         if (expression.kind == HIRExpressionKind::Dereference && expression.operand.has_value()) {
@@ -1694,12 +1715,13 @@ private:
     }
 
     DeclarationId add_declaration(HIRDeclarationKind kind, std::string name, TypeId type,
-        std::optional<DeclarationId> parent = std::nullopt, SourceSpan span = { })
+        std::optional<DeclarationId> parent = std::nullopt, SourceSpan span = { },
+        bool read_only = false)
     {
         const auto id = next_declaration_++;
         span.file_index = current_file_;
         program_.declarations.push_back(
-            { id, kind, std::move(name), current_file_, parent, type, span });
+            { id, kind, std::move(name), current_file_, parent, type, span, read_only });
         return id;
     }
 
@@ -1715,7 +1737,17 @@ private:
         for (std::size_t file = 0; file < files_.size(); ++file) {
             current_file_ = file;
             for (const auto &top : files_[file].declarations) {
-                if (const auto *type = std::get_if<TypeDecl>(&top.value)) {
+                if (const auto *global = std::get_if<VarDecl>(&top.value); global
+                    && (global->kind == VarDecl::Kind::Var
+                        || facts_->constant_binding_types.contains(global))) {
+                    const auto &binding = *global;
+                    const auto type = register_type(global->kind == VarDecl::Kind::Var
+                            ? facts_->global_types.at(global)
+                            : facts_->constant_binding_types.at(global));
+                    global_declarations_.emplace(global,
+                        add_declaration(HIRDeclarationKind::Global, binding.name, type,
+                            std::nullopt, binding.span, global->kind == VarDecl::Kind::Const));
+                } else if (const auto *type = std::get_if<TypeDecl>(&top.value)) {
                     HIRType declared_type;
                     declared_type.kind = HIRType::Kind::Named;
                     declared_type.name = type->name;
@@ -1828,6 +1860,87 @@ private:
         auto span = parameter.span;
         span.file_index = current_file_;
         return { declaration, parameter.name, type, span };
+    }
+
+    void build_global_initializer()
+    {
+        if (!facts_->global_initializer)
+            return;
+        HIRType unit;
+        unit.kind = HIRType::Kind::Unit;
+        HIRFunction function;
+        function.id = *facts_->global_initializer;
+        function.name = "__global_init";
+        function.is_initializer = true;
+        function.return_type = program_.types.intern(unit);
+        function.declaration = add_declaration(
+            HIRDeclarationKind::Function, function.name, function.return_type, std::nullopt, { });
+        current_function_declaration_ = function.declaration;
+        scopes_ = { { } };
+        for (std::size_t file = 0; file < files_.size(); ++file) {
+            current_file_ = file;
+            for (const auto &top : files_[file].declarations) {
+                const auto *source = std::get_if<VarDecl>(&top.value);
+                if (source == nullptr || source->kind != VarDecl::Kind::Const
+                    || !facts_->constant_binding_types.contains(source))
+                    continue;
+                const auto declaration = global_declarations_.at(source);
+                const auto *target = find_declaration(declaration);
+                HIRExpression location;
+                location.id = static_cast<NodeId>(program_.expressions.size());
+                location.kind = HIRExpressionKind::Read;
+                location.category = HIRValueCategory::Location;
+                location.type = target->type;
+                location.declaration = declaration;
+                location.span = target->span;
+                const auto left = location.id;
+                const auto type = location.type;
+                const auto span = location.span;
+                program_.expressions.push_back(std::move(location));
+                const auto right = build_constant_expression(
+                    facts_->constant_binding_values.at(source), type, source->span);
+                HIRStatement assignment;
+                assignment.id = static_cast<NodeId>(program_.statements.size());
+                assignment.kind = HIRStatementKind::Assignment;
+                assignment.is_initialization = true;
+                assignment.expression = left;
+                assignment.second_expression = right;
+                assignment.span = span;
+                function.body.push_back(assignment.id);
+                program_.statements.push_back(std::move(assignment));
+            }
+        }
+        for (const auto *global : facts_->global_initialization_order) {
+            const auto &source = *global;
+            if (!source.expression)
+                continue;
+            const auto declaration = global_declarations_.at(global);
+            const auto *target = find_declaration(declaration);
+            current_file_ = target->file_index;
+            HIRExpression location;
+            location.id = static_cast<NodeId>(program_.expressions.size());
+            location.kind = HIRExpressionKind::Read;
+            location.category = HIRValueCategory::Location;
+            location.type = target->type;
+            location.declaration = declaration;
+            location.span = target->span;
+            const auto left = location.id;
+            const auto type = location.type;
+            const auto span = location.span;
+            program_.expressions.push_back(std::move(location));
+            const auto right = build_expression(*source.expression, type);
+            HIRStatement assignment;
+            assignment.id = static_cast<NodeId>(program_.statements.size());
+            assignment.kind = HIRStatementKind::Assignment;
+            assignment.is_initialization = true;
+            assignment.expression = left;
+            assignment.second_expression = right;
+            assignment.span = span;
+            function.body.push_back(assignment.id);
+            program_.statements.push_back(std::move(assignment));
+        }
+        program_.functions.push_back(std::move(function));
+        scopes_.clear();
     }
 
     void build_function(const FuncDecl &function, FunctionId function_id, std::size_t file)
@@ -1978,20 +2091,23 @@ private:
         }
         std::vector<NodeId> result;
         for (const auto &source : statements) {
-            if (source->kind == Stmt::Kind::Const)
+            const bool materialized_const = source->declaration
+                && facts_->constant_binding_types.contains(&*source->declaration);
+            if (source->declaration && source->declaration->kind == VarDecl::Kind::Const
+                && !materialized_const)
                 continue;
             HIRStatement typed;
-            typed.kind = source->kind == Stmt::Kind::Local ? HIRStatementKind::Local
-                : source->kind == Stmt::Kind::Assignment   ? HIRStatementKind::Assignment
-                : source->kind == Stmt::Kind::Block        ? HIRStatementKind::Block
-                : source->kind == Stmt::Kind::Defer        ? HIRStatementKind::Defer
-                : source->kind == Stmt::Kind::Expression   ? HIRStatementKind::Expression
-                : source->kind == Stmt::Kind::If           ? HIRStatementKind::If
-                : source->kind == Stmt::Kind::While        ? HIRStatementKind::While
-                : source->kind == Stmt::Kind::Switch       ? HIRStatementKind::Switch
-                : source->kind == Stmt::Kind::Break        ? HIRStatementKind::Break
-                : source->kind == Stmt::Kind::Continue     ? HIRStatementKind::Continue
-                                                           : HIRStatementKind::Return;
+            typed.kind = source->kind == Stmt::Kind::Declaration ? HIRStatementKind::Local
+                : source->kind == Stmt::Kind::Assignment         ? HIRStatementKind::Assignment
+                : source->kind == Stmt::Kind::Block              ? HIRStatementKind::Block
+                : source->kind == Stmt::Kind::Defer              ? HIRStatementKind::Defer
+                : source->kind == Stmt::Kind::Expression         ? HIRStatementKind::Expression
+                : source->kind == Stmt::Kind::If                 ? HIRStatementKind::If
+                : source->kind == Stmt::Kind::While              ? HIRStatementKind::While
+                : source->kind == Stmt::Kind::Switch             ? HIRStatementKind::Switch
+                : source->kind == Stmt::Kind::Break              ? HIRStatementKind::Break
+                : source->kind == Stmt::Kind::Continue           ? HIRStatementKind::Continue
+                                                                 : HIRStatementKind::Return;
             if (source->pattern.has_value()) {
                 typed.kind = HIRStatementKind::Switch;
                 typed.is_if_case = true;
@@ -1999,16 +2115,23 @@ private:
             if (const auto operation = facts_->assignment_operators.find(source.get());
                 operation != facts_->assignment_operators.end())
                 typed.assignment_operator = operation->second;
-            typed.name = source->name;
+            const auto *variable = source->declaration ? &*source->declaration : nullptr;
+            const auto *expression
+                = variable ? variable->expression.get() : source->expression.get();
+            if (variable)
+                typed.name = variable->name;
             typed.span = source->span;
             typed.span.file_index = current_file_;
-            if (source->expression != nullptr) {
-                const auto expected
-                    = source->kind == Stmt::Kind::Local && source->declared_type.has_value()
+            if (variable && variable->kind == VarDecl::Kind::Const && materialized_const) {
+                const auto type = facts_->constant_binding_types.at(variable);
+                typed.expression = build_constant_expression(
+                    facts_->constant_binding_values.at(variable), type, source->span);
+            } else if (expression != nullptr) {
+                const auto expected = variable && variable->declared_type.has_value()
                     ? std::optional<TypeId> { register_type(
-                          facts_->checked_type_expressions.at(&*source->declared_type)) }
+                          facts_->checked_type_expressions.at(&*variable->declared_type)) }
                     : std::nullopt;
-                typed.expression = build_expression(*source->expression, expected);
+                typed.expression = build_expression(*expression, expected);
             }
             if (source->second_expression != nullptr) {
                 const auto expected = source->kind == Stmt::Kind::Assignment
@@ -2018,15 +2141,17 @@ private:
                     : std::nullopt;
                 typed.second_expression = build_expression(*source->second_expression, expected);
             }
-            if (source->kind == Stmt::Kind::Local
-                && (source->declared_type.has_value() || typed.expression.has_value())) {
-                const auto type = source->declared_type.has_value()
-                    ? register_type(facts_->checked_type_expressions.at(&*source->declared_type))
+            if (variable
+                && (materialized_const || variable->declared_type.has_value()
+                    || typed.expression.has_value())) {
+                const auto type = materialized_const ? facts_->constant_binding_types.at(variable)
+                    : variable->declared_type.has_value()
+                    ? register_type(facts_->checked_type_expressions.at(&*variable->declared_type))
                     : program_.expressions[*typed.expression].type;
-                const auto declaration = add_declaration(HIRDeclarationKind::Local, source->name,
-                    type, current_function_declaration_, source->span);
-                scopes_.back().insert_or_assign(source->name, declaration);
-                typed.binding = HIRParameter { declaration, source->name, type,
+                const auto declaration = add_declaration(HIRDeclarationKind::Local, variable->name,
+                    type, current_function_declaration_, source->span, materialized_const);
+                scopes_.back().insert_or_assign(variable->name, declaration);
+                typed.binding = HIRParameter { declaration, variable->name, type,
                     { current_file_, source->span.begin_offset, source->span.end_offset } };
             }
             if ((source->kind == Stmt::Kind::If || source->kind == Stmt::Kind::While
@@ -2178,6 +2303,41 @@ private:
             found != facts_->expression_categories.end()) {
             typed.category = found->second;
         }
+        if (resolution.global) {
+            typed.kind = HIRExpressionKind::Read;
+            typed.declaration = global_declarations_.at(resolution.global);
+            const auto conversion = facts_->implicit_conversions.find(&source);
+            if (conversion != facts_->implicit_conversions.end())
+                typed.type = facts_->implicit_conversion_sources.at(&source);
+            typed.id = static_cast<NodeId>(program_.expressions.size());
+            program_.expressions.push_back(std::move(typed));
+            const auto result = static_cast<NodeId>(program_.expressions.size() - 1);
+            return conversion == facts_->implicit_conversions.end()
+                ? result
+                : append_conversion(result, conversion->second);
+        }
+        if (resolution.constant_binding) {
+            std::optional<DeclarationId> declaration;
+            if (const auto found = global_declarations_.find(resolution.constant_binding);
+                found != global_declarations_.end())
+                declaration = found->second;
+            else
+                declaration = resolve_name(resolution.constant_binding->name);
+            if (declaration) {
+                typed.kind = HIRExpressionKind::Read;
+                typed.declaration = *declaration;
+                typed.category = HIRValueCategory::Location;
+                const auto conversion = facts_->implicit_conversions.find(&source);
+                if (conversion != facts_->implicit_conversions.end())
+                    typed.type = facts_->implicit_conversion_sources.at(&source);
+                typed.id = static_cast<NodeId>(program_.expressions.size());
+                program_.expressions.push_back(std::move(typed));
+                const auto result = static_cast<NodeId>(program_.expressions.size() - 1);
+                return conversion == facts_->implicit_conversions.end()
+                    ? result
+                    : append_conversion(result, conversion->second);
+            }
+        }
         if (resolution.property_projection.has_value()) {
             typed.kind = HIRExpressionKind::PropertyProjection;
             typed.property_projection = resolution.property_projection;
@@ -2222,7 +2382,8 @@ private:
             if (resolution.constant->kind == ConstantExpression::Kind::Aggregate) {
                 const auto &constant = *resolution.constant;
                 const auto aggregate_type = register_type(constant.aggregate_type);
-                const auto &record = program_.types.records[program_.types.resolve_alias(aggregate_type)];
+                const auto &record
+                    = program_.types.records[program_.types.resolve_alias(aggregate_type)];
                 HIRExpression aggregate;
                 aggregate.id = static_cast<NodeId>(program_.expressions.size());
                 aggregate.span = source.span;
@@ -2232,31 +2393,36 @@ private:
                 if (record.kind == HIRType::Kind::Array) {
                     aggregate.kind = HIRExpressionKind::ConstructArray;
                     for (const auto &element : constant.elements) {
-                        const auto child = build_constant_expression(*element,
-                            record.arguments.front().type_id(), source.span);
+                        const auto child = build_constant_expression(
+                            *element, record.arguments.front().type_id(), source.span);
                         aggregate.arguments.push_back({ child, program_.expressions[child].type });
                     }
                 } else if (record.declaration_kind == TypeDecl::Kind::Enum) {
                     aggregate.kind = HIRExpressionKind::ConstructEnum;
-                    const auto variant = std::find_if(record.variants.begin(), record.variants.end(),
-                        [&](const auto &candidate) { return candidate.name == constant.variant_name; });
+                    const auto variant = std::find_if(
+                        record.variants.begin(), record.variants.end(), [&](const auto &candidate) {
+                            return candidate.name == constant.variant_name;
+                        });
                     if (variant != record.variants.end()) {
                         aggregate.variant = variant->declaration;
                         if (!constant.elements.empty())
-                            aggregate.operand = build_constant_expression(*constant.elements.front(),
-                                variant->payload.value_or(0), source.span);
+                            aggregate.operand
+                                = build_constant_expression(*constant.elements.front(),
+                                    variant->payload.value_or(0), source.span);
                     }
                 } else {
                     aggregate.kind = HIRExpressionKind::ConstructStruct;
                     for (std::size_t index = 0; index < constant.elements.size(); ++index) {
                         if (index >= constant.member_names.size())
                             continue;
-                        const auto field = std::find_if(record.fields.begin(), record.fields.end(),
-                            [&](const auto &candidate) { return candidate.name == constant.member_names[index]; });
+                        const auto field = std::find_if(
+                            record.fields.begin(), record.fields.end(), [&](const auto &candidate) {
+                                return candidate.name == constant.member_names[index];
+                            });
                         if (field == record.fields.end())
                             continue;
-                        const auto child = build_constant_expression(*constant.elements[index],
-                            field->type, source.span);
+                        const auto child = build_constant_expression(
+                            *constant.elements[index], field->type, source.span);
                         aggregate.field_values.emplace_back(field->declaration, child);
                     }
                 }
@@ -2742,8 +2908,8 @@ private:
         return source_id;
     }
 
-    NodeId build_constant_expression(const ConstantExpression &constant, TypeId expected,
-        SourceSpan span)
+    NodeId build_constant_expression(
+        const ConstantExpression &constant, TypeId expected, SourceSpan span)
     {
         HIRExpression expression;
         expression.id = static_cast<NodeId>(program_.expressions.size());
@@ -2756,8 +2922,8 @@ private:
             if (record.kind == HIRType::Kind::Array) {
                 expression.kind = HIRExpressionKind::ConstructArray;
                 for (const auto &element : constant.elements)
-                    expression.arguments.push_back({
-                        build_constant_expression(*element, record.arguments.front().type_id(), span),
+                    expression.arguments.push_back({ build_constant_expression(*element,
+                                                         record.arguments.front().type_id(), span),
                         record.arguments.front().type_id() });
             } else if (record.declaration_kind == TypeDecl::Kind::Enum) {
                 expression.kind = HIRExpressionKind::ConstructEnum;
@@ -2766,16 +2932,16 @@ private:
                 if (variant != record.variants.end()) {
                     expression.variant = variant->declaration;
                     if (!constant.elements.empty() && variant->payload)
-                        expression.operand
-                            = build_constant_expression(*constant.elements.front(), *variant->payload, span);
+                        expression.operand = build_constant_expression(
+                            *constant.elements.front(), *variant->payload, span);
                 }
             } else {
                 expression.kind = HIRExpressionKind::ConstructStruct;
                 for (std::size_t index = 0; index < constant.elements.size(); ++index) {
                     if (index >= constant.member_names.size())
                         continue;
-                    const auto field = std::find_if(record.fields.begin(), record.fields.end(),
-                        [&](const auto &candidate) {
+                    const auto field = std::find_if(
+                        record.fields.begin(), record.fields.end(), [&](const auto &candidate) {
                             return candidate.name == constant.member_names[index];
                         });
                     if (field == record.fields.end())
@@ -2791,14 +2957,23 @@ private:
         expression.constant = constant;
         if (const auto value = evaluate(constant)) {
             if (const auto *integer = std::get_if<BigInt>(&*value)) {
-                expression.kind = HIRExpressionKind::Integer;
-                expression.integer_value = *integer;
+                if (const auto bits = program_.types.float_type(expression.type)) {
+                    expression.floating_value = BigFloat(*integer).rounded(*bits).words();
+                } else {
+                    expression.kind = HIRExpressionKind::Integer;
+                    expression.integer_value = *integer;
+                }
             } else if (const auto *boolean = std::get_if<bool>(&*value)) {
                 expression.kind = HIRExpressionKind::Boolean;
                 expression.literal = expression.operation = *boolean ? "true" : "false";
             } else if (const auto *bytes = std::get_if<std::string>(&*value)) {
                 expression.kind = HIRExpressionKind::Bytes;
                 expression.literal = expression.operation = *bytes;
+            } else {
+                expression.floating_value
+                    = std::get<BigFloat>(*value)
+                          .rounded(program_.types.float_type(expression.type).value_or(64))
+                          .words();
             }
             expression.constant.reset();
         }
@@ -3055,6 +3230,16 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
                     + std::to_string(expression.id) + " (path=" + std::to_string(path.result_type)
                     + ", expr=" + std::to_string(expression.type) + ")");
             }
+            if (path.root.kind == HIRLocationRoot::Kind::Global) {
+                const auto declaration = path.root.declaration
+                    ? std::ranges::find(
+                          program.declarations, *path.root.declaration, &HIRDeclaration::id)
+                    : program.declarations.end();
+                if (declaration == program.declarations.end()
+                    || declaration->kind != HIRDeclarationKind::Global
+                    || declaration->type != path.root_type)
+                    fail("HIR global location has an invalid declaration or type");
+            }
             if (path.root.kind == HIRLocationRoot::Kind::Temporary
                 && (!path.root.initializer.has_value()
                     || *path.root.initializer >= program.expressions.size())) {
@@ -3220,9 +3405,13 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
         if (statement.kind == HIRStatementKind::Assignment && statement.expression
             && *statement.expression < program.expressions.size()) {
             const auto &target = program.expressions[*statement.expression];
-            if (target.location && target.location->read_only)
+            if (target.location && target.location->read_only && !statement.is_initialization)
                 fail("HIR assignment targets a read-only location");
         }
+        if (statement.is_initialization
+            && (statement.kind != HIRStatementKind::Assignment
+                || statement.assignment_operator != ScalarOperator::None))
+            fail("HIR initialization has an invalid statement kind or operator");
         if (statement.assignment_operator != ScalarOperator::None) {
             if (statement.kind != HIRStatementKind::Assignment
                 || statement.assignment_operator < ScalarOperator::Add
@@ -3310,8 +3499,9 @@ MirProgram MirBuilder::lower(const VerifiedHIR &verified)
     result.test_mode = program.test_mode;
     result.declarations.reserve(program.declarations.size());
     for (const auto &source : program.declarations) {
-        result.declarations.push_back({ source.id, static_cast<MirDeclarationKind>(source.kind),
-            source.name, source.file_index, source.parent, source.type, source.span });
+        result.declarations.push_back(
+            { source.id, static_cast<MirDeclarationKind>(source.kind), source.name,
+                source.file_index, source.parent, source.type, source.span, source.read_only });
     }
     for (const auto &function : program.functions) {
         auto lowered = FunctionLowerer(program, function, result).lower();
@@ -3673,6 +3863,15 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                 diagnose(function.id, 0, slot.span, "MIR slot has an unknown lexical scope");
             if ((slot.root_kind == LocationRootKind::Indirect) != slot.pointer_value.has_value())
                 diagnose(function.id, 0, slot.span, "MIR indirect root requires a pointer value");
+            if (slot.root_kind == LocationRootKind::Global) {
+                const auto declaration = std::ranges::find(
+                    program.declarations, slot.root_declaration, &MirDeclaration::id);
+                if (declaration == program.declarations.end()
+                    || declaration->kind != MirDeclarationKind::Global
+                    || (slot.projections.empty() && declaration->type != slot.type))
+                    diagnose(function.id, 0, slot.span,
+                        "MIR global root has an invalid declaration or type");
+            }
             if (slot.fresh_on_initialize
                 && (slot.root_kind != LocationRootKind::Temporary || !slot.projections.empty()))
                 diagnose(
@@ -4226,6 +4425,13 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                     || !types.equivalent(type->arguments.front().type_id(), root->type))
                     diagnose(function.id, 0, slot.span,
                         "MIR indirect root pointer has an incompatible pointee type");
+            } else if (root->root_kind == LocationRootKind::Local
+                || root->root_kind == LocationRootKind::Global
+                || root->root_kind == LocationRootKind::Parameter) {
+                const auto declaration = std::ranges::find(
+                    program.declarations, root->root_declaration, &MirDeclaration::id);
+                if (declaration != program.declarations.end())
+                    read_only = declaration->read_only;
             }
             auto current_type = root->type;
             bool valid = true;
@@ -4549,7 +4755,13 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                     && !instruction.operands.empty() && instruction.destination.has_value()) {
                     const auto destination_type = slot_type(*instruction.destination);
                     if (destination_type.has_value()) {
-                        if (function.slots[*instruction.destination].read_only)
+                        const auto &destination = function.slots[*instruction.destination];
+                        const bool immutable_initialization
+                            = instruction.opcode == MirOpcode::Initialize
+                            && destination.projections.empty()
+                            && (destination.root_kind == LocationRootKind::Local
+                                || destination.root_kind == LocationRootKind::Global);
+                        if (destination.read_only && !immutable_initialization)
                             diagnose(function.id, block.id, instruction.span,
                                 "MIR write targets a read-only location");
                         validate_value_type(function.id, block.id, instruction.span,
@@ -4837,7 +5049,8 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
         // mode; that is source-level undefined behavior, not a MIR structural error.
         std::unordered_set<SlotId> owned_roots;
         for (const auto &slot : function.slots)
-            if (slot.root_kind != LocationRootKind::Indirect && slot.projections.empty())
+            if (slot.root_kind != LocationRootKind::Indirect
+                && slot.root_kind != LocationRootKind::Global && slot.projections.empty())
                 owned_roots.insert(slot.id);
         std::unordered_map<BlockId, std::unordered_set<SlotId>> initialized_in;
         std::unordered_map<BlockId, std::unordered_set<SlotId>> initialized_out;

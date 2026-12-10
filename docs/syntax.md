@@ -15,12 +15,12 @@ named_import ::= "import" "{" import_item { "," import_item } [ "," ] "}" "from"
 import_item ::= import_name [ "as" identifier ]
 import_name ::= identifier { "." identifier }
 top_decl   ::= [ "private" ] ( type_decl | function_decl | extern_func_decl | c_export_decl | method_decl | effect_impl_decl )
-             | [ "private" ] const_decl ";" | instance_decl | test_decl
+             | [ "private" ] ( const_decl | var_decl ) ";" | instance_decl | test_decl
 test_decl  ::= "test" [ identifier | string_lit ] block
 ```
 
 `private` may precede a type (including an enum), type alias, ordinary or extern
-function, method, effect implementation, module-level `const` binding, or
+function, method, effect implementation, module-level `var` or `const` binding, or
 structure field declaration. It
 cannot precede an enum variant. Its visibility is defined in
 [Modules](modules.md).
@@ -528,14 +528,20 @@ module level or in a statement block. The initializer is required. Binding,
 constant-expression, and typing rules are defined in
 [Constants](constants.md#compile-time-value-bindings).
 
-`var name = expression` is the standard inferred local declaration. Its type
+`var` declarations are permitted at module level and in statement blocks.
+Their position determines whether they declare global or local storage;
+[Global variables](semantic.md#global-variables) defines global storage and
+initialization.
+
+`var name = expression` is the standard inferred variable declaration. Its type
 is inferred from the initializer under the ordinary inference and defaulting
-rules. `name := expression` is an alternate spelling defined to be equivalent
-to `var name = expression`; its meaning is the meaning of that declaration.
-`var name Type = expression` declares a local
+rules. Inside a statement block, `name := expression` is an alternate spelling
+defined to be equivalent to `var name = expression`; its meaning is the meaning
+of that declaration.
+`var name Type = expression` declares a variable
 with an explicit type and initializer. For the separate form `var name [_]T =
 expression`, the initializer's fixed-array type supplies the omitted length
-and must have element type `T`. `var name Type` declares a local with an
+and must have element type `T`. `var name Type` declares a variable with an
 explicit type and no initializer. Reading an uninitialized local or subobject
 has the behavior specified in
 [Undefined Behavior and Optimization](undefined-behavior-and-optimization.md).
