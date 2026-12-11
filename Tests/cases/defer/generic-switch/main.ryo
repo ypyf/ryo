@@ -1,7 +1,7 @@
 // RUN: run --opt-level=0
-// STDOUT-EXACT: "11\n12\n20\n30\n"
+// STDOUT-EXACT: "11122030"
 // RUN: run --opt-level=3
-// STDOUT-EXACT: "11\n12\n20\n30\n"
+// STDOUT-EXACT: "11122030"
 type Choice enum { First, Second, }
 func show[T](value T) { print(value); }
 func work[T](value T, choice Choice) {

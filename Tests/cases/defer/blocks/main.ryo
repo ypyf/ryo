@@ -1,7 +1,7 @@
 // RUN: run --opt-level=0
-// STDOUT-EXACT: "2\n1\n3\n0\n"
+// STDOUT-EXACT: "2130"
 // RUN: run --opt-level=3
-// STDOUT-EXACT: "2\n1\n3\n0\n"
+// STDOUT-EXACT: "2130"
 func main() {
     defer print(0);
     {

@@ -1,7 +1,7 @@
 // RUN: run --opt-level=0
-// STDOUT-EXACT: "1\n2\n3\n4\n5\n6\n"
+// STDOUT-EXACT: "123456"
 // RUN: run --opt-level=3
-// STDOUT-EXACT: "1\n2\n3\n4\n5\n6\n"
+// STDOUT-EXACT: "123456"
 type Ask effect { value() i64; }
 type Provider struct {}
 effect Ask for Provider {

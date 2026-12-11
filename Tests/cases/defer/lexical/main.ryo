@@ -1,7 +1,7 @@
 // RUN: run --opt-level=0
-// STDOUT-EXACT: "20\n10\n20\n0\n1\n2\n99\n"
+// STDOUT-EXACT: "20102001299"
 // RUN: run --opt-level=3
-// STDOUT-EXACT: "20\n10\n20\n0\n1\n2\n99\n"
+// STDOUT-EXACT: "20102001299"
 func show(value i64) { print(value); }
 func result() i64 {
     value := 10;

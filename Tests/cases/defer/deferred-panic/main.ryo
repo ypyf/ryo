@@ -1,11 +1,11 @@
 // RUN: build --opt-level=0
 // RUN: execute
 // EXIT: failure
-// STDOUT-EXACT: "1\n2\n"
+// STDOUT-EXACT: "12"
 // RUN: build --opt-level=3
 // RUN: execute
 // EXIT: failure
-// STDOUT-EXACT: "1\n2\n"
+// STDOUT-EXACT: "12"
 func main() {
     defer print(3);
     defer panic();

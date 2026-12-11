@@ -1,8 +1,9 @@
 # Ryo Print
 
 `print` is a predeclared function-like operation for development and debugging.
-It has call syntax, accepts exactly one expression, appends one newline, and
-returns `()`. It does not require or invoke an interface method. Generic
+It has call syntax, accepts exactly one expression, writes the formatted value
+without an automatic trailing newline, and returns `()`. It does not require or
+invoke an interface method. Generic
 operands are formatted according to their concrete type after instantiation.
 
 ## 1. Evaluation
@@ -73,7 +74,7 @@ is process-specific and is not stable across runs.
 
 ## 3. Output and Failure
 
-`print` writes the formatted value followed by one `\n` to standard output.
+`print` writes the formatted value to standard output without adding a newline.
 A write failure may leave a prefix of the output visible. `print` ignores the
 failure and returns `()`.
 

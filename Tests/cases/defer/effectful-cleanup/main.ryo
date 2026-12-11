@@ -1,7 +1,7 @@
 // RUN: run --opt-level=0
-// STDOUT-EXACT: "10\n20\n7\n"
+// STDOUT-EXACT: "10207"
 // RUN: run --opt-level=3
-// STDOUT-EXACT: "10\n20\n7\n"
+// STDOUT-EXACT: "10207"
 type Stop effect { stop(); }
 type Log effect { write(value i64); }
 type Provider struct {}

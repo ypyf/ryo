@@ -1,7 +1,7 @@
 // RUN: run --opt-level=0
-// STDOUT-EXACT: "1\n2\n3\n8\n"
+// STDOUT-EXACT: "1238"
 // RUN: run --opt-level=3
-// STDOUT-EXACT: "1\n2\n3\n8\n"
+// STDOUT-EXACT: "1238"
 type Stop effect { stop(); }
 type OuterStop effect { stop(); }
 type Provider struct {}
