@@ -1,7 +1,7 @@
 // RUN: run --opt-level=0
-// STDOUT-EXACT: "1\n3\n7\n"
+// STDOUT-EXACT: "137"
 // RUN: run --opt-level=3
-// STDOUT-EXACT: "1\n3\n7\n"
+// STDOUT-EXACT: "137"
 type Stop effect { value() i64; }
 type Provider struct {}
 effect Stop for Provider { control value(self Provider) { return 7; } }

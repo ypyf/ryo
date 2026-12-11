@@ -7,11 +7,11 @@
 // STDOUT-CONTAINS: "selected project directory defines the import root"
 // RUN: run
 // DIRECTORY: ./server
-// STDOUT-EXACT: "73\n"
+// STDOUT-EXACT: "73"
 // RUN: run
 // CWD: server/shared
 // DIRECTORY: ..
-// STDOUT-EXACT: "73\n"
+// STDOUT-EXACT: "73"
 // RUN: compile --emit=llvm-ir
 // DIRECTORY: server
 // ARTIFACT-CONTAINS: "define"

@@ -12,6 +12,6 @@ test "byte formatting applies to slice storage" {
 }
 
 // RUN: test --opt-level=0
-// STDOUT-EXACT: "A\u0000\n\nBox{bytes: \"A\\0\\n\"}\nB\u0000\n\n\nPASS main.ryo:3 byte formatting applies to slice storage\n"
+// STDOUT-EXACT: "A\u0000\nBox{bytes: \"A\\0\\n\"}B\u0000\nPASS main.ryo:3 byte formatting applies to slice storage\n"
 // RUN: test --opt-level=3
-// STDOUT-EXACT: "A\u0000\n\nBox{bytes: \"A\\0\\n\"}\nB\u0000\n\n\nPASS main.ryo:3 byte formatting applies to slice storage\n"
+// STDOUT-EXACT: "A\u0000\nBox{bytes: \"A\\0\\n\"}B\u0000\nPASS main.ryo:3 byte formatting applies to slice storage\n"

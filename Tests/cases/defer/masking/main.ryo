@@ -1,7 +1,7 @@
 // RUN: run --opt-level=0
-// STDOUT-EXACT: "10\n20\n30\n"
+// STDOUT-EXACT: "102030"
 // RUN: run --opt-level=3
-// STDOUT-EXACT: "10\n20\n30\n"
+// STDOUT-EXACT: "102030"
 type Log effect { write(value i64); }
 type Inner struct {}
 type Outer struct {}

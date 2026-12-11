@@ -3,7 +3,7 @@ test "never index base order" { print(base()[panic()]); print("after"); }
 
 // RUN: test --opt-level=0
 // EXIT: failure
-// STDOUT-EXACT: "base\n"
+// STDOUT-EXACT: "base"
 // RUN: test --opt-level=3
 // EXIT: failure
-// STDOUT-EXACT: "base\n"
+// STDOUT-EXACT: "base"

@@ -3,5 +3,5 @@ extern "C" func configured_native_value() ffi.c_int;
 func main() { print(configured_native_value()); }
 
 // RUN: run
-// STDOUT-EXACT: "37\n"
+// STDOUT-EXACT: "37"
 // PROJECT: .

@@ -5,10 +5,10 @@ test "each optimization level compiles and links its runtime" {
 }
 
 // RUN: test --opt-level=0
-// STDOUT-EXACT: "Item{value: 7}\nPASS each-optimization-level-compiles-and-links-its-runtime.ryo:2 each optimization level compiles and links its runtime\n"
+// STDOUT-EXACT: "Item{value: 7}PASS each-optimization-level-compiles-and-links-its-runtime.ryo:2 each optimization level compiles and links its runtime\n"
 // RUN: test --opt-level=1
-// STDOUT-EXACT: "Item{value: 7}\nPASS each-optimization-level-compiles-and-links-its-runtime.ryo:2 each optimization level compiles and links its runtime\n"
+// STDOUT-EXACT: "Item{value: 7}PASS each-optimization-level-compiles-and-links-its-runtime.ryo:2 each optimization level compiles and links its runtime\n"
 // RUN: test --opt-level=2
-// STDOUT-EXACT: "Item{value: 7}\nPASS each-optimization-level-compiles-and-links-its-runtime.ryo:2 each optimization level compiles and links its runtime\n"
+// STDOUT-EXACT: "Item{value: 7}PASS each-optimization-level-compiles-and-links-its-runtime.ryo:2 each optimization level compiles and links its runtime\n"
 // RUN: test --opt-level=3
-// STDOUT-EXACT: "Item{value: 7}\nPASS each-optimization-level-compiles-and-links-its-runtime.ryo:2 each optimization level compiles and links its runtime\n"
+// STDOUT-EXACT: "Item{value: 7}PASS each-optimization-level-compiles-and-links-its-runtime.ryo:2 each optimization level compiles and links its runtime\n"

@@ -1,7 +1,7 @@
 // RUN: run --opt-level=0
-// STDOUT-EXACT: "3\n2\n1\n7\n0\n"
+// STDOUT-EXACT: "32170"
 // RUN: run --opt-level=3
-// STDOUT-EXACT: "3\n2\n1\n7\n0\n"
+// STDOUT-EXACT: "32170"
 type Stop effect { stop(); }
 type Recover struct {}
 effect Stop for Recover {

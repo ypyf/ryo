@@ -1,7 +1,7 @@
 // RUN: run --opt-level=0
-// STDOUT-EXACT: "23\n13\n"
+// STDOUT-EXACT: "2313"
 // RUN: run --opt-level=3
-// STDOUT-EXACT: "23\n13\n"
+// STDOUT-EXACT: "2313"
 type Item struct { value i64, }
 func Item.show(self Item, x i64) { print(self.value + x); }
 func Item.show_ptr(self *Item, x i64) { print(self.value + x); }

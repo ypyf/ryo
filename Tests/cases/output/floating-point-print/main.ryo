@@ -32,7 +32,7 @@ test "floating-point output is shortest and round-trippable" {
 
 // RUN: test --opt-level=0
 // RUN: execute
-// STDOUT-EXACT: "0.1\n0.1\n0.1\n1.0\n1e+5\n0.0001\n1e-5\n1.0000000000000003e-5\n1e-4950\n6e-4966\n1e+4932\n1e-45\n-0.0\ninf\nnan\nFloatPair{narrow: 0.1, wide: 1e-4950}\nPASS main.ryo:14 floating-point output is shortest and round-trippable\n"
+// STDOUT-EXACT: "0.10.10.11.01e+50.00011e-51.0000000000000003e-51e-49506e-49661e+49321e-45-0.0infnanFloatPair{narrow: 0.1, wide: 1e-4950}PASS main.ryo:14 floating-point output is shortest and round-trippable\n"
 // RUN: test --opt-level=3
 // RUN: execute
-// STDOUT-EXACT: "0.1\n0.1\n0.1\n1.0\n1e+5\n0.0001\n1e-5\n1.0000000000000003e-5\n1e-4950\n6e-4966\n1e+4932\n1e-45\n-0.0\ninf\nnan\nFloatPair{narrow: 0.1, wide: 1e-4950}\nPASS main.ryo:14 floating-point output is shortest and round-trippable\n"
+// STDOUT-EXACT: "0.10.10.11.01e+50.00011e-51.0000000000000003e-51e-49506e-49661e+49321e-45-0.0infnanFloatPair{narrow: 0.1, wide: 1e-4950}PASS main.ryo:14 floating-point output is shortest and round-trippable\n"

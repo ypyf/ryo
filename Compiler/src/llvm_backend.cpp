@@ -3166,16 +3166,6 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                 builder_.CreateStore(builder_.getFalse(), failed);
                 auto *formatter = print_function(source_type, false);
                 builder_.CreateCall(formatter, { source, buffer, position, failed });
-                auto *previous_buffer = print_buffer_;
-                auto *previous_position = print_position_;
-                auto *previous_failed = print_failed_;
-                print_buffer_ = buffer;
-                print_position_ = position;
-                print_failed_ = failed;
-                emit_print_text("\n");
-                print_buffer_ = previous_buffer;
-                print_position_ = previous_position;
-                print_failed_ = previous_failed;
                 auto *remaining = builder_.CreateLoad(builder_.getInt64Ty(), position);
                 auto *flush = BasicBlock::Create(context_, "print.final.flush", current_function_);
                 auto *done = BasicBlock::Create(context_, "print.final.done", current_function_);
