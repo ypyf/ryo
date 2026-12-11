@@ -1,0 +1,13 @@
+import "std/testing";
+
+test "constant failure propagates through bindings" {
+    const broken = missing;
+    const copy = broken;
+    var value i32 = copy;
+    testing.expect(value == 1);
+}
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "const initializer must be a constant expression"

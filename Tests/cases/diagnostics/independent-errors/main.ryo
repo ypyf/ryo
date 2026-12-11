@@ -1,0 +1,17 @@
+import "std/testing";
+
+test "recovery preserves independent errors" {
+    broken := missing;
+    copy := broken;
+    testing.expect(copy == other_missing);
+    broken(unknown_argument);
+    later := another_missing;
+}
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 4
+// STDERR-CONTAINS: "unknown value `missing`"
+// STDERR-CONTAINS: "unknown value `other_missing`"
+// STDERR-CONTAINS: "unknown value `unknown_argument`"
+// STDERR-CONTAINS: "unknown value `another_missing`"

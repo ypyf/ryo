@@ -9,10 +9,10 @@
 
 namespace ryo::compiler {
 
-std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program)
+std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
 {
     const auto templates = program.functions;
-    std::vector<MirDiagnostic> diagnostics;
+    std::vector<DiagnosticRecord> diagnostics;
     std::vector<MirFunction> concrete;
     std::unordered_map<std::string, FunctionId> instances;
     std::unordered_map<FunctionId, std::vector<std::string>> instantiation_chains;

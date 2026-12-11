@@ -1,5 +1,7 @@
 #pragma once
 
+#include <ryo/compiler/diagnostics.hpp>
+
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -10,14 +12,9 @@
 #include <ryo/compiler/big_float.hpp>
 #include <ryo/compiler/big_int.hpp>
 #include <ryo/compiler/lexer.hpp>
+#include <ryo/compiler/source_location.hpp>
 
 namespace ryo::compiler {
-
-struct SourceSpan {
-    std::size_t file_index = 0;
-    std::size_t begin_offset = 0;
-    std::size_t end_offset = 0;
-};
 
 struct TypeDecl;
 struct EffectDecl;
@@ -334,15 +331,9 @@ struct SourceFile {
     std::vector<std::shared_ptr<EffectImplementationSyntax>> effect_implementations;
 };
 
-struct ParseDiagnostic {
-    std::size_t line = 0;
-    std::size_t column = 0;
-    std::string message;
-};
-
 struct ParseResult {
     std::optional<SourceFile> source;
-    std::vector<ParseDiagnostic> diagnostics;
+    std::vector<DiagnosticRecord> diagnostics;
 };
 
 [[nodiscard]] ParseResult parse(const std::vector<Token> &tokens);

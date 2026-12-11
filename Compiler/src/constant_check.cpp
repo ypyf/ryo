@@ -215,6 +215,10 @@ std::optional<ConstantExpression> TypeChecker::check_const_binding(const Expr &i
     const std::optional<TypeExpr> &annotation, std::size_t file,
     const std::unordered_map<std::string, SymbolId> &parameters)
 {
+    if (depends_on_error(initializer)) {
+        check_error_dependencies(initializer);
+        return std::nullopt;
+    }
     const auto previous_diagnostics = diagnostics_.size();
     auto value = resolve_constant_syntax(initializer, file, parameters);
     if (!value) {

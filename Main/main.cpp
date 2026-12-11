@@ -327,39 +327,6 @@ ParseResult parse_command_line(int argc, char **argv)
     return result;
 }
 
-void print_diagnostic(const ryo::compiler::Diagnostic &diagnostic)
-{
-    if (!diagnostic.file.empty()) {
-        std::cerr << diagnostic.file.string();
-        if (diagnostic.line != 0) {
-            std::cerr << ':' << diagnostic.line << ':' << diagnostic.column;
-        }
-        std::cerr << ": ";
-    }
-    std::cerr << diagnostic.message << '\n';
-    if (diagnostic.source && diagnostic.span.has_value()) {
-
-        const auto &source = *diagnostic.source;
-        const auto offset = std::min(diagnostic.span->begin_offset, source.size());
-        const auto line_start = source.rfind('\n', offset == 0 ? 0 : offset - 1);
-        const auto line_begin = line_start == std::string::npos ? 0 : line_start + 1;
-        const auto line_end = source.find('\n', offset);
-        const auto line_limit = line_end == std::string::npos ? source.size() : line_end;
-        const auto line_text = source.substr(line_begin, line_limit - line_begin);
-        const auto width = std::to_string(diagnostic.line).size();
-        const auto caret_column = offset - line_begin;
-        const auto end = std::min(diagnostic.span->end_offset, line_limit);
-        const auto caret_width = std::max<std::size_t>(1, end > offset ? end - offset : 1);
-        std::cerr << std::string(width, ' ') << " |\n"
-                  << std::setw(static_cast<int>(width)) << diagnostic.line << " | " << line_text
-                  << '\n'
-                  << std::string(width, ' ') << " | " << std::string(caret_column, ' ')
-                  << std::string(caret_width, '^') << '\n';
-    }
-    for (const auto &note : diagnostic.notes)
-        print_diagnostic(note);
-}
-
 } // namespace
 
 int main(int argc, char **argv)
@@ -385,7 +352,7 @@ int main(int argc, char **argv)
     if (!result.error_dump.empty())
         std::cerr << result.error_dump;
     for (const auto &diagnostic : result.diagnostics) {
-        print_diagnostic(diagnostic);
+        ryo::compiler::print_diagnostic(std::cerr, diagnostic);
     }
     if (!result.success)
         return EXIT_FAILURE;

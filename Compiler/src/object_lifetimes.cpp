@@ -163,7 +163,7 @@ public:
             functions_.emplace(function.id, &function);
     }
 
-    std::vector<TypeDiagnostic> check()
+    std::vector<DiagnosticRecord> check()
     {
         std::deque<FunctionId> pending;
         std::set<FunctionId> queued;
@@ -204,7 +204,7 @@ private:
     References captured_;
     References returned_;
     std::map<Root, SourceSpan> capture_sites_;
-    std::vector<TypeDiagnostic> diagnostics_;
+    std::vector<DiagnosticRecord> diagnostics_;
     std::set<std::pair<std::size_t, std::size_t>> diagnosed_;
     bool changed_ = false;
     bool diagnosing_ = false;
@@ -539,7 +539,7 @@ private:
 
 void resolve_object_lifetimes(HIRProgram &program) { LifetimeResolver(program).resolve(); }
 
-std::vector<TypeDiagnostic> check_object_lifetimes(const HIRProgram &program)
+std::vector<DiagnosticRecord> check_object_lifetimes(const HIRProgram &program)
 {
     return LifetimeChecker(program).check();
 }

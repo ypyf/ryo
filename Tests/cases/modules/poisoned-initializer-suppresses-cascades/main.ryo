@@ -1,0 +1,28 @@
+import "std/testing";
+import "data" as d;
+
+test "invalid initializer dependencies retain their binding" {
+    color := d.missing();
+    testing.expect(color.value == 1);
+    copy := color;
+    const constant = copy;
+    address := &copy;
+    element := copy[0];
+    result := copy();
+    negated := -copy;
+    sum := copy + 1;
+    copy = color;
+    copy += 1;
+    defer copy();
+    testing.expect(constant == result);
+    {
+        color := 1;
+        testing.expect(color == 1);
+    }
+}
+
+// PROJECT: .
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "module `d` has no member `missing`"

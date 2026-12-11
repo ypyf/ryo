@@ -285,24 +285,6 @@ struct ProjectMetadata {
     return metadata;
 }
 
-void set_source_location(Diagnostic &diagnostic)
-{
-    if (!diagnostic.source || !diagnostic.span.has_value())
-        return;
-    const auto &source = *diagnostic.source;
-    const auto offset = std::min(diagnostic.span->begin_offset, source.size());
-    diagnostic.line = 1;
-    diagnostic.column = 1;
-    for (std::size_t index = 0; index < offset; ++index) {
-        if (source[index] == '\n') {
-            ++diagnostic.line;
-            diagnostic.column = 1;
-        } else {
-            ++diagnostic.column;
-        }
-    }
-}
-
 [[nodiscard]] Diagnostic error(std::string message, path file = { }, std::size_t line = 0,
     std::size_t column = 0, std::shared_ptr<const std::string> source = nullptr,
     std::optional<SourceSpan> span = std::nullopt)
@@ -753,14 +735,12 @@ CompileResult Driver::compile(const CompileOptions &options)
             auto source_text = std::make_shared<const std::string>(contents.str());
             const auto lexed = Lexer::lex(contents.str());
             for (const auto &diagnostic : lexed.diagnostics)
-                result.diagnostics.push_back(
-                    error(diagnostic.message, file, diagnostic.line, diagnostic.column));
+                result.diagnostics.push_back(attach_source(diagnostic, file, source_text));
             if (!lexed.diagnostics.empty())
                 continue;
             auto parsed = parse(lexed.tokens);
             for (const auto &diagnostic : parsed.diagnostics)
-                result.diagnostics.push_back(
-                    error(diagnostic.message, file, diagnostic.line, diagnostic.column));
+                result.diagnostics.push_back(attach_source(diagnostic, file, source_text));
             if (!parsed.source.has_value())
                 continue;
             parsed.source->module_path = module_key;
@@ -981,19 +961,9 @@ CompileResult Driver::compile(const CompileOptions &options)
     if (options.test_mode)
         lower_test_declarations(parsed_files, files, source_texts);
 
-    const auto located_diagnostic
-        = [&](std::string message, SourceSpan span, const std::vector<SourceSpan> &related) {
-              const auto locate = [&](std::string text, SourceSpan location) {
-                  const auto index = location.file_index;
-                  return error(std::move(text), index < files.size() ? files[index] : root, 0, 0,
-                      index < source_texts.size() ? source_texts[index] : nullptr, location);
-              };
-              auto entry = locate(std::move(message), span);
-              for (const auto &origin : related)
-                  entry.notes.push_back(
-                      locate("note: the same requirement also originates here", origin));
-              return entry;
-          };
+    const auto located_diagnostic = [&](const DiagnosticRecord &record) {
+        return locate_diagnostic(record, files, source_texts, root);
+    };
     const auto triple = selected_target(options);
     const llvm::Triple c_target(triple);
     const auto semantic = TypeChecker { parsed_files, std::move(module_bindings), options.test_mode,
@@ -1002,10 +972,7 @@ CompileResult Driver::compile(const CompileOptions &options)
     if (options.emit_hir)
         result.debug_output = dump_hir(semantic.hir_program);
     for (const auto &diagnostic : semantic.diagnostics) {
-        auto span = diagnostic.span;
-        span.file_index = diagnostic.file_index;
-        result.diagnostics.push_back(
-            located_diagnostic(diagnostic.message, span, diagnostic.related_origins));
+        result.diagnostics.push_back(located_diagnostic(diagnostic));
     }
     if (!result.diagnostics.empty()) {
         return result;
@@ -1013,7 +980,9 @@ CompileResult Driver::compile(const CompileOptions &options)
 
     const auto hir_verification = verify_hir(semantic.hir_program);
     for (const auto &message : hir_verification.diagnostics) {
-        result.diagnostics.push_back(error("HIR verification: " + message, root));
+        auto diagnostic = attach_source(message, root, nullptr);
+        diagnostic.message = "HIR verification: " + diagnostic.message;
+        result.diagnostics.push_back(std::move(diagnostic));
     }
     if (!result.diagnostics.empty() || hir_verification.verified == nullptr)
         return result;
@@ -1066,8 +1035,7 @@ CompileResult Driver::compile(const CompileOptions &options)
     emit_stage(MirDumpStage::Initial);
     const auto mir_verification = MirVerifier::verify(mir);
     for (const auto &diagnostic : mir_verification.diagnostics) {
-        result.diagnostics.push_back(
-            located_diagnostic(diagnostic.message, diagnostic.span, diagnostic.related_origins));
+        result.diagnostics.push_back(located_diagnostic(diagnostic));
     }
     if (!result.diagnostics.empty()) {
         error_stage("generic-verification",
@@ -1078,16 +1046,14 @@ CompileResult Driver::compile(const CompileOptions &options)
     }
 
     for (const auto &diagnostic : verify_one_shot_continuations(mir).diagnostics)
-        result.diagnostics.push_back(
-            located_diagnostic(diagnostic.message, diagnostic.span, diagnostic.related_origins));
+        result.diagnostics.push_back(located_diagnostic(diagnostic));
     if (!result.diagnostics.empty()) {
         error_stage("one-shot-continuations");
         return result;
     }
 
     for (const auto &diagnostic : collect_monomorphized_mir(mir)) {
-        result.diagnostics.push_back(
-            located_diagnostic(diagnostic.message, diagnostic.span, diagnostic.related_origins));
+        result.diagnostics.push_back(located_diagnostic(diagnostic));
     }
     if (!result.diagnostics.empty()) {
         error_stage("instance-collection");
@@ -1096,13 +1062,11 @@ CompileResult Driver::compile(const CompileOptions &options)
 
     const auto concrete_verification = MirVerifier::verify(mir);
     for (const auto &diagnostic : concrete_verification.diagnostics) {
-        result.diagnostics.push_back(
-            located_diagnostic(diagnostic.message, diagnostic.span, diagnostic.related_origins));
+        result.diagnostics.push_back(located_diagnostic(diagnostic));
     }
     const auto concrete_analysis = verify_mir_analysis(mir, true);
     for (const auto &diagnostic : concrete_analysis.diagnostics)
-        result.diagnostics.push_back(
-            located_diagnostic(diagnostic.message, diagnostic.span, diagnostic.related_origins));
+        result.diagnostics.push_back(located_diagnostic(diagnostic));
     if (!result.diagnostics.empty()) {
         error_stage("concrete-verification");
         return result;
@@ -1111,8 +1075,7 @@ CompileResult Driver::compile(const CompileOptions &options)
     simplify_mir_effects(mir);
     const auto simplified = MirVerifier::verify(mir);
     for (const auto &diagnostic : simplified.diagnostics)
-        result.diagnostics.push_back(
-            located_diagnostic(diagnostic.message, diagnostic.span, diagnostic.related_origins));
+        result.diagnostics.push_back(located_diagnostic(diagnostic));
     if (!result.diagnostics.empty()) {
         error_stage("effect-simplification");
         return result;
@@ -1122,12 +1085,10 @@ CompileResult Driver::compile(const CompileOptions &options)
 
     const auto prepared_analysis = verify_mir_analysis(mir, true, true);
     for (const auto &diagnostic : prepared_analysis.diagnostics)
-        result.diagnostics.push_back(
-            located_diagnostic(diagnostic.message, diagnostic.span, diagnostic.related_origins));
+        result.diagnostics.push_back(located_diagnostic(diagnostic));
     const auto analyzed_verification = MirVerifier::verify(mir);
     for (const auto &diagnostic : analyzed_verification.diagnostics) {
-        result.diagnostics.push_back(
-            located_diagnostic(diagnostic.message, diagnostic.span, diagnostic.related_origins));
+        result.diagnostics.push_back(located_diagnostic(diagnostic));
     }
     if (!result.diagnostics.empty()) {
         error_stage("continuation-verification",
@@ -1142,7 +1103,7 @@ CompileResult Driver::compile(const CompileOptions &options)
     auto backend = LlvmBackend { mir, triple, options.opt_level };
     const auto llvm = backend.lower();
     for (const auto &diagnostic : llvm.diagnostics) {
-        result.diagnostics.push_back(error(diagnostic, root));
+        result.diagnostics.push_back(attach_source(diagnostic, root, nullptr));
     }
     if (!llvm.valid()) {
         error_stage("llvm-lowering");

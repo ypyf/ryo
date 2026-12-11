@@ -1,5 +1,7 @@
 #pragma once
 
+#include <ryo/compiler/diagnostics.hpp>
+
 #include <ryo/compiler/type_constraints.hpp>
 
 #include <cstddef>
@@ -556,15 +558,7 @@ struct MirProgram {
     bool test_mode = false;
 };
 
-struct MirDiagnostic {
-    FunctionId function = 0;
-    std::optional<BlockId> block;
-    SourceSpan span;
-    std::string message;
-    std::vector<SourceSpan> related_origins = { };
-};
-
-[[nodiscard]] std::vector<MirDiagnostic> collect_monomorphized_mir(MirProgram &program);
+[[nodiscard]] std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program);
 
 // Specializes proved tail-resuming providers before continuation construction.
 void simplify_mir_effects(MirProgram &program);
@@ -579,7 +573,7 @@ enum class MirDumpStage {
 };
 
 struct MirVerificationResult {
-    std::vector<MirDiagnostic> diagnostics;
+    std::vector<DiagnosticRecord> diagnostics;
 
     [[nodiscard]] bool valid() const { return diagnostics.empty(); }
 };
@@ -675,7 +669,7 @@ public:
 };
 
 struct HIRVerificationResult {
-    std::vector<std::string> diagnostics;
+    std::vector<DiagnosticRecord> diagnostics;
     std::unique_ptr<VerifiedHIR> verified;
     [[nodiscard]] bool valid() const { return diagnostics.empty() && verified != nullptr; }
 };

@@ -1004,6 +1004,16 @@ arguments and verify the resulting instance; it may not invent missing source
 types, reinterpret source syntax to repair a typing decision, or erase a
 failed constraint.
 
+## Recovery after semantic errors
+
+An invalid initializer does not make its declared name undeclared. During
+compiler recovery, the declaration remains bound in its lexical scope, but its
+value and inferred type are unavailable. Uses depending on that failure do not
+produce additional unknown-name or dependent type diagnostics. Independent
+errors, duplicate declarations, and normal shadowing are still checked.
+Recovery does not make the program valid or assign runtime behavior to invalid
+expressions; semantic errors prevent lowering and code generation.
+
 ## Related specifications
 
 Evaluation order and observable effects are defined by
