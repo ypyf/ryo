@@ -48,15 +48,22 @@
 - Keep compilation fast and generated code efficient.
 - Optimize based on evidence, not assumptions.
 
-## Diagnostics and Testing
+## Diagnostics
 
 - Report errors in the phase responsible for detecting them.
 - Use structured diagnostics with source locations and relevant context.
 - Distinguish user errors from internal invariant violations.
-- Test observable behavior and language rules, not implementation details.
+
+## Testing
+
 - Prefer `test` blocks with `std/testing` assertions.
-- Keep compile-failure tests minimal.
+- Test intended behavior and observable contracts, not implementation details.
 - Add focused regression tests for bug fixes and meaningful boundary cases.
+- Keep compile-failure tests minimal and test only the intended rejection.
+- Do not write tests whose sole purpose is to assert that old implementations, deprecated diagnostics, legacy messages, or obsolete code paths no longer exist.
+- Prefer verifying the correctness of new behavior over asserting the absence of old behavior.
+- Negative tests are appropriate when rejection or failure is explicitly required by the language specification.
+- Ensure every test has a clear purpose and verifies a meaningful requirement.
 
 ## Specifications and Documentation
 
@@ -65,6 +72,13 @@
 - Update `docs/compiler-design.md` for phase responsibilities, representation invariants, and lowering rules.
 - Keep specifications, examples, and tests consistent.
 - Write concise, normative documentation with one authoritative definition for each concept.
+- Document why, not how. Focus on design rationale, architectural decisions, and trade-offs rather than implementation details.
+- Document boundaries and contracts. Explain module responsibilities, dependencies, cross-phase contracts, and architectural invariants.
+- Document non-obvious constraints. Preserve important rules, edge cases, and limitations that are difficult to discover from code alone.
+- Avoid duplication. Do not repeat information readily available in source code, tests, comments, or dedicated specifications.
+- Be concise. Every section should provide architectural insight. Link to implementation or tests when further details are needed.
+
+Goal: Preserve essential architectural knowledge without turning design documentation into a duplicate of the source code.
 
 ## Development Workflow
 
