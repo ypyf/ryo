@@ -1,0 +1,3 @@
+import "leaf";
+func value() i64 { return leaf.value(); }
+func main() i64 { return 99; }

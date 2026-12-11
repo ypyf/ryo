@@ -376,26 +376,6 @@ struct ProjectMetadata {
     return normalized;
 }
 
-[[nodiscard]] std::optional<std::string> normalize_entry_module_path(const path &value)
-{
-    auto text = path_text(value);
-    if (text.empty())
-        return std::string { };
-    if (value.is_absolute() || text.find('\\') != std::string::npos
-        || text.find(':') != std::string::npos)
-        return std::nullopt;
-    if (text == ".")
-        return std::string { };
-    if (text.starts_with("./"))
-        text.erase(0, 2);
-    if (text.empty())
-        return std::string { };
-    auto normalized = validate_local_module_path(text);
-    if (!normalized.has_value())
-        return std::nullopt;
-    return normalized;
-}
-
 [[nodiscard]] std::string selected_target(const CompileOptions &options)
 {
     return options.target_triple.empty() ? llvm::sys::getDefaultTargetTriple()
@@ -431,10 +411,10 @@ struct ProjectMetadata {
 }
 
 [[nodiscard]] path default_executable_path(
-    const path &entry_directory, const path &target_directory)
+    const path &project_directory, const path &target_directory)
 {
     std::error_code error;
-    const auto absolute = std::filesystem::absolute(entry_directory, error);
+    const auto absolute = std::filesystem::absolute(project_directory, error);
     const auto name = !error && !absolute.filename().empty() && absolute.filename() != "."
         ? absolute.filename()
         : std::filesystem::current_path(error).filename();
@@ -663,39 +643,8 @@ CompileResult Driver::compile(const CompileOptions &options)
         }
         project_metadata = std::move(*parsed_metadata);
     }
-    const auto entry_key = normalize_entry_module_path(options.entry_module);
-    if (!entry_key.has_value()) {
-        result.diagnostics.push_back(
-            error("invalid entry module path `" + path_text(options.entry_module) + "`"));
-        return result;
-    }
-    auto entry_directory = root;
-    if (!entry_key->empty()) {
-        entry_directory /= path(*entry_key);
-        auto current = root;
-        for (const auto &component : path(*entry_key)) {
-            current /= component;
-            const auto status = std::filesystem::symlink_status(current, ec);
-            if (ec || std::filesystem::is_symlink(status)
-                || !std::filesystem::is_directory(status)) {
-                result.diagnostics.push_back(
-                    error("entry module path `" + path_text(options.entry_module)
-                        + "` is not a safe directory beneath the root"));
-                return result;
-            }
-        }
-        const auto resolved = std::filesystem::canonical(entry_directory, ec);
-        if (ec
-            || std::mismatch(root.begin(), root.end(), resolved.begin(), resolved.end()).first
-                != root.end()) {
-            result.diagnostics.push_back(error("entry module path `"
-                + path_text(options.entry_module) + "` escapes the project root"));
-            return result;
-        }
-        entry_directory = resolved;
-    }
     ModuleBindings module_bindings;
-    std::map<std::string, path> module_directories { { *entry_key, entry_directory } };
+    std::map<std::string, path> module_directories { { "", root } };
     std::map<std::string, std::vector<std::string>> module_edges;
     std::unordered_set<std::string> scanned_modules;
     const auto standard_library = standard_library_directory();
@@ -713,8 +662,8 @@ CompileResult Driver::compile(const CompileOptions &options)
             continue;
         }
         if (module_files.empty()) {
-            result.diagnostics.push_back(error(module_key == *entry_key
-                    ? "entry module contains no non-hidden .ryo source files"
+            result.diagnostics.push_back(error(module_key.empty()
+                    ? "root module contains no non-hidden .ryo source files"
                     : "imported module contains no non-hidden .ryo source files",
                 module->second));
             continue;
@@ -744,7 +693,7 @@ CompileResult Driver::compile(const CompileOptions &options)
             if (!parsed.source.has_value())
                 continue;
             parsed.source->module_path = module_key;
-            parsed.source->is_entry_module = module_key == *entry_key;
+            parsed.source->is_root_module = module_key.empty();
             files.push_back(file);
             if (options.test_mode && !parsed.source->tests.empty() && module_key != "std/testing"
                 && std::ranges::none_of(parsed.source->imports, [](const ImportDecl &import) {
@@ -1199,9 +1148,8 @@ CompileResult Driver::compile(const CompileOptions &options)
         result.diagnostics.push_back(error(*diagnostic, *runtime));
         return result;
     }
-    const auto output = options.output.empty()
-        ? default_executable_path(entry_directory, target_directory)
-        : options.output;
+    const auto output
+        = options.output.empty() ? default_executable_path(root, target_directory) : options.output;
     if (!output.parent_path().empty()
         && !std::filesystem::create_directories(output.parent_path(), ec) && ec) {
         result.diagnostics.push_back(

@@ -283,6 +283,16 @@ Save a Ryo program as `main.ryo`, then:
 ryo run
 ```
 
+To run a project from another directory:
+
+```bash
+ryo run path/to/project
+```
+
+The selected directory is the project root for `ryo.toml` and all ordinary
+imports. Without a directory argument, the current directory is the project
+root. Configuration is not searched in parent directories.
+
 Build a native executable:
 
 ```bash

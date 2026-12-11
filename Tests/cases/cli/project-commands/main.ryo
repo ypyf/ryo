@@ -1,8 +1,8 @@
 func main() { print(1); }
 
 // RUN: help
-// STDOUT-CONTAINS: "[entry-module]"
-// STDOUT-CONTAINS: "Compile this directory as the entry module"
+// STDOUT-CONTAINS: "[project-directory]"
+// STDOUT-CONTAINS: "Use this directory as the project root"
 // STDOUT-CONTAINS: "path is relative to the current working"
 // STDOUT-CONTAINS: "default: ."
 // STDOUT-CONTAINS: "End options; pass remaining arguments to"
@@ -11,8 +11,8 @@ func main() { print(1); }
 // RUN: compile --emit=llvm-ir
 // RUN: build
 // RUN: compile
-// ENTRY: ./server
+// DIRECTORY: ./server
 // RUN: test
-// ENTRY: tests
+// DIRECTORY: tests
 // STDOUT-EXACT: "PASS tests/main.ryo:2 cli pass\n"
 // PROJECT: .

@@ -1,0 +1,7 @@
+// PROJECT: .
+// RUN: run
+// DIRECTORY: application
+// STDOUT-EXACT: "37\n"
+// RUN: run
+// CWD: application
+// STDOUT-EXACT: "37\n"

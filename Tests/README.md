@@ -73,7 +73,7 @@ func main() { var value u8 = 256; }
 | `RUN: command args...` | Ryo command, or `execute` to run the artifact from a preceding build. Arguments support shell quoting; execution uses no shell. |
 | `PROJECT: path` | Select this existing directory as the project root, relative to the annotated source. With no `PROJECT`, the annotated source's directory is the project root. |
 | `CWD: path` | Step working directory relative to the selected project; defaults to `.`. |
-| `ENTRY: path` | Entry module argument for a Ryo command. |
+| `DIRECTORY: path` | Project directory argument for a Ryo command, relative to `CWD`. |
 | `EXIT: code` | Exact exit code, default `0`. `failure` accepts a nonzero runtime exit or signal for `execute`. |
 | `TIMEOUT: seconds` | Per-process timeout, default `60`. |
 | `DIAGNOSTIC-COUNT: count` | Number of primary diagnostics on stderr; excludes notes and source excerpts. |

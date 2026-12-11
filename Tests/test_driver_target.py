@@ -19,6 +19,9 @@ with tempfile.TemporaryDirectory(prefix='ryo-driver-target-') as temporary:
         'library_files = ["native/libhelper.a"]\n'
         'c_args = ["-DUSE_FEATURE=1"]\n'
         'link_args = ["-Wl,-rpath,@loader_path"]\n')
+    invocation = root / 'invocation'
+    invocation.mkdir()
+    (invocation / 'ryo.toml').write_text('name = ""\n')
     log = root / 'clang.jsonl'
     clang = root / 'clang'
     clang.write_text('#!' + sys.executable + '\n'
@@ -33,9 +36,9 @@ with tempfile.TemporaryDirectory(prefix='ryo-driver-target-') as temporary:
         log.write_text('')
         arguments = [f'--target={target}', '--opt-level=0']
         sdk = root / 'target SDK'
-        subprocess.run([str(ryo), 'build', *arguments, f'--sysroot={sdk}',
-                        '--c-source=native.c', '-o', str(root / 'output')],
-                       cwd=root, env=env, check=True, capture_output=True, text=True)
+        subprocess.run([str(ryo), 'build', str(root), *arguments, f'--sysroot={sdk}',
+                        f'--c-source={root / "native.c"}', '-o', str(root / 'output')],
+                       cwd=invocation, env=env, check=True, capture_output=True, text=True)
         calls = [json.loads(line) for line in log.read_text().splitlines()]
         assert len(calls) == 3, calls
         for call in calls:
@@ -50,6 +53,6 @@ with tempfile.TemporaryDirectory(prefix='ryo-driver-target-') as temporary:
         assert '-Wl,-rpath,@loader_path' in calls[2], calls
         assert '-Wl,-rpath,@loader_path' not in calls[0] and '-Wl,-rpath,@loader_path' not in calls[1], calls
         ir = root / 'output.ll'
-        subprocess.run([str(ryo), 'compile', *arguments, '--emit=llvm-ir', '-o', str(ir)],
-                       cwd=root, env=env, check=True, capture_output=True, text=True)
+        subprocess.run([str(ryo), 'compile', '..', *arguments, '--emit=llvm-ir', '-o', str(ir)],
+                       cwd=invocation, env=env, check=True, capture_output=True, text=True)
         assert f'target triple = "{target}"' in ir.read_text()

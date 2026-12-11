@@ -323,7 +323,7 @@ struct TopDecl {
 struct SourceFile {
     std::size_t file_index = 0;
     std::string module_path;
-    bool is_entry_module = true;
+    bool is_root_module = true;
     std::vector<ImportDecl> imports;
     std::vector<TopDecl> declarations;
     std::vector<TestDecl> tests;
