@@ -1,0 +1,8 @@
+extern "C" func retain(p *void);
+func bad() { value := 1; retain(&value); }
+test {}
+
+// RUN: test --emit=llvm-ir
+// RUN: test --emit=llvm-ir --check-unsafe
+// EXIT: 1
+// STDERR-CONTAINS: "cannot prove referenced object outlives its use or escape"

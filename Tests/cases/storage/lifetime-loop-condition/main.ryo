@@ -1,0 +1,8 @@
+type Cell struct { value i32 }
+func retain(out **Cell, current *Cell) bool { *out = current; return false; }
+test { var p *Cell = nil; while retain(&p, &Cell{value: 1}) {} print(p.value); }
+
+// RUN: test --emit=llvm-ir
+// RUN: test --emit=llvm-ir --check-unsafe
+// EXIT: 1
+// STDERR-CONTAINS: "cannot prove referenced object outlives its use or escape"

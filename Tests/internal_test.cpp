@@ -324,11 +324,10 @@ TEST_CASE("MIR verification rejects malformed storage before LLVM lowering")
         instructions[0].destination = 0;
         expected = "storage writes require an explicit";
     }
-    SUBCASE("fresh temporaries need initialization before taking their address")
+    SUBCASE("temporaries need initialization before taking their address")
     {
         auto &owner = program.functions[0];
         owner.slots[0].root_kind = LocationRootKind::Temporary;
-        owner.slots[0].fresh_on_initialize = true;
         owner.return_type = 2;
         auto &instructions = owner.blocks[0].instructions;
         instructions.erase(instructions.begin() + 1);

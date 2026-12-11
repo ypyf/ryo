@@ -569,7 +569,7 @@ std::string dump_mir(const MirProgram &program, MirDumpStage stage,
         for (const auto &slot : function.slots) {
             out << "  slot#" << slot.id << ' ' << slot_text(slot)
                 << " type=" << program.types.display(slot.type) << " scope=#" << slot.scope
-                << (slot.fresh_on_initialize ? " fresh-storage" : "")
+                << (slot.lifetime ? " lifetime=#" + std::to_string(*slot.lifetime) : "")
                 << " span=" << span_text(slot.span) << "\n";
         }
         for (const auto &block : function.blocks) {

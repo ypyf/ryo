@@ -210,7 +210,8 @@ argument spreading, or special `return a, b` syntax is needed.
 
 Component projections of an addressable mutable tuple are mutable locations.
 Value-only projections are not addressable. Taking a tuple literal's address
-materializes lexical-block storage, without extending its lifetime on escape.
+creates an anonymous object with the general expression-context lifetime and
+binding-extension rules; copying or returning a reference does not extend it.
 
 ### Contextual structure initialization
 
@@ -334,6 +335,11 @@ implicit dependency edges from the called function's body. Unhandled effects
 cannot escape an initializer.
 
 ### Values and storage
+
+Object lifetime and mutability are independent. The authoritative rules for
+named and anonymous objects, expression contexts, subobjects and reference
+propagation are in [Object storage and lifetime](pointers-and-slices.md#object-storage-and-lifetime).
+A constant initializer does not give a writable object `const` qualification.
 
 Runtime values stored in variables, fields, and enum payloads have their
 declared type. Copying, parameter and result transfer, aggregate components,

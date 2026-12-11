@@ -1,0 +1,25 @@
+import "std/testing";
+type Cell struct { value i32 }
+var initialized i32 = 0;
+func initial_value() i32 { initialized += 1; return 7; }
+var shared *Cell = &Cell{value: initial_value()};
+var array []i32 = &[2]i32{3, 4};
+func local() i32 {
+    p := &Cell{value: 7};
+    p.value += 1;
+    return p.value;
+}
+test "only global binding context gives anonymous objects program lifetime" {
+    testing.expect_eq(1, initialized);
+    testing.expect_eq(7, shared.value);
+    shared.value += 1;
+    testing.expect_eq(8, shared.value);
+    array[0] = 9;
+    testing.expect_eq(9, array[0]);
+    testing.expect_eq(8, local());
+    testing.expect_eq(8, local());
+}
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3
+// RUN: test --opt-level=0 --check-unsafe
+// RUN: test --opt-level=3 --check-unsafe

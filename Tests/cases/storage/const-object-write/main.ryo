@@ -1,0 +1,8 @@
+test {
+    const values = [3]i32{1, 2, 3};
+    pointer := &values;
+    (*pointer)[0] = 9;
+}
+// RUN: test --emit=llvm-ir
+// EXIT: 1
+// STDERR-CONTAINS: "read-only"

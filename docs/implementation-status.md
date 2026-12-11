@@ -49,10 +49,14 @@ Repository test organization and execution are documented in
   their base and check bounds before evaluating an assignment's right-hand side;
   switch scrutinees are evaluated once. Narrow unsigned indices are widened
   without sign extension before address calculation.
-- MIR Slots carry lexical scope identities. Explicitly address-taken structure
-  literals evaluated repeatedly in a loop condition receive fresh storage;
-  copies of earlier addresses keep referring to their original objects,
-  including across synchronous continuation resumption.
+- Address-taken literals use expression-context lifetimes, extended by their
+  initializing binding or deferred invocation. Constant initialization does not
+  force static storage. Only a global binding gives its temporaries program
+  lifetime. Pointer-to-array address semantics are unchanged.
+- Checked HIR owns object lifetime regions; MIR Slots retain them separately
+  from lexical scope identities. Fixed invocation storage is reusable across
+  loop conditions and body iterations. Bound temporaries remain valid through
+  synchronous continuation resumption; copying references never extends them.
 - Boolean source storage uses bytes 0/1 and logical scalar values use LLVM i1.
   Unit fields have zero size. Structure construction evaluates fields in source
   order and places their values using the resolved field identities. Recursive
@@ -181,8 +185,12 @@ core registry membership determines primitive identity.
 The implementation still performs continuation helper generation and target ABI
 preparation inside the LLVM backend. Scope annotations and conservative storage
 retention are not a complete lifetime/provenance proof system; in particular,
-the full pointer summary pipeline and enforcement of `-check-unsafe` remain
-unimplemented.
+`-check-unsafe` currently checks contextual lifetime escapes through local aliases,
+aggregate references, returns and direct-call summaries, including recursion.
+Unknown/native calls conservatively retain pointer-bearing arguments. Its
+scope and field joins can reject safe programs. Complete pointer provenance,
+alignment, initialization, allocation/free and external contract proofs remain
+unimplemented; passing the current check is not a complete memory-safety proof.
 The verifier does not yet prove every enum payload guard or independently
 establish complete continuation liveness. Continuation preparation currently
 retains all function Slots and all MIR value definitions in generated frame

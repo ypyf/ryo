@@ -21,6 +21,7 @@ add_library(compiler
         src/storage_layout.cpp
         src/hir_types.cpp
         src/type_checker.cpp
+        src/object_lifetimes.cpp
         src/interface_instances.cpp
         src/type_solver.cpp
         src/type_constraints.cpp

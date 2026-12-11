@@ -690,11 +690,13 @@ var items []Item = nil;
 Pointer expressions use `&` for address-of and `*` for dereference. Pointer
 and slice behavior, including field-selection auto-dereference, is defined in
 [Pointers and Slices](pointers-and-slices.md).
-`&T{...}` takes the address of an anonymous temporary initialized from the
-structure literal. A bare `T{...}` is still a value expression: if a method's
+`&T{...}` takes the address of an anonymous object initialized from the
+structure literal. Each evaluation creates a fresh object; binding extension
+and expression-context lifetimes follow the general object rules, independently
+of whether the initializer is constant. A bare `T{...}` is still a value expression: if a method's
 first parameter is `*T` or `*const T`, `T{...}.method()` does not implicitly
 take its address. Write `(&T{...}).method()` instead.
-`&[N]T{...}` and `&[_]T{...}` take the address of an anonymous temporary
+`&[N]T{...}` and `&[_]T{...}` take the address of an anonymous object
 initialized from the array literal and produce `*[N]T`; the inferred length
 is determined by the literal's element count. This pointer can implicitly
 convert to `[]T` or `[]const T` where a slice is expected, as defined in

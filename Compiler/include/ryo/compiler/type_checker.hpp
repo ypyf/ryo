@@ -31,11 +31,16 @@ struct TypeCheckResult {
     HIRProgram hir_program;
 };
 
+void resolve_object_lifetimes(HIRProgram &program);
+
+// Final semantic check over resolved, typed expressions, before HIR verification.
+[[nodiscard]] std::vector<TypeDiagnostic> check_object_lifetimes(const HIRProgram &program);
+
 class TypeChecker {
 public:
     explicit TypeChecker(const std::vector<SourceFile> &files, ModuleBindings imports = { },
         bool test_mode = false, bool c_long_32 = false, bool c_char_unsigned = false);
-    [[nodiscard]] TypeCheckResult check();
+    [[nodiscard]] TypeCheckResult check(bool check_unsafe = false);
 
 private:
     class ExpressionConstraints;

@@ -998,7 +998,7 @@ CompileResult Driver::compile(const CompileOptions &options)
     const llvm::Triple c_target(triple);
     const auto semantic = TypeChecker { parsed_files, std::move(module_bindings), options.test_mode,
         c_target.isOSWindows(), c_target.isAArch64() && c_target.isOSLinux() }
-                              .check();
+                              .check(options.check_unsafe);
     if (options.emit_hir)
         result.debug_output = dump_hir(semantic.hir_program);
     for (const auto &diagnostic : semantic.diagnostics) {

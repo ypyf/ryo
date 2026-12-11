@@ -1,0 +1,8 @@
+type Cell struct { value i32 }
+func dangling(value i32) *Cell { return &Cell{value: value}; }
+test {}
+
+// RUN: test --emit=llvm-ir
+// RUN: test --emit=llvm-ir --check-unsafe
+// EXIT: 1
+// STDERR-CONTAINS: "cannot prove referenced object outlives its use or escape"

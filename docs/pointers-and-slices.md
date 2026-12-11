@@ -70,45 +70,92 @@ values[0] = 30;                  // items[0] now reads 30
 // items[0] = 40;                // rejected: read-only element
 ```
 
-Applying `&` directly to a structure literal, as in `&T{field: value}` or
-`&T{}`, initializes an anonymous temporary `T` object and produces a `*T`
-to that object. Each evaluation creates a temporary; its fields are evaluated
-and initialized once in the usual order. The temporary remains alive until
-the end of the innermost lexical block containing the address-of expression.
-If that block is a loop body, its lifetime ends with the current iteration;
-a later iteration evaluates a new temporary. The pointer
-may be copied, passed, or returned, but none of these operations extends the
-temporary's lifetime. Access through it after the lifetime ends is undefined
-behavior. This rule does not implicitly allocate heap storage or make
-arbitrary value expressions addressable.
+### Object storage and lifetime
 
-Applying `&` directly to an array literal similarly initializes an anonymous
-temporary array and produces a pointer to its complete array type. For
-example, `&[3]i32{10, 20, 30}` has type `*[3]i32`; the inferred-length form
-`&[_]i32{10, 20, 30}` has the same type. Where a `[]i32` is expected, the
-pointer-to-array-to-slice conversion forms a view over that temporary.
-Each evaluation initializes a new temporary, which remains alive through the
-innermost lexical block containing the expression. The resulting slice does
-not extend that lifetime.
+Scope, lifetime, and storage duration are separate concepts:
+
+- **Scope** determines where a name is visible.
+- **Lifetime** determines when a logical object is valid.
+- **Storage duration** determines when its physical storage is available.
+
+Read-only qualification is independent of all three. A `const` binding is
+immutable; a constant initializer alone neither makes an object read-only nor
+gives it static lifetime. Untyped constants such as `const a = 1000;` remain
+compile-time values without addressable object storage.
+
+A named object's declared storage region determines its lifetime. A local
+object normally lives through the current execution of its lexical block;
+a global object lives for the program's execution. A subobject, including a
+field or array element, shares its containing object's lifetime.
+
+Each evaluation of `&T{...}` or `&[N]T{...}` creates a fresh writable anonymous
+object, even if its initializer is a constant. Its lifetime is determined by
+the expression context:
+
+- An unbound temporary lives through the full expression that evaluates it.
+  This includes arguments and intermediate results of the complete call chain.
+- Temporaries created within a declaration's initializer are extended to the
+  binding's lifetime. This also applies to references inside aggregate values
+  and to a reference forwarded by a function; it never extends an object
+  created inside that function's own body.
+- A global declaration's initializer binds its temporaries for program
+  lifetime. Initialization executes once, in the declaration's ordinary
+  evaluation order, regardless of whether it is a constant computation.
+- Captured arguments of `defer` remain valid through that deferred invocation.
+- A pattern-match scrutinee remains valid through the selected arm. A result
+  expression in a handler body uses the consuming expression's context.
+
+A full expression is a statement's expression (including both sides of an
+assignment), a declaration's initializer, a return operand, or a control-flow
+condition/scrutinee. The binding, defer, and pattern contexts above extend the
+applicable temporaries. A loop condition ends its full expression before the
+body begins; a loop body ends its local objects and bound temporaries on every
+iteration exit, including `continue` and `break`.
+
+Copying or assigning a pointer, slice, or aggregate of references does not
+extend any referent's lifetime. In particular, assigning a reference to an
+outer variable does not move an inner object into that variable's region.
+Every legal use must occur within the referent's lifetime. Leaving a reference
+variable's scope does not end an independently owned referent's lifetime.
 
 ```ryo
 type Cell struct { value i32 }
 
-func read_cell() i32 {
-    p := &Cell{value: 1};
-    p.value = 2;
-    return p.value;
+func local() i32 {
+    a := &Cell{value: 10}; // bound temporary; current block lifetime
+    b := a;              // same object and lifetime
+    { c := b; c.value += 1; } // leaving c's scope does not destroy the object
+    return b.value;
+}
+
+func dangling() *Cell {
+    return &Cell{value: 1}; // no caller-lifetime extension; later use is UB
 }
 ```
 
-The temporary in `read_cell` remains alive through the return expression.
-If a function instead returns a pointer to such a temporary, the object dies
-when its containing function block ends; dereferencing the returned pointer
-is undefined behavior.
+References to an iteration's objects cannot legally survive into another
+iteration. Implementations may reuse storage after each lifetime ends, but
+must preserve each evaluation's initialization, cleanup order, and identities
+of simultaneously live objects. A function's stack allocation may therefore
+outlast several successive logical objects. Register allocation and static
+storage placement are optimizations only when they preserve all observable
+behavior; they cannot turn fresh writable objects into shared mutable state.
 
-For a zero-sized `T`, `&T{}` still creates a live logical `T` object and
+`&T{field: value}` has type `*T`. `&[3]i32{10, 20, 30}` has type `*[3]i32`;
+`&[_]i32{10, 20, 30}` has the same type. A pointer-to-array conversion to
+`[]T` or `[]const T` creates a view without changing the array's identity,
+lifetime, storage duration, or mutability. Arrays have no special lifetime rule.
+
+Use after an object's lifetime ends is undefined behavior in default mode.
+The optional `-check-unsafe` analysis diagnoses unproved lifetime obligations,
+including escapes; it never extends a lifetime. These rules neither add
+implicit heap ownership/reference counting nor make arbitrary values
+addressable. Ending an object lifetime does not implicitly free separately
+allocated storage; existing explicit resource management and `defer` apply.
+
+For a zero-sized `T`, `&T{}` still denotes a live logical `T` object and
 produces a non-null, suitably aligned pointer that may be accessed while the
-temporary is alive. No object bytes need be stored or accessed. Distinct
+object is alive. Its lifetime follows the same expression-context rules. No object bytes need be stored or accessed. Distinct
 zero-sized temporaries need not have distinct addresses. This pointer is
 different from the non-object pointer produced by taking the address of a
 zero-sized slice element, which cannot be dereferenced.
@@ -266,8 +313,9 @@ The conversion does not copy the array or extend its lifetime. The equivalent
 explicit construction is `[]i32(&values[0], values.len)`. A read-only view
 can be formed with `[]const i32(&values[0], values.len)` or
 `var read_only []const i32 = &values`.
-`literal_items` views a temporary array and is valid only within the block that
-contains its initialization.
+`literal_items` binds the anonymous array for the declaration's lifetime.
+For a local binding this is the current lexical block execution; the constant
+initializer does not give the array program lifetime.
 
 Returning a slice whose backing array is a local does not extend that array's
 lifetime:

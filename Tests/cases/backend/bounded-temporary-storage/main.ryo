@@ -1,0 +1,19 @@
+import "std/testing";
+import "std/ffi";
+type Cell struct { value i32 }
+extern "C" func stack_bounded() ffi.c_bool;
+func condition(p *Cell) bool { return p.value < 1000000; }
+test "conditions and iteration bindings use bounded storage" {
+    i := 0;
+    while condition(&Cell{value: i}) {
+        p := &Cell{value: 10};
+        p.value += 1;
+        testing.expect_eq(11, p.value);
+        testing.expect(stack_bounded());
+        i += 1;
+    }
+    testing.expect_eq(1000000, i);
+}
+// RUN: test --opt-level=0 --c-source=probe.c
+// RUN: test --opt-level=3 --c-source=probe.c
+// RUN: test --opt-level=0 --c-source=probe.c --check-unsafe

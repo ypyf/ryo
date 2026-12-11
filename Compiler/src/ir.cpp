@@ -345,7 +345,6 @@ private:
     std::unordered_map<DeclarationId, SlotId> slots_by_declaration_;
     std::vector<std::vector<SlotId>> scopes_;
     std::vector<ScopeId> scope_ids_;
-    bool repeated_expression_ = false;
     std::unordered_map<ValueId, TypeId> value_types_;
     struct DeferredCall {
         MirInstruction call;
@@ -519,6 +518,12 @@ private:
             .scope = scope_ids_.back(),
             .pointer_value = std::nullopt,
             .span = active_span_ });
+        if (root_kind == LocationRootKind::Local || root_kind == LocationRootKind::Parameter
+            || root_kind == LocationRootKind::Global) {
+            const auto lifetime = program_.lifetimes.declarations.find(root);
+            if (lifetime != program_.lifetimes.declarations.end())
+                mir_.slots.back().lifetime = lifetime->second;
+        }
         return id;
     }
 
@@ -553,6 +558,7 @@ private:
         auto projections = base_slot.projections;
         const auto base_pointer_value = base_slot.pointer_value;
         const auto scope = base_slot.scope;
+        const auto lifetime = base_slot.lifetime;
         const auto &base_type = output_.types.records[output_.types.resolve_alias(base_slot.type)];
         const bool read_only
             = kind == LocationProjection::Kind::Index && base_type.kind == HIRType::Kind::Slice
@@ -563,6 +569,7 @@ private:
         projections.push_back({ kind, member, std::nullopt });
         const auto slot = make_slot(root_kind, root_declaration, type, std::move(projections));
         mir_.slots[slot].scope = scope;
+        mir_.slots[slot].lifetime = lifetime;
         mir_.slots[slot].read_only = read_only;
         mir_.slots[slot].pointer_value
             = pointer_value.has_value() ? pointer_value : base_pointer_value;
@@ -607,12 +614,14 @@ private:
                 const auto initial = lower_expression(*path.root.initializer, true);
                 if (!initial.has_value())
                     return std::nullopt;
-                current = temporary_slot(path.root_type);
-                const auto &initializer = program_.expressions[*path.root.initializer];
-                mir_.slots[*current].fresh_on_initialize = repeated_expression_
-                    && (initializer.kind == HIRExpressionKind::ConstructStruct
-                        || initializer.kind == HIRExpressionKind::ConstructArray)
-                    && initializer.category == HIRValueCategory::Location;
+                const auto global
+                    = program_.lifetimes.global_temporaries.find(*path.root.initializer);
+                current = global == program_.lifetimes.global_temporaries.end()
+                    ? temporary_slot(path.root_type)
+                    : make_slot(LocationRootKind::Global, global->second, path.root_type);
+                const auto lifetime = program_.lifetimes.temporaries.find(*path.root.initializer);
+                if (lifetime != program_.lifetimes.temporaries.end())
+                    mir_.slots[*current].lifetime = lifetime->second;
                 emit(MirOpcode::Initialize, path.root_type, { }, { initial->id }, { }, current,
                     false);
             } else {
@@ -1319,10 +1328,7 @@ private:
             current_ = header;
             if (!statement.expression.has_value())
                 return;
-            const auto previous_repeated = repeated_expression_;
-            repeated_expression_ = true;
             const auto condition = lower_expression(*statement.expression, false);
-            repeated_expression_ = previous_repeated;
             if (!condition.has_value())
                 return;
             const auto body = new_block();
@@ -3085,6 +3091,32 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
         return std::any_of(program.functions.begin(), program.functions.end(),
             [id](const HIRFunction &item) { return item.id == id; });
     };
+    const auto &lifetimes = program.lifetimes;
+    const auto lifetime_exists = [&](LifetimeId id) { return id < lifetimes.regions.size(); };
+    for (std::size_t id = 0; id < lifetimes.regions.size(); ++id) {
+        const auto &region = lifetimes.regions[id];
+        if (id == 0 ? region.kind != ObjectLifetime::Kind::Static || region.parent.has_value()
+                    : !region.parent || *region.parent >= id
+                    || region.kind == ObjectLifetime::Kind::Static)
+            fail("HIR object lifetime regions must form a tree rooted at static lifetime");
+    }
+    for (const auto &[declaration, lifetime] : lifetimes.declarations)
+        if (!declaration_exists(declaration) || !lifetime_exists(lifetime))
+            fail("HIR declaration has an invalid object lifetime");
+    for (const auto *entries : { &lifetimes.expressions, &lifetimes.temporaries })
+        for (const auto &[expression, lifetime] : *entries)
+            if (expression >= program.expressions.size() || !lifetime_exists(lifetime))
+                fail("HIR expression has an invalid object lifetime");
+    for (const auto &[expression, declaration] : lifetimes.global_temporaries) {
+        const auto owner = lifetimes.temporaries.find(expression);
+        const auto backing
+            = std::ranges::find(program.declarations, declaration, &HIRDeclaration::id);
+        if (owner == lifetimes.temporaries.end() || owner->second != 0
+            || backing == program.declarations.end() || backing->kind != HIRDeclarationKind::Global
+            || expression >= program.expressions.size()
+            || backing->type != program.expressions[expression].type)
+            fail("HIR global-bound temporary has an invalid backing declaration");
+    }
     for (const auto &instance : program.instances.entries) {
         if (!type_exists(instance.interface_type) || !type_exists(instance.target_type))
             fail("HIR instance has an invalid interface or target type");
@@ -3495,6 +3527,7 @@ MirProgram MirBuilder::lower(const VerifiedHIR &verified)
     MirProgram result;
     result.types = program.types;
     result.instances = program.instances;
+    result.lifetimes = program.lifetimes.regions;
     result.test_mode = program.test_mode;
     result.declarations.reserve(program.declarations.size());
     for (const auto &source : program.declarations) {
@@ -3871,10 +3904,8 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                     diagnose(function.id, 0, slot.span,
                         "MIR global root has an invalid declaration or type");
             }
-            if (slot.fresh_on_initialize
-                && (slot.root_kind != LocationRootKind::Temporary || !slot.projections.empty()))
-                diagnose(
-                    function.id, 0, slot.span, "MIR fresh storage must be an owned temporary root");
+            if (slot.lifetime && *slot.lifetime >= program.lifetimes.size())
+                diagnose(function.id, 0, slot.span, "MIR slot has an unknown object lifetime");
         }
         const bool has_cleanup = !function.cleanups.empty();
         if (has_cleanup != function.unwind_entry.has_value()
@@ -5098,9 +5129,9 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                     const auto *root = root_slot(slot);
                     if (root == nullptr || !owned_roots.contains(root->id))
                         return;
-                    const bool needs_fresh_address = root->fresh_on_initialize
-                        && !(instruction.opcode == MirOpcode::Initialize && id == root->id);
-                    if (needs_fresh_address && !state.contains(root->id))
+                    const bool needs_initialization = root->root_kind == LocationRootKind::Temporary
+                        && instruction.opcode == MirOpcode::AddressOf;
+                    if (needs_initialization && !state.contains(root->id))
                         diagnose(function.id, block.id, instruction.span,
                             "MIR reads storage before definite initialization");
                 };

@@ -1,0 +1,7 @@
+type Cell struct { value i32 }
+test { var p *Cell = nil; i := 0; while i < 2 { a := &Cell{value: i}; p = a; i += 1; } print(p.value); }
+
+// RUN: test --emit=llvm-ir
+// RUN: test --emit=llvm-ir --check-unsafe
+// EXIT: 1
+// STDERR-CONTAINS: "cannot prove referenced object outlives its use or escape"

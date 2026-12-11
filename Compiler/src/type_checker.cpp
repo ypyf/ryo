@@ -199,7 +199,7 @@ TypeChecker::TypeChecker(const std::vector<SourceFile> &files, ModuleBindings im
         true);
 }
 
-TypeCheckResult TypeChecker::check()
+TypeCheckResult TypeChecker::check(bool check_unsafe)
 {
     collect_declarations();
     if (!globals_.empty()) {
@@ -310,6 +310,9 @@ TypeCheckResult TypeChecker::check()
         categorize(dispatch.body);
     auto typed = make_hir_program(std::move(type_table_), files_, facts_, symbols_,
         effect_dispatches_, type_constraints_, constant_constraints_, test_mode_);
+    resolve_object_lifetimes(typed);
+    if (check_unsafe)
+        diagnostics_ = check_object_lifetimes(typed);
     return TypeCheckResult { std::move(diagnostics_), std::move(typed) };
 }
 

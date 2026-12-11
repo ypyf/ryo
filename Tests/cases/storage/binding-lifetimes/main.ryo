@@ -1,0 +1,46 @@
+import "std/testing";
+type Cell struct { value i32 }
+type View struct { values []i32, cell *Cell }
+type Choice enum { Some(*Cell), None }
+func identity(p *Cell) *Cell { return p; }
+func read(p *Cell) i32 { return p.value; }
+func increment(p *i32) { *p += 1; }
+func recurse(parent *Cell, depth i32) i32 {
+    p := &Cell{value: 1};
+    if parent != nil { if p == parent { panic(); } }
+    p.value += depth;
+    if depth > 0 { recurse(p, depth - 1); }
+    return p.value;
+}
+test "binding context extends anonymous objects and reference copies keep dependencies" {
+    a := identity(&Cell{value: 10});
+    b := a;
+    { c := b; c.value += 1; }
+    testing.expect_eq(11, b.value);
+    view := View{values: &[2]i32{3, 4}, cell: &Cell{value: 5}};
+    copy := view;
+    testing.expect_eq(4, copy.values[1]);
+    testing.expect_eq(5, read(copy.cell));
+    pointer := &(&Cell{value: 7}).value;
+    testing.expect_eq(7, *pointer);
+    testing.expect_eq(4, recurse(nil, 3));
+    if Choice.Some(&Cell{value: 13}) case Choice.Some(value) {
+        testing.expect_eq(13, value.value);
+    } else { testing.expect(false); }
+    count := 0;
+    i := 0;
+    while i < 3 {
+        defer increment(&count);
+        deferred := &Cell{value: i};
+        defer read(deferred);
+        defer read(&Cell{value: i});
+        i += 1;
+        if i == 1 { continue; }
+        if i == 3 { break; }
+    }
+    testing.expect_eq(3, count);
+}
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3
+// RUN: test --opt-level=0 --check-unsafe
+// RUN: test --opt-level=3 --check-unsafe

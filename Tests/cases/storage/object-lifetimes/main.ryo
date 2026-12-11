@@ -1,0 +1,28 @@
+import "std/testing";
+type Cell struct { value i32 }
+type View struct { data []i32 }
+func identity(p *Cell) *Cell { return p; }
+func read(p *Cell) i32 { return p.value; }
+func sum(data []i32) i32 { return data[0] + data[1]; }
+test "addressed arrays and structures share lexical object lifetimes" {
+    first := &Cell{value: 1};
+    second := &Cell{value: 1};
+    first.value = 4;
+    testing.expect(first != second);
+    testing.expect_eq(1, second.value);
+    testing.expect_eq(4, read(identity(first)));
+    items := &[2]i32{1, 2};
+    var slice []i32 = items;
+    view := View{data: slice};
+    slice[0] = 5;
+    testing.expect_eq(7, sum(view.data));
+    other := &[2]i32{1, 2};
+    testing.expect(items != other);
+    testing.expect_eq(1, (*other)[0]);
+    { testing.expect_eq(7, sum(slice)); }
+    defer read(first);
+}
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3
+// RUN: test --opt-level=0 --check-unsafe
+// RUN: test --opt-level=3 --check-unsafe

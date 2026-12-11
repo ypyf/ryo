@@ -3,6 +3,7 @@
 #include <llvm/ADT/APFloat.h>
 #include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/FileSystem.h>
+#include <llvm/Transforms/Utils/Mem2Reg.h>
 #include <llvm/Transforms/Utils/ModuleUtils.h>
 
 #include <algorithm>
@@ -152,6 +153,11 @@ LlvmBackendResult LlvmBackend::lower()
         }
         return OptimizationLevel::O3;
     }();
+    // Storage-free values use SSA even at O0. Promotion only accepts allocas
+    // whose addresses are not observed; real objects and ABI buffers remain.
+    ModulePassManager representation;
+    representation.addPass(createModuleToFunctionPassAdaptor(PromotePass()));
+    representation.run(module_, modules);
     auto pipeline = level == OptimizationLevel::O0 ? passes.buildO0DefaultPipeline(level)
                                                    : passes.buildPerModuleDefaultPipeline(level);
     pipeline.run(module_, modules);
@@ -940,15 +946,9 @@ Value *LlvmBackend::undef(Type *type)
 
 AllocaInst *LlvmBackend::create_alloca(Type *type, std::uint64_t alignment, const Twine &name)
 {
-    auto *allocation = builder_.CreateAlloca(type, nullptr, name);
-    if (alignment > 1)
-        allocation->setAlignment(Align(alignment));
-    return allocation;
-}
-
-AllocaInst *LlvmBackend::create_frame_alloca(Type *type, std::uint64_t alignment, const Twine &name)
-{
-    auto &entry = current_function_->getEntryBlock();
+    // Fixed invocation storage and scratch buffers are reusable at each site.
+    // Fresh source objects with overlapping lifetimes are allocated separately.
+    auto &entry = builder_.GetInsertBlock()->getParent()->getEntryBlock();
     IRBuilder<> frame_builder(&entry, entry.begin());
     auto *allocation = frame_builder.CreateAlloca(type, nullptr, name);
     if (alignment > 1)
@@ -978,7 +978,7 @@ Value *LlvmBackend::enum_address(TypeId type, Value *value)
         return nullptr;
     if (value->getType()->isPointerTy())
         return value;
-    auto *temporary = builder_.CreateAlloca(storage_type(type), nullptr, "enum.address");
+    auto *temporary = create_alloca(storage_type(type), 0, "enum.address");
     builder_.CreateStore(value, temporary);
     return temporary;
 }
@@ -1412,10 +1412,6 @@ Value *LlvmBackend::slot_pointer(SlotId id)
     const auto found = slots_.find(id);
     if (found == slots_.end())
         return nullptr;
-    if (current_mir_ != nullptr && id < current_mir_->slots.size()
-        && current_mir_->slots[id].fresh_on_initialize)
-        return builder_.CreateLoad(
-            PointerType::getUnqual(context_), found->second, "temporary.address");
     return found->second;
 }
 
@@ -1605,8 +1601,7 @@ void LlvmBackend::create_slots(const MirFunction &function)
         }
         builder_.SetInsertPoint(
             &current_function_->getEntryBlock(), current_function_->getEntryBlock().begin());
-        auto *slot_type
-            = slot.fresh_on_initialize ? PointerType::getUnqual(context_) : slot_value_type(slot);
+        auto *slot_type = slot_value_type(slot);
         const auto alignment = slot_type->isVoidTy()
             ? 1
             : module_.getDataLayout().getABITypeAlign(slot_type).value();
@@ -1813,7 +1808,7 @@ void LlvmBackend::emit_print_bytes(Value *value, bool nested)
         return;
     }
     emit_print_text("\"");
-    auto *index = builder_.CreateAlloca(builder_.getInt64Ty());
+    auto *index = create_alloca(builder_.getInt64Ty(), 0, "print.index");
     auto *hex_type = ArrayType::get(builder_.getInt8Ty(), 2);
     IRBuilder<> entry_builder(
         &current_function_->getEntryBlock(), current_function_->getEntryBlock().begin());
@@ -1935,7 +1930,7 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested)
         const auto count = concrete_integer(*expression.array_length)->to_uint64().value();
         if (count != 0) {
             auto *storage = storage_type(type);
-            auto *array = builder_.CreateAlloca(storage, nullptr, "print.array");
+            auto *array = create_alloca(storage, 0, "print.array");
             builder_.CreateStore(value, array);
             auto *entry = builder_.GetInsertBlock();
             auto *loop = BasicBlock::Create(context_, "print.array.loop", current_function_);
@@ -1986,7 +1981,7 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested)
     if (const auto *input = layout_input(type); input != nullptr && input->scalar_floating) {
         const auto bits = input->scalar_bits.value_or(0);
         auto *scratch_type = ArrayType::get(builder_.getInt8Ty(), 128);
-        auto *scratch = builder_.CreateAlloca(scratch_type, nullptr, "print.float.buffer");
+        auto *scratch = create_alloca(scratch_type, 0, "print.float.buffer");
         auto *destination = builder_.CreateInBoundsGEP(
             scratch_type, scratch, { builder_.getInt32(0), builder_.getInt32(0) });
         auto *length_type = builder_.getInt64Ty();
@@ -2107,7 +2102,7 @@ void LlvmBackend::begin_diagnostic_output()
 {
     print_buffer_
         = builder_.CreateAlloca(ArrayType::get(builder_.getInt8Ty(), print_buffer_capacity));
-    print_position_ = builder_.CreateAlloca(builder_.getInt64Ty());
+    print_position_ = create_alloca(builder_.getInt64Ty(), 0, "print.index");
     print_failed_ = builder_.CreateAlloca(builder_.getInt1Ty());
     builder_.CreateStore(builder_.getInt64(0), print_position_);
     builder_.CreateStore(builder_.getFalse(), print_failed_);
@@ -2707,8 +2702,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             builder_.SetInsertPoint(ready);
             auto *boundary_field
                 = builder_.CreateStructGEP(effect_dispatch_context_type_, context, 0);
-            auto *boundary
-                = create_frame_alloca(PointerType::getUnqual(context_), 8, "effect.boundary");
+            auto *boundary = create_alloca(PointerType::getUnqual(context_), 8, "effect.boundary");
             builder_.CreateStore(
                 builder_.CreateLoad(PointerType::getUnqual(context_), boundary_field), boundary);
             builder_.CreateStore(boundary, boundary_field);
@@ -2721,7 +2715,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             std::vector<Value *> providers;
             for (const auto value : instruction.operands) {
                 const auto type = value_type_ids_.at(value);
-                auto *storage = create_frame_alloca(storage_type(type),
+                auto *storage = create_alloca(storage_type(type),
                     module_.getDataLayout().getABITypeAlign(storage_type(type)).value(),
                     "effect.handler.value");
                 builder_.CreateStore(coerce(typed_value(value, type), storage_type(type)), storage);
@@ -2739,7 +2733,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                             { builder_.getInt32(0), builder_.getInt32(1),
                                 builder_.getInt32(static_cast<unsigned>(slot)) },
                             "effect.dispatch.entry");
-                    auto *parent_entry = create_frame_alloca(effect_dispatch_entry_type_,
+                    auto *parent_entry = create_alloca(effect_dispatch_entry_type_,
                         module_.getDataLayout()
                             .getABITypeAlign(effect_dispatch_entry_type_)
                             .value(),
@@ -2959,11 +2953,11 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             }
             builder_.SetInsertPoint(available);
             auto *operation_result_type = argument_type(instruction.type);
-            auto *result_storage = create_frame_alloca(operation_result_type,
+            auto *result_storage = create_alloca(operation_result_type,
                 module_.getDataLayout().getABITypeAlign(operation_result_type).value(),
                 "effect.result");
             auto *masked_context
-                = create_frame_alloca(effect_dispatch_context_type_, 8, "effect.context.masked");
+                = create_alloca(effect_dispatch_context_type_, 8, "effect.context.masked");
             builder_.CreateMemCpy(masked_context, Align(8), context, Align(8),
                 module_.getDataLayout().getTypeAllocSize(effect_dispatch_context_type_));
             for (const auto operation_slot : effect_dispatch_groups_.at(*instruction.effect_type)) {
@@ -2981,13 +2975,13 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             const auto argument_count = instruction.operands.size();
             auto *argv_type = ArrayType::get(PointerType::getUnqual(context_),
                 static_cast<unsigned>(std::max<std::size_t>(1, argument_count)));
-            auto *argv = create_frame_alloca(argv_type, 8, "effect.arguments");
+            auto *argv = create_alloca(argv_type, 8, "effect.arguments");
             for (std::size_t index = 0; index < argument_count; ++index) {
                 const auto value_id = instruction.operands[index];
                 const auto type_id = value_type_ids_.contains(value_id)
                     ? value_type_ids_.at(value_id)
                     : instruction.type;
-                auto *argument_storage = create_frame_alloca(storage_type(type_id),
+                auto *argument_storage = create_alloca(storage_type(type_id),
                     module_.getDataLayout().getABITypeAlign(storage_type(type_id)).value(),
                     "effect.argument");
                 builder_.CreateStore(coerce(typed_value(value_id, type_id), storage_type(type_id)),
@@ -2998,7 +2992,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             }
             auto *invocation_type
                 = ArrayType::get(PointerType::getUnqual(context_), program_.test_mode ? 9 : 8);
-            auto *invocation = create_frame_alloca(invocation_type, 8, "effect.invocation");
+            auto *invocation = create_alloca(invocation_type, 8, "effect.invocation");
             const auto store_invocation = [&](unsigned index, Value *item) {
                 auto *field = builder_.CreateInBoundsGEP(invocation_type, invocation,
                     { builder_.getInt32(0), builder_.getInt32(index) });
@@ -3115,7 +3109,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                     operation_result);
             }
             auto *resume_type = argument_type(instruction.type);
-            auto *resume_result = create_frame_alloca(resume_type,
+            auto *resume_result = create_alloca(resume_type,
                 module_.getDataLayout().getABITypeAlign(resume_type).value(),
                 "effect.resume.result");
             auto *callback_type = FunctionType::get(
@@ -3203,7 +3197,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         break;
     }
     case MirOpcode::ConstructEnum: {
-        auto *object = builder_.CreateAlloca(storage_type(instruction.type), nullptr, "object");
+        auto *object = create_alloca(storage_type(instruction.type), 0, "object");
         const auto tag = variant_index(instruction.type, *instruction.variant).value();
         builder_.CreateStore(ConstantInt::get(Type::getInt32Ty(context_), tag),
             enum_tag_address(instruction.type, object));
@@ -3221,15 +3215,6 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
     case MirOpcode::Assign:
         if (instruction.destination.has_value() && !instruction.operands.empty()) {
             const auto &destination_slot = current_mir_->slots[instruction.destination.value()];
-            if (instruction.opcode == MirOpcode::Initialize
-                && destination_slot.fresh_on_initialize) {
-                auto *type = slot_value_type(destination_slot);
-                // The address cell lives in the invocation frame. Each evaluation gets
-                // distinct storage; copies of an earlier address keep referring to it.
-                auto *object = create_alloca(type,
-                    module_.getDataLayout().getABITypeAlign(type).value(), "temporary.object");
-                builder_.CreateStore(object, slots_.at(destination_slot.id));
-            }
             if (is_zero_sized(destination_slot.type))
                 break;
             auto *pointer = slot_address(*instruction.destination);
@@ -3834,7 +3819,7 @@ Value *LlvmBackend::continuation_site(const MirContinuationPoint &point)
 {
     auto *pointer = PointerType::getUnqual(context_);
     auto *site_type = ArrayType::get(pointer, 2);
-    auto *site = create_frame_alloca(
+    auto *site = create_alloca(
         site_type, module_.getDataLayout().getABITypeAlign(pointer).value(), "continuation.site");
     auto *frame = builder_.CreateInBoundsGEP(
         site_type, site, { builder_.getInt32(0), builder_.getInt32(0) });
