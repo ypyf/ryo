@@ -81,7 +81,7 @@ Current 64-bit target mappings are:
 | `ffi.c_float`, `ffi.c_double`, `ffi.c_bool` | `f32`, `f64`, `bool` (C `_Bool`) |
 | `ffi.c_size_t`, `ffi.c_uintptr_t` | `usize` |
 | `ffi.c_ptrdiff_t`, `ffi.c_intptr_t` | `isize` |
-| `ffi.c_void` | Opaque type; use `*ffi.c_void` or `*const ffi.c_void` |
+| `ffi.c_void` | Alias of `void`; use `*ffi.c_void` or `*const ffi.c_void` |
 
 The compiler selects these profiles from the target; it does not query compiler
 flags or infer arbitrary C implementations.
@@ -113,7 +113,7 @@ shim when their underlying representation is not known.
 
 ```ryo
 type Color extern "C" struct { r ffi.c_uchar, g ffi.c_uchar, b ffi.c_uchar, a ffi.c_uchar }
-type Image opaque;
+type Image unknown;
 extern "C" func ColorToInt(color Color) ffi.c_int;
 extern "C" func release(image *Image);
 ```
@@ -139,7 +139,7 @@ C records must be nonempty and nongeneric. Fields may be supported scalar
 values, data/function pointers, other C records, or nonempty fixed arrays of
 such fields. Arrays are supported inside records, not as by-value function
 parameters/results. Ordinary Ryo records, slices, enums, tuples, `f128`, and
-opaque values cannot cross the explicit boundary by value. Nominal scalar
+incomplete values cannot cross the explicit boundary by value. Nominal scalar
 wrappers are not C scalar aliases; expose their primitive representation.
 
 Fixed arrays embedded in C records use C array layout: every element has the
@@ -156,12 +156,14 @@ type Matrix extern "C" struct {
 `Matrix.values[i]` therefore uses the same stride as `float[16]` in the selected
 C target. Nested arrays and C records follow the same recursive rule.
 
-`type Image opaque;` declares a type with no public layout. Its pointers may
+`type Image unknown;` declares a type with no public layout. Its pointers may
 cross the boundary; construction, by-value use, dereference, `sizeof` and
 `alignof` are invalid. Pointers do not establish ownership, alignment, validity,
 thread safety or lifetime extension. A pointer to an ordinary Ryo object may
 be carried as userdata, but does not give C permission to assume its layout.
-Use explicit `ptr_cast[*ffi.c_void](&value)` and the corresponding cast in a callback.
+Data pointers implicitly convert to `*ffi.c_void` (and read-only data pointers
+to `*const ffi.c_void`). Use `ptr_cast` when recovering the original pointee
+type from callback userdata.
 
 `c"hello"` is a typed `*const ffi.c_char` expression pointing to immutable static
 bytes with an appended NUL. The `c` must be adjacent to the quote. Ordinary
@@ -186,7 +188,7 @@ export "C" func add(value ffi.c_int, data *ffi.c_void) ffi.c_int as "ryo_add" {
 func example() ffi.c_int {
     var total ffi.c_int = 10;
     callback := add;
-    return invoke(callback, ptr_cast[*ffi.c_void](&total));
+    return invoke(callback, &total);
 }
 ```
 
@@ -295,7 +297,7 @@ returns; copy bytes to retain them. A complete registering/unregistering bridge
 and executable raylib example are in [examples/raylib](../examples/raylib/README.md).
 
 Bitfields likewise remain C-owned; handwritten or generated bindings expose
-opaque objects and ordinary accessors, not guessed offsets:
+incomplete objects and ordinary accessors, not guessed offsets:
 
 ```c
 struct Flags { unsigned enabled : 1; unsigned mode : 3; };
@@ -303,7 +305,7 @@ unsigned flags_mode(const struct Flags *p) { return p->mode; }
 ```
 
 ```ryo
-type Flags opaque;
+type Flags unknown;
 extern "C" func flags_mode(value *const Flags) ffi.c_uint;
 ```
 
@@ -313,7 +315,7 @@ Integer constants whose value and representation are verified may be written
 as ordinary Ryo constants. Unions, packed/over-aligned records, flexible-array
 members, native vectors, atomics, `long double`, nondefault calling conventions,
 volatile objects, and C++ ABI types have no direct representation in this
-boundary. Use opaque handles, pointers and scalar/record adapters. Native
+boundary. Use incomplete handles, pointers and scalar/record adapters. Native
 globals and thread-local values require C address/get/set functions;
 `extern "C" var` and `offsetof` are not implemented. There is no header
 translator; generated Ryo declarations must obey the same rules as source

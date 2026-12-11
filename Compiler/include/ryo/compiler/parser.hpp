@@ -232,10 +232,10 @@ struct TypeDecl {
         Interface,
         Alias,
         NewType,
+        Unknown,
     } kind = Kind::Struct;
     bool is_private = false;
     bool c_layout = false;
-    bool opaque = false;
     std::string name;
     std::vector<std::string> parameters;
     std::vector<std::optional<TypeExpr>> parameter_constraints;

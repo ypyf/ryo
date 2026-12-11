@@ -148,7 +148,7 @@ private:
 
     [[nodiscard]] static bool is_expression_name_token(const Token &token)
     {
-        return is_value_name_token(token) || token.lexeme == "Self";
+        return is_value_name_token(token) || token.lexeme == "Self" || token.lexeme == "void";
     }
 
     std::optional<std::string> take_name(bool value_name = false)
@@ -568,8 +568,8 @@ private:
             }
         }
 
-        if (consume("opaque")) {
-            declaration.opaque = true;
+        if (consume("unknown")) {
+            declaration.kind = TypeDecl::Kind::Unknown;
             if (!expect(";"))
                 return std::nullopt;
             declaration.span = span_from(start);
@@ -996,6 +996,10 @@ private:
     std::optional<TypeExpr> parse_type(bool allow_omitted_length = false)
     {
         const auto start = current();
+        if (consume("unknown")) {
+            report("`unknown` is only allowed in an unknown type declaration");
+            return std::nullopt;
+        }
         if (consume("extern")) {
             if (!at(TokenKind::String) || current().decoded_string != "C") {
                 report("function pointer types require the C ABI");

@@ -1,0 +1,7 @@
+type Handle unknown;
+type Wrapper Handle;
+test "incomplete newtype pointee" { var p *Wrapper = nil; *p; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "cannot dereference a pointer to an unknown or void type"

@@ -1,0 +1,5 @@
+type Invalid = *void[i32];
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "void cannot take type arguments"

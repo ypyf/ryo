@@ -219,6 +219,9 @@ TypeSolution TypeSolver::unify() const
         }
         if (a.kind == b.kind && (a.kind == HIRType::Kind::Pointer || a.kind == HIRType::Kind::Slice)
             && (!a.read_only || b.read_only)) {
+            // A valid directed conversion does not equate its component types.
+            if (types_.implicitly_convertible(source, target))
+                continue;
             unify(a.arguments.front().type_id(), b.arguments.front().type_id(), equation.origin,
                 unify);
             continue;

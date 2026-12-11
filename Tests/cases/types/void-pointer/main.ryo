@@ -1,0 +1,38 @@
+import "std/testing";
+
+type Erased = void;
+
+func take(value *void) {}
+
+test "void is a type-erased data pointer target" {
+    var value i32 = 1;
+    take(&value);
+    var erased *void = &value;
+    testing.expect(erased != nil);
+    var alias *Erased = &value;
+    testing.expect(alias != nil);
+}
+
+
+func erase(value *i32) *void { return value; }
+
+test "erasure preserves address and qualification" {
+    var value i32 = 7;
+    var erased *void = erase(&value);
+    testing.expect_eq(*ptr_cast[*i32](erased), 7);
+    var view *const i32 = &value;
+    var readonly *const void = view;
+    testing.expect_eq(*ptr_cast[*const i32](readonly), 7);
+    readonly = &value;
+    testing.expect(readonly != nil);
+}
+
+type Handle unknown;
+type Wrapper Handle;
+type Outer Wrapper;
+
+test "unknown newtypes remain valid pointer targets" {
+    var handle *Outer = nil;
+    var erased *void = handle;
+    testing.expect(erased == nil);
+}

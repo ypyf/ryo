@@ -461,6 +461,10 @@ std::string dump_hir(const HIRProgram &program)
             out << "\n\n";
             continue;
         }
+        if (type.declaration_kind == TypeDecl::Kind::Unknown) {
+            out << " unknown;\n\n";
+            continue;
+        }
         if (type.declaration_kind == TypeDecl::Kind::Interface) {
             out << " interface {\n";
             for (const auto &method : type.interface_methods) {

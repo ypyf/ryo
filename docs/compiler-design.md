@@ -2518,7 +2518,7 @@ ordinary Ryo functions to a public native ABI is implied.
 ### Explicit C Boundary
 
 [C Interoperability](c-interop.md) owns the source contract. Parsing preserves
-ABI markers, symbol aliases, C record/opaque declarations, C string literals
+ABI markers, symbol aliases, C record and `unknown` declarations, C string literals
 and C variadic syntax. Resolution binds source declarations normally. The type
 checker owns C signature compatibility, field validity, function-pointer
 identity, export effect restrictions and variadic promotion decisions. Promotions
@@ -2538,8 +2538,10 @@ Clang target arguments, including an explicitly selected sysroot. Architecture
 comes from that triple; the backend does not consume SDK headers. Prebuilt
 native inputs must match the selected ABI profile.
 
-The type table owns `c_layout`, `opaque` and the `CFunction` signature (result
-followed by parameter types, plus a variadic flag). The `CFunction` kind itself
+The type table owns `c_layout`, nominal declaration kind (including unknown
+declarations), and the `CFunction` signature (result followed by parameter
+types, plus a variadic flag). `void` has its own HIR type kind; unknown named
+types remain `Named` and carry `TypeDecl::Kind::Unknown`. The `CFunction` kind itself
 encodes the C ABI and participates in type identity. LLVM indirect calls derive
 signature classification and attributes from the callee operand's semantic
 type, not from its originating declaration or LLVM's opaque pointer type.
@@ -2781,3 +2783,27 @@ optimization level; the default is `3`. The selected level applies to LLVM IR
 output, objects, and executables. Level `0` uses LLVM's O0 pipeline. Runtime
 compilation uses the same numeric level for executable builds, as defined in
 [Runtime](runtime.md).
+
+
+### Incomplete types and pointer erasure
+
+The parser retains the keyword `void` in the existing named type-expression
+form; no synthetic core declaration or AST semantic flag is created.
+Type syntax resolution produces `HIRType::Kind::Void`. An unknown declaration
+has `TypeDecl::Kind::Unknown`; its semantic type uses the existing nominal
+`Named` representation and declaration identity. `unknown` is not a type
+expression and the parser rejects it there.
+
+The type table's `incomplete` query follows alias and newtype underlying
+types to `Void` or a nominal unknown declaration. Type checking rejects
+incomplete value uses and void-based newtypes, while permitting aliases and
+pointers to incomplete types. Storage layout never invents a layout for an
+incomplete type. MIR's recursive type validation permits incomplete referents
+and their aliases without treating a missing layout as overflow.
+
+Implicit pointer erasure is a directed conversion owned by the type table,
+with the usual outer access qualification rule. Constraint solving retains
+this as conversion rather than unifying the pointees. Exact type equality and
+nested pointer identity remain unchanged. HIR/MIR conversion operations and
+the backend consume the validated pointer conversion; they do not interpret
+the source spelling or recognize `ffi.c_void` specially.

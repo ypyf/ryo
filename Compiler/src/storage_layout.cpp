@@ -25,6 +25,10 @@ std::optional<StorageLayout> storage_layout(const HIRTypeTable &types, TypeId ty
             ~Leave() { active.erase(id); }
         } leave { active, id };
         const auto &record = types.records[id];
+        if (record.kind == HIRType::Kind::Void
+            || (record.kind == HIRType::Kind::Named
+                && record.declaration_kind == TypeDecl::Kind::Unknown))
+            return std::nullopt;
         if (record.parameter != 0 || record.effect_declaration != 0)
             return std::nullopt;
         if (record.kind == HIRType::Kind::Unit)

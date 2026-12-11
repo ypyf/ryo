@@ -20,6 +20,16 @@ extend its lifetime. For example, `*const *T` points to a read-only pointer
 slot, while `**const T` points to a writable pointer slot whose stored pointer
 provides read-only access to its pointee.
 
+`void` is an incomplete pointee type used for type erasure. `*void` accepts an
+implicit conversion from any data pointer `*T`; `*const void` accepts `*T` and
+`*const T`. The conversion may add read-only qualification but cannot remove
+it. It preserves the address and does not inspect or access the pointed-to
+object. A `*void` value cannot be dereferenced; use `ptr_cast[*T]` to recover a
+typed pointer, subject to the usual validity rules. `void` may be aliased, and
+aliases preserve these pointer conversion rules. Named incomplete types remain
+distinct: they convert to `*void`, but converting back requires `ptr_cast`.
+Erasure is not recursive: `**T` cannot implicitly convert to `**void`.
+
 Dereferencing `*const T` produces a read-only location. Field selection through
 it preserves that restriction, and a field reached this way cannot be
 assigned. Taking the address of a read-only location of type `U` produces

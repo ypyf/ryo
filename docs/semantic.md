@@ -15,7 +15,7 @@ satisfaction are specified in [Interfaces](interfaces.md); effect bounds are in
 
 [C Interoperability](c-interop.md) defines the C-compatible subset, native
 symbols, promotions, callbacks and pointer lifetime obligations. Explicit C
-records remain nominal and use target C layout. Opaque types have identity but
+records remain nominal and use target C layout. Incomplete nominal types have identity but
 no by-value representation. C function pointers are structural types whose
 identity includes the C ABI category, result, ordered parameters and the
 variadic marker. The ABI belongs to the type and survives storage, parameter
@@ -46,12 +46,33 @@ distinct from one another and from floating-point types; `bool` is neither
 an integer nor a floating-point type. `Unit` has the source spelling `()`.
 `Never` is the type of an expression that cannot complete normally.
 
+`void` is an incomplete type with no storage layout. It cannot be instantiated,
+passed or returned by value, used as a field or array element, or used as the
+underlying type of a newtype. It may be the pointee of a data pointer; `*void`
+is a type-erased data pointer and cannot be dereferenced. Every data pointer
+`*T` implicitly converts to `*void`, and `*const T` converts to `*const void`.
+The conversion follows the ordinary outer pointer qualification rule, so a
+read-only pointer cannot convert to writable `*void`. The reverse conversion
+requires `ptr_cast`. The conversion changes only the static pointee type and
+does not establish object validity or extend a lifetime. `void` is an ordinary
+type expression and may be aliased; an alias such as `type Erased = void;`
+retains these same rules.
+
+`type Name unknown;` declares a distinct incomplete nominal type. It has no
+known layout and is usable only behind a pointer. It differs from `void` by
+having nominal identity: pointers to separate unknown declarations are distinct
+pointer types. They may be erased to `*void`, but an arbitrary pointer cannot
+implicitly convert to a pointer to a named unknown type.
+Incomplete nominal types may be the underlying type of a newtype, but that newtype also has
+no usable by-value layout. `unknown` is a declaration form, not a type
+expression; `type Name = unknown;` is invalid.
+
 A type alias is equivalent to its target after its arguments are substituted.
 A newly declared named type is nominally distinct from its underlying type,
 even when both have the same representation. Named structures and enums are
 nominal types; tuples and anonymous structures are structural types. Each
 parameterized nominal instance includes its declaration identity and ordered
-type and constant arguments. Type declarations must have a finite by-value
+type and constant arguments. Complete value types must have a finite by-value
 representation. A pointer or slice does not embed its referent by value.
 
 `*T` and `*const T` are pointer types; `[]T` and `[]const T` are slice types.

@@ -1,0 +1,5 @@
+test "reverse erasure" { var p *void = nil; var q *i32 = p; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "conflicting type requirements"

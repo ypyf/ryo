@@ -1,0 +1,6 @@
+type Erased = void;
+type Invalid Erased;
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "void cannot be the underlying type of a newtype"

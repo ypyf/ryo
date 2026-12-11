@@ -1,0 +1,7 @@
+type Handle unknown;
+type Wrapper Handle;
+test "incomplete newtype" { var value Wrapper; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "unknown types can only be used behind pointers"
