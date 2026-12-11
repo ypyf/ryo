@@ -1,0 +1,5 @@
+import "std/testing";
+import "shared";
+test "selected project directory defines the import root" { testing.expect_eq(73, shared.value()); }
+
+func main() { print(shared.value()); }

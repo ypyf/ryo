@@ -73,7 +73,7 @@ class RunnerTests(unittest.TestCase):
 // ARTIFACT-CONTAINS: "second"
 // RUN: build
 // CWD: nested
-// ENTRY: server
+// DIRECTORY: server
 // RUN: execute
 // STDOUT-EXACT: "a\\nb\\n"
 // STDERR-REGEX: "x\\\\d+"
@@ -84,7 +84,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(steps[0]['args'], ['--emit=llvm-ir', '--target=some target'])
         self.assertEqual(steps[0]['artifact']['contains'], ['first', 'second'])
         self.assertEqual(steps[1]['cwd'], 'nested')
-        self.assertEqual(steps[1]['entry'], 'server')
+        self.assertEqual(steps[1]['directory'], 'server')
         self.assertEqual(steps[2]['stdout']['exact'], 'a\nb\n')
         self.assertEqual(steps[2]['stderr']['regex'], [r'x\d+'])
         self.assertEqual(steps[2]['stdout']['file'], str(self.root / 'expected.txt'))

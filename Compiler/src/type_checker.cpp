@@ -2158,7 +2158,7 @@ void TypeChecker::collect_declarations()
                     functions_.emplace(key, FunctionRef { function, file_index });
                     user_function_names_.insert(key);
                 }
-                if (function->name == "main" && files_[file_index].is_entry_module) {
+                if (function->name == "main" && files_[file_index].is_root_module) {
                     if (main_count_ == 0) {
                         main_file_ = file_index;
                     }
@@ -2825,7 +2825,7 @@ void TypeChecker::validate_func_decl(const FuncDecl &function, std::size_t file_
     }
     validate_effect_bound(function.uses, file_index, method_parameters);
     if (function.name == "main" && !function.method_owner && !function.effect_owner
-        && files_[file_index].is_entry_module
+        && files_[file_index].is_root_module
         && (!function.parameters.empty() || function.return_type.has_value()
             || function.uses.has_value())) {
         report(file_index, "entry `main` must have signature `func main()` with no effect clause");
@@ -3243,7 +3243,7 @@ void TypeChecker::validate_effect_contracts()
                     bounds.push_back(type_table_.intern(effect));
             }
             if (!function->uses.has_value() && function->name == "main"
-                && files_[file_index].is_entry_module) {
+                && files_[file_index].is_root_module) {
                 for (const auto &effect : effects)
                     report(file_index, "entry `main` leaves effect `" + effect.name + "` unhandled",
                         function->span);

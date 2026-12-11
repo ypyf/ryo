@@ -2,13 +2,12 @@
 
 ## Module Model
 
-A module is a source directory. The Root Module defines the directory boundary
-for resolving the program's module imports. The Entry Module selects which
-module supplies the program entry point. By default, the Entry Module is the
-Root Module; a compiler command may select a different Entry Module beneath
-the Root Module. A module imported by path is a subdirectory of the Root
-Module; its directly contained source files form one module. Nested
-directories are loaded only when imported.
+A module is a source directory. The project root directory defines the boundary
+for project configuration and ordinary module imports. The source files directly
+in that directory form the Root Module, whose `main` supplies the program entry
+point. A local module imported by path is a subdirectory of the project root;
+its directly contained source files form one module. Nested directories are
+loaded only when imported.
 
 ### Compilation Units
 
@@ -16,7 +15,7 @@ A module, rather than an individual source file, is the fundamental unit of
 compilation in Ryo. All eligible `.ryo` files directly contained in one module
 directory are compiled together and share that module's top-level declaration
 namespace. A subdirectory is a separate module and compilation unit. A compile
-command includes the Entry Module and each module in its transitive import
+command includes the Root Module and each module in its transitive import
 closure as separate module units; unimported modules are not compiled.
 
 A source-defined type and its Type-owned method declarations belong to the
@@ -30,24 +29,25 @@ errors. See [Interfaces](interfaces.md) for instance identity and overlap rules.
 Explicit `effect E for T` implementations follow the ownership and overlap
 requirements in [Effect System](effect-system.md#effect-implementations).
 
-The Root Module is the current working directory and is also the import root.
-The compiler does not search parent directories for project configuration. If
-the Root Module contains `ryo.toml`, that file supplies project metadata and
-must define a non-empty `name`; `version` is optional. The compiler recognizes
-these assignments:
+The optional command-line project directory selects the project root. Relative
+paths resolve from the working directory; absolute paths are accepted. If the
+argument is omitted, the working directory is the project root. The compiler
+canonicalizes the selected directory before loading modules. Unlike import
+paths, this argument is an ordinary filesystem path and may contain `..` or
+names that are not module identifiers.
+
+The compiler reads `ryo.toml` only from the selected project root; it does not
+search parent directories or load configuration from imported modules. The
+file must define a non-empty `name`; `version` is optional:
 
 ```toml
 name = "my-project"
 version = "0.1.0"
 ```
 
-The compiler recognizes string assignments for `name` and `version`. Other
-lines and fields are ignored. The file does not declare modules or alter
-import resolution. If `ryo.toml` is absent, the compiler runs in standalone
-mode: the current working directory remains the Root Module, and no project
-metadata or project-level configuration is required. The Entry Module
-argument is a directory path relative to the Root Module; when omitted, the
-Root Module is the Entry Module.
+The file supplies project metadata and optional [native dependencies](#native-dependencies).
+It does not declare modules or alter import resolution. If it is absent, the
+compiler runs in standalone mode with the same project root and import rules.
 
 For example, given this source tree:
 
@@ -72,20 +72,18 @@ Each source file declares its own imports. A qualified alias or named binding is
 available only in the file that declares that import. There are no implicit
 imports, wildcard imports, or re-exports.
 
-For `build`, `compile`, and `run`, the Entry Module's files are merged for
-declaration checking. The Entry Module must contain exactly one entry function
+For `build`, `compile`, and `run`, the Root Module's files are merged for
+declaration checking. The Root Module must contain exactly one entry function
 with the exact signature `func main()`:
 no receiver, parameters, explicit result type, or `uses` clause. This includes
 an explicit empty clause such as `uses []`. The entry cannot propagate effects;
 effects used by its body must be handled within the entry body. A `main`
 function in any other module is an ordinary function and is referenced through
-its module qualifier. If that module is selected as the Entry Module, its
+its module qualifier. If that module is selected as the Root Module, its
 `main` function is the entry function for that invocation.
 
-Compilation starts at the Entry Module and checks the modules referenced by
-its transitive import paths. The Root Module supplies the import base and
-path-security boundary; it joins the compilation graph when it is the Entry
-Module or is referenced by a module in that graph.
+Compilation starts at the Root Module and checks its transitive imports.
+The project root supplies the import base and path-security boundary.
 
 ## Imports
 
@@ -177,9 +175,8 @@ directly contained in the module directory are loaded; the compiler does not
 recursively scan subdirectories. A subdirectory becomes a module only when
 imported. These rules do not use platform-specific hidden-file attributes.
 
-The Entry Module and every imported module must contain at least one
-non-hidden regular `.ryo` source file. The Root Module may contain no source
-files when a different Entry Module is selected.
+The Root Module and every imported module must contain at least one
+non-hidden regular `.ryo` source file.
 
 For a qualified import, the optional alias is the module qualifier. Without an
 alias, the final path component is the qualifier. A qualified alias conflicts
@@ -313,9 +310,8 @@ The standard library may use compiler or runtime facilities internally.
 
 ## Resolution and Cycles
 
-The compiler constructs the dependency graph from the Entry Module and the
-module paths named by its symbol-import declarations. The Root Module is not
-added solely because it defines the import boundary. Each dependency node is
+The compiler constructs the dependency graph from the Root Module and the
+module paths named by its symbol-import declarations. Each dependency node is
 identified by its resolved directory or canonical standard-library path, and
 equal nodes are merged. All files in a dependency node are parsed and checked
 together. A module has one shared
@@ -383,11 +379,11 @@ pass order.
 The command forms are:
 
 ```text
-ryo build [entry-module] [-o output]
-ryo compile [entry-module] [-o output.o]
-ryo compile [entry-module] --emit=llvm-ir [-o output.ll]
-ryo run [entry-module] [-- program-arguments]
-ryo test [entry-module]
+ryo build [project-directory] [-o output]
+ryo compile [project-directory] [-o output.o]
+ryo compile [project-directory] --emit=llvm-ir [-o output.ll]
+ryo run [project-directory] [-- program-arguments]
+ryo test [project-directory]
 ```
 
 `build` links an executable; `compile` emits a target object file or, with
@@ -399,21 +395,23 @@ compiler-generated target artifacts; relative paths are resolved from the
 command's working directory. `--emit=llvm-ir` is valid with `compile` and
 `test`.
 
-For `build`, `compile`, `run`, and `test`, the current working directory is
-the Root Module. `ryo.toml` is optional; without it, the compiler uses
-standalone mode. An optional Entry Module path selects a module beneath the
-Root Module; if omitted, the Root Module is also the Entry Module. The Entry
-Module path is interpreted relative to the Root Module. Every import path is
-also resolved from the Root Module, regardless of the directory containing
-the importing file or the Entry Module.
+For `build`, `compile`, `run`, and `test`, the optional directory argument
+selects the project root under the [module model](#module-model). Every ordinary
+import resolves from that root, including imports written inside dependencies.
+The `std/...` namespace continues to use the compiler's standard library.
 
-For example, when the working directory is the project directory,
-`ryo run ./server` selects `server` as the Entry Module. The project directory
-remains the Root Module, and imports from `server` and its dependencies resolve
-from that directory. If `server` is imported while compiling the project root
-as Entry Module, `server.main` is an ordinary function and is not used as the
-entry point. Unimported subdirectories do not participate in the compilation
-unit.
+For example, `ryo run ./server` reads `server/ryo.toml` if present, compiles the
+Root Module in `server/`, and resolves `import "shared"` to `server/shared/`.
+Running `ryo run` from inside `server/` selects the same configuration and module
+graph. If `server` is instead imported by another project, its `main` is an
+ordinary function and its imports resolve from that project's root. Configuration
+inside imported modules does not create nested project roots. Unimported
+subdirectories do not participate in the compilation unit.
+
+Selecting a project directory does not change the process working directory.
+Explicit command-line output, target, and native input paths retain their
+working-directory-relative interpretation. Relative paths in `ryo.toml` resolve
+from the selected project root.
 
 The module system defines source organization and name resolution. Native
 project tables separately list compile and link inputs; the compiler does not

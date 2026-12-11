@@ -295,6 +295,11 @@ explicit effect implementation determines which operations it provides.
 
 ### Imported symbols
 
+The selected project directory defines the Root Module and the base for all
+ordinary imports, including transitive imports. Only the Root Module's `main`
+is the program entry function; imported `main` declarations are ordinary
+functions. Project selection and path resolution follow [Modules](modules.md).
+
 An explicit qualified import binds a module qualifier, and a named import binds
 selected exported symbols to direct names in the importing file. Name
 resolution establishes the symbol identity before type arguments, calls,

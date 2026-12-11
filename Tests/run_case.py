@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 
-DIRECTIVE = re.compile(r'^\s*//\s*(RUN|PROJECT|CWD|ENTRY|EXIT|TIMEOUT|DIAGNOSTIC-COUNT|(?:STDOUT|STDERR|ARTIFACT)-(?:EXACT|FILE|CONTAINS|ABSENT|REGEX)):\s*(.*)$')
+DIRECTIVE = re.compile(r'^\s*//\s*(RUN|PROJECT|CWD|DIRECTORY|EXIT|TIMEOUT|DIAGNOSTIC-COUNT|(?:STDOUT|STDERR|ARTIFACT)-(?:EXACT|FILE|CONTAINS|ABSENT|REGEX)):\s*(.*)$')
 
 
 def read_directives(source):
@@ -35,7 +35,7 @@ def read_directives(source):
             if not steps:
                 raise ValueError(f'{context}: {key} requires a preceding RUN')
             step = steps[-1]
-            if key in ('CWD', 'ENTRY'):
+            if key in ('CWD', 'DIRECTORY'):
                 step[key.lower()] = value
             elif key in ('EXIT', 'TIMEOUT', 'DIAGNOSTIC-COUNT'):
                 step[key.lower().replace('-', '_')] = value if value == 'failure' else int(value)
@@ -125,8 +125,8 @@ def run_case(source, ryo):
                 argv = [str(artifact), *args]
             else:
                 argv = [str(ryo), command]
-                if 'entry' in step:
-                    argv.append(step['entry'])
+                if 'directory' in step:
+                    argv.append(step['directory'])
                 if command in ('compile', 'build', 'run', 'test'):
                     argv += ['-o', str(artifact)]
                     argv += ['--target-dir', str(root / 'target')]

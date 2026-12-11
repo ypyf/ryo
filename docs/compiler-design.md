@@ -304,7 +304,14 @@ result and incorrectly continue the test.
 
 ## Compilation Pipeline
 
-The Entry Module and its transitive imports form the program's module graph.
+The driver canonicalizes the selected project directory, loads only its
+`ryo.toml`, and resolves all ordinary imports beneath that directory. The
+root module has the empty project-relative module key; loaded source files
+carry `is_root_module` for entry-function validation and lowering. There is
+no separate selectable entry module within the project. Standard library
+resolution remains independent of the project root.
+
+The Root Module and its transitive imports form the program's module graph.
 Each module is a compilation unit.
 Declarations within each module may refer to one another regardless of source
 order. Module loading and visibility are defined in [Modules](modules.md).

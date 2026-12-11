@@ -1973,7 +1973,7 @@ private:
         typed.is_test_failure_handler = function.is_test_failure_handler;
         typed.test_name = function.test_name;
         typed.is_entry = function.name == "main" && !function.method_owner && !function.effect_owner
-            && files_[file].is_entry_module;
+            && files_[file].is_root_module;
         typed.external_symbol = function.external_symbol;
         typed.export_symbol = function.export_symbol;
         typed.external_c_abi = function.external_c_abi;

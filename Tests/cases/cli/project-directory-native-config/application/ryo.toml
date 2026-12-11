@@ -1,0 +1,4 @@
+name = "native-project"
+[native.fixture]
+sources = ["native/value.c"]
+include_dirs = ["native/include"]

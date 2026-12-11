@@ -1,3 +1,0 @@
-import "std/testing";
-import "shared";
-test "entry modules compile independently and resolve imports from the project root" { testing.expect_eq(73, shared.value()); }

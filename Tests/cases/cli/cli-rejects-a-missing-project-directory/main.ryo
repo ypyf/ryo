@@ -1,0 +1,6 @@
+
+
+// RUN: build
+// DIRECTORY: missing
+// EXIT: 1
+// STDERR-CONTAINS: "project directory does not exist"

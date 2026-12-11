@@ -24,11 +24,8 @@ enum class OptLevel {
 };
 
 struct CompileOptions {
-    // Project root directory containing ryo.toml.
+    // Project root for source modules and optional ryo.toml configuration.
     std::filesystem::path project_directory;
-    // Module directory relative to the project root. Empty selects
-    // the project root as the entry module.
-    std::filesystem::path entry_module;
     // Root directory for compiler-generated target artifacts.
     std::filesystem::path target_directory;
     std::filesystem::path output;

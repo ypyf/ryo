@@ -158,7 +158,7 @@ still reports failure when its assertion executes.
 The command form is:
 
 ```text
-ryo test [entry-module] [options]
+ryo test [project-directory] [options]
 ```
 
 The command compiles the selected module's ordinary declarations together
@@ -182,7 +182,7 @@ The exit status reports compilation success. For example:
 ryo test tests --emit=llvm-ir --target=x86_64-unknown-linux-gnu -o tests.ll
 ```
 
-An entry module with no test blocks is a successful test run with zero tests.
+A root module with no test blocks is a successful test run with zero tests.
 Generated test entries and test-only support are absent from output produced
 by `build`, `compile`, and `run`.
 

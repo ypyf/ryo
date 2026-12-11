@@ -1,0 +1,7 @@
+
+
+// RUN: build
+// DIRECTORY: empty
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-REGEX: "^[^\\n]*: root\\ module\\ contains\\ no\\ non\\-hidden\\ \\.ryo\\ source\\ files$"

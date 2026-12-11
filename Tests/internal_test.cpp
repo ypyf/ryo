@@ -69,9 +69,9 @@ TEST_CASE("import bindings belong to each checking context and HIR outlives sour
             files.push_back(std::move(*parsed.source));
         }
         files[1].module_path = "first";
-        files[1].is_entry_module = false;
+        files[1].is_root_module = false;
         files[2].module_path = "second";
-        files[2].is_entry_module = false;
+        files[2].is_root_module = false;
         const auto *import = &files[0].imports.front();
         auto first = ryo::compiler::TypeChecker { files, { { import, "first" } } }.check();
         REQUIRE(first.diagnostics.empty());

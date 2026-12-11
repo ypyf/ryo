@@ -37,7 +37,7 @@ struct ParseResult {
 
 void print_help(std::ostream &output)
 {
-    output << "Usage: ryo <command> [entry-module] [options]\n\n"
+    output << "Usage: ryo <command> [project-directory] [options]\n\n"
               "Commands:\n"
               "  build                  Build an executable\n"
               "  compile                Compile to an object file\n"
@@ -46,9 +46,9 @@ void print_help(std::ostream &output)
               "  help                   Show this help\n"
               "  version                Show the compiler version\n\n"
               "Arguments:\n"
-              "  [entry-module]         Compile this directory as the entry module;\n"
+              "  [project-directory]    Use this directory as the project root;\n"
               "                         path is relative to the current working\n"
-              "                         directory (default: .)\n"
+              "                         directory unless absolute (default: .)\n"
               "  --                     End options; pass remaining arguments to\n"
               "                         the program (run only)\n\n"
               "Options:\n"
@@ -111,7 +111,7 @@ ParseResult parse_command_line(int argc, char **argv)
         result.error = "cannot determine current directory: " + current_path_error.message();
         return result;
     }
-    bool entry_seen = false;
+    bool project_seen = false;
 
     for (int index = 2; index < argc; ++index) {
         const std::string_view argument(argv[index]);
@@ -315,12 +315,12 @@ ParseResult parse_command_line(int argc, char **argv)
             result.error = "unknown option: " + std::string(argument);
             return result;
         }
-        if (entry_seen) {
-            result.error = "multiple entry module arguments were provided";
+        if (project_seen) {
+            result.error = "multiple project directory arguments were provided";
             return result;
         }
-        result.command.compile.entry_module = argument;
-        entry_seen = true;
+        result.command.compile.project_directory = argument;
+        project_seen = true;
     }
 
     result.success = true;
