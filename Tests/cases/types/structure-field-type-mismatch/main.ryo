@@ -1,0 +1,9 @@
+type Record struct { value i32 }
+
+test "structure field mismatch reports expected and actual types" {
+    _ := Record{value: true};
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "structure field `value` type mismatch: expected `i32`, got `bool`"

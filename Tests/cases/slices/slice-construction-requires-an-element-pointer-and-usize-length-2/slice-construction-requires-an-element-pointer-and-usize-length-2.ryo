@@ -6,4 +6,4 @@ test "slice construction requires an element pointer and usize length 2" {}
 
 // RUN: test
 // EXIT: 1
-// STDERR-REGEX: "^[^\\n]*: slice\\ conversion\\ requires\\ a\\ pointer\\ to\\ its\\ element\\ type$"
+// STDERR-CONTAINS: "slice conversion pointer type mismatch: expected `*i32`, got `i32`"

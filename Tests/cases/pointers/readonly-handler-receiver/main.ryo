@@ -5,4 +5,4 @@ test "readonly handler" { h := H{value:1}; var p *const H = &h; E.op() with *p; 
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "handler entry does not match"
+// STDERR-CONTAINS: "handler entry for `op` type mismatch: expected `*H`, got `H`"

@@ -232,8 +232,8 @@ std::optional<ConstantExpression> TypeChecker::check_const_binding(const Expr &i
         if (const auto integer = constant_integer_type(type);
             integer && value->category() == ConstantExpression::Category::Integer) {
             if (value->integer_type && !value->integer_type->converts_to(*integer)) {
-                report(
-                    file, "const initializer type does not match declared type", annotation->span);
+                report_type_mismatch(
+                    file, "const initializer", type, constant_type(*value), initializer.span);
                 return std::nullopt;
             }
             value = contextualize_constant(std::move(*value), type);
@@ -242,8 +242,8 @@ std::optional<ConstantExpression> TypeChecker::check_const_binding(const Expr &i
                 || (value->category() == ConstantExpression::Category::Integer
                     && !value->is_typed()))) {
             if (value->float_type && *value->float_type > *bits) {
-                report(
-                    file, "const initializer type does not match declared type", annotation->span);
+                report_type_mismatch(
+                    file, "const initializer", type, constant_type(*value), initializer.span);
                 return std::nullopt;
             }
             value = contextualize_constant(std::move(*value), type);
@@ -255,7 +255,8 @@ std::optional<ConstantExpression> TypeChecker::check_const_binding(const Expr &i
                 && type_table_.is_byte_slice(type_table_.intern(type)))) {
             value->typed = true;
         } else {
-            report(file, "const annotation must match the constant category", annotation->span);
+            report_type_mismatch(
+                file, "const initializer", type, constant_type(*value), initializer.span);
             return std::nullopt;
         }
     }

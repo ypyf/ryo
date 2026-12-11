@@ -12,4 +12,4 @@ test "resume uses the operation result type and is one shot" { print(read() with
 
 // RUN: test
 // EXIT: 1
-// STDERR-REGEX: "^[^\\n]*: resume\\ argument\\ type\\ does\\ not\\ match\\ operation\\ result$"
+// STDERR-CONTAINS: "resume argument type mismatch: expected `i64`, got `[]const u8`"

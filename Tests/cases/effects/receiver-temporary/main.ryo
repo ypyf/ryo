@@ -9,5 +9,5 @@ test "pointer receivers require an addressable handler entry" {
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "handler entry does not match the explicit receiver of `next`"
+// STDERR-CONTAINS: "handler entry for `next` type mismatch: expected `*Counter`, got `Counter`"
 // DIAGNOSTIC-COUNT: 1

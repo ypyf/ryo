@@ -197,6 +197,8 @@ private:
     };
 
     void report(std::size_t file_index, std::string message, SourceSpan span = { });
+    void report_type_mismatch(std::size_t file_index, std::string_view context,
+        const HIRType &expected, const HIRType &actual, SourceSpan span = { });
     bool c_compatible(TypeId id, bool field = false) const;
     HIRType c_function_type(const FuncDecl &function);
     void check_c_vararg(const Expr &expression, const HIRType &actual);
@@ -377,7 +379,7 @@ private:
     std::optional<HIRType> infer_selector(const Expr &expression, const HIRType *expected);
     std::optional<HIRType> infer_index(const Expr &expression);
     std::optional<HIRType> infer_struct_literal(const Expr &expression);
-    std::optional<HIRType> infer_array_literal(const Expr &expression, const HIRType *expected);
+    std::optional<HIRType> infer_array_literal(const Expr &expression);
     std::optional<HIRType> infer_unary(const Expr &expression);
     void resolve_equality(const Expr &expression);
     std::optional<HIRType> infer_binary(ScalarOperator operation, const Expr &left_expression,
