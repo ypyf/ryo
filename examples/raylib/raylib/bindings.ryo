@@ -1,0 +1,416 @@
+import "std/ffi";
+
+type Log = extern "C" func(ffi.c_int, *const ffi.c_char, ffi.c_size_t);
+extern "C" func TraceLog(level ffi.c_int, text *const ffi.c_char, ...);
+extern "C" func set_log(callback Log) as "ryo_raylib_set_log";
+
+type Color extern "C" struct {
+    r ffi.c_uchar,
+    g ffi.c_uchar,
+    b ffi.c_uchar,
+    a ffi.c_uchar,
+}
+
+extern "C" func GetColor(hexValue ffi.c_uint) Color;
+extern "C" func ColorToInt(color Color) ffi.c_int;
+
+type Vector2 extern "C" struct {
+    x f32,
+    y f32,
+}
+
+type Vector3 extern "C" struct {
+    x f32,
+    y f32,
+    z f32,
+}
+
+type Camera3D extern "C" struct {
+    position Vector3,
+    target Vector3,
+    up Vector3,
+    fovy f32,
+    projection ffi.c_int,
+}
+
+type Camera Camera3D;
+
+// ============================================================================
+// Camera modes
+// ============================================================================
+
+const CAMERA_CUSTOM = 0;
+const CAMERA_FREE = 1;
+const CAMERA_ORBITAL = 2;
+const CAMERA_FIRST_PERSON = 3;
+const CAMERA_THIRD_PERSON = 4;
+
+// ============================================================================
+// Shader uniform types
+// ============================================================================
+
+const SHADER_UNIFORM_FLOAT = 0;
+const SHADER_UNIFORM_VEC2 = 1;
+const SHADER_UNIFORM_VEC3 = 2;
+const SHADER_UNIFORM_VEC4 = 3;
+const SHADER_UNIFORM_INT = 4;
+const SHADER_UNIFORM_IVEC2 = 5;
+const SHADER_UNIFORM_IVEC3 = 6;
+const SHADER_UNIFORM_IVEC4 = 7;
+const SHADER_UNIFORM_SAMPLER2D = 8;
+
+// ============================================================================
+// Shader management
+// ============================================================================
+
+type Shader extern "C" struct {
+    id ffi.c_uint,
+    locs *ffi.c_int,
+}
+
+extern "C" func LoadShader(vsFileName *const ffi.c_char, fsFileName *const ffi.c_char) Shader;
+extern "C" func UnloadShader(shader Shader);
+extern "C" func GetShaderLocation(shader Shader, uniformName *const ffi.c_char) ffi.c_int;
+extern "C" func SetShaderValue(shader Shader, locIndex ffi.c_int, value *const ffi.c_void, uniformType ffi.c_int);
+extern "C" func BeginShaderMode(shader Shader);
+extern "C" func EndShaderMode();
+extern "C" func UpdateCamera(camera *Camera, mode ffi.c_int);
+
+// ============================================================================
+// Window flags
+// ============================================================================
+
+const FLAG_WINDOW_RESIZABLE = 0x00000004;
+
+// ============================================================================
+// Window and lifecycle
+// ============================================================================
+
+extern "C" func InitWindow(width ffi.c_int, height ffi.c_int, title *const ffi.c_char);
+extern "C" func WindowShouldClose() ffi.c_bool;
+extern "C" func CloseWindow();
+extern "C" func SetTargetFPS(fps ffi.c_int);
+extern "C" func GetFPS() ffi.c_int;
+extern "C" func GetFrameTime() f32;
+extern "C" func GetTime() ffi.c_double;
+extern "C" func DisableCursor();
+extern "C" func EnableCursor();
+extern "C" func IsCursorHidden() ffi.c_bool;
+
+// ============================================================================
+// Window configuration
+// ============================================================================
+
+extern "C" func SetConfigFlags(flags ffi.c_uint);
+extern "C" func IsWindowResized() ffi.c_bool;
+extern "C" func GetScreenWidth() ffi.c_int;
+extern "C" func GetScreenHeight() ffi.c_int;
+
+// ============================================================================
+// Input: keyboard
+// ============================================================================
+
+extern "C" func IsKeyPressed(key ffi.c_int) ffi.c_bool;
+extern "C" func IsKeyDown(key ffi.c_int) ffi.c_bool;
+extern "C" func IsKeyReleased(key ffi.c_int) ffi.c_bool;
+extern "C" func IsKeyUp(key ffi.c_int) ffi.c_bool;
+
+// ============================================================================
+// Input: mouse
+// ============================================================================
+
+extern "C" func GetMousePosition() Vector2;
+extern "C" func GetMouseDelta() Vector2;
+extern "C" func GetMouseWheelMove() f32;
+
+extern "C" func IsMouseButtonPressed(button ffi.c_int) ffi.c_bool;
+extern "C" func IsMouseButtonDown(button ffi.c_int) ffi.c_bool;
+extern "C" func IsMouseButtonReleased(button ffi.c_int) ffi.c_bool;
+extern "C" func IsMouseButtonUp(button ffi.c_int) ffi.c_bool;
+
+// ============================================================================
+// Drawing: 2D
+// ============================================================================
+
+extern "C" func BeginDrawing();
+extern "C" func EndDrawing();
+extern "C" func ClearBackground(color Color);
+extern "C" func DrawText(text *const ffi.c_char, x ffi.c_int, y ffi.c_int, font_size ffi.c_int, color Color);
+extern "C" func DrawRectangle(pos_x ffi.c_int, pos_y ffi.c_int, width ffi.c_int, height ffi.c_int, color Color);
+extern "C" func DrawRectangleLines(pos_x ffi.c_int, pos_y ffi.c_int, width ffi.c_int, height ffi.c_int, color Color);
+
+// ============================================================================
+// Drawing: 3D
+// ============================================================================
+
+extern "C" func BeginMode3D(camera Camera3D);
+extern "C" func EndMode3D();
+extern "C" func DrawPlane(center Vector3, size Vector2, color Color);
+extern "C" func DrawCubeV(position Vector3, size Vector3, color Color);
+extern "C" func DrawCubeWiresV(position Vector3, size Vector3, color Color);
+extern "C" func DrawSphere(center Vector3, radius f32, color Color);
+
+// ============================================================================
+// raylib math functions
+// ============================================================================
+
+extern "C" func Lerp(start f32,end f32, amount f32) f32;
+extern "C" func Clamp(value f32, min f32, max f32) f32;
+extern "C" func Fade(color Color, alpha f32) Color;
+
+// ============================================================================
+// raymath: Vector2
+// ============================================================================
+
+extern "C" func Vector2Length(v Vector2) f32;
+extern "C" func Vector2Normalize(v Vector2) Vector2;
+
+// ============================================================================
+// raymath: Vector3
+// ============================================================================
+
+extern "C" func Vector3Length(v Vector3) f32;
+extern "C" func Vector3DotProduct(v1 Vector3, v2 Vector3) f32;
+extern "C" func Vector3Lerp(v1 Vector3, v2 Vector3, amount f32) Vector3;
+extern "C" func Vector3Scale(v Vector3, scalar f32) Vector3;
+extern "C" func Vector3Add(v1 Vector3, v2 Vector3) Vector3;
+extern "C" func Vector3Negate(v Vector3) Vector3;
+extern "C" func Vector3CrossProduct(v1 Vector3, v2 Vector3) Vector3;
+extern "C" func Vector3Normalize(v Vector3) Vector3;
+extern "C" func Vector3Angle(v1 Vector3, v2 Vector3) f32;
+extern "C" func Vector3RotateByAxisAngle(v Vector3, axis Vector3, angle f32) Vector3;
+
+// ============================================================================
+// C math library
+// ============================================================================
+
+extern "C" func sinf(x f32) f32;
+extern "C" func cosf(x f32) f32;
+extern "C" func fabsf(x f32) f32;
+
+// ============================================================================
+// Text formatting
+// ============================================================================
+
+extern "C" func TextFormat(text *const ffi.c_char, ...) *const ffi.c_char;
+
+// ============================================================================
+// Keyboard key constants
+// ============================================================================
+
+const KEY_SPACE = 32;
+
+const KEY_A = 65;
+const KEY_D = 68;
+const KEY_S = 83;
+const KEY_W = 87;
+
+const KEY_LEFT_SHIFT = 340;
+const KEY_LEFT_CONTROL = 341;
+
+// ============================================================================
+// Mouse button constants
+// ============================================================================
+
+const MOUSE_BUTTON_LEFT = 0;
+const MOUSE_BUTTON_RIGHT = 1;
+const MOUSE_BUTTON_MIDDLE = 2;
+
+// ============================================================================
+// Camera projection constants
+// ============================================================================
+
+const CAMERA_PERSPECTIVE = 0;
+const CAMERA_ORTHOGRAPHIC = 1;
+
+// ============================================================================
+// Color constants
+// ============================================================================
+
+const LIGHTGRAY Color = Color {
+    r: 200,
+    g: 200,
+    b: 200,
+    a: 255,
+};
+
+const GRAY Color = Color {
+    r: 130,
+    g: 130,
+    b: 130,
+    a: 255,
+};
+
+const DARKGRAY Color = Color {
+    r: 80,
+    g: 80,
+    b: 80,
+    a: 255,
+};
+
+const YELLOW Color = Color {
+    r: 253,
+    g: 249,
+    b: 0,
+    a: 255,
+};
+
+const GOLD Color = Color {
+    r: 255,
+    g: 203,
+    b: 0,
+    a: 255,
+};
+
+const ORANGE Color = Color {
+    r: 255,
+    g: 161,
+    b: 0,
+    a: 255,
+};
+
+const PINK Color = Color {
+    r: 255,
+    g: 109,
+    b: 194,
+    a: 255,
+};
+
+const RED Color = Color {
+    r: 230,
+    g: 41,
+    b: 55,
+    a: 255,
+};
+
+const MAROON Color = Color {
+    r: 190,
+    g: 33,
+    b: 55,
+    a: 255,
+};
+
+const GREEN Color = Color {
+    r: 0,
+    g: 228,
+    b: 48,
+    a: 255,
+};
+
+const LIME Color = Color {
+    r: 0,
+    g: 158,
+    b: 47,
+    a: 255,
+};
+
+const DARKGREEN Color = Color {
+    r: 0,
+    g: 117,
+    b: 44,
+    a: 255,
+};
+
+const SKYBLUE Color = Color {
+    r: 102,
+    g: 191,
+    b: 255,
+    a: 255,
+};
+
+const BLUE Color = Color {
+    r: 0,
+    g: 121,
+    b: 241,
+    a: 255,
+};
+
+const DARKBLUE Color = Color {
+    r: 0,
+    g: 82,
+    b: 172,
+    a: 255,
+};
+
+const PURPLE Color = Color {
+    r: 200,
+    g: 122,
+    b: 255,
+    a: 255,
+};
+
+const VIOLET Color = Color {
+    r: 135,
+    g: 60,
+    b: 190,
+    a: 255,
+};
+
+const DARKPURPLE Color = Color {
+    r: 112,
+    g: 31,
+    b: 126,
+    a: 255,
+};
+
+const BEIGE Color = Color {
+    r: 211,
+    g: 176,
+    b: 131,
+    a: 255,
+};
+
+const BROWN Color = Color {
+    r: 127,
+    g: 106,
+    b: 79,
+    a: 255,
+};
+
+const DARKBROWN Color = Color {
+    r: 76,
+    g: 63,
+    b: 47,
+    a: 255,
+};
+
+const WHITE Color = Color {
+    r: 255,
+    g: 255,
+    b: 255,
+    a: 255,
+};
+
+const BLACK Color = Color {
+    r: 0,
+    g: 0,
+    b: 0,
+    a: 255,
+};
+
+const BLANK Color = Color {
+    r: 0,
+    g: 0,
+    b: 0,
+    a: 0,
+};
+
+const MAGENTA Color = Color {
+    r: 255,
+    g: 0,
+    b: 255,
+    a: 255,
+};
+
+const RAYWHITE Color = Color {
+    r: 245,
+    g: 245,
+    b: 245,
+    a: 255,
+};
+
+// ============================================================================
+// Math constants
+// ============================================================================
+
+const PI f32 = 3.14159265358979323846;
