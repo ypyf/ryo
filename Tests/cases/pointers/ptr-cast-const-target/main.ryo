@@ -1,0 +1,9 @@
+test "ptr_cast const target is read-only" {
+    var value i32 = 1;
+    var readonly = ptr_cast[*const i32](&value);
+    *readonly = 2;
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "assignment target is read-only"
