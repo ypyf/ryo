@@ -3,4 +3,4 @@ test "nominal pointee" { var p *i32 = nil; var q *Handle = p; }
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "conflicting type requirements"
+// STDERR-CONTAINS: "cannot implicitly convert `*i32` to `*Handle`"

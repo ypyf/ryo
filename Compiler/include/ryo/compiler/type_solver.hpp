@@ -10,6 +10,8 @@ struct TypeConstraintError {
     std::vector<SourceSpan> origins;
     enum class Kind {
         Conflict,
+        NotConvertible,
+        ConstantConflict,
         NoCommonType,
         NonInteger,
         NonNumeric,
@@ -22,6 +24,7 @@ struct TypeConstraintError {
         UndeterminedEqualityComparable
     } kind = Kind::Conflict;
     std::optional<TypeId> subject = std::nullopt;
+    std::optional<TypeId> other = std::nullopt;
 };
 
 class TypeSolution {

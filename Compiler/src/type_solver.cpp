@@ -138,7 +138,7 @@ TypeSolution TypeSolver::unify() const
                 std::swap(left, right);
             if (occurs(left, right))
                 solution.errors.push_back(
-                    { origins.at(origin), TypeConstraintError::Kind::Conflict });
+                    { origins.at(origin), TypeConstraintError::Kind::Conflict, left, right });
             else
                 solution.bind(left, right);
             return;
@@ -154,7 +154,8 @@ TypeSolution TypeSolver::unify() const
             || a.symbol != b.symbol || a.effect_declaration != b.effect_declaration
             || (!a.symbol && !a.effect_declaration && a.name != b.name)
             || a.arguments.size() != b.arguments.size()) {
-            solution.errors.push_back({ origins.at(origin), TypeConstraintError::Kind::Conflict });
+            solution.errors.push_back(
+                { origins.at(origin), TypeConstraintError::Kind::Conflict, left, right });
             return;
         }
         if (a.array_length && b.array_length)
@@ -164,11 +165,24 @@ TypeSolution TypeSolver::unify() const
             const auto y = b.arguments[i];
             if (x.is_type() != y.is_type())
                 solution.errors.push_back(
-                    { origins.at(origin), TypeConstraintError::Kind::Conflict });
+                    { origins.at(origin), TypeConstraintError::Kind::Conflict, left, right });
             else if (x.is_type())
                 self(x.type_id(), y.type_id(), origin, self);
             else
                 solution.constants.equate(x.constant(), y.constant(), origin);
+        }
+    };
+    // Preserve the complete conversion operands when structural inference fails.
+    const auto unify_conversion = [&](TypeId left, TypeId right, const Equation &equation) {
+        const auto first_error = solution.errors.size();
+        unify(left, right, equation.origin, unify);
+        for (auto i = first_error; i < solution.errors.size(); ++i) {
+            auto &error = solution.errors[i];
+            if (error.kind == TypeConstraintError::Kind::Conflict) {
+                error.kind = TypeConstraintError::Kind::NotConvertible;
+                error.subject = equation.left;
+                error.other = equation.right;
+            }
         }
     };
     for (const auto &equation : equations_)
@@ -205,15 +219,15 @@ TypeSolution TypeSolver::unify() const
         const auto &b = types_.records[target];
         if ((a.kind == HIRType::Kind::Inference || b.kind == HIRType::Kind::Inference)
             && a.kind != HIRType::Kind::Common && b.kind != HIRType::Kind::Common) {
-            unify(source, target, equation.origin, unify);
+            unify_conversion(source, target, equation);
             continue;
         }
         if (a.kind == HIRType::Kind::Pointer && b.kind == HIRType::Kind::Slice
             && (!a.read_only || b.read_only)) {
             const auto &pointee = types_.records[a.arguments.front().type_id()];
             if (pointee.kind == HIRType::Kind::Array) {
-                unify(pointee.arguments.front().type_id(), b.arguments.front().type_id(),
-                    equation.origin, unify);
+                unify_conversion(
+                    pointee.arguments.front().type_id(), b.arguments.front().type_id(), equation);
                 continue;
             }
         }
@@ -222,13 +236,13 @@ TypeSolution TypeSolver::unify() const
             // A valid directed conversion does not equate its component types.
             if (types_.implicitly_convertible(source, target))
                 continue;
-            unify(a.arguments.front().type_id(), b.arguments.front().type_id(), equation.origin,
-                unify);
+            unify_conversion(
+                a.arguments.front().type_id(), b.arguments.front().type_id(), equation);
             continue;
         }
         if (a.kind == b.kind && a.symbol == b.symbol && a.effect_declaration == b.effect_declaration
             && a.parameter == b.parameter && a.name == b.name && a.kind != HIRType::Kind::Common)
-            unify(source, target, equation.origin, unify);
+            unify_conversion(source, target, equation);
         else
             add_constraint(HIRTypeConstraint::Kind::Convertible, source, target, equation.origin);
     }
@@ -293,7 +307,8 @@ TypeSolution TypeSolver::unify() const
     }
     solution.solve_constants();
     for (const auto origin : solution.constants.conflicts)
-        solution.errors.push_back({ origins.at(origin), TypeConstraintError::Kind::Conflict });
+        solution.errors.push_back(
+            { origins.at(origin), TypeConstraintError::Kind::ConstantConflict });
     return solution;
 }
 
@@ -404,8 +419,10 @@ TypeSolution TypeSolver::solve_constraints(
             : constraint.kind == HIRTypeConstraint::Kind::EqualityComparable
             ? (valid ? TypeConstraintError::Kind::NonEqualityComparable
                      : TypeConstraintError::Kind::UndeterminedEqualityComparable)
+            : constraint.kind == HIRTypeConstraint::Kind::Convertible
+            ? TypeConstraintError::Kind::NotConvertible
             : TypeConstraintError::Kind::Conflict;
-        solution.errors.push_back({ constraint.origins, kind });
+        solution.errors.push_back({ constraint.origins, kind, constraint.left, constraint.right });
     }
     return solution;
 }

@@ -2,4 +2,4 @@ test "nested slice qualification" { var a []i32 = nil; var p *[]const i32 = &a; 
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "conflicting type requirements"
+// STDERR-CONTAINS: "cannot implicitly convert `*[]i32` to `*[]const i32`"

@@ -8,4 +8,4 @@ test "generic obligations survive inference and are checked after substitution a
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "conflicting type requirements"
+// STDERR-CONTAINS: "cannot implicitly convert `i64` to `i32`"

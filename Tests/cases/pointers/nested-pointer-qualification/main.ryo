@@ -2,4 +2,4 @@ test "nested pointer qualification" { n := 1; p := &n; var q **const i32 = &p; }
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "conflicting type requirements"
+// STDERR-CONTAINS: "cannot implicitly convert `**i32` to `**const i32`"
