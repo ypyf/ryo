@@ -4,6 +4,7 @@ import "raylib" as rl;
 
 export "C" func show_log(level ffi.c_int, message *const ffi.c_char, length ffi.c_size_t) {
     print([]const u8(ptr_cast[*const u8](message), length));
+    print("\n");
 }
 
 export "C" func check_log(level ffi.c_int, message *const ffi.c_char, length ffi.c_size_t) {
