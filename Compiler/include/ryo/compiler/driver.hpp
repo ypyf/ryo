@@ -2,11 +2,10 @@
 
 #include <cstddef>
 #include <filesystem>
-#include <memory>
-#include <optional>
 #include <string>
 #include <vector>
 
+#include <ryo/compiler/diagnostics.hpp>
 #include <ryo/compiler/ir.hpp>
 
 namespace ryo::compiler {
@@ -52,16 +51,6 @@ struct CompileOptions {
     std::vector<MirDumpStage> emit_mir;
     bool emit_mir_requested = false;
     bool dump_on_error = false;
-};
-
-struct Diagnostic {
-    std::filesystem::path file;
-    std::size_t line = 0;
-    std::size_t column = 0;
-    std::string message;
-    std::shared_ptr<const std::string> source;
-    std::optional<SourceSpan> span;
-    std::vector<Diagnostic> notes;
 };
 
 struct CompileResult {

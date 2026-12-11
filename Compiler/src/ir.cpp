@@ -3074,11 +3074,13 @@ HIRProgram make_hir_program(HIRTypeTable types, const std::vector<SourceFile> &f
 HIRVerificationResult verify_hir(const HIRProgram &program)
 {
     HIRVerificationResult result;
-    result.diagnostics = program.types.validate();
+    for (auto &message : program.types.validate())
+        result.diagnostics.emplace_back(DiagnosticPhase::HIR, std::move(message));
     if (!result.diagnostics.empty())
         return result;
-    const auto fail
-        = [&](std::string message) { result.diagnostics.push_back(std::move(message)); };
+    const auto fail = [&](std::string message) {
+        result.diagnostics.emplace_back(DiagnosticPhase::HIR, std::move(message));
+    };
     TypeAnalysis type_analysis(program.types);
     const auto type_exists = [&](TypeId id) {
         return id < program.types.records.size() && !type_analysis.inspect(id).inference;

@@ -18,6 +18,7 @@ add_library(compiler
         src/parser.cpp
         src/primitives.cpp
         src/core.cpp
+        src/diagnostics.cpp
         src/storage_layout.cpp
         src/hir_types.cpp
         src/type_checker.cpp

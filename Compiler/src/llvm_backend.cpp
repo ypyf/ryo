@@ -32,8 +32,9 @@ LlvmBackend::LlvmBackend(
         = requested_triple.empty() ? sys::getDefaultTargetTriple() : std::move(requested_triple);
     const Triple llvm_triple(triple);
     if (!llvm_triple.isMacOSX() && !llvm_triple.isOSWindows() && !llvm_triple.isOSLinux()) {
-        result_.diagnostics.push_back("unsupported target operating system in `" + triple
-            + "`; supported operating systems are macOS, Windows, and Linux");
+        result_.diagnostics.emplace_back(DiagnosticPhase::Backend,
+            "unsupported target operating system in `" + triple
+                + "`; supported operating systems are macOS, Windows, and Linux");
         return;
     }
     switch (llvm_triple.getArch()) {
@@ -52,14 +53,16 @@ LlvmBackend::LlvmBackend(
         LLVMInitializeX86AsmPrinter();
         break;
     default:
-        result_.diagnostics.push_back("unsupported target architecture in `" + triple
-            + "`; supported architectures are arm64 and x86-64");
+        result_.diagnostics.emplace_back(DiagnosticPhase::Backend,
+            "unsupported target architecture in `" + triple
+                + "`; supported architectures are arm64 and x86-64");
         return;
     }
     std::string error;
     const auto *target = TargetRegistry::lookupTarget(llvm_triple, error);
     if (target == nullptr) {
-        result_.diagnostics.push_back("unknown LLVM target `" + triple + "`: " + error);
+        result_.diagnostics.emplace_back(
+            DiagnosticPhase::Backend, "unknown LLVM target `" + triple + "`: " + error);
         return;
     }
     const auto codegen_level = [&] {
@@ -78,7 +81,8 @@ LlvmBackend::LlvmBackend(
     target_machine_.reset(target->createTargetMachine(
         llvm_triple, "generic", "", TargetOptions { }, std::nullopt, std::nullopt, codegen_level));
     if (target_machine_ == nullptr) {
-        result_.diagnostics.push_back("LLVM cannot create target machine for `" + triple + "`");
+        result_.diagnostics.emplace_back(
+            DiagnosticPhase::Backend, "LLVM cannot create target machine for `" + triple + "`");
         return;
     }
     module_.setTargetTriple(llvm_triple);
@@ -126,7 +130,8 @@ LlvmBackendResult LlvmBackend::lower()
     raw_string_ostream diagnostics(verification);
     if (verifyModule(module_, &diagnostics)) {
         diagnostics.flush();
-        result_.diagnostics.push_back("LLVM module verification failed: " + verification);
+        result_.diagnostics.emplace_back(
+            DiagnosticPhase::Backend, "LLVM module verification failed: " + verification);
         return result_;
     }
 
@@ -164,7 +169,8 @@ LlvmBackendResult LlvmBackend::lower()
     verification.clear();
     if (verifyModule(module_, &diagnostics)) {
         diagnostics.flush();
-        result_.diagnostics.push_back("optimized LLVM module verification failed: " + verification);
+        result_.diagnostics.emplace_back(
+            DiagnosticPhase::Backend, "optimized LLVM module verification failed: " + verification);
         return result_;
     }
 
@@ -968,7 +974,8 @@ Value *LlvmBackend::coerce(Value *value, Type *expected)
     if (value->getType()->isPointerTy() && expected->isPointerTy()) {
         return builder_.CreateBitCast(value, expected);
     }
-    result_.diagnostics.emplace_back("MIR type verification missed an LLVM type mismatch");
+    result_.diagnostics.emplace_back(
+        DiagnosticPhase::Backend, "MIR type verification missed an LLVM type mismatch");
     return undef(expected);
 }
 
@@ -1014,7 +1021,7 @@ Value *LlvmBackend::equal_value(TypeId type, Value *left, Value *right)
         return builder_.CreateFCmpOEQ(left, right, "float.equal");
     if (left->getType()->isIntegerTy() || left->getType()->isPointerTy())
         return builder_.CreateICmpEQ(left, right, "value.equal");
-    result_.diagnostics.emplace_back(
+    result_.diagnostics.emplace_back(DiagnosticPhase::Backend,
         "equality lowering has no representation for `" + program_.types.display(type) + "`");
     return builder_.getFalse();
 }
@@ -1081,7 +1088,8 @@ void LlvmBackend::declare_program_entry()
                 continue;
             const auto found = functions_.find(test.id);
             if (found == functions_.end()) {
-                result_.diagnostics.emplace_back("test entry was not emitted");
+                result_.diagnostics.emplace_back(
+                    DiagnosticPhase::Backend, "test entry was not emitted");
                 return;
             }
             entry_builder.CreateStore(Constant::getNullValue(status_type), status);
@@ -1122,7 +1130,8 @@ void LlvmBackend::declare_program_entry()
     const auto found = std::find_if(program_.functions.begin(), program_.functions.end(),
         [](const MirFunction &function) { return function.is_entry; });
     if (found == program_.functions.end()) {
-        result_.diagnostics.emplace_back("compilation unit has no `main` function");
+        result_.diagnostics.emplace_back(
+            DiagnosticPhase::Backend, "compilation unit has no `main` function");
         return;
     }
     auto *entry_type = FunctionType::get(Type::getInt32Ty(context_), { }, false);
@@ -1191,7 +1200,7 @@ Function *LlvmBackend::declare_function(const MirFunction &function)
             |= llvm_function->getAttributes().getRetAttrs() != abi.attributes.getRetAttrs();
     }
     if (incompatible) {
-        result_.diagnostics.push_back(
+        result_.diagnostics.emplace_back(DiagnosticPhase::Backend,
             "incompatible declarations of external symbol `" + *function.external_symbol + "`");
         return nullptr;
     }
@@ -1220,7 +1229,7 @@ void LlvmBackend::declare_c_export(const MirFunction &function)
     auto *wrapper = module_.getFunction(*function.export_symbol);
     if (module_.getNamedValue(*function.export_symbol)
         && (!wrapper || !wrapper->empty() || wrapper->getFunctionType() != abi_signature(abi))) {
-        result_.diagnostics.push_back(
+        result_.diagnostics.emplace_back(DiagnosticPhase::Backend,
             "duplicate C export symbol `" + *function.export_symbol + "`");
         return;
     }
@@ -1230,7 +1239,7 @@ void LlvmBackend::declare_c_export(const MirFunction &function)
             incompatible |= wrapper->getAttributes().getParamAttrs(index)
                 != abi.attributes.getParamAttrs(index);
         if (incompatible) {
-            result_.diagnostics.push_back(
+            result_.diagnostics.emplace_back(DiagnosticPhase::Backend,
                 "incompatible declarations of external symbol `" + *function.export_symbol + "`");
             return;
         }
@@ -1365,7 +1374,7 @@ Value *LlvmBackend::constant(TypeId id, std::string_view text,
     if (type->isFloatingPointTy()) {
         if (!floating_value) {
             result_.diagnostics.emplace_back(
-                "floating-point constant is missing its IEEE encoding");
+                DiagnosticPhase::Backend, "floating-point constant is missing its IEEE encoding");
             return UndefValue::get(type);
         }
         const auto bits = type->getPrimitiveSizeInBits().getFixedValue();
@@ -1581,7 +1590,8 @@ Value *LlvmBackend::slot_value(SlotId id, TypeId type)
     const auto &slot = current_mir_->slots[id];
     auto *address = slot_address(id);
     if (address == nullptr) {
-        result_.diagnostics.emplace_back("MIR slot address could not be lowered");
+        result_.diagnostics.emplace_back(
+            DiagnosticPhase::Backend, "MIR slot address could not be lowered");
         return undef(argument_type(type));
     }
     if (is_zero_sized(type))
@@ -2072,7 +2082,8 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested)
         builder_.SetInsertPoint(done);
         return;
     }
-    result_.diagnostics.push_back("print has no formatter for type `" + expression.name + "`");
+    result_.diagnostics.emplace_back(
+        DiagnosticPhase::Backend, "print has no formatter for type `" + expression.name + "`");
 }
 
 StructType *LlvmBackend::diagnostic_metadata_type()
@@ -2246,13 +2257,15 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         break;
     case MirOpcode::PropertyProjection: {
         if (!instruction.property_projection || instruction.operands.size() != 1) {
-            result_.diagnostics.emplace_back("invalid MIR property projection");
+            result_.diagnostics.emplace_back(
+                DiagnosticPhase::Backend, "invalid MIR property projection");
             break;
         }
         const auto property = *instruction.property_projection;
         if (property != HIRPropertyProjection::SliceLength
             && property != HIRPropertyProjection::SlicePointer) {
-            result_.diagnostics.emplace_back("unsupported MIR property projection");
+            result_.diagnostics.emplace_back(
+                DiagnosticPhase::Backend, "unsupported MIR property projection");
             break;
         }
         result = builder_.CreateExtractValue(operand(0),
@@ -2263,7 +2276,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
     case MirOpcode::AddressOf:
         result = slot_address(instruction.slots.front());
         if (result == nullptr) {
-            result_.diagnostics.emplace_back("MIR address operation could not be lowered");
+            result_.diagnostics.emplace_back(
+                DiagnosticPhase::Backend, "MIR address operation could not be lowered");
             result = UndefValue::get(PointerType::getUnqual(context_));
         }
         break;
@@ -2487,7 +2501,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             const auto *layout
                 = target_type != nullptr && target_type->layout ? &*target_type->layout : nullptr;
             if (layout == nullptr || !layout->scalar_bits || !layout->scalar_signed) {
-                result_.diagnostics.emplace_back(
+                result_.diagnostics.emplace_back(DiagnosticPhase::Backend,
                     "binary128-to-integer conversion has no scalar target layout");
                 result = UndefValue::get(target);
                 break;
@@ -2510,7 +2524,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             const auto *layout
                 = target_type != nullptr && target_type->layout ? &*target_type->layout : nullptr;
             if (layout == nullptr || !layout->scalar_bits || !layout->scalar_signed) {
-                result_.diagnostics.emplace_back(
+                result_.diagnostics.emplace_back(DiagnosticPhase::Backend,
                     "float-to-integer conversion has no scalar target layout");
                 result = UndefValue::get(target);
                 break;
@@ -2564,14 +2578,16 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         if (source == nullptr || target == nullptr || source->kind != HIRType::Kind::Pointer
             || source->arguments.size() != 1 || target->kind != HIRType::Kind::Slice
             || target->arguments.size() != 1) {
-            result_.diagnostics.emplace_back("invalid array-to-slice MIR operation");
+            result_.diagnostics.emplace_back(
+                DiagnosticPhase::Backend, "invalid array-to-slice MIR operation");
             result = UndefValue::get(argument_type(instruction.type));
             break;
         }
         const auto *array = semantic_type(source->arguments.front().type_id());
         if (array == nullptr || array->kind != HIRType::Kind::Array || array->arguments.size() != 1
             || !array->array_length.has_value()) {
-            result_.diagnostics.emplace_back("array-to-slice source is not a fixed array");
+            result_.diagnostics.emplace_back(
+                DiagnosticPhase::Backend, "array-to-slice source is not a fixed array");
             result = UndefValue::get(argument_type(instruction.type));
             break;
         }
@@ -2579,7 +2595,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         Value *pointer = operand(0);
         const auto array_length = concrete_integer(*array->array_length);
         if (!array_length.has_value()) {
-            result_.diagnostics.emplace_back("array-to-slice source has a symbolic length");
+            result_.diagnostics.emplace_back(
+                DiagnosticPhase::Backend, "array-to-slice source has a symbolic length");
             result = UndefValue::get(argument_type(instruction.type));
             break;
         }
@@ -3223,7 +3240,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                 stored = coerce(stored, slot_value_type(destination_slot));
                 builder_.CreateStore(stored, pointer);
             } else {
-                result_.diagnostics.emplace_back("MIR write address could not be lowered");
+                result_.diagnostics.emplace_back(
+                    DiagnosticPhase::Backend, "MIR write address could not be lowered");
             }
         }
         break;

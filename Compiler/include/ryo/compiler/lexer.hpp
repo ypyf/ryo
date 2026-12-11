@@ -1,5 +1,7 @@
 #pragma once
 
+#include <ryo/compiler/diagnostics.hpp>
+
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -32,15 +34,9 @@ struct Token {
     std::uint32_t decoded_character = 0;
 };
 
-struct LexDiagnostic {
-    std::size_t line;
-    std::size_t column;
-    std::string message;
-};
-
 struct LexResult {
     std::vector<Token> tokens;
-    std::vector<LexDiagnostic> diagnostics;
+    std::vector<DiagnosticRecord> diagnostics;
 };
 
 class Lexer {

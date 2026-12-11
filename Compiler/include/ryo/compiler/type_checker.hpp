@@ -14,27 +14,21 @@
 #include <variant>
 #include <vector>
 
+#include <ryo/compiler/diagnostics.hpp>
 #include <ryo/compiler/ir.hpp>
 #include <ryo/compiler/parser.hpp>
 
 namespace ryo::compiler {
 
-struct TypeDiagnostic {
-    std::size_t file_index = 0;
-    SourceSpan span;
-    std::string message;
-    std::vector<SourceSpan> related_origins = { };
-};
-
 struct TypeCheckResult {
-    std::vector<TypeDiagnostic> diagnostics;
+    std::vector<DiagnosticRecord> diagnostics;
     HIRProgram hir_program;
 };
 
 void resolve_object_lifetimes(HIRProgram &program);
 
 // Final semantic check over resolved, typed expressions, before HIR verification.
-[[nodiscard]] std::vector<TypeDiagnostic> check_object_lifetimes(const HIRProgram &program);
+[[nodiscard]] std::vector<DiagnosticRecord> check_object_lifetimes(const HIRProgram &program);
 
 class TypeChecker {
 public:
@@ -113,11 +107,14 @@ private:
         std::size_t file_index = 0;
     };
 
+    enum class SemanticState { Valid, Poisoned };
+
     struct LocalBinding {
         std::optional<TypeId> type;
         std::optional<ConstantExpression> constant;
         bool read_only = false;
         const VarDecl *constant_declaration = nullptr;
+        SemanticState state = SemanticState::Valid;
     };
 
     struct HandlerScope {
@@ -348,6 +345,7 @@ private:
     [[nodiscard]] bool block_can_fall_through(const std::vector<StmtPtr> &statements) const;
     [[nodiscard]] bool statement_can_fall_through(const Stmt &statement) const;
     void add_local(const std::string &name, const HIRType &type);
+    void add_poisoned_local(const std::string &name);
     void check_condition(const Expr &expression);
     void check_if_case(const Stmt &statement);
     [[nodiscard]] std::optional<EnumPatternInfo> check_enum_pattern(const EnumPattern &pattern,
@@ -357,6 +355,8 @@ private:
 
     std::optional<HIRType> infer_expression(
         const Expr &expression, const HIRType *expected = nullptr);
+    bool depends_on_error(const Expr &expression) const;
+    void check_error_dependencies(const Expr &expression);
     std::optional<HIRType> check_expression(const Expr &expression, const HIRType *expected);
     std::optional<HIRType> infer_name(const std::string &name, const HIRType *expected = nullptr,
         const std::vector<GenericArgumentSyntax> &generic_syntax = { });
@@ -449,7 +449,7 @@ private:
     // Core declarations are compiler-owned and are available without a module
     // import. They participate in ordinary type lookup just like source
     // declarations, but are never emitted as user source declarations.
-    std::vector<TypeDiagnostic> diagnostics_;
+    DiagnosticEngine diagnostics_;
     std::unordered_map<SymbolKey, TypeRef, SymbolKeyHash> types_;
     std::unordered_map<SymbolId, const TypeRef *> type_references_;
     std::unordered_map<SymbolId, const EffectRef *> effect_references_;

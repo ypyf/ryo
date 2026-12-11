@@ -214,10 +214,10 @@ TypeCheckResult TypeChecker::check(bool check_unsafe)
     }
     validate_imports();
     if (!diagnostics_.empty())
-        return TypeCheckResult { std::move(diagnostics_), { } };
+        return TypeCheckResult { diagnostics_.take(), { } };
     bind_type_syntax();
     if (!diagnostics_.empty())
-        return TypeCheckResult { std::move(diagnostics_), { } };
+        return TypeCheckResult { diagnostics_.take(), { } };
     for (std::size_t index = 0; index < constant_queries_.size(); ++index) {
         ConstantExpression query;
         query.kind = ConstantExpression::Kind::Deferred;
@@ -225,7 +225,7 @@ TypeCheckResult TypeChecker::check(bool check_unsafe)
         resolve_constant_queries(query);
     }
     if (!diagnostics_.empty())
-        return TypeCheckResult { std::move(diagnostics_), { } };
+        return TypeCheckResult { diagnostics_.take(), { } };
     for (const auto &[type, file] : pending_constant_types_)
         check_constant_type(type, file);
     pending_constant_types_.clear();
@@ -261,25 +261,25 @@ TypeCheckResult TypeChecker::check(bool check_unsafe)
         facts_.global_initializer = id;
     }
     if (!diagnostics_.empty())
-        return TypeCheckResult { std::move(diagnostics_), { } };
+        return TypeCheckResult { diagnostics_.take(), { } };
     validate_type_cycles();
     if (!diagnostics_.empty())
-        return TypeCheckResult { std::move(diagnostics_), { } };
+        return TypeCheckResult { diagnostics_.take(), { } };
     collect_methods();
     validate_declarations();
     if (!diagnostics_.empty())
-        return TypeCheckResult { std::move(diagnostics_), { } };
+        return TypeCheckResult { diagnostics_.take(), { } };
     validate_instance_headers();
     if (!diagnostics_.empty())
-        return TypeCheckResult { std::move(diagnostics_), { } };
+        return TypeCheckResult { diagnostics_.take(), { } };
     validate_instance_coherence();
     if (!diagnostics_.empty())
-        return TypeCheckResult { std::move(diagnostics_), { } };
+        return TypeCheckResult { diagnostics_.take(), { } };
     validate_instances();
     collect_effect_implementations();
     validate_effect_implementations();
     if (!diagnostics_.empty())
-        return TypeCheckResult { std::move(diagnostics_), { } };
+        return TypeCheckResult { diagnostics_.take(), { } };
     validate_function_bodies();
     validate_effect_contracts();
     if (facts_.global_initializer)
@@ -299,7 +299,7 @@ TypeCheckResult TypeChecker::check(bool check_unsafe)
         report(main_file_, "compilation unit must define exactly one `main` function");
     }
     if (!diagnostics_.empty())
-        return TypeCheckResult { std::move(diagnostics_), { } };
+        return TypeCheckResult { diagnostics_.take(), { } };
     const auto categorize = [&](CheckedExpressions &facts) {
         for (const auto &[expression, type] : facts.expression_types)
             facts.expression_categories.emplace(expression,
@@ -313,7 +313,7 @@ TypeCheckResult TypeChecker::check(bool check_unsafe)
     resolve_object_lifetimes(typed);
     if (check_unsafe)
         diagnostics_ = check_object_lifetimes(typed);
-    return TypeCheckResult { std::move(diagnostics_), std::move(typed) };
+    return TypeCheckResult { diagnostics_.take(), std::move(typed) };
 }
 
 HIRType TypeChecker::builtin_type(const TypeDecl *declaration, std::string name) const
@@ -1612,7 +1612,7 @@ void TypeChecker::report(std::size_t file_index, std::string message, SourceSpan
 {
     if (span.end_offset <= span.begin_offset)
         span = active_span_;
-    diagnostics_.push_back({ file_index, span, std::move(message) });
+    diagnostics_.emit(file_index, span, std::move(message));
 }
 
 TypeChecker::ModuleId TypeChecker::module_key(std::size_t file_index) const
@@ -3014,7 +3014,7 @@ void TypeChecker::validate_function_bodies()
     };
 
     const auto baseline_facts = facts_;
-    const auto baseline_diagnostics = diagnostics_;
+    const auto baseline_diagnostics = diagnostics_.snapshot();
     const auto baseline_type_constraints = type_constraints_;
     const auto baseline_constant_constraints = constant_constraints_;
     const auto baseline_effect_dispatches = effect_dispatches_;
@@ -3035,7 +3035,7 @@ void TypeChecker::validate_function_bodies()
         clear_selections(facts_);
         for (auto &dispatch : effect_dispatches_)
             clear_selections(dispatch.body);
-        diagnostics_ = baseline_diagnostics;
+        diagnostics_.restore(baseline_diagnostics);
         facts_ = baseline_facts;
         type_constraints_ = baseline_type_constraints;
         constant_constraints_ = baseline_constant_constraints;
@@ -3538,7 +3538,9 @@ std::optional<HIRType> TypeChecker::check_variable(const VarDecl &declaration)
     }
     if (declared.has_value()) {
         const auto &expected = *declared;
-        if (!actual.has_value() || !same_or_deferred_type(*actual, expected)) {
+        if (!actual.has_value())
+            return std::nullopt;
+        if (!same_or_deferred_type(*actual, expected)) {
             report(current_file_,
                 current_function_ == &global_initializer_
                     ? "global initializer type does not match"
@@ -3565,9 +3567,10 @@ void TypeChecker::check_statement(const Stmt &statement)
     case Stmt::Kind::Declaration: {
         const auto &declaration = *statement.declaration;
         if (declaration.kind == VarDecl::Kind::Const) {
+            const auto checkpoint = diagnostics_.checkpoint();
             const auto value = check_const_binding(*declaration.expression,
                 declaration.declared_type, current_file_, current_parameters());
-            if (value) {
+            if (value && !diagnostics_.changed_since(checkpoint)) {
                 if (value->is_typed()) {
                     facts_.constant_binding_types.insert_or_assign(
                         &declaration, type_table_.intern(constant_type(*value)));
@@ -3581,30 +3584,37 @@ void TypeChecker::check_statement(const Stmt &statement)
                                 *value, true, &declaration })
                         .second)
                     report(current_file_, "duplicate local name `" + declaration.name + "`");
+            } else {
+                add_poisoned_local(declaration.name);
             }
-        } else if (auto type = check_variable(declaration)) {
-            add_local(declaration.name, *type);
+        } else {
+            const auto checkpoint = diagnostics_.checkpoint();
+            const auto type = check_variable(declaration);
+            if (type && !diagnostics_.changed_since(checkpoint))
+                add_local(declaration.name, *type);
+            else
+                add_poisoned_local(declaration.name);
         }
         break;
     }
     case Stmt::Kind::Assignment: {
         if (statement.assignment_operator != SyntaxOperator::Assign) {
             const auto operation = resolve_scalar_operator(statement.assignment_operator);
-            infer_binary(operation, *statement.expression, *statement.second_expression,
-                statement.span, true);
-            if (!is_location(*statement.expression))
+            const auto type = infer_binary(operation, *statement.expression,
+                *statement.second_expression, statement.span, true);
+            if (type && !is_location(*statement.expression))
                 report(current_file_, "assignment target is not a location",
                     statement.expression->span);
-            if (is_read_only(*statement.expression))
+            if (type && is_read_only(*statement.expression))
                 report(current_file_, "assignment target is read-only", statement.expression->span);
             facts_.assignment_operators.insert_or_assign(&statement, operation);
             break;
         }
         const auto left = infer_expression(*statement.expression);
-        if (!is_location(*statement.expression)) {
+        if (left && !is_location(*statement.expression)) {
             report(current_file_, "assignment target is not a location");
         }
-        if (is_read_only(*statement.expression))
+        if (left && is_read_only(*statement.expression))
             report(current_file_, "assignment target is read-only", statement.expression->span);
         const auto *expected = left && left->kind != HIRType::Kind::Never ? &*left : nullptr;
         const auto right = infer_expression(*statement.second_expression, expected);
@@ -3618,7 +3628,8 @@ void TypeChecker::check_statement(const Stmt &statement)
         break;
     case Stmt::Kind::Defer: {
         const auto &call = *statement.expression;
-        infer_expression(call);
+        if (!infer_expression(call))
+            break;
         const auto resolved = facts_.resolved_expressions.find(
             call.children.empty() ? &call : &call.children.front()->reference());
         const bool function = resolved != facts_.resolved_expressions.end()
@@ -3745,6 +3756,17 @@ void TypeChecker::add_local(const std::string &name, const HIRType &type)
 {
     if (!scopes_.back()
             .emplace(name, LocalBinding { type_table_.intern(type), std::nullopt, false, nullptr })
+            .second) {
+        report(current_file_, "duplicate local name `" + name + "`");
+    }
+}
+
+void TypeChecker::add_poisoned_local(const std::string &name)
+{
+    if (!scopes_.back()
+            .emplace(name,
+                LocalBinding {
+                    std::nullopt, std::nullopt, false, nullptr, SemanticState::Poisoned })
             .second) {
         report(current_file_, "duplicate local name `" + name + "`");
     }
@@ -3920,7 +3942,7 @@ public:
     {
     }
 
-    std::vector<TypeDiagnostic> solve(const Expr &expression, const HIRType *expected)
+    std::vector<DiagnosticRecord> solve(const Expr &expression, const HIRType *expected)
     {
         solver_.default_float
             = from_type(checker_.constant_type(ConstantExpression::float_value(BigFloat { })));
@@ -4239,7 +4261,7 @@ public:
             if (arguments.size() == method.arguments.size())
                 checker_.solved_method_arguments_.insert_or_assign(call, std::move(arguments));
         }
-        std::vector<TypeDiagnostic> errors;
+        std::vector<DiagnosticRecord> errors;
         for (const auto &error : solution.errors) {
             const auto &origins = error.origins;
             const auto span = origins.front();
@@ -4556,6 +4578,8 @@ private:
             for (auto scope = checker_.scopes_.rbegin(); scope != checker_.scopes_.rend();
                 ++scope) {
                 if (const auto found = scope->find(expression.value); found != scope->end()) {
+                    if (found->second.state == SemanticState::Poisoned)
+                        break;
                     equal(from_type(found->second.constant
                             ? checker_.constant_type(*found->second.constant)
                             : checker_.type_table_.records[*found->second.type]));
@@ -4764,7 +4788,10 @@ private:
             return;
         }
         if (callee.kind == Expr::Kind::Name && checker_.is_local_name(callee.value)) {
-            const auto type = checker_.resolve_alias(*checker_.infer_name(callee.value));
+            const auto inferred = checker_.infer_name(callee.value);
+            if (!inferred)
+                return;
+            const auto type = checker_.resolve_alias(*inferred);
             if (callee_syntax.kind == Expr::Kind::Bracket
                 && (type.kind == HIRType::Kind::Array || type.kind == HIRType::Kind::Slice)) {
                 pointer_calls_.emplace(&expression, collect(callee_syntax));
@@ -5149,11 +5176,43 @@ private:
     std::unordered_map<const Expr *, MethodCall> methods_;
 };
 
+// Recovery is checker-only: a failed binding has no invented HIR type.
+// Walk expression dependencies, not names appearing in unrelated lexical scopes.
+bool TypeChecker::depends_on_error(const Expr &expression) const
+{
+    if (expression.kind == Expr::Kind::Name) {
+        const auto *binding = local_binding(expression.value);
+        return binding && binding->state == SemanticState::Poisoned;
+    }
+    return std::ranges::any_of(
+        expression.children, [&](const auto &child) { return depends_on_error(*child); });
+}
+
+void TypeChecker::check_error_dependencies(const Expr &expression)
+{
+    // Check independent operands, but do not demand a type for an operation
+    // whose input is already invalid. Callees are references, not value operands.
+    for (std::size_t index = 0; index < expression.children.size(); ++index) {
+        const auto &child = *expression.children[index];
+        if (depends_on_error(child)) {
+            check_error_dependencies(child);
+        } else if (expression.kind == Expr::Kind::Call && index == 0) {
+            check_member_reference(child, current_file_);
+        } else if (child.kind != Expr::Kind::Null) {
+            infer_expression(child);
+        }
+    }
+}
+
 std::optional<HIRType> TypeChecker::infer_expression(
     const Expr &expression, const HIRType *expected)
 {
+    if (expression_depth_ == 0 && !diagnostics_.empty() && depends_on_error(expression)) {
+        check_error_dependencies(expression);
+        return std::nullopt;
+    }
     const bool root = expression_depth_++ == 0;
-    std::vector<TypeDiagnostic> constraint_errors;
+    std::vector<DiagnosticRecord> constraint_errors;
     const auto previous_diagnostics = diagnostics_.size();
     auto saved_selectors
         = root ? std::move(selector_resolutions_) : decltype(selector_resolutions_) { };
@@ -5580,7 +5639,7 @@ std::tuple<CheckedEffectDispatch, std::vector<HIRType>, bool> TypeChecker::check
             require_effect(effect, function.span);
         disabled_handlers_.pop_back();
     } else {
-        diagnostics_.resize(saved_diagnostics);
+        diagnostics_.rollback(saved_diagnostics);
     }
     handler_scopes_ = std::move(saved_environment);
     disabled_handlers_ = std::move(saved_masks);
@@ -5829,6 +5888,8 @@ std::optional<HIRType> TypeChecker::infer_name(const std::string &name, const HI
     for (auto scope = scopes_.rbegin(); scope != scopes_.rend(); ++scope) {
         const auto found = scope->find(name);
         if (found != scope->end()) {
+            if (found->second.state == SemanticState::Poisoned)
+                return std::nullopt;
             if (found->second.type)
                 return type_table_.records[*found->second.type];
             return found->second.constant

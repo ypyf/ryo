@@ -1,0 +1,17 @@
+import "std/testing";
+
+test "failed declarations retain their scope and uniqueness" {
+    value := 1;
+    {
+        value := missing;
+        testing.expect(value == 1);
+        value := 2;
+    }
+    testing.expect(value == 1);
+}
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 2
+// STDERR-CONTAINS: "unknown value `missing`"
+// STDERR-CONTAINS: "duplicate local name `value`"

@@ -219,10 +219,48 @@ AST normalization preserves distinctions needed for subsequent semantic
 decisions and source diagnostics under the
 [AST ownership rules](#parser-and-ast-invariants).
 
+### Diagnostics and error recovery
+
+The phase that detects an error owns its diagnostic. `DiagnosticEngine` stores
+phase-independent `DiagnosticRecord` values with a phase, severity, primary
+location, and optional related origins. Lexer, parser, semantic checking,
+HIR/MIR verification, and LLVM lowering return this common payload. MIR records
+may retain opaque function and block IDs for error dumps; the diagnostic module
+does not depend on IR definitions. The driver attaches file paths and source
+text, producing renderable `Diagnostic` values. Parser token spans and lexical
+line/column positions share the same source attachment and rendering path.
+`DiagnosticEngine` checkpoints support rollback of speculative checks; snapshots support repeated
+inference passes. Rendering does not decide which semantic errors to suppress.
+
+A failed local declaration still introduces its name into its lexical scope.
+The checker records a `Poisoned` binding without fabricating a type or constant.
+Lookup therefore distinguishes an absent declaration from a present declaration
+whose semantics failed. Duplicate declarations and shadowing retain their usual
+rules. A declaration depending on a poisoned binding is poisoned in turn.
+
+Before collecting constraints for an expression containing poisoned bindings,
+the checker visits its independent operands and skips operations requiring the
+failed inputs. Callee references are checked as references, rather than as
+standalone values. A failed expression may retain a partial type for contextual
+diagnostics; a declaration is valid only when checking returned a type and
+emitted no error. Assignment location checks and defer call checks require
+a checked operand type. Constant initialization uses the same dependency
+recovery instead of diagnosing a poisoned dependency as a nonconstant value.
+
+Poison is a checker recovery state, not a language type, `Never`, or an inference
+variable. It is not written to AST nodes or lowered into HIR. Existing diagnostic
+gates stop HIR construction after semantic failure; later phases do not repair
+or interpret poisoned bindings. Recovery continues at independent operands and
+subsequent statements rather than suppressing all diagnostics in a block.
+
 ### Source Mapping
 
-Driver diagnostic construction resolves line and column from the source text
-and span when both are present. Module-loading errors and semantic diagnostics
+`diagnostics.hpp` and `diagnostics.cpp` own diagnostic records, accumulation,
+source-location calculation, and stream rendering. `source_location.hpp` defines
+`SourceSpan` independently of the parser. The driver attaches source text and
+file paths; the command-line entry point selects the output stream. The
+diagnostics module resolves line and column from source text and span when
+both are present. Module-loading errors and semantic diagnostics
 use this same conversion before returning their diagnostic records.
 
 Each parsed construct has a source file identity and span. A synthetically

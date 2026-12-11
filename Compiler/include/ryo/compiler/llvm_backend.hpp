@@ -38,7 +38,7 @@ using namespace llvm;
 
 struct LlvmBackendResult {
     std::string module;
-    std::vector<std::string> diagnostics;
+    std::vector<DiagnosticRecord> diagnostics;
 
     [[nodiscard]] bool valid() const { return diagnostics.empty(); }
 };

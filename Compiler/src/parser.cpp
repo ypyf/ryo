@@ -71,15 +71,15 @@ public:
     {
         auto source = parse_source_file();
         if (source.has_value() && diagnostics_.empty()) {
-            return ParseResult { std::move(source), std::move(diagnostics_) };
+            return ParseResult { std::move(source), diagnostics_.take() };
         }
-        return ParseResult { std::nullopt, std::move(diagnostics_) };
+        return ParseResult { std::nullopt, diagnostics_.take() };
     }
 
 private:
     const std::vector<Token> &tokens_;
     std::size_t position_ = 0;
-    std::vector<ParseDiagnostic> diagnostics_;
+    DiagnosticEngine diagnostics_;
     bool parsing_condition_ = false;
 
     [[nodiscard]] const Token &current() const
@@ -113,7 +113,8 @@ private:
     void report(std::string message)
     {
         if (diagnostics_.empty()) {
-            diagnostics_.push_back({ current().line, current().column, std::move(message) });
+            diagnostics_.push_back({ DiagnosticPhase::Parser,
+                { 0, current().begin_offset, current().end_offset }, std::move(message) });
         }
         position_ = tokens_.size() - 1;
     }
@@ -1134,12 +1135,12 @@ private:
                 if (expression && position_ == end)
                     argument.expression = std::shared_ptr<Expr>(std::move(expression));
                 position_ = end;
-                diagnostics_.resize(errors);
+                diagnostics_.rollback(errors);
                 return argument;
             }
         }
         position_ = start;
-        diagnostics_.resize(errors);
+        diagnostics_.rollback(errors);
         auto expression = parse_expression();
         if (!expression)
             return std::nullopt;

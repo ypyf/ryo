@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <fstream>
 #include <iterator>
+#include <sstream>
 #include <string>
 
 namespace {
@@ -354,8 +355,8 @@ TEST_CASE("MIR verification rejects malformed storage before LLVM lowering")
         hir.expressions.push_back({ .kind = HIRExpressionKind::Null, .type = 1 });
         const auto checked = verify_hir(hir);
         CHECK_FALSE(checked.valid());
-        CHECK(std::ranges::any_of(checked.diagnostics, [&](const std::string &diagnostic) {
-            return diagnostic.find(expected) != std::string::npos;
+        CHECK(std::ranges::any_of(checked.diagnostics, [&](const DiagnosticRecord &diagnostic) {
+            return diagnostic.message.find(expected) != std::string::npos;
         }));
     }
     SUBCASE("underlying representations cannot form cycles")
@@ -383,7 +384,7 @@ TEST_CASE("MIR verification rejects malformed storage before LLVM lowering")
     REQUIRE_FALSE(expected.empty());
     const auto checked = MirVerifier { }.verify(program);
     CHECK_FALSE(checked.valid());
-    CHECK(std::ranges::any_of(checked.diagnostics, [&](const MirDiagnostic &diagnostic) {
+    CHECK(std::ranges::any_of(checked.diagnostics, [&](const DiagnosticRecord &diagnostic) {
         return diagnostic.message.find(expected) != std::string::npos;
     }));
 }
@@ -500,7 +501,7 @@ TEST_CASE("MIR slice construction verifies descriptor operand types")
         CHECK(checked.valid());
     } else {
         CHECK_FALSE(checked.valid());
-        CHECK(std::ranges::any_of(checked.diagnostics, [&](const MirDiagnostic &diagnostic) {
+        CHECK(std::ranges::any_of(checked.diagnostics, [&](const DiagnosticRecord &diagnostic) {
             return diagnostic.message.find(expected) != std::string::npos;
         }));
     }
@@ -843,7 +844,79 @@ TEST_CASE("MIR independently verifies readonly access and address results")
     }
     const auto result = MirVerifier { }.verify(mir);
     CHECK_FALSE(result.valid());
-    CHECK(std::ranges::any_of(result.diagnostics, [&](const MirDiagnostic &diagnostic) {
+    CHECK(std::ranges::any_of(result.diagnostics, [&](const DiagnosticRecord &diagnostic) {
         return diagnostic.message.find(expected) != std::string::npos;
     }));
+}
+
+TEST_CASE("diagnostics map source offsets and render notes to the requested stream")
+{
+    using namespace ryo::compiler;
+    Diagnostic diagnostic;
+    diagnostic.file = "input.ryo";
+    diagnostic.message = "invalid value";
+    diagnostic.source = std::make_shared<const std::string>("first\nsecond\n");
+    diagnostic.span = SourceSpan { 0, 6, 12 };
+    set_source_location(diagnostic);
+    CHECK(diagnostic.line == 2);
+    CHECK(diagnostic.column == 1);
+    Diagnostic note;
+    note.message = "note: declared here";
+    diagnostic.notes.push_back(note);
+    std::ostringstream stream;
+    print_diagnostic(stream, diagnostic);
+    CHECK(stream.str()
+        == "input.ryo:2:1: invalid value\n"
+           "  |\n2 | second\n  | ^^^^^^\nnote: declared here\n");
+}
+
+TEST_CASE("diagnostics render an empty first source line")
+{
+    using namespace ryo::compiler;
+    Diagnostic diagnostic;
+    diagnostic.message = "expected expression";
+    diagnostic.source = std::make_shared<const std::string>("\n");
+    diagnostic.span = SourceSpan { 0, 0, 0 };
+    set_source_location(diagnostic);
+    std::ostringstream stream;
+    print_diagnostic(stream, diagnostic);
+    CHECK(stream.str() == "expected expression\n  |\n1 | \n  | ^\n");
+}
+
+TEST_CASE("lexical and parse diagnostics share source attachment and phase metadata")
+{
+    using namespace ryo::compiler;
+    const auto lexical = Lexer::lex("\n` ");
+    REQUIRE(lexical.diagnostics.size() == 1);
+    CHECK(lexical.diagnostics.front().phase == DiagnosticPhase::Lexer);
+    const auto located = attach_source(
+        lexical.diagnostics.front(), "input.ryo", std::make_shared<const std::string>("\n` "));
+    REQUIRE(located.span.has_value());
+    CHECK(located.span->begin_offset == 1);
+    CHECK(located.line == 2);
+    CHECK(located.column == 1);
+
+    const auto parsed = parse(Lexer::lex("func main() { var ; }").tokens);
+    REQUIRE(parsed.diagnostics.size() == 1);
+    CHECK(parsed.diagnostics.front().phase == DiagnosticPhase::Parser);
+    const auto syntax = attach_source(parsed.diagnostics.front(), "input.ryo",
+        std::make_shared<const std::string>("func main() { var ; }"));
+    REQUIRE(syntax.span.has_value());
+    CHECK(syntax.span->begin_offset == 18);
+}
+
+TEST_CASE("related diagnostic origins retain file identity and structured severity")
+{
+    using namespace ryo::compiler;
+    const std::vector<std::filesystem::path> files { "a.ryo", "b.ryo" };
+    const std::vector<std::shared_ptr<const std::string>> sources {
+        std::make_shared<const std::string>("a"), std::make_shared<const std::string>("b")
+    };
+    DiagnosticRecord record(DiagnosticPhase::MIR, SourceSpan { 0, 0, 1 }, "invalid operation");
+    record.related_origins.push_back({ 1, 0, 1 });
+    const auto diagnostic = locate_diagnostic(record, files, sources, "fallback");
+    CHECK(diagnostic.phase == DiagnosticPhase::MIR);
+    REQUIRE(diagnostic.notes.size() == 1);
+    CHECK(diagnostic.notes.front().file == "b.ryo");
+    CHECK(diagnostic.notes.front().severity == DiagnosticSeverity::Note);
 }
