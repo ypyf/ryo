@@ -1,0 +1,5 @@
+type Invalid = unknown;
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "`unknown` is only allowed in an unknown type declaration"

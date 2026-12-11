@@ -80,6 +80,7 @@ std::vector<std::string> HIRTypeTable::validate() const
                     [](const GenericArgument &argument) { return !argument.is_type(); })))
             errors.push_back("common type requires exactly two type operands");
         if ((type.kind == HIRType::Kind::Unit || type.kind == HIRType::Kind::Never
+                || type.kind == HIRType::Kind::Void
                 || type.parameter != 0)
             && !type.arguments.empty())
             errors.push_back("type cannot have type arguments");
@@ -229,8 +230,14 @@ bool HIRTypeTable::implicitly_convertible(TypeId source, TypeId target) const
     const auto &a = records[resolve_alias(source)];
     const auto &b = records[resolve_alias(target)];
     if ((a.kind == HIRType::Kind::Pointer || a.kind == HIRType::Kind::Slice) && a.kind == b.kind
-        && (!a.read_only || b.read_only))
+        && (!a.read_only || b.read_only)) {
+        if (a.kind == HIRType::Kind::Pointer) {
+            const auto &target_element = records[resolve_alias(b.arguments.front().type_id())];
+            if (target_element.kind == HIRType::Kind::Void)
+                return true;
+        }
         return equivalent(a.arguments.front().type_id(), b.arguments.front().type_id());
+    }
     if (a.kind == HIRType::Kind::Pointer && b.kind == HIRType::Kind::Slice
         && (!a.read_only || b.read_only)) {
         const auto &array = records[resolve_alias(a.arguments.front().type_id())];
@@ -469,6 +476,24 @@ TypeId HIRTypeTable::resolve_alias(TypeId id) const
     return id;
 }
 
+bool HIRTypeTable::incomplete(TypeId id) const
+{
+    std::unordered_set<TypeId> seen;
+    while (id < records.size() && seen.insert(id).second) {
+        const auto &type = records[id];
+        if (type.kind == HIRType::Kind::Void)
+            return true;
+        if (type.kind != HIRType::Kind::Named)
+            return false;
+        if (type.declaration_kind == TypeDecl::Kind::Unknown)
+            return true;
+        if (!type.underlying)
+            return false;
+        id = *type.underlying;
+    }
+    return false;
+}
+
 bool HIRTypeTable::equivalent(TypeId left, TypeId right) const
 {
     left = resolve_alias(left);
@@ -518,6 +543,8 @@ std::string HIRTypeTable::display(TypeId id) const
         return "()";
     case HIRType::Kind::Never:
         return "Never";
+    case HIRType::Kind::Void:
+        return "void";
     case HIRType::Kind::Pointer:
         return type.arguments.size() == 1 ? std::string(type.read_only ? "*const " : "*")
                 + display(type.arguments.front().type_id())

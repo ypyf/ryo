@@ -111,11 +111,13 @@ Reserved keywords are:
 
 ```text
 import as from private type struct enum interface instance for effect func if else while break continue switch case test
-return var true false nil mut const control with resume uses Self extern defer noreturn
+return var true false nil mut const control with resume uses Self extern defer noreturn void unknown
 ```
 
-`export` and `opaque` are contextual declaration markers, not reserved lexer
-keywords. The string following `extern` or `export` must decode to `"C"`.
+`export` is a contextual declaration marker, not a reserved lexer keyword.
+`void` is a keyword naming the incomplete type. `unknown` is a keyword that
+marks an incomplete nominal type declaration and is not a type expression. The string
+following `extern` or `export` must decode to `"C"`.
 
 `&`, `*`, `:=`, `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `+`, `-`, `!`, `~`, `/`, `%`, `<<`, `>>`, `|`, `^`, `:`, `.`, `...`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
 
@@ -142,7 +144,7 @@ independent of line breaks.
 
 ```ebnf
 type_expr      ::= named_type | pointer_type | slice_type | array_type | tuple_type | anonymous_struct_type | unit_type | function_type | c_function_type | self_type
-named_type     ::= qualified_name [ "[" type_arg_list "]" ]
+named_type     ::= qualified_name [ "[" type_arg_list "]" ] | "void"
 self_type      ::= "Self"
 qualified_name ::= identifier [ "." identifier ]
 pointer_type   ::= "*" [ "const" ] type_expr
@@ -158,6 +160,9 @@ c_type_list     ::= type_expr { "," type_expr } [ "," [ "..." ] ]
 type_arg_list  ::= generic_argument { "," generic_argument }
 generic_argument ::= type_expr | expression
 ```
+
+`unknown` is accepted only in `type Name unknown;`, not in a type expression.
+`void` accepts no type arguments.
 
 `*T` is a writable pointer type and `*const T` is a read-only pointer type.
 `[]T` is a writable slice type and `[]const T` is a read-only slice type.
@@ -214,10 +219,10 @@ type_decl       ::= "type" identifier [ type_params ] "struct" "{" [ field_decl 
                     "{" effect_operation { effect_operation } "}"
                   | "type" identifier [ type_params ] "=" type_expr ";"
                   | "type" identifier type_expr ";"
-                  | c_record_decl | opaque_decl
+                  | c_record_decl | unknown_decl
 c_record_decl   ::= "type" identifier "extern" '"C"' "struct"
                     "{" field_decl { "," field_decl } [ "," ] "}"
-opaque_decl     ::= "type" identifier "opaque" ";"
+unknown_decl     ::= "type" identifier "unknown" ";"
 type_params     ::= "[" type_parameter { "," type_parameter } "]"
 type_parameter  ::= identifier [ ":" constraint ]
 constraint      ::= qualified_name [ "[" type_arg_list "]" ]
@@ -408,7 +413,7 @@ call contract; when omitted, their bound is empty. Implementation matching,
 adaptation, and control-body result rules are defined in
 [Effect System](effect-system.md).
 
-Explicit C records, opaque types, native function pointers, `extern "C"`
+Explicit C records, incomplete types, native function pointers, `extern "C"`
 imports and `export "C"` definitions are specified in
 [C Interoperability](c-interop.md). Native function pointer parameter lists
 contain types, without parameter names. Explicit C signatures do not accept

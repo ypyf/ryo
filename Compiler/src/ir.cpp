@@ -1768,7 +1768,6 @@ private:
                     definition.layout.reset();
                     definition.declaration_kind = type->kind;
                     definition.c_layout = type->c_layout;
-                    definition.opaque = type->opaque;
                     definition.span = type->span;
                     definition.span.file_index = current_file_;
                     if (type->underlying.has_value()) {
@@ -5402,7 +5401,8 @@ MirVerificationResult verify_mir_analysis(
                                 type.span);
                     }
                 }
-                if (type.kind != HIRType::Kind::Never && type.effect_declaration == 0
+                if (!program.types.incomplete(id) && type.kind != HIRType::Kind::Never
+                    && type.effect_declaration == 0
                     && type.declaration_kind != TypeDecl::Kind::Interface
                     && !storage_layout(program.types, id))
                     diagnose(function.id,

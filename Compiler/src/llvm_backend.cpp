@@ -791,6 +791,8 @@ Type *LlvmBackend::storage_type(TypeId id)
     case HIRType::Kind::Never:
         result = Type::getVoidTy(context_);
         break;
+    case HIRType::Kind::Void:
+        llvm_unreachable("incomplete types have no storage representation");
     case HIRType::Kind::Pointer:
     case HIRType::Kind::CFunction:
         result = PointerType::getUnqual(context_);
@@ -879,6 +881,8 @@ Type *LlvmBackend::storage_type(TypeId id)
                     layout.payload_index);
             enum_layouts_.insert_or_assign(id, layout);
             return enum_type;
+        } else if (record->declaration_kind == TypeDecl::Kind::Unknown) {
+            llvm_unreachable("incomplete types have no storage representation");
         } else {
             result = PointerType::getUnqual(context_);
         }

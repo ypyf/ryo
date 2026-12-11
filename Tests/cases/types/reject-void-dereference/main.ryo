@@ -1,0 +1,5 @@
+test "incomplete pointee" { var p *void = nil; *p; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "cannot dereference a pointer to an unknown or void type"

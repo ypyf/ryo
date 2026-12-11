@@ -1,0 +1,6 @@
+type Erased = void;
+test "incomplete alias" { var value Erased; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "void types can only be used behind pointers"

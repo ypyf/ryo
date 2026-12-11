@@ -42,27 +42,27 @@ export "C" func only_called_from_c() ffi.c_int { return 42; }
 
 test "C and Ryo call native pointers and exports in both directions" {
     var total ffi.c_int = 10;
-    testing.expect_eq(17, invoke(increment, ptr_cast[*ffi.c_void](&total)));
+    testing.expect_eq(17, invoke(increment, &total));
     testing.expect_eq(17, total);
     callback := get_callback();
     testing.expect(callback != nil);
     var empty Callback = nil;
     testing.expect(empty == nil);
-    testing.expect_eq(23, callback(6, ptr_cast[*ffi.c_void](&total)));
+    testing.expect_eq(23, callback(6, &total));
     callback = increment;
-    testing.expect_eq(25, callback(2, ptr_cast[*ffi.c_void](&total)));
-    { defer callback(3, ptr_cast[*ffi.c_void](&total)); }
+    testing.expect_eq(25, callback(2, &total));
+    { defer callback(3, &total); }
     testing.expect_eq(28, total);
     testing.expect_eq(12, call_export());
     testing.expect_eq(42, call_unused_export());
-    testing.expect_eq(32, reenter(recursive_callback, 4, ptr_cast[*ffi.c_void](&total)));
+    testing.expect_eq(32, reenter(recursive_callback, 4, &total));
     callbacks := Callbacks{increment: native_api.get_callback()};
-    testing.expect_eq(30, callbacks.increment(2, ptr_cast[*ffi.c_void](&total)));
-    testing.expect_eq(31, get_callback()(1, ptr_cast[*ffi.c_void](&total)));
+    testing.expect_eq(30, callbacks.increment(2, &total));
+    testing.expect_eq(31, get_callback()(1, &total));
     pointers := [1]Callback{native_api.get_callback()};
-    testing.expect_eq(31, pointers[0](0, ptr_cast[*ffi.c_void](&total)));
+    testing.expect_eq(31, pointers[0](0, &total));
     factory := native_api.get_callback;
-    testing.expect_eq(32, factory()(1, ptr_cast[*ffi.c_void](&total)));
+    testing.expect_eq(32, factory()(1, &total));
     v := invoke_transform(rotate, Vec{x: 1, y: 2, z: 3});
     testing.expect(v.x == 3 && v.y == 1 && v.z == 2);
     transform := rotate;
@@ -70,9 +70,9 @@ test "C and Ryo call native pointers and exports in both directions" {
     testing.expect(v.x == 2 && v.y == 3 && v.z == 1);
     var other ffi.c_int = 0;
     saved := pass_callback(increment);
-    testing.expect_eq(2, saved(2, ptr_cast[*ffi.c_void](&other)));
-    testing.expect_eq(9, invoke_table(Callbacks{increment: saved}, ptr_cast[*ffi.c_void](&other)));
-    testing.expect_eq(16, invoke_factory(callback_factory, ptr_cast[*ffi.c_void](&other)));
+    testing.expect_eq(2, saved(2, &other));
+    testing.expect_eq(9, invoke_table(Callbacks{increment: saved}, &other));
+    testing.expect_eq(16, invoke_factory(callback_factory, &other));
 }
 
 // RUN: test --c-source=native.c --opt-level=0

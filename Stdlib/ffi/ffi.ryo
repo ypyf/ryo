@@ -18,4 +18,4 @@ type c_size_t = usize;
 type c_ptrdiff_t = isize;
 type c_intptr_t = isize;
 type c_uintptr_t = usize;
-type c_void opaque;
+type c_void = void;

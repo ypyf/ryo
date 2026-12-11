@@ -765,6 +765,12 @@ HIRType TypeChecker::resolve_type_syntax(const TypeExpr &syntax, std::size_t fil
         return type;
     }
     type.name = syntax.qualifier ? *syntax.qualifier + "." + syntax.name : syntax.name;
+    if (!syntax.qualifier && syntax.name == "void") {
+        type.kind = HIRType::Kind::Void;
+        if (!syntax.generic_arguments.empty())
+            report(file, "void cannot take type arguments", syntax.span);
+        return type;
+    }
     if (!syntax.name.empty()) {
         if (const auto parameter = parameters.find(syntax.name);
             !syntax.qualifier && parameter != parameters.end()) {
@@ -1522,7 +1528,6 @@ void TypeChecker::bind_type_syntax()
             auto type = type_table_.records[id];
             type.declaration_kind = source->kind;
             type.c_layout = source->c_layout;
-            type.opaque = source->opaque;
             for (const auto id : symbols_.parameters.at(source))
                 type.parameters.push_back(symbols_.generic_parameters.at(id));
             if (source->underlying.has_value())
@@ -2206,7 +2211,11 @@ void TypeChecker::validate_declarations()
                 && a.layout->scalar_boolean == b.layout->scalar_boolean
                 && a.layout->scalar_floating == b.layout->scalar_floating
                 && a.layout->pointer_sized == b.layout->pointer_sized;
-        if (a.opaque || b.opaque)
+        if (a.kind == HIRType::Kind::Void || b.kind == HIRType::Kind::Void
+            || (a.kind == HIRType::Kind::Named
+                && a.declaration_kind == TypeDecl::Kind::Unknown)
+            || (b.kind == HIRType::Kind::Named
+                && b.declaration_kind == TypeDecl::Kind::Unknown))
             return false;
         if (a.fields.size() != b.fields.size() || a.arguments.size() != b.arguments.size()
             || a.array_length != b.array_length || a.c_layout != b.c_layout)
@@ -2472,8 +2481,8 @@ void TypeChecker::visit_type_declaration(SymbolId name, std::unordered_map<Symbo
 
 void TypeChecker::validate_type_decl(const TypeDecl &type, std::size_t file_index)
 {
-    if (type.opaque && !type.parameters.empty())
-        report(file_index, "opaque types cannot declare type parameters", type.span);
+    if (type.kind == TypeDecl::Kind::Unknown && !type.parameters.empty())
+        report(file_index, "unknown types cannot declare type parameters", type.span);
     if (type.c_layout) {
         if (!type.parameters.empty() || type.fields.empty())
             report(file_index, "C records require fields and cannot declare type parameters",
@@ -2508,8 +2517,13 @@ void TypeChecker::validate_type_decl(const TypeDecl &type, std::size_t file_inde
         }
     }
     if (type.underlying.has_value()) {
-        validate_type(type_of(*type.underlying), file_index, type.parameters,
-            type.kind == TypeDecl::Kind::Alias);
+        const auto underlying = type_of(*type.underlying);
+        const auto represented = resolve_alias(underlying);
+        if (type.kind == TypeDecl::Kind::NewType && represented.kind == HIRType::Kind::Void)
+            report(file_index, "void cannot be the underlying type of a newtype", underlying.span);
+        else if (!type_table_.incomplete(type_table_.intern(underlying)))
+            validate_type(underlying, file_index, type.parameters,
+                type.kind == TypeDecl::Kind::Alias);
     }
     for (const auto &constraint : type.parameter_constraints) {
         if (constraint.has_value()) {
@@ -2809,13 +2823,16 @@ void TypeChecker::validate_type(const HIRType &type, std::size_t file_index,
             report(file_index, "pointer type requires one pointee type", type.span);
             return;
         }
-        if (!resolve_alias(type_table_.records[type.arguments.front().type_id()]).opaque)
+        if (!type_table_.incomplete(type.arguments.front().type_id()))
             validate_type(type_table_.records[type.arguments.front().type_id()], file_index,
                 parameters, false);
         return;
     }
-    if (resolve_alias(type).opaque) {
-        report(file_index, "opaque types can only be used behind pointers", type.span);
+    if (type_table_.incomplete(type_table_.intern(type))) {
+        report(file_index, resolve_alias(type).kind == HIRType::Kind::Void
+                ? "void types can only be used behind pointers"
+                : "unknown types can only be used behind pointers",
+            type.span);
         return;
     }
     if (type.parameter != 0) {
@@ -6624,9 +6641,10 @@ std::optional<HIRType> TypeChecker::infer_unary(const Expr &expression)
             return std::nullopt;
         }
         const auto &element = type_table_.records[pointer.arguments.front().type_id()];
-        if (resolve_alias(element).opaque)
+        if (type_table_.incomplete(pointer.arguments.front().type_id()))
             report(
-                current_file_, "cannot dereference a pointer to an opaque type", expression.span);
+                current_file_, "cannot dereference a pointer to an unknown or void type",
+                expression.span);
         return element;
     }
     report(current_file_, "unknown unary operator");

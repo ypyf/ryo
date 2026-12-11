@@ -1,5 +1,0 @@
-type Handle opaque;
-func main() { print(sizeof(Handle)); }
-// RUN: compile --emit=llvm-ir
-// EXIT: 1
-// STDERR-CONTAINS: "opaque types can only be used behind pointers"

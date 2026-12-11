@@ -49,6 +49,7 @@ struct HIRType {
         Common,
         Unit,
         Never,
+        Void,
         Inference
     } kind = Kind::Named;
     std::string name;
@@ -69,7 +70,6 @@ struct HIRType {
     std::optional<TypeId> underlying = std::nullopt;
     TypeDecl::Kind declaration_kind = TypeDecl::Kind::Struct;
     bool c_layout = false;
-    bool opaque = false;
     std::optional<ConstantExpression> array_length;
     bool read_only = false;
     bool c_variadic = false;
@@ -96,6 +96,7 @@ public:
     [[nodiscard]] bool is_byte_slice(TypeId id) const;
     [[nodiscard]] std::string common_type_error(TypeId id) const;
     [[nodiscard]] TypeId resolve_alias(TypeId id) const;
+    [[nodiscard]] bool incomplete(TypeId id) const;
     [[nodiscard]] bool equivalent(TypeId left, TypeId right) const;
     [[nodiscard]] std::string display(TypeId id) const;
     [[nodiscard]] std::vector<std::string> validate() const;
