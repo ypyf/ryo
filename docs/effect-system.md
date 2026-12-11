@@ -234,8 +234,8 @@ when the implementation inlines the call.
 
 This dispatch adaptation is semantic shorthand. It requires neither a source
 closure nor a runtime closure allocation.
-Compiler phase ownership is specified in
-[Compiler Design](compiler-design.md#effects-and-handlers).
+Compiler phase boundaries are summarized in
+[Compiler Design](compiler-design.md#phase-ownership).
 
 ### Control implementations
 
@@ -364,9 +364,6 @@ If the compiler cannot prove the rule, it rejects the handler;
 the analysis may conservatively reject a handler that would satisfy the rule
 at runtime. Each nested handler invocation has an independent count. A path
 that calls `panic()` or does not complete normally need not resume.
-The CFG dataflow algorithm, including branch joins, loops, operand evaluation,
-and invocation identities, is defined in
-[Resume Analysis](compiler-design.md#resume-analysis).
 
 The handling boundary belongs to the dynamic invocation of the selected
 `with`, not to the function that performed the operation. Abandonment skips
@@ -705,9 +702,7 @@ context. It checks the resulting bound in that context with the selected
 binding inactive. Lookup follows
 [Handler execution](#handler-execution). A requirement with no active matching
 binding remains unhandled and contributes to the enclosing function's bound.
-Branches contribute the union of their possible paths. The contextual checking
-algorithm is specified in
-[Compiler Design](compiler-design.md#contextual-effect-checking).
+Branches contribute the union of their possible paths.
 
 Generic definitions are checked symbolically. When effects depend on type or
 effect-set parameters, the checker records those symbolic bounds and
@@ -741,9 +736,9 @@ Missing or ambiguous effect names, operation names, arguments, handler
 declarations, and effect bounds are compile-time errors.
 
 A call uses the lexically active handler environment at its invocation. A
-provider need not be known statically at the operation site; the compiler's
-context-passing contract is defined in
-[Compiler Design](compiler-design.md#internal-calling-convention).
+provider need not be known statically at the operation site; the context-passing
+contract follows the compiler's internal convention, which is separate from the
+native C ABI ([Compiler Design](compiler-design.md#backend-boundary)).
 A function value does not capture the handler active when the value is formed;
 its invocation uses the handler
 active at the call site. An indirect call contributes the function type's
@@ -807,9 +802,8 @@ order, nonlocal exits, cleanup, and storage lifetime. In particular,
 implementation coverage is recorded separately in
 [Implementation Status](implementation-status.md).
 
-The lowering algorithms, continuation representation, hidden ABI, and
-optimization rationale are described in
-[Compiler Design](compiler-design.md#handler-and-continuation-preparation).
+Generic effect analyses remain symbolic until concrete preparation; see
+[Storage and Generic Analysis](compiler-design.md#storage-and-generic-analysis).
 
 ## Termination
 

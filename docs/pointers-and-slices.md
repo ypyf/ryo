@@ -451,8 +451,9 @@ not use the native C varargs convention.
 
 The call grammar accepts individual expressions, with no slice-expansion
 operator. An argument whose type is `[]T` is a single argument and does not
-automatically supply several T elements. HIR packing and MIR lifetime rules
-are defined in [Compiler Design](compiler-design.md#slices-variadic-arguments-and-layout-queries).
+automatically supply several T elements. HIR represents packing explicitly,
+and MIR must preserve the resulting argument and element-lifetime semantics;
+see [Storage and Generic Analysis](compiler-design.md#storage-and-generic-analysis).
 
 ## Allocation Example
 

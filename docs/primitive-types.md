@@ -301,7 +301,7 @@ The three kinds of information remain distinct:
   and result modes, computed from the target layout and the ABI contract.
 
 ABI classification uses the target layout and the passing rules in
-[Internal Calling Convention](compiler-design.md#internal-calling-convention).
+[Compiler Backend Boundary](compiler-design.md#backend-boundary).
 
 For example, the `bool` definition supplies a one-byte size and alignment and
 the valid stored range 0 through 1. A containing struct obtains that field

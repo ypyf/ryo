@@ -138,8 +138,9 @@ the source unusable. Likewise, storage reuse and copy elimination must respect v
 across effect suspension and resumption.
 
 Ryo does not promise that every copy is eliminated or that its internal ABI is
-stable across targets or compiler versions. The compiler's target-specific
-internal convention is described in [Compiler Design](compiler-design.md#internal-calling-convention).
+stable across targets or compiler versions. The boundary between the internal
+convention and target-specific ABI is described in
+[Compiler Design](compiler-design.md#backend-boundary).
 Native declarations instead obey their explicit boundary contract in
 [External Functions](external-functions.md).
 

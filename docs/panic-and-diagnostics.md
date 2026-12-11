@@ -44,4 +44,5 @@ primary diagnostic origin, with related operand or declaration spans as notes.
 Type-constraint conflicts identify their originating constraints. Generic
 instantiation failures report the requesting call chain, and failures at a
 verification gate identify that gate. The phase-independent source-mapping
-contract is defined in [Compiler Design](compiler-design.md#source-mapping).
+contract is defined in
+[Compiler Design](compiler-design.md#diagnostics-and-verification).
