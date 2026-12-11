@@ -440,8 +440,9 @@ Calls through a type parameter use only the Interface-instance requirements
 supplied by its checked constraints. Each concrete instantiation uses the
 implementation established by the selected explicit instance, with the same
 argument and effect rules.
-The compiler's requirement, substitution, and call representations are defined in
-[Compiler Design](compiler-design.md#expressions).
+Generic requirements remain symbolic through generic MIR and are discharged
+during concrete preparation; see
+[Storage and Generic Analysis](compiler-design.md#storage-and-generic-analysis).
 
 - Interface satisfaction is explicit and is determined by unique interface instances.
 - Interface embedding entails explicit prerequisite instances and preserves original method owners.

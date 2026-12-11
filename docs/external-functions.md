@@ -64,7 +64,7 @@ Ryo effect or continuation context. Native code must match the parameter,
 result, representation, alignment, and calling-convention requirements.
 Ryo aggregate and function-value layouts are not a stable cross-version or
 cross-target C interface. The compiler's boundary contract is specified in
-[External Calls](compiler-design.md#external-calls); the runtime's supported
+[Compiler Backend Boundary](compiler-design.md#backend-boundary); the runtime's supported
 C symbols have their own exact signatures in [Runtime](runtime.md).
 
 An incorrect declaration or native implementation that violates those

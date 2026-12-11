@@ -226,17 +226,14 @@ handling result and generic context. Generic effect, target, and operation
 arguments survive checking and dispatch specialization. The standard library
 and compiler fixtures use this syntax.
 
-One-shot analysis runs on the verified generic MIR CFG using the fixed-point
-algorithm in [Resume Analysis](compiler-design.md#resume-analysis). Dispatch
+One-shot analysis runs on the verified generic MIR control-flow graph. Dispatch
 masks the selected effect binding, preserving sibling effects and outer
 bindings. Continuations retain both the suspended computation and the
 handling boundary's completion route.
 
 ### Pending effect optimizations
 
-The following optimization candidates remain unimplemented. The current
-algorithm is defined in
-[Direct Resumption Simplification](compiler-design.md#direct-resumption-simplification).
+The following optimization candidates remain unimplemented.
 
 - **Effect-free ABI and calls:** omit hidden effect-context and completion-state
   parameters and associated call plumbing for functions proven effect-free.
