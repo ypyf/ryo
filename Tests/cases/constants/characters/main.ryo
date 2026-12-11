@@ -50,3 +50,19 @@ test "character spelling decodes exactly one Unicode scalar" {
     testing.expect_eq(92, '\\');
     testing.expect_eq(0x301, '́');
 }
+
+test "character escape spellings agree at scalar boundaries" {
+    testing.expect_eq(0, '\x00');
+    testing.expect_eq(0, '\u0000');
+    testing.expect_eq(0, '\U00000000');
+    testing.expect_eq(0x7f, '\u007F');
+    testing.expect_eq(0x80, '\u0080');
+    testing.expect_eq(0x10ffff, '\U0010FFFF');
+    testing.expect('\x41' == '\u0041');
+    testing.expect('\u0041' == '\U00000041');
+
+    values := [3]u32{'\x00', '\u0000', '\U00000000'};
+    testing.expect_eq(0, values[0]);
+    testing.expect_eq(0, values[1]);
+    testing.expect_eq(0, values[2]);
+}
