@@ -1,0 +1,3 @@
+const number = 42;
+type Item struct { number i32 }
+func answer() i32 { return 42; }

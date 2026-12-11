@@ -86,13 +86,9 @@ const TypeChecker::LocalBinding *TypeChecker::local_binding(std::string_view nam
 
 const VarDecl *TypeChecker::lookup_constant_binding(const Expr &expression) const
 {
-    if (expression.kind != Expr::Kind::Name && expression.kind != Expr::Kind::Selector)
-        return nullptr;
-    const auto key = expression_symbol(expression, current_file_);
-    if (!key)
-        return nullptr;
-    const auto found = constant_bindings_.find(*key);
-    return found == constant_bindings_.end() ? nullptr : found->second.declaration;
+    const auto *variable = lookup_variable(expression, current_file_);
+    return variable && variable->declaration->kind == VarDecl::Kind::Const ? variable->declaration
+                                                                           : nullptr;
 }
 
 const VarDecl *TypeChecker::constant_location_root(const Expr &expression) const

@@ -175,8 +175,23 @@ private:
             target;
     };
 
+    using SymbolTarget = std::variant<std::monostate, const TypeRef *, const EffectRef *,
+        const FunctionRef *, const VarRef *>;
+
+    struct ModuleMemberResolution {
+        enum class State { NotModule, Missing, Private, Found };
+        State state = State::NotModule;
+        SymbolTarget target;
+
+        template<typename T> const T *get() const
+        {
+            const auto *value = std::get_if<const T *>(&target);
+            return value ? *value : nullptr;
+        }
+    };
+
     struct SelectorResolution {
-        const FunctionRef *module_function = nullptr;
+        ModuleMemberResolution module_member;
         const TypeRef *owner_type = nullptr;
         const EffectRef *owner_effect = nullptr;
         const TypeDecl *enum_type = nullptr;
@@ -196,6 +211,13 @@ private:
     [[nodiscard]] ModuleId module_key(std::size_t file_index) const;
     [[nodiscard]] SymbolKey qualified_symbol(
         std::string_view qualifier, std::string_view name, std::size_t file_index) const;
+    [[nodiscard]] SymbolTarget lookup_symbol(const SymbolKey &key) const;
+    [[nodiscard]] ModuleMemberResolution resolve_module_member(
+        const SymbolKey &key, std::size_t file) const;
+    bool check_module_member(const ModuleMemberResolution &member, std::string_view qualifier,
+        std::string_view name, std::size_t file, SourceSpan span);
+    bool check_member_reference(const Expr &expression, std::size_t file);
+    const VarRef *lookup_variable(const Expr &expression, std::size_t file) const;
     [[nodiscard]] SymbolKey syntax_symbol(const TypeExpr &syntax, std::size_t file) const;
     [[nodiscard]] std::optional<SymbolKey> expression_symbol(
         const Expr &expression, std::size_t file) const;
@@ -344,7 +366,7 @@ private:
     [[nodiscard]] const TypeRef *lookup_conversion_type(
         const Expr &callee, std::size_t file_index) const;
     [[nodiscard]] const SelectorResolution &resolve_selector(
-        const Expr &expression, std::size_t file_index);
+        const Expr &expression, std::size_t file_index) const;
     [[nodiscard]] const TypeDecl *declaration_for(const HIRType &type) const;
     [[nodiscard]] const TypeDecl *scalar_family(const HIRType &type) const;
     [[nodiscard]] bool is_scalar_value(const HIRType &type, const TypeDecl *kind) const;
@@ -463,7 +485,7 @@ private:
     std::size_t loop_depth_ = 0;
     std::size_t expression_depth_ = 0;
     std::unordered_map<const Expr *, TypeId> solved_expression_types_;
-    std::unordered_map<const Expr *, SelectorResolution> selector_resolutions_;
+    mutable std::unordered_map<const Expr *, SelectorResolution> selector_resolutions_;
     std::unordered_map<const Expr *, std::vector<GenericArgument>> solved_call_arguments_;
     std::unordered_map<const Expr *, std::vector<GenericArgument>> solved_method_arguments_;
     SourceSpan active_span_;

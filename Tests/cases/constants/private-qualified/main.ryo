@@ -3,4 +3,4 @@ test { const x = values.Secret; }
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "private const binding cannot be referenced"
+// STDERR-CONTAINS: "member `values.Secret` is private"

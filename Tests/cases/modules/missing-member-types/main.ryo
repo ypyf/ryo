@@ -1,0 +1,11 @@
+import "data" as d;
+
+func missing(value d.Missing) {}
+func wrong_kind(value d.number) {}
+
+// PROJECT: .
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 2
+// STDERR-CONTAINS: "module `d` has no member `Missing`"
+// STDERR-CONTAINS: "member `d.number` cannot be used as a type"
