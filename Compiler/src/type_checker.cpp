@@ -389,8 +389,9 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
             }
             const auto field_type = field->type;
             if (!constant_matches_type(*value, type_table_.records[field_type])) {
-                report(
-                    file, "structure field type does not match", expression.children[index]->span);
+                report_type_mismatch(file, std::format("structure field `{}`", name),
+                    type_table_.records[field_type], constant_type(*value),
+                    expression.children[index]->span);
                 return std::nullopt;
             }
             if (field != record.fields.end())
@@ -421,7 +422,8 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
             if (!value)
                 return std::nullopt;
             if (element && !constant_matches_type(*value, *element)) {
-                report(file, "array element type does not match its array type", child->span);
+                report_type_mismatch(
+                    file, "array element", *element, constant_type(*value), child->span);
                 return std::nullopt;
             } else if (element)
                 *value = contextualize_constant(std::move(*value), *element);
@@ -473,7 +475,8 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
             const auto payload_type
                 = resolve_type_syntax(*variant->variant->payload, file, parameters);
             if (!constant_matches_type(*payload, payload_type)) {
-                report(file, "variant payload type does not match", expression.children[1]->span);
+                report_type_mismatch(file, "variant payload", payload_type, constant_type(*payload),
+                    expression.children[1]->span);
                 return std::nullopt;
             }
             *payload = contextualize_constant(std::move(*payload), payload_type);
@@ -1613,6 +1616,16 @@ void TypeChecker::report(std::size_t file_index, std::string message, SourceSpan
     if (span.end_offset <= span.begin_offset)
         span = active_span_;
     diagnostics_.emit(file_index, span, std::move(message));
+}
+
+void TypeChecker::report_type_mismatch(std::size_t file_index, std::string_view context,
+    const HIRType &expected, const HIRType &actual, SourceSpan span)
+{
+    report(file_index,
+        std::format("{} type mismatch: expected `{}`, got `{}`", context,
+            type_table_.display(type_table_.intern(expected)),
+            type_table_.display(type_table_.intern(actual))),
+        span);
 }
 
 TypeChecker::ModuleId TypeChecker::module_key(std::size_t file_index) const
@@ -3531,8 +3544,9 @@ std::optional<HIRType> TypeChecker::check_variable(const VarDecl &declaration)
         if (declared->arguments.size() == 1
             && !same_or_deferred_type(type_table_.records[declared->arguments.front().type_id()],
                 type_table_.records[actual->arguments.front().type_id()]))
-            report(current_file_, "inferred array element type does not match initializer",
-                expression->span);
+            report_type_mismatch(current_file_, "inferred array element",
+                type_table_.records[declared->arguments.front().type_id()],
+                type_table_.records[actual->arguments.front().type_id()], expression->span);
         facts_.checked_type_expressions.insert_or_assign(
             &*declared_type, type_table_.intern(*declared));
     }
@@ -3541,10 +3555,10 @@ std::optional<HIRType> TypeChecker::check_variable(const VarDecl &declaration)
         if (!actual.has_value())
             return std::nullopt;
         if (!same_or_deferred_type(*actual, expected)) {
-            report(current_file_,
-                current_function_ == &global_initializer_
-                    ? "global initializer type does not match"
-                    : "local initializer type does not match");
+            report_type_mismatch(current_file_,
+                current_function_ == &global_initializer_ ? "global initializer"
+                                                          : "local initializer",
+                expected, *actual, expression->span);
         }
         return expected;
     } else if (actual.has_value()) {
@@ -3619,7 +3633,8 @@ void TypeChecker::check_statement(const Stmt &statement)
         const auto *expected = left && left->kind != HIRType::Kind::Never ? &*left : nullptr;
         const auto right = infer_expression(*statement.second_expression, expected);
         if (left.has_value() && right.has_value() && !same_or_deferred_type(*left, *right)) {
-            report(current_file_, "assignment types do not match");
+            report_type_mismatch(
+                current_file_, "assignment", *left, *right, statement.second_expression->span);
         }
         break;
     }
@@ -3777,7 +3792,8 @@ void TypeChecker::check_condition(const Expr &expression)
     const auto type = infer_expression(expression);
     if (type.has_value() && type->kind != HIRType::Kind::Never
         && !boolean_or_deferred_type(*type)) {
-        report(current_file_, "condition must have type `bool`");
+        report_type_mismatch(current_file_, "condition", builtin_type(bool_type_, bool_type_->name),
+            *type, expression.span);
     }
 }
 
@@ -3821,9 +3837,8 @@ std::optional<TypeChecker::EnumPatternInfo> TypeChecker::check_enum_pattern(
             || find_enum(matched_type) != &enum_type
             || (!matched_type.arguments.empty()
                 && !same_type(resolve_alias(matched_type), inspected))) {
-            report(current_file_,
-                std::string(context) + " enum type does not match the matched value",
-                matched_type.span);
+            report_type_mismatch(current_file_, std::format("{} enum value", context), inspected,
+                matched_type, matched_type.span);
             return std::nullopt;
         }
         variant = find_variant(enum_type, pattern.variant);
@@ -3835,7 +3850,8 @@ std::optional<TypeChecker::EnumPatternInfo> TypeChecker::check_enum_pattern(
         if (imported != nullptr) {
             if (imported->enum_declaration != &enum_type) {
                 report(current_file_,
-                    std::string(context) + " variant does not match the matched value",
+                    std::format("{} enum variant type mismatch: expected `{}`, got `{}`", context,
+                        enum_type.name, imported->enum_declaration->name),
                     pattern.variant_span);
                 return std::nullopt;
             }
@@ -3897,7 +3913,8 @@ void TypeChecker::check_return(const Stmt &statement)
         if (bound_expected.kind == HIRType::Kind::Never)
             report(current_file_, "noreturn function cannot return normally");
         else if (!same_or_deferred_type(*actual, bound_expected))
-            report(current_file_, "return type does not match function result");
+            report_type_mismatch(
+                current_file_, "return", bound_expected, *actual, statement.expression->span);
     }
 }
 
@@ -4277,27 +4294,33 @@ public:
             const auto display
                 = [&](TypeId type) { return checker_.type_table_.display(solution.resolve(type)); };
             std::string message = error.kind == TypeConstraintError::Kind::Conflict
-                ? "conflicting type requirements: `" + display(*error.subject) + "` and `"
-                    + display(*error.other) + "` must be the same type"
+                ? std::format("conflicting type requirements: `{}` and `{}` must be the same type",
+                      display(*error.subject), display(*error.other))
                 : error.kind == TypeConstraintError::Kind::NotConvertible
-                ? "cannot implicitly convert `" + display(*error.subject) + "` to `"
-                    + display(*error.other) + "`"
+                ? std::format("cannot implicitly convert `{}` to `{}`", display(*error.subject),
+                      display(*error.other))
                 : error.kind == TypeConstraintError::Kind::ConstantConflict
                 ? "conflicting constant requirements for array lengths or generic arguments"
                 : error.kind == TypeConstraintError::Kind::NonInteger
-                ? "expression requires an integer type"
+                ? std::format(
+                      "expression requires an integer type, got `{}`", display(*error.subject))
                 : error.kind == TypeConstraintError::Kind::NonNumeric
-                ? "expression requires a numeric type"
+                ? std::format(
+                      "expression requires a numeric type, got `{}`", display(*error.subject))
                 : error.kind == TypeConstraintError::Kind::NonFloating
-                ? "expression requires a floating-point type"
+                ? std::format("expression requires a floating-point type, got `{}`",
+                      display(*error.subject))
                 : error.kind == TypeConstraintError::Kind::NonEqualityComparable
-                ? "equality requires an equality-comparable type"
+                ? std::format("equality requires an equality-comparable type, got `{}`",
+                      display(*error.subject))
                 : error.kind == TypeConstraintError::Kind::UndeterminedEqualityComparable
                 ? "equality operand type cannot be inferred"
                 : error.kind == TypeConstraintError::Kind::NonPointer
-                ? "expression requires a pointer type"
+                ? std::format(
+                      "expression requires a pointer type, got `{}`", display(*error.subject))
                 : error.kind == TypeConstraintError::Kind::NonNilCompatible
-                ? "`nil` requires a pointer or slice type"
+                ? std::format(
+                      "`nil` requires a pointer or slice type, got `{}`", display(*error.subject))
                 : error.kind == TypeConstraintError::Kind::UndeterminedNilCompatible
                 ? "`nil` requires an expected pointer or slice type"
                 : "pointer type cannot be inferred";
@@ -5440,7 +5463,7 @@ std::optional<HIRType> TypeChecker::check_expression(
         report(current_file_, "type constructor must be called", expression.span);
         break;
     case Expr::Kind::ArrayLiteral:
-        result = infer_array_literal(expression, expected);
+        result = infer_array_literal(expression);
         break;
     case Expr::Kind::Selector:
         result = infer_selector(expression, expected);
@@ -5609,7 +5632,8 @@ std::tuple<CheckedEffectDispatch, std::vector<HIRType>, bool> TypeChecker::check
                 handler_result_undetermined_ = true;
         }
         if (result_type && !same_or_deferred_type(body_result, *result_type))
-            report(current_file_, "control result does not match handling result", function.span);
+            report_type_mismatch(
+                current_file_, "control result", *result_type, body_result, function.span);
         handler_result_candidates_.push_back(body_result);
     }
     auto candidates = std::move(handler_result_candidates_);
@@ -5684,7 +5708,7 @@ std::optional<HIRType> TypeChecker::infer_handle(const Expr &expression, const H
             result = *expected;
             if (body_result.has_value() && body_result->kind != HIRType::Kind::Never
                 && !same_or_deferred_type(*body_result, *expected))
-                report(current_file_, "with body result does not match expected result type",
+                report_type_mismatch(current_file_, "with body result", *expected, *body_result,
                     expression.children.front()->span);
         } else {
             if (body_result.has_value() && body_result->kind != HIRType::Kind::Never)
@@ -5709,8 +5733,8 @@ std::optional<HIRType> TypeChecker::infer_handle(const Expr &expression, const H
             result = *expected;
             if (body_result.has_value() && body_result->kind != HIRType::Kind::Never
                 && !same_or_deferred_type(*body_result, *expected))
-                report(current_file_, "with body result does not match expected result type",
-                    expression.span);
+                report_type_mismatch(
+                    current_file_, "with body result", *expected, *body_result, expression.span);
         } else {
             if (body_result.has_value() && body_result->kind != HIRType::Kind::Never)
                 result = *body_result;
@@ -5745,8 +5769,8 @@ std::optional<HIRType> TypeChecker::infer_handle(const Expr &expression, const H
             if (!result)
                 result = candidate;
             else if (!same_or_deferred_type(*result, candidate))
-                report(current_file_, "control results do not determine one with result type",
-                    expression.span);
+                report_type_mismatch(
+                    current_file_, "control result", *result, candidate, expression.span);
         }
         if (!result && undetermined)
             report(current_file_, "cannot infer with result type from control results",
@@ -5842,9 +5866,8 @@ void TypeChecker::check_handler_dispatches()
                     || (!address
                         && !type_table_.implicitly_convertible(
                             type_table_.intern(entry), type_table_.intern(receiver))))
-                    report(selection.owner->file,
-                        "handler entry does not match the explicit receiver of `" + operation.name
-                            + "`",
+                    report_type_mismatch(selection.owner->file,
+                        std::format("handler entry for `{}`", operation.name), receiver, entry,
                         selection.owner->expression->handlers[selection.entry]->span);
                 selection.owner->checked->addressed_entries[selection.entry]
                     = selection.owner->checked->addressed_entries[selection.entry] || address;
@@ -5884,7 +5907,7 @@ std::optional<HIRType> TypeChecker::infer_resume(const Expr &expression)
     if (!expression.children.empty()) {
         const auto actual = infer_expression(*expression.children.front(), &*resume_argument_type_);
         if (actual.has_value() && !same_or_deferred_type(*actual, *resume_argument_type_))
-            report(current_file_, "resume argument type does not match operation result",
+            report_type_mismatch(current_file_, "resume argument", *resume_argument_type_, *actual,
                 expression.children.front()->span);
     }
     return *handler_result_type_;
@@ -6603,7 +6626,8 @@ std::optional<HIRType> TypeChecker::check_method_call(const Expr &call, const Ex
         const auto actual = i < inserted ? std::optional<HIRType> { first->second }
                                          : infer_expression(*argument, &expected);
         if (actual && !same_or_deferred_type(*actual, expected))
-            report(current_file_, "interface method argument type mismatch", argument->span);
+            report_type_mismatch(current_file_, std::format("interface method argument {}", i + 1),
+                expected, *actual, argument->span);
     }
     return substitution.apply(signature.return_type.value_or(unit_type()));
 }
@@ -6731,8 +6755,8 @@ std::optional<HIRType> TypeChecker::infer_struct_literal(const Expr &expression)
                                     .apply(type_of(field->type));
         const auto actual = infer_expression(*expression.children[index], &field_type);
         if (actual.has_value() && !same_or_deferred_type(*actual, field_type)) {
-            report(current_file_, "structure field type does not match",
-                expression.children[index]->span);
+            report_type_mismatch(current_file_, std::format("structure field `{}`", name),
+                field_type, *actual, expression.children[index]->span);
         }
     }
     if (seen.size() != fields.size()) {
@@ -6741,8 +6765,7 @@ std::optional<HIRType> TypeChecker::infer_struct_literal(const Expr &expression)
     return instance;
 }
 
-std::optional<HIRType> TypeChecker::infer_array_literal(
-    const Expr &expression, const HIRType *expected)
+std::optional<HIRType> TypeChecker::infer_array_literal(const Expr &expression)
 {
     if (!expression.type_expression.has_value()
         || expression.type_expression->kind != TypeExpr::Kind::Array
@@ -6769,13 +6792,12 @@ std::optional<HIRType> TypeChecker::infer_array_literal(
         require_constant({ HIRConstantConstraint::Kind::Equal, *result.array_length, count,
             std::nullopt, { source } });
     }
-    if (expected && !same_or_deferred_type(result, *expected))
-        report(current_file_, "array literal type does not match its context", expression.span);
     const auto element_type = type_table_.records[result.arguments.front().type_id()];
     for (const auto &child : expression.children) {
         const auto actual = infer_expression(*child, &element_type);
         if (actual.has_value() && !same_or_deferred_type(*actual, element_type))
-            report(current_file_, "array element type does not match its array type", child->span);
+            report_type_mismatch(
+                current_file_, "array element", element_type, *actual, child->span);
     }
     return result;
 }
@@ -6801,7 +6823,8 @@ std::optional<HIRType> TypeChecker::infer_unary(const Expr &expression)
     }
     if (kind == ScalarOperatorKind::UnaryLogical) {
         if (!boolean_or_deferred_type(*child))
-            report(current_file_, "unary `!` requires `bool`");
+            report_type_mismatch(current_file_, "logical operand",
+                builtin_type(bool_type_, bool_type_->name), *child, expression.span);
         return builtin_type(bool_type_, bool_type_->name);
     }
     if (expression.syntax_operator == SyntaxOperator::AddressOf) {
@@ -6905,7 +6928,7 @@ std::optional<HIRType> TypeChecker::infer_binary(ScalarOperator operation,
         if (!value || !nil)
             return std::nullopt;
         if (!same_or_deferred_type(*value, *nil))
-            report(current_file_, "equality operands must have the same type");
+            report_type_mismatch(current_file_, "equality operand", *value, *nil, span);
         return builtin_type(bool_type_, bool_type_->name);
     }
     const auto numeric_context = [&](const HIRType &type) {
@@ -6933,11 +6956,14 @@ std::optional<HIRType> TypeChecker::infer_binary(ScalarOperator operation,
         return std::nullopt;
     }
     if (kind == ScalarOperatorKind::Logical) {
-        if ((left->kind != HIRType::Kind::Never && !boolean_or_deferred_type(*left))
-            || (right->kind != HIRType::Kind::Never && !boolean_or_deferred_type(*right))) {
-            report(current_file_, "logical operators require `bool` operands");
-        }
-        return builtin_type(bool_type_, bool_type_->name);
+        const auto boolean = builtin_type(bool_type_, bool_type_->name);
+        if (left->kind != HIRType::Kind::Never && !boolean_or_deferred_type(*left))
+            report_type_mismatch(
+                current_file_, "logical operand", boolean, *left, left_expression.span);
+        if (right->kind != HIRType::Kind::Never && !boolean_or_deferred_type(*right))
+            report_type_mismatch(
+                current_file_, "logical operand", boolean, *right, right_expression.span);
+        return boolean;
     }
     if (kind == ScalarOperatorKind::Equality) {
         const auto a = type_table_.intern(*left);
@@ -6966,8 +6992,8 @@ std::optional<HIRType> TypeChecker::infer_binary(ScalarOperator operation,
             if (!valid)
                 record_type_constraint(constraint.kind, *common, *left, span);
             else if (!*valid)
-                report(current_file_, "compound assignment result does not match destination type",
-                    span);
+                report_type_mismatch(
+                    current_file_, "compound assignment result", *left, *common, span);
         } else {
             convert_expression(left_expression, *left, *common);
         }
@@ -6978,14 +7004,22 @@ std::optional<HIRType> TypeChecker::infer_binary(ScalarOperator operation,
         if (!(floating_arithmetic ? numeric_or_deferred_type(*common)
                                   : integer_or_deferred_type(*common)))
             report(current_file_,
-                floating_arithmetic ? "arithmetic operands require a common numeric type"
-                                    : "arithmetic operands require a common integer type");
+                std::format("arithmetic requires a common {} type, got `{}`",
+                    floating_arithmetic ? "numeric" : "integer",
+                    type_table_.display(type_table_.intern(*common))));
         return *common;
     }
     if (kind == ScalarOperatorKind::Shift) {
-        if ((left->kind != HIRType::Kind::Never && !integer_or_deferred_type(*left))
-            || (right->kind != HIRType::Kind::Never && !integer_or_deferred_type(*right)))
-            report(current_file_, "shift operands must be integers");
+        if (left->kind != HIRType::Kind::Never && !integer_or_deferred_type(*left))
+            report(current_file_,
+                std::format("shift operand must be an integer type, got `{}`",
+                    type_table_.display(type_table_.intern(*left))),
+                left_expression.span);
+        if (right->kind != HIRType::Kind::Never && !integer_or_deferred_type(*right))
+            report(current_file_,
+                std::format("shift operand must be an integer type, got `{}`",
+                    type_table_.display(type_table_.intern(*right))),
+                right_expression.span);
         if (const auto count = constant_value(right_expression); count.has_value()) {
             if (const auto *integer = std::get_if<BigInt>(&*count);
                 integer != nullptr && integer->is_negative())
@@ -6995,7 +7029,10 @@ std::optional<HIRType> TypeChecker::infer_binary(ScalarOperator operation,
     }
     if (kind == ScalarOperatorKind::Ordering) {
         if (!numeric_or_deferred_type(*common))
-            report(current_file_, "ordering operands require a common numeric type");
+            report(current_file_,
+                std::format("ordering requires a common numeric type, got `{}`",
+                    type_table_.display(type_table_.intern(*common))),
+                span);
         return builtin_type(bool_type_, bool_type_->name);
     }
     report(current_file_, "unknown binary operator");
@@ -7030,11 +7067,11 @@ std::optional<HIRType> TypeChecker::infer_type_constructor_call(
         : builtin_type(usize->second.declaration, "usize");
     const auto actual_length = infer_expression(*call.children[2], &expected_length);
     if (actual_pointer.has_value() && !same_or_deferred_type(*actual_pointer, pointer))
-        report(current_file_, "slice conversion requires a pointer to its element type",
+        report_type_mismatch(current_file_, "slice conversion pointer", pointer, *actual_pointer,
             call.children[1]->span);
     if (actual_length.has_value() && !same_or_deferred_type(*actual_length, expected_length))
-        report(current_file_, "slice conversion length must have type `usize`",
-            call.children[2]->span);
+        report_type_mismatch(current_file_, "slice conversion length", expected_length,
+            *actual_length, call.children[2]->span);
     return target;
 }
 
@@ -7101,7 +7138,8 @@ std::optional<HIRType> TypeChecker::check_effect_operation_call(const Expr &expr
         const auto parameter = substitution.apply(type_of(operation->parameters[index].type));
         const auto actual = infer_expression(*arguments[index], &parameter);
         if (actual.has_value() && !same_or_deferred_type(*actual, parameter))
-            report(current_file_, "effect operation argument type does not match",
+            report_type_mismatch(current_file_,
+                std::format("effect operation argument {}", index + 1), parameter, *actual,
                 arguments[index]->span);
     }
     require_effect(instantiated, expression.span);
@@ -7199,8 +7237,9 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
                     : nullptr;
                 const auto actual = infer_expression(*arguments[index], expected_type);
                 if (actual && expected_type && !same_or_deferred_type(*actual, *expected_type))
-                    report(current_file_, "C function pointer argument type mismatch",
-                        arguments[index]->span);
+                    report_type_mismatch(current_file_,
+                        std::format("C function pointer argument {}", index + 1), *expected_type,
+                        *actual, arguments[index]->span);
                 if (actual && !expected_type)
                     check_c_vararg(*arguments[index], *actual);
             }
@@ -7740,14 +7779,9 @@ std::optional<HIRType> TypeChecker::check_function_call(const FuncDecl &function
             : infer_expression(*argument, &parameter);
         if (!actual.has_value())
             continue;
-        if (!same_or_deferred_type(*actual, parameter)) {
-            const auto expected_text = type_table_.display(type_table_.intern(parameter));
-            const auto actual_text = type_table_.display(type_table_.intern(*actual));
-            report(current_file_,
-                std::format("argument {} type mismatch: expected `{}`, got `{}`", index + 1,
-                    expected_text, actual_text),
-                argument->span);
-        }
+        if (!same_or_deferred_type(*actual, parameter))
+            report_type_mismatch(current_file_, std::format("argument {}", index + 1), parameter,
+                *actual, argument->span);
     }
     for (std::size_t index = count - static_cast<std::size_t>(implicit_first.has_value());
         index < arguments.size(); ++index) {
@@ -7812,9 +7846,9 @@ std::optional<HIRType> TypeChecker::check_variant_call(const VariantRef &referen
         } else {
             const auto payload_type = substitute_payload(enum_type, type_of(*variant.payload));
             const auto actual = infer_expression(*arguments.front(), &payload_type);
-            if (actual.has_value() && !same_or_deferred_type(*actual, payload_type)) {
-                report(current_file_, "variant payload type does not match");
-            }
+            if (actual.has_value() && !same_or_deferred_type(*actual, payload_type))
+                report_type_mismatch(current_file_, "variant payload", payload_type, *actual,
+                    arguments.front()->span);
         }
     } else if (!arguments.empty()) {
         report(current_file_, "variant constructor does not accept a payload");

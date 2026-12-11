@@ -9,4 +9,4 @@ test "newtypes do not implicitly convert to or from their underlying type" {
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "assignment types do not match"
+// STDERR-CONTAINS: "assignment type mismatch: expected `UserID`, got `i32`"

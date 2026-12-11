@@ -1,4 +1,4 @@
 // RUN: compile
 // EXIT: 1
-// STDERR-CONTAINS: "arithmetic operands require a common integer type"
+// STDERR-CONTAINS: "arithmetic requires a common integer type, got `bool`"
 func main() { value := true; value &= false; }

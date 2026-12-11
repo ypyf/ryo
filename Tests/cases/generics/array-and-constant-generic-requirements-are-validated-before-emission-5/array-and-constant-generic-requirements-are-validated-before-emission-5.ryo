@@ -2,4 +2,4 @@ func f[N:usize](a [N]i32,b [N]i32){} func main(){f([1]i32{1},[2]i32{1,2});}
 
 // RUN: compile
 // EXIT: 1
-// STDERR-CONTAINS: "does not match"
+// STDERR-CONTAINS: "argument 2 type mismatch: expected `[1]i32`, got `[2]i32`"

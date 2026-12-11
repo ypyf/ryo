@@ -3,4 +3,4 @@ test {}
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "const annotation must match the constant category"
+// STDERR-CONTAINS: "const initializer type mismatch: expected `bool`, got `i32`"

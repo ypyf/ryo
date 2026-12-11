@@ -14,4 +14,4 @@ test "handler results infer a handle type when its body never completes 3" {
 
 // RUN: test
 // EXIT: 1
-// STDERR-REGEX: "^[^\\n]*: control\\ results\\ do\\ not\\ determine\\ one\\ with\\ result\\ type$"
+// STDERR-CONTAINS: "control result type mismatch: expected `i32`, got `bool`"
