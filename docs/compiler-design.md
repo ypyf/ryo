@@ -221,6 +221,11 @@ decisions and source diagnostics under the
 
 ### Diagnostics and error recovery
 
+Type solver failures retain both conflicting type operands and distinguish exact
+type requirements from directed conversions. Type checking renders the resolved
+types in diagnostics. A failed structural conversion reports the complete source
+and target types, preserving pointer and slice qualification and nesting.
+
 The phase that detects an error owns its diagnostic. `DiagnosticEngine` stores
 phase-independent `DiagnosticRecord` values with a phase, severity, primary
 location, and optional related origins. Lexer, parser, semantic checking,

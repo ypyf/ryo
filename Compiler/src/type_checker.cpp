@@ -4274,8 +4274,16 @@ public:
                 checker_.diagnostics_.back().related_origins = related;
                 return { };
             }
+            const auto display
+                = [&](TypeId type) { return checker_.type_table_.display(solution.resolve(type)); };
             std::string message = error.kind == TypeConstraintError::Kind::Conflict
-                ? "conflicting type requirements"
+                ? "conflicting type requirements: `" + display(*error.subject) + "` and `"
+                    + display(*error.other) + "` must be the same type"
+                : error.kind == TypeConstraintError::Kind::NotConvertible
+                ? "cannot implicitly convert `" + display(*error.subject) + "` to `"
+                    + display(*error.other) + "`"
+                : error.kind == TypeConstraintError::Kind::ConstantConflict
+                ? "conflicting constant requirements for array lengths or generic arguments"
                 : error.kind == TypeConstraintError::Kind::NonInteger
                 ? "expression requires an integer type"
                 : error.kind == TypeConstraintError::Kind::NonNumeric
@@ -4293,7 +4301,7 @@ public:
                 : error.kind == TypeConstraintError::Kind::UndeterminedNilCompatible
                 ? "`nil` requires an expected pointer or slice type"
                 : "pointer type cannot be inferred";
-            errors.push_back({ span.file_index, span, std::move(message), related });
+            errors.emplace_back(span.file_index, span, std::move(message), related);
         }
         if (errors.empty()) {
             for (const auto &[expression, declaration] : enum_constructors_) {

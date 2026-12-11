@@ -2,4 +2,4 @@ test "erasure is shallow" { var p **i32 = nil; var q **void = p; }
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "conflicting type requirements"
+// STDERR-CONTAINS: "cannot implicitly convert `**i32` to `**void`"
