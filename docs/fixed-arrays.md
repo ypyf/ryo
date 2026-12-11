@@ -47,10 +47,10 @@ zero-fill construction: `var x [N]T` creates storage without initializing its
 elements, and reading any element before that element is initialized is
 undefined behavior.
 
-Applying `&` directly to an array literal initializes it in an anonymous
-temporary array and produces a pointer to the complete array type. The
-temporary follows the literal's element evaluation order and the address-taken
-temporary lifetime defined in [Pointers and Slices](pointers-and-slices.md).
+Applying `&` directly to an array literal creates an anonymous array object
+and produces a pointer to the complete array type. Its context-dependent
+lifetime, binding extension, and initialization follow the general
+[object storage rules](pointers-and-slices.md#object-storage-and-lifetime).
 This permits the pointer-to-array-to-slice conversion without copying the
 array.
 

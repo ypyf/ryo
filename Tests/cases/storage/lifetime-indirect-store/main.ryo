@@ -1,0 +1,9 @@
+type Cell struct { value i32 }
+func save(out **Cell, value *Cell) { *out = value; }
+func bad(out **Cell, value i32) { save(out, &Cell{value: value}); }
+test {}
+
+// RUN: test --emit=llvm-ir
+// RUN: test --emit=llvm-ir --check-unsafe
+// EXIT: 1
+// STDERR-CONTAINS: "cannot prove referenced object outlives its use or escape"

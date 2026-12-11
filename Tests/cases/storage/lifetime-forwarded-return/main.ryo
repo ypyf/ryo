@@ -1,0 +1,8 @@
+func identity(value *i32) *i32 { return value; }
+func bad() *i32 { local := 1; return identity(&local); }
+test {}
+
+// RUN: test --emit=llvm-ir
+// RUN: test --emit=llvm-ir --check-unsafe
+// EXIT: 1
+// STDERR-CONTAINS: "cannot prove referenced object outlives its use or escape"

@@ -5,18 +5,19 @@ type Clock struct {}
 effect Tick for Clock {
     control step(self Clock) { return resume(); }
 }
-func remember(first **Cell, current *Cell) bool uses [testing.Failure] {
-    if *first == nil { *first = current; }
-    testing.expect_eq(0, (*first).value);
-    return current.value < 3;
-}
 func exercise() uses [Tick, testing.Failure] {
-    var first *Cell = nil;
     var i i64 = 0;
-    while remember(&first, &Cell{value: i}) {
+    while i < 3 {
+        p := &Cell{value: i};
+        copy := p;
         Tick.step();
-        i = i + 1;
+        testing.expect_eq(i, copy.value);
+        p.value += 10;
+        Tick.step();
+        testing.expect_eq(i + 10, copy.value);
+        i += 1;
     }
-    testing.expect_eq(0, first.value);
 }
-test "temporary addresses survive synchronous continuation resumption" { exercise() with Clock{}; }
+test "bound temporaries survive synchronous continuation resumption" { exercise() with Clock{}; }
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3

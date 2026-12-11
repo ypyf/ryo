@@ -168,7 +168,12 @@ const RED_CHANNEL = RED.r;
 Every component must satisfy the supported constant-expression rules. Constant
 field selection and constant-index array or tuple projection produce typed
 constant values; invalid indexes are compile-time errors. A runtime variable
-remains a runtime value even if its initializer is constant. User-defined
+remains a runtime value even if its initializer is constant. For anonymous
+objects created by literal address-taking, expression context determines
+lifetime regardless of constant initialization; see
+[Object storage and lifetime](pointers-and-slices.md#object-storage-and-lifetime).
+A `const` binding is read-only. A writable object remains writable even when
+initialized from constants. User-defined
 equality or other ordinary function calls do not become compile-time operations
 automatically.
 

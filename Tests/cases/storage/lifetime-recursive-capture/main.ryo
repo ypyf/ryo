@@ -1,0 +1,10 @@
+type Cell struct { value i32 }
+func first(out **Cell, p *Cell, count i32) { if count > 0 { second(out, p, count - 1); } }
+func second(out **Cell, p *Cell, count i32) { if count == 0 { *out = p; } else { first(out, p, count - 1); } }
+func bad(out **Cell, value i32) { first(out, &Cell{value: value}, 2); }
+test {}
+
+// RUN: test --emit=llvm-ir
+// RUN: test --emit=llvm-ir --check-unsafe
+// EXIT: 1
+// STDERR-CONTAINS: "cannot prove referenced object outlives its use or escape"

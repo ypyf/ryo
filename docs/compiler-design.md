@@ -1063,18 +1063,26 @@ must not erase this obligation before applying the selected checking mode.
 Intrinsics are recognized from resolved core declarations, including when a
 source declaration shadows the same spelling.
 
-For `&T{...}`, HIR initializes a temporary `T` location and applies
-`AddressOf` to that location. The temporary is live through the innermost
-enclosing lexical block, including later statements in that block. If that
-block is a loop body, its lifetime ends with the current iteration. No
-implicit heap allocation is introduced. A zero-sized literal has a logical
-temporary object even when its representation requires no object bytes.
+The semantic lifetime classification for address-taken literals follows
+[Object storage and lifetime](pointers-and-slices.md#object-storage-and-lifetime).
+A post-typing HIR pass records validity regions, their parents, declaration
+regions, expression evaluation regions, and temporary-owner regions in one
+`HIRObjectLifetimes` table. Name visibility remains a scope concern; actual
+allocation is a lowering concern. Initializer binding, deferred arguments,
+and pattern scrutinees select the appropriate lifetime extension. Copying an
+existing reference never changes its recorded owner region.
 
-For `&[N]T{...}`, HIR similarly initializes an array temporary location and
-applies `AddressOf`; the array literal's elements are evaluated once in source
-order. A subsequent checked conversion from `*[N]T` to `[]T` or `[]const T`
-constructs a slice view over that temporary without loading or copying the
-array. A read-only array pointer converts only to `[]const T`.
+A temporary bound by a global declaration receives a HIR backing global;
+MIR initializes it at the original expression evaluation point, preserving
+side effects and declaration order. Other literal objects remain temporaries,
+including constant-initialized objects. LLVM may change storage placement only
+when fresh-object identity and all legal mutations and uses remain equivalent.
+
+For `&[N]T{...}`, HIR uses the same contextual lifetime and `AddressOf`
+operation as structures; elements are evaluated once in source order. A checked
+conversion from `*[N]T` to `[]T` or `[]const T` constructs a view without loading
+or copying the array. A read-only array pointer converts only to `[]const T`.
+A zero-sized literal still denotes a logical object.
 
 #### Type Conversion
 
@@ -1174,7 +1182,7 @@ Projection = field(field_declaration)
 
 Field selection over a Location appends a `field` projection and produces an expression with category `Location`. Dereferencing a pointer creates an `indirect` root; subsequent field selection appends projections to that root. A field or index projection on a Value uses a `temporary` root, including structure and array literals and call results. The root owns the single evaluation of its initializer; nested projections extend that root. `root_type` is the type identified by the root, and `result_type` is the type obtained after applying the complete projection chain.
 
-An explicitly address-taken structure literal uses a `temporary(initializer, lifetime)`
+An address-taken structure literal uses a `temporary(initializer, lifetime)`
 root. Materializing this root does not change the value category of a bare
 structure literal or make it eligible for method-call auto-addressing.
 
@@ -1205,9 +1213,10 @@ An enum_payload projection carries a resolved variant and is usable only on a
 path where the corresponding active variant has been established.
 
 Materializing a value for reading a field or printing does not grant source
-addressability. Explicit `&T{...}` temporaries have the enclosing lexical
-block's lifetime; ordinary value temporaries last through their consuming
-evaluation, and variadic packs through their call. Synthetic Sequence and
+addressability. Temporary validity regions come from checked HIR expression
+contexts and binding extension, not from constant folding or name visibility.
+Ordinary unbound value temporaries last through their full expression, and
+variadic packs through their call. Synthetic Sequence and
 MatchEnum nodes do not introduce new source lifetime boundaries.
 
 The type checker validates each projection against the preceding type. `verify_hir` validates that the root declaration or initializer exists, that each projection is valid for its input type, and that `root_type` and `result_type` match the types at the beginning and end of the path.
@@ -1756,6 +1765,7 @@ Slot {
     type: TypeId
     access: Writable | ReadOnly
     scope: ScopeId
+    lifetime: LifetimeId? // semantic object validity, independent of scope
 }
 ```
 
@@ -1771,21 +1781,25 @@ a store through a read-only Slot or an address result that loses its
 qualification. Initialization of fresh compiler storage remains distinct from
 assignment through a source access path.
 
-Each lexical scope has an identity and parent. Owned storage records its
-lifetime start and all exit points, including loop, return, and effect
-abandonment edges. The Slot's scope records where its path is available; it
-does not extend the lifetime of storage reached through an indirect or
-slice_element root.
-Pointer facts record those storage dependencies separately. Scope depth alone
-cannot identify a lifetime or distinguish sibling scopes.
+Each lexical scope has an identity and parent. The Slot's scope records where
+its path is available; its separate lifetime ID refers to the checked HIR
+validity region. Initialization begins a logical object instance, while the
+owning expression or block exit ends its validity, including loop, return,
+and effect-abandonment exits. These boundaries do not require physical
+allocation or deallocation at each evaluation. An indirect or slice_element
+path does not extend the lifetime of the storage it reaches. Pointer facts
+record those dependencies separately; scope depth alone cannot identify an
+object lifetime or distinguish sibling regions.
 
-Each evaluation of `&T{...}` initializes a fresh logical temporary whose
-lifetime is the enclosing source block, even when evaluation occurs repeatedly
-in a loop condition outside the body block. Storage may be reused only when
-previous objects are no longer live or reuse is unobservable. A loop-body
-scope ends on each iteration. Zero-sized object temporaries need no bytes but
-have live-object identity and a non-null aligned address; zero-sized slice
-elements instead retain their specified non-object address behavior.
+Each evaluation of `&T{...}` creates a fresh logical temporary, with the
+validity region already established in HIR. Loop conditions end their full
+expressions before entering the body. Each body execution ends its lexical
+regions before the next iteration, including continue and break paths. No
+legal reference crosses those lifetime ends, so fixed invocation storage can
+be reused with initialization repeated at each evaluation. Recursive calls
+and suspended synchronous invocations keep distinct invocation storage.
+Zero-sized object temporaries retain a non-null aligned address; zero-sized
+slice elements retain their specified non-object address behavior.
 
 MIR instructions cover constants, function values, reads, initialization,
 assignment, addresses, structure/enum/slice construction, variadic storage,
@@ -1838,6 +1852,24 @@ sibling scopes. Likewise, one allocation per source expression is insufficient
 when repeated address-taken temporaries remain live together. Explicit
 identities support lifetime analysis and permit storage reuse when it preserves
 observable addresses.
+
+### Optional Object Lifetime Checking
+
+Type checking owns lifetime resolution and the optional check over resolved
+HIR. The checker consumes the shared region table and tracks storage roots,
+region ancestry, and reference-bearing value copies.
+Subobjects share the owner's lifetime; loading a pointer-bearing field reads
+its reference dependencies. Static roots have program lifetime. Interprocedural
+summaries distinguish references returned from parameters from references
+retained elsewhere, reaching a fixed point for recursive direct calls.
+Native, indirect and unresolved calls conservatively retain arguments.
+
+The current analysis joins branch and loop aliases and aggregate fields
+conservatively. A rejected operation is a source diagnostic only under
+`-check-unsafe`; default mode retains the UB contract. This check does not
+establish all pointer validity, initialization, bounds or allocation/free
+obligations. Later lowering consumes the established storage categories rather
+than inferring them from source syntax or optimizer results.
 
 ### HIR-to-MIR Lowering
 
@@ -2618,7 +2650,20 @@ completes. Recursive calls and continuation callback invocations own separate
 frames, keeping simultaneously active dispatches distinct. This storage policy
 preserves source temporary identity and lifetime requirements above.
 
-LLVM `mem2reg` and later optimization may promote eligible storage.
+C ABI conversion buffers, indirect argument copies, return buffers, enum
+representation scratch and formatter scratch use entry-block storage. These
+buffers have no independently observable source object identity; repeated
+synchronous uses reuse them. Source temporaries use fixed invocation storage
+as well: lifetime checks prohibit legal cross-iteration references, while
+separate sites and recursive invocations preserve overlapping object identity.
+Their initialization remains at the evaluation site; storage allocation does
+not mark the beginning of a logical lifetime. Print output buffers use paired
+stack save and restore operations. A lifetime-end marker alone would not reclaim stack
+space from repeated allocations.
+
+LLVM `mem2reg` promotes eligible storage at every optimization level, including
+O0. It does not promote address-observed objects. Module verification runs
+before representation promotion and after the optimization pipeline.
 
 #### Copy Elimination and Storage Reuse
 

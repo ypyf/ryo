@@ -23,6 +23,7 @@ namespace ryo::compiler {
 using NodeId = std::uint32_t;
 using SlotId = std::uint32_t;
 using ScopeId = std::uint32_t;
+using LifetimeId = std::uint32_t;
 
 using ValueId = std::uint32_t;
 using BlockId = std::uint32_t;
@@ -266,6 +267,21 @@ struct HIRFunction {
     SourceSpan span;
 };
 
+// Semantic validity regions are independent of name visibility and allocation.
+struct ObjectLifetime {
+    enum class Kind { Static, Lexical, FullExpression } kind = Kind::Lexical;
+    std::optional<LifetimeId> parent;
+    SourceSpan span;
+};
+
+struct HIRObjectLifetimes {
+    std::vector<ObjectLifetime> regions;
+    std::unordered_map<DeclarationId, LifetimeId> declarations;
+    std::unordered_map<NodeId, LifetimeId> expressions;
+    std::unordered_map<NodeId, LifetimeId> temporaries;
+    std::unordered_map<NodeId, DeclarationId> global_temporaries;
+};
+
 struct HIRProgram {
     InterfaceInstances instances;
     void finalize_types();
@@ -274,6 +290,7 @@ struct HIRProgram {
     std::vector<HIRFunction> functions;
     std::vector<HIRExpression> expressions;
     std::vector<HIRStatement> statements;
+    HIRObjectLifetimes lifetimes;
     bool test_mode = false;
 };
 
@@ -342,7 +359,7 @@ struct MirSlot {
     std::vector<LocationProjection> projections;
     std::uint32_t scope_depth = 0;
     ScopeId scope = 0;
-    bool fresh_on_initialize = false;
+    std::optional<LifetimeId> lifetime;
     std::optional<ValueId> pointer_value;
     SourceSpan span;
     bool read_only = false;
@@ -535,6 +552,7 @@ struct MirProgram {
     HIRTypeTable types;
     std::vector<MirDeclaration> declarations;
     std::vector<MirFunction> functions;
+    std::vector<ObjectLifetime> lifetimes;
     bool test_mode = false;
 };
 

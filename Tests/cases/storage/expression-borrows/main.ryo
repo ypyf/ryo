@@ -1,0 +1,26 @@
+import "std/testing";
+type Cell struct { value i32 }
+func read(p *Cell) i32 { return p.value; }
+func identity(p *Cell) *Cell { return p; }
+func recursive(p *Cell, count i32) i32 {
+    if count == 0 { return p.value; }
+    return recursive(p, count - 1);
+}
+func mutate(p *Cell) i32 { p.value += 1; return p.value; }
+func sum(values []const i32) i32 { return values[0] + values[1]; }
+func distinct(a *Cell, b *Cell) bool { return a != b && a.value == b.value; }
+func Cell.get(self *const Self) i32 { return self.value; }
+func add(a i32, b i32) i32 { return a + b; }
+test "borrowed references remain valid throughout the expression" {
+    testing.expect_eq(3, read(identity(&Cell{value: 3})));
+    testing.expect_eq(4, recursive(&Cell{value: 4}, 3));
+    testing.expect_eq(6, mutate(&Cell{value: 5}));
+    testing.expect_eq(7, sum(&[2]i32{3, 4}));
+    testing.expect_eq(8, (&Cell{value: 8}).get());
+    testing.expect(distinct(&Cell{value: 9}, &Cell{value: 9}));
+    testing.expect_eq(7, add(read(&Cell{value: 3}), read(&Cell{value: 4})));
+    testing.expect_eq(5, (*identity(&Cell{value: 5})).value);
+    if read(&Cell{value: 1}) == 1 { testing.expect(true); }
+    // Discarding a borrowed result retains nothing beyond the expression.
+    identity(&Cell{value: 1});
+}

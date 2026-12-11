@@ -1,0 +1,22 @@
+import "std/testing";
+type Cell struct { value i32 }
+func compare(value i32) bool {
+    first := &Cell{value: value};
+    second := &Cell{value: value};
+    first.value += 1;
+    return first != second && second.value == value;
+}
+test "runtime values keep lexical writable objects despite constant callers" {
+    testing.expect(compare(3));
+    testing.expect(compare(3));
+    var local i32 = 1;
+    first := &[1]i32{local};
+    local = 2;
+    second := &[1]i32{local};
+    testing.expect(first != second);
+    testing.expect_eq(1, (*first)[0]);
+    testing.expect_eq(2, (*second)[0]);
+}
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3
+// RUN: test --opt-level=0 --check-unsafe

@@ -1,0 +1,7 @@
+func dangling(value i32) []i32 { return &[2]i32{value, 2}; }
+test {}
+
+// RUN: test --emit=llvm-ir
+// RUN: test --emit=llvm-ir --check-unsafe
+// EXIT: 1
+// STDERR-CONTAINS: "cannot prove referenced object outlives its use or escape"

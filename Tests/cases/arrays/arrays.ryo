@@ -179,22 +179,20 @@ test "zero sized element arrays retain full usize lengths" {
     testing.expect_eq(0, empty.len);
 }
 
-func keep_array_address(previous **[1]i32, visits *i32, current *[1]i32) bool {
-    if *visits > 0 {
-        if (**previous)[0] != 1 { return false; }
-        if *previous == current { return false; }
-    }
-    *previous = current;
-    *visits = *visits + 1;
+func visit_array(outer *[1]i32, visits *i32, current *[1]i32) bool {
+    if outer == current { return false; }
+    if (*outer)[0] != 7 || (*current)[0] != 1 { return false; }
+    (*current)[0] = 9;
+    *visits += 1;
     return *visits < 3;
 }
 
-test "repeated array literals retain distinct temporary storage" {
-    var previous *[1]i32 = nil;
+test "array condition temporaries initialize independently without escaping" {
+    outer := &[1]i32{7};
     visits := 0;
-    while keep_array_address(&previous, &visits, &[1]i32{1}) {}
+    while visit_array(outer, &visits, &[1]i32{1}) {}
     testing.expect_eq(3, visits);
-    testing.expect_eq(1, (*previous)[0]);
+    testing.expect_eq(7, (*outer)[0]);
 }
 
 test "effect parameters infer array lengths from the checked signature" {
