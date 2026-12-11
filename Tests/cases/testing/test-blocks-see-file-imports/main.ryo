@@ -1,0 +1,15 @@
+import "std/testing" as check;
+import "helper" as h;
+import { answer as value } from "helper";
+
+test "file imports and local shadowing" {
+    check.expect_eq(h.answer(), 42);
+    check.expect_eq(value(), 42);
+    item := h.Item{number: h.number};
+    check.expect_eq(item.number, 42);
+    h := item;
+    check.expect_eq(h.number, 42);
+}
+
+// RUN: test
+// PROJECT: .

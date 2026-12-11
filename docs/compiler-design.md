@@ -104,6 +104,21 @@ symbol identity, including the owner and member identity of imported variants
 and effect operations. It stores no import-specific semantic copy or
 unresolved import spelling, and imports add no runtime values.
 
+Module member lookup has one symbol lookup entry for types, effects, functions,
+variables, and constants. Selector resolution records the selected declaration
+and an explicit result: not a module selection, missing, private, or found.
+Constraint collection and expression checking share this result; a failed
+module selection never falls back to treating the module qualifier as a value.
+Qualified type syntax and named imports use the same symbol lookup. Existence
+and visibility diagnostics belong to name resolution; callability and value or
+type use are checked only after resolving the declaration.
+
+Selectors whose bases are values retain type-dependent field, property, and
+method resolution. Generic method selection can require constraint solving;
+it is not forced into the earlier module lookup. The selector cache is scoped
+to the active expression and lexical environment. Final checked facts carry
+the chosen operations into HIR lowering without repeating name lookup.
+
 Module paths are interned once per compilation as `ModuleId`s. Declaration
 indexes use `(ModuleId, identifier)` keys; core types occupy a separate module.
 Qualified type syntax and structure literals retain the qualifier separately

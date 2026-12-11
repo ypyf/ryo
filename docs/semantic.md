@@ -304,6 +304,13 @@ identity, and member semantics as the symbol reached through a module
 qualifier. The import form changes only the source spelling and the available
 binding.
 
+For a module-qualified member, name resolution determines whether the member
+exists and is accessible before validating its use. The selected declaration
+has the same identity in value, call, and type contexts. A missing member is a
+name-resolution error; using an existing member as an unsupported kind of
+expression or type is a separate validity error. Local bindings may shadow a
+module qualifier, in which case member access follows the local value's type.
+
 The named form supplies no module qualifier. A reference using the source
 module's default or explicit qualifier requires a separate qualified import.
 Named imports are file-local bindings; they do not modify the exporting module,

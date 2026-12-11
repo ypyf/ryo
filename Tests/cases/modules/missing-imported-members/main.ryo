@@ -1,0 +1,23 @@
+import "helper" as h;
+
+func main() {
+    h.missing();
+    print(h.absent);
+}
+
+test "missing member in a test" {
+    h.missing();
+    h.Missing{};
+}
+
+// RUN: compile
+// PROJECT: .
+// EXIT: 1
+// STDERR-CONTAINS: "module `h` has no member `missing`"
+// STDERR-CONTAINS: "module `h` has no member `absent`"
+// DIAGNOSTIC-COUNT: 2
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "module `h` has no member `missing`"
+// STDERR-CONTAINS: "module `h` has no member `Missing`"
+// DIAGNOSTIC-COUNT: 4

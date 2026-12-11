@@ -9,5 +9,5 @@ test "private named types cannot be used as conversions" {
 // RUN: test
 // EXIT: 1
 // DIAGNOSTIC-COUNT: 1
-// STDERR-CONTAINS: "private type cannot be referenced from another module"
+// STDERR-CONTAINS: "member `d.Secret` is private"
 // PROJECT: .

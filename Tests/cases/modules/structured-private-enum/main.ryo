@@ -8,4 +8,4 @@ test "enum alias visibility uses the selected owner" {
 // RUN: test
 // EXIT: 1
 // DIAGNOSTIC-COUNT: 2
-// STDERR-CONTAINS: "private type cannot be referenced from another module"
+// STDERR-CONTAINS: "member `d.Hidden` is private"

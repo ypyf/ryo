@@ -1,0 +1,17 @@
+import "data" as d;
+
+test "resolved members must support their use" {
+    d.number();
+    d.Item();
+    print(d.Item);
+    print(d.answer);
+}
+
+// PROJECT: .
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 4
+// STDERR-CONTAINS: "member `d.number` is not callable"
+// STDERR-CONTAINS: "member `d.Item` is not callable"
+// STDERR-CONTAINS: "member `d.Item` cannot be used as a value"
+// STDERR-CONTAINS: "member `d.answer` cannot be used as a value"

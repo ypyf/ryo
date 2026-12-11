@@ -17,7 +17,9 @@ uses its identifier spelling. Names need not be unique within a module. Every
 report includes the source path relative to the compiler invocation's current directory
 and the test declaration line; a supplied name follows that location.
 
-Each test block has its own local scope. It has no parameters or source-level
+Each test block has its own local scope and can use the imports declared in its
+source file, following the ordinary file-local import and shadowing rules.
+It has no parameters or source-level
 result value. A `return;` exits the current test block, skips its remaining
 statements, and completes it normally. Test blocks do not accept a return value.
 The test runner executes each block as an independent ordinary computation.

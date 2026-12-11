@@ -326,6 +326,8 @@ HIRType TypeChecker::builtin_type(const TypeDecl *declaration, std::string name)
 std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Expr &expression,
     std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters, bool type_query)
 {
+    if (type_query && !check_member_reference(expression, file))
+        return std::nullopt;
     if (expression.kind == Expr::Kind::Floating && expression.float_value)
         return ConstantExpression::float_value(*expression.float_value);
     if (expression.kind == Expr::Kind::Integer && expression.integer_value)
@@ -482,18 +484,21 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
     if (expression.kind == Expr::Kind::Name && !binding_syntax_ && file == current_file_)
         if (const auto *binding = local_binding(expression.value))
             return binding->constant;
-    if (const auto key = expression_symbol(expression, file); key
-        && (expression.kind == Expr::Kind::Name || expression.kind == Expr::Kind::Selector)
-        && !(expression.kind == Expr::Kind::Name && parameters.contains(expression.value))) {
-        if (const auto found = constant_bindings_.find(*key); found != constant_bindings_.end()) {
-            const auto &binding = found->second;
-            if (binding.declaration->is_private
-                && module_key(file) != module_key(binding.file_index)) {
-                report(file, "private const binding cannot be referenced from another module",
-                    expression.span);
+    if (!(expression.kind == Expr::Kind::Name && parameters.contains(expression.value))) {
+        if (const auto *binding = lookup_variable(expression, file);
+            binding && binding->declaration->kind == VarDecl::Kind::Const) {
+            if (binding->declaration->is_private
+                && module_key(file) != module_key(binding->file_index)) {
+                if (expression.kind == Expr::Kind::Selector)
+                    check_module_member(resolve_selector(expression, file).module_member,
+                        expression.children.front()->value, expression.value, file,
+                        expression.span);
+                else
+                    report(file, "private const binding cannot be referenced from another module",
+                        expression.span);
                 return std::nullopt;
             }
-            return resolve_const_binding(binding);
+            return resolve_const_binding(*binding);
         }
     }
     if (expression.kind == Expr::Kind::Selector && expression.children.size() == 1) {
@@ -786,7 +791,24 @@ HIRType TypeChecker::resolve_type_syntax(const TypeExpr &syntax, std::size_t fil
             type.parameter = parameter->second;
         } else {
             const auto key = syntax_symbol(syntax, file);
-            if (const auto *found = lookup_type(syntax, file)) {
+            if (syntax.qualifier) {
+                const auto member = resolve_module_member(key, file);
+                if (!check_module_member(member, *syntax.qualifier, syntax.name, file, syntax.span))
+                    return unit_type();
+                if (const auto *found = member.get<TypeRef>()) {
+                    type.symbol = symbols_.id(found->declaration);
+                    type.name = found->declaration->name;
+                } else if (const auto *effect = member.get<EffectRef>()) {
+                    type.effect_declaration = symbols_.id(effect->declaration);
+                    type.name = effect->declaration->name;
+                } else if (member.state == ModuleMemberResolution::State::Found) {
+                    report(file,
+                        "member `" + *syntax.qualifier + "." + syntax.name
+                            + "` cannot be used as a type",
+                        syntax.span);
+                    return unit_type();
+                }
+            } else if (const auto *found = lookup_type(syntax, file)) {
                 type.symbol = symbols_.id(found->declaration);
                 type.name = found->declaration->name;
             } else if (const auto effect = effects_.find(key); effect != effects_.end()) {
@@ -1626,6 +1648,75 @@ TypeChecker::SymbolKey TypeChecker::qualified_symbol(
     return { invalid_module, std::string(name) };
 }
 
+TypeChecker::SymbolTarget TypeChecker::lookup_symbol(const SymbolKey &key) const
+{
+    if (const auto found = types_.find(key); found != types_.end())
+        return &found->second;
+    if (const auto found = effects_.find(key); found != effects_.end())
+        return &found->second;
+    if (const auto found = functions_.find(key); found != functions_.end())
+        return &found->second;
+    if (const auto found = globals_.find(key); found != globals_.end())
+        return &found->second;
+    if (const auto found = constant_bindings_.find(key); found != constant_bindings_.end())
+        return &found->second;
+    return { };
+}
+
+TypeChecker::ModuleMemberResolution TypeChecker::resolve_module_member(
+    const SymbolKey &key, std::size_t file) const
+{
+    ModuleMemberResolution result;
+    if (key.module == invalid_module)
+        return result;
+    result.target = lookup_symbol(key);
+    result.state = std::visit(
+        [&](const auto &target) {
+            if constexpr (std::is_same_v<std::decay_t<decltype(target)>, std::monostate>)
+                return ModuleMemberResolution::State::Missing;
+            else
+                return target->declaration->is_private && module_key(file) != key.module
+                    ? ModuleMemberResolution::State::Private
+                    : ModuleMemberResolution::State::Found;
+        },
+        result.target);
+    return result;
+}
+
+bool TypeChecker::check_module_member(const ModuleMemberResolution &member,
+    std::string_view qualifier, std::string_view name, std::size_t file, SourceSpan span)
+{
+    if (member.state == ModuleMemberResolution::State::Missing) {
+        report(file,
+            "module `" + std::string(qualifier) + "` has no member `" + std::string(name) + "`",
+            span);
+        return false;
+    }
+    if (member.state == ModuleMemberResolution::State::Private) {
+        report(file, "member `" + std::string(qualifier) + "." + std::string(name) + "` is private",
+            span);
+        return false;
+    }
+    return true;
+}
+
+bool TypeChecker::check_member_reference(const Expr &expression, std::size_t file)
+{
+    const auto &reference = expression.reference();
+    if (reference.kind == Expr::Kind::StructLiteral && reference.qualifier)
+        return check_module_member(
+            resolve_module_member(
+                qualified_symbol(*reference.qualifier, reference.value, file), file),
+            *reference.qualifier, reference.value, file, reference.span);
+    if (reference.kind != Expr::Kind::Selector || reference.children.size() != 1)
+        return true;
+    const auto &base = *reference.children.front();
+    if (!check_member_reference(base, file))
+        return false;
+    return check_module_member(resolve_selector(reference, file).module_member, base.value,
+        reference.value, file, reference.span);
+}
+
 TypeChecker::SymbolKey TypeChecker::syntax_symbol(const TypeExpr &syntax, std::size_t file) const
 {
     return syntax.qualifier ? qualified_symbol(*syntax.qualifier, syntax.name, file)
@@ -1694,12 +1785,17 @@ const TypeChecker::TypeRef *TypeChecker::lookup_type(const TypeExpr &syntax, std
 {
     if (!syntax.qualifier)
         return lookup_type(syntax.name, file);
-    const auto found = types_.find(syntax_symbol(syntax, file));
-    return found == types_.end() ? nullptr : &found->second;
+    return resolve_module_member(syntax_symbol(syntax, file), file).get<TypeRef>();
 }
 
 const TypeChecker::TypeRef *TypeChecker::lookup_type(const Expr &syntax, std::size_t file) const
 {
+    const auto &reference = syntax.reference();
+    if (reference.kind == Expr::Kind::Selector) {
+        const auto &member = resolve_selector(reference, file).module_member;
+        if (member.state != ModuleMemberResolution::State::NotModule)
+            return member.get<TypeRef>();
+    }
     const auto key = expression_symbol(syntax, file);
     if (!key)
         return nullptr;
@@ -2118,28 +2214,16 @@ void TypeChecker::validate_imports()
                 bool is_private = false;
                 std::optional<ImportedSymbol> target;
                 if (item.path.size() == 1) {
-                    if (const auto found = types_.find(key); found != types_.end()) {
-                        identity = found->second.declaration;
-                        is_private = found->second.declaration->is_private;
-                        target = ImportedSymbol { key, found->second };
-                    } else if (const auto found = effects_.find(key); found != effects_.end()) {
-                        identity = found->second.declaration;
-                        is_private = found->second.declaration->is_private;
-                        target = ImportedSymbol { key, found->second };
-                    } else if (const auto found = constant_bindings_.find(key);
-                        found != constant_bindings_.end()) {
-                        identity = found->second.declaration;
-                        is_private = found->second.declaration->is_private;
-                        target = ImportedSymbol { key, found->second };
-                    } else if (const auto found = globals_.find(key); found != globals_.end()) {
-                        identity = found->second.declaration;
-                        is_private = found->second.declaration->is_private;
-                        target = ImportedSymbol { key, found->second };
-                    } else if (const auto found = functions_.find(key); found != functions_.end()) {
-                        identity = found->second.declaration;
-                        is_private = found->second.declaration->is_private;
-                        target = ImportedSymbol { key, found->second };
-                    }
+                    std::visit(
+                        [&](const auto &member) {
+                            if constexpr (!std::is_same_v<std::decay_t<decltype(member)>,
+                                              std::monostate>) {
+                                identity = member->declaration;
+                                is_private = member->declaration->is_private;
+                                target = ImportedSymbol { key, *member };
+                            }
+                        },
+                        lookup_symbol(key));
                 } else if (item.path.size() == 2) {
                     const auto found = types_.find(key);
                     if (found != types_.end()) {
@@ -2215,10 +2299,8 @@ void TypeChecker::validate_declarations()
                 && a.layout->scalar_floating == b.layout->scalar_floating
                 && a.layout->pointer_sized == b.layout->pointer_sized;
         if (a.kind == HIRType::Kind::Void || b.kind == HIRType::Kind::Void
-            || (a.kind == HIRType::Kind::Named
-                && a.declaration_kind == TypeDecl::Kind::Unknown)
-            || (b.kind == HIRType::Kind::Named
-                && b.declaration_kind == TypeDecl::Kind::Unknown))
+            || (a.kind == HIRType::Kind::Named && a.declaration_kind == TypeDecl::Kind::Unknown)
+            || (b.kind == HIRType::Kind::Named && b.declaration_kind == TypeDecl::Kind::Unknown))
             return false;
         if (a.fields.size() != b.fields.size() || a.arguments.size() != b.arguments.size()
             || a.array_length != b.array_length || a.c_layout != b.c_layout)
@@ -2525,8 +2607,8 @@ void TypeChecker::validate_type_decl(const TypeDecl &type, std::size_t file_inde
         if (type.kind == TypeDecl::Kind::NewType && represented.kind == HIRType::Kind::Void)
             report(file_index, "void cannot be the underlying type of a newtype", underlying.span);
         else if (!type_table_.incomplete(type_table_.intern(underlying)))
-            validate_type(underlying, file_index, type.parameters,
-                type.kind == TypeDecl::Kind::Alias);
+            validate_type(
+                underlying, file_index, type.parameters, type.kind == TypeDecl::Kind::Alias);
     }
     for (const auto &constraint : type.parameter_constraints) {
         if (constraint.has_value()) {
@@ -2832,7 +2914,8 @@ void TypeChecker::validate_type(const HIRType &type, std::size_t file_index,
         return;
     }
     if (type_table_.incomplete(type_table_.intern(type))) {
-        report(file_index, resolve_alias(type).kind == HIRType::Kind::Void
+        report(file_index,
+            resolve_alias(type).kind == HIRType::Kind::Void
                 ? "void types can only be used behind pointers"
                 : "unknown types can only be used behind pointers",
             type.span);
@@ -3218,15 +3301,25 @@ void TypeChecker::validate_effect_contracts()
     }
 }
 
-const TypeChecker::VarRef *TypeChecker::lookup_global(const Expr &expression) const
+const TypeChecker::VarRef *TypeChecker::lookup_variable(
+    const Expr &expression, std::size_t file) const
 {
-    if (expression.kind != Expr::Kind::Name && expression.kind != Expr::Kind::Selector)
+    if (expression.kind == Expr::Kind::Selector)
+        return resolve_selector(expression, file).module_member.get<VarRef>();
+    if (expression.kind != Expr::Kind::Name)
         return nullptr;
-    const auto key = expression_symbol(expression, current_file_);
+    const auto key = expression_symbol(expression, file);
     if (!key)
         return nullptr;
-    const auto found = globals_.find(*key);
-    return found == globals_.end() ? nullptr : &found->second;
+    const auto target = lookup_symbol(*key);
+    const auto *variable = std::get_if<const VarRef *>(&target);
+    return variable ? *variable : nullptr;
+}
+
+const TypeChecker::VarRef *TypeChecker::lookup_global(const Expr &expression) const
+{
+    const auto *variable = lookup_variable(expression, current_file_);
+    return variable && variable->declaration->kind == VarDecl::Kind::Var ? variable : nullptr;
 }
 
 std::optional<HIRType> TypeChecker::check_global(const VarRef &global)
@@ -4354,6 +4447,11 @@ private:
             equal(checked->second);
             return result;
         }
+        const auto &reference = expression.kind == Expr::Kind::Call && !expression.children.empty()
+            ? *expression.children.front()
+            : expression;
+        if (!checker_.check_member_reference(reference, checker_.current_file_))
+            return result;
         if (const auto constant = checker_.expression_constant(expression)) {
             if (!constant->is_typed()
                 && (constant->category() == ConstantExpression::Category::Integer
@@ -4602,7 +4700,7 @@ private:
             return;
         const auto &base_syntax = *expression.children.front();
         const auto &resolved = checker_.resolve_selector(expression, checker_.current_file_);
-        if (const auto *function = resolved.module_function; function
+        if (const auto *function = resolved.module_member.get<FunctionRef>(); function
             && (function->declaration->external_c_abi || function->declaration->export_symbol)) {
             solver_.equate(result, from_type(checker_.c_function_type(*function->declaration)),
                 origin(expression.span));
@@ -4612,6 +4710,8 @@ private:
             collect_variant(expression, resolved, base_syntax.generic_arguments, { }, result);
             return;
         }
+        if (resolved.module_member.state != ModuleMemberResolution::State::NotModule)
+            return;
         member_accesses_.emplace(&expression, collect(base_syntax));
     }
 
@@ -4788,7 +4888,8 @@ private:
         }
         const auto *found = callee.kind == Expr::Kind::Name
             ? checker_.lookup_function(callee.value, checker_.current_file_)
-            : checker_.resolve_selector(callee, checker_.current_file_).module_function;
+            : checker_.resolve_selector(callee, checker_.current_file_)
+                  .module_member.get<FunctionRef>();
         if (found) {
             const auto &function = *found->declaration;
             if (function.is_control)
@@ -4924,6 +5025,8 @@ private:
                     return;
                 }
             }
+            if (resolved.module_member.state != ModuleMemberResolution::State::NotModule)
+                return;
             pointer_calls_.emplace(&expression, collect(callee_syntax));
             methods_.emplace(&expression,
                 MethodCall { .callee = &callee,
@@ -5815,7 +5918,7 @@ bool TypeChecker::is_read_only(const Expr &expression) const
 }
 
 const TypeChecker::SelectorResolution &TypeChecker::resolve_selector(
-    const Expr &expression, std::size_t file)
+    const Expr &expression, std::size_t file) const
 {
     if (const auto found = selector_resolutions_.find(&expression);
         found != selector_resolutions_.end())
@@ -5823,9 +5926,9 @@ const TypeChecker::SelectorResolution &TypeChecker::resolve_selector(
     SelectorResolution result;
     if (expression.kind == Expr::Kind::Selector && expression.children.size() == 1) {
         if (const auto key = expression_symbol(expression, file)) {
-            const auto function = functions_.find(*key);
-            if (function != functions_.end())
-                result.module_function = &function->second;
+            result.module_member = resolve_module_member(*key, file);
+            if (result.module_member.state != ModuleMemberResolution::State::NotModule)
+                return selector_resolutions_.emplace(&expression, result).first->second;
         }
         const auto &base = *expression.children.front();
         if (base.reference().kind == Expr::Kind::Name
@@ -6444,7 +6547,7 @@ std::optional<HIRType> TypeChecker::infer_selector(const Expr &expression, const
     }
     const auto &base_syntax = *expression.children.front();
     const auto &resolved = resolve_selector(expression, current_file_);
-    if (const auto *function = resolved.module_function; function
+    if (const auto *function = resolved.module_member.get<FunctionRef>(); function
         && (function->declaration->external_c_abi || function->declaration->export_symbol)) {
         if (function->declaration->is_private
             && module_key(function->file_index) != module_key(current_file_))
@@ -6482,6 +6585,12 @@ std::optional<HIRType> TypeChecker::infer_selector(const Expr &expression, const
             : resolve_alias(owner);
         return check_variant_call(
             { resolved.enum_type, resolved.variant }, type.arguments, { }, expected);
+    }
+    if (resolved.module_member.state != ModuleMemberResolution::State::NotModule) {
+        report(current_file_,
+            "member `" + base_syntax.value + "." + expression.value + "` cannot be used as a value",
+            expression.span);
+        return std::nullopt;
     }
     return infer_field(expression);
 }
@@ -6645,8 +6754,7 @@ std::optional<HIRType> TypeChecker::infer_unary(const Expr &expression)
         }
         const auto &element = type_table_.records[pointer.arguments.front().type_id()];
         if (type_table_.incomplete(pointer.arguments.front().type_id()))
-            report(
-                current_file_, "cannot dereference a pointer to an unknown or void type",
+            report(current_file_, "cannot dereference a pointer to an unknown or void type",
                 expression.span);
         return element;
     }
@@ -7253,7 +7361,7 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
                 return check_method_call(expression, callee, selection, arguments);
             }
         }
-        if (const auto *function = resolved.module_function) {
+        if (const auto *function = resolved.module_member.get<FunctionRef>()) {
             if (function->declaration->is_private
                 && module_key(function->file_index) != module_key(current_file_)) {
                 report(current_file_, "private function cannot be called from another module",
@@ -7274,6 +7382,14 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
         }
     }
     if (callee.kind == Expr::Kind::Selector && !callee.children.empty()) {
+        if (resolve_selector(callee, current_file_).module_member.state
+            != ModuleMemberResolution::State::NotModule) {
+            report(current_file_,
+                "member `" + callee.children.front()->value + "." + callee.value
+                    + "` is not callable",
+                callee.span);
+            return std::nullopt;
+        }
         const auto receiver = infer_expression(*callee.children.front());
         if (receiver) {
             auto candidates = method_candidates(*receiver, callee.value);
