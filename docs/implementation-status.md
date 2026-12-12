@@ -166,9 +166,9 @@ claim that all tests pass.
 Generic function summaries now propagate canonical constraints through a
 memoized call-edge worklist, including recursive call edges. Symbolic
 requirements and source origins remain available through HIR and MIR. The
-indirect-call contracts, variadic packing, and final
-continuation/layout/ABI verification described in Compiler Design still
-require conformance validation beyond the subsystem list above. Grammar
+indirect-call contracts and final continuation/layout/ABI verification described
+in Compiler Design still require conformance validation beyond the subsystem list
+above. Grammar
 support or an IR enum member alone is not evidence that the entire contract is
 implemented.
 

@@ -1551,7 +1551,7 @@ private:
             }
             for (const auto &parameter : operation.parameters) {
                 const auto substituted
-                    = substitution.apply(facts_->checked_type_expressions.at(&parameter.type));
+                    = substitution.apply(facts_->parameter_value_types.at(&parameter));
                 method.parameter_types.push_back(register_type(substituted));
                 method.variadic.push_back(parameter.variadic);
             }
@@ -1858,7 +1858,7 @@ private:
 
     HIRParameter add_parameter(const Parameter &parameter, HIRDeclarationKind kind)
     {
-        const auto type = register_type(facts_->checked_type_expressions.at(&parameter.type));
+        const auto type = register_type(facts_->parameter_value_types.at(&parameter));
         const auto declaration = add_declaration(
             kind, parameter.name, type, current_function_declaration_, parameter.span);
         scopes_.back().emplace(parameter.name, declaration);
@@ -2233,6 +2233,48 @@ private:
         return result;
     }
 
+    void pack_variadic_arguments(const Expr &source, HIRExpression &call)
+    {
+        const auto found = facts_->variadic_calls.find(&source);
+        if (found == facts_->variadic_calls.end())
+            return;
+        const auto &pack = found->second;
+        const auto slice_type = register_type(pack.slice_type);
+        const auto element_type = program_.types.records[slice_type].arguments.front().type_id();
+        HIRType array;
+        array.kind = HIRType::Kind::Array;
+        array.arguments.emplace_back(element_type);
+        array.array_length = ConstantExpression::integer_value(
+            BigInt(static_cast<std::int64_t>(call.arguments.size() - pack.fixed_count)));
+        const auto array_type = register_type(program_.types.intern(std::move(array)));
+        HIRExpression storage;
+        storage.id = static_cast<NodeId>(program_.expressions.size());
+        storage.kind = HIRExpressionKind::ConstructArray;
+        storage.span = call.span;
+        storage.type = array_type;
+        storage.category = HIRValueCategory::Location;
+        for (std::size_t index = pack.fixed_count; index < call.arguments.size(); ++index)
+            storage.arguments.push_back({ call.arguments[index].value, element_type });
+        program_.expressions.push_back(std::move(storage));
+        HIRExpression address;
+        address.id = static_cast<NodeId>(program_.expressions.size());
+        address.kind = HIRExpressionKind::AddressOf;
+        address.span = call.span;
+        address.type = register_type(program_.types.pointer_type(array_type));
+        address.operand = address.id - 1;
+        program_.expressions.push_back(std::move(address));
+        HIRExpression slice;
+        slice.id = static_cast<NodeId>(program_.expressions.size());
+        slice.kind = HIRExpressionKind::ArrayToSlice;
+        slice.span = call.span;
+        slice.type = slice_type;
+        slice.operand = slice.id - 1;
+        program_.expressions.push_back(std::move(slice));
+        call.arguments.resize(pack.fixed_count);
+        call.arguments.push_back(
+            { static_cast<NodeId>(program_.expressions.size() - 1), slice_type });
+    }
+
     NodeId build_expression(const Expr &source, std::optional<TypeId> expected_type = std::nullopt)
     {
         const auto resolved_it = facts_->resolved_expressions.find(&source);
@@ -2492,6 +2534,7 @@ private:
                 const auto argument = build_expression(*source.children[index]);
                 typed.arguments.push_back({ argument, program_.expressions[argument].type });
             }
+            pack_variadic_arguments(source, typed);
             typed.id = static_cast<NodeId>(program_.expressions.size());
             program_.expressions.push_back(std::move(typed));
             return static_cast<NodeId>(program_.expressions.size() - 1);
@@ -2808,7 +2851,9 @@ private:
                     const std::size_t inserted
                         = callee_resolution.method_base != ResolvedExpression::MethodBase::None;
                     for (std::size_t i = inserted;
-                        i < callee_resolution.requirement->parameter_types.size(); ++i)
+                        i < callee_resolution.requirement->parameter_types.size()
+                        && i - inserted + 1 < children.size();
+                        ++i)
                         typed.arguments.push_back({ children[i - inserted + 1],
                             register_type(callee_resolution.requirement->parameter_types[i]) });
                 }
@@ -2859,6 +2904,17 @@ private:
                     }
                 }
             }
+        }
+        if (facts_->variadic_calls.contains(&source)) {
+            const auto &callee = source.children.front()->reference();
+            const auto &callee_resolution = facts_->resolved_expressions.at(&callee);
+            const std::size_t inserted
+                = callee_resolution.method_base != ResolvedExpression::MethodBase::None;
+            typed.arguments.resize(inserted);
+            for (std::size_t index = 1; index < children.size(); ++index)
+                typed.arguments.push_back(
+                    { children[index], program_.expressions[children[index]].type });
+            pack_variadic_arguments(source, typed);
         }
         if (resolution.function
             && (source.kind == Expr::Kind::Name || source.kind == Expr::Kind::Selector)

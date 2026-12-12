@@ -92,6 +92,12 @@ whose addresses are observed or whose lifetimes overlap require distinct
 storage; keeping address-free values in SSA remains an implementation choice
 that must preserve this invariant.
 
+For source variadics, checking owns the element signature, the parameter's body
+slice type, and each call's fixed-argument boundary and instantiated slice type.
+HIR makes packing explicit as a temporary array, its address, and an array-to-slice
+conversion. MIR consumes these operations through ordinary storage and effect
+lifetime analysis; it does not rediscover variadic semantics from declarations.
+
 Generic MIR remains symbolic until concrete preparation. Effect, resume, and
 pointer analyses summarize obligations across calls and substitute canonical
 type arguments through the call graph. This avoids rechecking a callee body for
