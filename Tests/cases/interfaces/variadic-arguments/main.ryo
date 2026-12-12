@@ -1,0 +1,24 @@
+import "std/testing";
+type Counter interface { count(self, values... i64) usize; }
+type Value struct {}
+instance Counter for Value {
+    func count(self Self, values... i64) usize { return values.len; }
+}
+func count[T: Counter](value T) usize { return value.count(1, 2, 3); }
+func empty[T: Counter](value T) usize { return value.count(); }
+test "interface variadic calls pack arguments" {
+    testing.expect_eq(3, count(Value{}));
+    testing.expect_eq(0, empty(Value{}));
+    testing.expect_eq(2, Value{}.count(1, 2));
+}
+
+type GenericCounter interface { count[T](self, values... T) usize; }
+type GenericValue struct {}
+instance GenericCounter for GenericValue {
+    func count[T](self Self, values... T) usize { return values.len; }
+}
+func generic_count[T: GenericCounter](value T) usize { return value.count(1, 2, 3); }
+test "generic interface methods infer variadic element types" {
+    testing.expect_eq(3, generic_count(GenericValue{}));
+    testing.expect_eq(0, GenericValue{}.count[i64]());
+}

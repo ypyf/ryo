@@ -1,0 +1,64 @@
+import "std/testing";
+
+func sum[T](values... T) T {
+    var result T = 0;
+    var index usize = 0;
+    while index < values.len {
+        result += values[index];
+        index += 1;
+    }
+    return result;
+}
+
+func count[T](values... T) usize { return values.len; }
+func with_fixed[T](initial T, values... T) T {
+    var index usize = 0;
+    while index < values.len {
+        initial += values[index];
+        index += 1;
+    }
+    return initial;
+}
+func next(state *i64) i64 {
+    *state += 1;
+    return *state;
+}
+func digits(a i64, values... i64) i64 {
+    return a * 100 + values[0] * 10 + values[1];
+}
+func overwrite(values... i64) i64 {
+    values[0] = 99;
+    return values[0];
+}
+func overwrite_pointer(values... *i64) { *values[0] = 42; }
+type Empty struct {}
+type Counter struct {}
+func Counter.count(self Counter, values... i64) usize { return values.len; }
+
+test "generic variadics infer and pack every element" {
+    testing.expect_eq(6, sum(1, 2, 3));
+    testing.expect_eq(7, sum(7));
+    testing.expect_eq(0, sum[i64]());
+    testing.expect_eq(3, count(1, 2, 3));
+    testing.expect_eq(0, count[Empty]());
+    testing.expect_eq(2, count(Empty{}, Empty{}));
+    testing.expect_eq(10, with_fixed(4, 1, 2, 3));
+    testing.expect_eq(4, with_fixed(4));
+    var small i32 = 3;
+    var result i32 = sum(1, 2, small);
+    testing.expect_eq(6, result);
+    counter := Counter{};
+    testing.expect_eq(0, counter.count());
+    testing.expect_eq(3, counter.count(1, 2, 3));
+    testing.expect_eq(2, Counter.count(counter, 1, 2));
+}
+
+test "variadic elements evaluate once in order and are copied" {
+    var state i64 = 0;
+    testing.expect_eq(123, digits(next(&state), next(&state), next(&state)));
+    testing.expect_eq(3, state);
+    testing.expect_eq(99, overwrite(state));
+    testing.expect_eq(3, state);
+    overwrite_pointer(&state);
+    testing.expect_eq(42, state);
+}

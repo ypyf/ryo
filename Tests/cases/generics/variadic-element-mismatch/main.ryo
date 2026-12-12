@@ -1,0 +1,6 @@
+func take(values... i64) {}
+test "every variadic argument must match" { take(1, 2, true); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "type mismatch"

@@ -74,6 +74,7 @@ private:
         std::vector<HIRType> effect_bounds;
     };
     std::vector<SemanticParameter> parameter_types(const std::vector<Parameter> &parameters) const;
+    HIRType parameter_value_type(const Parameter &parameter);
     SemanticMethod method_type(const InterfaceMethod &method) const;
     [[nodiscard]] HIRType operation_result_type(const InterfaceMethod &operation) const;
     [[nodiscard]] HIRType function_result_type(const FuncDecl &function) const;
@@ -406,9 +407,12 @@ private:
     void require_function_effects(
         const FuncDecl &function, const std::vector<GenericArgument> &arguments, SourceSpan span);
     std::optional<HIRType> infer_field(const Expr &expression);
-    std::optional<HIRType> check_function_call(const FuncDecl &function,
+    std::optional<HIRType> check_function_call(const Expr &call, const FuncDecl &function,
         const std::vector<const Expr *> &arguments,
         const std::vector<GenericArgument> &generic_arguments = { },
+        std::optional<std::pair<const Expr *, HIRType>> implicit_first = std::nullopt);
+    void check_call_arguments(const Expr &call, const std::vector<const Expr *> &arguments,
+        const std::vector<SemanticParameter> &parameters, bool c_variadic = false,
         std::optional<std::pair<const Expr *, HIRType>> implicit_first = std::nullopt);
     bool check_argument_count(const std::vector<const Expr *> &arguments, std::size_t expected);
     std::optional<HIRType> check_variant_call(const VariantRef &reference,

@@ -21,6 +21,14 @@ namespace {
 
 constexpr char self_type_name[] = "Self";
 
+template<typename P>
+const P *argument_parameter(const std::vector<P> &parameters, std::size_t index)
+{
+    if (index < parameters.size())
+        return &parameters[index];
+    return !parameters.empty() && parameters.back().variadic ? &parameters.back() : nullptr;
+}
+
 bool concrete_constant(const ConstantExpression &value)
 {
     if (value.kind == ConstantExpression::Kind::Aggregate)
@@ -867,6 +875,15 @@ std::vector<TypeChecker::SemanticParameter> TypeChecker::parameter_types(
     return result;
 }
 
+HIRType TypeChecker::parameter_value_type(const Parameter &parameter)
+{
+    auto type = type_table_.intern(type_of(parameter.type));
+    if (parameter.variadic)
+        type = type_table_.slice_type(type);
+    facts_.parameter_value_types.insert_or_assign(&parameter, type);
+    return type_table_.records[type];
+}
+
 TypeChecker::SemanticMethod TypeChecker::method_type(const InterfaceMethod &method) const
 {
     std::vector<GenericParameter> generic_parameters;
@@ -1424,10 +1441,12 @@ void TypeChecker::bind_type_syntax()
                     facts_.checked_type_expressions.insert_or_assign(
                         &*method.parameter_constraints[index], parameter.constraint.value());
                 }
-                for (const auto &parameter : method.parameters)
+                for (const auto &parameter : method.parameters) {
                     facts_.checked_type_expressions.insert_or_assign(&parameter.type,
                         type_table_.intern(
                             resolve_type_syntax(parameter.type, file, method_scope)));
+                    parameter_value_type(parameter);
+                }
                 if (method.return_type.has_value())
                     facts_.checked_type_expressions.insert_or_assign(&*method.return_type,
                         type_table_.intern(
@@ -1500,8 +1519,10 @@ void TypeChecker::bind_type_syntax()
                     bind(function->effect_owner->effect, bind);
                     owner = type_of(function->effect_owner->target);
                 }
-                for (const auto &parameter : function->parameters)
+                for (const auto &parameter : function->parameters) {
                     bind(parameter.type, bind);
+                    parameter_value_type(parameter);
+                }
                 for (std::size_t index = 0;
                     index < function->parameter_constraints.size() && index < ids.size(); ++index)
                     if (function->parameter_constraints[index].has_value()
@@ -3425,8 +3446,8 @@ void TypeChecker::check_function(const FuncDecl &function, std::size_t file_inde
     for (const auto &parameter : function.parameters) {
         add_local(parameter.name,
             bool(function.owner_target())
-                ? bind_self(type_of(parameter.type), type_of(*function.owner_target()))
-                : type_of(parameter.type));
+                ? bind_self(parameter_value_type(parameter), type_of(*function.owner_target()))
+                : parameter_value_type(parameter));
     }
     handler_checks_.clear();
     check_block(function.body, false);
@@ -4128,12 +4149,12 @@ public:
                     const auto instantiate
                         = [&](const HIRType &type) { return from_type(type, parameters); };
                     const std::size_t parameter_offset = method.receiver_form ? 1 : 0;
-                    for (std::size_t index = 0; index < method.actuals.size()
-                        && index + parameter_offset < signature.parameters.size();
-                        ++index) {
-                        solver_.coerce(method.actuals[index],
-                            instantiate(signature.parameters[index + parameter_offset].type),
-                            origin(call->span));
+                    for (std::size_t index = 0; index < method.actuals.size(); ++index) {
+                        const auto *parameter
+                            = argument_parameter(signature.parameters, index + parameter_offset);
+                        if (parameter)
+                            solver_.coerce(method.actuals[index], instantiate(parameter->type),
+                                origin(call->children[index + 1]->span));
                     }
                     solver_.equate(method.result,
                         instantiate(signature.return_type.value_or(unit_type())),
@@ -4902,13 +4923,15 @@ private:
                     arguments.push_back(std::move(argument));
                 }
                 calls_.emplace(&expression, Call { nullptr, arguments, parameters });
-                for (std::size_t index = 0;
-                    index < std::min(actuals.size(), operation->operation->parameters.size());
-                    ++index)
-                    solver_.coerce(actuals[index],
-                        from_type(checker_.type_of(operation->operation->parameters[index].type),
-                            parameters, operation->effect.file_index),
-                        origin(expression.span));
+                for (std::size_t index = 0; index < actuals.size(); ++index) {
+                    const auto *parameter
+                        = argument_parameter(operation->operation->parameters, index);
+                    if (parameter)
+                        solver_.coerce(actuals[index],
+                            from_type(checker_.type_of(parameter->type), parameters,
+                                operation->effect.file_index),
+                            origin(expression.children[index + 1]->span));
+                }
                 solver_.equate(result,
                     from_type(checker_.operation_result_type(*operation->operation), parameters,
                         operation->effect.file_index),
@@ -4967,12 +4990,13 @@ private:
                 variables.push_back(std::move(variable));
             }
             calls_.emplace(&expression, Call { &function, variables, parameters });
-            for (std::size_t index = 0;
-                index < std::min(actuals.size(), function.parameters.size()); ++index)
-                solver_.coerce(actuals[index],
-                    from_type(checker_.type_of(function.parameters[index].type), parameters,
-                        found->file_index),
-                    origin(expression.children[index + 1]->span));
+            for (std::size_t index = 0; index < actuals.size(); ++index) {
+                const auto *parameter = argument_parameter(function.parameters, index);
+                if (parameter)
+                    solver_.coerce(actuals[index],
+                        from_type(checker_.type_of(parameter->type), parameters, found->file_index),
+                        origin(expression.children[index + 1]->span));
+            }
             apply_function_constraints(function, parameters, found->file_index);
             solver_.equate(result,
                 from_type(checker_.function_result_type(function), parameters, found->file_index),
@@ -5037,12 +5061,14 @@ private:
                         variables.push_back(std::move(argument));
                     }
                     calls_.emplace(&expression, Call { nullptr, variables, parameters });
-                    for (std::size_t index = 0;
-                        index < std::min(actuals.size(), operation->parameters.size()); ++index)
-                        solver_.coerce(actuals[index],
-                            from_type(checker_.type_of(operation->parameters[index].type),
-                                parameters, effect->file_index),
-                            origin(expression.span));
+                    for (std::size_t index = 0; index < actuals.size(); ++index) {
+                        const auto *parameter = argument_parameter(operation->parameters, index);
+                        if (parameter)
+                            solver_.coerce(actuals[index],
+                                from_type(checker_.type_of(parameter->type), parameters,
+                                    effect->file_index),
+                                origin(expression.children[index + 1]->span));
+                    }
                     solver_.equate(result,
                         from_type(checker_.operation_result_type(*operation), parameters,
                             effect->file_index),
@@ -5571,6 +5597,7 @@ std::tuple<CheckedEffectDispatch, std::vector<HIRType>, bool> TypeChecker::check
     auto saved_facts = std::move(facts_);
     facts_ = CheckedExpressions { };
     facts_.checked_type_expressions = selection.owner->types;
+    facts_.parameter_value_types = saved_facts.parameter_value_types;
     if (previous)
         facts_.handler_selections = previous->handler_selections;
     auto saved_environment = std::exchange(handler_scopes_, selection.environment);
@@ -5615,6 +5642,8 @@ std::tuple<CheckedEffectDispatch, std::vector<HIRType>, bool> TypeChecker::check
     TypeSubstitution substitution(type_table_, effect_arguments_);
     for (auto &[syntax, type] : facts_.checked_type_expressions)
         type = substitution.apply(type);
+    for (auto &[parameter, type] : facts_.parameter_value_types)
+        type = substitution.apply(type);
     current_file_ = member.file_index;
     current_function_ = &function;
     if (function.uses)
@@ -5622,7 +5651,7 @@ std::tuple<CheckedEffectDispatch, std::vector<HIRType>, bool> TypeChecker::check
             refresh_type_syntax(effect);
     scopes_.emplace_back();
     for (const auto &parameter : function.parameters)
-        add_local(parameter.name, type_of(parameter.type));
+        add_local(parameter.name, parameter_value_type(parameter));
     handler_result_type_ = result_type ? std::optional<HIRType>(*result_type) : std::nullopt;
     resume_argument_type_ = TypeSubstitution(
         type_table_, symbols_.parameters.at(selection.declaration), selection.effect.arguments)
@@ -5837,6 +5866,12 @@ void TypeChecker::check_handler_dispatches()
                     symbols_.parameters.at(implementation.syntax), selection.arguments);
                 for (auto &[syntax, type] : dispatch.body.checked_type_expressions)
                     type = substitution.apply(type);
+                for (const auto &parameter : member.declaration->parameters) {
+                    auto type = dispatch.body.checked_type_expressions.at(&parameter.type);
+                    if (parameter.variadic)
+                        type = type_table_.slice_type(type);
+                    dispatch.body.parameter_value_types.emplace(&parameter, type);
+                }
             }
             dispatch.generic_parameters = selection.owner->parameters;
             const auto &member_ids = symbols_.parameters.at(member.declaration);
@@ -6450,7 +6485,9 @@ std::vector<TypeChecker::MethodSelection> TypeChecker::method_candidates(
             requirement.target_type = type_table_.intern(subject);
             requirement.method = i;
             for (const auto &parameter : signatures[i].parameters)
-                requirement.parameter_types.push_back(type_table_.intern(parameter.type));
+                requirement.parameter_types.push_back(parameter.variadic
+                        ? type_table_.slice_type(type_table_.intern(parameter.type))
+                        : type_table_.intern(parameter.type));
             requirement.return_type
                 = type_table_.intern(signatures[i].return_type.value_or(unit_type()));
             for (const auto &effect : signatures[i].effect_bounds)
@@ -6623,7 +6660,7 @@ std::optional<HIRType> TypeChecker::check_method_call(const Expr &call, const Ex
         require_function_effects(function, all_arguments, call.span);
         if (current_function_ && !method.arguments.empty())
             record_generic_call_edge(*current_function_, function, method.arguments, call.span);
-        return check_function_call(function, arguments, all_arguments, first);
+        return check_function_call(call, function, arguments, all_arguments, first);
     }
     const auto &signature = method.signature;
     GenericBindings bindings;
@@ -6631,19 +6668,10 @@ std::optional<HIRType> TypeChecker::check_method_call(const Expr &call, const Ex
         if (index < method_arguments.size())
             bindings.bind(signature.generic_parameters[index].symbol, method_arguments[index]);
     TypeSubstitution substitution(type_table_, bindings);
-    const std::size_t inserted = first.has_value();
-    if (!check_argument_count(arguments, signature.parameters.size() - inserted))
-        return std::nullopt;
-    for (std::size_t i = 0; i < signature.parameters.size(); ++i) {
-        const auto *argument = i < inserted ? first->first : arguments[i - inserted];
-        const auto expected = substitution.apply(signature.parameters[i].type);
-        const auto actual = i < inserted
-            ? std::optional<HIRType> { first->second }
-            : infer_expression(*argument, &expected, ExpectedTypeDiagnosticOwner::Caller);
-        if (actual && !same_or_deferred_type(*actual, expected))
-            report_type_mismatch(current_file_, std::format("interface method argument {}", i + 1),
-                expected, *actual, argument->span);
-    }
+    auto parameters = signature.parameters;
+    for (auto &parameter : parameters)
+        parameter.type = substitution.apply(parameter.type);
+    check_call_arguments(call, arguments, parameters, false, first);
     return substitution.apply(signature.return_type.value_or(unit_type()));
 }
 
@@ -7146,23 +7174,16 @@ std::optional<HIRType> TypeChecker::check_effect_operation_call(const Expr &expr
     instantiated.effect_declaration = symbols_.id(&declaration);
     facts_.effect_calls[&expression] = EffectOperationCall { type_table_.intern(instantiated),
         operation->name, operation_arguments };
-    check_argument_count(arguments, operation->parameters.size());
     GenericBindings bindings;
     for (std::size_t i = 0; i < effect_ids.size(); ++i)
         bindings.bind(effect_ids[i], effect_arguments[i]);
     for (std::size_t i = 0; i < operation_ids.size(); ++i)
         bindings.bind(operation_ids[i], operation_arguments[i]);
     TypeSubstitution substitution(type_table_, std::move(bindings));
-    for (std::size_t index = 0; index < std::min(arguments.size(), operation->parameters.size());
-        ++index) {
-        const auto parameter = substitution.apply(type_of(operation->parameters[index].type));
-        const auto actual
-            = infer_expression(*arguments[index], &parameter, ExpectedTypeDiagnosticOwner::Caller);
-        if (actual.has_value() && !same_or_deferred_type(*actual, parameter))
-            report_type_mismatch(current_file_,
-                std::format("effect operation argument {}", index + 1), parameter, *actual,
-                arguments[index]->span);
-    }
+    auto parameters = parameter_types(operation->parameters);
+    for (auto &parameter : parameters)
+        parameter.type = substitution.apply(parameter.type);
+    check_call_arguments(expression, arguments, parameters);
     require_effect(instantiated, expression.span);
     return substitution.apply(operation_result_type(*operation));
 }
@@ -7312,8 +7333,8 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
                 arguments, generic_arguments_of(callee_syntax.generic_arguments), expected);
             if (!generic_arguments.has_value())
                 return std::nullopt;
-            const auto result
-                = check_function_call(*function->declaration, arguments, *generic_arguments);
+            const auto result = check_function_call(
+                expression, *function->declaration, arguments, *generic_arguments);
             if (generic_arguments->size() == symbols_.parameters.at(function->declaration).size()) {
                 facts_.expression_generic_arguments[&expression] = *generic_arguments;
             }
@@ -7503,8 +7524,8 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
                 arguments, generic_arguments_of(callee_syntax.generic_arguments), expected);
             if (!generic_arguments.has_value())
                 return std::nullopt;
-            const auto result
-                = check_function_call(*function->declaration, arguments, *generic_arguments);
+            const auto result = check_function_call(
+                expression, *function->declaration, arguments, *generic_arguments);
             if (generic_arguments->size() == symbols_.parameters.at(function->declaration).size())
                 facts_.expression_generic_arguments[&expression] = *generic_arguments;
             require_function_effects(*function->declaration, *generic_arguments, expression.span);
@@ -7754,7 +7775,7 @@ std::optional<HIRType> TypeChecker::infer_index(const Expr &expression)
     return type_table_.records[base->arguments.front().type_id()];
 }
 
-std::optional<HIRType> TypeChecker::check_function_call(const FuncDecl &function,
+std::optional<HIRType> TypeChecker::check_function_call(const Expr &call, const FuncDecl &function,
     const std::vector<const Expr *> &arguments,
     const std::vector<GenericArgument> &generic_arguments,
     std::optional<std::pair<const Expr *, HIRType>> implicit_first)
@@ -7770,7 +7791,7 @@ std::optional<HIRType> TypeChecker::check_function_call(const FuncDecl &function
         bindings.bind(parameter_ids[index], generic_arguments[index]);
     auto substitution = TypeSubstitution(type_table_, bindings);
     check_generic_arguments(parameter_ids, generic_arguments, active_span_);
-    std::vector<HIRType> parameter_types;
+    std::vector<SemanticParameter> parameter_types;
     parameter_types.reserve(function.parameters.size());
     for (const auto &parameter : function.parameters) {
         auto bound = substitution.apply(type_of(parameter.type));
@@ -7778,46 +7799,53 @@ std::optional<HIRType> TypeChecker::check_function_call(const FuncDecl &function
             auto owner = substitution.apply(type_of(*function.owner_target()));
             bound = bind_self(bound, owner);
         }
-        parameter_types.push_back(std::move(bound));
+        parameter_types.push_back({ std::move(bound), parameter.variadic });
     }
-    const auto expected_count
-        = function.parameters.size() - static_cast<std::size_t>(implicit_first.has_value());
-    if (function.c_variadic) {
-        if (arguments.size() < expected_count)
-            report(current_file_, "too few arguments for C variadic function");
-    } else {
-        check_argument_count(arguments, expected_count);
-    }
-    const auto count
-        = std::min(arguments.size() + static_cast<std::size_t>(implicit_first.has_value()),
-            parameter_types.size());
-    for (std::size_t index = 0; index < count; ++index) {
-        const auto &parameter = parameter_types[index];
-        const auto *argument = implicit_first.has_value() && index == 0
-            ? implicit_first->first
-            : arguments[index - static_cast<std::size_t>(implicit_first.has_value())];
-        const auto actual = implicit_first.has_value() && index == 0
-            ? std::optional<HIRType> { implicit_first->second }
-            : infer_expression(*argument, &parameter, ExpectedTypeDiagnosticOwner::Caller);
-        if (!actual.has_value())
-            continue;
-        if (!same_or_deferred_type(*actual, parameter))
-            report_type_mismatch(current_file_, std::format("argument {}", index + 1), parameter,
-                *actual, argument->span);
-    }
-    for (std::size_t index = count - static_cast<std::size_t>(implicit_first.has_value());
-        index < arguments.size(); ++index) {
-        const auto actual = infer_expression(*arguments[index]);
-        if (!function.c_variadic || !actual.has_value())
-            continue;
-        check_c_vararg(*arguments[index], *actual);
-    }
+    check_call_arguments(call, arguments, parameter_types, function.c_variadic, implicit_first);
     auto result = substitution.apply(function_result_type(function));
     if (bool(function.owner_target())) {
         auto owner = substitution.apply(type_of(*function.owner_target()));
         result = bind_self(result, owner);
     }
     return result;
+}
+
+void TypeChecker::check_call_arguments(const Expr &call, const std::vector<const Expr *> &arguments,
+    const std::vector<SemanticParameter> &parameters, bool c_variadic,
+    std::optional<std::pair<const Expr *, HIRType>> implicit_first)
+{
+    const std::size_t inserted = implicit_first.has_value();
+    const bool variadic = !parameters.empty() && parameters.back().variadic;
+    const auto fixed_count = parameters.size() - static_cast<std::size_t>(variadic);
+    const auto actual_count = arguments.size() + inserted;
+    if (variadic) {
+        if (actual_count < fixed_count)
+            report(current_file_, "too few arguments for variadic function", call.span);
+        facts_.variadic_calls[&call]
+            = { fixed_count, type_table_.slice_type(type_table_.intern(parameters.back().type)) };
+    } else if (c_variadic) {
+        if (actual_count < fixed_count)
+            report(current_file_, "too few arguments for C variadic function", call.span);
+    } else {
+        check_argument_count(arguments, parameters.size() - inserted);
+    }
+    for (std::size_t index = 0; index < actual_count; ++index) {
+        const auto *argument
+            = index < inserted ? implicit_first->first : arguments[index - inserted];
+        const auto *parameter = index < fixed_count ? &parameters[index].type
+            : variadic                              ? &parameters.back().type
+                                                    : nullptr;
+        const auto actual = index < inserted
+            ? std::optional<HIRType>(implicit_first->second)
+            : infer_expression(*argument, parameter, ExpectedTypeDiagnosticOwner::Caller);
+        if (!actual)
+            continue;
+        if (parameter && !same_or_deferred_type(*actual, *parameter))
+            report_type_mismatch(current_file_, std::format("argument {}", index + 1), *parameter,
+                *actual, argument->span);
+        else if (!parameter && c_variadic)
+            check_c_vararg(*argument, *actual);
+    }
 }
 
 bool TypeChecker::check_argument_count(

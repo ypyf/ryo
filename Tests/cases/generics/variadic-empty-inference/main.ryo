@@ -1,0 +1,6 @@
+func take[T](values... T) {}
+test "empty packs need a determined element type" { take(); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "cannot infer function type arguments"

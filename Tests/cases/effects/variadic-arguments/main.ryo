@@ -1,0 +1,52 @@
+import "std/testing";
+type Total effect { sum(values... i64) i64; }
+type Handler struct {}
+effect Total for Handler {
+    func sum(self Handler, values... i64) i64 {
+        var result i64 = 0;
+        var index usize = 0;
+        while index < values.len {
+            result += values[index];
+            index += 1;
+        }
+        return result;
+    }
+}
+test "effect operations receive variadic slices" {
+    testing.expect_eq(6, Total.sum(1, 2, 3) with Handler{});
+    testing.expect_eq(0, Total.sum() with Handler{});
+}
+
+type Yield effect { value() i64; }
+effect Yield for Handler {
+    control value(self Handler) { return resume(7); }
+}
+func after_resume(values... i64) i64 uses [Yield] {
+    offset := Yield.value();
+    return offset + values[0] + values[1];
+}
+test "variadic backing storage survives suspension" {
+    testing.expect_eq(10, after_resume(1, 2) with Handler{});
+}
+
+type ControlHandler struct {}
+effect Total for ControlHandler {
+    control sum(self ControlHandler, values... i64) uses [testing.Failure] {
+        result := resume(values[0] + values[1]);
+        testing.expect_eq(2, values.len);
+        testing.expect_eq(1, values[0]);
+        return result;
+    }
+}
+test "control operations retain variadic arguments across resume" {
+    testing.expect_eq(3, Total.sum(1, 2) with ControlHandler{});
+}
+
+type GenericTotal effect { count[T](values... T) usize; }
+effect GenericTotal for Handler {
+    func count[T](self Handler, values... T) usize { return values.len; }
+}
+test "generic effect operations infer variadic elements" {
+    testing.expect_eq(3, GenericTotal.count(1, 2, 3) with Handler{});
+    testing.expect_eq(0, GenericTotal.count[i64]() with Handler{});
+}
