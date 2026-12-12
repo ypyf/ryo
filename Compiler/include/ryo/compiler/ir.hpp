@@ -45,7 +45,7 @@ struct HIRLocationRoot {
 };
 
 struct HIRLocationProjection {
-    enum class Kind { Field, EnumPayload, Index } kind = Kind::Field;
+    enum class Kind { Field, EnumPayload, Index, TupleElement } kind = Kind::Field;
     DeclarationId declaration = 0;
     std::optional<NodeId> index;
 };
@@ -84,10 +84,10 @@ enum class HIRExpressionKind {
     IndirectCall,
     Boolean,
     Null,
-    Unit,
     Read,
     ConstructStruct,
     ConstructArray,
+    ConstructTuple,
     ConstructEnum,
     Call,
     Perform,
@@ -202,6 +202,7 @@ struct HIRExpression {
     std::optional<NodeId> receiver;
     std::optional<NodeId> operand;
     std::optional<NodeId> index;
+    std::optional<std::size_t> tuple_index;
     std::optional<NodeId> left;
     std::optional<NodeId> right;
     std::vector<HIRArgument> arguments;
@@ -347,6 +348,7 @@ struct LocationProjection {
         Field,
         EnumPayload,
         Index,
+        TupleElement,
     } kind = Kind::Field;
     NodeId declaration = 0;
     std::optional<ValueId> index;
@@ -382,6 +384,7 @@ enum class MirOpcode {
     TypeAlignment,
     ConstructStruct,
     ConstructArray,
+    ConstructTuple,
     ConstructEnum,
     Call,
     Perform,
@@ -579,6 +582,7 @@ struct MirVerificationResult {
 };
 
 struct ResolvedExpression {
+    std::optional<std::size_t> tuple_index;
     bool indirect_call = false;
     const Expr *applied_reference = nullptr;
     std::optional<ConstantExpression> constant;

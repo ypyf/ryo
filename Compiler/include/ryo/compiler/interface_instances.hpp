@@ -10,6 +10,7 @@ enum class EqualityKind { Intrinsic, Instance, Deferred, Invalid };
 [[nodiscard]] EqualityKind equality_kind(HIRTypeTable &types, TypeId left, TypeId right);
 
 struct InterfaceInstance {
+    bool tuple_equality = false;
     TypeId interface_type = 0;
     TypeId target_type = 0;
     std::vector<GenericParameter> parameters;
@@ -43,7 +44,8 @@ class InterfaceInstances {
 public:
     std::vector<InterfaceInstance> entries;
     std::optional<TypeId> equality_interface;
-    [[nodiscard]] std::optional<bool> equality_comparable(HIRTypeTable &types, TypeId left, TypeId right) const;
+    [[nodiscard]] std::optional<bool> equality_comparable(
+        HIRTypeTable &types, TypeId left, TypeId right) const;
     [[nodiscard]] std::optional<TypeId> equality_bound(HIRTypeTable &types, TypeId right) const;
     [[nodiscard]] std::vector<InstanceMatch> find(
         HIRTypeTable &types, std::optional<TypeId> interface_type, TypeId target_type) const;

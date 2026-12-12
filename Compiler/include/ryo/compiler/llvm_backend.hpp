@@ -51,7 +51,7 @@ public:
     [[nodiscard]] std::optional<std::string> emit_object(const std::filesystem::path &path);
 
 private:
-    enum class ABIKind { Direct, ByVal, SRet, Coerce, Indirect };
+    enum class ABIKind { Direct, ByVal, SRet, Coerce, Indirect, Ignore };
 
     enum class TargetABI {
         AArch64,

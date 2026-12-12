@@ -1,0 +1,8 @@
+test "readonly tuple projections cannot be assigned" {
+    const value = (1, true);
+    value[0] = 2;
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "read-only"

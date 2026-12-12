@@ -1,8 +1,5 @@
-type Invalid interface {
-    value() ();
-}
-
-// RUN: compile
-// EXIT: 1
-// STDERR-CONTAINS: "unit result type is implicit and cannot be written"
-// DIAGNOSTIC-COUNT: 1
+type Unit interface { value(self) (); }
+type Value struct {}
+instance Unit for Value { func value(self Self) () { return (); } }
+func invoke[T: Unit](value T) { value.value(); }
+test "explicit unit interface result" { invoke(Value{}); }

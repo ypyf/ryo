@@ -18,22 +18,26 @@ std::vector<std::string> HIRTypeTable::validate() const
     for (std::size_t index = 0; index < records.size(); ++index) {
         const auto &type = records[index];
         if (type.id != index)
-            errors.push_back("type identifiers must be dense and ordered");
+            errors.emplace_back("type identifiers must be dense and ordered");
         if (type.read_only && type.kind != HIRType::Kind::Pointer
             && type.kind != HIRType::Kind::Slice)
-            errors.push_back("only pointers and slices carry access qualification");
+            errors.emplace_back("only pointers and slices carry access qualification");
         for (const auto &child : type.arguments)
             if (child.is_type())
                 reference(child.type_id());
         if (type.kind != HIRType::Kind::Named && !type.fields.empty())
-            errors.push_back("only named types can declare fields");
+            errors.emplace_back("only named types can declare fields");
+        if (type.kind == HIRType::Kind::Tuple
+            && std::ranges::any_of(
+                type.arguments, [](const auto &argument) { return !argument.is_type(); }))
+            errors.emplace_back("tuple components must be types");
         if (type.kind == HIRType::Kind::CFunction
             && (type.arguments.empty() || (type.c_variadic && type.arguments.size() < 2)
                 || std::ranges::any_of(
                     type.arguments, [](const auto &argument) { return !argument.is_type(); })))
-            errors.push_back("C function type requires a result and valid parameter types");
+            errors.emplace_back("C function type requires a result and valid parameter types");
         if (type.c_variadic && type.kind != HIRType::Kind::CFunction)
-            errors.push_back("only C function types carry C variadic metadata");
+            errors.emplace_back("only C function types carry C variadic metadata");
         for (const auto &parameter : type.parameters)
             if (parameter.constraint)
                 reference(*parameter.constraint);
@@ -79,8 +83,7 @@ std::vector<std::string> HIRTypeTable::validate() const
                 || std::ranges::any_of(type.arguments,
                     [](const GenericArgument &argument) { return !argument.is_type(); })))
             errors.push_back("common type requires exactly two type operands");
-        if ((type.kind == HIRType::Kind::Unit || type.kind == HIRType::Kind::Never
-                || type.kind == HIRType::Kind::Void
+        if ((type.kind == HIRType::Kind::Never || type.kind == HIRType::Kind::Void
                 || type.parameter != 0)
             && !type.arguments.empty())
             errors.push_back("type cannot have type arguments");
@@ -389,8 +392,8 @@ ConstantExpression TypeSubstitution::constant(const ConstantExpression &expressi
         result.elements.clear();
         result.elements.reserve(expression.elements.size());
         for (const auto &element : expression.elements)
-            result.elements.push_back(std::make_shared<const ConstantExpression>(
-                constant(*element)));
+            result.elements.push_back(
+                std::make_shared<const ConstantExpression>(constant(*element)));
         return ryo::compiler::substitute_constant(result, { });
     }
     if (result.type_operand) {
@@ -539,8 +542,15 @@ std::string HIRTypeTable::display(TypeId id) const
         }
         return result + ")";
     }
-    case HIRType::Kind::Unit:
-        return "()";
+    case HIRType::Kind::Tuple: {
+        std::string result = "(";
+        for (std::size_t i = 0; i < type.arguments.size(); ++i) {
+            if (i)
+                result += ", ";
+            result += display(type.arguments[i].type_id());
+        }
+        return result + (type.arguments.size() == 1 ? ",)" : ")");
+    }
     case HIRType::Kind::Never:
         return "Never";
     case HIRType::Kind::Void:

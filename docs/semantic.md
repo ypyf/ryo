@@ -36,15 +36,15 @@ resolve all effects within their bodies, including through local handlers.
 
 The type system distinguishes primitive types, declared nominal types,
 parameterized types, pointers, slices, fixed-size arrays, tuples, anonymous
-structures, the unit type, and function types. Type identity is determined by
-the declaration and its ordered generic arguments, except where an alias is
-defined to be equivalent to its target.
+structures, and function types. The empty tuple is the unit type. Type identity
+is determined by the declaration and its ordered generic arguments, except
+where an alias is defined to be equivalent to its target.
 
 The core scalar types are `i8`, `i16`, `i32`, `i64`, `isize`, `u8`, `u16`,
 `u32`, `u64`, `usize`, `f32`, `f64`, `f128`, and `bool`. Integer types are
 distinct from one another and from floating-point types; `bool` is neither
-an integer nor a floating-point type. `Unit` has the source spelling `()`.
-`Never` is the type of an expression that cannot complete normally.
+an integer nor a floating-point type. The empty tuple's source spelling is
+`()`. `Never` is the type of an expression that cannot complete normally.
 
 `void` is an incomplete type with no storage layout. It cannot be instantiated,
 passed or returned by value, used as a field or array element, or used as the

@@ -1,0 +1,6 @@
+const VALUE (u8,) = (256,);
+test "tuple constants must fit component types" { print(VALUE); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "constant"

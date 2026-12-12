@@ -189,6 +189,16 @@ TypeSolution TypeSolver::unify() const
         if (!equation.coercion)
             unify(equation.left, equation.right, equation.origin, unify);
 
+    // Product shape supplies component contexts before initializer conversions.
+    for (const auto &equation : equations_) {
+        if (!equation.coercion)
+            continue;
+        const auto left = solution.resolve(equation.left);
+        const auto right = solution.resolve(equation.right);
+        if (kind(left) == HIRType::Kind::Tuple && kind(right) == HIRType::Kind::Tuple)
+            unify_conversion(left, right, equation);
+    }
+
     // Exact signature evidence precedes conversions and literal defaulting.
     std::unordered_set<TypeId> unknown_arguments;
     for (const auto variable : argument_variables) {

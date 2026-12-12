@@ -1,0 +1,6 @@
+extern "C" func take(value (i32, bool));
+test "tuples cannot cross the C boundary" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "C"

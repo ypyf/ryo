@@ -1,0 +1,6 @@
+type Loop struct { value (Loop,) }
+test "tuples cannot create infinite value layouts" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "recursive type definition"

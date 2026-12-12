@@ -1,0 +1,8 @@
+test "typed tuple values do not convert componentwise" {
+    var narrow (i8, bool) = (1, true);
+    var wide (i64, bool) = narrow;
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "type mismatch"

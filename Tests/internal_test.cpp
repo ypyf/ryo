@@ -215,7 +215,7 @@ TEST_CASE("MIR verification rejects malformed storage before LLVM lowering")
 {
     using namespace ryo::compiler;
     MirProgram program;
-    program.types.records.push_back({ .kind = HIRType::Kind::Unit, .id = 0 });
+    program.types.records.push_back({ .kind = HIRType::Kind::Tuple, .id = 0 });
     program.types.records.push_back({ .kind = HIRType::Kind::Named,
         .name = "i32",
         .id = 1,

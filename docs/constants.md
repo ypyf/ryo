@@ -154,7 +154,8 @@ Specification](semantic.md#product-types).
 
 Extend constant evaluation over typed aggregate construction and projection.
 The same constant mechanism handles nominal and anonymous structures, arrays,
-tuples, unit, and enum constructors with constant payloads.
+tuples (including the empty tuple), and enum constructors with constant
+payloads.
 
 ```ryo
 type Color struct { r u8, g u8, b u8, a u8 }

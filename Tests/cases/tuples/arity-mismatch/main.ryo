@@ -1,0 +1,5 @@
+test "tuple initializer arity must match" { var value (i32, bool) = (1,); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "tuple initializer has the wrong number of components"

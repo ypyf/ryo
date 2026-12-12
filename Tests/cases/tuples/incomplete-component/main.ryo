@@ -1,0 +1,5 @@
+test "tuple components must be complete values" { var value (void,); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "void types can only be used behind pointers"

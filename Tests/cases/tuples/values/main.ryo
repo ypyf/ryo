@@ -1,0 +1,86 @@
+import "std/testing";
+import "std/ops";
+
+type Pair = (i32, bool);
+type Empty = ();
+type Box[T] struct { value T }
+type Choice[T] enum { Some(T), None }
+const ORIGIN (u8, u8) = (0, 0);
+const NESTED ((u8,), bool) = ((255,), true);
+const SECOND = NESTED[0][0];
+
+func pair[T](value T) (T, bool) { return (value, true); }
+func first[A, B](value (A, B)) A { return value[0]; }
+func unit() () { return (); }
+func empty_alias() Empty { return (); }
+func unit_parameter(value ()) i32 { return 7; }
+func next(state *i32) i32 { *state += 1; return *state; }
+func contextual(value (i64, *i32)) i64 { return value[0]; }
+
+test "tuple shapes and generic composition" {
+    var value Pair = (1, true);
+    value[0] = 7;
+    testing.expect_eq(7, value[0]);
+    testing.expect(value[1]);
+    testing.expect_eq(4, pair(4)[0]);
+    testing.expect_eq((), empty_alias());
+    testing.expect_eq(5, first((5, false)));
+    testing.expect_eq((9,), (9,));
+    unit();
+    testing.expect_eq(7, unit_parameter(()));
+    var grouped (i32) = (3);
+    testing.expect_eq(3, grouped);
+    box := Box[Pair]{value: value};
+    testing.expect_eq(value, box.value);
+    values := [2]Pair{(1, true), (2, false)};
+    testing.expect_eq(2, values[1][0]);
+    choice := Choice[Pair].Some(value);
+    switch choice {
+    case Choice.Some(payload): testing.expect_eq(value, payload);
+    case Choice.None: testing.expect(false);
+    }
+}
+
+test "tuple component contexts and constants" {
+    var small i8 = 12;
+    var wide (i64, *i32) = (small, nil);
+    testing.expect_eq(12, wide[0]);
+    testing.expect(wide[1] == nil);
+    testing.expect_eq(12, contextual((small, nil)));
+    testing.expect_eq(0, ORIGIN[0]);
+    testing.expect_eq(255, SECOND);
+    testing.expect_eq(((255,), true), NESTED);
+    testing.expect(sizeof(Pair) >= sizeof(i32) + sizeof(bool));
+    testing.expect(alignof(Pair) >= alignof(i32));
+}
+
+test "tuple values evaluate once and copy components" {
+    var state i32 = 0;
+    value := (next(&state), next(&state));
+    testing.expect_eq((1, 2), value);
+    testing.expect_eq(2, state);
+    copy := value;
+    copy[0] = 9;
+    testing.expect_eq(1, value[0]);
+    pointer := &(3, true);
+    (*pointer)[0] = 8;
+    testing.expect_eq(8, (*pointer)[0]);
+    component := &value[1];
+    *component = 10;
+    testing.expect_eq(10, value[1]);
+    refs := (&state,);
+    *refs[0] = 11;
+    testing.expect_eq(11, state);
+    testing.expect_eq(((), ()), ((), ()));
+}
+
+type Mod struct { value i32 }
+instance ops.Eq[Mod] for Mod {
+    func eq(self Self, other Self) bool { return self.value % 10 == other.value % 10; }
+}
+test "tuple equality uses component protocols" {
+    testing.expect_eq((Mod{value: 1}, true), (Mod{value: 11}, true));
+    testing.expect((Mod{value: 1}, true) != (Mod{value: 2}, true));
+    testing.expect_eq(((1,), false), ((1,), false));
+    testing.expect_eq((Mod{value: 1}, true, 4), (Mod{value: 11}, true, 4));
+}

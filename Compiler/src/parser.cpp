@@ -1028,7 +1028,7 @@ private:
             if (!expect(")"))
                 return std::nullopt;
             TypeExpr result;
-            result.kind = TypeExpr::Kind::Unit;
+            result.kind = TypeExpr::Kind::Tuple;
             if (consume("noreturn"))
                 result.kind = TypeExpr::Kind::Never;
             else if (!at(";") && !at(",") && !at(")") && !at("}") && !at("=") && !at("{")
@@ -1047,11 +1047,35 @@ private:
             return std::nullopt;
         }
         if (consume("(")) {
-            if (!expect(")")) {
-                return std::nullopt;
-            }
             TypeExpr type;
-            type.kind = TypeExpr::Kind::Unit;
+            type.kind = TypeExpr::Kind::Tuple;
+            if (!consume(")")) {
+                auto first = parse_type();
+                if (!first)
+                    return std::nullopt;
+                if (!consume(",")) {
+                    if (!expect(")"))
+                        return std::nullopt;
+                    first->span = span_from(start);
+                    return first;
+                }
+                type.kind = TypeExpr::Kind::Tuple;
+                GenericArgumentSyntax component;
+                component.type = std::make_shared<TypeExpr>(std::move(*first));
+                type.generic_arguments.push_back(std::move(component));
+                while (!at(")") && !at_end()) {
+                    auto child = parse_type();
+                    if (!child)
+                        return std::nullopt;
+                    GenericArgumentSyntax argument;
+                    argument.type = std::make_shared<TypeExpr>(std::move(*child));
+                    type.generic_arguments.push_back(std::move(argument));
+                    if (!consume(","))
+                        break;
+                }
+                if (!expect(")"))
+                    return std::nullopt;
+            }
             type.span = span_from(start);
             return type;
         }
@@ -1111,14 +1135,7 @@ private:
         return parse_named_type();
     }
 
-    std::optional<TypeExpr> parse_return_type()
-    {
-        if (at("(") && lookahead(1).lexeme == ")") {
-            report("unit result type is implicit and cannot be written");
-            return std::nullopt;
-        }
-        return parse_type();
-    }
+    std::optional<TypeExpr> parse_return_type() { return parse_type(); }
 
     std::optional<GenericArgumentSyntax> parse_generic_argument()
     {
@@ -1821,14 +1838,29 @@ private:
             const auto start = tokens_[position_ - 1];
             if (consume(")")) {
                 auto expression = std::make_unique<Expr>();
-                expression->kind = Expr::Kind::Unit;
+                expression->kind = Expr::Kind::TupleLiteral;
                 expression->span = span_from(start);
                 return expression;
             }
             auto expression = parse_expression();
-            if (!expression || !expect(")")) {
+            if (!expression)
                 return nullptr;
+            if (consume(",")) {
+                auto tuple = std::make_unique<Expr>();
+                tuple->kind = Expr::Kind::TupleLiteral;
+                tuple->children.push_back(std::move(expression));
+                while (!at(")") && !at_end()) {
+                    auto child = parse_expression();
+                    if (!child)
+                        return nullptr;
+                    tuple->children.push_back(std::move(child));
+                    if (!consume(","))
+                        break;
+                }
+                expression = std::move(tuple);
             }
+            if (!expect(")"))
+                return nullptr;
             expression->span = { 0, start.begin_offset, tokens_[position_ - 1].end_offset };
             return expression;
         }

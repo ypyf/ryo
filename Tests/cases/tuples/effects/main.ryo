@@ -1,0 +1,16 @@
+import "std/testing";
+type Exchange effect { pair(value (i32, bool)) (bool, i32); }
+type Handler struct {}
+effect Exchange for Handler {
+    control pair(self Handler, value (i32, bool)) {
+        return resume((value[1], value[0]));
+    }
+}
+func roundtrip(value (i32, bool)) (bool, i32) uses [Exchange] {
+    saved := &(value[0], value[1]);
+    result := Exchange.pair(value);
+    return (result[0], result[1] + (*saved)[0]);
+}
+test "tuples cross effect suspension and resumption" {
+    testing.expect_eq((true, 12), roundtrip((6, true)) with Handler{});
+}

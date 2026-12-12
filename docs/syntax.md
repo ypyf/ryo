@@ -57,7 +57,6 @@ char_escape ::= "\\" ( "'" | '"' | "\\" | "n" | "r" | "t" | "0"
 hex_quad   ::= hex_digit hex_digit hex_digit hex_digit
 bool_lit   ::= "true" | "false"
 nil_lit    ::= "nil"
-unit_lit   ::= "(" ")"
 string_lit ::= '"' { string_char | escape } '"'
 string_char ::= any Unicode scalar value encoded as UTF-8 except '"', '\\', CR, and LF
 escape     ::= "\\" ( "\\" | '"' | "n" | "r" | "t" | "0" | "x" hex_digit hex_digit )
@@ -143,7 +142,7 @@ independent of line breaks.
 ### 3.1 Type Expressions
 
 ```ebnf
-type_expr      ::= named_type | pointer_type | slice_type | array_type | tuple_type | anonymous_struct_type | unit_type | function_type | c_function_type | self_type
+type_expr      ::= named_type | pointer_type | slice_type | array_type | tuple_type | grouped_type | anonymous_struct_type | function_type | c_function_type | self_type
 named_type     ::= qualified_name [ "[" type_arg_list "]" ] | "void"
 self_type      ::= "Self"
 qualified_name ::= identifier [ "." identifier ]
@@ -151,10 +150,10 @@ pointer_type   ::= "*" [ "const" ] type_expr
 slice_type     ::= "[" "]" [ "const" ] type_expr
 array_type     ::= "[" expression "]" type_expr
 inferred_array_type ::= "[" "_" "]" type_expr
-tuple_type     ::= "(" type_expr "," [ type_expr { "," type_expr } [ "," ] ] ")"
+tuple_type     ::= "()" | "(" type_expr "," [ type_expr { "," type_expr } [ "," ] ] ")"
+grouped_type   ::= "(" type_expr ")"
 anonymous_struct_type ::= "struct" "{" [ anonymous_field_decl { "," anonymous_field_decl } [ "," ] ] "}"
 anonymous_field_decl ::= identifier type_expr
-unit_type      ::= "(" ")"
 c_function_type ::= "extern" '"C"' "func" "(" [ c_type_list ] ")" [ return_type ]
 c_type_list     ::= type_expr { "," type_expr } [ "," [ "..." ] ]
 type_arg_list  ::= generic_argument { "," generic_argument }
@@ -335,7 +334,7 @@ parameter       ::= identifier type_expr
 variadic_parameter ::= identifier "..." type_expr
 return_type     ::= result_type | "noreturn"
 result_type     ::= named_type | pointer_type | slice_type | array_type | tuple_type
-                  | anonymous_struct_type | unit_type | function_type | self_type
+                  | anonymous_struct_type | function_type | self_type
 effect_name     ::= named_type
 effect_set      ::= "[" [ effect_name { "," effect_name } ] "]"
 function_type   ::= "func" "(" [ type_list ] ")" [ return_type ]
@@ -588,7 +587,6 @@ primary          ::= int_lit
                    | bool_lit
                    | nil_lit
                    | string_lit
-                   | unit_lit
                    | slice_conversion
                    | qualified_name [ "[" type_arg_list "]" ]
                    | c_string_literal
@@ -602,7 +600,7 @@ argument_list    ::= expression { "," expression } [ "," ]
 c_string_literal ::= "c" string  (* no intervening whitespace *)
 struct_literal   ::= named_type "{" [ field_init { "," field_init } [ "," ] ] "}"
 contextual_struct_literal ::= "{" [ field_init { "," field_init } [ "," ] ] "}"
-tuple_literal    ::= "(" expression "," [ expression { "," expression } [ "," ] ] ")"
+tuple_literal    ::= "()" | "(" expression "," [ expression { "," expression } [ "," ] ] ")"
 array_literal    ::= ( array_type | inferred_array_type )
                      "{" [ expression { "," expression } [ "," ] ] "}"
 slice_conversion ::= "[" "]" [ "const" ] type_expr "(" expression "," expression ")"

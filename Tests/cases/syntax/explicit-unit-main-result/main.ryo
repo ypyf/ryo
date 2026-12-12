@@ -1,6 +1,3 @@
 func main() () {}
 
-// RUN: compile
-// EXIT: 1
-// STDERR-CONTAINS: "unit result type is implicit and cannot be written"
-// DIAGNOSTIC-COUNT: 1
+// RUN: run
