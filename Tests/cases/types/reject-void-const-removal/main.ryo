@@ -2,4 +2,5 @@ test "erasure preserves qualification" { var p *const i32 = nil; var q *void = p
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "cannot implicitly convert `*const i32` to `*void`"
+// STDERR-CONTAINS: "local initializer type mismatch: expected `*void`, got `*const i32`"
+// DIAGNOSTIC-COUNT: 1

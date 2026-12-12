@@ -2,4 +2,5 @@ test "erasure is shallow" { var p **i32 = nil; var q **void = p; }
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "cannot implicitly convert `**i32` to `**void`"
+// STDERR-CONTAINS: "local initializer type mismatch: expected `**void`, got `**i32`"
+// DIAGNOSTIC-COUNT: 1
