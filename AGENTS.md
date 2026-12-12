@@ -13,10 +13,11 @@
 ## C++ Design
 
 - Use modern, idiomatic C++ with concise, meaningful names.
-- Keep functions focused, control flow clear, and nesting shallow.
 - Make ownership and lifetime explicit; prefer RAII and value semantics.
-- Avoid unnecessary indirection, duplication, and premature generalization.
-- Handle errors explicitly.
+- Prefer `emplace_back` over `push_back` when appending elements to containers, especially when constructing elements in place.
+- Use `push_back` when an existing object is being appended and `emplace_back` provides no meaningful benefit.
+- Prefer `std::format` (`<format>`) over manual string concatenation (`operator+`) for string formatting.
+- Use string concatenation (`operator+`) when it is simpler and more readable, such as joining a small number of strings.
 
 ## Compiler Architecture
 
@@ -50,6 +51,7 @@
 
 ## Diagnostics
 
+- Handle errors explicitly.
 - Report errors in the phase responsible for detecting them.
 - Use structured diagnostics with source locations and relevant context.
 - Distinguish user errors from internal invariant violations.
