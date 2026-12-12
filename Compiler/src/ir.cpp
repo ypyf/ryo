@@ -1462,13 +1462,16 @@ public:
     HIRBuilder(HIRTypeTable types, const std::vector<SourceFile> &files,
         const CheckedExpressions &facts, const SourceBindings &symbols,
         const std::vector<CheckedEffectDispatch> &dispatches,
+        const std::vector<CheckedFunctionInstance> &instances,
         const std::unordered_map<const FuncDecl *, TypeConstraints> &type_constraints,
         const std::unordered_map<const FuncDecl *, ConstantConstraints> &constant_constraints,
         bool test_mode)
         : files_(files)
         , facts_(&facts)
+        , signature_facts_(facts)
         , symbols_(symbols)
         , dispatches_(dispatches)
+        , instances_(instances)
         , type_constraints_(type_constraints)
         , constant_constraints_(constant_constraints)
     {
@@ -1490,7 +1493,8 @@ public:
             for (std::size_t index = 0; index < files_[file].declarations.size(); ++index) {
                 if (const auto *function
                     = std::get_if<FuncDecl>(&files_[file].declarations[index].value)) {
-                    if (!function->is_control)
+                    if (!function->is_control
+                        && !std::ranges::contains(function->generic_parameter_packs, true))
                         build_function(*function, function_ids_.at(function), file);
                 }
             }
@@ -1499,6 +1503,13 @@ public:
         for (std::size_t i = 0; i < dispatches_.size(); ++i) {
             facts_ = &dispatches_[i].body;
             build_dispatch(dispatches_[i], static_cast<FunctionId>(symbols_.functions.size() + i));
+        }
+        for (std::size_t i = 0; i < instances_.size(); ++i) {
+            const auto &instance = instances_[i];
+            facts_ = &instance.body;
+            build_function(*instance.function,
+                static_cast<FunctionId>(symbols_.functions.size() + dispatches_.size() + i),
+                instance.file, &instance);
         }
         facts_ = ordinary_facts;
         build_global_initializer();
@@ -1604,8 +1615,10 @@ private:
 
     const std::vector<SourceFile> &files_;
     const CheckedExpressions *facts_;
+    const CheckedExpressions &signature_facts_;
     const SourceBindings &symbols_;
     const std::vector<CheckedEffectDispatch> &dispatches_;
+    const std::vector<CheckedFunctionInstance> &instances_;
     const std::unordered_map<const FuncDecl *, TypeConstraints> &type_constraints_;
     const std::unordered_map<const FuncDecl *, ConstantConstraints> &constant_constraints_;
     std::unordered_map<SymbolId, const EffectDecl *> effect_declarations_by_name_;
@@ -1972,10 +1985,17 @@ private:
         scopes_.clear();
     }
 
-    void build_function(const FuncDecl &function, FunctionId function_id, std::size_t file)
+    void build_function(const FuncDecl &function, FunctionId function_id, std::size_t file,
+        const CheckedFunctionInstance *instance = nullptr)
     {
         current_file_ = file;
-        current_function_declaration_ = function_declarations_.at(&function);
+        current_function_declaration_ = instance
+            ? add_declaration(HIRDeclarationKind::Function, function.name + "$tuple",
+                  function.return_type
+                      ? facts_->checked_type_expressions.at(&*function.return_type)
+                      : program_.types.intern(HIRType { .kind = HIRType::Kind::Tuple }),
+                  std::nullopt, function.span)
+            : function_declarations_.at(&function);
         scopes_.clear();
         scopes_.emplace_back();
         HIRFunction typed;
@@ -1990,6 +2010,12 @@ private:
         if (const auto found = constant_constraints_.find(&function);
             found != constant_constraints_.end())
             typed.constant_constraints = found->second;
+        if (instance) {
+            typed.name += "$tuple" + std::to_string(instance->arity);
+            typed.generic_parameters = instance->parameters;
+            typed.type_constraints = instance->type_constraints;
+            typed.constant_constraints = instance->constant_constraints;
+        }
         typed.is_private = function.is_private;
         typed.is_handler = false;
         typed.is_test_body = function.is_test_body;
@@ -2344,6 +2370,27 @@ private:
         if (found == facts_->variadic_calls.end())
             return;
         const auto &pack = found->second;
+        if (pack.tuple_pack) {
+            const auto tuple_type = register_type(pack.tuple_type);
+            const auto &tuple = program_.types.records[tuple_type];
+            HIRExpression storage;
+            storage.id = static_cast<NodeId>(program_.expressions.size());
+            storage.kind = HIRExpressionKind::ConstructTuple;
+            storage.span = call.span;
+            storage.type = tuple_type;
+            storage.category = HIRValueCategory::Value;
+            for (std::size_t index = pack.fixed_count; index < call.arguments.size(); ++index) {
+                const auto tuple_index = index - pack.fixed_count;
+                assert(tuple.kind == HIRType::Kind::Tuple && tuple_index < tuple.arguments.size());
+                const auto component_type = tuple.arguments[tuple_index].type_id();
+                storage.arguments.push_back({ call.arguments[index].value, component_type });
+            }
+            program_.expressions.push_back(std::move(storage));
+            call.arguments.resize(pack.fixed_count);
+            call.arguments.push_back(
+                { static_cast<NodeId>(program_.expressions.size() - 1), tuple_type });
+            return;
+        }
         const auto slice_type = register_type(pack.slice_type);
         const auto element_type = program_.types.records[slice_type].arguments.front().type_id();
         HIRType array;
@@ -2998,8 +3045,8 @@ private:
                                 ++index) {
                                 const auto &parameter_source
                                     = function->second->parameters[index].type;
-                                const auto checked
-                                    = facts_->checked_type_expressions.at(&parameter_source);
+                                const auto checked = signature_facts_.checked_type_expressions.at(
+                                    &parameter_source);
                                 const auto parameter_type = TypeSubstitution(program_.types,
                                     symbols_.parameters.at(function->second), resolved_arguments)
                                                                 .apply(checked);
@@ -3031,6 +3078,12 @@ private:
                 typed.arguments.push_back(
                     { children[index], program_.expressions[children[index]].type });
             pack_variadic_arguments(source, typed);
+        }
+        if (const auto instance = facts_->function_instances.find(&source);
+            instance != facts_->function_instances.end() && typed.resolved_call) {
+            typed.resolved_call->function = static_cast<FunctionId>(
+                symbols_.functions.size() + dispatches_.size() + instance->second.instance);
+            typed.resolved_call->arguments = instance->second.arguments;
         }
         if (resolution.function
             && (source.kind == Expr::Kind::Name || source.kind == Expr::Kind::Selector)
@@ -3246,12 +3299,13 @@ private:
 HIRProgram make_hir_program(HIRTypeTable types, const std::vector<SourceFile> &files,
     const CheckedExpressions &facts, const SourceBindings &symbols,
     const std::vector<CheckedEffectDispatch> &dispatches,
+    const std::vector<CheckedFunctionInstance> &instances,
     const std::unordered_map<const FuncDecl *, TypeConstraints> &type_constraints,
     const std::unordered_map<const FuncDecl *, ConstantConstraints> &constant_constraints,
     bool test_mode)
 {
-    return HIRBuilder(std::move(types), files, facts, symbols, dispatches, type_constraints,
-        constant_constraints, test_mode)
+    return HIRBuilder(std::move(types), files, facts, symbols, dispatches, instances,
+        type_constraints, constant_constraints, test_mode)
         .build();
 }
 
@@ -3600,6 +3654,11 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
                         || (!value_parameter && type_argument == nullptr)
                         || (type_argument != nullptr && !type_exists(*type_argument)))
                         fail("HIR call has an invalid generic argument");
+                    else if (index < function->generic_parameters.size()
+                        && function->generic_parameters[index].variadic
+                        && program.types.records[program.types.resolve_alias(*type_argument)].kind
+                            != HIRType::Kind::Tuple)
+                        fail("HIR variadic generic argument is not a tuple");
                 }
                 if (expression.arguments.size() < function->parameters.size()
                     || (!function->c_variadic
@@ -3692,9 +3751,22 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
         if (function.external_symbol.has_value() && !function.generic_parameters.empty())
             fail("HIR external declaration must have a concrete signature");
         std::unordered_set<SymbolId> generic_parameters;
-        for (const auto &parameter : function.generic_parameters)
+        for (std::size_t index = 0; index < function.generic_parameters.size(); ++index) {
+            const auto &parameter = function.generic_parameters[index];
             if (!generic_parameters.insert(parameter.symbol).second)
                 fail("HIR function has duplicate generic parameters");
+            if (!parameter.variadic)
+                continue;
+            if (index + 1 != function.generic_parameters.size()
+                || parameter.kind != GenericParameter::Kind::Type || parameter.constraint
+                || function.parameters.empty() || !type_exists(function.parameters.back().type)) {
+                fail("HIR function has an invalid variadic generic parameter");
+                continue;
+            }
+            if (program.types.records[function.parameters.back().type].parameter
+                != parameter.symbol)
+                fail("HIR variadic generic parameter is not the final parameter type");
+        }
         for (const auto &obligation : function.type_constraints.entries()) {
             if (obligation.origins.empty() || !type_exists(obligation.left)
                 || ((obligation.kind == HIRTypeConstraint::Kind::Equal

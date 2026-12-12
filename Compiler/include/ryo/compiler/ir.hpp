@@ -618,6 +618,13 @@ struct CheckedHandlerScope {
 struct CheckedVariadicCall {
     std::size_t fixed_count = 0;
     TypeId slice_type = 0;
+    bool tuple_pack = false;
+    TypeId tuple_type = 0;
+};
+
+struct CheckedFunctionInstanceCall {
+    std::size_t instance = 0;
+    std::vector<GenericArgument> arguments;
 };
 
 struct CheckedExpressions {
@@ -640,6 +647,7 @@ struct CheckedExpressions {
     std::unordered_map<const TypeExpr *, TypeId> checked_type_expressions;
     std::unordered_map<const Parameter *, TypeId> parameter_value_types;
     std::unordered_map<const Expr *, CheckedVariadicCall> variadic_calls;
+    std::unordered_map<const Expr *, CheckedFunctionInstanceCall> function_instances;
     std::unordered_map<const FuncDecl *, std::vector<TypeId>> inferred_function_effect_bounds;
     std::unordered_map<const Expr *, HIRValueCategory> expression_categories;
     std::unordered_map<const Expr *, std::shared_ptr<CheckedHandlerScope>> handler_selections;
@@ -657,9 +665,21 @@ struct CheckedEffectDispatch {
     std::vector<GenericParameter> generic_parameters;
 };
 
+struct CheckedFunctionInstance {
+    const FuncDecl *function = nullptr;
+    std::size_t file = 0;
+    std::size_t arity = 0;
+    GenericBindings bindings;
+    std::vector<GenericParameter> parameters;
+    CheckedExpressions body;
+    TypeConstraints type_constraints;
+    ConstantConstraints constant_constraints;
+};
+
 [[nodiscard]] HIRProgram make_hir_program(HIRTypeTable types, const std::vector<SourceFile> &files,
     const CheckedExpressions &facts, const SourceBindings &symbols,
     const std::vector<CheckedEffectDispatch> &dispatches,
+    const std::vector<CheckedFunctionInstance> &instances,
     const std::unordered_map<const FuncDecl *, TypeConstraints> &type_constraints,
     const std::unordered_map<const FuncDecl *, ConstantConstraints> &constant_constraints,
     bool test_mode = false);

@@ -102,8 +102,11 @@ addressing, aggregate constants, structural equality, and function/effect
 lowering. Tuples do not cross the C ABI. Tuple destructuring, anonymous
 structures, and contextual structure initialization remain unavailable. The
 [Type System Specification](semantic.md#product-types) defines the planned
-behavior for those product forms. Variadic generic parameter packs remain
-future work; current source variadics have one repeated element type.
+behavior for those product forms. Top-level functions support one final,
+unconstrained variadic generic type pack; calls infer it as a tuple and pass one
+tuple value to the specialized function. Pack constraints, multiple packs,
+method packs, and pack expansion remain future work. Ordinary source variadics
+continue to use one repeated element type and slice packing.
 
 ## C interoperability differences
 

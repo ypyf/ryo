@@ -97,6 +97,21 @@ slice type, and each call's fixed-argument boundary and instantiated slice type.
 HIR makes packing explicit as a temporary array, its address, and an array-to-slice
 conversion. MIR consumes these operations through ordinary storage and effect
 lifetime analysis; it does not rediscover variadic semantics from declarations.
+For a generic type pack, checking instead binds the pack to the ordered tuple of
+trailing argument types and records the call's fixed boundary and tuple type.
+Before checking a variadic generic body, checking specializes its parameter list
+by tuple arity. The pack becomes an ordinary tuple of independent generic element
+types; the body uses the existing tuple rules for indexing, mutation, copying,
+and addressability. Each declaration/arity pair owns its checked body, obligations,
+and effect summary. Recursive calls reuse the same instance; newly discovered
+arities enter the checking work queue. Uncalled pack bodies have no instantiated
+shape and are not lowered.
+
+HIR consumes those checked instances as ordinary generic functions, constructs
+one tuple argument, and records the flattened element type arguments on calls.
+MIR specializes element types without interpreting packs or rechecking bodies.
+Declaration signatures remain separate from instance facts so recursive and
+cross-instance calls cannot accidentally reuse a caller's type substitution.
 
 Generic MIR remains symbolic until concrete preparation. Effect, resume, and
 pointer analyses summarize obligations across calls and substitute canonical

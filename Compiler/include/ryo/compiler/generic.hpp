@@ -37,6 +37,7 @@ struct GenericParameter {
     enum class Kind { Type, Integer, Boolean } kind = Kind::Type;
     SymbolId symbol = 0;
     std::optional<TypeId> constraint;
+    bool variadic = false;
 };
 
 struct GenericBindings {

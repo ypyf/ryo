@@ -567,11 +567,32 @@ result type depends on the value. The call must provide `foo[7](&x)`. By
 contrast, `func first[N: usize, T](xs [N]T) T` can infer both parameters from
 an argument of type `[3]i32`, producing `N = 3` and `T = i32`.
 
+A function may declare one final type pack with `...T`. It must be unconstrained
+and used directly by the final source variadic parameter, such as
+`func collect[...T](args... T) T`. For each call, the compiler forms `T` from a
+tuple containing the types of the trailing arguments in order; an empty tail
+infers `()`. Fixed parameters are checked normally. In the body, the variadic
+parameter has the ordinary tuple type `T`: indexing, mutation, copying,
+address-taking, and passing or returning it follow the ordinary tuple rules.
+Bodies are checked for each called arity before lowering, with independent
+generic element types. A constant index must be within that arity; a call with
+too few elements is rejected at the indexing expression. Runtime indexing is
+not permitted. Uncalled pack bodies are not instantiated.
+Generic packs are currently supported only by top-level functions, and pack
+constraints, multiple packs, and pack expansion are not supported.
+
+An explicit generic argument may provide the pack as one tuple type, for
+example `collect[(i32, bool)](1, true)`. Alternatively, trailing explicit type
+arguments are collected into the pack, as in `collect[i32, bool](1, true)`.
+Explicit fixed arguments may be followed by an omitted pack, which is inferred
+from the call's trailing values.
+
 When equations conflict, the call is rejected. If a type or constant argument
 remains undetermined after signature matching and expected-type information
 have been considered, the call is rejected and may be made explicit. An
-explicit argument list supplies the complete ordered argument list; partial
-explicit lists are not defined.
+explicit argument list supplies the complete ordered argument list, except that
+a variadic generic function may omit its final pack after providing its fixed
+generic arguments.
 
 Each type parameter must be used in its declaration or body. An occurrence
 in the owner, receiver, parameter or result types, a generic constraint, an

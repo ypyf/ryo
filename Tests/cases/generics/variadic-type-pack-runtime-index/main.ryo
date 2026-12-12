@@ -1,0 +1,5 @@
+func at[...T](index usize, args... T) { print(args[index]); }
+test "generic tuple indexing requires a constant" { at(0, 7); }
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "tuple index must be a nonnegative compile-time integer less than its arity"
