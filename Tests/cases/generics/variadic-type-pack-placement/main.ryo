@@ -1,0 +1,6 @@
+func invalid[...T, U](args... T) {}
+test "variadic generic packs must be final" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "variadic generic parameter must be last"

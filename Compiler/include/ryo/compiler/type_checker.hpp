@@ -65,6 +65,7 @@ private:
     struct SemanticParameter {
         HIRType type;
         bool variadic = false;
+        bool tuple_pack = false;
     };
     struct SemanticMethod {
         std::string name;
@@ -74,7 +75,11 @@ private:
         std::vector<HIRType> effect_bounds;
     };
     std::vector<SemanticParameter> parameter_types(const std::vector<Parameter> &parameters) const;
-    HIRType parameter_value_type(const Parameter &parameter);
+    HIRType parameter_value_type(const Parameter &parameter, const FuncDecl *function = nullptr);
+    [[nodiscard]] bool is_tuple_pack_parameter(
+        const FuncDecl &function, const Parameter &parameter) const;
+    [[nodiscard]] std::optional<std::vector<GenericArgument>> normalize_function_generic_arguments(
+        const FuncDecl &function, const std::vector<GenericArgument> &arguments, SourceSpan span);
     SemanticMethod method_type(const InterfaceMethod &method) const;
     [[nodiscard]] HIRType operation_result_type(const InterfaceMethod &operation) const;
     [[nodiscard]] HIRType function_result_type(const FuncDecl &function) const;
@@ -414,6 +419,9 @@ private:
         const std::vector<const Expr *> &arguments,
         const std::vector<GenericArgument> &generic_arguments = { },
         std::optional<std::pair<const Expr *, HIRType>> implicit_first = std::nullopt);
+    std::size_t function_instance(const FuncDecl &function, std::size_t arity);
+    void check_function_instances(const CheckedExpressions &baseline);
+    HIRType signature_type(const TypeExpr &syntax) const;
     void check_call_arguments(const Expr &call, const std::vector<const Expr *> &arguments,
         const std::vector<SemanticParameter> &parameters, bool c_variadic = false,
         std::optional<std::pair<const Expr *, HIRType>> implicit_first = std::nullopt);
@@ -505,6 +513,8 @@ private:
     std::vector<HandlerSelection> handler_checks_;
     CheckedExpressions facts_;
     GenericBindings effect_arguments_;
+    std::vector<CheckedFunctionInstance> function_instances_;
+    const CheckedExpressions *signature_facts_ = nullptr;
     std::vector<GenericParameter> active_generic_parameters_;
     std::vector<CheckedEffectDispatch> effect_dispatches_;
     std::unordered_map<const FuncDecl *, TypeConstraints> type_constraints_;

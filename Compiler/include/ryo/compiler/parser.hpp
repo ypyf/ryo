@@ -265,6 +265,7 @@ struct FuncDecl {
     std::shared_ptr<EffectImplementationSyntax> effect_owner;
     std::string name;
     std::vector<std::string> generic_parameters;
+    std::vector<bool> generic_parameter_packs;
     std::vector<SourceSpan> parameter_spans;
     std::vector<std::optional<TypeExpr>> parameter_constraints;
     std::vector<Parameter> parameters;

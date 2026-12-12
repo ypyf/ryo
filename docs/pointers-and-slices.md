@@ -455,6 +455,12 @@ automatically supply several T elements. HIR represents packing explicitly,
 and MIR must preserve the resulting argument and element-lifetime semantics;
 see [Storage and Generic Analysis](compiler-design.md#storage-and-generic-analysis).
 
+A variadic generic type pack uses the same trailing-argument call shape but has
+different value semantics: its final parameter's body type is the inferred
+tuple, and the call passes one constructed tuple value. Its inference and
+explicit-argument rules are defined in
+[Generic Parameters](semantic.md#generic-parameters).
+
 ## Allocation Example
 
 ```ryo

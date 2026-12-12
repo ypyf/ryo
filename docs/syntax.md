@@ -303,7 +303,7 @@ type Ask effect {
 ### 3.3 Functions and Methods
 
 ```ebnf
-function_decl   ::= "func" identifier [ type_params ] "(" [ parameter_list ] ")"
+function_decl   ::= "func" identifier [ function_type_params ] "(" [ parameter_list ] ")"
                     [ return_type ] [ "uses" effect_set ] block
 extern_func_decl ::= "extern" "func" identifier "(" [ parameter_list ] ")"
                      [ return_type ] [ "uses" effect_set ] [ "as" string ] ";"
@@ -340,6 +340,8 @@ effect_set      ::= "[" [ effect_name { "," effect_name } ] "]"
 function_type   ::= "func" "(" [ type_list ] ")" [ return_type ]
                     [ "uses" ( effect_set | qualified_name ) ]
 type_list       ::= type_expr { "," type_expr }
+function_type_params ::= "[" function_type_parameter { "," function_type_parameter } [ "," ] "]"
+function_type_parameter ::= type_parameter | "..." identifier
 ```
 
 Omitting a callable result type means `()`; a function body may reach its end
@@ -387,6 +389,13 @@ and lifetime rules are defined in
 [Variadic Parameters](pointers-and-slices.md#variadic-parameters). There is no
 call-site slice expansion syntax. Method and method-set rules are defined in
 [Interfaces](interfaces.md).
+
+A function may declare one final generic type pack as `...T`. Its final source
+variadic parameter must use `T` directly, as in `func collect[...T](args... T) T`.
+Inside the body, `args` has tuple type `T`; calls infer one component type per
+trailing argument, including the empty tuple when no arguments are supplied.
+Pack placement, constraints, and explicit generic arguments are defined in
+[Generic Parameters](semantic.md#generic-parameters).
 Within an interface method specification, `self`, `*self`, or `*const self`
 may appear only as the first parameter. They expand during parsing to
 `self Self`, `self *Self`, or `self *const Self`, respectively. In every other

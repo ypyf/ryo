@@ -1,0 +1,6 @@
+func invalid[...T: i32](args... T) {}
+test "variadic generic packs reject constraints" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "variadic generic parameters cannot have constraints"
