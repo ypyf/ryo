@@ -3535,7 +3535,8 @@ std::optional<HIRType> TypeChecker::check_variable(const VarDecl &declaration)
         declared.has_value()
                 && (declared->kind != HIRType::Kind::Array || declared->array_length.has_value())
             ? &*declared
-            : nullptr);
+            : nullptr,
+        ExpectedTypeDiagnosticOwner::Caller);
     if (declared.has_value() && declared->kind == HIRType::Kind::Array
         && !declared->array_length.has_value() && actual.has_value()
         && actual->kind == HIRType::Kind::Array && actual->arguments.size() == 1
@@ -3631,7 +3632,8 @@ void TypeChecker::check_statement(const Stmt &statement)
         if (left && is_read_only(*statement.expression))
             report(current_file_, "assignment target is read-only", statement.expression->span);
         const auto *expected = left && left->kind != HIRType::Kind::Never ? &*left : nullptr;
-        const auto right = infer_expression(*statement.second_expression, expected);
+        const auto right = infer_expression(
+            *statement.second_expression, expected, ExpectedTypeDiagnosticOwner::Caller);
         if (left.has_value() && right.has_value() && !same_or_deferred_type(*left, *right)) {
             report_type_mismatch(
                 current_file_, "assignment", *left, *right, statement.second_expression->span);
@@ -3908,7 +3910,8 @@ void TypeChecker::check_return(const Stmt &statement)
         }
         return;
     }
-    const auto actual = infer_expression(*statement.expression, &bound_expected);
+    const auto actual = infer_expression(
+        *statement.expression, &bound_expected, ExpectedTypeDiagnosticOwner::Caller);
     if (actual.has_value() && actual->kind != HIRType::Kind::Never) {
         if (bound_expected.kind == HIRType::Kind::Never)
             report(current_file_, "noreturn function cannot return normally");
@@ -5236,7 +5239,7 @@ void TypeChecker::check_error_dependencies(const Expr &expression)
 }
 
 std::optional<HIRType> TypeChecker::infer_expression(
-    const Expr &expression, const HIRType *expected)
+    const Expr &expression, const HIRType *expected, ExpectedTypeDiagnosticOwner diagnostic_owner)
 {
     if (expression_depth_ == 0 && !diagnostics_.empty() && depends_on_error(expression)) {
         check_error_dependencies(expression);
@@ -5264,7 +5267,15 @@ std::optional<HIRType> TypeChecker::infer_expression(
         }
     }
     const auto result = check_expression(expression, expected);
-    if (root && diagnostics_.size() == previous_diagnostics && !constraint_errors.empty()) {
+    const bool caller_reports_type_mismatch = root
+        && diagnostic_owner == ExpectedTypeDiagnosticOwner::Caller && expected != nullptr
+        && result.has_value() && result->kind != HIRType::Kind::Never
+        && HIRTypeConstraint { HIRTypeConstraint::Kind::Equal, type_table_.intern(*result),
+               type_table_.intern(*expected), { } }
+                .satisfied(type_table_)
+            == false;
+    if (root && diagnostics_.size() == previous_diagnostics && !constraint_errors.empty()
+        && !caller_reports_type_mismatch) {
         diagnostics_.push_back(constraint_errors.front());
     }
     --expression_depth_;
@@ -5541,7 +5552,8 @@ void TypeChecker::check_handler_body(const std::vector<StmtPtr> &body, const HIR
     for (std::size_t index = 0; index < body.size(); ++index) {
         const auto &statement = *body[index];
         if (result_type && index + 1 == body.size() && statement.kind == Stmt::Kind::Expression)
-            infer_expression(*statement.expression, result_type);
+            infer_expression(
+                *statement.expression, result_type, ExpectedTypeDiagnosticOwner::Caller);
         else
             check_statement(statement);
     }
@@ -5703,7 +5715,8 @@ std::optional<HIRType> TypeChecker::infer_handle(const Expr &expression, const H
 
     std::optional<HIRType> result;
     if (!expression.children.empty()) {
-        const auto body_result = infer_expression(*expression.children.front(), expected);
+        const auto body_result = infer_expression(
+            *expression.children.front(), expected, ExpectedTypeDiagnosticOwner::Caller);
         if (expected != nullptr) {
             result = *expected;
             if (body_result.has_value() && body_result->kind != HIRType::Kind::Never
@@ -5905,7 +5918,8 @@ std::optional<HIRType> TypeChecker::infer_resume(const Expr &expression)
             expression.span);
     }
     if (!expression.children.empty()) {
-        const auto actual = infer_expression(*expression.children.front(), &*resume_argument_type_);
+        const auto actual = infer_expression(*expression.children.front(), &*resume_argument_type_,
+            ExpectedTypeDiagnosticOwner::Caller);
         if (actual.has_value() && !same_or_deferred_type(*actual, *resume_argument_type_))
             report_type_mismatch(current_file_, "resume argument", *resume_argument_type_, *actual,
                 expression.children.front()->span);
@@ -6623,8 +6637,9 @@ std::optional<HIRType> TypeChecker::check_method_call(const Expr &call, const Ex
     for (std::size_t i = 0; i < signature.parameters.size(); ++i) {
         const auto *argument = i < inserted ? first->first : arguments[i - inserted];
         const auto expected = substitution.apply(signature.parameters[i].type);
-        const auto actual = i < inserted ? std::optional<HIRType> { first->second }
-                                         : infer_expression(*argument, &expected);
+        const auto actual = i < inserted
+            ? std::optional<HIRType> { first->second }
+            : infer_expression(*argument, &expected, ExpectedTypeDiagnosticOwner::Caller);
         if (actual && !same_or_deferred_type(*actual, expected))
             report_type_mismatch(current_file_, std::format("interface method argument {}", i + 1),
                 expected, *actual, argument->span);
@@ -6753,7 +6768,8 @@ std::optional<HIRType> TypeChecker::infer_struct_literal(const Expr &expression)
         const auto field_type = TypeSubstitution(type_table_,
             symbols_.parameters.at(&representation_decl(*definition)), normalized.arguments)
                                     .apply(type_of(field->type));
-        const auto actual = infer_expression(*expression.children[index], &field_type);
+        const auto actual = infer_expression(
+            *expression.children[index], &field_type, ExpectedTypeDiagnosticOwner::Caller);
         if (actual.has_value() && !same_or_deferred_type(*actual, field_type)) {
             report_type_mismatch(current_file_, std::format("structure field `{}`", name),
                 field_type, *actual, expression.children[index]->span);
@@ -6794,7 +6810,8 @@ std::optional<HIRType> TypeChecker::infer_array_literal(const Expr &expression)
     }
     const auto element_type = type_table_.records[result.arguments.front().type_id()];
     for (const auto &child : expression.children) {
-        const auto actual = infer_expression(*child, &element_type);
+        const auto actual
+            = infer_expression(*child, &element_type, ExpectedTypeDiagnosticOwner::Caller);
         if (actual.has_value() && !same_or_deferred_type(*actual, element_type))
             report_type_mismatch(
                 current_file_, "array element", element_type, *actual, child->span);
@@ -6924,7 +6941,8 @@ std::optional<HIRType> TypeChecker::infer_binary(ScalarOperator operation,
         const auto &value_expression = left_nil ? right_expression : left_expression;
         const auto &nil_expression = left_nil ? left_expression : right_expression;
         const auto value = infer_expression(value_expression);
-        const auto nil = infer_expression(nil_expression, value ? &*value : nullptr);
+        const auto nil = infer_expression(
+            nil_expression, value ? &*value : nullptr, ExpectedTypeDiagnosticOwner::Caller);
         if (!value || !nil)
             return std::nullopt;
         if (!same_or_deferred_type(*value, *nil))
@@ -6956,7 +6974,7 @@ std::optional<HIRType> TypeChecker::infer_binary(ScalarOperator operation,
         return std::nullopt;
     }
     if (kind == ScalarOperatorKind::Logical) {
-        const auto boolean = builtin_type(bool_type_, bool_type_->name);
+        auto boolean = builtin_type(bool_type_, bool_type_->name);
         if (left->kind != HIRType::Kind::Never && !boolean_or_deferred_type(*left))
             report_type_mismatch(
                 current_file_, "logical operand", boolean, *left, left_expression.span);
@@ -7060,12 +7078,14 @@ std::optional<HIRType> TypeChecker::infer_type_constructor_call(
 
     const auto pointer = type_table_.records[type_table_.pointer_type(
         target.arguments.front().type_id(), target.read_only)];
-    const auto actual_pointer = infer_expression(*call.children[1], &pointer);
+    const auto actual_pointer
+        = infer_expression(*call.children[1], &pointer, ExpectedTypeDiagnosticOwner::Caller);
     const auto usize = types_.find(SymbolKey { core_module, "usize" });
     const auto expected_length = usize == types_.end()
         ? named_type("usize")
         : builtin_type(usize->second.declaration, "usize");
-    const auto actual_length = infer_expression(*call.children[2], &expected_length);
+    const auto actual_length = infer_expression(
+        *call.children[2], &expected_length, ExpectedTypeDiagnosticOwner::Caller);
     if (actual_pointer.has_value() && !same_or_deferred_type(*actual_pointer, pointer))
         report_type_mismatch(current_file_, "slice conversion pointer", pointer, *actual_pointer,
             call.children[1]->span);
@@ -7136,7 +7156,8 @@ std::optional<HIRType> TypeChecker::check_effect_operation_call(const Expr &expr
     for (std::size_t index = 0; index < std::min(arguments.size(), operation->parameters.size());
         ++index) {
         const auto parameter = substitution.apply(type_of(operation->parameters[index].type));
-        const auto actual = infer_expression(*arguments[index], &parameter);
+        const auto actual
+            = infer_expression(*arguments[index], &parameter, ExpectedTypeDiagnosticOwner::Caller);
         if (actual.has_value() && !same_or_deferred_type(*actual, parameter))
             report_type_mismatch(current_file_,
                 std::format("effect operation argument {}", index + 1), parameter, *actual,
@@ -7235,7 +7256,8 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
                 const auto *expected_type = index < count
                     ? &type_table_.records[type.arguments[index + 1].type_id()]
                     : nullptr;
-                const auto actual = infer_expression(*arguments[index], expected_type);
+                const auto actual = infer_expression(
+                    *arguments[index], expected_type, ExpectedTypeDiagnosticOwner::Caller);
                 if (actual && expected_type && !same_or_deferred_type(*actual, *expected_type))
                     report_type_mismatch(current_file_,
                         std::format("C function pointer argument {}", index + 1), *expected_type,
@@ -7776,7 +7798,7 @@ std::optional<HIRType> TypeChecker::check_function_call(const FuncDecl &function
             : arguments[index - static_cast<std::size_t>(implicit_first.has_value())];
         const auto actual = implicit_first.has_value() && index == 0
             ? std::optional<HIRType> { implicit_first->second }
-            : infer_expression(*argument, &parameter);
+            : infer_expression(*argument, &parameter, ExpectedTypeDiagnosticOwner::Caller);
         if (!actual.has_value())
             continue;
         if (!same_or_deferred_type(*actual, parameter))
@@ -7845,7 +7867,8 @@ std::optional<HIRType> TypeChecker::check_variant_call(const VariantRef &referen
             report(current_file_, "variant constructor requires one payload");
         } else {
             const auto payload_type = substitute_payload(enum_type, type_of(*variant.payload));
-            const auto actual = infer_expression(*arguments.front(), &payload_type);
+            const auto actual = infer_expression(
+                *arguments.front(), &payload_type, ExpectedTypeDiagnosticOwner::Caller);
             if (actual.has_value() && !same_or_deferred_type(*actual, payload_type))
                 report_type_mismatch(current_file_, "variant payload", payload_type, *actual,
                     arguments.front()->span);

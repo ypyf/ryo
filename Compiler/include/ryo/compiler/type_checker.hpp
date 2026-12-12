@@ -355,8 +355,10 @@ private:
     void check_return(const Stmt &statement);
     void check_switch(const Stmt &statement);
 
-    std::optional<HIRType> infer_expression(
-        const Expr &expression, const HIRType *expected = nullptr);
+    enum class ExpectedTypeDiagnosticOwner { Expression, Caller };
+    std::optional<HIRType> infer_expression(const Expr &expression,
+        const HIRType *expected = nullptr,
+        ExpectedTypeDiagnosticOwner diagnostic_owner = ExpectedTypeDiagnosticOwner::Expression);
     bool depends_on_error(const Expr &expression) const;
     void check_error_dependencies(const Expr &expression);
     std::optional<HIRType> check_expression(const Expr &expression, const HIRType *expected);

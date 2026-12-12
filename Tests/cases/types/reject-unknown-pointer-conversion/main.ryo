@@ -3,4 +3,5 @@ test "nominal pointee" { var p *i32 = nil; var q *Handle = p; }
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "cannot implicitly convert `*i32` to `*Handle`"
+// STDERR-CONTAINS: "local initializer type mismatch: expected `*Handle`, got `*i32`"
+// DIAGNOSTIC-COUNT: 1

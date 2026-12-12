@@ -2,4 +2,5 @@ test "pointer qualification" { n := 1; var p *const i32 = &n; var q *i32 = p; }
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "cannot implicitly convert `*const i32` to `*i32`"
+// STDERR-CONTAINS: "local initializer type mismatch: expected `*i32`, got `*const i32`"
+// DIAGNOSTIC-COUNT: 1

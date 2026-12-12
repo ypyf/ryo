@@ -1,0 +1,16 @@
+type Vector[T, N: usize] = [N]T;
+type Vec3 = Vector[f32, 2];
+
+func main() {
+    var vector Vec3 = [_]f32{1, 2, 3};
+    var integer i32 = true;
+    var array [2]i32;
+    array = [3]i32{1, 2, 3};
+}
+
+// RUN: compile
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 3
+// STDERR-CONTAINS: "local initializer type mismatch: expected `Vec3`, got `[3]f32`"
+// STDERR-CONTAINS: "local initializer type mismatch: expected `i32`, got `bool`"
+// STDERR-CONTAINS: "assignment type mismatch: expected `[2]i32`, got `[3]i32`"
