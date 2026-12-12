@@ -58,9 +58,10 @@ Repository test organization and execution are documented in
   loop conditions and body iterations. Bound temporaries remain valid through
   synchronous continuation resumption; copying references never extends them.
 - Boolean source storage uses bytes 0/1 and logical scalar values use LLVM i1.
-  Unit fields have zero size. Structure construction evaluates fields in source
-  order and places their values using the resolved field identities. Recursive
-  structures through slice descriptors have finite layouts.
+  Empty tuple components have zero size. Structure construction evaluates
+  fields in source order and places their values using the resolved field
+  identities. Recursive structures through slice descriptors have finite
+  layouts.
 - MIR verification checks table references, external signatures, operand counts,
   unique storage roots, acyclic by-value layouts, Slot projections and pointer
   types, scope ownership, SSA dominance, definite initialization across CFG
@@ -95,13 +96,14 @@ qualified and named imports, and direct member imports.
 
 ## Product types and aggregate constants differences
 
-The [Type System Specification](semantic.md#product-types) defines positional
-tuples, anonymous structures, contextual aggregate initialization, tuple
-projections and destructuring. These forms are not implemented yet. Aggregate
-constants for nominal structures, fixed arrays, and enum constructors are
-implemented, including constant field and fixed-array index projections. The
-remaining tuple, anonymous-structure, contextual-initializer, and destructuring
-forms are still unavailable.
+Positional tuples are implemented as structural value types, including tuple
+construction, generic use, compile-time indexing, component mutation and
+addressing, aggregate constants, structural equality, and function/effect
+lowering. Tuples do not cross the C ABI. Tuple destructuring, anonymous
+structures, and contextual structure initialization remain unavailable. The
+[Type System Specification](semantic.md#product-types) defines the planned
+behavior for those product forms. Variadic generic parameter packs remain
+future work; current source variadics have one repeated element type.
 
 ## C interoperability differences
 

@@ -46,7 +46,7 @@ struct SpanScope {
 [[nodiscard]] HIRType unit_type()
 {
     HIRType result;
-    result.kind = HIRType::Kind::Unit;
+    result.kind = HIRType::Kind::Tuple;
     return result;
 }
 
@@ -84,11 +84,26 @@ struct SpanScope {
         type.span = expression.span;
         return type;
     }
-    if (expression.kind == Expr::Kind::Unit) {
+    if (expression.kind == Expr::Kind::TupleLiteral && expression.children.empty()) {
         TypeExpr unit;
-        unit.kind = TypeExpr::Kind::Unit;
+        unit.kind = TypeExpr::Kind::Tuple;
         unit.span = expression.span;
         return unit;
+    }
+    if (expression.kind == Expr::Kind::TupleLiteral) {
+        TypeExpr tuple;
+        tuple.kind = TypeExpr::Kind::Tuple;
+        tuple.span = expression.span;
+        for (const auto &child : expression.children) {
+            auto component = type_from_syntax(*child);
+            if (!component)
+                return std::nullopt;
+            GenericArgumentSyntax argument;
+            argument.type = std::make_shared<TypeExpr>(std::move(*component));
+            argument.span = argument.type->span;
+            tuple.generic_arguments.push_back(std::move(argument));
+        }
+        return tuple;
     }
     if (expression.kind == Expr::Kind::Unary
         && expression.syntax_operator == SyntaxOperator::Dereference
@@ -274,6 +289,7 @@ TypeCheckResult TypeChecker::check(bool check_unsafe)
     if (!diagnostics_.empty())
         return TypeCheckResult { diagnostics_.take(), { } };
     collect_methods();
+    register_tuple_equality();
     validate_declarations();
     if (!diagnostics_.empty())
         return TypeCheckResult { diagnostics_.take(), { } };
@@ -344,6 +360,25 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
         return ConstantExpression::boolean_value(expression.value == "true");
     if (expression.kind == Expr::Kind::String && !expression.c_string)
         return ConstantExpression::string_value(expression.value);
+    if (type_query && expression.kind == Expr::Kind::TupleLiteral) {
+        tuple_arities_.insert(expression.children.size());
+        HIRType tuple;
+        tuple.kind = HIRType::Kind::Tuple;
+        if (const auto found = facts_.expression_types.find(&expression);
+            found != facts_.expression_types.end())
+            tuple = resolve_alias(type_table_.records[found->second]);
+        std::vector<ConstantExpression> values;
+        for (std::size_t i = 0; i < expression.children.size(); ++i) {
+            auto value
+                = resolve_constant_syntax(*expression.children[i], file, parameters, type_query);
+            if (!value)
+                return std::nullopt;
+            if (tuple.arguments.size() < expression.children.size())
+                tuple.arguments.emplace_back(type_table_.intern(constant_type(*value)));
+            values.push_back(std::move(*value));
+        }
+        return ConstantExpression::aggregate_value(type_table_.intern(tuple), std::move(values));
+    }
     if (type_query && expression.kind == Expr::Kind::StructLiteral) {
         TypeExpr type_syntax;
         type_syntax.kind = TypeExpr::Kind::Named;
@@ -674,6 +709,9 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
         return std::nullopt;
     auto a = *left;
     auto b = *right;
+    if (a.kind == ConstantExpression::Kind::Aggregate
+        || b.kind == ConstantExpression::Kind::Aggregate)
+        return std::nullopt;
     const auto operation = resolve_scalar_operator(expression.syntax_operator);
     const auto kind = scalar_operator_kind(operation);
     const bool shift = kind == ScalarOperatorKind::Shift;
@@ -768,6 +806,10 @@ HIRType TypeChecker::resolve_type_syntax(const TypeExpr &syntax, std::size_t fil
     case TypeExpr::Kind::Slice:
         type.kind = HIRType::Kind::Slice;
         break;
+    case TypeExpr::Kind::Tuple:
+        tuple_arities_.insert(syntax.generic_arguments.size());
+        type.kind = HIRType::Kind::Tuple;
+        break;
     case TypeExpr::Kind::Array:
         type.kind = HIRType::Kind::Array;
         if (syntax.array_length != nullptr) {
@@ -775,9 +817,6 @@ HIRType TypeChecker::resolve_type_syntax(const TypeExpr &syntax, std::size_t fil
             if (type.array_length && !binding_syntax_)
                 type.array_length = TypeSubstitution(type_table_).constant(*type.array_length);
         }
-        break;
-    case TypeExpr::Kind::Unit:
-        type.kind = HIRType::Kind::Unit;
         break;
     case TypeExpr::Kind::Never:
         type.kind = HIRType::Kind::Never;
@@ -839,6 +878,9 @@ HIRType TypeChecker::resolve_type_syntax(const TypeExpr &syntax, std::size_t fil
 GenericArgument TypeChecker::resolve_generic_syntax(const GenericArgumentSyntax &syntax,
     std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters)
 {
+    if (syntax.type && syntax.type->kind == TypeExpr::Kind::Tuple)
+        return GenericArgument { type_table_.intern(
+            resolve_type_syntax(*syntax.type, file, parameters)) };
     if (syntax.expression)
         if (auto value = resolve_constant_syntax(*syntax.expression, file, parameters))
             return GenericArgument { substitute_constant(*value, { }) };
@@ -1378,6 +1420,8 @@ void TypeChecker::bind_type_syntax()
             };
             const auto expression
                 = [&](const Expr &node, const auto &self, const auto &statement) -> void {
+                if (node.kind == Expr::Kind::TupleLiteral)
+                    tuple_arities_.insert(node.children.size());
                 if (function_decl && node.kind == Expr::Kind::Name)
                     mark_parameter_uses(node, mark_parameter_uses);
                 if (function_decl != nullptr && node.kind == Expr::Kind::Call
@@ -1605,6 +1649,14 @@ HIRValueCategory TypeChecker::classify_expression_category(
         && (found->second.constant || found->second.function
             || found->second.property_projection.has_value()))
         return HIRValueCategory::Value;
+    if (expression.kind == Expr::Kind::Bracket && !expression.children.empty()) {
+        const auto &base = *expression.children.front();
+        const auto found = facts.expression_types.find(&base);
+        if (found != facts.expression_types.end()
+            && type_table_.records[type_table_.resolve_alias(found->second)].kind
+                == HIRType::Kind::Tuple)
+            return classify_expression_category(base, type_table_.records[found->second], facts);
+    }
     const bool enum_variant = enum_variant_expressions_.contains(&expression);
     const auto resolved = facts.resolved_expressions.find(&expression);
     const bool is_location
@@ -1922,6 +1974,41 @@ bool TypeChecker::receiver_needs_address(
     const auto type = type_table_.records[type_table_.intern(resolve_alias(parameter))];
     return location && type.kind == HIRType::Kind::Pointer
         && same_type(type_table_.records[type.arguments.front().type_id()], argument);
+}
+
+void TypeChecker::register_tuple_equality()
+{
+    if (!symbols_.instances.equality_interface)
+        return;
+    const auto interface = type_table_.records[*symbols_.instances.equality_interface];
+    for (const auto arity : tuple_arities_) {
+        if (arity == 0)
+            continue;
+        InterfaceInstance instance;
+        instance.tuple_equality = true;
+        instance.file_index = type_decl_file(*declaration_for(interface));
+        instance.span = interface.span;
+        HIRType tuple;
+        tuple.kind = HIRType::Kind::Tuple;
+        for (std::size_t i = 0; i < arity; ++i) {
+            HIRType component;
+            component.parameter = symbols_.next++;
+            const auto id = type_table_.intern(component);
+            auto bound = interface;
+            bound.arguments = { GenericArgument { id } };
+            GenericParameter parameter { GenericParameter::Kind::Type, component.parameter,
+                type_table_.intern(bound) };
+            symbols_.generic_parameters.emplace(parameter.symbol, parameter);
+            instance.parameters.push_back(parameter);
+            tuple.arguments.emplace_back(id);
+        }
+        instance.target_type = type_table_.intern(tuple);
+        auto bound = interface;
+        bound.arguments = { GenericArgument { instance.target_type } };
+        instance.interface_type = type_table_.intern(bound);
+        instance.methods.push_back(0);
+        symbols_.instances.entries.push_back(std::move(instance));
+    }
 }
 
 void TypeChecker::collect_effect_implementations()
@@ -2569,7 +2656,7 @@ void TypeChecker::visit_type_declaration(SymbolId name, std::unordered_map<Symbo
         const auto &declaration = *found->second->declaration;
         const auto visit = [&](const HIRType &type, const auto &self) -> void {
             if (type.kind == HIRType::Kind::Pointer || type.kind == HIRType::Kind::Slice
-                || type.kind == HIRType::Kind::CFunction || type.kind == HIRType::Kind::Unit) {
+                || type.kind == HIRType::Kind::CFunction) {
                 return;
             }
             if (type.kind == HIRType::Kind::Named) {
@@ -2771,7 +2858,7 @@ void TypeChecker::validate_func_decl(const FuncDecl &function, std::size_t file_
             if (!c_compatible(facts_.checked_type_expressions.at(&parameter.type)))
                 report(file_index, "parameter is not a supported C boundary type", parameter.span);
         if (function.return_type && function.return_type->kind != TypeExpr::Kind::Never
-            && function.return_type->kind != TypeExpr::Kind::Unit
+            && !is_unit_type(type_of(*function.return_type))
             && !c_compatible(facts_.checked_type_expressions.at(&*function.return_type)))
             report(file_index, "result is not a supported C boundary type",
                 function.return_type->span);
@@ -2860,7 +2947,9 @@ void TypeChecker::validate_func_decl(const FuncDecl &function, std::size_t file_
     validate_effect_bound(function.uses, file_index, method_parameters);
     if (function.name == "main" && !function.method_owner && !function.effect_owner
         && files_[file_index].is_root_module
-        && (!function.parameters.empty() || function.return_type.has_value()
+        && (!function.parameters.empty()
+            || (function.return_type
+                && !is_unit_type(resolve_alias(function_result_type(function))))
             || function.uses.has_value())) {
         report(file_index, "entry `main` must have signature `func main()` with no effect clause");
     }
@@ -2885,8 +2974,7 @@ void TypeChecker::validate_type(const HIRType &type, std::size_t file_index,
         for (std::size_t index = 0; index < type.arguments.size(); ++index) {
             const auto id = type.arguments[index].type_id();
             const auto &child = type_table_.records[id];
-            if (index == 0
-                && (child.kind == HIRType::Kind::Unit || child.kind == HIRType::Kind::Never))
+            if (index == 0 && (is_unit_type(child) || child.kind == HIRType::Kind::Never))
                 continue;
             validate_type(child, file_index, parameters);
             if (!c_compatible(id))
@@ -2897,7 +2985,9 @@ void TypeChecker::validate_type(const HIRType &type, std::size_t file_index,
             report(file_index, "C variadic functions require a fixed parameter", type.span);
         return;
     }
-    if (type.kind == HIRType::Kind::Unit) {
+    if (type.kind == HIRType::Kind::Tuple) {
+        for (const auto &component : type.arguments)
+            validate_type(type_table_.records[component.type_id()], file_index, parameters);
         return;
     }
     if (type.kind == HIRType::Kind::Never) {
@@ -3454,7 +3544,7 @@ void TypeChecker::check_function(const FuncDecl &function, std::size_t file_inde
     check_handler_dispatches();
     handler_checks_.clear();
     const auto result_type = resolve_alias(function_result_type(function));
-    if (result_type.kind != HIRType::Kind::Unit && block_can_fall_through(function.body)) {
+    if (!is_unit_type(result_type) && block_can_fall_through(function.body)) {
         report(current_file_,
             function.return_type.has_value() && function.return_type->kind == TypeExpr::Kind::Never
                 ? "noreturn function may complete normally"
@@ -4002,10 +4092,18 @@ public:
             for (const auto &[node, base] : indices_) {
                 if (expanded_member_accesses.contains(node))
                     continue;
-                const auto type = to_type(solution.resolve(base));
-                if (!type)
+                const auto owner
+                    = checker_.resolve_alias(checker_.type_table_.records[solution.resolve(base)]);
+                if (owner.kind == HIRType::Kind::Tuple) {
+                    const auto index = checker_.tuple_index(*node, owner);
+                    if (index) {
+                        solver_.equate(
+                            nodes_.at(node), owner.arguments[*index].type_id(), origin(node->span));
+                        added = true;
+                    }
+                    expanded_member_accesses.insert(node);
                     continue;
-                const auto owner = checker_.resolve_alias(*type);
+                }
                 if (owner.kind == HIRType::Kind::Array || owner.kind == HIRType::Kind::Slice) {
                     solver_.equate(nodes_.at(node),
                         std::get<TypeId>(from_argument(owner.arguments.front()).value),
@@ -4563,13 +4661,20 @@ private:
         case Expr::Kind::Boolean:
             equal(from_type(checker_.builtin_type(checker_.bool_type_, checker_.bool_type_->name)));
             break;
-        case Expr::Kind::Unit:
-            equal(constructed(HIRType::Kind::Unit));
-            break;
         case Expr::Kind::TypeConstructor:
             if (expression.type_expression.has_value())
                 equal(from_type(checker_.type_of(*expression.type_expression)));
             break;
+        case Expr::Kind::TupleLiteral: {
+            std::vector<GenericArgument> components;
+            for (const auto &child : expression.children) {
+                const auto component = solver_.variable();
+                components.emplace_back(component);
+                solver_.coerce(collect(*child), component, origin(child->span));
+            }
+            equal(constructed(HIRType::Kind::Tuple, std::move(components)));
+            break;
+        }
         case Expr::Kind::ArrayLiteral: {
             const auto &syntax = *expression.type_expression;
             const auto element = from_type(checker_.type_of(*syntax.element));
@@ -5016,7 +5121,7 @@ private:
             return;
         }
         if (callee.kind == Expr::Kind::Name && callee.value == "print") {
-            solver_.equate(result, constructed(HIRType::Kind::Unit), origin(expression.span));
+            solver_.equate(result, constructed(HIRType::Kind::Tuple), origin(expression.span));
             return;
         }
         if (callee.kind == Expr::Kind::Selector && !callee.children.empty()) {
@@ -5467,9 +5572,6 @@ std::optional<HIRType> TypeChecker::check_expression(
                 current_file_, "`nil` requires an expected pointer or slice type", expression.span);
         }
         break;
-    case Expr::Kind::Unit:
-        result = unit_type();
-        break;
     case Expr::Kind::Name:
         result = infer_name(expression.value, expected, expression.generic_arguments);
         if (result && resolve_alias(*result).kind == HIRType::Kind::CFunction
@@ -5499,6 +5601,33 @@ std::optional<HIRType> TypeChecker::check_expression(
     case Expr::Kind::TypeConstructor:
         report(current_file_, "type constructor must be called", expression.span);
         break;
+    case Expr::Kind::TupleLiteral: {
+        HIRType tuple;
+        tuple.kind = HIRType::Kind::Tuple;
+        const auto context = expected ? resolve_alias(*expected) : HIRType { };
+        if (context.kind == HIRType::Kind::Tuple
+            && context.arguments.size() != expression.children.size()) {
+            report(current_file_, "tuple initializer has the wrong number of components",
+                expression.span);
+            break;
+        }
+        for (std::size_t i = 0; i < expression.children.size(); ++i) {
+            const auto *component = context.kind == HIRType::Kind::Tuple
+                ? &type_table_.records[context.arguments[i].type_id()]
+                : nullptr;
+            const auto actual = infer_expression(
+                *expression.children[i], component, ExpectedTypeDiagnosticOwner::Caller);
+            if (!actual)
+                break;
+            if (component && !same_or_deferred_type(*actual, *component))
+                report_type_mismatch(current_file_, "tuple component", *component, *actual,
+                    expression.children[i]->span);
+            tuple.arguments.emplace_back(type_table_.intern(*actual));
+        }
+        if (tuple.arguments.size() == expression.children.size())
+            result = tuple;
+        break;
+    }
     case Expr::Kind::ArrayLiteral:
         result = infer_array_literal(expression);
         break;
@@ -5945,7 +6074,7 @@ std::optional<HIRType> TypeChecker::infer_resume(const Expr &expression)
             infer_expression(*argument);
         return never_type();
     }
-    const bool requires_argument = resume_argument_type_->kind != HIRType::Kind::Unit;
+    const bool requires_argument = !is_unit_type(*resume_argument_type_);
     if (expression.children.size() != (requires_argument ? 1U : 0U)) {
         report(current_file_,
             requires_argument ? "resume requires an operation result"
@@ -6301,7 +6430,8 @@ void TypeChecker::validate_instance_headers()
                                           && !target.effect_declaration
                                           && (!owner || owner->kind != TypeDecl::Kind::Interface))
             || target.kind == HIRType::Kind::Pointer || target.kind == HIRType::Kind::Slice
-            || target.kind == HIRType::Kind::Array || target.kind == HIRType::Kind::Unit;
+            || target.kind == HIRType::Kind::Array || is_unit_type(target)
+            || target.kind == HIRType::Kind::Tuple;
         if (!supported_target)
             report(current_file_,
                 "interface instance target must be a named or supported structural type",
@@ -6347,6 +6477,8 @@ void TypeChecker::validate_instances()
 {
     for (std::size_t i = 0; i < symbols_.instances.entries.size(); ++i) {
         const auto &instance = symbols_.instances.entries[i];
+        if (instance.tuple_equality)
+            continue;
         current_file_ = instance.file_index;
         const auto interface = type_table_.records[instance.interface_type];
         const auto target = type_table_.records[instance.target_type];
@@ -6567,6 +6699,10 @@ std::vector<TypeChecker::MethodSelection> TypeChecker::method_candidates(
         const auto subject = substitution.apply(instance.target_type);
         if (!explicit_interface && !available.contains({ interface, subject }))
             continue;
+        if (instance.tuple_equality) {
+            add_requirement(type_table_.records[interface], type_table_.records[subject]);
+            continue;
+        }
         const auto signatures
             = interface_methods(type_table_.records[interface], type_table_.records[subject]);
         for (std::size_t i = 0; i < signatures.size(); ++i) {
@@ -6875,7 +7011,8 @@ std::optional<HIRType> TypeChecker::infer_unary(const Expr &expression)
     if (expression.syntax_operator == SyntaxOperator::AddressOf) {
         const auto &operand = *expression.children.front();
         if ((!is_location(operand) && operand.kind != Expr::Kind::StructLiteral
-                && operand.kind != Expr::Kind::ArrayLiteral)
+                && operand.kind != Expr::Kind::ArrayLiteral
+                && operand.kind != Expr::Kind::TupleLiteral)
             || child->kind == HIRType::Kind::Never) {
             report(current_file_, "address-of requires an addressable location");
             return std::nullopt;
@@ -7745,6 +7882,25 @@ std::optional<HIRType> TypeChecker::infer_field(const Expr &expression)
         .apply(type_of(field->type));
 }
 
+std::optional<std::size_t> TypeChecker::tuple_index(const Expr &expression, const HIRType &tuple)
+{
+    if (expression.generic_arguments.size() != 1
+        || !expression.generic_arguments.front().expression)
+        return std::nullopt;
+    const auto &syntax = *expression.generic_arguments.front().expression;
+    const auto constant = resolve_constant_syntax(syntax, current_file_, current_parameters());
+    const auto integer = constant ? concrete_integer(*constant) : std::nullopt;
+    const auto index = integer ? integer->to_uint64() : std::nullopt;
+    if (!index || *index >= tuple.arguments.size()) {
+        report(current_file_,
+            "tuple index must be a nonnegative compile-time integer less than its arity",
+            syntax.span);
+        return std::nullopt;
+    }
+    facts_.resolved_expressions[&expression].tuple_index = *index;
+    return *index;
+}
+
 std::optional<HIRType> TypeChecker::infer_index(const Expr &expression)
 {
     if (expression.generic_arguments.size() != 1
@@ -7760,6 +7916,12 @@ std::optional<HIRType> TypeChecker::infer_index(const Expr &expression)
     base = resolve_alias(*base);
     if (base->kind == HIRType::Kind::Never)
         return never_type();
+    if (base->kind == HIRType::Kind::Tuple) {
+        const auto index = tuple_index(expression, *base);
+        return index
+            ? std::optional<HIRType>(type_table_.records[base->arguments[*index].type_id()])
+            : std::nullopt;
+    }
     if ((base->kind != HIRType::Kind::Slice && base->kind != HIRType::Kind::Array)
         || base->arguments.size() != 1) {
         report(current_file_, "indexing requires a slice", expression.span);
@@ -7801,7 +7963,8 @@ std::optional<HIRType> TypeChecker::check_function_call(const Expr &call, const 
         }
         parameter_types.push_back({ std::move(bound), parameter.variadic });
     }
-    check_call_arguments(call, arguments, parameter_types, function.c_variadic, implicit_first);
+    check_call_arguments(
+        call, arguments, parameter_types, function.c_variadic, std::move(implicit_first));
     auto result = substitution.apply(function_result_type(function));
     if (bool(function.owner_target())) {
         auto owner = substitution.apply(type_of(*function.owner_target()));

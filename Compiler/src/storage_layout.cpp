@@ -31,8 +31,6 @@ std::optional<StorageLayout> storage_layout(const HIRTypeTable &types, TypeId ty
             return std::nullopt;
         if (record.parameter != 0 || record.effect_declaration != 0)
             return std::nullopt;
-        if (record.kind == HIRType::Kind::Unit)
-            return StorageLayout { 0, 1 };
         if (record.kind == HIRType::Kind::Pointer || record.kind == HIRType::Kind::CFunction)
             return StorageLayout { 8, 8 };
         if (record.kind == HIRType::Kind::Slice)
@@ -62,13 +60,19 @@ std::optional<StorageLayout> storage_layout(const HIRTypeTable &types, TypeId ty
         }
         if (record.underlying)
             return self(*record.underlying, self);
-        if (!record.definition_complete)
+        if (!record.definition_complete && record.kind != HIRType::Kind::Tuple)
             return std::nullopt;
-        if (record.declaration_kind == TypeDecl::Kind::Struct
-            && record.kind == HIRType::Kind::Named) {
+        if ((record.declaration_kind == TypeDecl::Kind::Struct
+                && record.kind == HIRType::Kind::Named)
+            || record.kind == HIRType::Kind::Tuple) {
             StorageLayout result;
-            for (const auto &field : record.fields) {
-                const auto layout = self(field.type, self);
+            const auto count = record.kind == HIRType::Kind::Tuple ? record.arguments.size()
+                                                                   : record.fields.size();
+            for (std::size_t i = 0; i < count; ++i) {
+                const auto layout
+                    = self(record.kind == HIRType::Kind::Tuple ? record.arguments[i].type_id()
+                                                               : record.fields[i].type,
+                        self);
                 if (!layout)
                     return std::nullopt;
                 const auto offset = align(result.size, layout->alignment);

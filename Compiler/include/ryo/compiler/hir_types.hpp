@@ -46,8 +46,8 @@ struct HIRType {
         Pointer,
         Slice,
         Array,
+        Tuple,
         Common,
-        Unit,
         Never,
         Void,
         Inference
@@ -74,6 +74,11 @@ struct HIRType {
     bool read_only = false;
     bool c_variadic = false;
 };
+
+[[nodiscard]] inline bool is_unit_type(const HIRType &type)
+{
+    return type.kind == HIRType::Kind::Tuple && type.arguments.empty();
+}
 
 // One type graph is built during checking and carried through HIR and MIR.
 // Child types are IDs in this table; no record owns a recursive type tree.

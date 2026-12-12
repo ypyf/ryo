@@ -1,0 +1,6 @@
+func pair() (i32, bool) { return (1, true); }
+test "value tuple projections are not addressable" { print(&pair()[0]); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "address-of requires an addressable location"

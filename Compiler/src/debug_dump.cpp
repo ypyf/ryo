@@ -72,6 +72,8 @@ const char *opcode_text(MirOpcode opcode)
         return "type-size";
     case MirOpcode::TypeAlignment:
         return "type-alignment";
+    case MirOpcode::ConstructTuple:
+        return "construct-tuple";
     case MirOpcode::ConstructStruct:
         return "construct-struct";
     case MirOpcode::ConstructArray:
@@ -155,9 +157,10 @@ std::string slot_text(const MirSlot &slot)
         out << (slot.root_kind == LocationRootKind::Global ? "global#" : "root#")
             << slot.root_declaration;
     for (const auto &projection : slot.projections) {
-        out << (projection.kind == LocationProjection::Kind::Field         ? ".field#"
-                : projection.kind == LocationProjection::Kind::EnumPayload ? ".payload#"
-                                                                           : "[index]")
+        out << (projection.kind == LocationProjection::Kind::Field          ? ".field#"
+                : projection.kind == LocationProjection::Kind::TupleElement ? ".tuple#"
+                : projection.kind == LocationProjection::Kind::EnumPayload  ? ".payload#"
+                                                                            : "[index]")
             << (projection.kind == LocationProjection::Kind::Index ? 0 : projection.declaration);
     }
     return out.str();
@@ -254,8 +257,6 @@ std::string hir_pseudo_expression(const HIRProgram &program, NodeId id)
         return expression.literal;
     case HIRExpressionKind::Null:
         return "nil";
-    case HIRExpressionKind::Unit:
-        return "()";
     case HIRExpressionKind::Read: {
         if (!expression.declaration.has_value())
             return "<read>";
@@ -275,6 +276,7 @@ std::string hir_pseudo_expression(const HIRProgram &program, NodeId id)
         }
         return result + "}";
     }
+    case HIRExpressionKind::ConstructTuple:
     case HIRExpressionKind::ConstructArray: {
         std::string result = program.types.display(expression.type) + "{";
         for (std::size_t index = 0; index < expression.arguments.size(); ++index) {
@@ -331,7 +333,10 @@ std::string hir_pseudo_expression(const HIRProgram &program, NodeId id)
         return "(*" + operand() + ")";
     case HIRExpressionKind::Index:
         return operand() + "["
-            + (expression.index.has_value() ? child(*expression.index) : "<missing>") + "]";
+            + (expression.tuple_index              ? std::to_string(*expression.tuple_index)
+                    : expression.index.has_value() ? child(*expression.index)
+                                                   : "<missing>")
+            + "]";
     case HIRExpressionKind::Unary:
         return std::string(scalar_operator_spelling(expression.scalar_operator)) + operand();
     case HIRExpressionKind::Binary:
@@ -518,7 +523,7 @@ std::string dump_hir(const HIRProgram &program)
         }
         out << ")";
         if (function.return_type < program.types.records.size()
-            && program.types.records[function.return_type].kind != HIRType::Kind::Unit) {
+            && !is_unit_type(program.types.records[function.return_type])) {
             out << " " << program.types.display(function.return_type);
         }
         out << " {\n";

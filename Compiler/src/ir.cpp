@@ -665,6 +665,15 @@ private:
                         current = indirect_slot(element, address->id);
                         continue;
                     }
+                    if (projection.kind == HIRLocationProjection::Kind::TupleElement) {
+                        const auto &tuple
+                            = output_.types
+                                  .records[output_.types.resolve_alias(mir_.slots[*current].type)];
+                        current = project_slot(*current, projection.declaration,
+                            tuple.arguments.at(projection.declaration).type_id(),
+                            LocationProjection::Kind::TupleElement);
+                        continue;
+                    }
                     const auto *member = declaration(projection.declaration);
                     if (member == nullptr)
                         return std::nullopt;
@@ -1082,7 +1091,6 @@ private:
         case HIRExpressionKind::Integer:
         case HIRExpressionKind::Bytes:
         case HIRExpressionKind::Boolean:
-        case HIRExpressionKind::Unit:
             opcode = MirOpcode::Constant;
             break;
         case HIRExpressionKind::Null:
@@ -1092,6 +1100,9 @@ private:
             opcode = MirOpcode::ConstructStruct;
             for (const auto &field : expression.field_values)
                 members.push_back(field.first);
+            break;
+        case HIRExpressionKind::ConstructTuple:
+            opcode = MirOpcode::ConstructTuple;
             break;
         case HIRExpressionKind::ConstructArray:
             opcode = MirOpcode::ConstructArray;
@@ -1491,6 +1502,7 @@ public:
         }
         facts_ = ordinary_facts;
         build_global_initializer();
+        build_tuple_equality();
         program_.types.complete_instances();
         finalize_semantic_operands();
         program_.finalize_types();
@@ -1627,11 +1639,12 @@ private:
         auto &expression = program_.expressions[id];
         if (expression.location.has_value())
             return expression.location;
-        if ((expression.category == HIRValueCategory::Value
+        if ((expression.category == HIRValueCategory::Value && !expression.tuple_index
                 && !(expression.kind == HIRExpressionKind::Read && expression.operand
                     && expression.declaration))
             || ((expression.kind == HIRExpressionKind::ConstructStruct
-                    || expression.kind == HIRExpressionKind::ConstructArray)
+                    || expression.kind == HIRExpressionKind::ConstructArray
+                    || expression.kind == HIRExpressionKind::ConstructTuple)
                 && expression.category == HIRValueCategory::Location)) {
             expression.location
                 = HIRLocationPath { HIRLocationRoot { HIRLocationRoot::Kind::Temporary,
@@ -1688,6 +1701,17 @@ private:
             expression.location = path;
             return path;
         }
+        if (expression.kind == HIRExpressionKind::Index && expression.operand
+            && expression.tuple_index) {
+            auto base = location_for(*expression.operand);
+            if (!base)
+                return std::nullopt;
+            base->projections.push_back({ HIRLocationProjection::Kind::TupleElement,
+                static_cast<DeclarationId>(*expression.tuple_index), std::nullopt });
+            base->result_type = expression.type;
+            expression.location = *base;
+            return base;
+        }
         if (expression.kind == HIRExpressionKind::Index && expression.operand.has_value()
             && expression.index.has_value()) {
             auto base = location_for(*expression.operand);
@@ -1710,7 +1734,7 @@ private:
     {
         for (NodeId id = 0; id < program_.expressions.size(); ++id) {
             auto &expression = program_.expressions[id];
-            if (expression.category == HIRValueCategory::Location
+            if (expression.category == HIRValueCategory::Location || expression.tuple_index
                 || (expression.kind == HIRExpressionKind::Read && expression.operand
                     && expression.declaration)) {
                 if (auto path = location_for(id); path.has_value()) {
@@ -1841,7 +1865,7 @@ private:
                         ? register_type(facts_->checked_type_expressions.at(&*function.return_type))
                         : register_type(program_.types.intern([] {
                               HIRType unit;
-                              unit.kind = HIRType::Kind::Unit;
+                              unit.kind = HIRType::Kind::Tuple;
                               return unit;
                           }()));
                     const auto declaration = add_declaration(HIRDeclarationKind::Function,
@@ -1872,7 +1896,7 @@ private:
         if (!facts_->global_initializer)
             return;
         HIRType unit;
-        unit.kind = HIRType::Kind::Unit;
+        unit.kind = HIRType::Kind::Tuple;
         HIRFunction function;
         function.id = *facts_->global_initializer;
         function.name = "__global_init";
@@ -1984,7 +2008,7 @@ private:
             ? register_type(facts_->checked_type_expressions.at(&*function.return_type))
             : register_type(program_.types.intern([] {
                   HIRType unit;
-                  unit.kind = HIRType::Kind::Unit;
+                  unit.kind = HIRType::Kind::Tuple;
                   return unit;
               }()));
         if (function.uses.has_value())
@@ -2046,7 +2070,7 @@ private:
                 ? register_type(facts_->checked_type_expressions.at(&*source.return_type))
                 : register_type(program_.types.intern([] {
                       HIRType type;
-                      type.kind = HIRType::Kind::Unit;
+                      type.kind = HIRType::Kind::Tuple;
                       return type;
                   }()));
             call.resolved_call = HIRCallTarget { HIRCallTarget::Kind::Function, std::nullopt,
@@ -2063,8 +2087,8 @@ private:
             for (const auto &parameter : function.parameters)
                 add_argument(parameter);
             const auto call_id = append(std::move(call));
-            const bool unit = program_.types.records[program_.expressions[call_id].type].kind
-                == HIRType::Kind::Unit;
+            const bool unit
+                = is_unit_type(program_.types.records[program_.expressions[call_id].type]);
             if (unit) {
                 HIRStatement statement;
                 statement.kind = HIRStatementKind::Expression;
@@ -2233,6 +2257,87 @@ private:
         return result;
     }
 
+    void build_tuple_equality()
+    {
+        FunctionId next = 0;
+        for (const auto &function : program_.functions)
+            next = std::max(next, function.id + 1);
+        for (auto &instance : program_.instances.entries) {
+            if (!instance.tuple_equality)
+                continue;
+            HIRFunction function;
+            function.id = next++;
+            instance.methods = { function.id };
+            function.name = "__tuple_eq";
+            function.file_index = instance.file_index;
+            function.generic_parameters = instance.parameters;
+            const auto &interface = program_.types.records[program_.types.resolve_alias(
+                instance.interface_type)];
+            function.return_type = *interface.interface_methods.front().return_type;
+            function.declaration = add_declaration(HIRDeclarationKind::Function, function.name,
+                function.return_type, std::nullopt, instance.span);
+            const auto append = [&](HIRExpression expression) {
+                expression.id = static_cast<NodeId>(program_.expressions.size());
+                expression.span = instance.span;
+                program_.expressions.push_back(std::move(expression));
+                return static_cast<NodeId>(program_.expressions.size() - 1);
+            };
+            for (const auto *name : { "left", "right" }) {
+                const auto id = add_declaration(HIRDeclarationKind::Parameter, name,
+                    instance.target_type, function.declaration, instance.span);
+                function.parameters.push_back({ id, name, instance.target_type, instance.span });
+            }
+            std::optional<NodeId> combined;
+            const auto &tuple = program_.types.records[instance.target_type];
+            for (std::size_t i = 0; i < tuple.arguments.size(); ++i) {
+                const auto type = tuple.arguments[i].type_id();
+                HIRExpression compare;
+                compare.kind = HIRExpressionKind::Call;
+                compare.type = function.return_type;
+                InterfaceRequirement requirement;
+                requirement.equality = true;
+                requirement.interface_type = instance.parameters[i].constraint;
+                requirement.target_type = type;
+                requirement.parameter_types = { type, type };
+                requirement.return_type = function.return_type;
+                compare.resolved_call
+                    = HIRCallTarget { HIRCallTarget::Kind::Requirement, requirement, 0, { } };
+                for (const auto &parameter : function.parameters) {
+                    HIRExpression read;
+                    read.kind = HIRExpressionKind::Read;
+                    read.type = instance.target_type;
+                    read.category = HIRValueCategory::Location;
+                    read.declaration = parameter.declaration;
+                    HIRExpression projection;
+                    projection.kind = HIRExpressionKind::Index;
+                    projection.type = type;
+                    projection.category = HIRValueCategory::Location;
+                    projection.operand = append(std::move(read));
+                    projection.tuple_index = i;
+                    compare.arguments.push_back({ append(std::move(projection)), type });
+                }
+                auto comparison = append(std::move(compare));
+                if (combined) {
+                    HIRExpression conjunction;
+                    conjunction.kind = HIRExpressionKind::Binary;
+                    conjunction.type = function.return_type;
+                    conjunction.scalar_operator = ScalarOperator::LogicalAnd;
+                    conjunction.left = *combined;
+                    conjunction.right = comparison;
+                    comparison = append(std::move(conjunction));
+                }
+                combined = comparison;
+            }
+            HIRStatement statement;
+            statement.id = static_cast<NodeId>(program_.statements.size());
+            statement.kind = HIRStatementKind::Return;
+            statement.expression = combined;
+            function.body.push_back(statement.id);
+            program_.statements.push_back(std::move(statement));
+            program_.functions.push_back(std::move(function));
+        }
+    }
+
     void pack_variadic_arguments(const Expr &source, HIRExpression &call)
     {
         const auto found = facts_->variadic_calls.find(&source);
@@ -2303,7 +2408,7 @@ private:
         };
         HIRExpression typed;
         HIRType unit;
-        unit.kind = HIRType::Kind::Unit;
+        unit.kind = HIRType::Kind::Tuple;
         typed.type = program_.types.intern(std::move(unit));
         program_.types.records[typed.type].span = source.span;
         typed.id = static_cast<NodeId>(program_.expressions.size());
@@ -2313,10 +2418,10 @@ private:
             : source.kind == Expr::Kind::String         ? HIRExpressionKind::Bytes
             : source.kind == Expr::Kind::Boolean        ? HIRExpressionKind::Boolean
             : source.kind == Expr::Kind::Null           ? HIRExpressionKind::Null
-            : source.kind == Expr::Kind::Unit           ? HIRExpressionKind::Unit
             : source.kind == Expr::Kind::Name           ? HIRExpressionKind::Read
             : source.kind == Expr::Kind::Selector       ? HIRExpressionKind::Read
             : source.kind == Expr::Kind::StructLiteral  ? HIRExpressionKind::ConstructStruct
+            : source.kind == Expr::Kind::TupleLiteral   ? HIRExpressionKind::ConstructTuple
             : source.kind == Expr::Kind::ArrayLiteral   ? HIRExpressionKind::ConstructArray
             : source.kind == Expr::Kind::Unary
                 && source.syntax_operator == SyntaxOperator::AddressOf
@@ -2437,7 +2542,15 @@ private:
                 aggregate.span.file_index = current_file_;
                 aggregate.type = aggregate_type;
                 aggregate.category = HIRValueCategory::Value;
-                if (record.kind == HIRType::Kind::Array) {
+                if (record.kind == HIRType::Kind::Tuple) {
+                    aggregate.kind = HIRExpressionKind::ConstructTuple;
+                    for (std::size_t i = 0; i < constant.elements.size(); ++i) {
+                        const auto type = record.arguments[i].type_id();
+                        aggregate.arguments.push_back(
+                            { build_constant_expression(*constant.elements[i], type, source.span),
+                                type });
+                    }
+                } else if (record.kind == HIRType::Kind::Array) {
                     aggregate.kind = HIRExpressionKind::ConstructArray;
                     for (const auto &element : constant.elements) {
                         const auto child = build_constant_expression(
@@ -2708,7 +2821,8 @@ private:
             typed.operand = children.front();
             if (source.syntax_operator == SyntaxOperator::AddressOf
                 && (source.children.front()->kind == Expr::Kind::StructLiteral
-                    || source.children.front()->kind == Expr::Kind::ArrayLiteral))
+                    || source.children.front()->kind == Expr::Kind::ArrayLiteral
+                    || source.children.front()->kind == Expr::Kind::TupleLiteral))
                 program_.expressions[children.front()].category = HIRValueCategory::Location;
         } else if (source.kind == Expr::Kind::Binary && children.size() == 2) {
             if (resolution.function || resolution.requirement) {
@@ -2742,7 +2856,9 @@ private:
             }
         } else if (source.kind == Expr::Kind::Bracket) {
             typed.operand = children.front();
-            typed.index = build_expression(*source.generic_arguments.front().expression);
+            typed.tuple_index = resolution.tuple_index;
+            if (!typed.tuple_index)
+                typed.index = build_expression(*source.generic_arguments.front().expression);
         }
         if (source.kind == Expr::Kind::Call && !source.children.empty()
             && source.children.front()->kind == Expr::Kind::TypeConstructor) {
@@ -2938,6 +3054,11 @@ private:
                         ? signature.arguments[index].type_id()
                         : program_.expressions[children[index]].type });
         }
+        if (typed.kind == HIRExpressionKind::ConstructTuple) {
+            const auto &tuple = program_.types.records[program_.types.resolve_alias(typed.type)];
+            for (std::size_t i = 0; i < children.size(); ++i)
+                typed.arguments.push_back({ children[i], tuple.arguments[i].type_id() });
+        }
         if (typed.kind == HIRExpressionKind::ConstructStruct) {
             for (std::size_t index = 0; index < resolution.fields.size() && index < children.size();
                 ++index) {
@@ -2980,7 +3101,14 @@ private:
             const auto &record
                 = program_.types.records[program_.types.resolve_alias(constant.aggregate_type)];
             expression.type = register_type(constant.aggregate_type);
-            if (record.kind == HIRType::Kind::Array) {
+            if (record.kind == HIRType::Kind::Tuple) {
+                expression.kind = HIRExpressionKind::ConstructTuple;
+                for (std::size_t i = 0; i < constant.elements.size(); ++i) {
+                    const auto type = record.arguments[i].type_id();
+                    expression.arguments.push_back(
+                        { build_constant_expression(*constant.elements[i], type, span), type });
+                }
+            } else if (record.kind == HIRType::Kind::Array) {
                 expression.kind = HIRExpressionKind::ConstructArray;
                 for (const auto &element : constant.elements)
                     expression.arguments.push_back({ build_constant_expression(*element,
@@ -3311,6 +3439,35 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
                 }
             }
         }
+        if (expression.kind == HIRExpressionKind::ConstructTuple && type_exists(expression.type)) {
+            const auto &tuple = program.types.records[program.types.resolve_alias(expression.type)];
+            if (tuple.kind != HIRType::Kind::Tuple
+                || tuple.arguments.size() != expression.arguments.size())
+                fail("HIR tuple construction has an invalid type or arity");
+            else
+                for (std::size_t i = 0; i < tuple.arguments.size(); ++i)
+                    if (expression.arguments[i].value >= program.expressions.size()
+                        || !program.types.equivalent(
+                            expression.arguments[i].parameter_type, tuple.arguments[i].type_id())
+                        || !program.types.equivalent(
+                            program.expressions[expression.arguments[i].value].type,
+                            tuple.arguments[i].type_id()))
+                        fail("HIR tuple component has an incompatible type");
+        }
+        if (expression.tuple_index) {
+            if (expression.kind != HIRExpressionKind::Index || !expression.operand
+                || *expression.operand >= program.expressions.size())
+                fail("HIR tuple projection has an invalid operand");
+            else {
+                const auto &tuple = program.types.records[program.types.resolve_alias(
+                    program.expressions[*expression.operand].type)];
+                if (tuple.kind != HIRType::Kind::Tuple
+                    || *expression.tuple_index >= tuple.arguments.size()
+                    || !program.types.equivalent(
+                        expression.type, tuple.arguments[*expression.tuple_index].type_id()))
+                    fail("HIR tuple projection has an invalid component");
+            }
+        }
         if (expression.location.has_value()) {
             const auto &path = *expression.location;
             if (!type_exists(path.root_type) || !type_exists(path.result_type)
@@ -3341,9 +3498,10 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
                 fail("HIR location path has an invalid root declaration");
             }
             for (const auto &projection : path.projections) {
-                if (!declaration_exists(projection.declaration)) {
+                if ((projection.kind == HIRLocationProjection::Kind::Field
+                        || projection.kind == HIRLocationProjection::Kind::EnumPayload)
+                    && !declaration_exists(projection.declaration))
                     fail("HIR location path has an invalid projection");
-                }
             }
         }
         for (const auto argument : expression.arguments) {
@@ -4130,6 +4288,11 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
     std::vector<std::vector<TypeId>> layout_dependencies(program.types.records.size());
     for (const auto &type : program.types.records) {
         auto &dependencies = layout_dependencies[type.id];
+        if (type.kind == HIRType::Kind::Tuple) {
+            for (const auto &component : type.arguments)
+                dependencies.push_back(component.type_id());
+            continue;
+        }
         if (type.kind == HIRType::Kind::Array && type.arguments.size() == 1) {
             dependencies.push_back(type.arguments.front().type_id());
             continue;
@@ -4525,7 +4688,15 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
             bool valid = true;
             for (const auto &projection : slot.projections) {
                 const auto &type = program.types.records[representation(current_type)];
-                if (projection.kind == LocationProjection::Kind::Field) {
+                if (projection.kind == LocationProjection::Kind::TupleElement) {
+                    if (type.kind != HIRType::Kind::Tuple
+                        || projection.declaration >= type.arguments.size()) {
+                        diagnose(function.id, 0, slot.span,
+                            "MIR tuple projection has an invalid component");
+                        break;
+                    }
+                    current_type = type.arguments[projection.declaration].type_id();
+                } else if (projection.kind == LocationProjection::Kind::Field) {
                     const auto field = std::find_if(
                         type.fields.begin(), type.fields.end(), [&](const HIRField &candidate) {
                             return candidate.declaration == projection.declaration;
@@ -4733,6 +4904,19 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                             diagnose(function.id, block.id, instruction.span,
                                 "MIR slice construction length must have type `usize`");
                     }
+                }
+                if (instruction.opcode == MirOpcode::ConstructTuple) {
+                    const auto &tuple
+                        = program.types.records[types.resolve_alias(instruction.type)];
+                    if (tuple.kind != HIRType::Kind::Tuple
+                        || tuple.arguments.size() != instruction.operands.size())
+                        diagnose(function.id, block.id, instruction.span,
+                            "MIR tuple construction has an invalid type or arity");
+                    else
+                        for (std::size_t i = 0; i < tuple.arguments.size(); ++i)
+                            validate_value_type(function.id, block.id, instruction.span,
+                                instruction.operands[i], tuple.arguments[i].type_id(),
+                                "tuple component");
                 }
                 if (instruction.opcode == MirOpcode::ConstructArray) {
                     const auto &array
@@ -5010,7 +5194,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                         "MIR return must have at most one operand");
                 }
                 if (function.return_type < program.types.records.size()
-                    && program.types.records[function.return_type].kind != HIRType::Kind::Unit) {
+                    && !is_unit_type(program.types.records[function.return_type])) {
                     if (terminator.operands.empty()) {
                         if (!has_open_type(function.return_type))
                             diagnose(function.id, block.id, terminator.span,

@@ -1,0 +1,5 @@
+test "negative tuple indexes are invalid" { print((1, true)[-1]); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "tuple index must be a nonnegative compile-time integer"

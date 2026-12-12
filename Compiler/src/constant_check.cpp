@@ -191,6 +191,17 @@ bool TypeChecker::constant_matches_type(const ConstantExpression &value, const H
 ConstantExpression TypeChecker::contextualize_constant(
     ConstantExpression value, const HIRType &target)
 {
+    const auto tuple = resolve_alias(target);
+    if (tuple.kind == HIRType::Kind::Tuple && value.kind == ConstantExpression::Kind::Aggregate
+        && tuple.arguments.size() == value.elements.size()) {
+        std::vector<ConstantExpression> components;
+        components.reserve(value.elements.size());
+        for (std::size_t i = 0; i < value.elements.size(); ++i)
+            components.push_back(contextualize_constant(
+                *value.elements[i], type_table_.records[tuple.arguments[i].type_id()]));
+        return ConstantExpression::aggregate_value(
+            type_table_.intern(tuple), std::move(components));
+    }
     const auto integer = constant_integer_type(target);
     if (integer && value.category() == ConstantExpression::Category::Integer && !value.is_typed()) {
         auto result = ConstantExpression::unary(ScalarOperator::None, std::move(value));
@@ -229,6 +240,29 @@ std::optional<ConstantExpression> TypeChecker::check_const_binding(const Expr &i
     if (annotation) {
         const auto type = resolve_type_syntax(*annotation, file, parameters);
         check_constant_type(type, file);
+        if (initializer.kind == Expr::Kind::TupleLiteral
+            && resolve_alias(type).kind == HIRType::Kind::Tuple) {
+            const auto validate = [&](const Expr &syntax, const ConstantExpression &constant,
+                                      const HIRType &expected, const auto &self) -> bool {
+                const auto tuple = resolve_alias(expected);
+                if (syntax.kind != Expr::Kind::TupleLiteral || tuple.kind != HIRType::Kind::Tuple)
+                    return constant_matches_type(constant, expected);
+                if (tuple.arguments.size() != syntax.children.size()
+                    || constant.elements.size() != tuple.arguments.size())
+                    return false;
+                for (std::size_t i = 0; i < tuple.arguments.size(); ++i)
+                    if (!self(*syntax.children[i], *constant.elements[i],
+                            type_table_.records[tuple.arguments[i].type_id()], self))
+                        return false;
+                return true;
+            };
+            if (!validate(initializer, *value, type, validate)) {
+                report_type_mismatch(
+                    file, "const initializer", type, constant_type(*value), initializer.span);
+                return std::nullopt;
+            }
+            value = contextualize_constant(std::move(*value), type);
+        }
         if (const auto integer = constant_integer_type(type);
             integer && value->category() == ConstantExpression::Category::Integer) {
             if (value->integer_type && !value->integer_type->converts_to(*integer)) {

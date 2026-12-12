@@ -295,6 +295,8 @@ Function *LlvmBackend::handler_wrapper(FunctionId handler)
         const auto slot = source->parameter_slots[index];
         const auto type = source->slots[slot].type;
         const auto &parameter = abi.parameters[index];
+        if (parameter.kind == ABIKind::Ignore)
+            continue;
         Value *storage_pointer = nullptr;
         if (index == 0) {
             storage_pointer = receiver_pointer;
@@ -452,7 +454,10 @@ LlvmBackend::ABIArg LlvmBackend::classify_argument(
     result.alignment = module_.getDataLayout().getABITypeAlign(storage_type(id)).value();
     static_cast<void>(function);
     static_cast<void>(slot);
-    if (is_large_copy(id) || (is_aggregate_type(id) && !target_direct_aggregate(id))) {
+    if (is_zero_sized(id)) {
+        result.kind = ABIKind::Ignore;
+        result.llvm_type = argument_type(id);
+    } else if (is_large_copy(id) || (is_aggregate_type(id) && !target_direct_aggregate(id))) {
         result.kind = ABIKind::ByVal;
         result.llvm_type = PointerType::getUnqual(context_);
     } else {
@@ -480,7 +485,7 @@ LlvmBackend::ABIArg LlvmBackend::classify_result(TypeId id)
 // naturally aligned, nonempty records validated by the frontend reach here.
 LlvmBackend::ABIArg LlvmBackend::classify_c_value(TypeId id, bool returning)
 {
-    if (!is_aggregate_type(id))
+    if (!is_aggregate_type(id) || is_unit_type(*semantic_type(id)))
         return returning ? classify_result(id) : classify_argument(id);
     ABIArg result;
     result.type = id;
@@ -645,6 +650,8 @@ LlvmBackend::FunctionABI LlvmBackend::function_abi(const MirFunction &function)
     unsigned integer_registers = result.has_sret ? 1 : 0;
     unsigned float_registers = 0;
     for (auto &parameter : result.parameters) {
+        if (parameter.kind == ABIKind::Ignore)
+            continue;
         if (function.external_c_abi && target_abi_ == TargetABI::X86_64SysV) {
             unsigned integers = 0, floats = 0;
             const auto count = [&](Type *type) {
@@ -771,7 +778,7 @@ bool LlvmBackend::is_aggregate_type(TypeId id) const
 {
     const auto *record = semantic_type(id);
     return record != nullptr
-        && ((*record).kind == HIRType::Kind::Array
+        && ((*record).kind == HIRType::Kind::Array || (*record).kind == HIRType::Kind::Tuple
             || ((*record).kind == HIRType::Kind::Named
                 && (record->declaration_kind == TypeDecl::Kind::Struct
                     || record->declaration_kind == TypeDecl::Kind::Enum)));
@@ -797,9 +804,6 @@ Type *LlvmBackend::storage_type(TypeId id)
     case HIRType::Kind::Inference:
     case HIRType::Kind::Common:
         llvm_unreachable("concrete MIR requires resolved common types");
-    case HIRType::Kind::Unit:
-        result = StructType::get(context_);
-        break;
     case HIRType::Kind::Never:
         result = Type::getVoidTy(context_);
         break;
@@ -818,6 +822,14 @@ Type *LlvmBackend::storage_type(TypeId id)
                 IntegerType::get(context_, module_.getDataLayout().getPointerSizeInBits()) },
             false);
         break;
+    case HIRType::Kind::Tuple: {
+        std::vector<Type *> components;
+        components.reserve(expression.arguments.size());
+        for (const auto &component : expression.arguments)
+            components.push_back(storage_type(component.type_id()));
+        result = StructType::get(context_, components);
+        break;
+    }
     case HIRType::Kind::Array: {
         assert(expression.arguments.size() == 1 && expression.array_length);
         const auto count = concrete_integer(*expression.array_length)->to_uint64();
@@ -914,7 +926,7 @@ Type *LlvmBackend::value_type(TypeId id)
         result = Type::getInt8Ty(context_);
     else if ((*record).kind == HIRType::Kind::Pointer)
         result = PointerType::getUnqual(context_);
-    else if ((*record).kind == HIRType::Kind::Unit || (*record).kind == HIRType::Kind::Never)
+    else if (is_unit_type(*record) || (*record).kind == HIRType::Kind::Never)
         result = Type::getVoidTy(context_);
     else if (const auto *input = layout_input(id); input != nullptr && input->scalar_boolean)
         result = Type::getInt1Ty(context_);
@@ -932,8 +944,8 @@ Type *LlvmBackend::argument_type(TypeId id)
     if (!result->isVoidTy())
         return result;
     const auto *record = semantic_type(id);
-    return record != nullptr && (*record).kind == HIRType::Kind::Unit ? storage_type(id)
-                                                                      : Type::getInt8Ty(context_);
+    return record != nullptr && is_unit_type(*record) ? storage_type(id)
+                                                      : Type::getInt8Ty(context_);
 }
 
 bool LlvmBackend::is_zero_sized(TypeId id)
@@ -1006,7 +1018,7 @@ Value *LlvmBackend::equal_value(TypeId type, Value *left, Value *right)
     const auto *record = semantic_type(type);
     if (record == nullptr)
         return builder_.getFalse();
-    if (record->kind == HIRType::Kind::Unit)
+    if (is_unit_type(*record))
         return builder_.getTrue();
     if (left->getType()->isFP128Ty()) {
         auto *bits = IntegerType::get(context_, 128);
@@ -1174,6 +1186,8 @@ FunctionType *LlvmBackend::abi_signature(const FunctionABI &abi)
     if (!abi.external)
         parameters.insert(parameters.end(), abi.caller_metadata ? 6 : 5, pointer);
     for (const auto &parameter : abi.parameters) {
+        if (parameter.kind == ABIKind::Ignore)
+            continue;
         if (parameter.kind == ABIKind::Coerce && target_abi_ == TargetABI::X86_64SysV)
             parameters.insert(parameters.end(), parameter.pieces.begin(), parameter.pieces.end());
         else
@@ -1271,6 +1285,10 @@ void LlvmBackend::declare_c_export(const MirFunction &function)
         const auto &parameter = abi.parameters[index];
         const auto &target = internal.parameters[index];
         Value *value;
+        if (target.kind == ABIKind::Ignore) {
+            ++physical;
+            continue;
+        }
         if (parameter.kind == ABIKind::ByVal || parameter.kind == ABIKind::Indirect) {
             value = builder_.CreateLoad(storage_type(parameter.type), wrapper->getArg(physical++));
         } else if (parameter.kind == ABIKind::Coerce) {
@@ -1361,7 +1379,7 @@ Value *LlvmBackend::constant(TypeId id, std::string_view text,
     const std::optional<std::vector<std::uint64_t>> &floating_value)
 {
     auto *type = value_type(id);
-    if (type->isVoidTy() && mir_type(id) != nullptr && (*mir_type(id)).kind == HIRType::Kind::Unit)
+    if (type->isVoidTy() && mir_type(id) != nullptr && is_unit_type(*mir_type(id)))
         return Constant::getNullValue(argument_type(id));
     if (type->isIntegerTy(1))
         return ConstantInt::get(type, text == "true");
@@ -1454,6 +1472,12 @@ Value *LlvmBackend::slot_address(SlotId id)
         return nullptr;
     for (const auto &projection : slot.projections) {
         const auto *record = semantic_type(current_type);
+        if (projection.kind == LocationProjection::Kind::TupleElement) {
+            address = builder_.CreateStructGEP(
+                storage_type(current_type), address, projection.declaration, "tuple.element");
+            current_type = record->arguments[projection.declaration].type_id();
+            continue;
+        }
         if (projection.kind == LocationProjection::Kind::Index) {
             if (record == nullptr
                 || ((*record).kind != HIRType::Kind::Slice
@@ -1631,11 +1655,20 @@ void LlvmBackend::bind_parameters(const MirFunction &function)
     std::advance(argument, abi.caller_metadata ? 5 : 4);
     std::size_t parameter_index = 0;
     for (const auto slot_id : function.parameter_slots) {
-        if (argument == current_function_->arg_end() || slot_id >= function.slots.size())
+        if (slot_id >= function.slots.size())
             break;
         auto *destination = slot_pointer(slot_id);
+        const auto &parameter = abi.parameters[parameter_index];
+        if (parameter.kind == ABIKind::Ignore) {
+            if (destination != nullptr)
+                builder_.CreateStore(
+                    Constant::getNullValue(slot_value_type(function.slots[slot_id])), destination);
+            ++parameter_index;
+            continue;
+        }
+        if (argument == current_function_->arg_end())
+            break;
         if (destination != nullptr) {
-            const auto &parameter = abi.parameters[parameter_index];
             if (parameter.kind == ABIKind::ByVal) {
                 auto *loaded = builder_.CreateLoad(
                     storage_type(parameter.type), &*argument, "byval.parameter");
@@ -1926,13 +1959,22 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested)
     if (record == nullptr)
         return;
     const auto &expression = (*record);
-    if (expression.kind == HIRType::Kind::Unit) {
-        emit_print_text("()");
-        return;
-    }
     if (expression.kind == HIRType::Kind::Pointer) {
         emit_print_text("0x");
         emit_print_number(value, false, true);
+        return;
+    }
+    if (expression.kind == HIRType::Kind::Tuple) {
+        emit_print_text("(");
+        for (std::size_t i = 0; i < expression.arguments.size(); ++i) {
+            if (i)
+                emit_print_text(", ");
+            emit_print_child(expression.arguments[i].type_id(),
+                builder_.CreateExtractValue(value, { static_cast<unsigned>(i) }), true);
+        }
+        if (expression.arguments.size() == 1)
+            emit_print_text(",");
+        emit_print_text(")");
         return;
     }
     if (expression.kind == HIRType::Kind::Array) {
@@ -2646,6 +2688,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         for (std::size_t index = 0; index + first < instruction.operands.size(); ++index) {
             if (index < abi.parameters.size()) {
                 const auto &parameter = abi.parameters[index];
+                if (parameter.kind == ABIKind::Ignore)
+                    continue;
                 auto *argument = typed_value(instruction.operands[index + first], parameter.type);
                 if (parameter.kind == ABIKind::Coerce) {
                     argument = abi_coerce(argument, parameter.llvm_type);
@@ -3182,6 +3226,15 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         }
         result = undef(argument_type(instruction.type));
         break;
+    case MirOpcode::ConstructTuple: {
+        auto *tuple = cast<StructType>(storage_type(instruction.type));
+        Value *value = UndefValue::get(tuple);
+        for (std::size_t i = 0; i < instruction.operands.size(); ++i)
+            value = builder_.CreateInsertValue(
+                value, coerce(operand(i), tuple->getElementType(i)), { static_cast<unsigned>(i) });
+        result = value;
+        break;
+    }
     case MirOpcode::ConstructStruct: {
         auto *structure = cast<StructType>(storage_type(instruction.type));
         Value *copy = UndefValue::get(structure);

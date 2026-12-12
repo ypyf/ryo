@@ -83,7 +83,7 @@ struct TypeExpr {
         Pointer,
         Slice,
         Array,
-        Unit,
+        Tuple,
         Never,
     } kind = Kind::Named;
     std::optional<std::string> qualifier;
@@ -104,11 +104,11 @@ struct Expr {
         String,
         Boolean,
         Null,
-        Unit,
         Name,
         Selector,
         Bracket,
         ArrayLiteral,
+        TupleLiteral,
         StructLiteral,
         Unary,
         Binary,

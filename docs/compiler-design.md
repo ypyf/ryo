@@ -116,6 +116,17 @@ layout and ABI classification are target-dependent backend responsibilities.
 The backend must consume prepared signatures and must not infer source types,
 conversions, pointer validity, or C intent from LLVM's opaque pointer types.
 
+Tuple identity belongs to the shared type table and is determined by the
+ordered component types after alias normalization. Type checking records each
+tuple construction and its compile-time projection index in HIR; lowering does
+not recover tuple meaning from parentheses or recheck index validity. The
+backend uses aggregate storage for tuples and preserves component order for
+projection and protocol equality. Equality invokes the checked component
+operations and never compares padding or storage bytes. Tuple values remain
+inside the Ryo ABI; zero-sized parameters are omitted consistently from both
+internal signatures and call sites so they cannot shift later machine
+arguments.
+
 ## Diagnostics and verification
 
 The phase that detects a source error owns its diagnostic. Lowering preserves

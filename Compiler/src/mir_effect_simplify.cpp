@@ -118,7 +118,7 @@ private:
     std::optional<TypeId> unit_type() const
     {
         for (std::size_t index = 0; index < program_.types.records.size(); ++index)
-            if (program_.types.records[index].kind == HIRType::Kind::Unit)
+            if (is_unit_type(program_.types.records[index]))
                 return static_cast<TypeId>(index);
         return std::nullopt;
     }
@@ -160,8 +160,7 @@ private:
             if (!tail)
                 return std::nullopt;
             const auto &resume = block.instructions.back();
-            const bool unit
-                = program_.types.records[function.return_type].kind == HIRType::Kind::Unit;
+            const bool unit = is_unit_type(program_.types.records[function.return_type]);
             if (!unit && (end.operands.size() != 1 || resume.result != end.operands.front()))
                 return std::nullopt;
             end.operands = resume.operands;

@@ -1,8 +1,4 @@
-type Invalid effect {
-    value() ();
-}
-
-// RUN: compile
-// EXIT: 1
-// STDERR-CONTAINS: "unit result type is implicit and cannot be written"
-// DIAGNOSTIC-COUNT: 1
+type Unit effect { value() (); }
+type Handler struct {}
+effect Unit for Handler { func value(self Handler) () { return (); } }
+test "explicit unit effect result" { Unit.value() with Handler{}; }

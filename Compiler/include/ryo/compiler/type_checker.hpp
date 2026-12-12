@@ -224,6 +224,8 @@ private:
     using MemberKey = std::pair<SymbolId, std::string>;
     [[nodiscard]] MemberKey member_key(const HIRType &receiver, std::string_view name) const;
     void collect_methods();
+    void register_tuple_equality();
+    std::set<std::size_t> tuple_arities_;
     void validate_instance_headers();
     void validate_instance_coherence();
     void validate_instances();
@@ -380,6 +382,7 @@ private:
         const Expr &expression, const HIRType &type, const CheckedExpressions &facts) const;
     [[nodiscard]] std::size_t type_decl_file(const TypeDecl &declaration) const;
     std::optional<HIRType> infer_selector(const Expr &expression, const HIRType *expected);
+    std::optional<std::size_t> tuple_index(const Expr &expression, const HIRType &tuple);
     std::optional<HIRType> infer_index(const Expr &expression);
     std::optional<HIRType> infer_struct_literal(const Expr &expression);
     std::optional<HIRType> infer_array_literal(const Expr &expression);

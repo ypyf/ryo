@@ -220,7 +220,10 @@ private:
         if (type.kind == HIRType::Kind::Pointer || type.kind == HIRType::Kind::Slice
             || TypeAnalysis(program_.types).inspect(id).dependent)
             cached = 1;
-        else if (type.kind == HIRType::Kind::Array)
+        else if (type.kind == HIRType::Kind::Tuple) {
+            for (const auto &component : type.arguments)
+                cached |= contains_references(component.type_id());
+        } else if (type.kind == HIRType::Kind::Array)
             cached = contains_references(type.arguments.front().type_id());
         else if (type.underlying)
             cached = contains_references(*type.underlying);
@@ -356,6 +359,8 @@ private:
                     roots = read(roots, type);
                 evaluate(*projection.index);
                 type = record.arguments.front().type_id();
+            } else if (projection.kind == HIRLocationProjection::Kind::TupleElement) {
+                type = record.arguments[projection.declaration].type_id();
             } else if (projection.kind == HIRLocationProjection::Kind::Field) {
                 const auto field = std::ranges::find(
                     record.fields, projection.declaration, &HIRField::declaration);

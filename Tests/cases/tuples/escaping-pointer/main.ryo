@@ -1,0 +1,6 @@
+func bad() *(i32, bool) { return &(1, true); }
+test "tuple temporaries cannot escape" { print(bad()); }
+
+// RUN: test -check-unsafe
+// EXIT: 1
+// STDERR-CONTAINS: "cannot prove referenced object outlives"

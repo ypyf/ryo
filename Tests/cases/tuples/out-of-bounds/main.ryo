@@ -1,0 +1,5 @@
+test "tuple indexes must be within arity" { print((1, true)[2]); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "tuple index must be a nonnegative compile-time integer"

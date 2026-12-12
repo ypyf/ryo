@@ -31,14 +31,15 @@ EqualityKind equality_kind(HIRTypeTable &types, TypeId left, TypeId right)
             || type.kind == HIRType::Kind::Common)
             return EqualityKind::Deferred;
         if (type.kind == HIRType::Kind::Pointer || type.kind == HIRType::Kind::CFunction
-            || type.kind == HIRType::Kind::Unit || type.kind == HIRType::Kind::Never
+            || is_unit_type(type) || type.kind == HIRType::Kind::Never
             || (type.layout
                 && (type.layout->scalar_boolean || type.layout->scalar_bits
                     || type.layout->pointer_sized)))
             return EqualityKind::Intrinsic;
         if ((type.kind == HIRType::Kind::Named && !type.effect_declaration
                 && type.declaration_kind != TypeDecl::Kind::Interface)
-            || type.kind == HIRType::Kind::Array || type.kind == HIRType::Kind::Slice)
+            || type.kind == HIRType::Kind::Array || type.kind == HIRType::Kind::Slice
+            || type.kind == HIRType::Kind::Tuple)
             return EqualityKind::Instance;
         return EqualityKind::Invalid;
     };
