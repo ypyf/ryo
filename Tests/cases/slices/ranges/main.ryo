@@ -1,0 +1,101 @@
+import "std/testing";
+
+type Bucket struct { values: [3]i32 }
+func generic_bounds[I, J](values: []i32, start: I, end: J) []i32 {
+    return values[start..end];
+}
+func static_view() []const u8 { return "static"[1..]; }
+func middle[N: usize, T](data: *[N]T) []T { return data[1..N - 1]; }
+func tail[T](data: []const T) []const T { return data[1..]; }
+func record(log: *i32, digit: i32) i64 { *log = *log * 10 + digit; return i64(digit); }
+func base(log: *i32, data: *[5]i32) *[5]i32 { *log = *log * 10 + 1; return data; }
+func slice_base(log: *i32, data: []i32) []i32 { *log = *log * 10 + 1; return data; }
+
+test "four range forms share storage and compose" {
+    data := [5]i32{10, 20, 30, 40, 50};
+    part := data[1..3];
+    testing.expect_eq(2, part.len);
+    testing.expect_eq(20, part[0]);
+    part[1] = 99;
+    testing.expect_eq(99, data[2]);
+    testing.expect_eq(3, data[..3].len);
+    testing.expect_eq(5, data[..].len);
+    testing.expect_eq(4, data[1..].len);
+    testing.expect_eq(99, data[..][1..][1..2][0]);
+    testing.expect_eq(0, data[5..].len);
+    testing.expect_eq(0, data[2..2].len);
+    testing.expect_eq(0, data[..0].len);
+    testing.expect_eq(3, middle(&data).len);
+    testing.expect_eq(40, tail(data[..])[2]);
+}
+
+test "array pointers and descriptor const preserve permissions" {
+    data := [3]i32{1, 2, 3};
+    pointer := &data;
+    pointer[1..][0] = 8;
+    view := data[..];
+    var descriptor: *const []i32 = &view;
+    (*descriptor)[..][0] = 9;
+    var readonly: *const [3]i32 = &data;
+    var result: []const i32 = readonly[..2];
+    testing.expect_eq(9, result[0]);
+    testing.expect_eq(8, result[1]);
+    const fixed: [2]i32 = [2]i32{4, 5};
+    var fixed_view: []const i32 = fixed[..];
+    testing.expect_eq(5, fixed_view[1]);
+    temporary := (&[2]i32{6, 7})[1..];
+    testing.expect_eq(7, temporary[0]);
+}
+
+test "base and bounds evaluate once in source order" {
+    data := [5]i32{0, 1, 2, 3, 4};
+    log := 0;
+    part := base(&log, &data)[record(&log, 2)..record(&log, 3)];
+    testing.expect_eq(123, log);
+    testing.expect_eq(2, part[0]);
+    log = 0;
+    rest := slice_base(&log, data[..])[record(&log, 2)..];
+    testing.expect_eq(12, log);
+    testing.expect_eq(3, rest.len);
+    var start: u8 = 1;
+    var end: i64 = 4;
+    testing.expect_eq(3, data[start..end].len);
+    testing.expect_eq(3, generic_bounds(data[..], start, end).len);
+    bucket := Bucket{values: [3]i32{7, 8, 9}};
+    bucket.values[1..][0] = 18;
+    testing.expect_eq(18, bucket.values[1]);
+    grid := [2][2]i32{[2]i32{1, 2}, [2]i32{3, 4}};
+    grid[1][..][0] = 13;
+    testing.expect_eq(13, grid[1][0]);
+}
+
+test "empty and zero sized sources" {
+    empty := [0]i32{};
+    testing.expect_eq(0, empty[..].len);
+    var absent: []i32 = nil;
+    testing.expect_eq(0, absent[..].len);
+    testing.expect(absent[0..0].ptr == nil);
+    units := [3](){(), (), ()};
+    testing.expect_eq(2, units[1..].len);
+    var unit_view: []() = []()(nil, 3);
+    testing.expect_eq(2, unit_view[1..3].len);
+}
+
+test "string views use byte offsets and static readonly storage" {
+    testing.expect_eq('t', static_view()[0]);
+    text := "hello"[1..4];
+    testing.expect_eq(3, text.len);
+    testing.expect_eq('e', text[0]);
+    testing.expect_eq('l', text[2]);
+    const literal = "a\x00é";
+    bytes := literal[1..];
+    testing.expect_eq(3, bytes.len);
+    testing.expect_eq(0, bytes[0]);
+    testing.expect_eq(0xC3, bytes[1]);
+    testing.expect_eq(0xA9, literal[3..4][0]);
+}
+
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3
+// RUN: test --check-unsafe --opt-level=0
+// RUN: test --check-unsafe --opt-level=3

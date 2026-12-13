@@ -22,11 +22,12 @@ constexpr std::uint64_t print_buffer_capacity = 4096;
 }
 
 LlvmBackend::LlvmBackend(
-    const MirProgram &program, std::string requested_triple, OptLevel opt_level)
+    const MirProgram &program, std::string requested_triple, OptLevel opt_level, bool check_unsafe)
     : program_(program)
     , module_("ryo", context_)
     , builder_(context_)
     , opt_level_(opt_level)
+    , check_unsafe_(check_unsafe)
 {
     const auto triple
         = requested_triple.empty() ? sys::getDefaultTargetTriple() : std::move(requested_triple);
@@ -2610,6 +2611,49 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         } else {
             result = coerce(input, target);
         }
+        break;
+    }
+    case MirOpcode::SliceRange: {
+        auto *source = operand(0);
+        auto *pointer = builder_.CreateExtractValue(source, { 0 }, "range.data");
+        auto *length = builder_.CreateExtractValue(source, { 1 }, "range.length");
+        auto *start = operand(1);
+        auto *end = instruction.operands.size() == 3 ? operand(2) : length;
+        const auto width = std::max({ cast<IntegerType>(start->getType())->getBitWidth(),
+            cast<IntegerType>(end->getType())->getBitWidth(),
+            cast<IntegerType>(length->getType())->getBitWidth() });
+        auto *comparison_type = IntegerType::get(context_, width);
+        auto *checked_start = builder_.CreateZExtOrTrunc(start, comparison_type);
+        auto *checked_end = builder_.CreateZExtOrTrunc(end, comparison_type);
+        auto *checked_length = builder_.CreateZExtOrTrunc(length, comparison_type);
+        auto *valid = builder_.CreateAnd(builder_.CreateICmpULE(checked_start, checked_end),
+            builder_.CreateICmpULE(checked_end, checked_length), "range.valid");
+        for (std::size_t i = 1; i < instruction.operands.size(); ++i) {
+            const auto *type = semantic_type(value_type_ids_.at(instruction.operands[i]));
+            if (type->layout->scalar_signed == true)
+                valid = builder_.CreateAnd(valid,
+                    builder_.CreateICmpSGE(operand(i), ConstantInt::get(operand(i)->getType(), 0)));
+        }
+        if (check_unsafe_) {
+            auto *access = BasicBlock::Create(context_, "range.checked", current_function_);
+            auto *failure = BasicBlock::Create(context_, "range.invalid", current_function_);
+            builder_.CreateCondBr(valid, access, failure);
+            builder_.SetInsertPoint(failure);
+            builder_.CreateCall(module_.getFunction("ryo_panic_abort"));
+            builder_.CreateUnreachable();
+            builder_.SetInsertPoint(access);
+        } else {
+            builder_.CreateAssumption(valid);
+        }
+        auto *offset = builder_.CreateZExtOrTrunc(start, length->getType());
+        auto *limit = builder_.CreateZExtOrTrunc(end, length->getType());
+        const auto *slice = semantic_type(instruction.type);
+        // Non-inbounds GEP also supports nil empty views and zero-sized elements.
+        pointer = builder_.CreateGEP(
+            storage_type(slice->arguments.front().type_id()), pointer, offset, "range.pointer");
+        Value *value = UndefValue::get(argument_type(instruction.type));
+        value = builder_.CreateInsertValue(value, pointer, { 0 });
+        result = builder_.CreateInsertValue(value, builder_.CreateSub(limit, offset), { 1 });
         break;
     }
     case MirOpcode::SliceConstruct: {

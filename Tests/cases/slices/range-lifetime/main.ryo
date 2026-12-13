@@ -1,0 +1,6 @@
+test { var view: []i32 = nil; { data := [2]i32{1, 2}; view = data[..]; } print(view[0]); }
+
+// RUN: test --emit=llvm-ir
+// RUN: test --emit=llvm-ir --check-unsafe
+// EXIT: 1
+// STDERR-CONTAINS: "cannot prove referenced object outlives its use or escape"

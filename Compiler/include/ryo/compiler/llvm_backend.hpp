@@ -45,8 +45,8 @@ struct LlvmBackendResult {
 
 class LlvmBackend {
 public:
-    explicit LlvmBackend(
-        const MirProgram &program, std::string requested_triple, OptLevel opt_level);
+    explicit LlvmBackend(const MirProgram &program, std::string requested_triple,
+        OptLevel opt_level, bool check_unsafe = false);
     LlvmBackendResult lower();
     [[nodiscard]] std::optional<std::string> emit_object(const std::filesystem::path &path);
 
@@ -243,6 +243,7 @@ private:
     std::unique_ptr<TargetMachine> target_machine_;
 
     OptLevel opt_level_ = OptLevel::O3;
+    bool check_unsafe_ = false;
 
     LlvmBackendResult result_;
 

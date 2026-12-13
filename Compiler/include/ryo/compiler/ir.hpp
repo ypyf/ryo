@@ -99,6 +99,7 @@ enum class HIRExpressionKind {
     Dereference,
     Index,
     SliceConstruct,
+    SliceRange,
     PropertyProjection,
     TypeSize,
     TypeAlignment,
@@ -408,6 +409,7 @@ enum class MirOpcode {
     Convert,
     ArrayToSlice,
     SliceConstruct,
+    SliceRange,
     PropertyProjection,
 };
 

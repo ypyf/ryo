@@ -1,0 +1,5 @@
+test { const data: [2]i32 = [2]i32{1, 2}; data[..][0] = 3; }
+
+// RUN: test --emit=llvm-ir
+// EXIT: 1
+// STDERR-CONTAINS: "read-only"
