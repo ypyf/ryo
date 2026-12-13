@@ -2,13 +2,13 @@ import "std/testing";
 type Failure effect { stop(); }
 type Recover struct {}
 effect Failure for Recover {
-    control stop(self Recover) { return 9; }
+    control stop(self: Recover) { return 9; }
 }
 func fail() i64 uses [Failure] {
     Failure.stop();
     panic();
 }
 test "a handler can supply the expected result when the handled body never completes" {
-    var result i64 = fail() with Recover{};
+    var result: i64 = fail() with Recover{};
     testing.expect_eq(9, result);
 }

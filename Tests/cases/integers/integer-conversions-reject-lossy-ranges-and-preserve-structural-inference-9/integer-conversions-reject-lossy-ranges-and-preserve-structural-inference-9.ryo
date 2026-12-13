@@ -1,4 +1,4 @@
-func f[T,E](a T,b E)T{return a+b;} func g[T,E](a T,b E)T{return f(a,b);} func main(){g(i16(1),u16(1));}
+func f[T,E](a: T,b: E) T{return a+b;} func g[T,E](a: T,b: E) T{return f(a,b);} func main(){g(i16(1),u16(1));}
 
 // RUN: compile
 // EXIT: 1

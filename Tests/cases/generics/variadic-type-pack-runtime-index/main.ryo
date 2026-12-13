@@ -1,4 +1,4 @@
-func at[...T](index usize, args... T) { print(args[index]); }
+func at[...T](index: usize, args:... T) { print(args[index]); }
 test "generic tuple indexing requires a constant" { at(0, 7); }
 // RUN: test
 // EXIT: 1

@@ -1,5 +1,5 @@
 
-func invalid(value i32) i32 { return value[0] ;}
+func invalid(value: i32) i32 { return value[0] ;}
 test "indexing a non slice is rejected" {}
 
 // RUN: test

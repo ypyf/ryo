@@ -9,8 +9,16 @@
 
 #include <ryo/compiler/compile_time_value.hpp>
 #include <ryo/compiler/scalar_operator.hpp>
+#include <ryo/compiler/source_location.hpp>
 
 namespace ryo::compiler {
+
+struct ConstantEvaluationLimits {
+    std::size_t depth = 512;
+    std::size_t work = 1000000;
+    std::size_t instances = 4096;
+    std::size_t memory = 64 * 1024 * 1024;
+};
 
 struct ConstantIntegerType {
     unsigned bits = 0;
@@ -60,6 +68,8 @@ struct ConstantExpression {
         Alignment,
         Aggregate,
         Deferred,
+        Application,
+        Projection,
         Invalid
     } kind = Kind::Integer;
     BigInt integer;
@@ -80,6 +90,11 @@ struct ConstantExpression {
     std::vector<std::shared_ptr<const ConstantExpression>> elements;
     std::vector<std::string> member_names;
     std::string variant_name;
+    // A symbolic application carries declaration identity, complete arguments,
+    // and its result contract. It is resolved by the compilation semantic service.
+    std::vector<std::optional<std::uint32_t>> argument_types;
+    std::optional<std::uint32_t> result_type;
+    SourceSpan application_span;
 
     static ConstantExpression float_value(BigFloat value);
     static ConstantExpression integer_value(BigInt value);

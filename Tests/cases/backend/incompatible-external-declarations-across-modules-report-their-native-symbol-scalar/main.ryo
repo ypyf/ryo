@@ -1,5 +1,5 @@
 import "other";
-extern func native(value i32);
+extern func native(value: i32);
 test "main" {
     native(1);
     other.native(2);

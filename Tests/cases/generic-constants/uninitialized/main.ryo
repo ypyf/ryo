@@ -1,0 +1,8 @@
+const next[N: usize]: usize = N + 1;
+func ordinary() usize { return 1; }
+const bad[N: usize]: usize = { var x: usize; return x; };
+test { var value = bad[0]; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "read of uninitialized compile-time variable"

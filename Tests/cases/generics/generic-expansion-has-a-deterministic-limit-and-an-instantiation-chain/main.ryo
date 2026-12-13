@@ -1,4 +1,4 @@
-type Box[T] struct { value T }
+type Box[T] struct { value: T }
 func expand[T]() { expand[Box[T]](); }
 test "generic expansion has a deterministic limit and an instantiation chain" { expand[i32](); }
 

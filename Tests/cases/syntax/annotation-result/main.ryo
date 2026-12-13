@@ -1,0 +1,6 @@
+func f(): u8 { return 0; }
+test {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "expected"

@@ -2,7 +2,7 @@
 type Ask effect { value() i64; }
 type Answer struct {}
 effect Ask for Answer {
-    control value(self Answer) { panic(); }
+    control value(self: Answer) { panic(); }
 }
 func read() i64 uses [Ask] { return Ask.value() ;}
 test "a normally completing handler may abandon its continuation" {

@@ -1,7 +1,7 @@
 import "std/hash";
 import "std/testing";
 
-func finish[H: hash.Hasher](state *const H) u64 {
+func finish[H: hash.Hasher](state: *const H) u64 {
     return state.finish();
 }
 
@@ -11,7 +11,7 @@ test "default hasher follows 64-bit FNV-1a" {
 
     var one_byte = hash.DefaultHasher.new();
     one_byte.write("a");
-    var state *const hash.DefaultHasher = &one_byte;
+    var state: *const hash.DefaultHasher = &one_byte;
     testing.expect_eq(u64(0xaf63dc4c8601ec8c), state.finish());
     testing.expect_eq(state.finish(), finish(state));
     one_byte.write("b");
@@ -21,12 +21,12 @@ test "default hasher follows 64-bit FNV-1a" {
     chunks.write(&[_]u8{98});
 
     var combined = hash.DefaultHasher.new();
-    var bytes []u8 = &[_]u8{97, 98};
+    var bytes: []u8 = &[_]u8{97, 98};
     combined.write(bytes);
     testing.expect_eq(chunks.finish(), combined.finish());
     testing.expect_eq(combined.finish(), state.finish());
 
-    var readonly []const u8 = "ab";
+    var readonly: []const u8 = "ab";
     var from_readonly = hash.DefaultHasher.new();
     from_readonly.write(readonly);
     from_readonly.write("");

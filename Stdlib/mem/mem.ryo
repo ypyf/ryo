@@ -1,8 +1,8 @@
 import { Result, Result.Ok, Result.Err } from "std/result";
 
 type Alloc effect {
-    alloc(size usize, alignment usize) *u8;
-    free(pointer *u8);
+    alloc(size: usize, alignment: usize) *u8;
+    free(pointer: *u8);
 }
 
 type AllocationError enum {
@@ -11,20 +11,20 @@ type AllocationError enum {
 
 type HeapAlloc struct {}
 
-private extern func ryo_alloc(size usize, alignment usize) *u8;
-private extern func ryo_release(pointer *u8);
-private extern func ryo_memmove_bytes(destination *u8, source *const u8, byte_count usize);
+private extern func ryo_alloc(size: usize, alignment: usize) *u8;
+private extern func ryo_release(pointer: *u8);
+private extern func ryo_memmove_bytes(destination: *u8, source: *const u8, byte_count: usize);
 
 effect Alloc for HeapAlloc {
-    func alloc(self HeapAlloc, size usize, alignment usize) *u8 {
+    func alloc(self: HeapAlloc, size: usize, alignment: usize) *u8 {
         return ryo_alloc(size, alignment);
     }
-    func free(self HeapAlloc, pointer *u8) {
+    func free(self: HeapAlloc, pointer: *u8) {
         ryo_release(pointer);
     }
 }
 
-private func checked_mul(a usize, b usize) Result[usize, ()] {
+private func checked_mul(a: usize, b: usize) Result[usize, ()] {
     if b == 0 {
         return Ok(0);
     }
@@ -34,7 +34,7 @@ private func checked_mul(a usize, b usize) Result[usize, ()] {
     return Ok(a * b);
 }
 
-func alloc[T](count usize) Result[[]T, AllocationError] uses [Alloc] {
+func alloc[T](count: usize) Result[[]T, AllocationError] uses [Alloc] {
     if count == 0 {
         return Ok(nil);
     }
@@ -52,7 +52,7 @@ func alloc[T](count usize) Result[[]T, AllocationError] uses [Alloc] {
     }
 }
 
-func free[T](items []T) uses [Alloc] {
+func free[T](items: []T) uses [Alloc] {
     if items.len == 0 {
         return;
     }
@@ -69,7 +69,7 @@ func free[T](items []T) uses [Alloc] {
 // referenced by pointers or slices. Both arguments must be valid slices; the
 // copied source prefix must be initialized and readable, the destination
 // prefix writable, and its byte size representable as `usize`.
-func copy[T](destination []T, source []const T) usize {
+func copy[T](destination: []T, source: []const T) usize {
     var count = destination.len;
     if source.len < count {
         count = source.len;

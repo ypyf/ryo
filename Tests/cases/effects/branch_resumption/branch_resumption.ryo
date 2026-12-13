@@ -1,8 +1,8 @@
 import "std/testing";
 type Ask effect { value() i64; }
-type Choice struct { should_resume bool }
+type Choice struct { should_resume: bool }
 effect Ask for Choice {
-    control value(choice Choice) {
+    control value(choice: Choice) {
         if choice.should_resume {
             return resume(5);
         }

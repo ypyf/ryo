@@ -1,4 +1,4 @@
-test "array qualification" { a := [1]i32{1}; var p *const [1]i32 = &a; var s []i32 = p; }
+test "array qualification" { a := [1]i32{1}; var p: *const [1]i32 = &a; var s: []i32 = p; }
 
 // RUN: test
 // EXIT: 1

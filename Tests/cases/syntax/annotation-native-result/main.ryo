@@ -1,0 +1,6 @@
+type Callback = extern "C" func(u8): u8;
+test {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "expected"

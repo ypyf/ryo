@@ -1,6 +1,6 @@
 type Handle unknown;
 type Wrapper Handle;
-test "incomplete newtype pointee" { var p *Wrapper = nil; *p; }
+test "incomplete newtype pointee" { var p: *Wrapper = nil; *p; }
 
 // RUN: test
 // EXIT: 1

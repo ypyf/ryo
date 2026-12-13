@@ -1,5 +1,5 @@
 type Erased = void;
-test "incomplete alias" { var value Erased; }
+test "incomplete alias" { var value: Erased; }
 
 // RUN: test
 // EXIT: 1

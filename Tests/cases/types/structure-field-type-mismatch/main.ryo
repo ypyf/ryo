@@ -1,4 +1,4 @@
-type Record struct { value i32 }
+type Record struct { value: i32 }
 
 test "structure field mismatch reports expected and actual types" {
     _ := Record{value: true};

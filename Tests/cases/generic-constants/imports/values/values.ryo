@@ -1,0 +1,1 @@
+const value[N: usize]: usize = N + 1;

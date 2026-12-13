@@ -50,6 +50,8 @@ bool BigInt::is_nonnegative() const { return value_->value >= 0; }
 
 std::string BigInt::decimal() const { return value_->value.get_str(10); }
 
+std::size_t BigInt::bit_width() const { return mpz_sizeinbase(value_->value.get_mpz_t(), 2); }
+
 std::optional<unsigned> BigInt::to_unsigned_bounded(unsigned limit) const
 {
     if (is_negative() || value_->value > limit)

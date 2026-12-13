@@ -1,5 +1,5 @@
 type Handle unknown;
-test "nominal pointee" { var p *i32 = nil; var q *Handle = p; }
+test "nominal pointee" { var p: *i32 = nil; var q: *Handle = p; }
 
 // RUN: test
 // EXIT: 1

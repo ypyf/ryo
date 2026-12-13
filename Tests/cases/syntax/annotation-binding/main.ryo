@@ -1,0 +1,6 @@
+var value u8 = 0;
+test {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "requires a type annotation"

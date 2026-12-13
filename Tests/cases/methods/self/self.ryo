@@ -1,11 +1,11 @@
 import "std/testing";
 
-type Box struct { value i32 }
+type Box struct { value: i32 }
 type Flag enum { No, Yes }
 func Box.make() Self { return Self{value: 42}; }
-func Box.copy(value Self) Self { return value; }
-func Box.read(self Self) i32 { return self.value; }
-func Flag.copy(value Self) Self { return value; }
+func Box.copy(value: Self) Self { return value; }
+func Box.read(self: Self) i32 { return self.value; }
+func Flag.copy(value: Self) Self { return value; }
 
 test "Self denotes the owner in ordinary structure and enum methods" {
     box := Box.copy(Box.make());

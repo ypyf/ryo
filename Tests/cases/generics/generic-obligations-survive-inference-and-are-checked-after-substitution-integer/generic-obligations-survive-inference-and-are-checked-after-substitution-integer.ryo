@@ -1,5 +1,5 @@
 
-func negate[T](value T) T { return -value; }
+func negate[T](value: T) T { return -value; }
 test "generic obligations survive inference and are checked after substitution integer" {
     negate(true);
 }

@@ -1,4 +1,4 @@
-test "tuple initializer arity must match" { var value (i32, bool) = (1,); }
+test "tuple initializer arity must match" { var value: (i32, bool) = (1,); }
 
 // RUN: test
 // EXIT: 1

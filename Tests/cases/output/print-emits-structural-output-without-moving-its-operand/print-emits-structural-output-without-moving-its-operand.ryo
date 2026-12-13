@@ -1,8 +1,8 @@
-type Inner struct { value i64 }
-type Outer struct { child Inner, label []const u8 }
+type Inner struct { value: i64 }
+type Outer struct { child: Inner, label: []const u8 }
 type Choice enum { Empty, Item(Inner) }
-func show[T](value T) { print(value); }
-func relay[T](value T) { show[T](value); }
+func show[T](value: T) { print(value); }
+func relay[T](value: T) { show[T](value); }
 test "print emits structural output without moving its operand" {
     outer := Outer{child: Inner{value: 7}, label: "a\nb"};
     print(true);

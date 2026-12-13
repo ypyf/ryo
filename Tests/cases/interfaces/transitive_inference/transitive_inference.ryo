@@ -6,19 +6,19 @@ type Holder struct {}
 type Witness[T] struct {}
 instance ReadAs[i32] for Source { func read() i32 { return 7; } }
 instance ReadAs[Source] for Holder { func read() Source { return Source{}; } }
-func chain[O, C: ReadAs[O], S: ReadAs[C]](value S) Witness[O] {
+func chain[O, C: ReadAs[O], S: ReadAs[C]](value: S) Witness[O] {
     return Witness[O]{};
 }
-func choose[O, C: ReadAs[O]](value O, source C) O { return value; }
+func choose[O, C: ReadAs[O]](value: O, source: C) O { return value; }
 test "interface constraints propagate through multiple generic parameters" {
     inferred := chain(Holder{});
-    var witness Witness[i32] = inferred;
+    var witness: Witness[i32] = inferred;
     testing.expect_eq(Witness[i32]{}, witness);
     number := choose(1, Source{});
-    var another i32 = number;
+    var another: i32 = number;
     testing.expect_eq(1, another);
 }
 
 instance Eq[Witness[T]] for Witness[T] {
-    func eq(self Self, other Self) bool { return true; }
+    func eq(self: Self, other: Self) bool { return true; }
 }

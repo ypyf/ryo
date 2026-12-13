@@ -33,7 +33,8 @@ void resolve_object_lifetimes(HIRProgram &program);
 class TypeChecker {
 public:
     explicit TypeChecker(const std::vector<SourceFile> &files, ModuleBindings imports = { },
-        bool test_mode = false, bool c_long_32 = false, bool c_char_unsigned = false);
+        bool test_mode = false, bool c_long_32 = false, bool c_char_unsigned = false,
+        ConstantEvaluationLimits constant_limits = { });
     [[nodiscard]] TypeCheckResult check(bool check_unsafe = false);
 
 private:
@@ -309,6 +310,38 @@ private:
     std::unordered_map<const VarDecl *, std::optional<ConstantExpression>> constant_values_;
     std::unordered_set<const VarDecl *> active_constants_;
 
+    struct ConstantFrameBinding {
+        std::optional<ConstantExpression> value;
+        TypeId type;
+    };
+    std::vector<std::unordered_map<std::string, ConstantFrameBinding>> constant_frames_;
+    bool executing_constant_ = false;
+    std::size_t constant_depth_ = 0;
+    std::size_t constant_work_ = 0;
+    std::size_t constant_memory_ = 0;
+    ConstantEvaluationLimits constant_limits_;
+    std::vector<std::pair<std::string, SourceSpan>> constant_trace_;
+    bool charge_constant_work(std::size_t amount, SourceSpan span);
+    bool charge_constant_value(const ConstantExpression &value, SourceSpan span);
+    bool charge_constant_operation(ScalarOperator operation, const ConstantExpression &left,
+        const ConstantExpression &right, SourceSpan span);
+    std::optional<ConstantExpression> convert_constant_value(
+        ConstantExpression value, const HIRType &target, SourceSpan span);
+    std::unordered_map<std::string, std::optional<ConstantExpression>> constant_instances_;
+    std::unordered_set<std::string> active_constant_instances_;
+    std::optional<ConstantExpression> apply_generic_constant(const VarRef &binding,
+        const Expr &application, std::size_t file,
+        const std::unordered_map<std::string, SymbolId> &parameters);
+    std::vector<VarRef> generic_constant_declarations_;
+    std::unordered_map<const VarDecl *, std::optional<ConstantExpression>> constant_contracts_;
+    std::unordered_set<const VarDecl *> active_constant_contracts_;
+    std::optional<ConstantExpression> generic_constant_contract(const VarRef &binding);
+    std::optional<ConstantExpression> evaluate_generic_constant(
+        const VarRef &binding, std::vector<GenericArgument> arguments, SourceSpan span);
+    ConstantExpression specialize_constant_application(const ConstantExpression &application);
+    std::optional<ConstantExpression> execute_constant_expression(const Expr &expression);
+    std::optional<ConstantExpression> execute_constant_block(const std::vector<StmtPtr> &body);
+
     std::optional<ConstantExpression> resolve_constant_syntax(const Expr &expression,
         std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters,
         bool type_query = true);
@@ -458,6 +491,7 @@ private:
     void record_type_constraint(HIRTypeConstraint::Kind kind, const HIRType &left,
         std::optional<HIRType> right = std::nullopt, SourceSpan span = { });
 
+    std::shared_ptr<const std::vector<SourceFile>> source_owner_;
     const std::vector<SourceFile> &files_;
     std::unordered_map<std::string, ModuleId> module_ids_;
     std::vector<ModuleId> file_modules_;

@@ -1,1 +1,1 @@
-type Item struct { y bool }
+type Item struct { y: bool }

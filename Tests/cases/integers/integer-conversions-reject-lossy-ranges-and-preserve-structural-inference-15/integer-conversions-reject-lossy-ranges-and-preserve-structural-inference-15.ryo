@@ -1,4 +1,4 @@
-type Box[T]struct{value T} func main(){var a Box[u8];var b Box[i32]=a;}
+type Box[T]struct{value: T} func main(){var a: Box[u8];var b: Box[i32]=a;}
 
 // RUN: compile
 // EXIT: 1

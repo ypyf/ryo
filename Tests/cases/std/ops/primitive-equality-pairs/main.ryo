@@ -1,7 +1,7 @@
 import { Eq } from "std/ops";
 import "std/testing";
 
-func check[L: Eq[R], R](left L, right R, different R) uses [testing.Failure] {
+func check[L: Eq[R], R](left: L, right: R, different: R) uses [testing.Failure] {
     testing.expect(Eq[R](L).eq(left, right));
     testing.expect(!Eq[R](L).eq(left, different));
     testing.expect(left == right);
@@ -36,8 +36,8 @@ test "same-type pointer Eq compares addresses" {
     value := 42;
     different := 43;
     mutable := &value;
-    var readonly *const i32 = mutable;
-    var other *const i32 = &different;
+    var readonly: *const i32 = mutable;
+    var other: *const i32 = &different;
     check(mutable, mutable, &different);
     check(readonly, readonly, other);
     testing.expect(Eq[*i32](*i32).eq(nil, nil));

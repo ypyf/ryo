@@ -1,4 +1,4 @@
-func count_neighbors(grid [8][8]bool, y i32, x i32) i32 {
+func count_neighbors(grid: [8][8]bool, y: i32, x: i32) i32 {
     count := 0;
     dy := -1;
     while dy <= 1 {
@@ -18,8 +18,8 @@ func count_neighbors(grid [8][8]bool, y i32, x i32) i32 {
     return count;
 }
 
-func next_generation(grid [8][8]bool) [8][8]bool {
-    var next [8][8]bool;
+func next_generation(grid: [8][8]bool) [8][8]bool {
+    var next: [8][8]bool;
     y := 0;
     while y < 8 {
         x := 0;
@@ -35,7 +35,7 @@ func next_generation(grid [8][8]bool) [8][8]bool {
     return next;
 }
 
-func show(grid [8][8]bool) {
+func show(grid: [8][8]bool) {
     row := 0;
     while row < 8 {
         print(grid[row]);
@@ -44,7 +44,7 @@ func show(grid [8][8]bool) {
 }
 
 func main() {
-    var grid [8][8]bool = [8][8]bool{
+    var grid: [8][8]bool = [8][8]bool{
         [8]bool{false, false, false, false, false, false, false, false},
         [8]bool{false, false, false, false, false, false, false, false},
         [8]bool{false, false, false, true, false, false, false, false},

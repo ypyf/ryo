@@ -1,0 +1,15 @@
+const recurse[N: usize]: usize = { if N == 0 { return 0; } return recurse[N - 1] + 1; };
+test { var value = recurse[20]; }
+// RUN: test --const-depth=4
+// EXIT: 1
+// STDERR-CONTAINS: "resource limit exceeded"
+// STDERR-CONTAINS: "note: while evaluating generic constant"
+// RUN: test --const-work=10
+// EXIT: 1
+// STDERR-CONTAINS: "computation budget exceeded"
+// RUN: test --const-instances=4
+// EXIT: 1
+// STDERR-CONTAINS: "resource limit exceeded"
+// RUN: test --const-memory=128
+// EXIT: 1
+// STDERR-CONTAINS: "memory budget exceeded"

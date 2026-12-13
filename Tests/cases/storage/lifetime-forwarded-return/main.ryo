@@ -1,4 +1,4 @@
-func identity(value *i32) *i32 { return value; }
+func identity(value: *i32) *i32 { return value; }
 func bad() *i32 { local := 1; return identity(&local); }
 test {}
 

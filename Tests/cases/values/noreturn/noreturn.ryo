@@ -21,7 +21,7 @@ type Stop effect {
 type Stopper struct {}
 
 effect Stop for Stopper {
-    func stop(self Stopper) noreturn {
+    func stop(self: Stopper) noreturn {
         terminate();
     }
 }
@@ -33,7 +33,7 @@ type Escape effect {
 type EscapeHandler struct {}
 
 effect Escape for EscapeHandler {
-    control exit(self EscapeHandler) {
+    control exit(self: EscapeHandler) {
         return 42;
     }
 }
@@ -44,21 +44,21 @@ type Terminates interface {
 
 type Exit struct {}
 
-func Exit.stop(self Exit) noreturn {
+func Exit.stop(self: Exit) noreturn {
     terminate();
 }
 
 instance Terminates for Exit {
-    func stop(self Exit) noreturn {
+    func stop(self: Exit) noreturn {
         terminate();
     }
 }
 
-func invoke[T: Terminates](value T) {
+func invoke[T: Terminates](value: T) {
     value.stop();
 }
 
 test "noreturn signatures and handler abandonment" {
-    var result i32 = Escape.exit() with EscapeHandler{};
+    var result: i32 = Escape.exit() with EscapeHandler{};
     testing.expect_eq(42, result);
 }

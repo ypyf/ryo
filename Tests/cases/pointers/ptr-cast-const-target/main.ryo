@@ -1,5 +1,5 @@
 test "ptr_cast const target is read-only" {
-    var value i32 = 1;
+    var value: i32 = 1;
     var readonly = ptr_cast[*const i32](&value);
     *readonly = 2;
 }

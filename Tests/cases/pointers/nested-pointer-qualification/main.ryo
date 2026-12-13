@@ -1,4 +1,4 @@
-test "nested pointer qualification" { n := 1; p := &n; var q **const i32 = &p; }
+test "nested pointer qualification" { n := 1; p := &n; var q: **const i32 = &p; }
 
 // RUN: test
 // EXIT: 1

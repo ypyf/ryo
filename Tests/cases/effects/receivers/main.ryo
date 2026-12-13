@@ -1,10 +1,10 @@
 import "std/testing";
 
 type Count effect { next() i64; }
-type Counter struct { value i64 }
+type Counter struct { value: i64 }
 type CounterPointer = *Counter;
 effect Count for Counter {
-    func next(state *Self) i64 {
+    func next(state: *Self) i64 {
         state.value += 1;
         return state.value;
     }
@@ -19,7 +19,7 @@ test "pointer receivers update installed locations and explicit pointers" {
     testing.expect_eq(12, counter.value);
     testing.expect_eq(13, Count.next() with &counter);
     testing.expect_eq(13, counter.value);
-    var pointer CounterPointer = &counter;
+    var pointer: CounterPointer = &counter;
     testing.expect_eq(14, Count.next() with pointer);
     testing.expect_eq(14, counter.value);
     testing.expect_eq(1, Count.next() with &Counter{value: 0});
@@ -28,9 +28,9 @@ test "pointer receivers update installed locations and explicit pointers" {
     testing.expect_eq(14, counter.value);
 }
 
-type Controlled struct { value i64 }
+type Controlled struct { value: i64 }
 effect Count for Controlled {
-    control next(state *Controlled) {
+    control next(state: *Controlled) {
         state.value += 1;
         result := resume(state.value);
         state.value += 10;
@@ -46,11 +46,11 @@ test "control pointer receivers retain their original storage across resume" {
 }
 
 type Read[T] effect { read() T; }
-type Box[T] struct { value T }
+type Box[T] struct { value: T }
 effect Read[T] for Box[T] {
-    func read(self *Self) T { return self.value; }
+    func read(self: *Self) T { return self.value; }
 }
-func read_box[T](box *Box[T]) T { return Read[T].read() with box; }
+func read_box[T](box: *Box[T]) T { return Read[T].read() with box; }
 
 test "generic owners retain identity with pointer receivers" {
     box := Box{value: 42};
@@ -62,12 +62,12 @@ test "generic owners retain identity with pointer receivers" {
 
 type Observe effect { initial() i64; }
 effect Observe for Counter {
-    func initial(self Counter) i64 { return self.value; }
+    func initial(self: Counter) i64 { return self.value; }
 }
 type Mixed effect { initial() i64; next() i64; }
 effect Mixed for Counter {
-    func initial(self Counter) i64 { return self.value; }
-    func next(self *Counter) i64 {
+    func initial(self: Counter) i64 { return self.value; }
+    func next(self: *Counter) i64 {
         self.value += 1;
         return self.value;
     }
@@ -89,20 +89,20 @@ test "value receivers snapshot values while pointer receivers retain locations" 
     testing.expect_eq(20, counter.value);
 }
 
-func next_index(index *usize) usize {
+func next_index(index: *usize) usize {
     old := *index;
     *index += 1;
     return old;
 }
 type Other struct {}
-func change(counter *Counter) Other {
+func change(counter: *Counter) Other {
     counter.value = 30;
     return Other{};
 }
 
 test "handler locations are evaluated once and snapshots precede later entries" {
     counters := [2]Counter{Counter{value: 1}, Counter{value: 10}};
-    var index usize = 0;
+    var index: usize = 0;
     {
         testing.expect_eq(1, Observe.initial());
         testing.expect_eq(31, Count.next());
@@ -113,9 +113,9 @@ test "handler locations are evaluated once and snapshots precede later entries" 
     testing.expect_eq(10, counters[1].value);
 }
 
-type Forward struct { calls i64 }
+type Forward struct { calls: i64 }
 effect Count for Forward {
-    control next(self *Forward) uses [Count] {
+    control next(self: *Forward) uses [Count] {
         self.calls += 1;
         return resume(Count.next() + 10);
     }
@@ -130,9 +130,9 @@ test "pointer receivers preserve masking and forwarding to outer bindings" {
     testing.expect_eq(1, inner.calls);
 }
 
-type AbortCounter struct { calls i64 }
+type AbortCounter struct { calls: i64 }
 effect Count for AbortCounter {
-    control next(self *Self) {
+    control next(self: *Self) {
         self.calls += 1;
         return 40;
     }
@@ -145,9 +145,9 @@ test "abandonment preserves mutations through pointer receivers" {
     testing.expect_eq(1, counter.calls);
 }
 
-func expect_bytes(expected []const u8, actual []const u8) uses [testing.Failure] {
+func expect_bytes(expected: []const u8, actual: []const u8) uses [testing.Failure] {
     testing.expect_eq(expected.len, actual.len);
-    var index usize = 0;
+    var index: usize = 0;
     while index < expected.len {
         testing.expect_eq(expected[index], actual[index]);
         index += 1;

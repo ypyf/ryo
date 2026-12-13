@@ -1,7 +1,7 @@
 
 type Marker[T] interface {}
 type Source struct {}
-func retain[T, C: Marker[T]](value C) C { return value; }
+func retain[T, C: Marker[T]](value: C) C { return value; }
 test "interface signatures infer only determined generic arguments 2" { print(retain(Source{})); }
 
 // RUN: test

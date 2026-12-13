@@ -1,7 +1,7 @@
 import "data" as d;
 
-func missing(value d.Missing) {}
-func wrong_kind(value d.number) {}
+func missing(value: d.Missing) {}
+func wrong_kind(value: d.number) {}
 
 // PROJECT: .
 // RUN: test

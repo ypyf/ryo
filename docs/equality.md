@@ -9,7 +9,7 @@ This specification defines `==`, `!=`, and their integration with the standard
 
 ```ryo
 type Eq[Rhs] interface {
-    eq(self, other Rhs) bool;
+    eq(self, other: Rhs) bool;
 }
 ```
 
@@ -38,15 +38,15 @@ because it does not implement `eq`.
 ```ryo
 import { Eq } from "std/ops";
 
-type Point struct { x i32, y i32 }
+type Point struct { x: i32, y: i32 }
 
 instance Eq[Point] for Point {
-    func eq(self Self, other Point) bool {
+    func eq(self: Self, other: Point) bool {
         return self.x == other.x && self.y == other.y;
     }
 }
 
-func same(left Point, right Point) bool {
+func same(left: Point, right: Point) bool {
     return left == right;
 }
 ```
@@ -156,11 +156,11 @@ protocol introduces no runtime dictionary or method table.
 ```ryo
 import { Eq } from "std/ops";
 
-func equal[T: Eq[T]](left T, right T) bool {
+func equal[T: Eq[T]](left: T, right: T) bool {
     return left == right;
 }
 
-func equal_pair[L: Eq[R], R](left L, right R) bool {
+func equal_pair[L: Eq[R], R](left: L, right: R) bool {
     return left == right;
 }
 ```

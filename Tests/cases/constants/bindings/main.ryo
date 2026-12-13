@@ -6,23 +6,23 @@ const wide = 18446744073709551616;
 const text = "hello" + " world";
 const truth = wide > 1 && text == "hello world";
 
-func identity[T](value T) T { return value; }
+func identity[T](value: T) T { return value; }
 func array[N: usize, B: bool]() usize {
     const length = N + 1;
     const selected = B && truth;
-    var values [length]u8;
+    var values: [length]u8;
     if selected { return values.len; }
     return 0;
 }
-func size[T](value T) usize {
+func size[T](value: T) usize {
     const width = sizeof(T);
     return width;
 }
 
 test "const bindings preserve categories and types" {
     const a = later;
-    var small u8 = a;
-    var large i64 = a;
+    var small: u8 = a;
+    var large: i64 = a;
     testing.expect_eq(101, small);
     testing.expect_eq(101, large);
     testing.expect_eq(4, size(identity(a)));
@@ -32,7 +32,7 @@ test "const bindings preserve categories and types" {
     testing.expect_eq(1, size(identity(wrapped)));
     const converted = u8(256);
     testing.expect_eq(0, converted);
-    const typed_again u64 = small_constant;
+    const typed_again: u64 = small_constant;
     testing.expect_eq(100, typed_again);
     const large_exact = wide + 1;
     testing.expect(large_exact > wide);
@@ -64,15 +64,15 @@ test "local const bindings have lexical scope" {
 
 type Flag = bool;
 type Text = []const u8;
-const enabled Flag = true;
-const prefix Text = "hello";
+const enabled: Flag = true;
+const prefix: Text = "hello";
 const array_length = make_array().len;
 type Bytes = [array_length]u8;
 const literal_length = [_]u8{1, 2, 3}.len;
 type ThreeBytes = [literal_length]u8;
 
 func make_array() [3]u8 { panic(); }
-func runtime_array(calls *i32) [3]u8 {
+func runtime_array(calls: *i32) [3]u8 {
     *calls += 1;
     return [3]u8{1, 2, 3};
 }
@@ -94,15 +94,15 @@ type Read effect { number() i64; }
 type Base struct {}
 type Adjust struct {}
 effect Read for Base {
-    func number(self Base) i64 {
+    func number(self: Base) i64 {
         const base = first;
         return base;
     }
 }
 effect Read for Adjust {
-    control number(self Adjust) {
+    control number(self: Adjust) {
         const delta = later - first;
-        const suffix []const u8 = "a" + "b";
+        const suffix: []const u8 = "a" + "b";
         expect_bytes("ab", suffix);
         return resume(Read.number() + delta);
     }
@@ -113,9 +113,9 @@ test "const bindings in handler dispatch bodies" {
     testing.expect_eq(102, ((Read.number() with Adjust{}) with Adjust{}) with Base{});
 }
 
-func expect_bytes(expected []const u8, actual []const u8) uses [testing.Failure] {
+func expect_bytes(expected: []const u8, actual: []const u8) uses [testing.Failure] {
     testing.expect_eq(expected.len, actual.len);
-    var index usize = 0;
+    var index: usize = 0;
     while index < expected.len {
         testing.expect_eq(expected[index], actual[index]);
         index += 1;

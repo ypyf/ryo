@@ -1,4 +1,4 @@
-test "reverse erasure" { var p *void = nil; var q *i32 = p; }
+test "reverse erasure" { var p: *void = nil; var q: *i32 = p; }
 
 // RUN: test
 // EXIT: 1

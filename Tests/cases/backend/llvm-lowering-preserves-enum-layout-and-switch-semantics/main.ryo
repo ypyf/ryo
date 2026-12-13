@@ -1,5 +1,5 @@
 type Choice enum { Number(i64), Empty }
-func inspect(value Choice) i64 {
+func inspect(value: Choice) i64 {
     switch value {
     case Choice.Number(number):
         return number;

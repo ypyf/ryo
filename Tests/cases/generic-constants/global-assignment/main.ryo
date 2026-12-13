@@ -1,0 +1,6 @@
+var state = 0;
+const bad[N: usize]: usize = { state = 1; return N; };
+test { var x = bad[0]; }
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "mutable local variable"

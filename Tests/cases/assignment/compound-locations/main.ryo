@@ -1,12 +1,12 @@
 import "std/testing";
-type Box struct { value i64, }
-func locate(value *i64, count *i64) *i64 { *count += 1; return value; }
-func index(count *i64) usize { *count += 1; return 0; }
-func change(value *i64) i64 { *value = 100; return 3; }
-func replace(view *[]i64, replacement []i64) i64 { *view = replacement; return 3; }
+type Box struct { value: i64, }
+func locate(value: *i64, count: *i64) *i64 { *count += 1; return value; }
+func index(count: *i64) usize { *count += 1; return 0; }
+func change(value: *i64) i64 { *value = 100; return 3; }
+func replace(view: *[]i64, replacement: []i64) i64 { *view = replacement; return 3; }
 test "compound assignment evaluates its location and reads its value once" {
-    var count i64 = 0;
-    var value i64 = 10;
+    var count: i64 = 0;
+    var value: i64 = 10;
     *locate(&value, &count) += change(&value);
     testing.expect_eq(13, value);
     testing.expect_eq(1, count);

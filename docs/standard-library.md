@@ -48,7 +48,7 @@ separate type with another name, but that type is not the standard `Option`.
 This module exports `String`, a byte string with explicitly allocated storage:
 
 ```ryo
-type String struct { private storage vec.Vec[u8] }
+type String struct { private storage: vec.Vec[u8] }
 
 type StringError enum {
     AllocationOverflow,
@@ -58,25 +58,25 @@ type StringError enum {
 }
 
 func String.empty() Self;
-func String.from_slice(bytes []const u8) result.Result[Self, StringError] uses [mem.Alloc];
-func String.clone(self Self) result.Result[Self, StringError] uses [mem.Alloc];
-func String.drop(self *Self) uses [mem.Alloc];
-func String.as_bytes(self Self) []const u8;
-func String.len(self Self) usize;
-func String.is_empty(self Self) bool;
-func String.byte_at(self Self, index usize) option.Option[u8];
-func String.append(self *Self, suffix []const u8) result.Result[(), StringError] uses [mem.Alloc];
-func String.clear(self *Self);
-func String.starts_with(self Self, prefix Self) bool;
-func String.ends_with(self Self, suffix Self) bool;
-func String.index_of(self Self, needle Self) option.Option[usize];
-func String.contains(self Self, needle Self) bool;
-func String.substring(self Self, start usize, end usize) result.Result[Self, StringError] uses [mem.Alloc];
-func String.strip_prefix(self Self, prefix Self) result.Result[Self, StringError] uses [mem.Alloc];
-func String.strip_suffix(self Self, suffix Self) result.Result[Self, StringError] uses [mem.Alloc];
-func String.compare(self Self, other Self) i32;
-func String.is_ascii(self Self) bool;
-func String.chars(self Self) result.Result[[]u32, StringError] uses [mem.Alloc];
+func String.from_slice(bytes: []const u8) result.Result[Self, StringError] uses [mem.Alloc];
+func String.clone(self: Self) result.Result[Self, StringError] uses [mem.Alloc];
+func String.drop(self: *Self) uses [mem.Alloc];
+func String.as_bytes(self: Self) []const u8;
+func String.len(self: Self) usize;
+func String.is_empty(self: Self) bool;
+func String.byte_at(self: Self, index: usize) option.Option[u8];
+func String.append(self: *Self, suffix: []const u8) result.Result[(), StringError] uses [mem.Alloc];
+func String.clear(self: *Self);
+func String.starts_with(self: Self, prefix: Self) bool;
+func String.ends_with(self: Self, suffix: Self) bool;
+func String.index_of(self: Self, needle: Self) option.Option[usize];
+func String.contains(self: Self, needle: Self) bool;
+func String.substring(self: Self, start: usize, end: usize) result.Result[Self, StringError] uses [mem.Alloc];
+func String.strip_prefix(self: Self, prefix: Self) result.Result[Self, StringError] uses [mem.Alloc];
+func String.strip_suffix(self: Self, suffix: Self) result.Result[Self, StringError] uses [mem.Alloc];
+func String.compare(self: Self, other: Self) i32;
+func String.is_ascii(self: Self) bool;
+func String.chars(self: Self) result.Result[[]u32, StringError] uses [mem.Alloc];
 ```
 
 `String.empty()` creates an empty string without allocating. `from_slice`
@@ -151,26 +151,26 @@ This module exports `Vec[T]`:
 
 ```ryo
 type Vec[T] struct {
-    private data *T,
-    private length usize,
-    private cap usize,
+    private data: *T,
+    private length: usize,
+    private cap: usize,
 }
 
 func Vec.new() Self;
-func Vec.from_slice(items []const T) result.Result[Self, mem.AllocationError] uses [mem.Alloc];
-func Vec.len(self Self) usize;
-func Vec.capacity(self Self) usize;
-func Vec.is_empty(self Self) bool;
-func Vec.as_slice(self Self) []const T;
-func Vec.as_mut_slice(self *Self) []T;
-func Vec.reserve(self *Self, additional usize) result.Result[(), mem.AllocationError] uses [mem.Alloc];
-func Vec.append(self *Self, items []const T) result.Result[(), mem.AllocationError] uses [mem.Alloc];
-func Vec.push(self *Self, value T) result.Result[(), mem.AllocationError] uses [mem.Alloc];
-func Vec.pop(self *Self) option.Option[T];
-func Vec.truncate(self *Self, new_len usize);
-func Vec.clear(self *Self);
-func Vec.clone(self Self) result.Result[Self, mem.AllocationError] uses [mem.Alloc];
-func Vec.drop(self *Self) uses [mem.Alloc];
+func Vec.from_slice(items: []const T) result.Result[Self, mem.AllocationError] uses [mem.Alloc];
+func Vec.len(self: Self) usize;
+func Vec.capacity(self: Self) usize;
+func Vec.is_empty(self: Self) bool;
+func Vec.as_slice(self: Self) []const T;
+func Vec.as_mut_slice(self: *Self) []T;
+func Vec.reserve(self: *Self, additional: usize) result.Result[(), mem.AllocationError] uses [mem.Alloc];
+func Vec.append(self: *Self, items: []const T) result.Result[(), mem.AllocationError] uses [mem.Alloc];
+func Vec.push(self: *Self, value: T) result.Result[(), mem.AllocationError] uses [mem.Alloc];
+func Vec.pop(self: *Self) option.Option[T];
+func Vec.truncate(self: *Self, new_len: usize);
+func Vec.clear(self: *Self);
+func Vec.clone(self: Self) result.Result[Self, mem.AllocationError] uses [mem.Alloc];
+func Vec.drop(self: *Self) uses [mem.Alloc];
 ```
 
 `Vec[T]` owns a manually managed allocation described by `ptr`, `len`, and
@@ -224,14 +224,14 @@ This module exports the `Hash` and `Hasher` interfaces and the concrete
 ```ryo
 type Hasher interface {
     finish(*const self) u64;
-    write(*self, bytes []const u8);
+    write(*self, bytes: []const u8);
 }
 
 type Hash interface {
-    hash[H: Hasher](self, state *H);
+    hash[H: Hasher](self, state: *H);
 }
 
-type DefaultHasher struct { private state u64 }
+type DefaultHasher struct { private state: u64 }
 func DefaultHasher.new() Self;
 ```
 
@@ -270,12 +270,12 @@ type Random effect {
     next_u64() u64;
 }
 
-type SplitMix64 struct { state u64 }
-func SplitMix64.new(seed u64) Self;
+type SplitMix64 struct { state: u64 }
+func SplitMix64.new(seed: u64) Self;
 
 func random_bool() bool uses [Random];
 func random_u32() u32 uses [Random];
-func random_bounded(upper_bound u64) u64 uses [Random];
+func random_bounded(upper_bound: u64) u64 uses [Random];
 ```
 
 `SplitMix64.new(seed)` initializes `state` to the supplied seed. Every `u64`
@@ -309,10 +309,10 @@ tests. Cryptographic randomness requires a separate secure random source.
 This module provides wall-clock Unix timestamps:
 
 ```ryo
-type Timestamp struct { private nanos i64 }
+type Timestamp struct { private nanos: i64 }
 
-func Timestamp.from_unix_nanos(nanos i64) Self uses [];
-func Timestamp.unix_nanos(self Self) i64 uses [];
+func Timestamp.from_unix_nanos(nanos: i64) Self uses [];
+func Timestamp.unix_nanos(self: Self) i64 uses [];
 
 type WallClock effect {
     now() Timestamp;
@@ -367,17 +367,17 @@ functions:
 
 ```ryo
 type Alloc effect {
-    alloc(size usize, alignment usize) *u8;
-    free(pointer *u8);
+    alloc(size: usize, alignment: usize) *u8;
+    free(pointer: *u8);
 }
 
 type AllocationError enum {
     Overflow,
 }
 
-func alloc[T](count usize) result.Result[[]T, AllocationError] uses [Alloc];
-func free[T](items []T) uses [Alloc];
-func copy[T](destination []T, source []const T) usize;
+func alloc[T](count: usize) result.Result[[]T, AllocationError] uses [Alloc];
+func free[T](items: []T) uses [Alloc];
+func copy[T](destination: []T, source: []const T) usize;
 ```
 
 `copy` transfers the common prefix of the source and destination slices and
@@ -406,8 +406,8 @@ type Failure effect {
     fail();
 }
 
-func expect(condition bool) uses [Failure];
-func expect_eq[E: Eq[T], T](expected E, actual T) uses [Failure];
+func expect(condition: bool) uses [Failure];
+func expect_eq[E: Eq[T], T](expected: E, actual: T) uses [Failure];
 ```
 
 Assertion behavior, equality requirements, failure metadata, and runner

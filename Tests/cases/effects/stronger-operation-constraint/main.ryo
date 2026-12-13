@@ -1,7 +1,7 @@
 type I interface {}
-type E effect { use[T](value T) T; }
+type E effect { use[T](value: T) T; }
 type H struct {}
-effect E for H { func use[T:I](self H, value T) T { return value; } }
+effect E for H { func use[T:I](self: H, value: T) T { return value; } }
 func main() {}
 // RUN: build
 // EXIT: 1

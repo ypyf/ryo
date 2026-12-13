@@ -1,5 +1,5 @@
 import "other";
-extern func native(value *u8);
+extern func native(value: *u8);
 test "main" {
     native(nil);
     other.native(other.Large{x: 1, y: 2, z: 3});

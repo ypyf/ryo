@@ -1,8 +1,8 @@
 type Bytes = []const u8;
-type Box struct { bytes Bytes }
+type Box struct { bytes: Bytes }
 test "byte formatting applies to slice storage" {
     data := [3]u8{65, 0, 10};
-    var bytes []const u8 = &data;
+    var bytes: []const u8 = &data;
     print(bytes);
     print(Box{bytes: bytes});
     data[0] = 66;

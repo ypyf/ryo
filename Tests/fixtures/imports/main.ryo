@@ -1,1 +1,1 @@
-import "selected"; func read(value selected.Item) i64 { return value.x; } func main() {}
+import "selected"; func read(value: selected.Item) i64 { return value.x; } func main() {}

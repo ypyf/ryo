@@ -1,14 +1,14 @@
 import "std/testing";
 
-type Large struct { items [8]i64, pointer *i64, view []i64 }
-type Transform effect { apply(value Large) Large; }
-type Transformer struct { saved Large }
+type Large struct { items: [8]i64, pointer: *i64, view: []i64 }
+type Transform effect { apply(value: Large) Large; }
+type Transformer struct { saved: Large }
 
-func make(pointer *i64, view []i64) Large {
+func make(pointer: *i64, view: []i64) Large {
     return Large{items: [8]i64{1, 2, 3, 4, 5, 6, 7, 8}, pointer: pointer, view: view};
 }
 effect Transform for Transformer {
-    control apply(self Self, value Large) {
+    control apply(self: Self, value: Large) {
         self.saved.items[0] += 1;
         value.items[0] += self.saved.items[0];
         result := resume(value);

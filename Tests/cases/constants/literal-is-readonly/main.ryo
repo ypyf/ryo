@@ -1,4 +1,4 @@
-test "immutable literal" { var bytes []u8 = "abc"; }
+test "immutable literal" { var bytes: []u8 = "abc"; }
 
 // RUN: test
 // EXIT: 1

@@ -1,0 +1,6 @@
+const bad[N: usize]: usize = bad[N + 1];
+test { var x = bad[0]; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "evaluation resource limit exceeded"

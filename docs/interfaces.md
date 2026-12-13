@@ -59,11 +59,11 @@ interface generic.
 type Readable interface {
     read(*const self) i32;
 }
-type Cell struct { value i32 }
+type Cell struct { value: i32 }
 instance Readable for Cell {
-    func read(self *const Self) i32 { return self.value; }
+    func read(self: *const Self) i32 { return self.value; }
 }
-func read[T: Readable](value *const T) i32 {
+func read[T: Readable](value: *const T) i32 {
     return value.read();
 }
 ```
@@ -106,15 +106,15 @@ type Readable interface {
 }
 
 type Writable interface {
-    Write(*self, value []const u8);
+    Write(*self, value: []const u8);
 }
 
 type Formattable interface {
-    Format(self, parts ...[]const u8) []const u8;
+    Format(self, parts: ...[]const u8) []const u8;
 }
 
 type Equal[Rhs] interface {
-    Equal(self, other Rhs) bool;
+    Equal(self, other: Rhs) bool;
 }
 
 type Equality[T] = Equal[T];
@@ -129,14 +129,14 @@ type ReadWrite interface {
 }
 
 type ExplicitReadable[T] interface {
-    Read(value *T) []const u8;
+    Read(value: *T) []const u8;
 }
 
-func equal[T: Equal[T]](left T, right T) bool {
+func equal[T: Equal[T]](left: T, right: T) bool {
     return left.Equal(right);
 }
 
-func equal_alias[T: Equality[T]](left T, right T) bool {
+func equal_alias[T: Equality[T]](left: T, right: T) bool {
     return left.Equal(right);
 }
 ```
@@ -174,8 +174,8 @@ type B[T: A[T]] interface {}
 // Invalid: every participating constraint is in the same cycle, and it
 // contributes no method requirement.
 
-type C[T: D[T]] interface { Foo(self T); }
-type D[T: C[T]] interface { Bar(self T); }
+type C[T: D[T]] interface { Foo(self: T); }
+type D[T: C[T]] interface { Bar(self: T); }
 // Valid: the cycle contributes the Foo and Bar method requirements.
 ```
 
@@ -195,7 +195,7 @@ Ryo has two method owner forms. A **Type-owned method** uses a resolved named
 type declaration as its owner:
 
 ```ryo
-func Box.read(self *Box) i32 { return self.value; }
+func Box.read(self: *Box) i32 { return self.value; }
 ```
 
 An **Interface-instance method** uses a resolved interface declaration and a
@@ -207,7 +207,7 @@ type Hashable interface {
 }
 
 instance Hashable for i32 {
-    func hash(self i32) u64 { return u64(self); }
+    func hash(self: i32) u64 { return u64(self); }
 }
 ```
 
@@ -269,7 +269,7 @@ using the ordinary generic parameter rules:
 
 ```ryo
 instance[T: Eq[T], N: usize] Eq[[N]T] for [N]T {
-    func eq(self Self, other Self) bool {
+    func eq(self: Self, other: Self) bool {
         index := usize(0);
         while index < N {
             if self[index] != other[index] { return false; }
@@ -290,7 +290,7 @@ header's interface arguments: `instance Eq[Self] for T` is equivalent to
 `instance Eq[T] for T`.
 
 For a parameterized Type-owned owner `Box[T]`, write a declaration as
-`func Box.get(self Box[T]) T`. The owner's type and constant parameters are
+`func Box.get(self: Box[T]) T`. The owner's type and constant parameters are
 available by name in the method signature and body; do not repeat them after
 `Box`. A call to `Box[i64].get(...)` substitutes `i64` for `T`, while a value
 call obtains the same substitution from the base type. Concrete owner
@@ -330,18 +330,18 @@ closure. Declaring an instance creates only its own interface-and-target pair.
 
 ```ryo
 type Readable interface { read(self) i32; }
-type ReadWrite interface { Readable; write(*self, value i32); }
-type Buffer struct { value i32 }
+type ReadWrite interface { Readable; write(*self, value: i32); }
+type Buffer struct { value: i32 }
 
 instance Readable for Buffer {
-    func read(self Self) i32 { return self.value; }
+    func read(self: Self) i32 { return self.value; }
 }
 instance ReadWrite for Buffer {
-    func write(self *Self, value i32) { self.value = value; }
+    func write(self: *Self, value: i32) { self.value = value; }
 }
 
-func read[T: Readable](value T) i32 { return value.read(); }
-func inspect[T: ReadWrite](value T) i32 { return read(value); }
+func read[T: Readable](value: T) i32 { return value.read(); }
+func inspect[T: ReadWrite](value: T) i32 { return read(value); }
 ```
 
 A bound `T: ReadWrite` entails `T: Readable`. This implication permits generic

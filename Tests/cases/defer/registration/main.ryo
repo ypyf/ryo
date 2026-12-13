@@ -2,11 +2,11 @@
 // STDOUT-EXACT: "123124"
 // RUN: run --opt-level=3
 // STDOUT-EXACT: "123124"
-func argument(x i64) i64 { print(x); return x; }
-func combine(a i64, b i64) { print(a * 10 + b); }
-func change(value *i64) { *value = 99; }
+func argument(x: i64) i64 { print(x); return x; }
+func combine(a: i64, b: i64) { print(a * 10 + b); }
+func change(value: *i64) { *value = 99; }
 func result() i64 {
-    var value i64 = 4;
+    var value: i64 = 4;
     defer change(&value);
     return value;
 }

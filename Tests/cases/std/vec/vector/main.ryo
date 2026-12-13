@@ -6,14 +6,14 @@ import { Result, Result.Ok, Result.Err } from "std/result";
 
 type Marker struct {}
 
-func unwrap[T](value Result[T, mem.AllocationError]) T {
+func unwrap[T](value: Result[T, mem.AllocationError]) T {
     switch value {
     case Ok(item): return item;
     case Err(_): panic();
     }
 }
 
-func expect_overflow[T](value Result[T, mem.AllocationError]) {
+func expect_overflow[T](value: Result[T, mem.AllocationError]) {
     switch value {
     case Ok(_): testing.expect(false);
     case Err(error):
@@ -68,7 +68,7 @@ test "Vec append handles source aliasing during growth" {
         unwrap(values.append(source));
         testing.expect_eq(6, values.len());
         expected := [6]i32{4, 5, 6, 4, 5, 6};
-        var index usize = 0;
+        var index: usize = 0;
         while index < expected.len {
             testing.expect_eq(expected[index], values.as_slice()[index]);
             index += 1;
@@ -94,7 +94,7 @@ test "Vec append handles source aliasing within reserved capacity" {
         unwrap(values.append(values.as_slice()));
         testing.expect(values.as_slice().ptr == pointer);
         expected := [6]i32{7, 8, 9, 7, 8, 9};
-        var index usize = 0;
+        var index: usize = 0;
         while index < expected.len {
             testing.expect_eq(expected[index], values.as_slice()[index]);
             index += 1;

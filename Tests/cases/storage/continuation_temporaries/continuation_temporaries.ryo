@@ -1,12 +1,12 @@
 import "std/testing";
-type Cell struct { value i64 }
+type Cell struct { value: i64 }
 type Tick effect { step(); }
 type Clock struct {}
 effect Tick for Clock {
-    control step(self Clock) { return resume(); }
+    control step(self: Clock) { return resume(); }
 }
 func exercise() uses [Tick, testing.Failure] {
-    var i i64 = 0;
+    var i: i64 = 0;
     while i < 3 {
         p := &Cell{value: i};
         copy := p;

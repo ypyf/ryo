@@ -10,9 +10,9 @@ they are currently keywords that form Boolean literals, not user-definable
 primitive names.
 
 ```ryo
-var count i32 = 0;
-var enabled bool = false;
-var byte u8 = 0;
+var count: i32 = 0;
+var enabled: bool = false;
+var byte: u8 = 0;
 ```
 
 Primitive type names use the ordinary named-type syntax. Primitive literals use
@@ -125,10 +125,10 @@ For example:
 
 | Expression | Result |
 | --- | --- |
-| `var a u8 = 10; var b = a + 2` | Legal; `b` has type `u8` |
-| `var a i32 = 10; var b = a + 2` | Legal; `b` has type `i32` |
-| `var a i32 = 10; var b u8 = a + 2` | Compile-time error; the `i32` result cannot implicitly narrow to `u8` |
-| `var a u8 = 10; var b i32 = 20; var c = a + b` | Legal; `c` has type `i32` and value `30` |
+| `var a: u8 = 10; var b = a + 2` | Legal; `b` has type `u8` |
+| `var a: i32 = 10; var b = a + 2` | Legal; `b` has type `i32` |
+| `var a: i32 = 10; var b: u8 = a + 2` | Compile-time error; the `i32` result cannot implicitly narrow to `u8` |
+| `var a: u8 = 10; var b: i32 = 20; var c = a + b` | Legal; `c` has type `i32` and value `30` |
 
 An explicit conversion from an integer primitive of width `M` to an integer
 primitive of width `N` converts the source bit pattern to the target width.
@@ -191,7 +191,7 @@ and the core primitive identity remains unchanged.
 
 ```ryo
 type i32 struct {
-    value bool
+    value: bool
 }
 ```
 

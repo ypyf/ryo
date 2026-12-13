@@ -1,4 +1,4 @@
-test "incomplete value" { var value void; }
+test "incomplete value" { var value: void; }
 
 // RUN: test
 // EXIT: 1

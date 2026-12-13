@@ -1,13 +1,13 @@
 type FloatPair struct {
-    narrow f32,
-    wide f128,
+    narrow: f32,
+    wide: f128,
 }
 
-func divide_f64(left f64, right f64) f64 {
+func divide_f64(left: f64, right: f64) f64 {
     return left / right;
 }
 
-func divide_f128(left f128, right f128) f128 {
+func divide_f128(left: f128, right: f128) f128 {
     return left / right;
 }
 

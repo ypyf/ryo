@@ -2,20 +2,20 @@ import "std/testing";
 
 type Read interface {
     get(*const self) i32;
-    add(*const self, amount i32,) i32;
-    explicit(self *const Self) i32;
+    add(*const self, amount: i32,) i32;
+    explicit(self: *const Self) i32;
 }
-type Cell struct { value i32 }
+type Cell struct { value: i32 }
 instance Read for Cell {
-    func get(self *const Self) i32 { return self.value; }
-    func add(self *const Self, amount i32) i32 { return self.value + amount; }
-    func explicit(self *const Self) i32 { return self.value; }
+    func get(self: *const Self) i32 { return self.value; }
+    func add(self: *const Self, amount: i32) i32 { return self.value + amount; }
+    func explicit(self: *const Self) i32 { return self.value; }
 }
-func read[T: Read](value *const T) i32 { return value.get(); }
+func read[T: Read](value: *const T) i32 { return value.get(); }
 
 test "readonly receiver shorthand follows ordinary interface calls" {
     cell := Cell{value: 40};
-    var readonly *const Cell = &cell;
+    var readonly: *const Cell = &cell;
     testing.expect_eq(40, cell.get());
     testing.expect_eq(40, (&cell).get());
     testing.expect_eq(40, readonly.get());
@@ -30,14 +30,14 @@ test "readonly receiver shorthand follows ordinary interface calls" {
 }
 
 type ReadValue[T] interface { get(*const self,) T; }
-type Box[T] struct { value T }
+type Box[T] struct { value: T }
 instance ReadValue[T] for Box[T] {
-    func get(self *const Self) T { return self.value; }
+    func get(self: *const Self) T { return self.value; }
 }
-func read_value[T, R: ReadValue[T]](value *const R) T { return value.get(); }
+func read_value[T, R: ReadValue[T]](value: *const R) T { return value.get(); }
 test "readonly receiver shorthand preserves generic Self substitution" {
     box := Box{value: true};
-    var readonly *const Box[bool] = &box;
+    var readonly: *const Box[bool] = &box;
     testing.expect(readonly.get());
     testing.expect(read_value[bool, Box[bool]](readonly));
 }

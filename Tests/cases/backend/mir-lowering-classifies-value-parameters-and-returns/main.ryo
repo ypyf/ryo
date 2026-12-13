@@ -1,7 +1,7 @@
-type Big struct { a i64, b i64, c i64 }
-func consume(value Big) i64 { return value.a ;}
+type Big struct { a: i64, b: i64, c: i64 }
+func consume(value: Big) i64 { return value.a ;}
 func make() Big { return Big{a: 1, b: 2, c: 3}; }
-func transform(value Big) Big { return value ;}
+func transform(value: Big) Big { return value ;}
 
 test "mir lowering classifies value parameters and returns" {
     item := make();

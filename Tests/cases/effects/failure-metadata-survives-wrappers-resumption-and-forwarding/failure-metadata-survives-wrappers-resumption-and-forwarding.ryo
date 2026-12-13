@@ -1,11 +1,11 @@
 import "std/testing";
 type Recover struct {}
 effect testing.Failure for Recover {
-    control fail(self Recover) { resume(); }
+    control fail(self: Recover) { resume(); }
 }
 type Forward struct {}
 effect testing.Failure for Forward {
-    control fail(self Forward) uses [testing.Failure] { testing.Failure.fail(); }
+    control fail(self: Forward) uses [testing.Failure] { testing.Failure.fail(); }
 }
 func inner() uses [testing.Failure] {
     testing.expect(false) with Recover{};

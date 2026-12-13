@@ -1,4 +1,4 @@
-func invalid(value void) {}
+func invalid(value: void) {}
 
 // RUN: test
 // EXIT: 1

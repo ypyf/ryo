@@ -219,7 +219,7 @@ Use `{ ... }` as an expression when a unique expected nominal or anonymous
 structure type is available:
 
 ```ryo
-const RED Color = {r: 230, g: 41, b: 55, a: 255};
+const RED: Color = {r: 230, g: 41, b: 55, a: 255};
 ```
 
 Expected types may also come from checked function parameters, return types,
@@ -446,7 +446,7 @@ and every parameter must be uniquely determined. An explicit argument list
 supplies the complete ordered list and is checked against the same signature
 requirements. Partial explicit argument lists are not defined.
 
-For example, given `func copy[T](destination []T, source []const T) usize`,
+For example, given `func copy[T](destination: []T, source: []const T) usize`,
 `copy(destination, source)` infers `T` from the slice element types; the
 explicit call `copy[u8](destination, source)` remains available. In a generic
 caller, the inferred element type may be one of that caller's type parameters.
@@ -561,15 +561,15 @@ parameter used only in the body, as in
 `value[3]()`. The result type `u8` gives no information about the value of
 `N`.
 
-For example, `func foo[N: u8](a *i32) u8 { if *a > 0 { return N; } return N + 1; }`
+For example, `func foo[N: u8](a: *i32) u8 { if *a > 0 { return N; } return N + 1; }`
 cannot infer `N` from `foo(&x)`, because neither the parameter type nor the
 result type depends on the value. The call must provide `foo[7](&x)`. By
-contrast, `func first[N: usize, T](xs [N]T) T` can infer both parameters from
+contrast, `func first[N: usize, T](xs: [N]T) T` can infer both parameters from
 an argument of type `[3]i32`, producing `N = 3` and `T = i32`.
 
 A function may declare one final type pack with `...T`. It must be unconstrained
 and used directly by the final source variadic parameter, such as
-`func collect[...T](args... T) T`. For each call, the compiler forms `T` from a
+`func collect[...T](args:... T) T`. For each call, the compiler forms `T` from a
 tuple containing the types of the trailing arguments in order; an empty tail
 infers `()`. Fixed parameters are checked normally. In the body, the variadic
 parameter has the ordinary tuple type `T`: indexing, mutation, copying,
@@ -626,7 +626,7 @@ separate requirement that the common type implicitly convert to `T`.
 `T = f32, E = f64` produces `f64`, while `T = i32, E = f64` has no common type.
 
 A value parameter declared `N: u8` has type `u8` in body expressions. Thus
-`func foo[T, N: u8](a T) T { return a + N; }` accepts
+`func foo[T, N: u8](a: T) T { return a + N; }` accepts
 `foo[i32, 2](12)`: the addition has type `i32` and returns `14`. Choosing
 `T = i8` fails the return conversion, even for a small value of `N`, because
 `i8` and `u8` have common type `i16`.
@@ -640,6 +640,12 @@ equal; a concrete substitution may map them to the same value. Constraints
 relating symbolic values remain obligations and must be propagated and
 validated like type constraints. Type and value substitutions are separate,
 even when both occur in one generic type such as `[N]T`.
+
+Generic constants use the same parameter kinds and binding identities. Their
+bodies obey [compile-time evaluation semantics](generic-constants.md), with
+branch checks selected by concrete arguments. Local `const` still requires an
+ordinary constant expression; mutable frame values cannot enter type
+construction, directly or through a generic application.
 
 ### Declared generic constraints
 
@@ -867,6 +873,9 @@ the type obligations in the preceding table.
 
 ### Constraint validation
 
+The following template validation rules apply to ordinary generic declarations.
+Generic constants instead use [selected-branch specialization](generic-constants.md#specialization-and-selected-branches).
+
 A generic declaration is valid as a template when its body is well-typed under
 its inferred and declared constraints and its constraint set is well-formed.
 The set need not be proven satisfiable if the template is never instantiated;
@@ -935,7 +944,7 @@ not permit implicit conversion at assignments, arguments, or returns.
 type ByteView []const u8;
 
 text := ByteView("hello");
-var bytes []const u8 = "hello";
+var bytes: []const u8 = "hello";
 other := ByteView(bytes);
 var explicit ByteView = ByteView("hello");
 // var invalid ByteView = "hello"; // no implicit conversion to ByteView

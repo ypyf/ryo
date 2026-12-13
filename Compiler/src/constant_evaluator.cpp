@@ -117,6 +117,10 @@ std::optional<CompileTimeValue> evaluate_operator(
 
 std::optional<CompileTimeValue> evaluate(const ConstantExpression &expression)
 {
+    if (expression.kind == ConstantExpression::Kind::Application
+        || expression.kind == ConstantExpression::Kind::Projection
+        || expression.kind == ConstantExpression::Kind::Invalid)
+        return std::nullopt;
     if (expression.kind == ConstantExpression::Kind::Floating)
         return expression.floating;
     if (expression.kind == ConstantExpression::Kind::Deferred)

@@ -1,13 +1,13 @@
-func first[T](value T) {
+func first[T](value: T) {
     second[T](value);
 }
 
-func second[T](value T) {
+func second[T](value: T) {
     first[T](value);
     requires_integer[T](value);
 }
 
-func requires_integer[T](value T) {
+func requires_integer[T](value: T) {
     var doubled = value + value;
 }
 

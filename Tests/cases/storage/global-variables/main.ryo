@@ -1,21 +1,21 @@
 import "std/testing";
 
-type Vector struct { x f32, y f32 }
+type Vector struct { x: f32, y: f32 }
 var lean = Vector{x: 0, y: 0};
-var count i32;
-var empty []i32;
-var absent *i32;
-var zero Vector;
+var count: i32;
+var empty: []i32;
+var absent: *i32;
+var zero: Vector;
 private var calls = 0;
 var initial = make_initial();
 var forward = later + 1;
 var later = 40;
-var values [_]i32 = [3]i32{1, 2, 3};
+var values: [_]i32 = [3]i32{1, 2, 3};
 var pointer = &count;
 
 func make_initial() i32 { calls += 1; return 7; }
 func bump() { count += 1; lean.x = 2; values[1] = 8; }
-func identity[T](value T) T { return value; }
+func identity[T](value: T) T { return value; }
 var generic = identity(13);
 var nested = 0;
 func scoped() i32 {

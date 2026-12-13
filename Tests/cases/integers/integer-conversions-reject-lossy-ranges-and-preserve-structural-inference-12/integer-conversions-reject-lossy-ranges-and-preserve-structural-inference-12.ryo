@@ -1,4 +1,4 @@
-func f[T](a T)T{return a;} func main(){var a i64 = f(u8(1));}
+func f[T](a: T) T{return a;} func main(){var a: i64 = f(u8(1));}
 
 // RUN: compile
 // EXIT: 1

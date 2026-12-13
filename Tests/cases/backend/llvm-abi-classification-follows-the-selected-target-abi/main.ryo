@@ -1,5 +1,5 @@
-type Pair struct { left i64, right i64 }
-func take(value Pair) i64 { return value.left ;}
+type Pair struct { left: i64, right: i64 }
+func take(value: Pair) i64 { return value.left ;}
 test "llvm abi classification follows the selected target abi" {
     pair := Pair{left: 1, right: 2};
     result := take(pair);

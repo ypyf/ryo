@@ -1,0 +1,8 @@
+const next[N: usize]: usize = N + 1;
+func ordinary() usize { return 1; }
+const bad[N: usize]: usize = { if N { return N; } return 0; };
+test { var value = bad[0]; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "if condition must have type bool"

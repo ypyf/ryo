@@ -1,0 +1,5 @@
+const bad[N: usize]: usize = { var x = [1]u8{256}; return N; };
+test { var x = bad[0]; }
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "constant value is not representable in its type"

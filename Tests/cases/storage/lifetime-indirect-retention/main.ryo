@@ -1,4 +1,4 @@
-extern "C" func retain(p *void);
+extern "C" func retain(p: *void);
 func bad() { value := 1; f := retain; f(&value); }
 test {}
 

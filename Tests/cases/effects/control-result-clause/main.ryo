@@ -1,6 +1,6 @@
 type E effect { a(); }
 type T struct {}
-effect E for T { control a(self T) i64 { return 1; } }
+effect E for T { control a(self: T) i64 { return 1; } }
 func main() {}
 
 // RUN: build

@@ -1,12 +1,12 @@
 import "std/testing";
 import "std/ffi";
-type Color extern "C" struct { r u8, g u8, b u8, a u8 }
-type Large extern "C" struct { a i64, b i64, c i64, d i64 }
-extern "C" func color(value Color) ffi.c_bool;
-extern "C" func large(value i64) Large;
-extern "C" func consume(value Large) ffi.c_bool;
+type Color extern "C" struct { r: u8, g: u8, b: u8, a: u8 }
+type Large extern "C" struct { a: i64, b: i64, c: i64, d: i64 }
+extern "C" func color(value: Color) ffi.c_bool;
+extern "C" func large(value: i64) Large;
+extern "C" func consume(value: Large) ffi.c_bool;
 test "native aggregate calls use bounded stack space at every optimization level" {
-    var index i64 = 0;
+    var index: i64 = 0;
     while index < 1000000 {
         testing.expect(color(Color{r: 1, g: 2, b: 3, a: 4}));
         value := large(index);

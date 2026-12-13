@@ -1,4 +1,4 @@
-type Invalid struct { value void }
+type Invalid struct { value: void }
 
 // RUN: test
 // EXIT: 1

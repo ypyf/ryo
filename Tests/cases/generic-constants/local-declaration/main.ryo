@@ -1,0 +1,5 @@
+test { const value[N: usize] = N; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "generic constants must be declared at module scope"

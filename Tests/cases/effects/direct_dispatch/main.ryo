@@ -2,39 +2,39 @@ import "std/testing";
 
 type Audit effect { record(); }
 type Step effect { next() u64; }
-type Counter struct { value u64 }
+type Counter struct { value: u64 }
 type Auditor struct {}
 
 // This public bound is deliberately wider than the function body's effects.
-func advance(value u64) u64 uses [Audit] { return value + 1; }
+func advance(value: u64) u64 uses [Audit] { return value + 1; }
 effect Audit for Auditor {
-    control record(self Self) { panic(); }
+    control record(self: Self) { panic(); }
 }
 effect Step for Counter {
-    func next(self *Self) u64 uses [Audit] {
+    func next(self: *Self) u64 uses [Audit] {
         self.value = advance(self.value);
         return self.value;
     }
 }
 
-type Choice struct { high bool }
+type Choice struct { high: bool }
 effect Step for Choice {
-    control next(self Self) {
+    control next(self: Self) {
         if self.high { return resume(20); }
         return resume(10);
     }
 }
 
 func read() u64 uses [Step, Audit] { return Step.next(); }
-func total(count u64) u64 uses [Step, Audit] {
-    var result u64 = 0;
+func total(count: u64) u64 uses [Step, Audit] {
+    var result: u64 = 0;
     while count > 0 {
         result += read();
         count -= 1;
     }
     return result;
 }
-func recursive(count u64) u64 uses [Step, Audit] {
+func recursive(count: u64) u64 uses [Step, Audit] {
     if count == 0 { return 0; }
     return read() + recursive(count - 1);
 }
@@ -55,11 +55,11 @@ test "provider specializations retain distinct state through loops and recursion
 
 test "lexical scopes keep nearest providers through loops" {
     counter := Counter{value: 1};
-    var result u64 = 0;
+    var result: u64 = 0;
     {
         result += read();
         result += read() with Choice{high: false};
-        var i u64 = 0;
+        var i: u64 = 0;
         while i < 3 {
             result += Step.next();
             i += 1;
@@ -71,7 +71,7 @@ test "lexical scopes keep nearest providers through loops" {
 
 type Adjust struct {}
 effect Step for Adjust {
-    control next(self Self) uses [Step, Audit] {
+    control next(self: Self) uses [Step, Audit] {
         return resume(Step.next()) + 100;
     }
 }
@@ -86,7 +86,7 @@ test "non-tail forwarding keeps its continuation under an outer simple provider"
 type Borrow effect { value() *u64; }
 type Local struct {}
 effect Borrow for Local {
-    control value(self Self) {
+    control value(self: Self) {
         value := u64(77);
         return resume(&value);
     }
@@ -97,17 +97,17 @@ test "tail resumption preserves handler locals referenced by the continuation" {
     testing.expect_eq(77, borrowed() with Local{});
 }
 
-type Clean struct { done *bool }
-func finish(done *bool) { *done = true; }
+type Clean struct { done: *bool }
+func finish(done: *bool) { *done = true; }
 effect Step for Clean {
-    control next(self Self) {
+    control next(self: Self) {
         defer finish(self.done);
         return resume(7);
     }
 }
 
 test "handler cleanup runs after the resumed body" {
-    var done bool = false;
+    var done: bool = false;
     result := {
         value := Step.next();
         if done { panic(); }

@@ -6,35 +6,35 @@ import "std/string";
 import "std/testing";
 import { Result, Result.Ok, Result.Err } from "std/result";
 
-func unwrap[T](value Result[T, string.StringError]) T {
+func unwrap[T](value: Result[T, string.StringError]) T {
     switch value {
     case Ok(item): return item;
     case Err(_): panic();
     }
 }
 
-func make(bytes []const u8) string.String uses [mem.Alloc] {
+func make(bytes: []const u8) string.String uses [mem.Alloc] {
     return unwrap(string.String.from_slice(bytes));
 }
 
-func same[T: ops.Eq[T]](left T, right T) bool {
+func same[T: ops.Eq[T]](left: T, right: T) bool {
     return left == right;
 }
 
-func digest[T: hash.Hash](value T) u64 {
+func digest[T: hash.Hash](value: T) u64 {
     state := hash.DefaultHasher.new();
     value.hash(&state);
     return state.finish();
 }
 
-func expect_index(value option.Option[usize], expected usize) {
+func expect_index(value: option.Option[usize], expected: usize) {
     switch value {
     case option.Option.Some(index): testing.expect_eq(expected, index);
     case option.Option.None: testing.expect(false);
     }
 }
 
-func expect_error[T](value Result[T, string.StringError], expected string.StringError) {
+func expect_error[T](value: Result[T, string.StringError], expected: string.StringError) {
     switch value {
     case Ok(_): testing.expect(false);
     case Err(error):
@@ -208,7 +208,7 @@ test "String chars decodes scalar values into an independent allocation" {
         defer mem.free(characters);
         expected := [_]u32{'A', 0, 'é', '我', '😀', 'e', 0x301};
         testing.expect_eq(expected.len, characters.len);
-        var index usize = 0;
+        var index: usize = 0;
         while index < expected.len {
             testing.expect_eq(expected[index], characters[index]);
             index += 1;
@@ -228,7 +228,7 @@ test "UTF-8 decoder accepts scalar boundaries and rejects malformed encodings" {
         characters := unwrap(boundary.chars());
         defer mem.free(characters);
         expected := [_]u32{0x7f, 0x80, 0x7ff, 0x800, 0xd7ff, 0xe000, 0xffff, 0x10000, 0x10ffff};
-        var index usize = 0;
+        var index: usize = 0;
         while index < expected.len {
             testing.expect_eq(expected[index], characters[index]);
             index += 1;

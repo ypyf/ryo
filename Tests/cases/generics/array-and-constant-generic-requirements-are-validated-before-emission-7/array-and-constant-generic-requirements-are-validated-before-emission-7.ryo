@@ -1,4 +1,4 @@
-func f[N:u8]()u8{return N;} func main(){f[i32]();}
+func f[N:u8]() u8{return N;} func main(){f[i32]();}
 
 // RUN: compile
 // EXIT: 1

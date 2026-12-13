@@ -1,4 +1,4 @@
-type A struct{x [1]A} func main(){}
+type A struct{x: [1]A} func main(){}
 
 // RUN: compile
 // EXIT: 1

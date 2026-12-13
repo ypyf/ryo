@@ -1,4 +1,4 @@
-var count i32;
+var count: i32;
 var value = initialize();
 func initialize() i32 { count += 1; return 42; }
 func main() {

@@ -4,7 +4,7 @@
 type Hash interface {}
 type Marker interface {}
 type User struct {}
-type Array[T] struct { value T }
+type Array[T] struct { value: T }
 
 instance Hash for User {}
 instance[T: Hash] Marker for Array[T] {}

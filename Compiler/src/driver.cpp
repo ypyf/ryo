@@ -463,7 +463,7 @@ struct ProjectMetadata {
 
 [[nodiscard]] ExprPtr generated_boolean(bool value, SourceSpan span)
 {
-    auto expression = std::make_unique<Expr>();
+    auto expression = std::make_shared<Expr>();
     expression->kind = Expr::Kind::Boolean;
     expression->value = value ? "true" : "false";
     expression->span = span;
@@ -520,7 +520,7 @@ void lower_test_declarations(std::vector<SourceFile> &sources, const std::vector
             failure_handler.effect_owner = effect_owner;
             source.effect_implementations.push_back(effect_owner);
             failure_handler.name = "fail";
-            auto failure_return = std::make_unique<Stmt>();
+            auto failure_return = std::make_shared<Stmt>();
             failure_return->kind = Stmt::Kind::Return;
             failure_return->expression = generated_boolean(false, test.span);
             failure_return->span = test.span;
@@ -545,30 +545,30 @@ void lower_test_declarations(std::vector<SourceFile> &sources, const std::vector
             }
             effect_owner->effect = failure_type;
             body_function.uses = std::vector<TypeExpr> { failure_type };
-            auto body_call = std::make_unique<Expr>();
+            auto body_call = std::make_shared<Expr>();
             body_call->kind = Expr::Kind::Call;
             body_call->span = test.span;
-            auto body_name = std::make_unique<Expr>();
+            auto body_name = std::make_shared<Expr>();
             body_name->kind = Expr::Kind::Name;
             body_name->value = body_function.name;
             body_name->span = test.span;
             body_call->children.push_back(std::move(body_name));
             source.declarations.push_back(TopDecl { std::move(body_function) });
 
-            auto handle = std::make_unique<Expr>();
+            auto handle = std::make_shared<Expr>();
             handle->kind = Expr::Kind::Handle;
             handle->span = test.span;
-            auto completed = std::make_unique<Stmt>();
+            auto completed = std::make_shared<Stmt>();
             completed->kind = Stmt::Kind::Expression;
             completed->expression = generated_boolean(true, test.span);
             completed->span = test.span;
-            auto invoke_body = std::make_unique<Stmt>();
+            auto invoke_body = std::make_shared<Stmt>();
             invoke_body->kind = Stmt::Kind::Expression;
             invoke_body->expression = std::move(body_call);
             invoke_body->span = test.span;
             handle->body.push_back(std::move(invoke_body));
             handle->body.push_back(std::move(completed));
-            auto handler_value = std::make_unique<Expr>();
+            auto handler_value = std::make_shared<Expr>();
             handler_value->kind = Expr::Kind::StructLiteral;
             handler_value->value = handler_name;
             handler_value->span = test.span;
@@ -581,7 +581,7 @@ void lower_test_declarations(std::vector<SourceFile> &sources, const std::vector
             test_function.is_test_entry = true;
             test_function.test_name = std::move(display_name);
             test_function.span = test.span;
-            auto test_return = std::make_unique<Stmt>();
+            auto test_return = std::make_shared<Stmt>();
             test_return->kind = Stmt::Kind::Return;
             test_return->expression = std::move(handle);
             test_return->span = test.span;
@@ -916,7 +916,8 @@ CompileResult Driver::compile(const CompileOptions &options)
     const auto triple = selected_target(options);
     const llvm::Triple c_target(triple);
     const auto semantic = TypeChecker { parsed_files, std::move(module_bindings), options.test_mode,
-        c_target.isOSWindows(), c_target.isAArch64() && c_target.isOSLinux() }
+        c_target.isOSWindows(), c_target.isAArch64() && c_target.isOSLinux(),
+        options.constant_limits }
                               .check(options.check_unsafe);
     if (options.emit_hir)
         result.debug_output = dump_hir(semantic.hir_program);

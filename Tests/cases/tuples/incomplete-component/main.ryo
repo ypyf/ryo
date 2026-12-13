@@ -1,4 +1,4 @@
-test "tuple components must be complete values" { var value (void,); }
+test "tuple components must be complete values" { var value: (void,); }
 
 // RUN: test
 // EXIT: 1

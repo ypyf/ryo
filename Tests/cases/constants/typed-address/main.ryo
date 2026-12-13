@@ -1,14 +1,14 @@
 import "std/testing";
 
-type Pair struct { value u8 }
+type Pair struct { value: u8 }
 
-const top u8 = 31;
-const top_pair Pair = Pair{value: 37};
+const top: u8 = 31;
+const top_pair: Pair = Pair{value: 37};
 
 test "typed constants have stable read-only addresses" {
     const inferred = u8(17);
-    const annotated u8 = 23;
-    const pair Pair = Pair{value: 29};
+    const annotated: u8 = 23;
+    const pair: Pair = Pair{value: 29};
 
     first := &inferred;
     second := &inferred;

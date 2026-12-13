@@ -1,4 +1,4 @@
-const x bool = 1;
+const x: bool = 1;
 test {}
 
 // RUN: test

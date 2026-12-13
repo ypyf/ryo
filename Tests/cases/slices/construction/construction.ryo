@@ -1,5 +1,5 @@
 import "std/testing";
-func read(value *i32, count usize) i32 {
+func read(value: *i32, count: usize) i32 {
     items := []i32(value, count);
     return items[0];
 }

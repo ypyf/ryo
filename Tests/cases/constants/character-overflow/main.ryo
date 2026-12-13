@@ -1,5 +1,5 @@
 test "character constants use integer representability checks" {
-    var byte u8 = '한';
+    var byte: u8 = '한';
 }
 
 // RUN: test

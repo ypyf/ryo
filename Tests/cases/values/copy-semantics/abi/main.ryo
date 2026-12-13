@@ -1,9 +1,9 @@
-type Large struct { items [8]i64, pointer *i64, view []i64 }
-type Transform effect { apply(value Large) Large; }
-type Transformer struct { saved Large }
+type Large struct { items: [8]i64, pointer: *i64, view: []i64 }
+type Transform effect { apply(value: Large) Large; }
+type Transformer struct { saved: Large }
 
 effect Transform for Transformer {
-    control apply(self Self, value Large) {
+    control apply(self: Self, value: Large) {
         self.saved.items[0] += 1;
         value.items[0] += self.saved.items[0];
         result := resume(value);
@@ -11,12 +11,12 @@ effect Transform for Transformer {
         return result;
     }
 }
-func invoke(value Large) Large uses [Transform] { return Transform.apply(value); }
+func invoke(value: Large) Large uses [Transform] { return Transform.apply(value); }
 
 test "handler dispatch preserves large-value ABI lowering" {
-    var scalar i64 = 0;
-    var storage [1]i64 = [1]i64{0};
-    var value Large = Large{
+    var scalar: i64 = 0;
+    var storage: [1]i64 = [1]i64{0};
+    var value: Large = Large{
         items: [8]i64{1, 2, 3, 4, 5, 6, 7, 8},
         pointer: &scalar,
         view: []i64(&storage[0], 1),

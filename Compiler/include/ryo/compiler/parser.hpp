@@ -72,7 +72,7 @@ struct GenericArgumentSyntax {
 
 struct TestDecl {
     std::optional<std::string> name;
-    std::vector<std::unique_ptr<Stmt>> body;
+    std::vector<std::shared_ptr<Stmt>> body;
     SourceSpan span;
 };
 
@@ -126,9 +126,9 @@ struct Expr {
     std::vector<std::string> names;
     std::vector<GenericArgumentSyntax> generic_arguments;
     std::optional<TypeExpr> type_expression;
-    std::vector<std::unique_ptr<Expr>> children;
-    std::vector<std::unique_ptr<Stmt>> body;
-    std::vector<std::unique_ptr<Expr>> handlers;
+    std::vector<std::shared_ptr<Expr>> children;
+    std::vector<std::shared_ptr<Stmt>> body;
+    std::vector<std::shared_ptr<Expr>> handlers;
     SourceSpan span;
 
     // A bracket application retains its base and written arguments. Whether
@@ -139,8 +139,8 @@ struct Expr {
     }
 };
 
-using StmtPtr = std::unique_ptr<Stmt>;
-using ExprPtr = std::unique_ptr<Expr>;
+using StmtPtr = std::shared_ptr<Stmt>;
+using ExprPtr = std::shared_ptr<Expr>;
 
 struct EnumPattern {
     std::optional<TypeExpr> enum_type;
@@ -162,6 +162,10 @@ struct VarDecl {
     std::string name;
     std::optional<TypeExpr> declared_type;
     ExprPtr expression;
+    std::vector<std::string> generic_parameters;
+    std::vector<SourceSpan> parameter_spans;
+    std::vector<std::optional<TypeExpr>> parameter_constraints;
+    std::optional<std::vector<StmtPtr>> body;
     SourceSpan span;
 };
 

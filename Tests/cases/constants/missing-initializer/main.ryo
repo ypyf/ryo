@@ -1,4 +1,4 @@
-const x i32;
+const x: i32;
 test {}
 
 // RUN: test

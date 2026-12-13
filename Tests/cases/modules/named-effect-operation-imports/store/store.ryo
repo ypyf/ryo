@@ -1,1 +1,1 @@
-type Store[T] effect { put(value T); }
+type Store[T] effect { put(value: T); }

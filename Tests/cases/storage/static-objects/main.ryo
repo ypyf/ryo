@@ -1,9 +1,9 @@
 import "std/testing";
-type Cell struct { value i32 }
-var initialized i32 = 0;
+type Cell struct { value: i32 }
+var initialized: i32 = 0;
 func initial_value() i32 { initialized += 1; return 7; }
-var shared *Cell = &Cell{value: initial_value()};
-var array []i32 = &[2]i32{3, 4};
+var shared: *Cell = &Cell{value: initial_value()};
+var array: []i32 = &[2]i32{3, 4};
 func local() i32 {
     p := &Cell{value: 7};
     p.value += 1;

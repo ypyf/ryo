@@ -2,7 +2,7 @@
 type Ask effect { value() i64; }
 type Answer struct {}
 effect Ask for Answer {
-    control value(self Answer) {
+    control value(self: Answer) {
         resume(1);
         resume(2);
         panic();

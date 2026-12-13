@@ -310,6 +310,14 @@ const TypeProperties &TypeAnalysis::inspect(TypeId id)
         result.dependent |= value.dependent();
         if (value.type_operand)
             merge(inspect(*value.type_operand));
+        if (value.result_type)
+            merge(inspect(*value.result_type));
+        for (const auto &argument : value.argument_types)
+            if (argument)
+                merge(inspect(*argument));
+        for (const auto &element : value.elements)
+            if (element)
+                self(*element, self);
         if (value.left)
             self(*value.left, self);
         if (value.right)
@@ -337,6 +345,78 @@ std::string HIRTypeTable::common_type_error(TypeId id) const
         message += "`" + display(argument.type_id()) + "`";
     }
     return message;
+}
+
+ConstantExpression TypeImport::constant(ConstantExpression value)
+{
+    if (&source_ == &target_)
+        return value;
+    if (value.type_operand)
+        value.type_operand = apply(*value.type_operand);
+    if (value.result_type)
+        value.result_type = apply(*value.result_type);
+    for (auto &argument : value.argument_types)
+        if (argument)
+            argument = apply(*argument);
+    if (value.kind == ConstantExpression::Kind::Aggregate)
+        value.aggregate_type = apply(value.aggregate_type);
+    if (value.left)
+        value.left = std::make_shared<const ConstantExpression>(constant(*value.left));
+    if (value.right)
+        value.right = std::make_shared<const ConstantExpression>(constant(*value.right));
+    for (auto &element : value.elements)
+        element = std::make_shared<const ConstantExpression>(constant(*element));
+    return value;
+}
+
+TypeId TypeImport::apply(TypeId source)
+{
+    if (&source_ == &target_)
+        return source;
+    if (const auto found = results_.find(source); found != results_.end())
+        return found->second;
+    auto record = source_.records.at(source);
+    for (auto &argument : record.arguments)
+        argument = argument.is_type() ? GenericArgument { apply(argument.type_id()) }
+                                      : GenericArgument { constant(argument.constant()) };
+    if (record.array_length)
+        record.array_length = constant(*record.array_length);
+    const auto id = target_.intern(record);
+    results_.emplace(source, id);
+    target_.complete_instance(id);
+    if (target_.records[id].definition_complete || target_.records[id].kind != record.kind)
+        return id;
+    record.id = id;
+    const auto parameter = [&](GenericParameter &value) {
+        if (value.constraint)
+            value.constraint = apply(*value.constraint);
+    };
+    for (auto &value : record.parameters)
+        parameter(value);
+    for (auto &field : record.fields)
+        field.type = apply(field.type);
+    for (auto &variant : record.variants)
+        if (variant.payload)
+            variant.payload = apply(*variant.payload);
+    for (auto &method : record.interface_methods) {
+        for (auto &value : method.generic_parameters)
+            parameter(value);
+        for (auto &value : method.parameter_types)
+            value = apply(value);
+        if (method.return_type)
+            method.return_type = apply(*method.return_type);
+        for (auto &effect : method.effect_bounds)
+            effect = apply(effect);
+    }
+    for (auto &interface : record.embedded_interfaces)
+        interface = apply(interface);
+    if (record.underlying)
+        record.underlying = apply(*record.underlying);
+    if (record.kind == HIRType::Kind::Named && record.symbol && record.arguments.empty())
+        target_.define(std::move(record));
+    else
+        target_.records[id] = std::move(record);
+    return id;
 }
 
 TypeSubstitution::TypeSubstitution(HIRTypeTable &types, const std::vector<SymbolId> &parameters,
@@ -380,11 +460,34 @@ HIRType TypeSubstitution::apply(const HIRType &type)
 
 ConstantExpression TypeSubstitution::constant(const ConstantExpression &expression)
 {
+    if (expression.kind == ConstantExpression::Kind::Application) {
+        auto result = expression;
+        bool concrete = true;
+        for (std::size_t i = 0; i < result.argument_types.size(); ++i) {
+            if (result.argument_types[i]) {
+                result.argument_types[i] = apply(*result.argument_types[i]);
+                concrete &= !TypeAnalysis(types_).inspect(*result.argument_types[i]).dependent;
+            } else {
+                result.elements[i]
+                    = std::make_shared<const ConstantExpression>(constant(*result.elements[i]));
+                concrete &= !result.elements[i]->dependent();
+            }
+        }
+        if (result.result_type)
+            result.result_type = apply(*result.result_type);
+        if (concrete && types_.constant_application) {
+            auto evaluate_application = types_.constant_application;
+            return evaluate_application(types_, result);
+        }
+        return result;
+    }
     if (expression.kind == ConstantExpression::Kind::Deferred)
         return expression.left->kind == ConstantExpression::Kind::Invalid
             ? expression
             : constant(*expression.left);
     auto result = expression;
+    if (result.result_type)
+        result.result_type = apply(*result.result_type);
     if (result.kind == ConstantExpression::Kind::Parameter)
         return ryo::compiler::substitute_constant(result, bindings_.constants);
     if (result.kind == ConstantExpression::Kind::Aggregate) {

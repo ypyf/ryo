@@ -1,1 +1,1 @@
-type Value struct { value i32 }
+type Value struct { value: i32 }

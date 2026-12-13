@@ -3,7 +3,7 @@ import "std/testing";
 test "constant failure propagates through bindings" {
     const broken = missing;
     const copy = broken;
-    var value i32 = copy;
+    var value: i32 = copy;
     testing.expect(value == 1);
 }
 

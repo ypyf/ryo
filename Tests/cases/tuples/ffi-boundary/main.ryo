@@ -1,4 +1,4 @@
-extern "C" func take(value (i32, bool));
+extern "C" func take(value: (i32, bool));
 test "tuples cannot cross the C boundary" {}
 
 // RUN: test

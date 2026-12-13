@@ -1,7 +1,7 @@
 import { Eq } from "std/ops";
 type NoEquality struct {}
 test "reverse nil slice comparison requires element equality" {
-    var items []NoEquality = nil;
+    var items: []NoEquality = nil;
     var equal = nil == items;
 }
 

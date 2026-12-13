@@ -1,15 +1,15 @@
 import "std/ffi";
 import "std/testing";
 
-type Vector2 extern "C" struct { x f32, y f32 }
-type Vector3 extern "C" struct { x f32, y f32, z f32 }
-type Color extern "C" struct { r u8, g u8, b u8, a u8 }
-type Texture extern "C" struct { id u32, width i32, height i32, mipmaps i32, format i32 }
-type Matrix extern "C" struct { elements [4]f64 }
-type Nested extern "C" struct { colors [2]Color, value Vector2 }
-type Padded extern "C" struct { tag ffi.c_uchar, value ffi.c_longlong }
-extern "C" func matrix(value Matrix) Matrix;
-extern "C" func nested(value Nested) Nested;
+type Vector2 extern "C" struct { x: f32, y: f32 }
+type Vector3 extern "C" struct { x: f32, y: f32, z: f32 }
+type Color extern "C" struct { r: u8, g: u8, b: u8, a: u8 }
+type Texture extern "C" struct { id: u32, width: i32, height: i32, mipmaps: i32, format: i32 }
+type Matrix extern "C" struct { elements: [4]f64 }
+type Nested extern "C" struct { colors: [2]Color, value: Vector2 }
+type Padded extern "C" struct { tag: ffi.c_uchar, value: ffi.c_longlong }
+extern "C" func matrix(value: Matrix) Matrix;
+extern "C" func nested(value: Nested) Nested;
 extern "C" func matrix_size() usize;
 extern "C" func matrix_align() usize;
 extern "C" func padded() Padded;
@@ -18,14 +18,14 @@ extern "C" func padded_align() usize;
 extern "C" func nested_size() usize;
 extern "C" func nested_align() usize;
 
-type Mixed extern "C" struct { x f64, y i32 }
+type Mixed extern "C" struct { x: f64, y: i32 }
 
-extern "C" func vector2(value Vector2) Vector2;
-extern "C" func vector3(value Vector3) Vector3;
-extern "C" func color(value Color) Color;
-extern "C" func texture(value Texture) Texture;
-extern "C" func mixed(value Mixed) Mixed;
-extern "C" func crowded(a i64, b i64, c i64, d i64, e i64, f i64, value Mixed) f64;
+extern "C" func vector2(value: Vector2) Vector2;
+extern "C" func vector3(value: Vector3) Vector3;
+extern "C" func color(value: Color) Color;
+extern "C" func texture(value: Texture) Texture;
+extern "C" func mixed(value: Mixed) Mixed;
+extern "C" func crowded(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, value: Mixed) f64;
 
 test "C records pass and return according to the target ABI" {
     mat := matrix(Matrix{elements: [4]f64{1, 2, 3, 4}});

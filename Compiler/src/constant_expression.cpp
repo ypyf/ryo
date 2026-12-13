@@ -47,12 +47,11 @@ ConstantExpression ConstantExpression::variable(std::uint32_t id)
 
 bool ConstantExpression::dependent() const
 {
-    return kind == Kind::Deferred || kind == Kind::Parameter || kind == Kind::Variable
-        || kind == Kind::Size || kind == Kind::Alignment || (left && left->dependent())
-        || (right && right->dependent())
-        || std::any_of(elements.begin(), elements.end(), [](const auto &element) {
-               return element && element->dependent();
-           });
+    return kind == Kind::Application || kind == Kind::Deferred || kind == Kind::Parameter
+        || kind == Kind::Variable || kind == Kind::Size || kind == Kind::Alignment
+        || (left && left->dependent()) || (right && right->dependent())
+        || std::any_of(elements.begin(), elements.end(),
+            [](const auto &element) { return element && element->dependent(); });
 }
 
 ConstantExpression ConstantExpression::string_value(std::string value)
@@ -64,8 +63,7 @@ ConstantExpression ConstantExpression::string_value(std::string value)
 }
 
 ConstantExpression ConstantExpression::aggregate_value(std::uint32_t type,
-    std::vector<ConstantExpression> values, std::vector<std::string> names,
-    std::string variant)
+    std::vector<ConstantExpression> values, std::vector<std::string> names, std::string variant)
 {
     ConstantExpression result;
     result.kind = Kind::Aggregate;
@@ -74,8 +72,7 @@ ConstantExpression ConstantExpression::aggregate_value(std::uint32_t type,
     result.variant_name = std::move(variant);
     result.elements.reserve(values.size());
     for (auto &value : values)
-        result.elements.push_back(
-            std::make_shared<const ConstantExpression>(std::move(value)));
+        result.elements.push_back(std::make_shared<const ConstantExpression>(std::move(value)));
     result.typed = true;
     return result;
 }
@@ -95,6 +92,10 @@ ConstantExpression ConstantExpression::from_value(const CompileTimeValue &value)
 
 ConstantExpression::Category ConstantExpression::category() const
 {
+    if (kind == Kind::Projection && !elements.empty())
+        return elements.front()->category();
+    if (kind == Kind::Application && left)
+        return left->category();
     if (kind == Kind::Aggregate)
         return Category::Aggregate;
     if (kind == Kind::String)
@@ -181,6 +182,16 @@ std::string ConstantExpression::canonical() const
         return "sizeof(" + std::to_string(type_operand.value_or(0)) + ")";
     case Kind::Alignment:
         return "alignof(" + std::to_string(type_operand.value_or(0)) + ")";
+    case Kind::Application: {
+        std::string result = "application(" + std::to_string(parameter);
+        for (std::size_t i = 0; i < argument_types.size(); ++i)
+            result += argument_types[i] ? ",t" + std::to_string(*argument_types[i])
+                                        : ",v" + elements[i]->canonical();
+        return result + ")";
+    }
+    case Kind::Projection:
+        return "project(" + left->canonical() + "," + variant_name
+            + (right ? "," + right->canonical() : "") + ")";
     case Kind::Deferred:
         return "query(" + std::to_string(parameter) + ")";
     case Kind::Invalid:
@@ -242,8 +253,25 @@ ConstantExpression substitute_constant(
     result.elements.clear();
     result.elements.reserve(expression.elements.size());
     for (const auto &element : expression.elements)
-        result.elements.push_back(std::make_shared<const ConstantExpression>(
-            substitute_constant(*element, bindings)));
+        result.elements.push_back(
+            std::make_shared<const ConstantExpression>(substitute_constant(*element, bindings)));
+    if (result.kind == ConstantExpression::Kind::Projection && result.left
+        && result.left->kind == ConstantExpression::Kind::Aggregate) {
+        const auto &base = *result.left;
+        if (result.right) {
+            if (const auto index = concrete_integer(*result.right)) {
+                const auto offset = index->to_unsigned_bounded(64);
+                if (offset && *offset < base.elements.size())
+                    return *base.elements[static_cast<std::size_t>(*offset)];
+                result.kind = ConstantExpression::Kind::Invalid;
+            }
+        } else {
+            for (std::size_t i = 0; i < base.member_names.size(); ++i)
+                if (base.member_names[i] == result.variant_name)
+                    return *base.elements[i];
+            result.kind = ConstantExpression::Kind::Invalid;
+        }
+    }
     if (const auto value = evaluate(result); value.has_value()) {
         auto folded = ConstantExpression::from_value(*value);
         folded.integer_type = result.integer_type;

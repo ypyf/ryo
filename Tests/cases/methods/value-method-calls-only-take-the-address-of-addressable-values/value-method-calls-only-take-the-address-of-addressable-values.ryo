@@ -1,7 +1,7 @@
 
 type Box struct {}
-func Box.pointer(self *Box) {}
-func Box.value(self Box) {}
+func Box.pointer(self: *Box) {}
+func Box.value(self: Box) {}
 func make() Box { return Box{}; }
 test "value method calls only take the address of addressable values" {
     make().pointer();

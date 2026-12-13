@@ -1,4 +1,4 @@
-test "integer conversions reject lossy ranges and preserve structural inference 13" {var a [1]u8; var b [1]i32 = a;}
+test "integer conversions reject lossy ranges and preserve structural inference 13" {var a: [1]u8; var b: [1]i32 = a;}
 
 // RUN: test
 // EXIT: 1

@@ -1,4 +1,4 @@
-test "array and constant generic requirements are validated before emission 12" {var a [18446744073709551615]i64;}
+test "array and constant generic requirements are validated before emission 12" {var a: [18446744073709551615]i64;}
 
 // RUN: test
 // EXIT: 1

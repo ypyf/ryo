@@ -1,4 +1,4 @@
-func first[...T](args... T) { print(args[0]); }
+func first[...T](args:... T) { print(args[0]); }
 test "empty tuples reject indexing in generic bodies" { first(); }
 // RUN: test
 // EXIT: 1

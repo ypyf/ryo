@@ -7,18 +7,18 @@ type Answer struct {}
 type Logger struct {}
 
 effect Log for Logger {
-    func write(self Logger) {}
+    func write(self: Logger) {}
 }
 
 effect Ask for Answer {
-    func value(self Answer) i64 {
+    func value(self: Answer) i64 {
         Log.write();
         return 41;
     }
 }
 
 effect Ask for ControlAnswer {
-    control value(self ControlAnswer) {
+    control value(self: ControlAnswer) {
         Log.write();
         return resume(41);
     }

@@ -3,7 +3,7 @@ const Message = "hello" + " world";
 const Enabled = Number == 101;
 private const Secret = 13;
 const Size = sizeof(Pair);
-type Pair struct { a i32, b i32 }
+type Pair struct { a: i32, b: i32 }
 
 type Byte = u8;
 type Scalar[T] = T;
