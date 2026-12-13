@@ -1,4 +1,4 @@
-func invalid[...T: i32](args:... T) {}
+func invalid[...T: i32](args: ...T) {}
 test "variadic generic packs reject constraints" {}
 
 // RUN: test

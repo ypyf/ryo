@@ -1,4 +1,4 @@
-func take(values:... i64) {}
+func take(values: ...i64) {}
 test "slices do not expand into variadic arguments" {
     var values: []i64 = &[_]i64{1, 2};
     take(values);

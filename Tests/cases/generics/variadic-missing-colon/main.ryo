@@ -1,0 +1,6 @@
+func invalid(values ...i32) {}
+test "variadic parameters require a colon" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "expected `:`"

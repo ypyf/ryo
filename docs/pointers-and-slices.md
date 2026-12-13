@@ -413,7 +413,7 @@ aliasing rules apply to every nonzero-sized slice access.
 
 ## Variadic Parameters
 
-A final parameter declared `values ...T` accepts zero or more arguments of
+A final parameter declared `values: ...T` accepts zero or more arguments of
 type T after the fixed parameters. Inside the body, `values` has type `[]T`.
 The variadic flag and element type remain part of the callable signature;
 `...T` is not signature-equivalent to a fixed parameter `[]T`.
