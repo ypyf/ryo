@@ -93,6 +93,21 @@ is no wider than the destination bound. Function values do not capture a
 handler. See [External Functions](external-functions.md) for native callback
 and ABI rules.
 
+## Type queries
+
+`typeof(expression)` denotes the static type of an expression. It is valid
+wherever an ordinary type is accepted and does not evaluate its operand or
+produce a runtime type value. The operand is checked as an expression, and its
+name lookup follows the lexical scope at the query site. In a function
+signature, value parameters are not in scope: a same-named outer binding is
+resolved there, while function parameters become visible in the body.
+
+The expression must have a uniquely determined type under ordinary type
+inference. A query may depend on generic parameters; substitution resolves that
+dependence when the generic declaration is specialized. Calls inside a query
+are checked for type correctness, but their runtime effects are not required
+because the operand is unevaluated.
+
 ## Compile-time type predicates
 
 `A is B` produces a typed `bool` constant by testing type identity or matching

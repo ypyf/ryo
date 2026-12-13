@@ -1020,6 +1020,18 @@ private:
     std::optional<TypeExpr> parse_type(bool allow_omitted_length = false)
     {
         const auto start = current();
+        if (consume("typeof")) {
+            if (!expect("("))
+                return std::nullopt;
+            auto expression = parse_expression();
+            if (!expression || !expect(")"))
+                return std::nullopt;
+            TypeExpr type;
+            type.kind = TypeExpr::Kind::TypeOf;
+            type.queried_expression = std::move(expression);
+            type.span = span_from(start);
+            return type;
+        }
         if (consume("unknown")) {
             report("`unknown` is only allowed in an unknown type declaration");
             return std::nullopt;

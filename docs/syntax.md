@@ -166,7 +166,8 @@ forms.
 ### 3.1 Type Expressions
 
 ```ebnf
-type_expr      ::= named_type | pointer_type | slice_type | array_type | tuple_type | grouped_type | anonymous_struct_type | function_type | c_function_type | self_type
+type_expr      ::= named_type | pointer_type | slice_type | array_type | tuple_type | grouped_type | anonymous_struct_type | function_type | c_function_type | self_type | typeof_type
+typeof_type    ::= "typeof" "(" expression ")"
 named_type     ::= qualified_name [ "[" type_arg_list "]" ] | "void"
 self_type      ::= "Self"
 qualified_name ::= identifier [ "." identifier ]
@@ -186,6 +187,8 @@ generic_argument ::= type_expr | expression
 
 `unknown` is accepted only in `type Name unknown;`, not in a type expression.
 `void` accepts no type arguments.
+`typeof(expression)` is a type expression. Its operand uses ordinary value
+expression syntax and scope lookup.
 
 `*T` is a writable pointer type and `*const T` is a read-only pointer type.
 `[]T` is a writable slice type and `[]const T` is a read-only slice type.
@@ -357,7 +360,7 @@ parameter_list_variadic ::= [ parameter { "," parameter } "," ]
 parameter       ::= identifier ":" type_expr
 variadic_parameter ::= identifier ":" "..." type_expr
 return_type     ::= result_type | "noreturn"
-result_type     ::= named_type | pointer_type | slice_type | array_type | tuple_type
+result_type     ::= named_type | pointer_type | slice_type | array_type | tuple_type | typeof_type
                   | anonymous_struct_type | function_type | self_type
 effect_name     ::= named_type
 effect_set      ::= "[" [ effect_name { "," effect_name } ] "]"
