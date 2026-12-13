@@ -544,6 +544,7 @@ statement          ::= local_decl ";"
                      | block
                      | if_stmt
                      | while_stmt
+                     | compile_time_expansion
                      | switch_stmt
                      | "break" ";"
                      | "continue" ";"
@@ -560,6 +561,8 @@ assign_op          ::= "=" | "+=" | "-=" | "*=" | "/=" | "%="
 if_stmt            ::= "if" expression [ "case" enum_pattern ] block
                        [ "else" ( if_stmt | block ) ]
 while_stmt         ::= "while" expression block
+compile_time_expansion ::= "..." expression "|" expansion_binding "|" block
+expansion_binding  ::= identifier | "_"
 return_stmt        ::= "return" [ expression ]
 switch_stmt        ::= "switch" expression "{" { case_clause } "}"
 case_clause        ::= "case" ( "_" | enum_pattern | expression ) ":" { statement }
@@ -586,6 +589,13 @@ identifier denotes a payload binding.
 Switch selection and case validity are defined in
 [Compile-time type predicates](semantic.md#compile-time-type-predicates) and
 [Generic Constants](generic-constants.md#specialization-and-selected-branches).
+
+`compile_time_expansion` is a statement that expands a tuple body once per
+component. Its binding names the component value or uses `_` to discard it.
+The iterable expression ends at the first top-level `|`; parenthesize a bitwise-OR
+expression used as the iterable. Its tuple shape and per-component types are
+determined by ordinary type checking, as defined in
+[Compile-time tuple expansion](semantic.md#compile-time-tuple-expansion).
 
 `const name = expression;` or `const name: Type = expression;` declares a
 compile-time value binding at module level or in a statement block. The initializer is required. Binding,

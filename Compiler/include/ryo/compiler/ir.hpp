@@ -116,6 +116,7 @@ enum class HIRStatementKind {
     Block,
     If,
     While,
+    CompileTimeExpansion,
     Switch,
     Break,
     Continue,
@@ -228,6 +229,12 @@ struct HIRSwitchCase {
     std::vector<NodeId> body;
 };
 
+struct HIRCompileTimeExpansionIteration {
+    std::optional<HIRParameter> item;
+    std::optional<NodeId> item_value;
+    std::vector<NodeId> body;
+};
+
 struct HIRStatement {
     NodeId id = 0;
     SourceSpan span;
@@ -239,9 +246,11 @@ struct HIRStatement {
     std::optional<NodeId> expression;
     std::optional<NodeId> second_expression;
     std::optional<HIRParameter> binding;
+    std::optional<HIRParameter> expansion_input;
     std::vector<NodeId> body;
     std::vector<NodeId> else_body;
     std::vector<HIRSwitchCase> cases;
+    std::vector<HIRCompileTimeExpansionIteration> expansion;
 };
 
 struct HIRFunction {
@@ -629,6 +638,13 @@ struct CheckedFunctionInstanceCall {
     std::vector<GenericArgument> arguments;
 };
 
+struct CheckedExpressions;
+
+struct CheckedCompileTimeExpansionIteration {
+    TypeId item_type = 0;
+    std::shared_ptr<CheckedExpressions> body;
+};
+
 struct CheckedExpressions {
     std::unordered_map<const VarDecl *, TypeId> global_types;
     std::vector<const VarDecl *> global_initialization_order;
@@ -654,6 +670,8 @@ struct CheckedExpressions {
     std::unordered_map<const FuncDecl *, std::vector<TypeId>> inferred_function_effect_bounds;
     std::unordered_map<const Expr *, HIRValueCategory> expression_categories;
     std::unordered_map<const Expr *, std::shared_ptr<CheckedHandlerScope>> handler_selections;
+    std::unordered_map<const Stmt *, std::vector<CheckedCompileTimeExpansionIteration>>
+        compile_time_expansions;
 };
 
 struct CheckedEffectDispatch {

@@ -485,8 +485,15 @@ std::optional<ConstantExpression> TypeChecker::evaluate_generic_constant(
                            *declaration.declared_type, current_file_, current_parameters()));
         check_constant_type(*expected, current_file_);
     }
-    auto value = declaration.body ? execute_constant_block(*declaration.body)
-                                  : execute_constant_expression(*declaration.expression);
+    auto execution = declaration.body ? execute_constant_block(*declaration.body)
+                                      : ConstantBlockResult { ConstantBlockResult::Flow::Return,
+                                            execute_constant_expression(*declaration.expression) };
+    if (execution.flow == ConstantBlockResult::Flow::Break
+        || execution.flow == ConstantBlockResult::Flow::Continue)
+        report(current_file_, "loop control statement is outside a loop", span);
+    auto value = std::move(execution.value);
+    if (execution.flow != ConstantBlockResult::Flow::Return)
+        value.reset();
     if (!value && diagnostics_.size() == checkpoint)
         report(current_file_, "generic constant body must return a value", declaration.span);
     if (value && expected)
@@ -555,7 +562,7 @@ std::optional<ConstantExpression> TypeChecker::execute_constant_expression(const
     return value;
 }
 
-std::optional<ConstantExpression> TypeChecker::execute_constant_block(
+TypeChecker::ConstantBlockResult TypeChecker::execute_constant_block(
     const std::vector<StmtPtr> &body)
 {
     scopes_.emplace_back();
@@ -574,14 +581,15 @@ std::optional<ConstantExpression> TypeChecker::execute_constant_block(
         const auto &statement = *node;
         const auto checkpoint = diagnostics_.size();
         if (!charge_constant_work(1, statement.span))
-            return std::nullopt;
+            return { };
         switch (statement.kind) {
         case Stmt::Kind::Return:
             if (!statement.expression) {
                 report(current_file_, "generic constant return requires a value", statement.span);
-                return std::nullopt;
+                return { };
             }
-            return execute_constant_expression(*statement.expression);
+            return { ConstantBlockResult::Flow::Return,
+                execute_constant_expression(*statement.expression) };
         case Stmt::Kind::Declaration: {
             const auto &local = *statement.declaration;
             if (scopes_.back().contains(local.name)) {
@@ -693,10 +701,12 @@ std::optional<ConstantExpression> TypeChecker::execute_constant_block(
             }
             break;
         }
-        case Stmt::Kind::Block:
-            if (auto result = execute_constant_block(statement.body))
+        case Stmt::Kind::Block: {
+            auto result = execute_constant_block(statement.body);
+            if (result.flow != ConstantBlockResult::Flow::Next)
                 return result;
             break;
+        }
         case Stmt::Kind::If: {
             if (!statement.pattern) {
                 auto saved_pending = std::exchange(pending_type_captures_, { });
@@ -705,7 +715,7 @@ std::optional<ConstantExpression> TypeChecker::execute_constant_block(
                 constant_frames_.emplace_back();
                 type_capture_scopes_.emplace_back();
                 auto value = execute_constant_expression(*statement.expression);
-                std::optional<ConstantExpression> result;
+                ConstantBlockResult result;
                 bool condition = false;
                 if (value) {
                     const auto scalar = evaluate(*value);
@@ -739,16 +749,63 @@ std::optional<ConstantExpression> TypeChecker::execute_constant_block(
                 scopes_.pop_back();
                 pending_type_captures_ = std::move(saved_pending);
                 collect_type_captures_ = saved_mode;
-                if (result)
+                if (result.flow != ConstantBlockResult::Flow::Next)
                     return result;
                 break;
             }
             [[fallthrough]];
         }
-        case Stmt::Kind::Switch:
-            if (auto result = execute_constant_switch(statement))
+        case Stmt::Kind::Switch: {
+            auto result = execute_constant_switch(statement);
+            if (result.flow != ConstantBlockResult::Flow::Next)
                 return result;
             break;
+        }
+        case Stmt::Kind::CompileTimeExpansion: {
+            auto iterable = execute_constant_expression(*statement.expression);
+            if (!iterable)
+                break;
+            const auto tuple = resolve_alias(constant_type(*iterable));
+            if (tuple.kind != HIRType::Kind::Tuple
+                || iterable->kind != ConstantExpression::Kind::Aggregate
+                || iterable->elements.size() != tuple.arguments.size()) {
+                report(current_file_, "compile-time expansion requires a constant tuple value",
+                    statement.expression->span);
+                break;
+            }
+            for (std::size_t index = 0; index < tuple.arguments.size(); ++index) {
+                scopes_.emplace_back();
+                constant_frames_.emplace_back();
+                type_capture_scopes_.emplace_back();
+                const auto bind = [&](const std::string &name, TypeId type,
+                                      std::optional<ConstantExpression> value) {
+                    if (name == "_")
+                        return;
+                    if (!scopes_.back()
+                            .emplace(name, LocalBinding { type, std::nullopt, false, nullptr })
+                            .second)
+                        report(current_file_, "duplicate local binding", statement.span);
+                    else
+                        constant_frames_.back().emplace(
+                            name, ConstantFrameBinding { std::move(value), type });
+                };
+                bind(statement.expansion_item, tuple.arguments[index].type_id(),
+                    *iterable->elements[index]);
+                auto result = execute_constant_block(statement.body);
+                type_capture_scopes_.pop_back();
+                constant_frames_.pop_back();
+                scopes_.pop_back();
+                if (result.flow == ConstantBlockResult::Flow::Return)
+                    return result;
+                if (result.flow == ConstantBlockResult::Flow::Break)
+                    break;
+            }
+            break;
+        }
+        case Stmt::Kind::Break:
+            return { ConstantBlockResult::Flow::Break, std::nullopt };
+        case Stmt::Kind::Continue:
+            return { ConstantBlockResult::Flow::Continue, std::nullopt };
         case Stmt::Kind::While:
             report(current_file_, "loops in compile-time evaluation are not yet supported",
                 statement.span);
@@ -759,18 +816,18 @@ std::optional<ConstantExpression> TypeChecker::execute_constant_block(
             break;
         }
         if (diagnostics_.size() != checkpoint)
-            return std::nullopt;
+            return { };
     }
-    return std::nullopt;
+    return { };
 }
 
-std::optional<ConstantExpression> TypeChecker::execute_constant_switch(const Stmt &statement)
+TypeChecker::ConstantBlockResult TypeChecker::execute_constant_switch(const Stmt &statement)
 {
     const auto checkpoint = diagnostics_.size();
 
     const auto value = execute_constant_expression(*statement.expression);
     if (!value)
-        return std::nullopt;
+        return { };
     const auto inspected = constant_type(*value);
     const auto *enum_type = find_enum(inspected);
     if (enum_type == nullptr || value->kind != ConstantExpression::Kind::Aggregate) {
@@ -780,7 +837,7 @@ std::optional<ConstantExpression> TypeChecker::execute_constant_switch(const Stm
         if (!scalar) {
             report(current_file_, "value switch requires an integer or bool value",
                 statement.expression->span);
-            return std::nullopt;
+            return { };
         }
         std::unordered_set<std::string> seen;
         const std::vector<StmtPtr> *selected = nullptr;
@@ -815,16 +872,17 @@ std::optional<ConstantExpression> TypeChecker::execute_constant_switch(const Stm
         if (!selected)
             selected = fallback;
         if (diagnostics_.size() != checkpoint)
-            return std::nullopt;
+            return { };
         if (selected) {
-            if (auto result = execute_constant_block(*selected))
+            auto result = execute_constant_block(*selected);
+            if (result.flow != ConstantBlockResult::Flow::Next)
                 return result;
         }
-        return std::nullopt;
+        return { };
     }
     if (value->kind != ConstantExpression::Kind::Aggregate) {
         report(current_file_, "pattern requires an enum value", statement.span);
-        return std::nullopt;
+        return { };
     }
     const auto pattern_info = [&](const EnumPattern &pattern) {
         if (pattern.enum_type) {
@@ -879,7 +937,7 @@ std::optional<ConstantExpression> TypeChecker::execute_constant_switch(const Stm
             selected = fallback;
     }
     if (diagnostics_.size() != checkpoint || !selected)
-        return std::nullopt;
+        return { };
     scopes_.emplace_back();
     constant_frames_.emplace_back();
     type_capture_scopes_.emplace_back();
@@ -894,9 +952,9 @@ std::optional<ConstantExpression> TypeChecker::execute_constant_switch(const Stm
     scopes_.pop_back();
     constant_frames_.pop_back();
     type_capture_scopes_.pop_back();
-    if (result)
+    if (result.flow != ConstantBlockResult::Flow::Next)
         return result;
-    return std::nullopt;
+    return { };
 }
 
 } // namespace ryo::compiler

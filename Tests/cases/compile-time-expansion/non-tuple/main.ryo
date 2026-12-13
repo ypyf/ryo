@@ -1,0 +1,7 @@
+func main() {
+    ...42 |item| {}
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "compile-time expansion requires a tuple value"

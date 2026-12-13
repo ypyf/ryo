@@ -94,6 +94,8 @@ private:
             const auto &statement = program_.statements[id];
             if (statement.binding)
                 lifetimes_.declarations.emplace(statement.binding->declaration, lexical);
+            if (statement.expansion_input)
+                lifetimes_.declarations.emplace(statement.expansion_input->declaration, lexical);
             const auto evaluation
                 = child(lexical, ObjectLifetime::Kind::FullExpression, statement.span);
             auto temporary = evaluation;
@@ -127,6 +129,17 @@ private:
                 if (clause.binding)
                     lifetimes_.declarations.emplace(clause.binding->declaration, arm);
                 statements(clause.body, arm);
+            }
+            for (const auto &iteration : statement.expansion) {
+                const auto arm
+                    = child(branch_parent, ObjectLifetime::Kind::Lexical, statement.span);
+                if (iteration.item)
+                    lifetimes_.declarations.emplace(iteration.item->declaration, arm);
+                const auto binding_evaluation
+                    = child(arm, ObjectLifetime::Kind::FullExpression, statement.span);
+                if (iteration.item_value)
+                    expression(*iteration.item_value, binding_evaluation, arm);
+                statements(iteration.body, arm);
             }
         }
     }
@@ -483,6 +496,9 @@ private:
             value = evaluate(*statement.expression, statement.kind == HIRStatementKind::Defer);
         if (statement.kind == HIRStatementKind::Local && statement.binding)
             store({ { RootKind::Local, statement.binding->declaration } }, value, statement.span);
+        if (statement.kind == HIRStatementKind::CompileTimeExpansion && statement.expansion_input)
+            store({ { RootKind::Local, statement.expansion_input->declaration } }, value,
+                statement.span);
         if (statement.kind == HIRStatementKind::Return) {
             require_lifetime(value, std::nullopt, statement.span);
             merge(returned_, value);
@@ -492,6 +508,12 @@ private:
             if (clause.binding)
                 store({ { RootKind::Local, clause.binding->declaration } }, value, statement.span);
             check_statements(clause.body);
+        }
+        for (const auto &iteration : statement.expansion) {
+            if (iteration.item && iteration.item_value)
+                store({ { RootKind::Local, iteration.item->declaration } },
+                    evaluate(*iteration.item_value), statement.span);
+            check_statements(iteration.body);
         }
         check_statements(statement.body);
         check_statements(statement.else_body);

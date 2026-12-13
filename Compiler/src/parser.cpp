@@ -1284,6 +1284,35 @@ private:
 
     std::optional<StmtPtr> parse_statement()
     {
+        if (at("...")) {
+            const auto start = current();
+            consume("...");
+            auto iterable = parse_expression(0, true);
+            if (!iterable || !expect("|"))
+                return std::nullopt;
+            const auto take_binding = [&]() -> std::optional<std::string> {
+                if (at("_")) {
+                    consume("_");
+                    return std::string("_");
+                }
+                return take_name(true);
+            };
+            auto item = take_binding();
+            if (!item)
+                return std::nullopt;
+            if (!expect("|") || !at("{"))
+                return std::nullopt;
+            auto body = parse_block();
+            if (!body)
+                return std::nullopt;
+            auto statement = std::make_shared<Stmt>();
+            statement->kind = Stmt::Kind::CompileTimeExpansion;
+            statement->expression = std::move(iterable);
+            statement->expansion_item = std::move(*item);
+            statement->body = std::move(*body);
+            statement->span = span_from(start);
+            return statement;
+        }
         if (at("{")) {
             const auto start = current();
             auto body = parse_block();
@@ -1636,13 +1665,15 @@ private:
         return expression;
     }
 
-    ExprPtr parse_expression(int minimum_precedence = 0)
+    ExprPtr parse_expression(int minimum_precedence = 0, bool stop_at_pipe = false)
     {
         auto left = parse_unary();
         if (!left) {
             return nullptr;
         }
         while (current().kind == TokenKind::Operator || at("is")) {
+            if (stop_at_pipe && at("|"))
+                break;
             const auto *op = find_operator(current().lexeme, OperatorContext::Binary);
             if (!op || op->precedence < minimum_precedence) {
                 break;
@@ -1666,7 +1697,7 @@ private:
                 continue;
             }
             ++position_;
-            auto right = parse_expression(op->precedence + 1);
+            auto right = parse_expression(op->precedence + 1, stop_at_pipe);
             if (!right) {
                 return nullptr;
             }

@@ -1,0 +1,106 @@
+import "std/testing";
+
+func walk(values: (i32, i32, i32)) i32 uses [testing.Failure] {
+    var total: i32 = 0;
+    ...values |item| {
+        if item == 1 { continue; }
+        total += 1;
+        if item == 2 { break; }
+    }
+    return total;
+}
+
+func visit(values: (i32, []const u8, f64)) uses [testing.Failure] {
+    ...values |item| {
+        testing.expect(item == item);
+    }
+}
+
+func skip(values: (i32, []const u8, f64)) {
+    ...values |_| {}
+}
+
+func nested() i32 {
+    var total: i32 = 0;
+    ...(1, 2) |outer| {
+        ...(10, 20) |inner| {
+            total += 1;
+            break;
+        }
+        if outer == 1 { continue; }
+        total += 10;
+    }
+    return total;
+}
+
+func mutate(values: (i32, i32)) i32 {
+    var total: i32 = 0;
+    ...values |item| {
+        item += 10;
+        total += item;
+    }
+    return total;
+}
+
+func return_from_expansion(values: (i32, i32)) i32 {
+    ...values |item| {
+        if item == 2 { return item; }
+    }
+    return 0;
+}
+
+func first(values: (i32,)) i32 {
+    ...values |item| { return item; }
+}
+
+func next(state: *i32) i32 {
+    *state += 1;
+    return *state;
+}
+
+func evaluate_once() i32 {
+    var state: i32 = 0;
+    var total: i32 = 0;
+    ...(next(&state), next(&state)) |item| {
+        total += item;
+    }
+    return state * 10 + total;
+}
+
+const second[N: usize]: usize = {
+    ...(N, N + 1) |item| {
+        item += 1;
+        if item == N + 2 { return item; }
+    }
+    return 0;
+};
+
+const before_two[N: usize]: usize = {
+    var total: usize = 0;
+    ...(N, N + 1, N + 2) |item| {
+        if item == N + 1 { continue; }
+        if item == N + 2 { break; }
+        total += item;
+    }
+    return total;
+};
+
+func empty() {
+    ...() |_| {
+        testing.expect(false);
+    }
+}
+
+test "compile-time tuple expansion" {
+    testing.expect_eq(2, walk((0, 1, 2)));
+    visit((10, "hello", 3.14));
+    skip((10, "hello", 3.14));
+    testing.expect_eq(12, nested());
+    testing.expect_eq(23, mutate((1, 2)));
+    testing.expect_eq(2, return_from_expansion((1, 2)));
+    testing.expect_eq(8, first((8,)));
+    testing.expect_eq(23, evaluate_once());
+    testing.expect_eq(9, second[7]);
+    testing.expect_eq(7, before_two[7]);
+    empty();
+}
