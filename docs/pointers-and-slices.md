@@ -57,15 +57,15 @@ they have no concrete type; they cannot be addressed. Ordinary reads of typed
 constants still use their compile-time values.
 
 ```ryo
-var value i32 = 1;
-var view *const i32 = &value;
+var value: i32 = 1;
+var view: *const i32 = &value;
 value = 2;                       // *view now reads 2
 var copy = *view;
 copy = 3;                        // value is unchanged
 // *view = 4;                    // rejected: read-only location
 
-var values [2]i32 = [2]i32{10, 20};
-var items []const i32 = &values;
+var values: [2]i32 = [2]i32{10, 20};
+var items: []const i32 = &values;
 values[0] = 30;                  // items[0] now reads 30
 // items[0] = 40;                // rejected: read-only element
 ```
@@ -119,7 +119,7 @@ Every legal use must occur within the referent's lifetime. Leaving a reference
 variable's scope does not end an independently owned referent's lifetime.
 
 ```ryo
-type Cell struct { value i32 }
+type Cell struct { value: i32 }
 
 func local() i32 {
     a := &Cell{value: 10}; // bound temporary; current block lifetime
@@ -226,9 +226,9 @@ of slice storage are defined by [Allocation](allocation.md).
 The slice types are written `[]T` and `[]const T`:
 
 ```ryo
-var bytes []u8 = nil;
-var users []User = nil;
-var text []const u8 = nil;
+var bytes: []u8 = nil;
+var users: []User = nil;
+var text: []const u8 = nil;
 ```
 
 The element type is a complete source type. Conceptually, `[]T` has a pointer
@@ -301,9 +301,9 @@ Slices can view a named array through its address or an array literal through
 its temporary address:
 
 ```ryo
-var values [_]i32 = [_]i32{10, 20, 30};
-var items []i32 = &values;
-var literal_items []i32 = &[_]i32{10, 20, 30};
+var values: [_]i32 = [_]i32{10, 20, 30};
+var items: []i32 = &values;
+var literal_items: []i32 = &[_]i32{10, 20, 30};
 ```
 
 Here `&values` has type `*[3]i32` and is implicitly converted to `[]i32`;
@@ -312,7 +312,7 @@ are initialized and contiguous, so the slice construction requirements hold.
 The conversion does not copy the array or extend its lifetime. The equivalent
 explicit construction is `[]i32(&values[0], values.len)`. A read-only view
 can be formed with `[]const i32(&values[0], values.len)` or
-`var read_only []const i32 = &values`.
+`var read_only: []const i32 = &values`.
 `literal_items` binds the anonymous array for the declaration's lifetime.
 For a local binding this is the current lexical block execution; the constant
 initializer does not give the array program lifetime.
@@ -322,7 +322,7 @@ lifetime:
 
 ```ryo
 func dangling() []i32 {
-    var values [_]i32 = [_]i32{10, 20, 30};
+    var values: [_]i32 = [_]i32{10, 20, 30};
     return &values;
 }
 ```
@@ -419,7 +419,7 @@ The variadic flag and element type remain part of the callable signature;
 `...T` is not signature-equivalent to a fixed parameter `[]T`.
 
 ```ryo
-func first_or_zero(values ...i32) i32 {
+func first_or_zero(values: ...i32) i32 {
     if values.len == 0 {
         return 0;
     }
@@ -467,12 +467,12 @@ explicit-argument rules are defined in
 import "std/mem";
 import "std/result";
 
-func make_bytes(count usize) result.Result[[]u8, mem.AllocationError]
+func make_bytes(count: usize) result.Result[[]u8, mem.AllocationError]
     uses [mem.Alloc] {
     return mem.alloc[u8](count);
 }
 
-func release_bytes(bytes []u8) uses [mem.Alloc] {
+func release_bytes(bytes: []u8) uses [mem.Alloc] {
     mem.free(bytes);
 }
 ```

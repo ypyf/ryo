@@ -1,7 +1,7 @@
 type A interface { value(self) i32; }
 type Item struct {}
-func Item.value(self Item) i32 { return 0; }
-instance A for Item { func value(self Item) i32 { return 1; } }
+func Item.value(self: Item) i32 { return 0; }
+instance A for Item { func value(self: Item) i32 { return 1; } }
 test "ambiguous owners" { var value = Item{}; value.value(); }
 
 // RUN: test

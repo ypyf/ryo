@@ -1,4 +1,4 @@
-func f(a [_]i32){} func main(){}
+func f(a: [_]i32){} func main(){}
 
 // RUN: compile
 // EXIT: 1

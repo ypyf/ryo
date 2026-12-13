@@ -1,4 +1,4 @@
-const typed []const u8 = "abc";
+const typed: []const u8 = "abc";
 test "typed constant" { const text = typed + "def"; }
 
 // RUN: test

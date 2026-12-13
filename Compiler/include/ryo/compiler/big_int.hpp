@@ -21,6 +21,7 @@ public:
     [[nodiscard]] bool is_zero() const;
     [[nodiscard]] bool is_nonnegative() const;
     [[nodiscard]] std::string decimal() const;
+    [[nodiscard]] std::size_t bit_width() const;
     [[nodiscard]] std::optional<unsigned> to_unsigned_bounded(unsigned limit) const;
     [[nodiscard]] std::optional<std::uint64_t> to_uint64() const;
     [[nodiscard]] bool fits_signed(unsigned bits) const;

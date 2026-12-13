@@ -1,0 +1,51 @@
+func mandelbrot(cx: f64, cy: f64, max_iter: i64) i64 {
+    var x: f64 = 0.0;
+    var y: f64 = 0.0;
+    var iteration: i64 = 0;
+
+    while iteration < max_iter {
+        if x * x + y * y > 4.0 {
+            return iteration;
+        }
+
+        next_x := x * x - y * y + cx;
+        next_y := 2.0 * x * y + cy;
+
+        x = next_x;
+        y = next_y;
+
+        iteration += 1;
+    }
+
+    return max_iter;
+}
+
+func main() {
+    var py: i64 = -12;
+
+    while py <= 12 {
+        var px: i64 = -40;
+
+        while px <= 20 {
+            cx := f64(px) / 20.0;
+            cy := f64(py) / 20.0;
+
+            value := mandelbrot(cx, cy, 40);
+
+            if value == 40 {
+                print("#");
+            } else if value > 20 {
+                print("+");
+            } else if value > 10 {
+                print(".");
+            } else {
+                print(" ");
+            }
+
+            px += 1;
+        }
+
+        print("\n");
+        py += 1;
+    }
+}

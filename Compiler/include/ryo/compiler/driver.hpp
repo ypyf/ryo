@@ -33,6 +33,7 @@ struct CompileOptions {
     bool check_unsafe = false;
     bool test_mode = false;
     OptLevel opt_level = OptLevel::O3;
+    ConstantEvaluationLimits constant_limits;
     std::string target_triple;
     std::filesystem::path sysroot;
     std::vector<std::filesystem::path> c_sources;

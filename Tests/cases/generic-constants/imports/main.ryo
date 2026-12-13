@@ -1,0 +1,3 @@
+import "values";
+import "std/testing";
+test { testing.expect(values.value[5] == 6); }

@@ -9,8 +9,8 @@ Legacy `extern func` is specified separately in
 
 ```ryo
 import "std/ffi";
-extern "C" func length(text *const ffi.c_char) ffi.c_size_t as "strlen";
-extern "C" func printf(format *const ffi.c_char, ...) ffi.c_int;
+extern "C" func length(text: *const ffi.c_char) ffi.c_size_t as "strlen";
+extern "C" func printf(format: *const ffi.c_char, ...) ffi.c_int;
 ```
 
 `extern "C"` declares a concrete, top-level native function. It has no body,
@@ -112,10 +112,10 @@ shim when their underlying representation is not known.
 ## Records, pointers and strings
 
 ```ryo
-type Color extern "C" struct { r ffi.c_uchar, g ffi.c_uchar, b ffi.c_uchar, a ffi.c_uchar }
+type Color extern "C" struct { r: ffi.c_uchar, g: ffi.c_uchar, b: ffi.c_uchar, a: ffi.c_uchar }
 type Image unknown;
-extern "C" func ColorToInt(color Color) ffi.c_int;
-extern "C" func release(image *Image);
+extern "C" func ColorToInt(color: Color) ffi.c_int;
+extern "C" func release(image: *Image);
 ```
 
 An `extern "C" struct` uses declaration-order fields and one target ABI layout.
@@ -149,7 +149,7 @@ the stride multiplied by its fixed element count. For example:
 
 ```ryo
 type Matrix extern "C" struct {
-    values [16]ffi.c_float
+    values: [16]ffi.c_float
 }
 ```
 
@@ -177,16 +177,16 @@ whose storage remains live for the entire native use.
 
 ```ryo
 type Callback = extern "C" func(ffi.c_int, *ffi.c_void) ffi.c_int;
-extern "C" func invoke(callback Callback, data *ffi.c_void) ffi.c_int;
+extern "C" func invoke(callback: Callback, data: *ffi.c_void) ffi.c_int;
 
-export "C" func add(value ffi.c_int, data *ffi.c_void) ffi.c_int as "ryo_add" {
+export "C" func add(value: ffi.c_int, data: *ffi.c_void) ffi.c_int as "ryo_add" {
     total := ptr_cast[*ffi.c_int](data);
     *total += value;
     return *total;
 }
 
 func example() ffi.c_int {
-    var total ffi.c_int = 10;
+    var total: ffi.c_int = 10;
     callback := add;
     return invoke(callback, &total);
 }
@@ -286,7 +286,7 @@ void install_log(void) { SetTraceLogCallback(log_bridge); }
 ```
 
 ```ryo
-export "C" func ryo_log(level ffi.c_int, text *const ffi.c_char, length ffi.c_size_t) {
+export "C" func ryo_log(level: ffi.c_int, text: *const ffi.c_char, length: ffi.c_size_t) {
     print([]const u8(ptr_cast[*const u8](text), length));
 }
 extern "C" func install_log();
@@ -306,7 +306,7 @@ unsigned flags_mode(const struct Flags *p) { return p->mode; }
 
 ```ryo
 type Flags unknown;
-extern "C" func flags_mode(value *const Flags) ffi.c_uint;
+extern "C" func flags_mode(value: *const Flags) ffi.c_uint;
 ```
 
 Expose macro expressions or `static inline` operations through a C function

@@ -1,14 +1,14 @@
 import { Eq } from "std/ops";
 import "std/testing";
-type Empty struct { value () }
-type Flags struct { first bool, empty (), second bool }
-type Large struct { flag bool, value u64, empty (), next bool }
+type Empty struct { value: () }
+type Flags struct { first: bool, empty: (), second: bool }
+type Large struct { flag: bool, value: u64, empty: (), next: bool }
 type Choice enum { First(bool), Second(bool), Unit(()) }
-func copy(value Flags) Flags { return value; }
-func copy_large(value Large) Large { return value; }
-func copy_array[N: usize, T](value [N]T) [N]T { return value; }
+func copy(value: Flags) Flags { return value; }
+func copy_large(value: Large) Large { return value; }
+func copy_array[N: usize, T](value: [N]T) [N]T { return value; }
 func constant_layout[N: usize]() usize { return N; }
-func roundtrip(value Choice) Choice { return value; }
+func roundtrip(value: Choice) Choice { return value; }
 test "stored booleans and unit fields preserve their specified layout" {
     testing.expect_eq(1, sizeof(bool));
     testing.expect_eq(1, alignof(bool));
@@ -49,17 +49,17 @@ test "stored booleans and unit fields preserve their specified layout" {
 // RUN: test --emit=llvm-ir --opt-level=0 --target=x86_64-pc-windows-msvc
 
 instance Eq[Empty] for Empty {
-    func eq(self Self, other Self) bool { return true; }
+    func eq(self: Self, other: Self) bool { return true; }
 }
 
 instance Eq[Flags] for Flags {
-    func eq(self Self, other Self) bool { return self.first == other.first && self.second == other.second; }
+    func eq(self: Self, other: Self) bool { return self.first == other.first && self.second == other.second; }
 }
 
 instance Eq[Large] for Large {
-    func eq(self Self, other Self) bool { return self.flag == other.flag && self.value == other.value && self.next == other.next; }
+    func eq(self: Self, other: Self) bool { return self.flag == other.flag && self.value == other.value && self.next == other.next; }
 }
 
 instance Eq[Choice] for Choice {
-    func eq(self Self, other Self) bool { switch self { case Choice.First(value): if other case Choice.First(other_value) { return value == other_value; } case Choice.Second(value): if other case Choice.Second(other_value) { return value == other_value; } case Choice.Unit(value): if other case Choice.Unit(other_value) { return value == other_value; } } return false; }
+    func eq(self: Self, other: Self) bool { switch self { case Choice.First(value): if other case Choice.First(other_value) { return value == other_value; } case Choice.Second(value): if other case Choice.Second(other_value) { return value == other_value; } case Choice.Unit(value): if other case Choice.Unit(other_value) { return value == other_value; } } return false; }
 }

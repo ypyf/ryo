@@ -1,10 +1,10 @@
-type Item struct { value i64 }
+type Item struct { value: i64 }
 
 func make() Item {
     return Item{value: 7};
 }
 
-func consume(item Item) i64 {
+func consume(item: Item) i64 {
     return item.value;
 }
 

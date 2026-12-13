@@ -1,0 +1,5 @@
+const bad[N: usize]: usize = { var x = N; const y = (x, true); return N; };
+test { var x = bad[0]; }
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "const initializer must"

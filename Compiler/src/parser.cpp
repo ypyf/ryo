@@ -291,7 +291,7 @@ private:
             }
         }
         if (at("var") || at("const")) {
-            auto declaration = parse_binding(is_private);
+            auto declaration = parse_binding(is_private, true);
             if (!declaration)
                 return false;
             source.declarations.push_back(TopDecl { std::move(*declaration) });
@@ -508,16 +508,18 @@ private:
             }
             if (!expect(")"))
                 return std::nullopt;
-            const auto result_start = current();
-            if (consume("noreturn")) {
-                TypeExpr result;
-                result.kind = TypeExpr::Kind::Never;
-                result.span = span_from(result_start);
-                operation.return_type = std::move(result);
-            } else if (!at(";") && !at("}")) {
-                operation.return_type = parse_return_type();
-                if (!operation.return_type.has_value())
-                    return std::nullopt;
+            if (!at(";") && !at("}")) {
+                const auto result_start = current();
+                if (consume("noreturn")) {
+                    TypeExpr result;
+                    result.kind = TypeExpr::Kind::Never;
+                    result.span = span_from(result_start);
+                    operation.return_type = std::move(result);
+                } else {
+                    operation.return_type = parse_return_type();
+                    if (!operation.return_type.has_value())
+                        return std::nullopt;
+                }
             }
             if (!expect(";"))
                 return std::nullopt;
@@ -602,6 +604,8 @@ private:
                     return std::nullopt;
                 }
                 field.name = std::move(*field_name);
+                if (!expect(":"))
+                    return std::nullopt;
                 auto type = parse_type();
                 if (!type.has_value()) {
                     return std::nullopt;
@@ -754,17 +758,19 @@ private:
                     }
                     if (!expect(")"))
                         return std::nullopt;
-                    const auto result_start = current();
-                    if (consume("noreturn")) {
-                        TypeExpr result;
-                        result.kind = TypeExpr::Kind::Never;
-                        result.span = span_from(result_start);
-                        method.return_type = std::move(result);
-                    } else if (!at(";") && !at("}") && !at("uses") && !at_end()) {
-                        auto return_type = parse_return_type();
-                        if (!return_type.has_value())
-                            return std::nullopt;
-                        method.return_type = std::move(*return_type);
+                    if (!at(";") && !at("}") && !at("uses") && !at_end()) {
+                        const auto result_start = current();
+                        if (consume("noreturn")) {
+                            TypeExpr result;
+                            result.kind = TypeExpr::Kind::Never;
+                            result.span = span_from(result_start);
+                            method.return_type = std::move(result);
+                        } else {
+                            auto return_type = parse_return_type();
+                            if (!return_type.has_value())
+                                return std::nullopt;
+                            method.return_type = std::move(*return_type);
+                        }
                     }
                     if (consume("uses")) {
                         method.uses = parse_effect_set();
@@ -895,18 +901,20 @@ private:
         if (!expect(")")) {
             return std::nullopt;
         }
-        const auto result_start = current();
-        if (consume("noreturn")) {
-            TypeExpr result;
-            result.kind = TypeExpr::Kind::Never;
-            result.span = span_from(result_start);
-            declaration.return_type = std::move(result);
-        } else if (!at("{") && !at("uses") && !at("as") && !at(";") && !at(TokenKind::Semicolon)) {
-            auto return_type = parse_return_type();
-            if (!return_type.has_value()) {
-                return std::nullopt;
+        if (!at("{") && !at("uses") && !at("as") && !at(";") && !at(TokenKind::Semicolon)) {
+            const auto result_start = current();
+            if (consume("noreturn")) {
+                TypeExpr result;
+                result.kind = TypeExpr::Kind::Never;
+                result.span = span_from(result_start);
+                declaration.return_type = std::move(result);
+            } else {
+                auto return_type = parse_return_type();
+                if (!return_type.has_value()) {
+                    return std::nullopt;
+                }
+                declaration.return_type = std::move(*return_type);
             }
-            declaration.return_type = std::move(*return_type);
         }
         if (consume("uses")) {
             declaration.uses = parse_effect_set();
@@ -962,6 +970,8 @@ private:
         if (!name.has_value()) {
             return std::nullopt;
         }
+        if (!expect(":"))
+            return std::nullopt;
         const bool variadic = consume("...");
         auto type = parse_type();
         if (!type.has_value()) {
@@ -1041,14 +1051,16 @@ private:
                 return std::nullopt;
             TypeExpr result;
             result.kind = TypeExpr::Kind::Tuple;
-            if (consume("noreturn"))
-                result.kind = TypeExpr::Kind::Never;
-            else if (!at(";") && !at(",") && !at(")") && !at("}") && !at("=") && !at("{")
-                && !at("]") && !at("uses") && !at("as")) {
-                auto parsed = parse_type();
-                if (!parsed)
-                    return std::nullopt;
-                result = std::move(*parsed);
+            if (!at(";") && !at(",") && !at(")") && !at("}") && !at("=") && !at("{") && !at("]")
+                && !at("uses") && !at("as")) {
+                if (consume("noreturn"))
+                    result.kind = TypeExpr::Kind::Never;
+                else {
+                    auto parsed = parse_type();
+                    if (!parsed)
+                        return std::nullopt;
+                    result = std::move(*parsed);
+                }
             }
             type.element = std::make_shared<TypeExpr>(std::move(result));
             type.span = span_from(start);
@@ -1197,7 +1209,7 @@ private:
         return statements;
     }
 
-    std::optional<VarDecl> parse_binding(bool is_private = false)
+    std::optional<VarDecl> parse_binding(bool is_private = false, bool module_scope = false)
     {
         const auto start = current();
         const auto kind = consume("const") ? VarDecl::Kind::Const : VarDecl::Kind::Var;
@@ -1210,22 +1222,55 @@ private:
         declaration.kind = kind;
         declaration.is_private = is_private;
         declaration.name = std::move(*name);
-        if (!at("=")) {
+        if (consume("[")) {
+            if (!module_scope || kind != VarDecl::Kind::Const) {
+                report("generic constants must be declared at module scope");
+                return std::nullopt;
+            }
+            do {
+                const auto parameter_start = current();
+                auto parameter = take_name(true);
+                if (!parameter)
+                    return std::nullopt;
+                declaration.generic_parameters.emplace_back(std::move(*parameter));
+                std::optional<TypeExpr> constraint;
+                if (consume(":")) {
+                    constraint = parse_type();
+                    if (!constraint)
+                        return std::nullopt;
+                }
+                declaration.parameter_constraints.emplace_back(std::move(constraint));
+                declaration.parameter_spans.emplace_back(span_from(parameter_start));
+            } while (consume(",") && !at("]"));
+            if (!expect("]"))
+                return std::nullopt;
+        }
+        if (consume(":")) {
             auto type = parse_type(true);
             if (!type)
                 return std::nullopt;
             declaration.declared_type = std::move(*type);
         }
         if (consume("=")) {
-            declaration.expression = parse_expression();
-            if (!declaration.expression)
-                return std::nullopt;
+            if (!declaration.generic_parameters.empty() && at("{")) {
+                declaration.body = parse_block();
+                if (!declaration.body)
+                    return std::nullopt;
+            } else {
+                declaration.expression = parse_expression();
+                if (!declaration.expression)
+                    return std::nullopt;
+            }
         } else if (declaration.declared_type && declaration.declared_type->omitted_array_length) {
             report("inferred array length requires an initializer");
             return std::nullopt;
         }
+        if (!declaration.expression && !declaration.body && !declaration.declared_type) {
+            report("binding requires a type annotation or initializer");
+            return std::nullopt;
+        }
         if (kind == VarDecl::Kind::Const) {
-            if (!declaration.expression) {
+            if (!declaration.expression && !declaration.body) {
                 report("const declaration requires an initializer");
                 return std::nullopt;
             }
@@ -1243,9 +1288,9 @@ private:
             auto body = parse_block();
             if (!body)
                 return std::nullopt;
-            auto statement = std::make_unique<Stmt>();
+            auto statement = std::make_shared<Stmt>();
             if (consume("with")) {
-                statement->expression = std::make_unique<Expr>();
+                statement->expression = std::make_shared<Expr>();
                 auto &handle = *statement->expression;
                 handle.kind = Expr::Kind::Handle;
                 handle.body = std::move(*body);
@@ -1283,7 +1328,7 @@ private:
             if (!expect(";")) {
                 return std::nullopt;
             }
-            auto statement = std::make_unique<Stmt>();
+            auto statement = std::make_shared<Stmt>();
             statement->kind = Stmt::Kind::Break;
             statement->span = span_from(start);
             return statement;
@@ -1294,7 +1339,7 @@ private:
             if (!expect(";")) {
                 return std::nullopt;
             }
-            auto statement = std::make_unique<Stmt>();
+            auto statement = std::make_shared<Stmt>();
             statement->kind = Stmt::Kind::Continue;
             statement->span = span_from(start);
             return statement;
@@ -1302,7 +1347,7 @@ private:
         if (at("defer")) {
             const auto start = current();
             consume("defer");
-            auto statement = std::make_unique<Stmt>();
+            auto statement = std::make_shared<Stmt>();
             statement->kind = Stmt::Kind::Defer;
             statement->expression = parse_expression();
             if (!statement->expression || !expect(";"))
@@ -1313,7 +1358,7 @@ private:
         if (at("return")) {
             const auto start = current();
             consume("return");
-            auto statement = std::make_unique<Stmt>();
+            auto statement = std::make_shared<Stmt>();
             statement->kind = Stmt::Kind::Return;
             if (!at(";") && !at("}")) {
                 statement->expression = parse_expression();
@@ -1331,7 +1376,7 @@ private:
             auto declaration = parse_binding();
             if (!declaration)
                 return std::nullopt;
-            auto statement = std::make_unique<Stmt>();
+            auto statement = std::make_shared<Stmt>();
             statement->kind = Stmt::Kind::Declaration;
             statement->span = declaration->span;
             statement->declaration = std::move(*declaration);
@@ -1346,7 +1391,7 @@ private:
             if (!declaration.expression || !expect(";"))
                 return std::nullopt;
             declaration.span = span_from(start);
-            auto statement = std::make_unique<Stmt>();
+            auto statement = std::make_shared<Stmt>();
             statement->kind = Stmt::Kind::Declaration;
             statement->span = declaration.span;
             statement->declaration = std::move(declaration);
@@ -1358,7 +1403,7 @@ private:
             return std::nullopt;
         }
         if (const auto *op = find_operator(current().lexeme, OperatorContext::Assignment)) {
-            auto statement = std::make_unique<Stmt>();
+            auto statement = std::make_shared<Stmt>();
             statement->assignment_operator = op->operation;
             ++position_;
             statement->kind = Stmt::Kind::Assignment;
@@ -1371,7 +1416,7 @@ private:
             statement->span = { 0, begin, statement->second_expression->span.end_offset };
             return statement;
         }
-        auto statement = std::make_unique<Stmt>();
+        auto statement = std::make_shared<Stmt>();
         statement->kind = Stmt::Kind::Expression;
         statement->expression = std::move(expression);
         if (!expect(";")) {
@@ -1390,7 +1435,7 @@ private:
     {
         const auto start = current();
         expect("if");
-        auto statement = std::make_unique<Stmt>();
+        auto statement = std::make_shared<Stmt>();
         statement->kind = Stmt::Kind::If;
         statement->expression = parse_condition_expression();
         const bool has_pattern = consume("case");
@@ -1425,7 +1470,7 @@ private:
     {
         const auto start = current();
         expect("while");
-        auto statement = std::make_unique<Stmt>();
+        auto statement = std::make_shared<Stmt>();
         statement->kind = Stmt::Kind::While;
         statement->expression = parse_condition_expression();
         auto body = parse_block();
@@ -1441,7 +1486,7 @@ private:
     {
         const auto start = current();
         expect("switch");
-        auto statement = std::make_unique<Stmt>();
+        auto statement = std::make_shared<Stmt>();
         statement->kind = Stmt::Kind::Switch;
         statement->expression = parse_condition_expression();
         if (!statement->expression || !expect("{")) {
@@ -1578,7 +1623,7 @@ private:
             if (!right) {
                 return nullptr;
             }
-            auto expression = std::make_unique<Expr>();
+            auto expression = std::make_shared<Expr>();
             expression->kind = Expr::Kind::Binary;
             expression->syntax_operator = op->operation;
             expression->span = { 0, left->span.begin_offset, right->span.end_offset };
@@ -1587,7 +1632,7 @@ private:
             left = std::move(expression);
         }
         if (minimum_precedence == 0 && consume("with")) {
-            auto handled = std::make_unique<Expr>();
+            auto handled = std::make_shared<Expr>();
             handled->kind = Expr::Kind::Handle;
             handled->span.begin_offset = left->span.begin_offset;
             handled->children.push_back(std::move(left));
@@ -1605,7 +1650,7 @@ private:
             auto type = parse_type();
             if (!type)
                 return nullptr;
-            auto expression = std::make_unique<Expr>();
+            auto expression = std::make_shared<Expr>();
             expression->kind = Expr::Kind::TypeConstructor;
             expression->span = type->span;
             expression->type_expression = std::move(*type);
@@ -1618,7 +1663,7 @@ private:
             if (!child) {
                 return nullptr;
             }
-            auto expression = std::make_unique<Expr>();
+            auto expression = std::make_shared<Expr>();
             expression->kind = Expr::Kind::Unary;
             expression->syntax_operator = op->operation;
             expression->span = span_from(start, child->span);
@@ -1636,7 +1681,7 @@ private:
         }
         while (true) {
             if (consume("[")) {
-                auto application = std::make_unique<Expr>();
+                auto application = std::make_shared<Expr>();
                 application->kind = Expr::Kind::Bracket;
                 application->span.begin_offset = expression->span.begin_offset;
                 application->children.push_back(std::move(expression));
@@ -1678,7 +1723,7 @@ private:
                 if (!name.has_value()) {
                     return nullptr;
                 }
-                auto selector = std::make_unique<Expr>();
+                auto selector = std::make_shared<Expr>();
                 selector->kind = Expr::Kind::Selector;
                 selector->value = std::move(*name);
                 selector->span
@@ -1689,7 +1734,7 @@ private:
             }
             if (consume("(")) {
                 const auto begin = expression->span.begin_offset;
-                auto call = std::make_unique<Expr>();
+                auto call = std::make_shared<Expr>();
                 call->kind = Expr::Kind::Call;
                 call->children.push_back(std::move(expression));
                 if (!at(")")) {
@@ -1723,7 +1768,7 @@ private:
         if (at("c") && lookahead(1).kind == TokenKind::String
             && current().end_offset == lookahead(1).begin_offset) {
             const auto start = current();
-            auto expression = std::make_unique<Expr>();
+            auto expression = std::make_shared<Expr>();
             expression->kind = Expr::Kind::String;
             expression->c_string = true;
             expression->value = lookahead(1).decoded_string;
@@ -1736,7 +1781,7 @@ private:
             auto body = parse_block();
             if (!body.has_value() || !expect("with"))
                 return nullptr;
-            auto expression = std::make_unique<Expr>();
+            auto expression = std::make_shared<Expr>();
             expression->kind = Expr::Kind::Handle;
             expression->body = std::move(*body);
             if (!parse_handler_values(*expression))
@@ -1749,7 +1794,7 @@ private:
             consume("resume");
             if (!expect("("))
                 return nullptr;
-            auto expression = std::make_unique<Expr>();
+            auto expression = std::make_shared<Expr>();
             expression->kind = Expr::Kind::Resume;
             if (!at(")")) {
                 auto argument = parse_expression();
@@ -1764,7 +1809,7 @@ private:
         }
         if (at(TokenKind::String)) {
             const auto start = current();
-            auto expression = std::make_unique<Expr>();
+            auto expression = std::make_shared<Expr>();
             expression->kind = Expr::Kind::String;
             expression->value = current().decoded_string;
             ++position_;
@@ -1781,7 +1826,7 @@ private:
                 report("inferred array length requires an array literal");
                 return nullptr;
             }
-            auto expression = std::make_unique<Expr>();
+            auto expression = std::make_shared<Expr>();
             expression->kind = literal ? Expr::Kind::ArrayLiteral : Expr::Kind::TypeConstructor;
             expression->type_expression = std::move(*type);
             if (!literal) {
@@ -1803,7 +1848,7 @@ private:
         }
         if (at(TokenKind::Floating)) {
             const auto start = current();
-            auto expression = std::make_unique<Expr>();
+            auto expression = std::make_shared<Expr>();
             expression->kind = Expr::Kind::Floating;
             expression->float_value = BigFloat::parse(current().lexeme);
             if (!expression->float_value)
@@ -1814,7 +1859,7 @@ private:
         }
         if (at(TokenKind::Integer) || at(TokenKind::Character)) {
             const auto start = current();
-            auto expression = std::make_unique<Expr>();
+            auto expression = std::make_shared<Expr>();
             expression->kind = Expr::Kind::Integer;
             expression->value = current().lexeme;
             expression->integer_value = at(TokenKind::Character)
@@ -1830,7 +1875,7 @@ private:
         }
         if (at("true") || at("false")) {
             const auto start = current();
-            auto expression = std::make_unique<Expr>();
+            auto expression = std::make_shared<Expr>();
             expression->kind = Expr::Kind::Boolean;
             expression->value = current().lexeme;
             ++position_;
@@ -1839,7 +1884,7 @@ private:
         }
         if (at("nil")) {
             const auto start = current();
-            auto expression = std::make_unique<Expr>();
+            auto expression = std::make_shared<Expr>();
             expression->kind = Expr::Kind::Null;
             expression->value = "nil";
             ++position_;
@@ -1849,7 +1894,7 @@ private:
         if (consume("(")) {
             const auto start = tokens_[position_ - 1];
             if (consume(")")) {
-                auto expression = std::make_unique<Expr>();
+                auto expression = std::make_shared<Expr>();
                 expression->kind = Expr::Kind::TupleLiteral;
                 expression->span = span_from(start);
                 return expression;
@@ -1858,7 +1903,7 @@ private:
             if (!expression)
                 return nullptr;
             if (consume(",")) {
-                auto tuple = std::make_unique<Expr>();
+                auto tuple = std::make_shared<Expr>();
                 tuple->kind = Expr::Kind::TupleLiteral;
                 tuple->children.push_back(std::move(expression));
                 while (!at(")") && !at_end()) {
@@ -1906,7 +1951,7 @@ private:
                     expression->span = span_from(start);
                 return expression;
             }
-            auto expression = std::make_unique<Expr>();
+            auto expression = std::make_shared<Expr>();
             expression->kind = Expr::Kind::Name;
             expression->value = std::move(name);
             expression->span = span_from(start);
@@ -1919,7 +1964,7 @@ private:
     ExprPtr parse_struct_literal(std::string name, std::optional<std::string> qualifier = { })
     {
         const auto start = current();
-        auto expression = std::make_unique<Expr>();
+        auto expression = std::make_shared<Expr>();
         expression->kind = Expr::Kind::StructLiteral;
         expression->value = std::move(name);
         expression->qualifier = std::move(qualifier);

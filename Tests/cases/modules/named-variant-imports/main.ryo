@@ -4,7 +4,7 @@ import { Option.Some } from "std/option";
 import { Option.Some as Some } from "std/option";
 import { Option.None as Empty } from "std/option";
 
-func value_of(value Option[i32]) i32 {
+func value_of(value: Option[i32]) i32 {
     switch value {
     case Some(item): return item;
     case Empty: return 0;

@@ -1,8 +1,8 @@
 import "std/testing";
-type Failure effect { fail(code i64); }
+type Failure effect { fail(code: i64); }
 type Recover struct {}
 effect Failure for Recover {
-    control fail(self Recover, code i64) { return 40; }
+    control fail(self: Recover, code: i64) { return 40; }
 }
 func read() i64 uses [Failure] {
     Failure.fail(1);
@@ -13,11 +13,11 @@ test "a handler can abandon a suspended computation and return the handle result
     testing.expect_eq(40, (read() + 1) with Recover{});
 }
 
-type TextOutcome struct { code i64, message []const u8 }
+type TextOutcome struct { code: i64, message: []const u8 }
 type Halt effect { stop(); }
 type TextRecovery struct {}
 effect Halt for TextRecovery {
-    control stop(self TextRecovery) { TextOutcome{code: 9, message: "failed"}; }
+    control stop(self: TextRecovery) { TextOutcome{code: 9, message: "failed"}; }
 }
 func recover_text() TextOutcome uses [Halt] {
     Halt.stop();
@@ -30,9 +30,9 @@ test "effect handler returns an aggregate containing a byte slice" {
     expect_bytes("failed", result.message);
 }
 
-func expect_bytes(expected []const u8, actual []const u8) uses [testing.Failure] {
+func expect_bytes(expected: []const u8, actual: []const u8) uses [testing.Failure] {
     testing.expect_eq(expected.len, actual.len);
-    var index usize = 0;
+    var index: usize = 0;
     while index < expected.len {
         testing.expect_eq(expected[index], actual[index]);
         index += 1;

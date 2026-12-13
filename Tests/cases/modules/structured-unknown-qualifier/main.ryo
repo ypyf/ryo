@@ -1,5 +1,5 @@
 func main() {
-    var value missing.i32;
+    var value: missing.i32;
 }
 
 // RUN: build

@@ -1,4 +1,4 @@
-func f[T](v T)T{return v;} func main(){f[true](1);}
+func f[T](v: T) T{return v;} func main(){f[true](1);}
 
 // RUN: compile
 // EXIT: 1

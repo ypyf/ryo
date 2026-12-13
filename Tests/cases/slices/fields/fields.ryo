@@ -1,8 +1,8 @@
 import "std/testing";
-func length(values []i32) usize { return values.len ;}
-func pointer(values []i32) *i32 { return values.ptr ;}
-func pointer_length(values *[]i32) usize { return values.len ;}
-func pointer_data(values *[]i32) *i32 { return values.ptr ;}
+func length(values: []i32) usize { return values.len ;}
+func pointer(values: []i32) *i32 { return values.ptr ;}
+func pointer_length(values: *[]i32) usize { return values.len ;}
+func pointer_data(values: *[]i32) *i32 { return values.ptr ;}
 test "slice properties are resolved by semantic analysis" {
     value := 42;
     items := []i32(&value, 1);

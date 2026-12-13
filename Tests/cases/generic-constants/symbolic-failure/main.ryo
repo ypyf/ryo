@@ -1,0 +1,7 @@
+const bad[N: usize]: usize = 1 / N;
+func f[N: usize]() usize { return bad[N]; }
+test { var x = f[0](); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "invalid operation in compile-time evaluation"

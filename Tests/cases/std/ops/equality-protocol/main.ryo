@@ -1,30 +1,30 @@
 import { Eq } from "std/ops";
 import "std/testing";
 
-type Point struct { x i32, ignored i32 }
-type Key struct { value i32 }
-type Probe struct { calls *i32 }
+type Point struct { x: i32, ignored: i32 }
+type Key struct { value: i32 }
+type Probe struct { calls: *i32 }
 instance Eq[Self] for Point {
-    func eq(self Self, other Self) bool {
+    func eq(self: Self, other: Self) bool {
         self.ignored = 99;
         return self.x == other.x;
     }
 }
 instance Eq[i32] for Key {
-    func eq(self Self, other i32) bool { return self.value == other; }
+    func eq(self: Self, other: i32) bool { return self.value == other; }
 }
 instance Eq[Probe] for Key {
-    func eq(self Self, other Probe) bool { *other.calls += 1; return true; }
+    func eq(self: Self, other: Probe) bool { *other.calls += 1; return true; }
 }
 instance Eq[Key] for Probe {
-    func eq(self Self, other Key) bool { *self.calls += 10; return false; }
+    func eq(self: Self, other: Key) bool { *self.calls += 10; return false; }
 }
-func same[T: Eq[T]](left T, right T) bool { return left == right; }
-func same_key[L: Eq[i32]](left L, right i32) bool { return left == right; }
-func inferred[T](left T, right T) bool { return left == right; }
-func point(x i32) Point { return Point{x: x, ignored: 0}; }
-func ordered[L: Eq[R], R](left L, right R) bool { return left == right; }
-func inferred_pair[L, R](left L, right R) bool { return left == right; }
+func same[T: Eq[T]](left: T, right: T) bool { return left == right; }
+func same_key[L: Eq[i32]](left: L, right: i32) bool { return left == right; }
+func inferred[T](left: T, right: T) bool { return left == right; }
+func point(x: i32) Point { return Point{x: x, ignored: 0}; }
+func ordered[L: Eq[R], R](left: L, right: R) bool { return left == right; }
+func inferred_pair[L, R](left: L, right: R) bool { return left == right; }
 func nan_value() f64 { return f64(0) / f64(0); }
 
 test "operators use explicit equality and ordinary value arguments" {
@@ -62,18 +62,18 @@ test "arrays compare elements through Eq" {
 test "mutable and read-only slices compare by contents" {
     left_values := [2]i32{4, 5};
     right_values := [2]i32{4, 5};
-    var left []i32 = &left_values;
-    var right []i32 = &right_values;
+    var left: []i32 = &left_values;
+    var right: []i32 = &right_values;
     testing.expect(left == right);
     right[1] = 6;
     testing.expect(left != right);
     one_value := [1]i32{4};
     two_values := [2]i32{4, 5};
-    var short []i32 = &one_value;
-    var long []i32 = &two_values;
+    var short: []i32 = &one_value;
+    var long: []i32 = &two_values;
     testing.expect(short != long);
-    var const_left []const i32 = left;
-    var const_right []const i32 = []const i32(&right_values[0], right_values.len);
+    var const_left: []const i32 = left;
+    var const_right: []const i32 = []const i32(&right_values[0], right_values.len);
     testing.expect(const_left != const_right);
     const_left = nil;
     const_right = nil;
@@ -97,7 +97,7 @@ test "byte slices including typed string constants compare by contents" {
     a := "abc";
     b := "abc";
     testing.expect(a == b);
-    const typed []const u8 = "abc";
+    const typed: []const u8 = "abc";
     testing.expect(typed == "abc");
 }
 

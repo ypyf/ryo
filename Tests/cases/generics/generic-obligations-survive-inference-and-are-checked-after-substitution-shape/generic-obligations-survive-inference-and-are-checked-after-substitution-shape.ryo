@@ -1,6 +1,6 @@
 
-func same[T](a T, b T) {}
-func invalid_shape[A, B](a *A, b []B) { same(a, b); }
+func same[T](a: T, b: T) {}
+func invalid_shape[A, B](a: *A, b: []B) { same(a, b); }
 test "generic obligations survive inference and are checked after substitution shape" {}
 
 // RUN: test

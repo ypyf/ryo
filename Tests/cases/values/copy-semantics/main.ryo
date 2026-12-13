@@ -1,17 +1,17 @@
 import "std/testing";
 
-type Small struct { value i64 }
-type Large struct { items [8]i64, pointer *i64, view []i64 }
+type Small struct { value: i64 }
+type Large struct { items: [8]i64, pointer: *i64, view: []i64 }
 
-func make(pointer *i64, view []i64) Large {
+func make(pointer: *i64, view: []i64) Large {
     return Large{items: [8]i64{1, 2, 3, 4, 5, 6, 7, 8}, pointer: pointer, view: view};
 }
-func edit_small(value Small, original *const Small) i64 uses [testing.Failure] {
+func edit_small(value: Small, original: *const Small) i64 uses [testing.Failure] {
     testing.expect(&value != original);
     value.value = 10;
     return value.value;
 }
-func edit(value Large, original *Large) Large uses [testing.Failure] {
+func edit(value: Large, original: *Large) Large uses [testing.Failure] {
     testing.expect(&value != original);
     testing.expect(&value.items[0] != &original.items[0]);
     saved := value.items[0];
@@ -22,7 +22,7 @@ func edit(value Large, original *Large) Large uses [testing.Failure] {
     value.view[0] = 40;
     return value;
 }
-func identity[T](value T) T { return value; }
+func identity[T](value: T) T { return value; }
 
 test "direct and indirect parameters have independent observable locations" {
     small := Small{value: 1};

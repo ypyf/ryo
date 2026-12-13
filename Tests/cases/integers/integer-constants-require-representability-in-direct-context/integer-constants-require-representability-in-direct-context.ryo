@@ -1,5 +1,5 @@
 
-test "integer constants require representability in direct context" { var value u8 = 256; }
+test "integer constants require representability in direct context" { var value: u8 = 256; }
 
 // RUN: test
 // EXIT: 1

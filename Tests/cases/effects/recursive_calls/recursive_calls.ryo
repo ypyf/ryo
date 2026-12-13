@@ -1,16 +1,16 @@
 import "std/testing";
 type Ask effect { value() i64; }
-type Answer struct { number i64 }
+type Answer struct { number: i64 }
 
 effect Ask for Answer {
-    control value(a Answer) uses [testing.Failure] {
+    control value(a: Answer) uses [testing.Failure] {
     completed := resume(a.number);
     testing.expect_eq(43, completed);
     return completed + 1;
     }
 }
 
-func descend(depth i64) i64 uses [Ask] {
+func descend(depth: i64) i64 uses [Ask] {
     if depth == 0 {
         return Ask.value();
     }

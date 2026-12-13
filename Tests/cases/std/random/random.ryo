@@ -9,7 +9,7 @@ test "SplitMix64 matches the reference sequence for seed zero" {
         0x06c45d188009454f,
         0xf88bb8a8724c81ec,
     };
-    var index usize = 0;
+    var index: usize = 0;
     while index < expected.len {
         testing.expect_eq(expected[index], random.Random.next_u64() with rng);
         index += 1;
@@ -42,12 +42,12 @@ test "SplitMix64 wraps its state modulo two to the power of 64" {
 }
 
 type Sequence struct {
-    values []u64,
-    index usize,
+    values: []u64,
+    index: usize,
 }
 
 effect random.Random for Sequence {
-    func next_u64(self *Self) u64 {
+    func next_u64(self: *Self) u64 {
         value := self.values[self.index];
         self.index += 1;
         return value;
@@ -67,7 +67,7 @@ test "boolean and u32 helpers consume one word and use its low bits" {
 
 test "bounded sampling rejects the incomplete prefix and preserves every residue" {
     source := Sequence{values: &[_]u64{0, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, index: 0};
-    var index u64 = 0;
+    var index: u64 = 0;
     while index < 10 {
         testing.expect_eq((index + 6) % 10, random.random_bounded(10) with source);
         testing.expect_eq(index + 3, source.index);

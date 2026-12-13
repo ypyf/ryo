@@ -8,24 +8,24 @@ test "imports preserve constant binding identity and category" {
     const generic_byte = values.Scalar[u8](258);
     testing.expect_eq(1, byte);
     testing.expect_eq(2, generic_byte);
-    var small u8 = Number;
-    var wide i64 = values.Number;
+    var small: u8 = Number;
+    var wide: i64 = values.Number;
     testing.expect_eq(101, small);
     testing.expect_eq(101, wide);
     testing.expect_eq(Number, Again);
     expect_bytes("hello world!", Message + "!");
     testing.expect_eq(101, check[Number, Enabled]());
     testing.expect_eq(8, Size);
-    var buffer [Number]u8;
+    var buffer: [Number]u8;
     testing.expect_eq(101, buffer.len);
     const Number = 5;
     testing.expect_eq(5, Number);
     testing.expect_eq(101, values.Number);
 }
 
-func expect_bytes(expected []const u8, actual []const u8) uses [testing.Failure] {
+func expect_bytes(expected: []const u8, actual: []const u8) uses [testing.Failure] {
     testing.expect_eq(expected.len, actual.len);
-    var index usize = 0;
+    var index: usize = 0;
     while index < expected.len {
         testing.expect_eq(expected[index], actual[index]);
         index += 1;

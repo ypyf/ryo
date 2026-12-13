@@ -1,4 +1,4 @@
-test "pointer qualification" { n := 1; var p *const i32 = &n; var q *i32 = p; }
+test "pointer qualification" { n := 1; var p: *const i32 = &n; var q: *i32 = p; }
 
 // RUN: test
 // EXIT: 1

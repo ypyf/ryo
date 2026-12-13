@@ -1,6 +1,6 @@
 type Readable interface { read() i32; }
 type Bound = Readable;
-type Box[T] struct { value T }
+type Box[T] struct { value: T }
 type Hidden = Box[Bound];
 test "constraint alias is not a type argument" {}
 

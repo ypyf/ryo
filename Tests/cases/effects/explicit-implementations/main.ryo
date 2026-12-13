@@ -2,15 +2,15 @@ import { Eq } from "std/ops";
 import "std/testing";
 import { Failure.fail } from "std/testing";
 type Ask effect { value() i64; }
-type Answer struct {number i64}
+type Answer struct {number: i64}
 effect Ask for Answer {
-    func value(self Answer) i64 { return self.number; }
+    func value(self: Answer) i64 { return self.number; }
 }
 func read() i64 uses [Ask] { return Ask.value(); }
 func text() []const u8 uses [Ask] { read(); return "text"; }
 type Controlled struct {}
 effect Ask for Controlled {
-    control value(self Controlled) { return resume(7); }
+    control value(self: Controlled) { return resume(7); }
 }
 test "automatic and control dispatch with distinct result types" {
     testing.expect_eq(42, read() with Answer{number:42});
@@ -18,28 +18,28 @@ test "automatic and control dispatch with distinct result types" {
     testing.expect_eq(7, read() with Controlled{});
     expect_bytes("text", text() with Controlled{});
 }
-type StateEffect effect { get() i64; put(value i64); }
-type State struct {value *i64}
+type StateEffect effect { get() i64; put(value: i64); }
+type State struct {value: *i64}
 effect StateEffect for State {
-    func get(self Self) i64 { return *self.value; }
-    func put(self State, value i64) { *self.value = value; }
+    func get(self: Self) i64 { return *self.value; }
+    func put(self: State, value: i64) { *self.value = value; }
 }
 func state() i64 uses [StateEffect] {
     StateEffect.put(StateEffect.get()+1);
     return StateEffect.get();
 }
 test "state lifetime" {
-    var value i64 = 10;
+    var value: i64 = 10;
     provider := State{value:&value};
     testing.expect_eq(11, state() with provider);
     testing.expect_eq(11, value);
 }
-type Box[T] struct {value T}
+type Box[T] struct {value: T}
 type Read[T] effect { read() T; }
 effect Read[T] for Box[T] {
-    func read(self Box[T]) T { return self.value; }
+    func read(self: Box[T]) T { return self.value; }
 }
-func generic[T](box Box[T]) T { return Read.read() with box; }
+func generic[T](box: Box[T]) T { return Read.read() with box; }
 test "generic implementation" {
     testing.expect_eq(42, generic(Box{value:42}));
     expect_bytes("yes", generic(Box{value:"yes"}));
@@ -49,14 +49,14 @@ type PairEffect effect { first() i64; second() i64; }
 type Outer struct {}
 type Inner struct {}
 effect PairEffect for Outer {
-    func first(self Outer) i64 { return 10; }
-    func second(self Outer) i64 { return 20; }
+    func first(self: Outer) i64 { return 10; }
+    func second(self: Outer) i64 { return 20; }
 }
 effect PairEffect for Inner {
-    func first(self Inner) i64 uses [PairEffect] {
+    func first(self: Inner) i64 uses [PairEffect] {
         return PairEffect.second() + 1;
     }
-    func second(self Inner) i64 { return 100; }
+    func second(self: Inner) i64 { return 100; }
 }
 func nested() i64 uses [PairEffect] {
     return (PairEffect.first() with Inner{}) + PairEffect.second();
@@ -66,46 +66,46 @@ test "dispatch masks the whole selected effect and restores the outer environmen
     testing.expect_eq(41, actual);
 }
 
-type Dual struct { value i64 }
+type Dual struct { value: i64 }
 type Other effect { value() i64; }
 effect Ask for Dual {
-    func value(self Dual) i64 uses [Other] { return Other.value() + 1; }
+    func value(self: Dual) i64 uses [Other] { return Other.value() + 1; }
 }
 effect Other for Dual {
-    func value(self Dual) i64 { return self.value; }
+    func value(self: Dual) i64 { return self.value; }
 }
 test "different effects share names and one provider without sharing masks" {
     testing.expect_eq(42, read() with Dual{value:41});
 }
 
 type LocalCalls effect { value() i64; twice() i64; }
-type Local struct {value i64}
+type Local struct {value: i64}
 effect LocalCalls for Local {
-    func value(self Local) i64 { return self.value; }
-    func twice(self Local) i64 { return value(self) + value(self); }
+    func value(self: Local) i64 { return self.value; }
+    func twice(self: Local) i64 { return value(self) + value(self); }
 }
 test "implementation functions use ordinary direct calls" {
     testing.expect_eq(42, LocalCalls.twice() with Local{value:21});
 }
 
-type ControlledBox[T] struct {value T}
+type ControlledBox[T] struct {value: T}
 effect Read[T] for ControlledBox[T] {
-    control read(self ControlledBox[T]) { return resume(self.value); }
+    control read(self: ControlledBox[T]) { return resume(self.value); }
 }
-func controlled_generic[T](box ControlledBox[T]) T { return Read.read() with box; }
+func controlled_generic[T](box: ControlledBox[T]) T { return Read.read() with box; }
 test "generic control specialization" {
     testing.expect_eq(42, controlled_generic(ControlledBox{value:42}));
     expect_bytes("yes", controlled_generic(ControlledBox{value:"yes"}));
 }
 
-type Echo effect { echo[T](value T) T; }
+type Echo effect { echo[T](value: T) T; }
 type Echoer struct {}
 effect Echo for Echoer {
-    func echo[T](self Echoer, value T) T { return value; }
+    func echo[T](self: Echoer, value: T) T { return value; }
 }
 type EchoControl struct {}
 effect Echo for EchoControl {
-    control echo[T](self EchoControl, value T) { return resume(value); }
+    control echo[T](self: EchoControl, value: T) { return resume(value); }
 }
 func echo_number() i64 uses [Echo] { return Echo.echo[i64](42); }
 func echo_text() []const u8 uses [Echo] { return Echo.echo("yes"); }
@@ -116,32 +116,32 @@ test "generic operations instantiate ordinary and control dispatch" {
     expect_bytes("yes", echo_text() with EchoControl{});
 }
 
-type Buffer effect { first[N: usize, T](values [N]T) T; }
+type Buffer effect { first[N: usize, T](values: [N]T) T; }
 type BufferReader struct {}
 effect Buffer for BufferReader {
-    func first[N: usize, T](self Self, values [N]T) T { return values[0]; }
+    func first[N: usize, T](self: Self, values: [N]T) T { return values[0]; }
 }
-func read_buffer[N: usize, T](values [N]T) T uses [Buffer] { return Buffer.first(values); }
+func read_buffer[N: usize, T](values: [N]T) T uses [Buffer] { return Buffer.first(values); }
 test "operation type and constant arguments flow through generic callers" {
     testing.expect_eq(7, read_buffer([2]i32{7,8}) with BufferReader{});
     expect_bytes("yes", read_buffer([1][]const u8{"yes"}) with BufferReader{});
 }
 
-type Multi[T] effect { pair[U](left T, right U) U; }
-type MultiReader[T] struct {value T}
+type Multi[T] effect { pair[U](left: T, right: U) U; }
+type MultiReader[T] struct {value: T}
 effect Multi[T] for MultiReader[T] {
-    func pair[U](self Self, left T, right U) U { return right; }
+    func pair[U](self: Self, left: T, right: U) U { return right; }
 }
-func read_multi[T, U](left T, right U) U uses [Multi[T]] { return Multi[T].pair[U](left,right); }
+func read_multi[T, U](left: T, right: U) U uses [Multi[T]] { return Multi[T].pair[U](left,right); }
 test "effect owner and operation generic arguments stay distinct" {
     expect_bytes("yes", read_multi(1,"yes") with MultiReader{value:1});
 }
 
 type Mixed effect { plain() i64; controlled() i64; }
-type MixedProvider struct {number i64}
+type MixedProvider struct {number: i64}
 effect Mixed for MixedProvider {
-    func plain(self Self) i64 { return self.number; }
-    control controlled(self Self) {
+    func plain(self: Self) i64 { return self.number; }
+    control controlled(self: Self) {
         copy := Self{number:self.number+1};
         return resume(plain(copy));
     }
@@ -156,16 +156,16 @@ func abandon_inner() i64 uses [PairEffect] {
 }
 type AbortPair struct {}
 effect PairEffect for AbortPair {
-    control first(self AbortPair) { return 7; }
-    control second(self AbortPair) { return 7; }
+    control first(self: AbortPair) { return 7; }
+    control second(self: AbortPair) { return 7; }
 }
 test "outward abandonment bypasses ordinary function auto resumption" {
     testing.expect_eq(7, abandon_inner() with AbortPair{});
 }
 
-type NestedBox[T] struct {value T}
+type NestedBox[T] struct {value: T}
 effect Read[T] for NestedBox[T] {
-    control read(self Self) {
+    control read(self: Self) {
         value := Read[T].read() with ControlledBox{value:self.value};
         return resume(value);
     }
@@ -177,20 +177,20 @@ test "nested generic controls retain specialization-local types" {
 
 type Abort effect { stop(); }
 type Aborter struct {}
-effect Abort for Aborter { control stop(self Aborter) { return 7; } }
-type Pending struct {after *i64}
+effect Abort for Aborter { control stop(self: Aborter) { return 7; } }
+type Pending struct {after: *i64}
 effect Ask for Pending {
-    control value(self Pending) {
+    control value(self: Pending) {
         result := resume(1);
         *self.after = 99;
         return result;
     }
 }
-func interrupted(after *i64) i64 uses [Abort] {
+func interrupted(after: *i64) i64 uses [Abort] {
     return { Ask.value(); Abort.stop(); i64(0); } with Pending{after:after};
 }
 test "outer abandonment exits a pending resume before its successor" {
-    var after i64 = 0;
+    var after: i64 = 0;
     testing.expect_eq(7, interrupted(&after) with Aborter{});
     testing.expect_eq(0, after);
 }
@@ -200,10 +200,10 @@ type Strong interface { Base; }
 type Mark struct {}
 instance Base for Mark {}
 instance Strong for Mark {}
-type Constrained effect { identity[T: Strong](value T) T; }
+type Constrained effect { identity[T: Strong](value: T) T; }
 type WeakProvider struct {}
 effect Constrained for WeakProvider {
-    func identity[T: Base](self WeakProvider, value T) T { return value; }
+    func identity[T: Base](self: WeakProvider, value: T) T { return value; }
 }
 test "implementation constraints may be weaker than the operation contract" {
     value := Constrained.identity(Mark{}) with WeakProvider{};
@@ -211,9 +211,9 @@ test "implementation constraints may be weaker than the operation contract" {
 }
 
 type Branch enum { Left, Right }
-type BranchProvider struct { branch Branch }
+type BranchProvider struct { branch: Branch }
 effect Ask for BranchProvider {
-    control value(self BranchProvider) {
+    control value(self: BranchProvider) {
         switch self.branch {
         case Branch.Left: return resume(7);
         case Branch.Right: return resume(9);
@@ -222,8 +222,8 @@ effect Ask for BranchProvider {
 }
 type LoopProvider struct {}
 effect Ask for LoopProvider {
-    control value(self LoopProvider) {
-        var result i64 = 0;
+    control value(self: LoopProvider) {
+        var result: i64 = 0;
         while true { result = resume(11); break; }
         return result;
     }
@@ -237,8 +237,8 @@ test "one-shot CFG accepts exclusive switch arms and a loop with a terminating r
 type Shadow effect { fail() i64; invoke() i64; }
 type Scoped struct {}
 effect Shadow for Scoped {
-    func fail(self Scoped) i64 { return 42; }
-    func invoke(self Scoped) i64 { return fail(self); }
+    func fail(self: Scoped) i64 { return 42; }
+    func invoke(self: Scoped) i64 { return fail(self); }
 }
 test "implementation members shadow imported symbols" {
     testing.expect_eq(42, Shadow.invoke() with Scoped{});
@@ -247,9 +247,9 @@ test "implementation members shadow imported symbols" {
 // RUN: test --opt-level=0
 // RUN: test --opt-level=3
 
-func expect_bytes(expected []const u8, actual []const u8) uses [testing.Failure] {
+func expect_bytes(expected: []const u8, actual: []const u8) uses [testing.Failure] {
     testing.expect_eq(expected.len, actual.len);
-    var index usize = 0;
+    var index: usize = 0;
     while index < expected.len {
         testing.expect_eq(expected[index], actual[index]);
         index += 1;
@@ -257,5 +257,5 @@ func expect_bytes(expected []const u8, actual []const u8) uses [testing.Failure]
 }
 
 instance Eq[Mark] for Mark {
-    func eq(self Self, other Self) bool { return true; }
+    func eq(self: Self, other: Self) bool { return true; }
 }

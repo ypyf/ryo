@@ -40,11 +40,11 @@ A small Ryo program:
 import "std/testing";
 
 type Point struct {
-    x f64,
-    y f64,
+    x: f64,
+    y: f64,
 }
 
-func squared_distance(p Point) f64 {
+func squared_distance(p: Point) f64 {
     return p.x * p.x + p.y * p.y;
 }
 
@@ -64,7 +64,7 @@ is made:
 
 ```ryo
 type Authorization effect {
-    allow(action []const u8) bool;
+    allow(action: []const u8) bool;
 }
 
 func delete_account() bool uses [Authorization] {
@@ -85,7 +85,7 @@ computation:
 type Admin struct {}
 
 effect Authorization for Admin {
-    func allow(self Admin, action []const u8) bool {
+    func allow(self: Admin, action: []const u8) bool {
         return true;
     }
 }
@@ -98,7 +98,7 @@ never runs:
 type LockedDown struct {}
 
 effect Authorization for LockedDown {
-    control allow(self LockedDown, action []const u8) {
+    control allow(self: LockedDown, action: []const u8) {
         return false;
     }
 }
@@ -110,7 +110,7 @@ Or it can resume the computation, then inspect the result:
 type AuditedAdmin struct {}
 
 effect Authorization for AuditedAdmin {
-    control allow(self AuditedAdmin, action []const u8) {
+    control allow(self: AuditedAdmin, action: []const u8) {
         result := resume(true);
         if result {
             print(action);
@@ -144,8 +144,8 @@ This means allocation policy is a replaceable part of the computation's environm
 
 ```ryo
 type Alloc effect {
-    alloc(size usize, alignment usize) *u8;
-    free(pointer *u8);
+    alloc(size: usize, alignment: usize) *u8;
+    free(pointer: *u8);
 }
 ```
 
@@ -202,7 +202,7 @@ For example, array length can be part of a generic function's signature:
 ```ryo
 import "std/testing";
 
-func length[T, N: usize](items [N]T) usize {
+func length[T, N: usize](items: [N]T) usize {
     return N;
 }
 
@@ -214,13 +214,28 @@ test "array lengths are part of their types" {
 
 `length` works for any element type and any array length. The length is known from the array's type; no runtime counting is needed.
 
+Generic constants extend this to recursive compile-time computation:
+
+```ryo
+const fibonacci[n: i32]: i32 = {
+    if n <= 1 { return n; }
+    return fibonacci[n - 1] + fibonacci[n - 2];
+};
+
+const fib = fibonacci[10]; // 55, evaluated at compile time
+```
+
+Each application evaluates the body with concrete generic arguments. Results
+are cached for repeated applications, and no runtime function is generated.
+See [Generic Constants](docs/generic-constants.md).
+
 Ryo's enums are algebraic data types. `switch` matches their variants and
 must cover every case:
 
 ```ryo
 type Rectangle struct {
-    width i64,
-    height i64,
+    width: i64,
+    height: i64,
 }
 
 type Shape enum {
@@ -228,7 +243,7 @@ type Shape enum {
     Rectangle(Rectangle),
 }
 
-func measure(shape Shape) i64 {
+func measure(shape: Shape) i64 {
     switch shape {
     case Shape.Circle(radius):
         return radius * radius;

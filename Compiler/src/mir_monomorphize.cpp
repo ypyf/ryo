@@ -111,38 +111,103 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
             effect = substitution.apply(effect);
         for (auto &slot : instance.slots)
             slot.type = substitution.apply(slot.type);
+        NodeId next_instruction = 0;
+        ValueId next_value = 0;
+        for (const auto &block : instance.blocks) {
+            for (const auto &parameter : block.parameters)
+                next_value = std::max(next_value, parameter.value + 1);
+            for (const auto &instruction : block.instructions) {
+                next_instruction = std::max(next_instruction, instruction.id + 1);
+                if (instruction.result)
+                    next_value = std::max(next_value, *instruction.result + 1);
+            }
+        }
         for (auto &block : instance.blocks) {
             for (auto &parameter : block.parameters) {
                 parameter.type = substitution.apply(parameter.type);
             }
+            std::vector<MirInstruction> instructions;
+            const auto materialize
+                = [&](MirInstruction &instruction, const ConstantExpression &constant,
+                      const auto &self) -> bool {
+                instruction.constant.reset();
+                if (constant.kind != ConstantExpression::Kind::Aggregate) {
+                    const auto value = evaluate(constant);
+                    if (!value)
+                        return false;
+                    instruction.opcode = MirOpcode::Constant;
+                    if (const auto *integer = std::get_if<BigInt>(&*value)) {
+                        if (const auto bits = program.types.float_type(instruction.type))
+                            instruction.floating_value = BigFloat(*integer).rounded(*bits).words();
+                        else {
+                            instruction.integer_value = *integer;
+                            instruction.integer_literal = true;
+                        }
+                    } else if (const auto *boolean = std::get_if<bool>(&*value))
+                        instruction.text = *boolean ? "true" : "false";
+                    else if (const auto *bytes = std::get_if<std::string>(&*value))
+                        instruction.text = *bytes;
+                    else
+                        instruction.floating_value
+                            = std::get<BigFloat>(*value)
+                                  .rounded(program.types.float_type(instruction.type).value_or(64))
+                                  .words();
+                    return true;
+                }
+                const auto type
+                    = program.types.records[program.types.resolve_alias(instruction.type)];
+                std::vector<TypeId> components;
+                if (type.kind == HIRType::Kind::Tuple) {
+                    instruction.opcode = MirOpcode::ConstructTuple;
+                    for (const auto &argument : type.arguments)
+                        components.emplace_back(argument.type_id());
+                } else if (type.kind == HIRType::Kind::Array) {
+                    instruction.opcode = MirOpcode::ConstructArray;
+                    components.assign(constant.elements.size(), type.arguments.front().type_id());
+                } else if (type.declaration_kind == TypeDecl::Kind::Enum) {
+                    instruction.opcode = MirOpcode::ConstructEnum;
+                    const auto variant = std::ranges::find(
+                        type.variants, constant.variant_name, &HIRVariant::name);
+                    if (variant == type.variants.end())
+                        return false;
+                    instruction.variant = variant->declaration;
+                    if (variant->payload)
+                        components.emplace_back(*variant->payload);
+                } else {
+                    instruction.opcode = MirOpcode::ConstructStruct;
+                    for (const auto &name : constant.member_names) {
+                        const auto field = std::ranges::find(type.fields, name, &HIRField::name);
+                        if (field == type.fields.end())
+                            return false;
+                        components.emplace_back(field->type);
+                        instruction.members.emplace_back(field->declaration);
+                    }
+                }
+                if (components.size() != constant.elements.size())
+                    return false;
+                for (std::size_t i = 0; i < components.size(); ++i) {
+                    MirInstruction child;
+                    child.id = next_instruction++;
+                    child.result = next_value++;
+                    child.scope = instruction.scope;
+                    child.span = instruction.span;
+                    child.type = components[i];
+                    if (!self(child, *constant.elements[i], self))
+                        return false;
+                    instruction.operands.emplace_back(*child.result);
+                    instructions.emplace_back(std::move(child));
+                }
+                return true;
+            };
             for (auto &instruction : block.instructions) {
                 instruction.type = substitution.apply(instruction.type);
                 if (instruction.constant) {
-                    const auto value = evaluate(substitution.constant(*instruction.constant));
-                    if (!value) {
+                    const auto constant = substitution.constant(*instruction.constant);
+                    if (!materialize(instruction, constant, materialize)) {
                         diagnostics.push_back({ caller, block.id, instruction.span,
                             "constant expression could not be evaluated during specialization" });
                         return std::nullopt;
                     }
-                    if (const auto *integer = std::get_if<BigInt>(&*value)) {
-                        if (const auto bits = program.types.float_type(instruction.type)) {
-                            instruction.floating_value = BigFloat(*integer).rounded(*bits).words();
-                            instruction.integer_value.reset();
-                            instruction.integer_literal = false;
-                        } else {
-                            instruction.integer_value = *integer;
-                            instruction.integer_literal = true;
-                        }
-                    } else if (const auto *boolean = std::get_if<bool>(&*value)) {
-                        instruction.text = *boolean ? "true" : "false";
-                    } else if (const auto *bytes = std::get_if<std::string>(&*value)) {
-                        instruction.text = *bytes;
-                    } else {
-                        const auto bits = program.types.float_type(instruction.type).value_or(64);
-                        instruction.floating_value
-                            = std::get<BigFloat>(*value).rounded(bits).words();
-                    }
-                    instruction.constant.reset();
                 }
                 if (instruction.requirement) {
                     auto &requirement = *instruction.requirement;
@@ -190,7 +255,9 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                                 : GenericArgument { substitution.constant(argument.constant()) };
                     }
                 }
+                instructions.emplace_back(std::move(instruction));
             }
+            block.instructions = std::move(instructions);
         }
         const auto id = instance.id;
         instances.emplace(std::move(key), id);
@@ -444,6 +511,9 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
         program.functions = std::move(concrete);
     }
     program.types.complete_instances();
+    for (auto &diagnostic : program.types.constant_diagnostics)
+        diagnostics.emplace_back(std::move(diagnostic));
+    program.types.constant_diagnostics.clear();
     return diagnostics;
 }
 

@@ -1,4 +1,4 @@
-func f[T](a T,b T)T{return a;} func main(){f(i8(1),i32(2));}
+func f[T](a: T,b: T) T{return a;} func main(){f(i8(1),i32(2));}
 
 // RUN: compile
 // EXIT: 1

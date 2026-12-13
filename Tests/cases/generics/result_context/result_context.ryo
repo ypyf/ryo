@@ -1,12 +1,12 @@
 import { Eq } from "std/ops";
 import "std/testing";
 type Maybe[T] enum { None, Some(T) }
-func identity[T](value T) T { return value; }
-func choose[T](left Maybe[T], right T) Maybe[T] { return left; }
+func identity[T](value: T) T { return value; }
+func choose[T](left: Maybe[T], right: T) Maybe[T] { return left; }
 func absent[T]() Maybe[T] { return Maybe.None; }
 test "generic calls combine result and argument type context" {
-    var first Maybe[i32] = identity(Maybe.None);
-    var second Maybe[i32] = absent();
+    var first: Maybe[i32] = identity(Maybe.None);
+    var second: Maybe[i32] = absent();
     third := choose(Maybe.None, i32(7));
     testing.expect_eq(Maybe[i32].None, first);
     testing.expect_eq(Maybe[i32].None, second);
@@ -24,5 +24,5 @@ test "inferred generic enum payload can be matched and read" {
 }
 
 instance Eq[Maybe[T]] for Maybe[T] {
-    func eq(self Self, other Self) bool { switch self { case Maybe.None: if other case Maybe.None { return true; } case Maybe.Some(value): if other case Maybe.Some(other_value) { return value == other_value; } } return false; }
+    func eq(self: Self, other: Self) bool { switch self { case Maybe.None: if other case Maybe.None { return true; } case Maybe.Some(value): if other case Maybe.Some(other_value) { return value == other_value; } } return false; }
 }

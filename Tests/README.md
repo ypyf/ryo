@@ -60,7 +60,7 @@ used by diagnostic assertions. Each `RUN` starts a process step; following
 expectations apply to that step.
 
 ```ryo
-func main() { var value u8 = 256; }
+func main() { var value: u8 = 256; }
 
 // RUN: compile
 // EXIT: 1

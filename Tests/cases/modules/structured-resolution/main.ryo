@@ -3,18 +3,18 @@ import "data" as d;
 import "data" as other;
 import { Box as ImportedBox, Choice as ImportedChoice, answer as answer } from "data";
 
-func identity[T](value T) T { return value; }
-func accept(value d.Choice[i32]) i32 {
+func identity[T](value: T) T { return value; }
+func accept(value: d.Choice[i32]) i32 {
     switch value {
     case d.Choice.Some(item): return item;
     case d.Choice.None: return 0;
     }
 }
-type Local struct { answer i32 }
+type Local struct { answer: i32 }
 
 test "qualified declarations retain identity across lookup forms" {
-    var box d.Box[i32] = ImportedBox[i32]{value: answer};
-    var second ImportedBox[i32] = other.Box[i32]{value: box.value};
+    var box: d.Box[i32] = ImportedBox[i32]{value: answer};
+    var second: ImportedBox[i32] = other.Box[i32]{value: box.value};
     testing.expect_eq(42, second.value);
     testing.expect_eq(9, d.values[1]);
     d.values[0] = 11;
@@ -30,7 +30,7 @@ test "qualified declarations retain identity across lookup forms" {
     testing.expect_eq(42, accept(d.Fixed.Some(box.value)));
     testing.expect_eq(0, accept(identity(d.Fixed.None)));
     testing.expect_eq(42, accept(identity(d.Nested.Some(box.value))));
-    var pair d.Pair[i32, bool] = identity(d.Reversed.First(box.value));
+    var pair: d.Pair[i32, bool] = identity(d.Reversed.First(box.value));
     switch pair {
     case d.Pair.First(value): testing.expect_eq(42, value);
     case d.Pair.Second(value): testing.expect(value);

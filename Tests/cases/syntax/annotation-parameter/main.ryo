@@ -1,0 +1,6 @@
+func f(x u8) {}
+test {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "expected"

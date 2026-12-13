@@ -42,13 +42,13 @@ defaulting. Its lexical validity is defined in [Syntax](syntax.md#2-lexical-form
 
 ```ryo
 var a = '한';          // i32, value 54620 (0xD55C)
-var ascii u8 = 'A';   // implicit conversion, value 65
+var ascii: u8 = 'A';   // implicit conversion, value 65
 const next = 'a' + 1;  // untyped integer, value 98
 var b = u8('한');     // explicit truncation, value 92
 var c = u8(a);        // ordinary runtime integer conversion, also 92
 ```
 
-Implicit conversion requires representability: `var b u8 = '한';` is invalid.
+Implicit conversion requires representability: `var b: u8 = '한';` is invalid.
 Explicit conversion follows the integer conversion rules in
 [Primitive Types](primitive-types.md); it does not encode the code point as
 UTF-8 bytes.
@@ -90,7 +90,7 @@ defined in [Pointers and Slices](pointers-and-slices.md).
 ```ryo
 const a = 100;
 const b = u8(100);
-const c u8 = 100;
+const c: u8 = 100;
 const enabled = true;
 const greeting = "hello" + " world";
 ```
@@ -106,15 +106,15 @@ not itself trigger defaulting. With an annotation, the initializer is checked
 against the declared type using contextual typing, and the binding is typed.
 Thus `a` is untyped, while `b` and `c` are typed `u8` constants. Explicit
 conversion and contextual checking remain distinct: `const x = u8(256);` binds
-`u8(0)`, whereas `const x u8 = 256;` is a compile-time error.
+`u8(0)`, whereas `const x: u8 = 256;` is a compile-time error.
 
 Each use of an untyped binding receives its own context; one use does not
 change the binding or constrain another use:
 
 ```ryo
 const count = 100;
-var narrow u8 = count;
-var wide i64 = count;
+var narrow: u8 = count;
+var wide: i64 = count;
 var inferred = count;       // i32
 const next = count + 1;      // untyped integer constant
 const large = 2147483648;    // no defaulting at the binding
@@ -158,10 +158,10 @@ tuples (including the empty tuple), and enum constructors with constant
 payloads.
 
 ```ryo
-type Color struct { r u8, g u8, b u8, a u8 }
+type Color struct { r: u8, g: u8, b: u8, a: u8 }
 
 const RED = Color{r: 230, g: 41, b: 55, a: 255};
-const ORIGIN (u8, u8) = (0, 0);
+const ORIGIN: (u8, u8) = (0, 0);
 const LEVELS = [3]u8{0, 128, 255};
 const RED_CHANNEL = RED.r;
 ```
@@ -241,7 +241,7 @@ value is integral; use an explicit conversion. A materialized string
 literal is a read-only byte slice.
 
 ```ryo
-var a []const u8 = "aaa"; // implicit conversion to the declared type
+var a: []const u8 = "aaa"; // implicit conversion to the declared type
 ```
 
 The declared type supplies the conversion target; this does not use the
@@ -261,9 +261,9 @@ validity rules. Boolean generic value-parameter bounds select `bool`.
 Examples:
 
 ```ryo
-var a i8 = 10;
-var b u8 = 255;
-var c i64 = 100000;
+var a: i8 = 10;
+var b: u8 = 255;
+var c: i64 = 100000;
 func Buffer[N: u8]() {}
 Buffer[10]();
 ```
@@ -272,8 +272,8 @@ The following values are rejected because the selected type cannot represent
 them:
 
 ```ryo
-var a u8 = 256;
-var b i8 = -129;
+var a: u8 = 256;
+var b: i8 = -129;
 Buffer[256]();
 ```
 
@@ -305,9 +305,9 @@ writable bytes require separately provided mutable storage.
 ```ryo
 const prefix = "hello";                  // untyped byte constant
 const greeting = prefix + " world";      // untyped byte constant
-var bytes []const u8 = greeting;        // static read-only bytes
+var bytes: []const u8 = greeting;        // static read-only bytes
 var inferred = "\xFF\0";                // []const u8, length 2
-const fixed []const u8 = "hello";         // typed slice constant
+const fixed: []const u8 = "hello";         // typed slice constant
 ```
 
 The typed binding `fixed` uses slice operator rules. Only untyped byte
@@ -316,7 +316,9 @@ constants participate in the constant concatenation and equality rules below.
 ## Constant Expressions
 
 The compile-time constant sources are integer, floating-point, character, Boolean, and string
-literals; references to `const` bindings; integer and Boolean generic value parameters;
+literals; references to `const` bindings;
+[generic constant applications](generic-constants.md);
+integer and Boolean generic value parameters;
 the operators listed below over constant operands; explicit scalar conversions
 of constants; typed aggregate construction; constant field selection and
 constant-index projection; `sizeof(T)`; `alignof(T)`; and `.len` on a
@@ -365,13 +367,13 @@ errors. Once an operand has a concrete integer type, the typed operation rules
 in [Primitive Types](primitive-types.md) apply instead.
 
 ```ryo
-var a u8 = 10 + 20;
-var b i64 = 100 * 200;
-var mask u8 = 0xff & 0b1111;
+var a: u8 = 10 + 20;
+var b: i64 = 100 * 200;
+var mask: u8 = 0xff & 0b1111;
 ```
 
 The compiler first evaluates an all-untyped constant expression exactly, then
-checks the resulting value against the selected target type. Thus `var x u8 =
+checks the resulting value against the selected target type. Thus `var x: u8 =
 200 + 100` is rejected because the exact result `300` is not representable in
 `u8`.
 
@@ -421,8 +423,8 @@ until a concrete floating-point type is selected.
 Implicitly converting an untyped integer constant to `f32`, `f64`, or `f128`
 requires that the target format represent its mathematical value exactly.
 Loss of precision or overflow is a compile-time error, including after generic
-type inference or substitution. For example, `var x f32 = 16777218;` is valid,
-but `var x f32 = 16777217;` is not. Exact representability concerns the
+type inference or substitution. For example, `var x: f32 = 16777218;` is valid,
+but `var x: f32 = 16777217;` is not. Exact representability concerns the
 constant's value, not whether its magnitude fits within the format's
 consecutive-integer range. An explicit cast such as `f32(16777217)` allows
 rounding to nearest, ties to even, and produces 16777216.
@@ -446,10 +448,10 @@ format. These rules also apply when the typed operands are constants.
 
 ```ryo
 const ratio = 1.0 / 10;          // exact, untyped
-var small f32 = ratio;          // rounded directly to binary32
-var wide f128 = ratio;          // independently rounded to binary128
+var small: f32 = ratio;          // rounded directly to binary32
+var wide: f128 = ratio;          // independently rounded to binary128
 var inferred = 0.5;             // f64
-var half f32 = 1 / 2;           // +0.0: integer division happened first
+var half: f32 = 1 / 2;           // +0.0: integer division happened first
 const equal = 0.1 + 0.2 == 0.3; // true: exact untyped arithmetic
 const inf = f64(1) / f64(0);    // typed IEEE arithmetic: +infinity
 const nan = f64(0) / f64(0);    // typed IEEE arithmetic: NaN
@@ -489,7 +491,7 @@ string constant. An enclosing context may then select `[]const u8` for the
 result. Materialization follows the byte storage rules above.
 
 ```ryo
-var greeting []const u8 = "hello" + " world";
+var greeting: []const u8 = "hello" + " world";
 var equal = ("a" + "\0" + "b") == "a\0b";
 var literal_escape = ("\\" + "n") == "\\n";
 ```
@@ -515,7 +517,7 @@ var a = "aaa"; // no target type supplied; defaults to []const u8
 ```
 
 Defaulting applies to inferred local and module-level `var` declarations and
-otherwise unconstrained generic call arguments. With `func identity[T](value T) T`, `identity(10)`
+otherwise unconstrained generic call arguments. With `func identity[T](value: T) T`, `identity(10)`
 infers `T = i32`, `identity(0.5)` infers `T = f64`, `identity(true)` infers `T = bool`, and `identity("hello")`
 infers `T = []const u8`. A function call produces its declared typed result,
 not an untyped constant. `var x = expression` and `x := expression` use the same rules.
@@ -549,15 +551,15 @@ context that selects the target type is instead checked for representability
 and is not truncated.
 
 ```ryo
-var a i32 = 10;
-var b u8 = u8(a);
-var c u8 = u8(256);
+var a: i32 = 10;
+var b: u8 = u8(a);
+var c: u8 = u8(256);
 ```
 
 The explicit conversion at `u8(a)` is required because `a` is a runtime `i32`
-value. `var b u8 = a` is not an untyped-constant conversion. In `u8(256)`, the
+value. `var b: u8 = a` is not an untyped-constant conversion. In `u8(256)`, the
 explicit conversion applies the target-width conversion semantics, whereas
-`var c u8 = 256` is rejected because contextual initialization requires
+`var c: u8 = 256` is rejected because contextual initialization requires
 representability.
 
 An explicit conversion from a Boolean constant to an integer produces the

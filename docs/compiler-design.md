@@ -83,6 +83,25 @@ evaluation order, panic and effect behavior, continuation targets, and canonical
 type identity. Analyses and optimizations must use the checked facts rather
 than infer new source-level meaning.
 
+## Compile-time evaluation
+
+Generic constant specialization is owned by the semantic service. It retains
+immutable source declarations because branch selection depends on concrete
+arguments. Each invocation owns isolated scopes and checked facts; the service
+owns instance identity, successful results, cycle detection, and resource
+budgets. Ordinary constant resolution cannot read mutable execution frames.
+This enforces the same constant-expression boundary in local `const`
+initializers and type construction.
+
+Symbolic applications retain declaration identity, complete arguments, and a
+result contract. Concrete preparation requests their values from the semantic
+service and materializes the resulting scalar or aggregate through ordinary
+IR operations. It does not resolve source names or check discarded branches.
+Type-table compaction and retained semantic state have different index spaces;
+transfers preserve nominal symbols and translate every embedded type reference,
+including references inside application arguments and aggregate constants.
+No table index can be used as a cross-table identity.
+
 ## Storage and generic analysis
 
 Storage identity and lifetime are observable through pointers, slices, deferred

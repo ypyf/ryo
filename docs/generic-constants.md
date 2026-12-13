@@ -1,0 +1,270 @@
+# Generic Constants
+
+This document specifies generic constant declarations and compile-time evaluation.
+
+## Declaration and application
+
+A generic constant accepts generic arguments and produces a compile-time
+constant value. It is not a function value or a runtime computation.
+
+```ryo
+const fib[N: usize] = {
+    if N <= 1 {
+        return N;
+    }
+    return fib[N - 1] + fib[N - 2];
+};
+
+const result = fib[10];
+const size[T]: usize = sizeof(T);
+```
+
+Both expression and block initializers are supported. A block is a dedicated
+compile-time evaluation body, not a new general-purpose expression form.
+The declaration ends with `;` in either form.
+
+Declaration syntax is defined in [Syntax](syntax.md#34-generic-constants).
+
+Generic constants may be declared only at module level. Ordinary visibility,
+imports, name collisions, and declaration identity apply. Forward references,
+self-recursion, and mutual recursion are supported. Local generic declarations
+and captures are not permitted.
+
+Parameters reuse the existing type, integer, and Boolean parameter kinds and
+bounds. Every application supplies the complete ordered argument list:
+`foo[u8, 10, true]`. There is no argument inference from the expected result,
+partial application, default argument, or generic parameter pack. A bare
+generic constant name is not a value; `fib(10)` is not an application.
+
+Postfix brackets retain their existing syntactic ambiguity. Declaration
+identity determines whether `base[...]` is indexing or generic application.
+Module-qualified and imported generic constants follow the same rule.
+
+## Constant-expression boundary
+
+Generic constant application is one additional source in the exhaustive
+constant-expression list in [Constants](constants.md#constant-expressions).
+This permits ordinary constant initializers, generic value arguments, and
+array lengths to use its result when its arguments satisfy ordinary constant
+expression rules. It does not make arbitrary blocks, ordinary
+calls, or variable reads into constant expressions.
+
+```ryo
+const count = fib[10];
+var value = fib[10];
+var bytes: [fib[10]]u8;
+
+func example[N: usize]() {
+    const count = fib[N];
+    var bytes: [fib[N]]u8;
+}
+```
+
+An application with unresolved enclosing generic parameters remains symbolic.
+It is evaluated when its required arguments become concrete. Type positions
+retain all existing kind, representability, and layout requirements.
+An application is never algebraically inverted to infer an argument: matching
+`[fib[N]]u8` against `[55]u8` does not determine `N`.
+
+Outside a compile-time evaluation body, a runtime variable cannot supply a
+generic value argument, even when initialized from a constant.
+
+Compile-time evaluability, constant-expression validity, and eligibility for
+use in a type are distinct properties. Evaluation may read frame variables;
+constant expressions may not. A type-level constant must additionally satisfy
+the kind, representability, and layout requirements of its type position.
+Evaluating an initializer does not promote its variable binding to a constant,
+and an intervening `const` cannot bypass these requirements.
+
+## Results and arithmetic
+
+An explicit result annotation supplies the return context. Without one, result
+inference preserves typed or untyped status and must determine a unique result
+type or constant category. Recursive inference is permitted when it has a
+determining constraint; the `return N` base case anchors the example's result
+to `usize`. Recursive groups without a unique result require annotations.
+
+A declaration has a consistent result contract. It may depend on type
+parameters and symbolic constant dimensions, but changing a value parameter
+must not arbitrarily switch between incompatible result types or constant
+categories. A Boolean-selected integer/string result is not an implicit union
+or a supported form of type computation.
+
+Only selected branches contribute body checks, as specified below. Result
+inference must not eagerly check discarded branches to discover a signature.
+If the consistent result contract cannot be established under that restriction,
+an explicit annotation is required. Inferring a signature from whichever use
+happens to be checked first is not permitted; acceptance must be independent of
+instantiation order. An annotation makes the signature available before any
+body execution and is checked against each selected return.
+
+All numeric operations, conversions, contextual typing, and defaulting retain
+the rules in [Constants](constants.md) and [Primitive Types](primitive-types.md).
+Compile-time execution does not introduce a different arithmetic mode.
+Consequently, `fib[10]` above is a typed `usize` constant with value `55`;
+addition at larger arguments follows the selected target's `usize` width and
+modular arithmetic. All-untyped arithmetic retains its existing exact rules.
+The expected type at a use does not change an instance's internal computation.
+
+Results may use the existing scalar, string, and aggregate constant domains.
+Aggregate construction and projection are supported. Arbitrary pointer values,
+function values, dynamic allocation, and mutable slice backing are not added.
+
+## Specialization and selected branches
+
+After generic arguments become concrete, the compiler checks only the selected
+branches of the evaluation body. This is a specialization rule specific to
+generic constants; ordinary function branch checking is unchanged.
+
+All source must be lexically and grammatically valid. Declaration headers and
+generic signatures must also be valid. Body name resolution, member lookup,
+type checking, operation restrictions, and constant obligations are deferred
+where they depend on branch selection. A discarded branch is not semantically
+checked and need not name existing members or contain type-correct expressions.
+
+Each reached condition or scrutinee is checked before it is evaluated. Its
+value selects the branch whose body is checked and executed. `switch` and
+`if case` retain the existing enum-pattern and control-flow rules: dispatch
+patterns must be valid for the concrete scrutinee, and existing exhaustiveness
+requirements still apply. Only the selected arm's statements are checked.
+Pattern bindings exist only in their matching branch.
+
+```ryo
+const guarded[N: usize]: usize = {
+    if N == 0 {
+        return 0;
+    }
+    return 10 / N;
+};
+```
+
+`guarded[0]` returns without checking or evaluating the subsequent division.
+Likewise, `fib[0]` must not instantiate `fib[N - 1]` or `fib[N - 2]`. `return`
+terminates the current evaluation; statements after that return on the selected
+path do not generate semantic obligations.
+
+Every selected body must produce a value through an explicit `return`.
+There is no implicit final-expression return or implicit unit result. Use
+`return ();` for the empty tuple. Fallthrough is rejected by checking the
+specialized control flow; discarded paths do not need returns.
+
+Uninstantiated bodies are parsed but do not require speculative execution or
+semantic validation of every possible specialization. A concrete instance
+must satisfy its signature and every requirement of its selected computation.
+
+## Statements and local bindings
+
+The permitted statements are local `var`, `:=`, `const`, assignment,
+compound assignment, nested blocks, `if`/`else`, `if case`, `switch`, `while`,
+`break`, `continue`, and `return`. Loops retain ordinary condition, scope,
+and control-flow rules. Iteration and recursive generic constant application
+share the evaluation's computation and memory budgets.
+
+`var` and `const` retain their existing binding semantics. A variable has a
+concrete type, mutable value, ordinary defaulting, and lexical scope. During
+compile-time execution its value is held in the evaluation frame. That storage
+does not make reads of the variable into ordinary constant expressions.
+A variable initializer accepts every supported constant-expression form and
+may additionally read frame variables or pass their values to generic constants.
+A declaration without an initializer preserves ordinary uninitialized storage
+semantics; reading that storage during evaluation is invalid.
+
+Local `const` follows the same constant-expression rules as every ordinary
+`const`. It may depend on generic value parameters and other constants, and
+may participate in type construction subject to the type position's usual
+requirements. It cannot snapshot a frame variable or an application whose
+arguments depend on frame variables.
+
+```ryo
+const calculate[N: usize]: usize = {
+    const length = next[N];
+    var bytes: [length]u8;
+    var x = N;
+    var y = next[x];
+    y += 1;
+    return y;
+};
+```
+
+`const frozen = x;` and `const frozen = next[x];` are invalid when `x` is a
+frame variable. Likewise, `[x]u8` and `[next[x]]u8` are invalid types.
+Compile-time execution capability does not confer constant-expression
+eligibility, and inserting a `const` cannot promote a variable into a
+constant-expression source.
+
+Aggregate locals support construction, reading, and whole-value assignment.
+In-place assignment to aggregate fields or elements is not permitted. Existing string and aggregate constant rules remain authoritative.
+
+## Allowed operations and storage
+
+Execution may use existing constant operations, aggregate constructors and
+projections, explicit constant conversions, layout queries, local value
+operations, and generic constant applications. Ordinary function and method
+calls, effects, external calls, `defer`, access to external mutable state, and
+arbitrary pointer operations are prohibited on selected paths. An interface
+bound does not by itself make a method executable at compile time.
+
+A generic constant body generates no runtime function or initialization
+computation. Its result can still require immediate values, static strings or
+aggregate data, and ordinary code that uses or copies that result.
+
+An application is a constant value expression without an addressable object
+identity. Direct address-taking of the instance is not supported. To obtain an
+address, establish an ordinary typed `const` binding and use its existing
+storage rules. Evaluation-cache identity is not storage identity.
+
+## Evaluation service and resource limits
+
+An instance is identified by declaration identity and the complete ordered,
+normalized generic arguments. Types use canonical identities; integer and
+Boolean arguments are checked and normalized according to parameter bounds.
+Successful results are cached within a compilation session and target
+configuration. Layout queries and pointer-sized types prevent unconditional
+reuse across targets. Persistent cross-build caching is not part of the
+language contract.
+
+Instance states distinguish pending evaluation, active evaluation, completion,
+and failure. Re-entering the same active instance is a cyclic evaluation
+dependency. Recursion with different arguments is allowed. Ordinary constant
+and type/layout dependencies must participate in cycle detection where they
+interact with these instances.
+
+Compile-time execution has independently configurable recursion depth,
+cumulative computation, instance-count, and memory limits. Nested evaluation
+shares the budget of its initiating evaluation; a call cannot reset it.
+Accounting covers large arithmetic and aggregate/string growth as well as
+statement execution and cache growth. Limits are separate from runtime
+function monomorphization limits. The default recursion limit is 512 active
+generic constant evaluations. Other default limits and configuration spelling
+are implementation-defined.
+
+Resource exhaustion is distinct from a proven dependency cycle or an invalid
+operation. Diagnostics retain the source operation, concrete arguments, and a
+bounded instantiation trace. Evaluation limits must fail gracefully rather
+than overflow the host stack or exhaust host memory.
+
+## Compiler contracts
+
+Parsing owns syntax and preserves branches without resolving their semantic
+meaning. Name resolution owns declaration identity, visibility, and binding in
+the selected specialization. Type checking owns instance validity, result
+inference, selected operations, and constant obligations. Specialization may
+interleave checking and evaluation to choose branches; evaluation consumes
+checked operations and does not independently resolve names or choose types.
+
+Checked facts for one specialization must not overwrite facts for another.
+The AST remains immutable. A compilation-owned evaluation service owns frames,
+instance results, cycle detection, and budgets, and reuses existing constant
+values, arithmetic, conversions, and generic bindings.
+
+Symbolic applications record declaration identity, arguments, and result
+information. They survive dependency analysis, substitution, type identity,
+and constant obligations until evaluation is possible. Concrete preparation
+may request evaluation through the same semantic service. It must not read
+source syntax and repair an unchecked application itself.
+
+Generic constant applications must not be propagated as unconditional runtime
+generic-call edges. A discarded branch contributes neither a callee instance
+nor its obligations. HIR lowering consumes checked semantic results; MIR and
+LLVM consume concrete values and necessary storage, without implementing a
+second language interpreter.

@@ -1,9 +1,9 @@
 import "std/testing";
 
-func identity[T](value T) T { return value; }
-func width[T](value T) usize { return sizeof(T); }
-func byte(value u8) u8 { return value; }
-func narrow(value i32) u8 { return u8(value); }
+func identity[T](value: T) T { return value; }
+func width[T](value: T) usize { return sizeof(T); }
+func byte(value: u8) u8 { return value; }
+func narrow(value: i32) u8 { return u8(value); }
 func codepoint[N: i32]() i32 { return N; }
 
 test "characters are untyped integers with ordinary defaulting and context" {
@@ -11,8 +11,8 @@ test "characters are untyped integers with ordinary defaulting and context" {
     testing.expect_eq(54620, a);
     testing.expect_eq(4, width(a));
     testing.expect_eq(54620, identity('한'));
-    var small u8 = 'A';
-    var wide u64 = '한';
+    var small: u8 = 'A';
+    var wide: u64 = '한';
     testing.expect_eq(65, small);
     testing.expect_eq(54620, wide);
     testing.expect_eq(65, byte('A'));

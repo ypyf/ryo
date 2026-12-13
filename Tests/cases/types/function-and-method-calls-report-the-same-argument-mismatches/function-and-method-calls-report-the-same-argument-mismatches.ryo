@@ -1,7 +1,7 @@
 
 type Box struct {}
-func use(value *Box, count i64) {}
-func Box.use(value *Box, count i64) {}
+func use(value: *Box, count: i64) {}
+func Box.use(value: *Box, count: i64) {}
 test "function and method calls report the same argument mismatches" {
     use(Box{}, true);
     Box.use(Box{}, true);

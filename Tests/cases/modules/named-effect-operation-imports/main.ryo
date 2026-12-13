@@ -6,10 +6,10 @@ import { Store.put as put } from "store";
 type Answer struct {}
 
 effect Store[i32] for Answer {
-    control put(answer Answer, value i32) { return resume(); }
+    control put(answer: Answer, value: i32) { return resume(); }
 }
 
-func save(value i32) uses [Store[i32]] { put(value); }
+func save(value: i32) uses [Store[i32]] { put(value); }
 
 test "named effect operation imports resolve generic operations" {
     save(42) with Answer{};

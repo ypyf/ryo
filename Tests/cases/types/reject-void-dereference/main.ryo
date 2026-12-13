@@ -1,4 +1,4 @@
-test "incomplete pointee" { var p *void = nil; *p; }
+test "incomplete pointee" { var p: *void = nil; *p; }
 
 // RUN: test
 // EXIT: 1

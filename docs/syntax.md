@@ -15,7 +15,7 @@ named_import ::= "import" "{" import_item { "," import_item } [ "," ] "}" "from"
 import_item ::= import_name [ "as" identifier ]
 import_name ::= identifier { "." identifier }
 top_decl   ::= [ "private" ] ( type_decl | function_decl | extern_func_decl | c_export_decl | method_decl | effect_impl_decl )
-             | [ "private" ] ( const_decl | var_decl ) ";" | instance_decl | test_decl
+             | [ "private" ] ( const_decl | generic_const_decl | var_decl ) ";" | instance_decl | test_decl
 test_decl  ::= "test" [ identifier | string_lit ] block
 ```
 
@@ -129,7 +129,8 @@ Simple statements, imports, interface method specifications, effect
 operations, and declarations without bodies have an explicit terminator.
 Structure fields and enum variants are comma-separated list elements instead;
 their final comma is optional. A block statement and a declaration with a body
-end at their closing `}` and do not require an additional semicolon. No general
+end at their closing `}` and do not require an additional semicolon, except
+that a generic constant declaration always ends with `;`. No general
 rule is inferred from the token before or after a line break.
 
 Commas retain their ordinary list and composite-literal meaning. Structure
@@ -138,6 +139,29 @@ is allowed only where the corresponding list production permits it and is
 independent of line breaks.
 
 ## 3. Declarations
+
+Variable and constant binding annotations, named parameters and receivers,
+and structure fields use `:`. A variadic parameter places `:` before `...`.
+Callable result types follow the closing `)` directly, without `:`. This rule
+applies to functions, methods, interface methods, effect operations and
+implementations, external declarations, exports, and function types.
+
+```ryo
+var count: usize = 10;
+const limit: usize = 100;
+type Item struct { value: u8 }
+func read(value: u8) u8 { return value; }
+func collect(values: ...u8) {}
+type Predicate = func(u8) bool;
+type NativePredicate = extern "C" func(u8) bool;
+```
+
+Generic bounds use the same separator, as in `T: Reader` and `N: usize`.
+Inferred declarations (`var x = value`, `const x = value`, and `x := value`)
+have no type annotation. Type constructors, unnamed parameter types, enum
+payload types, and type definitions are not value annotations: `[N]T`,
+`func(T) U`, `Some(T)`, `type ID u64;`, and `type Alias = u64;` retain those
+forms.
 
 ### 3.1 Type Expressions
 
@@ -153,7 +177,7 @@ inferred_array_type ::= "[" "_" "]" type_expr
 tuple_type     ::= "()" | "(" type_expr "," [ type_expr { "," type_expr } [ "," ] ] ")"
 grouped_type   ::= "(" type_expr ")"
 anonymous_struct_type ::= "struct" "{" [ anonymous_field_decl { "," anonymous_field_decl } [ "," ] ] "}"
-anonymous_field_decl ::= identifier type_expr
+anonymous_field_decl ::= identifier ":" type_expr
 c_function_type ::= "extern" '"C"' "func" "(" [ c_type_list ] ")" [ return_type ]
 c_type_list     ::= type_expr { "," type_expr } [ "," [ "..." ] ]
 type_arg_list  ::= generic_argument { "," generic_argument }
@@ -230,11 +254,11 @@ method_spec     ::= identifier [ type_params ] "(" [ interface_parameter_list ] 
                     [ return_type ] [ "uses" effect_set ] ";"
 interface_parameter_list ::= interface_self_parameter [ "," [ parameter_list ] ]
                            | parameter_list
-interface_self_parameter ::= "self" | "*" "self"
+interface_self_parameter ::= "self" | "*" [ "const" ] "self"
 effect_operation ::= identifier [ type_params ]
                      "(" [ parameter_list ] ")" [ return_type ] ";"
 embedded_interface ::= qualified_name [ "[" type_arg_list "]" ] ";"
-field_decl      ::= [ "private" ] identifier type_expr
+field_decl      ::= [ "private" ] identifier ":" type_expr
 variant_decl    ::= identifier [ "(" type_expr ")" ]
 ```
 
@@ -243,7 +267,7 @@ implementing type. Its methods retain their original interface owners;
 [Interfaces](interfaces.md#prerequisite-interfaces) defines satisfaction and lookup.
 
 An interface method may declare its own parameter list between its name and
-parameter list, as in `write[H: Hasher](*self, state *H)`. These parameters
+parameter list, as in `write[H: Hasher](*self, state: *H)`. These parameters
 use the same type and constant parameter forms as other generic declarations
 and are scoped to that method signature. An Interface-instance method repeats
 the corresponding parameter list after its method name. A call may supply the
@@ -265,12 +289,12 @@ an interface, and an effect:
 
 ```ryo
 type Item struct {
-    id i32,
+    id: i32,
 }
 
 type Point struct {
-    x i32,
-    y i32,
+    x: i32,
+    y: i32,
 }
 
 type UserID i32;
@@ -291,8 +315,8 @@ type Readable interface {
 }
 
 type Equal[Rhs] interface {
-    Equal(self, other Rhs) bool;
-    With(other Rhs) Self;
+    Equal(self, other: Rhs) bool;
+    With(other: Rhs) Self;
 }
 
 type Ask effect {
@@ -330,8 +354,8 @@ parameter_list  ::= parameter_list_fixed | parameter_list_variadic
 parameter_list_fixed ::= parameter { "," parameter } [ "," ]
 parameter_list_variadic ::= [ parameter { "," parameter } "," ]
                             variadic_parameter [ "," ]
-parameter       ::= identifier type_expr
-variadic_parameter ::= identifier "..." type_expr
+parameter       ::= identifier ":" type_expr
+variadic_parameter ::= identifier ":" "..." type_expr
 return_type     ::= result_type | "noreturn"
 result_type     ::= named_type | pointer_type | slice_type | array_type | tuple_type
                   | anonymous_struct_type | function_type | self_type
@@ -345,9 +369,8 @@ function_type_parameter ::= type_parameter | "..." identifier
 ```
 
 Omitting a callable result type means `()`; a function body may reach its end
-normally with that result. `()` may also be written explicitly as a result
-type. `noreturn` is a special
-return type denoting the built-in `Never` type. It may appear only in callable
+normally with that result. An explicit empty-tuple result is written `: ()`.
+`: noreturn` specifies the built-in `Never` result type. `noreturn` may appear only in callable
 return type positions and cannot be used as a general-purpose type name. A
 `control` implementation has no operation result annotation and cannot use
 `noreturn`.
@@ -391,21 +414,21 @@ call-site slice expansion syntax. Method and method-set rules are defined in
 [Interfaces](interfaces.md).
 
 A function may declare one final generic type pack as `...T`. Its final source
-variadic parameter must use `T` directly, as in `func collect[...T](args... T) T`.
+variadic parameter must use `T` directly, as in `func collect[...T](args: ...T) T`.
 Inside the body, `args` has tuple type `T`; calls infer one component type per
 trailing argument, including the empty tuple when no arguments are supplied.
 Pack placement, constraints, and explicit generic arguments are defined in
 [Generic Parameters](semantic.md#generic-parameters).
 Within an interface method specification, `self`, `*self`, or `*const self`
 may appear only as the first parameter. They expand during parsing to
-`self Self`, `self *Self`, or `self *const Self`, respectively. In every other
+`self: Self`, `self: *Self`, or `self: *const Self`, respectively. In every other
 parameter position, `self` is an ordinary identifier and needs an explicit
-type. The forms `self T`, `self *T`, and `self *const T` are ordinary
+type. The forms `self: T`, `self: *T`, and `self: *const T` are ordinary
 explicitly typed parameters; `Self` adds no implicit method parameter.
 An effect implementation is declared as `effect E for T { ... }`. Its members
 use ordinary `function_decl` syntax or `control name(...) { ... }`. Both forms
-write the receiver as their first explicit parameter, using `self T`,
-`self *T`, or `self *const T` (or another parameter name); `Self` denotes the
+write the receiver as their first explicit parameter, using `self: T`,
+`self: *T`, or `self: *const T` (or another parameter name); `Self` denotes the
 named owner `T`.
 An addressable `with` entry may supply a pointer receiver through the same
 implicit address conversion as an ordinary method call. This conversion is
@@ -430,7 +453,7 @@ the existing `Color{r: 230, g: 41, b: 55, a: 255}` form.
 
 Tuple types and values are positional. Parentheses without a comma are grouping,
 so a one-element tuple requires a trailing comma. Anonymous structure types use
-`struct { field Type }`; contextual structure initializers use
+`struct { field: Type }`; contextual structure initializers use
 `{ field: expression }` and require an expected nominal or anonymous structure
 type. These forms and their ambiguity rules are defined in
 [Product types](semantic.md#product-types).
@@ -443,12 +466,12 @@ and ABI requirements are defined in
 
 ```ryo
 type Vec3 struct {
-    x i32,
-    y i32,
-    z i32,
+    x: i32,
+    y: i32,
+    z: i32,
 }
 
-func Vec3.init(x i32, y i32, z i32) Vec3 {
+func Vec3.init(x: i32, y: i32, z: i32) Vec3 {
     return Vec3{
         x: x,
         y: y,
@@ -456,11 +479,11 @@ func Vec3.init(x i32, y i32, z i32) Vec3 {
     };
 }
 
-func Vec3.dot(self *Vec3, other *Vec3) i32 {
+func Vec3.dot(self: *Vec3, other: *Vec3) i32 {
     return self.x * other.x + self.y * other.y + self.z * other.z;
 }
 
-func Vec3.identity(value Self) Self {
+func Vec3.identity(value: Self) Self {
     return value;
 }
 
@@ -479,7 +502,7 @@ arguments on the owner, while a value call obtains them from the base type:
 ```ryo
 type Marker[T] struct {}
 
-func Marker.identity(value T) T {
+func Marker.identity(value: T) T {
     return value;
 }
 
@@ -487,6 +510,26 @@ func example() i64 {
     return Marker[i64].identity(9);
 }
 ```
+
+### 3.4 Generic Constants
+
+```ebnf
+generic_const_decl ::= "const" identifier type_params [ ":" type_expr ]
+                       "=" ( expression | block )
+```
+
+A generic constant is a module-level declaration with an expression or block
+initializer. Its terminator is `;`, including when the initializer is a block.
+An explicit result annotation follows the generic parameter list:
+
+```ryo
+const size[T]: usize = sizeof(T);
+const identity[N: usize] = { return N; };
+```
+
+A block initializer is a compile-time evaluation body, not a general-purpose
+block expression. Application, result typing, and the permitted statements are
+defined in [Generic Constants](generic-constants.md).
 
 ## 4. Statements
 
@@ -506,11 +549,11 @@ statement          ::= local_decl ";"
                      | "continue" ";"
                      | return_stmt ";"
 defer_stmt         ::= "defer" expression ";"
-const_decl         ::= "const" identifier [ type_expr ] "=" expression
+const_decl         ::= "const" identifier [ ":" type_expr ] "=" expression
 local_decl         ::= identifier ":=" expression
-var_decl           ::= "var" identifier type_expr [ "=" expression ]
+var_decl           ::= "var" identifier ":" type_expr [ "=" expression ]
                      | "var" identifier "=" expression
-                     | "var" identifier inferred_array_type "=" expression
+                     | "var" identifier ":" inferred_array_type "=" expression
 assignment         ::= expression assign_op expression
 assign_op          ::= "=" | "+=" | "-=" | "*=" | "/=" | "%="
                      | "&=" | "|=" | "^=" | "<<=" | ">>="
@@ -536,8 +579,8 @@ general expressions.
 Within an enum payload pattern, `_` denotes the ignore pattern; every other
 identifier denotes a payload binding.
 
-`const name [Type] = expression;` declares a compile-time value binding at
-module level or in a statement block. The initializer is required. Binding,
+`const name = expression;` or `const name: Type = expression;` declares a
+compile-time value binding at module level or in a statement block. The initializer is required. Binding,
 constant-expression, and typing rules are defined in
 [Constants](constants.md#compile-time-value-bindings).
 
@@ -551,10 +594,10 @@ is inferred from the initializer under the ordinary inference and defaulting
 rules. Inside a statement block, `name := expression` is an alternate spelling
 defined to be equivalent to `var name = expression`; its meaning is the meaning
 of that declaration.
-`var name Type = expression` declares a variable
-with an explicit type and initializer. For the separate form `var name [_]T =
+`var name: Type = expression` declares a variable
+with an explicit type and initializer. For the separate form `var name: [_]T =
 expression`, the initializer's fixed-array type supplies the omitted length
-and must have element type `T`. `var name Type` declares a variable with an
+and must have element type `T`. `var name: Type` declares a variable with an
 explicit type and no initializer. Reading an uninitialized local or subobject
 has the behavior specified in
 [Undefined Behavior and Optimization](undefined-behavior-and-optimization.md).
@@ -639,10 +682,10 @@ omitted. This applies to structures, structure literals, enums, and function
 parameter lists. For example:
 
 ```ryo
-type A struct { x i32 }
+type A struct { x: i32 }
 value := A{x: 1};
 type One enum { Value }
-func f(value i32) i32 { return value; }
+func f(value: i32) i32 { return value; }
 ```
 
 Multiline forms commonly retain a trailing comma for consistency when adding
@@ -690,8 +733,8 @@ item := Item{id: 1};
 p := &item;
 value := (*p).id;
 (*p).id = 4;
-var absent *Item = nil;
-var items []Item = nil;
+var absent: *Item = nil;
+var items: []Item = nil;
 ```
 
 Pointer expressions use `&` for address-of and `*` for dereference. Pointer
@@ -714,7 +757,7 @@ convert to `[]T` or `[]const T` where a slice is expected, as defined in
 ### 5.2 Variant Construction and Destructuring
 
 ```ryo
-func find(id i32) Option[Item] {
+func find(id: i32) Option[Item] {
     if id < 0 { return Option.None; }
     return Option.Some(Item{id: id});
 }
@@ -747,7 +790,7 @@ func main() {
 The single-variant form is:
 
 ```ryo
-func show(result Option[Item]) {
+func show(result: Option[Item]) {
     if result case Option.Some(item) {
         print(item);
     } else {
@@ -759,7 +802,7 @@ func show(result Option[Item]) {
 ### 5.3 Loops and Control Flow
 
 ```ryo
-func count(limit i32) i32 {
+func count(limit: i32) i32 {
     i := 0;
     running := true;
     while running {
@@ -785,7 +828,7 @@ For example, `type ByteView []const u8;` permits `ByteView("hello")`.
 ```ryo
 type UserID i32;
 
-func compute(raw i32) i32 {
+func compute(raw: i32) i32 {
     id := UserID(raw);
     value := i32(id) + 2 * 3;
     valid := value >= 0 && value != 9;
@@ -802,7 +845,7 @@ func compute(raw i32) i32 {
 
 ```ryo
 type Item struct {
-    id i32,
+    id: i32,
 }
 
 type SameItem = Item;
@@ -812,15 +855,15 @@ type Option[T] enum {
     Some(T),
 }
 
-func Item.ID(item Item) i32 {
+func Item.ID(item: Item) i32 {
     return item.id;
 }
 
-func Item.SetID(item *Item, id i32) {
+func Item.SetID(item: *Item, id: i32) {
     item.id = id;
 }
 
-func load(id i32) Option[Item] {
+func load(id: i32) Option[Item] {
     if id < 0 {
         return Option.None;
     }

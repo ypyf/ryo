@@ -920,3 +920,29 @@ TEST_CASE("related diagnostic origins retain file identity and structured severi
     CHECK(diagnostic.notes.front().file == "b.ryo");
     CHECK(diagnostic.notes.front().severity == DiagnosticSeverity::Note);
 }
+
+TEST_CASE("generic constant evaluation survives source and checker lifetimes")
+{
+    using namespace ryo::compiler;
+    HIRProgram hir;
+    {
+        const std::string source = R"(
+            const size[T, N: usize]: usize = sizeof(T) + N;
+            func value[T, N: usize]() usize { return size[T, N]; }
+            func main() { var result = value[u32, 5](); }
+        )";
+        auto parsed = parse(Lexer { }.lex(source).tokens);
+        REQUIRE(parsed.source.has_value());
+        std::vector<SourceFile> files;
+        files.emplace_back(std::move(*parsed.source));
+        auto result = TypeChecker { files }.check();
+        REQUIRE(result.diagnostics.empty());
+        hir = std::move(result.hir_program);
+    }
+    const auto verified = verify_hir(hir);
+    REQUIRE(verified.valid());
+    auto mir = MirBuilder { }.lower(*verified.verified);
+    CHECK(collect_monomorphized_mir(mir).empty());
+    analyze_mir_continuations(mir);
+    CHECK(MirVerifier { }.verify(mir).valid());
+}

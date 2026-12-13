@@ -4,7 +4,7 @@ type Ask effect { value() i64; }
 type Answer struct {}
 
 effect Ask for Answer {
-    control value(h Answer) {
+    control value(h: Answer) {
     return resume(1);
     }
 }
@@ -27,16 +27,16 @@ test "a resumed effect preserves if case payload bindings" {
     }
 }
 
-type User struct { id i64, name []const u8 }
-type Log effect { write(message []const u8); }
+type User struct { id: i64, name: []const u8 }
+type Log effect { write(message: []const u8); }
 type Console struct {}
 effect Log for Console {
-    control write(self Console, message []const u8) {
+    control write(self: Console, message: []const u8) {
         expect_bytes("Mark Wang", message);
         return resume();
     }
 }
-func check_user_name(user *User) uses [Log] {
+func check_user_name(user: *User) uses [Log] {
     Log.write(user.name);
 }
 
@@ -50,9 +50,9 @@ test "effect dispatch through a pointer and generic enum match" {
     }
 }
 
-func expect_bytes(expected []const u8, actual []const u8) uses [testing.Failure] {
+func expect_bytes(expected: []const u8, actual: []const u8) uses [testing.Failure] {
     testing.expect_eq(expected.len, actual.len);
-    var index usize = 0;
+    var index: usize = 0;
     while index < expected.len {
         testing.expect_eq(expected[index], actual[index]);
         index += 1;

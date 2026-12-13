@@ -1,8 +1,8 @@
 import { Eq } from "std/ops";
 
-type Key struct { value i32 }
+type Key struct { value: i32 }
 instance Eq[i32] for Key {
-    func eq(self Self, other i32) bool { return self.value == other; }
+    func eq(self: Self, other: i32) bool { return self.value == other; }
 }
 test "reverse equality requires its own Eq instance" {
     key := Key{value: 42};

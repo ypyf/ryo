@@ -1,5 +1,5 @@
 type Item struct {
-    id i64,
+    id: i64,
 }
 
 test "semantic diagnostics retain the source span" {

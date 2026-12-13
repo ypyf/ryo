@@ -1,7 +1,7 @@
 type Count effect { next() i64; }
-type Counter struct { value i64 }
+type Counter struct { value: i64 }
 effect Count for Counter {
-    func next(self *Counter) i64 { self.value += 1; return self.value; }
+    func next(self: *Counter) i64 { self.value += 1; return self.value; }
 }
 test "pointer receivers require an addressable handler entry" {
     Count.next() with Counter{value: 0};

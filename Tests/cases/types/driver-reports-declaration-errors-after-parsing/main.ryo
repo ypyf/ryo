@@ -1,4 +1,4 @@
-type Item struct { id i64, id bool }
+type Item struct { id: i64, id: bool }
 test "driver reports declaration errors after parsing" {}
 
 // RUN: test

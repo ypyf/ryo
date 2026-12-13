@@ -1,0 +1,13 @@
+import "std/testing";
+const descend[N: usize]: usize = {
+    if N == 0 { return 0; }
+    return descend[N - 1] + 1;
+};
+test "explicit depth overrides the default" {
+    testing.expect(descend[512] == 512);
+}
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "generic constant evaluation resource limit exceeded"
+// RUN: test --const-depth=513
+// EXIT: 0

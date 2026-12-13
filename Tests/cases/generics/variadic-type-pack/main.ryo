@@ -1,7 +1,7 @@
 import "std/testing";
 
-func collect[...T](args... T) T { return args; }
-func with_prefix[U, ...T](head U, tail... T) (U, T) { return (head, tail); }
+func collect[...T](args:... T) T { return args; }
+func with_prefix[U, ...T](head: U, tail:... T) (U, T) { return (head, tail); }
 
 test "variadic generic packs preserve heterogeneous tuple types" {
     testing.expect_eq((), collect());
@@ -18,21 +18,21 @@ test "variadic generic packs preserve heterogeneous tuple types" {
     testing.expect_eq(3, with_prefix[i32, bool, i32](7, true, 3)[1][1]);
 }
 
-func inspect[...T](args... T) {
+func inspect[...T](args:... T) {
     testing.expect(args[0] == 7);
     testing.expect_eq(true, args[1]);
     args[0] = 9;
     testing.expect(args[0] == 9);
-    var copy T = args;
+    var copy: T = args;
     copy[0] = 11;
     testing.expect(args[0] == 9);
     testing.expect(copy[0] == 11);
 }
-func nested[U](value U) { inspect(7, value); }
-func read_prefix[...T](args... T) i64 { return args[0]; }
-func forward[...T](args... T) { nested(args[1]); }
-func next(state *i64) i64 { *state += 1; return *state; }
-func digits[...T](args... T) i64 { return args[0] * 10 + args[1]; }
+func nested[U](value: U) { inspect(7, value); }
+func read_prefix[...T](args:... T) i64 { return args[0]; }
+func forward[...T](args:... T) { nested(args[1]); }
+func next(state: *i64) i64 { *state += 1; return *state; }
+func digits[...T](args:... T) i64 { return args[0] * 10 + args[1]; }
 
 test "generic bodies use ordinary tuple indexing and copies" {
     inspect(7, true);
@@ -41,7 +41,7 @@ test "generic bodies use ordinary tuple indexing and copies" {
     forward(7, true);
     testing.expect_eq(1, read_prefix(1));
     testing.expect_eq(2, read_prefix(2, false));
-    var state i64 = 0;
+    var state: i64 = 0;
     testing.expect_eq(12, digits(next(&state), next(&state)));
     testing.expect_eq(2, state);
 }
@@ -49,9 +49,9 @@ test "generic bodies use ordinary tuple indexing and copies" {
 type Pause effect { wait(); }
 type Handler struct {}
 effect Pause for Handler {
-    control wait(self Handler) { return resume(); }
+    control wait(self: Handler) { return resume(); }
 }
-func suspended[...T](args... T) i64 uses [Pause] {
+func suspended[...T](args:... T) i64 uses [Pause] {
     saved := &args[0];
     Pause.wait();
     return *saved;
@@ -59,7 +59,7 @@ func suspended[...T](args... T) i64 uses [Pause] {
 test "tuple parameter storage survives suspension" {
     testing.expect_eq(13, suspended(13, true) with Handler{});
 }
-func inferred_suspend[...T](args... T) i64 {
+func inferred_suspend[...T](args:... T) i64 {
     Pause.wait();
     return args[0];
 }
@@ -67,7 +67,7 @@ test "tuple instances infer effects through nested callers" {
     testing.expect_eq(17, inferred_suspend(17) with Handler{});
     testing.expect_eq(19, inferred_suspend(19, false) with Handler{});
 }
-func recurse[...T](depth i64, args... T) i64 {
+func recurse[...T](depth: i64, args:... T) i64 {
     if depth == 0 { return args[0]; }
     return recurse(depth - 1, args[0]);
 }

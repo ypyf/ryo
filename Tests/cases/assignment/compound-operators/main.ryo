@@ -1,6 +1,6 @@
 import "std/testing";
 test "compound operators use ordinary integer semantics" {
-    var value i64 = 20;
+    var value: i64 = 20;
     value += 2;
     testing.expect_eq(22, value);
     value -= 4;

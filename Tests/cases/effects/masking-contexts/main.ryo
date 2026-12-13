@@ -4,17 +4,17 @@ type E effect { get() i64; other() i64; }
 type F effect { get() i64; }
 type Forward struct {}
 type Relay struct {}
-type Value struct { value i64 }
+type Value struct { value: i64 }
 effect E for Forward {
-    control get(self Forward) uses [F] { return resume(F.get() + 1); }
-    func other(self Forward) i64 { return 1000; }
+    control get(self: Forward) uses [F] { return resume(F.get() + 1); }
+    func other(self: Forward) i64 { return 1000; }
 }
 effect F for Relay {
-    control get(self Relay) uses [E] { return resume(E.other() + 10); }
+    control get(self: Relay) uses [E] { return resume(E.other() + 10); }
 }
 effect E for Value {
-    func get(self Value) i64 { return self.value; }
-    func other(self Value) i64 { return self.value; }
+    func get(self: Value) i64 { return self.value; }
+    func other(self: Value) i64 { return self.value; }
 }
 
 test "sibling dispatch preserves masks and forwards the whole effect" {
@@ -29,10 +29,10 @@ test "unhandled dependencies propagate through uses" {
     testing.expect_eq(41, forwarded() with Value{value: 30});
 }
 
-type Same struct { offset i64 }
+type Same struct { offset: i64 }
 effect E for Same {
-    control get(self Same) uses [E] { return resume(E.get() + self.offset); }
-    func other(self Same) i64 { return self.offset; }
+    control get(self: Same) uses [E] { return resume(E.get() + self.offset); }
+    func other(self: Same) i64 { return self.offset; }
 }
 test "masks identify installations even for the same provider type" {
     actual := ((E.get() with Same{offset: 1}) with Same{offset: 2}) with Value{value: 40};
@@ -44,14 +44,14 @@ type ViaOuter struct {}
 type ViaInner struct {}
 type Local struct {}
 effect E for ViaOuter {
-    control get(self ViaOuter) uses [F] { return resume(F.get() + 1); }
-    func other(self ViaOuter) i64 { return 0; }
+    control get(self: ViaOuter) uses [F] { return resume(F.get() + 1); }
+    func other(self: ViaOuter) i64 { return 0; }
 }
 effect F for ViaInner {
-    control get(self ViaInner) uses [G] { return resume(G.get() + 10); }
+    control get(self: ViaInner) uses [G] { return resume(G.get() + 10); }
 }
 effect G for Local {
-    func get(self Local) i64 { return 30; }
+    func get(self: Local) i64 { return 30; }
 }
 test "outer dispatch retains active inner siblings" {
     actual := (E.get() with { ViaOuter{}, Local{} }) with ViaInner{};
@@ -60,7 +60,7 @@ test "outer dispatch retains active inner siblings" {
 
 type LocallyHandled struct {}
 effect F for LocallyHandled {
-    control get(self LocallyHandled) {
+    control get(self: LocallyHandled) {
         value := E.other() with Value{value: 30};
         return resume(value);
     }
@@ -76,27 +76,27 @@ test "one control body is checked under each reachable mask environment" {
 type Read[T] effect { get() T; }
 type Dual struct {}
 effect Read[i64] for Dual {
-    control get(self Dual) uses [Read[[]const u8]] { Read[[]const u8].get(); return resume(42); }
+    control get(self: Dual) uses [Read[[]const u8]] { Read[[]const u8].get(); return resume(42); }
 }
 effect Read[[]const u8] for Dual {
-    func get(self Dual) []const u8 { return "active"; }
+    func get(self: Dual) []const u8 { return "active"; }
 }
 test "masking distinguishes effect instantiations on one handler value" {
     testing.expect_eq(42, Read[i64].get() with Dual{});
 }
 
-type Box[T] struct { value T }
-type Nested[T] struct { value T }
+type Box[T] struct { value: T }
+type Nested[T] struct { value: T }
 effect Read[T] for Box[T] {
-    func get(self Box[T]) T { return self.value; }
+    func get(self: Box[T]) T { return self.value; }
 }
 effect Read[T] for Nested[T] {
-    control get(self Nested[T]) {
+    control get(self: Nested[T]) {
         value := Read[T].get() with Box[T]{value: self.value};
         return resume(value);
     }
 }
-func generic[T](value T) T {
+func generic[T](value: T) T {
     return Read[T].get() with Nested[T]{value: value};
 }
 test "nested installations retain generic control bindings" {
@@ -104,17 +104,17 @@ test "nested installations retain generic control bindings" {
     expect_bytes("yes", generic("yes"));
 }
 
-type TrackedLocal struct { resumed *i64 }
+type TrackedLocal struct { resumed: *i64 }
 effect G for TrackedLocal {
-    control get(self TrackedLocal) {
+    control get(self: TrackedLocal) {
         result := resume(30);
         *self.resumed = *self.resumed + 1;
         return result;
     }
 }
 test "outward completion abandons an inner waiting resume with a different result type" {
-    var resumed i64 = 0;
-    var completed i64 = 0;
+    var resumed: i64 = 0;
+    var completed: i64 = 0;
     actual := {
         value := E.get() with { ViaOuter{}, TrackedLocal{resumed: &resumed} };
         testing.expect_eq(41, value);
@@ -126,9 +126,9 @@ test "outward completion abandons an inner waiting resume with a different resul
     testing.expect_eq(0, resumed);
 }
 
-func expect_bytes(expected []const u8, actual []const u8) uses [testing.Failure] {
+func expect_bytes(expected: []const u8, actual: []const u8) uses [testing.Failure] {
     testing.expect_eq(expected.len, actual.len);
-    var index usize = 0;
+    var index: usize = 0;
     while index < expected.len {
         testing.expect_eq(expected[index], actual[index]);
         index += 1;

@@ -12,8 +12,8 @@ top-level functions, not methods or handlers. They obey ordinary module
 visibility and name-resolution rules.
 
 ```ryo
-private extern func ryo_alloc(size usize, alignment usize) *u8;
-private extern func ryo_release(pointer *u8);
+private extern func ryo_alloc(size: usize, alignment: usize) *u8;
+private extern func ryo_release(pointer: *u8);
 ```
 
 The default symbol is the function's declared name, without the importing

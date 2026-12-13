@@ -1,5 +1,5 @@
 
-func foo[T, E, D](a T, b E) E {
+func foo[T, E, D](a: T, b: E) E {
     return a + b;
 }
 test "unused function type parameters have a named declaration diagnostic" {

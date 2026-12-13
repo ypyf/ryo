@@ -1,5 +1,5 @@
 
-func invalid(values []i32) i32 { return values.capacity ;}
+func invalid(values: []i32) i32 { return values.capacity ;}
 test "slice only fields are checked by semantic analysis 2" {}
 
 // RUN: test

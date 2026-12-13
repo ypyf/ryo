@@ -1,11 +1,11 @@
 import { Eq } from "std/ops";
 import "std/testing";
 type Empty struct {}
-type Pair struct { flag bool, name [2]u64, values [2]i32 }
+type Pair struct { flag: bool, name: [2]u64, values: [2]i32 }
 type Choice[T] enum { None, Some(T), Empty(()), Marker(Empty) }
-type Wrapped struct { value Choice[Pair], pointer *i32 }
-func equal[A, B](a A, b B) bool { return a == b; }
-func make(value i32) Pair { return Pair{flag: true, name: [2]u64{97, 98}, values: [2]i32{value, 9}}; }
+type Wrapped struct { value: Choice[Pair], pointer: *i32 }
+func equal[A, B](a: A, b: B) bool { return a == b; }
+func make(value: i32) Pair { return Pair{flag: true, name: [2]u64{97, 98}, values: [2]i32{value, 9}}; }
 test "explicit equality for aggregate values" {
     a := make(3);
     b := make(3);
@@ -20,11 +20,11 @@ test "explicit equality for aggregate values" {
     testing.expect(a != Pair{flag: true, name: [2]u64{120, 121}, values: [2]i32{3, 9}});
 }
 test "enum tags and active payloads" {
-    var a Choice[Pair] = Choice.Some(make(3));
-    var b Choice[Pair] = Choice.Some(make(4));
-    var none Choice[Pair] = Choice.None;
-    var empty Choice[Pair] = Choice.Empty(());
-    var marker Choice[Pair] = Choice.Marker(Empty{});
+    var a: Choice[Pair] = Choice.Some(make(3));
+    var b: Choice[Pair] = Choice.Some(make(4));
+    var none: Choice[Pair] = Choice.None;
+    var empty: Choice[Pair] = Choice.Empty(());
+    var marker: Choice[Pair] = Choice.Marker(Empty{});
     testing.expect(a != b);
     testing.expect(a == Choice[Pair].Some(make(3)));
     testing.expect(a != none);
@@ -35,7 +35,7 @@ test "enum tags and active payloads" {
     testing.expect(marker != empty);
     testing.expect([2]Choice[Pair]{a, none} == [2]Choice[Pair]{a, none});
     testing.expect([2]Choice[Pair]{a, none} != [2]Choice[Pair]{b, none});
-    var nested Choice[Choice[Pair]] = Choice.Some(a);
+    var nested: Choice[Choice[Pair]] = Choice.Some(a);
     testing.expect(nested == Choice[Choice[Pair]].Some(a));
     testing.expect(nested != Choice[Choice[Pair]].Some(b));
     value := 1;
@@ -62,17 +62,17 @@ test "untyped string equality compares bytes and length" {
 // ARTIFACT-ABSENT: "enum.equal.dispatch"
 
 instance Eq[Empty] for Empty {
-    func eq(self Self, other Self) bool { return true; }
+    func eq(self: Self, other: Self) bool { return true; }
 }
 
 instance Eq[Pair] for Pair {
-    func eq(self Self, other Self) bool { return self.flag == other.flag && self.name == other.name && self.values == other.values; }
+    func eq(self: Self, other: Self) bool { return self.flag == other.flag && self.name == other.name && self.values == other.values; }
 }
 
 instance Eq[Choice[T]] for Choice[T] {
-    func eq(self Self, other Self) bool { switch self { case Choice.None: if other case Choice.None { return true; } case Choice.Some(value): if other case Choice.Some(other_value) { return value == other_value; } case Choice.Empty(value): if other case Choice.Empty(other_value) { return value == other_value; } case Choice.Marker(value): if other case Choice.Marker(other_value) { return value == other_value; } } return false; }
+    func eq(self: Self, other: Self) bool { switch self { case Choice.None: if other case Choice.None { return true; } case Choice.Some(value): if other case Choice.Some(other_value) { return value == other_value; } case Choice.Empty(value): if other case Choice.Empty(other_value) { return value == other_value; } case Choice.Marker(value): if other case Choice.Marker(other_value) { return value == other_value; } } return false; }
 }
 
 instance Eq[Wrapped] for Wrapped {
-    func eq(self Self, other Self) bool { return self.value == other.value && self.pointer == other.pointer; }
+    func eq(self: Self, other: Self) bool { return self.value == other.value && self.pointer == other.pointer; }
 }

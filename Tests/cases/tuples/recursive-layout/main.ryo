@@ -1,4 +1,4 @@
-type Loop struct { value (Loop,) }
+type Loop struct { value: (Loop,) }
 test "tuples cannot create infinite value layouts" {}
 
 // RUN: test

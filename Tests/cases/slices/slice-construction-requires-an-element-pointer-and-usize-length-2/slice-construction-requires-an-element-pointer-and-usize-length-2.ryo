@@ -1,5 +1,5 @@
 
-func invalid(value i32) []i32 {
+func invalid(value: i32) []i32 {
     return []i32(value, 1);
 }
 test "slice construction requires an element pointer and usize length 2" {}

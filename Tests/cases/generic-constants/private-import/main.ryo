@@ -1,0 +1,5 @@
+import "values";
+test { var value = values.hidden[1]; }
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "is private"

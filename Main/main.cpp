@@ -3,6 +3,7 @@
 #include <llvm/Support/Program.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cstdlib>
 #include <filesystem>
 #include <iomanip>
@@ -64,6 +65,10 @@ void print_help(std::ostream &output)
               "  -l <name>              Link a native library (repeatable)\n"
               "  --framework=<name>     Link a macOS framework (repeatable)\n"
               "  --opt-level=<0|1|2|3> LLVM optimization level (default 3)\n"
+              "  --const-depth=<N>     Compile-time evaluation depth (default 512)\n"
+              "  --const-work=<N>      Compile-time computation budget (default 1000000)\n"
+              "  --const-instances=<N> Compile-time instance limit (default 4096)\n"
+              "  --const-memory=<N>    Compile-time value budget in bytes (default 67108864)\n"
               "  -check-unsafe          Prove pointer operations statically\n"
               "  --emit-hir             Dump Typed HIR after type checking\n"
               "  --emit-mir=<STAGE>[,<STAGE>...]\n"
@@ -214,6 +219,35 @@ ParseResult parse_command_line(int argc, char **argv)
                 return result;
             }
             result.command.compile.target_triple = argv[++index];
+            continue;
+        }
+        if (argument.starts_with("--const-")) {
+            const auto separator = argument.find('=');
+            const auto name = argument.substr(0, separator);
+            std::string_view value;
+            if (separator != std::string_view::npos)
+                value = argument.substr(separator + 1);
+            else if (index + 1 < argc)
+                value = argv[++index];
+            std::size_t limit = 0;
+            const auto parsed = std::from_chars(value.data(), value.data() + value.size(), limit);
+            if (parsed.ec != std::errc { } || parsed.ptr != value.data() + value.size() || !limit) {
+                result.error = std::string(name) + " requires a positive integer";
+                return result;
+            }
+            auto &limits = result.command.compile.constant_limits;
+            if (name == "--const-depth")
+                limits.depth = limit;
+            else if (name == "--const-work")
+                limits.work = limit;
+            else if (name == "--const-instances")
+                limits.instances = limit;
+            else if (name == "--const-memory")
+                limits.memory = limit;
+            else {
+                result.error = "unknown option: " + std::string(name);
+                return result;
+            }
             continue;
         }
         if (argument == "--opt-level" || argument.starts_with("--opt-level=")) {

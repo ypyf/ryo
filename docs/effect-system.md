@@ -42,7 +42,7 @@ for that effect instantiation.
 ```ryo
 type State[T] effect {
     get() T;
-    put(value T);
+    put(value: T);
 }
 
 func read() i32 uses [State[i32]] {
@@ -102,11 +102,11 @@ type Ask effect {
 }
 
 type Answer struct {
-    number i64,
+    number: i64,
 }
 
 effect Ask for Answer {
-    func value(self Answer) i64 {
+    func value(self: Answer) i64 {
         return self.number;
     }
 }
@@ -172,11 +172,11 @@ effect bound; an explicit clause supplies its complete upper bound.
 
 An effect implementation's `func` member is syntactic sugar for a `control`
 handler that calls the function body and resumes with its result. For
-`effect E for T { func op(self T, x X) Y uses B { Body } }`, the normalized
+`effect E for T { func op(self: T, x: X) Y uses B { Body } }`, the normalized
 semantics are:
 
 ```ryo
-func op$body(self T, x X) Y uses B { Body }
+func op$body(self: T, x: X) Y uses B { Body }
 
 control op(self T, x X) uses B {
     return resume(op$body(self, x));
@@ -321,7 +321,7 @@ type Ask effect {
 type Answer struct {}
 
 effect Ask for Answer {
-    control value(self Answer) {
+    control value(self: Answer) {
         x := resume(41); // 41 is the i64 result supplied to Ask.value
         return x + 1;    // x has the enclosing with expression's result type R
     }
@@ -415,15 +415,15 @@ type Ask effect {
 }
 
 type Log effect {
-    write(message []const u8);
+    write(message: []const u8);
 }
 
 type Answer struct {
-    number i64,
+    number: i64,
 }
 
 effect Ask for Answer {
-    func value(self Answer) i64 uses [Log] {
+    func value(self: Answer) i64 uses [Log] {
         Log.write("answering");
         return self.number;
     }
@@ -432,7 +432,7 @@ effect Ask for Answer {
 type Console struct {}
 
 effect Log for Console {
-    func write(self Console, message []const u8) {
+    func write(self: Console, message: []const u8) {
         print(message);
     }
 }
@@ -466,11 +466,11 @@ type Ask effect {
 }
 
 type Answer struct {
-    number i64,
+    number: i64,
 }
 
 effect Ask for Answer {
-    func value(self Answer) i64 { return self.number; }
+    func value(self: Answer) i64 { return self.number; }
 }
 
 func nested() i64 uses [Ask] {
@@ -503,11 +503,11 @@ same `Ask` and `Answer` declarations:
 
 ```ryo
 type Offset struct {
-    amount i64,
+    amount: i64,
 }
 
 effect Ask for Offset {
-    func value(self Offset) i64 uses [Ask] {
+    func value(self: Offset) i64 uses [Ask] {
         return Ask.value() + self.amount;
     }
 }
@@ -538,15 +538,15 @@ payloads may be ordinary enums or structures.
 
 ```ryo
 type Failure effect {
-    fail(code i64);
+    fail(code: i64);
 }
 
 type Recover struct {
-    fallback i64,
+    fallback: i64,
 }
 
 effect Failure for Recover {
-    control fail(self Recover, code i64) {
+    control fail(self: Recover, code: i64) {
         return self.fallback;
     }
 }
@@ -603,11 +603,11 @@ passes other codes to an outer provider:
 
 ```ryo
 type Selective struct {
-    fallback i64,
+    fallback: i64,
 }
 
 effect Failure for Selective {
-    control fail(self Selective, code i64) {
+    control fail(self: Selective, code: i64) {
         if code != 1 {
             Failure.fail(code);
         }
@@ -628,25 +628,25 @@ A state handler can hold a pointer to storage owned by its caller:
 ```ryo
 type StateEffect effect {
     get() i64;
-    put(value i64);
+    put(value: i64);
 }
 
 type State struct {
-    value *i64,
+    value: *i64,
 }
 
 effect StateEffect for State {
-    func get(self State) i64 {
+    func get(self: State) i64 {
         return *self.value;
     }
 
-    func put(self State, value i64) {
+    func put(self: State, value: i64) {
         *self.value = value;
     }
 }
 
 func main() {
-    var current i64 = 0;
+    var current: i64 = 0;
     provider := State{value: &current};
     {
         value := StateEffect.get();
@@ -747,7 +747,7 @@ a larger bound when its parameter and result types agree. A function type
 without `uses` or with `uses []` has the empty bound.
 
 ```ryo
-func invoke[T, U, E](value T, callback func(T) U uses E) U uses [E] {
+func invoke[T, U, E](value: T, callback: func(T) U uses E) U uses [E] {
     return callback(value);
 }
 ```

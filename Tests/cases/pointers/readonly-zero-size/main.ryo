@@ -1,5 +1,5 @@
 type Empty struct {}
-test "readonly zero size" { var s []const Empty = &[_]Empty{Empty{}}; s[0] = Empty{}; }
+test "readonly zero size" { var s: []const Empty = &[_]Empty{Empty{}}; s[0] = Empty{}; }
 
 // RUN: test
 // EXIT: 1

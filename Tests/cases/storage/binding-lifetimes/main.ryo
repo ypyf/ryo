@@ -1,11 +1,11 @@
 import "std/testing";
-type Cell struct { value i32 }
-type View struct { values []i32, cell *Cell }
+type Cell struct { value: i32 }
+type View struct { values: []i32, cell: *Cell }
 type Choice enum { Some(*Cell), None }
-func identity(p *Cell) *Cell { return p; }
-func read(p *Cell) i32 { return p.value; }
-func increment(p *i32) { *p += 1; }
-func recurse(parent *Cell, depth i32) i32 {
+func identity(p: *Cell) *Cell { return p; }
+func read(p: *Cell) i32 { return p.value; }
+func increment(p: *i32) { *p += 1; }
+func recurse(parent: *Cell, depth: i32) i32 {
     p := &Cell{value: 1};
     if parent != nil { if p == parent { panic(); } }
     p.value += depth;

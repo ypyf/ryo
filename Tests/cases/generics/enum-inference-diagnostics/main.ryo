@@ -1,7 +1,7 @@
 import { Variant.First, Variant.Empty } from "variants";
 import "variants";
 
-func identity[T](value T) T { return value; }
+func identity[T](value: T) T { return value; }
 
 func main() {
     first := identity(variants.Variant.First("hello"));

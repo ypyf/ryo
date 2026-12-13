@@ -25,6 +25,11 @@ void HIRProgram::finalize_types()
         value = substitute_constant(value, { });
         if (value.type_operand)
             value.type_operand = type(*value.type_operand);
+        if (value.result_type)
+            value.result_type = type(*value.result_type);
+        for (auto &argument : value.argument_types)
+            if (argument)
+                argument = type(*argument);
         if (value.left)
             value.left = std::make_shared<const ConstantExpression>(self(*value.left, self));
         if (value.right)

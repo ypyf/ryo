@@ -1,8 +1,8 @@
 import "std/testing";
 import "std/ffi";
-type Cell struct { value i32 }
+type Cell struct { value: i32 }
 extern "C" func stack_bounded() ffi.c_bool;
-func condition(p *Cell) bool { return p.value < 1000000; }
+func condition(p: *Cell) bool { return p.value < 1000000; }
 test "conditions and iteration bindings use bounded storage" {
     i := 0;
     while condition(&Cell{value: i}) {

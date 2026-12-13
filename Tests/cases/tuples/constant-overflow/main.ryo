@@ -1,4 +1,4 @@
-const VALUE (u8,) = (256,);
+const VALUE: (u8,) = (256,);
 test "tuple constants must fit component types" { print(VALUE); }
 
 // RUN: test

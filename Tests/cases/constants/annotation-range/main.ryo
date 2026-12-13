@@ -1,4 +1,4 @@
-const x u8 = 256;
+const x: u8 = 256;
 test {}
 
 // RUN: test

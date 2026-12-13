@@ -1,5 +1,5 @@
-type V struct { x i32 }
-extern "C" func sink(value V);
+type V struct { x: i32 }
+extern "C" func sink(value: V);
 func main() {}
 // RUN: compile --emit=llvm-ir
 // EXIT: 1

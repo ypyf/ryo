@@ -1,6 +1,6 @@
 import { Eq } from "std/ops";
 
-func require_eq[L: Eq[R], R](left L, right R) {}
+func require_eq[L: Eq[R], R](left: L, right: R) {}
 
 test "standard Eq instances require identical operand types" {
     require_eq(i32(42), i64(42));
@@ -11,8 +11,8 @@ test "standard Eq instances require identical operand types" {
     require_eq(u64(0), i64(0));
     require_eq(i32(0), f32(0));
     require_eq(f32(0), i32(0));
-    var mutable *i32 = nil;
-    var readonly *const i32 = nil;
+    var mutable: *i32 = nil;
+    var readonly: *const i32 = nil;
     require_eq(mutable, readonly);
     require_eq(readonly, mutable);
     require_eq(&mutable, &readonly);

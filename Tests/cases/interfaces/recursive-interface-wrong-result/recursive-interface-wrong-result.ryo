@@ -1,9 +1,9 @@
 type A[T: B[T]] interface { foo(self) i32; }
 type B[T: A[T]] interface { bar(self) i32; }
 type Item struct {}
-instance A[Item] for Item { func foo(self Item) i32 { return 3; } }
-instance B[Item] for Item { func bar(self Item) bool { return true; } }
-func need[T: A[T]](value T) {}
+instance A[Item] for Item { func foo(self: Item) i32 { return 3; } }
+instance B[Item] for Item { func bar(self: Item) bool { return true; } }
+func need[T: A[T]](value: T) {}
 test "recursive interface wrong result" { need(Item{}); }
 
 // RUN: test

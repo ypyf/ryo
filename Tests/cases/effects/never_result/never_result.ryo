@@ -2,7 +2,7 @@ import "std/testing";
 type Failure effect { stop() i64; }
 type Recover struct {}
 effect Failure for Recover {
-    control stop(self Recover) { return 9; }
+    control stop(self: Recover) { return 9; }
 }
 test "handler result inference returns through a never completing body" {
     testing.expect_eq(9, (Failure.stop() + panic()) with Recover{});

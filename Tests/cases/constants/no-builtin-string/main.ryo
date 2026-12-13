@@ -1,4 +1,4 @@
-func obsolete(value string) {}
+func obsolete(value: string) {}
 test "no builtin string" {}
 
 // RUN: test

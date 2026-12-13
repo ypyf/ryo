@@ -1,7 +1,7 @@
 type A interface { value(self) i32; }
 type Item struct {}
-func Item.value(self Item) i32 { return 0; }
-func need[T: A](value T) i32 { return value.value(); }
+func Item.value(self: Item) i32 { return 0; }
+func need[T: A](value: T) i32 { return value.value(); }
 test "ordinary method alone supplies no instance" { need(Item{}); }
 
 // RUN: test

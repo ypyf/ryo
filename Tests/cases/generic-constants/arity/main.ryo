@@ -1,0 +1,6 @@
+const value[N: usize] = N;
+test { var x = value[1, 2]; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "wrong number of generic arguments"

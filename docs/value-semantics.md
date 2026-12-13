@@ -47,9 +47,9 @@ parameter is itself copied by value and may provide access to shared storage
 under its declared type and access qualification.
 
 ```ryo
-type Pair struct { first i32, second i32 }
+type Pair struct { first: i32, second: i32 }
 
-func edit(value Pair) {
+func edit(value: Pair) {
     value.first = 99;
 }
 
@@ -89,9 +89,9 @@ apply; value copying does not impose additional address uniqueness on them.
 For example, the following comparison must return `false`:
 
 ```ryo
-type Large struct { items [8]i64 }
+type Large struct { items: [8]i64 }
 
-func inspect(value Large, original *const Large) bool {
+func inspect(value: Large, original: *const Large) bool {
     return &value == original;
 }
 

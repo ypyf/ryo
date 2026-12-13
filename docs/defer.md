@@ -48,7 +48,7 @@ operation therefore performs at scope exit, while effects in its target,
 receiver, or argument expressions occur at registration.
 
 ```ryo
-func observe(value i32) {}
+func observe(value: i32) {}
 
 func example() {
     value := 1;

@@ -3,7 +3,7 @@ func rhs() i32 {
     return 1;
 }
 test "indexed bounds fail before an assignment right hand side is evaluated slice empty" {
-var item i32 = 0; items := []i32(&item, 0); items[0] = rhs();}
+var item: i32 = 0; items := []i32(&item, 0); items[0] = rhs();}
 
 // RUN: test
 // EXIT: failure

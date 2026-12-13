@@ -1,8 +1,8 @@
 import "std/testing";
-type Cell struct { value i64 }
-func less_than_three(current *Cell) bool { return current.value < 3; }
+type Cell struct { value: i64 }
+func less_than_three(current: *Cell) bool { return current.value < 3; }
 test "loop temporaries have independent initialization on each iteration" {
-    var i i64 = 0;
+    var i: i64 = 0;
     while less_than_three(&Cell{value: i}) {
         p := &Cell{value: 10};
         copy := p;

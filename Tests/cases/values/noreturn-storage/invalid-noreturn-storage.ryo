@@ -1,5 +1,5 @@
 type Invalid struct {
-    value noreturn,
+    value: noreturn,
 }
 
 // RUN: compile

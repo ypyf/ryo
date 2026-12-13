@@ -3,7 +3,7 @@ type Ask effect { value() i64; }
 type Answer struct {}
 
 effect Ask for Answer {
-    control value(self Answer) uses [] {
+    control value(self: Answer) uses [] {
         Log.write();
         return resume(42);
     }

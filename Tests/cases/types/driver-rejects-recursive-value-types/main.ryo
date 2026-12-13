@@ -1,4 +1,4 @@
-type Node struct { next Node }
+type Node struct { next: Node }
 test "driver rejects recursive value types" {}
 
 // RUN: test

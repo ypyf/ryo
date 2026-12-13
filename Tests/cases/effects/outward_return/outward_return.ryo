@@ -2,7 +2,7 @@ import "std/testing";
 type Stop effect { value() i64; }
 type Recover struct {}
 effect Stop for Recover {
-    control value(self Recover) { return 9; }
+    control value(self: Recover) { return 9; }
 }
 test "handler result inference with an outward return" {
     actual := { Stop.value(); return; } with Recover{};

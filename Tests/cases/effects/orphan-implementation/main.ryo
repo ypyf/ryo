@@ -1,6 +1,6 @@
 // PROJECT: .
 import { E, T } from "api";
-effect E for T { func value(self T) {} }
+effect E for T { func value(self: T) {} }
 func main() {}
 // RUN: build
 // EXIT: 1

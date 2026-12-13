@@ -1,0 +1,6 @@
+import "values";
+const read[N: usize]: usize = values.value[N].hidden;
+test { var value = read[1]; }
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "private field"

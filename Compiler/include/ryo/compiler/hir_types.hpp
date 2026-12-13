@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include <deque>
 #include <map>
 #include <optional>
@@ -85,6 +87,9 @@ struct HIRType {
 class HIRTypeTable {
 public:
     std::deque<HIRType> records;
+    std::function<ConstantExpression(HIRTypeTable &, const ConstantExpression &)>
+        constant_application;
+    std::vector<DiagnosticRecord> constant_diagnostics;
 
     TypeId intern(HIRType type);
     // Publish a nominal definition; existing instances are refreshed at the
@@ -125,6 +130,24 @@ struct TypeProperties {
     bool dependent = false;
     bool inference = false;
     std::optional<TypeId> failed_common;
+};
+
+// Translate semantic type identities between independently owned type graphs.
+// Declaration and parameter symbols are stable; table indices are not.
+class TypeImport {
+public:
+    TypeImport(const HIRTypeTable &source, HIRTypeTable &target)
+        : source_(source)
+        , target_(target)
+    {
+    }
+    TypeId apply(TypeId source);
+    ConstantExpression constant(ConstantExpression value);
+
+private:
+    const HIRTypeTable &source_;
+    HIRTypeTable &target_;
+    std::unordered_map<TypeId, TypeId> results_;
 };
 
 // Queries share one traversal cache over a stable type graph.

@@ -1,0 +1,6 @@
+type E effect { value(): u8; }
+test {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "expected"

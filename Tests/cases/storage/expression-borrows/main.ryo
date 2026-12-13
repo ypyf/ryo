@@ -1,16 +1,16 @@
 import "std/testing";
-type Cell struct { value i32 }
-func read(p *Cell) i32 { return p.value; }
-func identity(p *Cell) *Cell { return p; }
-func recursive(p *Cell, count i32) i32 {
+type Cell struct { value: i32 }
+func read(p: *Cell) i32 { return p.value; }
+func identity(p: *Cell) *Cell { return p; }
+func recursive(p: *Cell, count: i32) i32 {
     if count == 0 { return p.value; }
     return recursive(p, count - 1);
 }
-func mutate(p *Cell) i32 { p.value += 1; return p.value; }
-func sum(values []const i32) i32 { return values[0] + values[1]; }
-func distinct(a *Cell, b *Cell) bool { return a != b && a.value == b.value; }
-func Cell.get(self *const Self) i32 { return self.value; }
-func add(a i32, b i32) i32 { return a + b; }
+func mutate(p: *Cell) i32 { p.value += 1; return p.value; }
+func sum(values: []const i32) i32 { return values[0] + values[1]; }
+func distinct(a: *Cell, b: *Cell) bool { return a != b && a.value == b.value; }
+func Cell.get(self: *const Self) i32 { return self.value; }
+func add(a: i32, b: i32) i32 { return a + b; }
 test "borrowed references remain valid throughout the expression" {
     testing.expect_eq(3, read(identity(&Cell{value: 3})));
     testing.expect_eq(4, recursive(&Cell{value: 4}, 3));

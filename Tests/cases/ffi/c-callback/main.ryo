@@ -3,23 +3,23 @@ import "native_api";
 import "std/testing";
 
 type Callback = extern "C" func(ffi.c_int, *ffi.c_void) ffi.c_int;
-type Vec extern "C" struct { x f32, y f32, z f32 }
-type Callbacks extern "C" struct { increment Callback }
+type Vec extern "C" struct { x: f32, y: f32, z: f32 }
+type Callbacks extern "C" struct { increment: Callback }
 type Transform = extern "C" func(Vec) Vec;
 
-extern "C" func invoke(callback Callback, data *ffi.c_void) ffi.c_int;
+extern "C" func invoke(callback: Callback, data: *ffi.c_void) ffi.c_int;
 extern "C" func get_callback() Callback;
-extern "C" func invoke_transform(callback Transform, value Vec) Vec;
-extern "C" func invoke_table(callbacks Callbacks, data *ffi.c_void) ffi.c_int;
-extern "C" func invoke_factory(factory extern "C" func() Callback, data *ffi.c_void) ffi.c_int;
-func pass_callback(callback Callback) Callback { return callback; }
+extern "C" func invoke_transform(callback: Transform, value: Vec) Vec;
+extern "C" func invoke_table(callbacks: Callbacks, data: *ffi.c_void) ffi.c_int;
+extern "C" func invoke_factory(factory: extern "C" func() Callback, data: *ffi.c_void) ffi.c_int;
+func pass_callback(callback: Callback) Callback { return callback; }
 export "C" func callback_factory() Callback { return increment; }
-extern "C" func reenter(callback Callback, depth ffi.c_int, data *ffi.c_void) ffi.c_int;
+extern "C" func reenter(callback: Callback, depth: ffi.c_int, data: *ffi.c_void) ffi.c_int;
 type Step effect { amount() ffi.c_int; }
 type StepHandler struct {}
-effect Step for StepHandler { func amount(self StepHandler) ffi.c_int { return 1; } }
+effect Step for StepHandler { func amount(self: StepHandler) ffi.c_int { return 1; } }
 
-export "C" func recursive_callback(depth ffi.c_int, data *ffi.c_void) ffi.c_int {
+export "C" func recursive_callback(depth: ffi.c_int, data: *ffi.c_void) ffi.c_int {
     if depth == 0 { return *ptr_cast[*ffi.c_int](data); }
     step := Step.amount() with StepHandler{};
     return step + reenter(recursive_callback, depth - 1, data);
@@ -28,25 +28,25 @@ export "C" func recursive_callback(depth ffi.c_int, data *ffi.c_void) ffi.c_int 
 extern "C" func call_unused_export() ffi.c_int;
 extern "C" func call_export() ffi.c_int;
 
-export "C" func increment(value ffi.c_int, data *ffi.c_void) ffi.c_int as "ryo_increment" {
+export "C" func increment(value: ffi.c_int, data: *ffi.c_void) ffi.c_int as "ryo_increment" {
     p := ptr_cast[*ffi.c_int](data);
     *p += value;
     return *p;
 }
 
-export "C" func rotate(value Vec) Vec {
+export "C" func rotate(value: Vec) Vec {
     return Vec{x: value.z, y: value.x, z: value.y};
 }
 
 export "C" func only_called_from_c() ffi.c_int { return 42; }
 
 test "C and Ryo call native pointers and exports in both directions" {
-    var total ffi.c_int = 10;
+    var total: ffi.c_int = 10;
     testing.expect_eq(17, invoke(increment, &total));
     testing.expect_eq(17, total);
     callback := get_callback();
     testing.expect(callback != nil);
-    var empty Callback = nil;
+    var empty: Callback = nil;
     testing.expect(empty == nil);
     testing.expect_eq(23, callback(6, &total));
     callback = increment;
@@ -68,7 +68,7 @@ test "C and Ryo call native pointers and exports in both directions" {
     transform := rotate;
     v = transform(v);
     testing.expect(v.x == 2 && v.y == 3 && v.z == 1);
-    var other ffi.c_int = 0;
+    var other: ffi.c_int = 0;
     saved := pass_callback(increment);
     testing.expect_eq(2, saved(2, &other));
     testing.expect_eq(9, invoke_table(Callbacks{increment: saved}, &other));

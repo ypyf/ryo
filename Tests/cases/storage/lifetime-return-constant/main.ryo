@@ -1,4 +1,4 @@
-type Cell struct { value i32 }
+type Cell struct { value: i32 }
 func bad() *Cell { return &Cell{value: 1}; }
 test {}
 

@@ -1,0 +1,6 @@
+const value[N: usize] = N;
+test { var x = value; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "requires a complete argument list"

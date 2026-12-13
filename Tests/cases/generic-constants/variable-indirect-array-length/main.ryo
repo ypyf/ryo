@@ -1,0 +1,8 @@
+const next[N: usize]: usize = N + 1;
+func ordinary() usize { return 1; }
+const bad[N: usize]: usize = { var x = N; var bytes: [next[x]]u8; return N; };
+test { var value = bad[0]; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "generic value argument must be a constant expression"

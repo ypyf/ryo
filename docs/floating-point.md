@@ -138,10 +138,10 @@ expression rejects these failing cases at compile time. Merely optimizing a
 runtime expression does not change its source-level classification.
 
 ```ryo
-var count i32 = 3;
-var scale f32 = 0.5;
+var count: i32 = 3;
+var scale: f32 = 0.5;
 var product = f32(count) * scale; // f32
-var wide f64 = product;          // exact implicit widening
+var wide: f64 = product;          // exact implicit widening
 var small = f32(wide);           // explicit narrowing
 var rounded_down = i32(3.9);     // 3
 ```
@@ -154,18 +154,18 @@ Representative boundary cases:
 
 | Expression or declaration | Result |
 | --- | --- |
-| `var x f32 = 16777217;` | Compile-time error; the untyped integer is not exactly representable. |
+| `var x: f32 = 16777217;` | Compile-time error; the untyped integer is not exactly representable. |
 | `f32(16777217)` | 16777216; explicit conversion allows rounding. |
 | `f32(i32(16777217))` | 16777216; explicit conversion of a typed integer rounds. |
-| `var x f32 = 16777217.0;` | 16777216; an untyped floating-point constant may round implicitly. |
-| `var x f32 = i32(1);` | Type error; a typed integer requires explicit conversion. |
+| `var x: f32 = 16777217.0;` | 16777216; an untyped floating-point constant may round implicitly. |
+| `var x: f32 = i32(1);` | Type error; a typed integer requires explicit conversion. |
 | `f32(1e100)` | Compile-time error; an untyped finite constant may not materialize as infinity. |
 | `f32(f64(1e100))` | Positive infinity; explicit narrowing of a typed value. |
 | `f64(1) / -0.0` | Negative infinity. |
 | `f64(0) / f64(0)` | NaN; testing the result for equality with itself yields false. |
 | `u8(255.9)` | 255, after truncation. |
 | `u8(256.0)` | Compile-time error; unlike integer-to-integer `u8(256)`, it does not wrap. |
-| `var x f32 = 1; x += f64(1);` | Type error; compound assignment does not implicitly narrow. |
+| `var x: f32 = 1; x += f64(1);` | Type error; compound assignment does not implicitly narrow. |
 
 ## Generics and interfaces
 

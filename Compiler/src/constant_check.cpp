@@ -141,6 +141,8 @@ std::optional<ConstantIntegerType> TypeChecker::constant_integer_type(HIRType ty
 
 HIRType TypeChecker::constant_type(const ConstantExpression &constant)
 {
+    if (constant.result_type)
+        return type_table_.records[*constant.result_type];
     if (constant.kind == ConstantExpression::Kind::Aggregate
         && constant.aggregate_type < type_table_.records.size())
         return type_table_.records[constant.aggregate_type];
@@ -174,8 +176,9 @@ HIRType TypeChecker::constant_type(const ConstantExpression &constant)
 
 bool TypeChecker::constant_matches_type(const ConstantExpression &value, const HIRType &target)
 {
-    if (value.kind == ConstantExpression::Kind::Aggregate)
-        return type_table_.equivalent(value.aggregate_type, type_table_.intern(target));
+    if (value.category() == ConstantExpression::Category::Aggregate)
+        return type_table_.equivalent(
+            value.result_type.value_or(value.aggregate_type), type_table_.intern(target));
     const auto category = value.category();
     return (category == ConstantExpression::Category::Integer
                && (constant_integer_type(target)
@@ -226,6 +229,12 @@ std::optional<ConstantExpression> TypeChecker::check_const_binding(const Expr &i
     const std::optional<TypeExpr> &annotation, std::size_t file,
     const std::unordered_map<std::string, SymbolId> &parameters)
 {
+    const auto saved_execution = std::exchange(executing_constant_, false);
+    struct RestoreExecution {
+        bool &flag;
+        bool saved;
+        ~RestoreExecution() { flag = saved; }
+    } restore_execution { executing_constant_, saved_execution };
     if (depends_on_error(initializer)) {
         check_error_dependencies(initializer);
         return std::nullopt;
@@ -282,7 +291,7 @@ std::optional<ConstantExpression> TypeChecker::check_const_binding(const Expr &i
             }
             value = contextualize_constant(std::move(*value), type);
         } else if ((value->category() == ConstantExpression::Category::Aggregate
-                       && type_table_.equivalent(value->aggregate_type, type_table_.intern(type)))
+                       && constant_matches_type(*value, type))
             || (value->category() == ConstantExpression::Category::Boolean
                 && constant_primitive(type) == bool_type_)
             || (value->category() == ConstantExpression::Category::String
@@ -320,6 +329,7 @@ std::optional<ConstantExpression> TypeChecker::resolve_const_binding(const VarRe
         return std::nullopt;
     }
     const auto saved_file = std::exchange(current_file_, binding.file_index);
+    const auto saved_execution = std::exchange(executing_constant_, false);
     const auto *saved_function = std::exchange(current_function_, nullptr);
     auto saved_arguments = std::exchange(effect_arguments_, { });
     const auto *saved_parameters = std::exchange(constant_parameters_, nullptr);
@@ -332,6 +342,7 @@ std::optional<ConstantExpression> TypeChecker::resolve_const_binding(const VarRe
     constant_parameters_ = saved_parameters;
     current_function_ = saved_function;
     current_file_ = saved_file;
+    executing_constant_ = saved_execution;
     active_constants_.erase(binding.declaration);
     constant_values_.emplace(binding.declaration, value);
     return value;

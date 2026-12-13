@@ -1,0 +1,6 @@
+const bad[N: usize]: usize = bad[N];
+test { var x = bad[1]; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "cyclic generic constant evaluation"

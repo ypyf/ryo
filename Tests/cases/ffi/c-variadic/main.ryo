@@ -1,8 +1,8 @@
 import "std/ffi";
 import "std/testing";
 
-extern "C" func inspect(tag i32, ...) i32 as "inspect_varargs";
-extern "C" func read_text(text *const ffi.c_char) i32;
+extern "C" func inspect(tag: i32, ...) i32 as "inspect_varargs";
+extern "C" func read_text(text: *const ffi.c_char) i32;
 extern "C" func touch() as "touch_native";
 
 test "C default promotions and static terminated strings" {

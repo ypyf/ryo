@@ -1,5 +1,5 @@
 type Marker interface {}
-instance Marker for i32 { func extra(self i32) {} }
+instance Marker for i32 { func extra(self: i32) {} }
 test "instance declaration validation" {}
 
 // RUN: test

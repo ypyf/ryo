@@ -1,6 +1,6 @@
 import "std/testing";
 
-type Item struct { value i32 }
+type Item struct { value: i32 }
 
 test "pointer casts preserve the referenced storage" {
     value := i64(7);

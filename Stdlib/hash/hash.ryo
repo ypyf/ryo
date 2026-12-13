@@ -1,14 +1,14 @@
 type Hasher interface {
     finish(*const self) u64;
-    write(*self, bytes []const u8);
+    write(*self, bytes: []const u8);
 }
 
 type Hash interface {
-    hash[H: Hasher](self, state *H);
+    hash[H: Hasher](self, state: *H);
 }
 
 type DefaultHasher struct {
-    private state u64,
+    private state: u64,
 }
 
 func DefaultHasher.new() Self {
@@ -16,12 +16,12 @@ func DefaultHasher.new() Self {
 }
 
 instance Hasher for DefaultHasher {
-    func finish(self *const Self) u64 {
+    func finish(self: *const Self) u64 {
         return self.state;
     }
 
-    func write(self *Self, bytes []const u8) {
-        var index usize = 0;
+    func write(self: *Self, bytes: []const u8) {
+        var index: usize = 0;
         while index < bytes.len {
             self.state = (self.state ^ u64(bytes[index])) * 1099511628211;
             index = index + 1;
@@ -30,8 +30,8 @@ instance Hasher for DefaultHasher {
 }
 
 instance Hash for bool {
-    func hash[H: Hasher](self Self, state *H) {
-        var byte u8 = 0;
+    func hash[H: Hasher](self: Self, state: *H) {
+        var byte: u8 = 0;
         if self {
             byte = 1;
         }
@@ -40,33 +40,33 @@ instance Hash for bool {
 }
 
 instance Hash for i8 {
-    func hash[H: Hasher](self Self, state *H) {
+    func hash[H: Hasher](self: Self, state: *H) {
         state.write(&[_]u8{u8(self)});
     }
 }
 
 instance Hash for u8 {
-    func hash[H: Hasher](self Self, state *H) {
+    func hash[H: Hasher](self: Self, state: *H) {
         state.write(&[_]u8{self});
     }
 }
 
 instance Hash for i16 {
-    func hash[H: Hasher](self Self, state *H) {
+    func hash[H: Hasher](self: Self, state: *H) {
         bits := u16(self);
         state.write(&[_]u8{u8(bits), u8(bits >> 8)});
     }
 }
 
 instance Hash for u16 {
-    func hash[H: Hasher](self Self, state *H) {
+    func hash[H: Hasher](self: Self, state: *H) {
         bits := self;
         state.write(&[_]u8{u8(bits), u8(bits >> 8)});
     }
 }
 
 instance Hash for i32 {
-    func hash[H: Hasher](self Self, state *H) {
+    func hash[H: Hasher](self: Self, state: *H) {
         bits := u32(self);
         state.write(&[_]u8{
             u8(bits), u8(bits >> 8), u8(bits >> 16), u8(bits >> 24),
@@ -75,7 +75,7 @@ instance Hash for i32 {
 }
 
 instance Hash for u32 {
-    func hash[H: Hasher](self Self, state *H) {
+    func hash[H: Hasher](self: Self, state: *H) {
         bits := self;
         state.write(&[_]u8{
             u8(bits), u8(bits >> 8), u8(bits >> 16), u8(bits >> 24),
@@ -84,7 +84,7 @@ instance Hash for u32 {
 }
 
 instance Hash for i64 {
-    func hash[H: Hasher](self Self, state *H) {
+    func hash[H: Hasher](self: Self, state: *H) {
         bits := u64(self);
         state.write(&[_]u8{
             u8(bits), u8(bits >> 8), u8(bits >> 16), u8(bits >> 24),
@@ -94,7 +94,7 @@ instance Hash for i64 {
 }
 
 instance Hash for u64 {
-    func hash[H: Hasher](self Self, state *H) {
+    func hash[H: Hasher](self: Self, state: *H) {
         bits := self;
         state.write(&[_]u8{
             u8(bits), u8(bits >> 8), u8(bits >> 16), u8(bits >> 24),
@@ -104,10 +104,10 @@ instance Hash for u64 {
 }
 
 instance Hash for isize {
-    func hash[H: Hasher](self Self, state *H) {
-        var bits u64 = u64(self);
-        var bytes [8]u8;
-        var index usize = 0;
+    func hash[H: Hasher](self: Self, state: *H) {
+        var bits: u64 = u64(self);
+        var bytes: [8]u8;
+        var index: usize = 0;
         while index < sizeof(Self) {
             bytes[index] = u8(bits);
             bits = bits >> 8;
@@ -118,10 +118,10 @@ instance Hash for isize {
 }
 
 instance Hash for usize {
-    func hash[H: Hasher](self Self, state *H) {
-        var bits u64 = u64(self);
-        var bytes [8]u8;
-        var index usize = 0;
+    func hash[H: Hasher](self: Self, state: *H) {
+        var bits: u64 = u64(self);
+        var bytes: [8]u8;
+        var index: usize = 0;
         while index < sizeof(Self) {
             bytes[index] = u8(bits);
             bits = bits >> 8;
@@ -132,10 +132,10 @@ instance Hash for usize {
 }
 
 instance[T: Hash] Hash for []T {
-    func hash[H: Hasher](self Self, state *H) {
-        var length usize = self.len;
+    func hash[H: Hasher](self: Self, state: *H) {
+        var length: usize = self.len;
         length.hash(state);
-        var index usize = 0;
+        var index: usize = 0;
         while index < self.len {
             self[index].hash(state);
             index += 1;
@@ -144,10 +144,10 @@ instance[T: Hash] Hash for []T {
 }
 
 instance[T: Hash] Hash for []const T {
-    func hash[H: Hasher](self Self, state *H) {
-        var length usize = self.len;
+    func hash[H: Hasher](self: Self, state: *H) {
+        var length: usize = self.len;
         length.hash(state);
-        var index usize = 0;
+        var index: usize = 0;
         while index < self.len {
             self[index].hash(state);
             index += 1;
@@ -156,10 +156,10 @@ instance[T: Hash] Hash for []const T {
 }
 
 instance[T: Hash, N: usize] Hash for [N]T {
-    func hash[H: Hasher](self Self, state *H) {
-        var length usize = N;
+    func hash[H: Hasher](self: Self, state: *H) {
+        var length: usize = N;
         length.hash(state);
-        var index usize = 0;
+        var index: usize = 0;
         while index < N {
             self[index].hash(state);
             index += 1;

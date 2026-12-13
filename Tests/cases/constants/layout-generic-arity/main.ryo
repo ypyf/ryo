@@ -1,4 +1,4 @@
-type Box[T] struct { value u8 }
+type Box[T] struct { value: u8 }
 const size = sizeof(*Box);
 test {}
 
