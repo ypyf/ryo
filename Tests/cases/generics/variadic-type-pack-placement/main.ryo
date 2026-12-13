@@ -1,4 +1,4 @@
-func invalid[...T, U](args... T) {}
+func invalid[...T, U](args: ...T) {}
 test "variadic generic packs must be final" {}
 
 // RUN: test

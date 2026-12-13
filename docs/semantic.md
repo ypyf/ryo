@@ -726,7 +726,7 @@ an argument of type `[3]i32`, producing `N = 3` and `T = i32`.
 
 A function may declare one final type pack with `...T`. It must be unconstrained
 and used directly by the final source variadic parameter, such as
-`func collect[...T](args:... T) T`. For each call, the compiler forms `T` from a
+`func collect[...T](args: ...T) T`. For each call, the compiler forms `T` from a
 tuple containing the types of the trailing arguments in order; an empty tail
 infers `()`. Fixed parameters are checked normally. In the body, the variadic
 parameter has the ordinary tuple type `T`: indexing, mutation, copying,

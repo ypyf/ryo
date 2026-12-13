@@ -1,4 +1,4 @@
-func take(first: i64, values:... i64) {}
+func take(first: i64, values: ...i64) {}
 test "fixed arguments remain required" { take(); }
 
 // RUN: test

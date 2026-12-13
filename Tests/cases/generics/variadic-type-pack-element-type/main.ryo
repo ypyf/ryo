@@ -1,4 +1,4 @@
-func increment[...T](args:... T) { args[0] += 1; }
+func increment[...T](args: ...T) { args[0] += 1; }
 test "tuple element operations retain generic obligations" { increment(true); }
 // RUN: test
 // EXIT: 1
