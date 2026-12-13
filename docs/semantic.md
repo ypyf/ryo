@@ -342,6 +342,22 @@ Value-only projections are not addressable. Taking a tuple literal's address
 creates an anonymous object with the general expression-context lifetime and
 binding-extension rules; copying or returning a reference does not extend it.
 
+### Compile-time tuple expansion
+
+The statement `...tuple |item| { ... }` expands its body once for each
+component in tuple order. A tuple's arity and ordered component types are part
+of its static type, so its values may be computed at run time; expansion does
+not require compile-time element values. The iterable expression is evaluated
+once, and each component value is copied into that iteration's mutable `item`
+binding. Assigning to `item` changes only that copy.
+
+The single binding is required and may be `_` to discard the component. Each
+iteration has a separate lexical scope, and `break` and `continue` target the
+nearest tuple expansion or `while` loop.
+`return` exits the enclosing function or compile-time constant evaluation.
+Expansion is a statement and produces no value. Only tuple values are valid
+iterables; expanding `()` executes no bodies.
+
 ### Contextual structure initialization
 
 Use `{ ... }` as an expression when a unique expected nominal or anonymous

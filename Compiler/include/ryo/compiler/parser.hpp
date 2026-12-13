@@ -183,6 +183,7 @@ struct Stmt {
         Block,
         If,
         While,
+        CompileTimeExpansion,
         Switch,
         Break,
         Continue,
@@ -193,6 +194,7 @@ struct Stmt {
     ExprPtr expression;
     std::optional<EnumPattern> pattern;
     ExprPtr second_expression;
+    std::string expansion_item;
     std::vector<StmtPtr> body;
     std::vector<StmtPtr> else_body;
     std::vector<SwitchCase> cases;

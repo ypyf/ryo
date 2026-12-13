@@ -361,16 +361,22 @@ TypeCheckResult TypeChecker::check(bool check_unsafe)
     }
     if (!diagnostics_.empty())
         return TypeCheckResult { diagnostics_.take(), { } };
-    const auto categorize = [&](CheckedExpressions &facts) {
+    const auto categorize = [&](CheckedExpressions &facts, const auto &self) -> void {
         for (const auto &[expression, type] : facts.expression_types)
             facts.expression_categories.emplace(expression,
                 classify_expression_category(*expression, type_table_.records[type], facts));
+        for (auto &[statement, iterations] : facts.compile_time_expansions) {
+            static_cast<void>(statement);
+            for (auto &iteration : iterations)
+                if (iteration.body)
+                    self(*iteration.body, self);
+        }
     };
-    categorize(facts_);
+    categorize(facts_, categorize);
     for (auto &dispatch : effect_dispatches_)
-        categorize(dispatch.body);
+        categorize(dispatch.body, categorize);
     for (auto &instance : function_instances_)
-        categorize(instance.body);
+        categorize(instance.body, categorize);
     auto typed = make_hir_program(
         generic_constant_declarations_.empty() ? std::move(type_table_) : type_table_, files_,
         facts_, symbols_, effect_dispatches_, function_instances_, type_constraints_,
@@ -4449,13 +4455,69 @@ void TypeChecker::check_statement(const Stmt &statement)
         check_block(statement.body, true);
         --loop_depth_;
         break;
+    case Stmt::Kind::CompileTimeExpansion: {
+        const auto iterable_type = infer_expression(*statement.expression);
+        if (!iterable_type)
+            break;
+        const auto tuple = resolve_alias(*iterable_type);
+        if (tuple.kind != HIRType::Kind::Tuple) {
+            report(current_file_, "compile-time expansion requires a tuple value",
+                statement.expression->span);
+            break;
+        }
+
+        const auto outer_facts = facts_;
+        auto outer_expression_types = std::move(solved_expression_types_);
+        auto outer_selector_resolutions = std::move(selector_resolutions_);
+        auto outer_call_arguments = std::move(solved_call_arguments_);
+        auto outer_method_arguments = std::move(solved_method_arguments_);
+        auto outer_generic_arguments = std::move(checked_generic_arguments_);
+        const auto outer_expression_depth = std::exchange(expression_depth_, 0);
+        std::vector<CheckedCompileTimeExpansionIteration> iterations;
+        iterations.reserve(tuple.arguments.size());
+        for (std::size_t index = 0; index < tuple.arguments.size(); ++index) {
+            facts_ = outer_facts;
+            solved_expression_types_.clear();
+            selector_resolutions_.clear();
+            solved_call_arguments_.clear();
+            solved_method_arguments_.clear();
+            checked_generic_arguments_ = outer_generic_arguments;
+            expression_depth_ = 0;
+            scopes_.emplace_back();
+            const auto item_type_id = tuple.arguments[index].type_id();
+            const auto bind = [&](const std::string &name, TypeId type) {
+                if (name == "_")
+                    return;
+                if (!scopes_.back()
+                        .emplace(name, LocalBinding { type, std::nullopt, false, nullptr })
+                        .second)
+                    report(current_file_, "duplicate local name `" + name + "`", statement.span);
+            };
+            bind(statement.expansion_item, item_type_id);
+            ++loop_depth_;
+            check_block(statement.body, true);
+            --loop_depth_;
+            scopes_.pop_back();
+            iterations.push_back(
+                { item_type_id, std::make_shared<CheckedExpressions>(std::move(facts_)) });
+        }
+        facts_ = outer_facts;
+        facts_.compile_time_expansions.insert_or_assign(&statement, std::move(iterations));
+        solved_expression_types_ = std::move(outer_expression_types);
+        selector_resolutions_ = std::move(outer_selector_resolutions);
+        solved_call_arguments_ = std::move(outer_call_arguments);
+        solved_method_arguments_ = std::move(outer_method_arguments);
+        checked_generic_arguments_ = std::move(outer_generic_arguments);
+        expression_depth_ = outer_expression_depth;
+        break;
+    }
     case Stmt::Kind::Switch:
         check_switch(statement);
         break;
     case Stmt::Kind::Break:
     case Stmt::Kind::Continue:
         if (loop_depth_ == 0) {
-            report(current_file_, "loop control statement is outside a `while`");
+            report(current_file_, "loop control statement is outside a loop");
         }
         break;
     case Stmt::Kind::Return:
@@ -4464,7 +4526,7 @@ void TypeChecker::check_statement(const Stmt &statement)
     }
 }
 
-[[nodiscard]] bool TypeChecker::block_can_fall_through(const std::vector<StmtPtr> &statements) const
+[[nodiscard]] bool TypeChecker::block_can_fall_through(const std::vector<StmtPtr> &statements)
 {
     bool falls_through = true;
     for (const auto &statement : statements) {
@@ -4476,7 +4538,7 @@ void TypeChecker::check_statement(const Stmt &statement)
     return falls_through;
 }
 
-[[nodiscard]] bool TypeChecker::statement_can_fall_through(const Stmt &statement) const
+[[nodiscard]] bool TypeChecker::statement_can_fall_through(const Stmt &statement)
 {
     switch (statement.kind) {
     case Stmt::Kind::Return:
@@ -4526,6 +4588,50 @@ void TypeChecker::check_statement(const Stmt &statement)
         const auto found = facts_.expression_types.find(declaration.expression.get());
         return found == facts_.expression_types.end()
             || type_table_.records[found->second].kind != HIRType::Kind::Never;
+    }
+    case Stmt::Kind::CompileTimeExpansion: {
+        const auto expansion = facts_.compile_time_expansions.find(&statement);
+        if (expansion == facts_.compile_time_expansions.end() || expansion->second.empty())
+            return true;
+        const auto iterations = expansion->second;
+        const auto contains_control
+            = [&](const std::vector<StmtPtr> &body, const auto &self) -> bool {
+            bool falls_through = true;
+            for (const auto &node : body) {
+                if (!falls_through)
+                    break;
+                if (node->kind == Stmt::Kind::Break || node->kind == Stmt::Kind::Continue)
+                    return true;
+                if (node->kind == Stmt::Kind::While
+                    || node->kind == Stmt::Kind::CompileTimeExpansion) {
+                    falls_through = statement_can_fall_through(*node);
+                    continue;
+                }
+                if (self(node->body, self) || self(node->else_body, self))
+                    return true;
+                for (const auto &clause : node->cases)
+                    if (self(clause.body, self))
+                        return true;
+                falls_through = statement_can_fall_through(*node);
+            }
+            return false;
+        };
+        auto saved_facts = std::move(facts_);
+        bool falls_through = false;
+        for (const auto &iteration : iterations) {
+            if (!iteration.body) {
+                falls_through = true;
+                break;
+            }
+            facts_ = *iteration.body;
+            if (block_can_fall_through(statement.body)
+                || contains_control(statement.body, contains_control)) {
+                falls_through = true;
+                break;
+            }
+        }
+        facts_ = std::move(saved_facts);
+        return falls_through;
     }
     case Stmt::Kind::While:
     case Stmt::Kind::Assignment:

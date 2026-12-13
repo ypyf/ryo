@@ -179,6 +179,8 @@ const char *statement_kind_text(HIRStatementKind kind)
         return "If";
     case HIRStatementKind::While:
         return "While";
+    case HIRStatementKind::CompileTimeExpansion:
+        return "CompileTimeExpansion";
     case HIRStatementKind::Switch:
         return "Switch";
     case HIRStatementKind::Break:
@@ -401,6 +403,8 @@ void dump_hir_statements(std::ostringstream &out, const HIRProgram &program,
             out << " binds=#" << statement.binding->declaration << '(' << statement.binding->name
                 << ": " << program.types.display(statement.binding->type) << ')';
         }
+        if (statement.expansion_input)
+            out << " input=#" << statement.expansion_input->declaration << "(tuple)";
         out << '\n';
         std::unordered_set<NodeId> visited;
         if (statement.expression.has_value()) {
@@ -436,6 +440,15 @@ void dump_hir_statements(std::ostringstream &out, const HIRProgram &program,
             }
             out << ":\n";
             dump_hir_statements(out, program, clause.body, indent + "    ");
+        }
+        for (std::size_t index = 0; index < statement.expansion.size(); ++index) {
+            const auto &iteration = statement.expansion[index];
+            out << indent << "  iteration " << index;
+            if (iteration.item)
+                out << " binds=#" << iteration.item->declaration << '(' << iteration.item->name
+                    << ": " << program.types.display(iteration.item->type) << ')';
+            out << ":\n";
+            dump_hir_statements(out, program, iteration.body, indent + "    ");
         }
     }
 }

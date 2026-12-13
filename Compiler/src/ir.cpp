@@ -189,9 +189,15 @@ void HIRProgram::finalize_types()
     for (auto &statement : statements) {
         if (statement.binding)
             statement.binding->type = type(statement.binding->type);
+        if (statement.expansion_input)
+            statement.expansion_input->type = type(statement.expansion_input->type);
         for (auto &clause : statement.cases)
             if (clause.binding)
                 clause.binding->type = type(clause.binding->type);
+        for (auto &iteration : statement.expansion) {
+            if (iteration.item)
+                iteration.item->type = type(iteration.item->type);
+        }
     }
     checked.complete_instances();
     types = std::move(checked);
@@ -1362,6 +1368,61 @@ private:
             current_ = exit;
             return;
         }
+        if (statement.kind == HIRStatementKind::CompileTimeExpansion) {
+            if (!statement.expression || !statement.expansion_input)
+                return;
+            enter_scope();
+            const auto iterable = lower_expression(*statement.expression, true);
+            if (!iterable)
+                return;
+            const auto input = *statement.expansion_input;
+            const auto input_slot
+                = make_slot(LocationRootKind::Local, input.declaration, input.type);
+            slots_by_declaration_.emplace(input.declaration, input_slot);
+            scopes_.back().push_back(input_slot);
+            emit(MirOpcode::Initialize, input.type, { }, { iterable->id }, { }, input_slot, false);
+
+            const auto exit = new_block();
+            if (statement.expansion.empty())
+                branch_to(exit);
+            for (std::size_t index = 0; index < statement.expansion.size(); ++index) {
+                const auto next = index + 1 == statement.expansion.size() ? exit : new_block();
+                const auto loop_scope_depth = scope_ids_.size();
+                enter_scope();
+                const auto &iteration = statement.expansion[index];
+                if (iteration.item && iteration.item_value) {
+                    const auto &binding = *iteration.item;
+                    const auto slot
+                        = make_slot(LocationRootKind::Local, binding.declaration, binding.type);
+                    if (const auto *source = declaration(binding.declaration))
+                        mir_.slots[slot].read_only = source->read_only;
+                    slots_by_declaration_.emplace(binding.declaration, slot);
+                    scopes_.back().push_back(slot);
+                    const auto initial = lower_expression(*iteration.item_value, true);
+                    if (!initial) {
+                        leave_scope();
+                        current_ = next;
+                        continue;
+                    }
+                    emit(MirOpcode::Initialize, binding.type, { }, { initial->id }, { }, slot,
+                        false);
+                }
+                if (iteration.item.has_value() != iteration.item_value.has_value()) {
+                    leave_scope();
+                    current_ = next;
+                    continue;
+                }
+                loops_.push_back({ next, exit, loop_scope_depth });
+                lower_statements(iteration.body, true);
+                loops_.pop_back();
+                leave_scope();
+                branch_to(next);
+                current_ = next;
+            }
+            current_ = exit;
+            leave_scope();
+            return;
+        }
         if (statement.kind == HIRStatementKind::Switch) {
             if (!statement.expression.has_value())
                 return;
@@ -2213,10 +2274,12 @@ private:
                 : source->kind == Stmt::Kind::Expression         ? HIRStatementKind::Expression
                 : source->kind == Stmt::Kind::If                 ? HIRStatementKind::If
                 : source->kind == Stmt::Kind::While              ? HIRStatementKind::While
-                : source->kind == Stmt::Kind::Switch             ? HIRStatementKind::Switch
-                : source->kind == Stmt::Kind::Break              ? HIRStatementKind::Break
-                : source->kind == Stmt::Kind::Continue           ? HIRStatementKind::Continue
-                                                                 : HIRStatementKind::Return;
+                : source->kind == Stmt::Kind::CompileTimeExpansion
+                ? HIRStatementKind::CompileTimeExpansion
+                : source->kind == Stmt::Kind::Switch   ? HIRStatementKind::Switch
+                : source->kind == Stmt::Kind::Break    ? HIRStatementKind::Break
+                : source->kind == Stmt::Kind::Continue ? HIRStatementKind::Continue
+                                                       : HIRStatementKind::Return;
             if (source->pattern.has_value()) {
                 typed.kind = HIRStatementKind::Switch;
                 typed.is_if_case = true;
@@ -2268,6 +2331,59 @@ private:
                 && !source->pattern.has_value()) {
                 typed.body = build_statements(source->body, true);
                 typed.else_body = build_statements(source->else_body, true);
+            }
+            if (source->kind == Stmt::Kind::CompileTimeExpansion) {
+                const auto expansion = facts_->compile_time_expansions.find(source.get());
+                assert(expansion != facts_->compile_time_expansions.end());
+                const auto tuple_type = program_.expressions[*typed.expression].type;
+                const auto input_declaration = add_declaration(HIRDeclarationKind::Local,
+                    "$expansion", tuple_type, current_function_declaration_, source->span);
+                typed.expansion_input
+                    = HIRParameter { input_declaration, "$expansion", tuple_type, typed.span };
+                HIRExpression input;
+                input.id = static_cast<NodeId>(program_.expressions.size());
+                input.kind = HIRExpressionKind::Read;
+                input.type = tuple_type;
+                input.category = HIRValueCategory::Location;
+                input.declaration = input_declaration;
+                input.span = typed.span;
+                const auto input_id = input.id;
+                program_.expressions.push_back(std::move(input));
+                const auto *outer_facts = facts_;
+                typed.expansion.reserve(expansion->second.size());
+                for (std::size_t index = 0; index < expansion->second.size(); ++index) {
+                    const auto &checked = expansion->second[index];
+                    assert(checked.body);
+                    facts_ = checked.body.get();
+                    scopes_.emplace_back();
+                    HIRCompileTimeExpansionIteration iteration;
+                    const auto add_binding = [&](const std::string &name, TypeId type) {
+                        if (name == "_")
+                            return std::optional<HIRParameter> { };
+                        const auto declaration = add_declaration(HIRDeclarationKind::Local, name,
+                            register_type(type), current_function_declaration_, source->span);
+                        scopes_.back().emplace(name, declaration);
+                        return std::optional<HIRParameter> { HIRParameter {
+                            declaration, name, register_type(type), typed.span } };
+                    };
+                    iteration.item = add_binding(source->expansion_item, checked.item_type);
+                    if (iteration.item) {
+                        HIRExpression value;
+                        value.id = static_cast<NodeId>(program_.expressions.size());
+                        value.kind = HIRExpressionKind::Index;
+                        value.type = iteration.item->type;
+                        value.category = HIRValueCategory::Location;
+                        value.operand = input_id;
+                        value.tuple_index = index;
+                        value.span = typed.span;
+                        iteration.item_value = value.id;
+                        program_.expressions.push_back(std::move(value));
+                    }
+                    iteration.body = build_statements(source->body, true);
+                    scopes_.pop_back();
+                    typed.expansion.push_back(std::move(iteration));
+                }
+                facts_ = outer_facts;
             }
             if (source->kind == Stmt::Kind::Switch || source->pattern.has_value()) {
                 const auto switch_type = typed.expression.has_value()
@@ -3839,6 +3955,50 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
                 fail("HIR compound assignment has invalid operands or operator");
             else if (program.expressions[*statement.expression].category == HIRValueCategory::Value)
                 fail("HIR compound assignment requires a location destination");
+        }
+        if (statement.kind == HIRStatementKind::CompileTimeExpansion) {
+            if (!statement.expression || *statement.expression >= program.expressions.size()
+                || !statement.expansion_input
+                || !declaration_exists(statement.expansion_input->declaration)
+                || !type_exists(statement.expansion_input->type)) {
+                fail("HIR tuple expansion has no valid input");
+            } else {
+                const auto tuple_type
+                    = program.types.resolve_alias(program.expressions[*statement.expression].type);
+                const auto input_type
+                    = program.types.resolve_alias(statement.expansion_input->type);
+                if (tuple_type >= program.types.records.size()
+                    || input_type >= program.types.records.size()
+                    || program.types.records[tuple_type].kind != HIRType::Kind::Tuple
+                    || !program.types.equivalent(statement.expansion_input->type,
+                        program.expressions[*statement.expression].type)
+                    || statement.expansion.size()
+                        != program.types.records[tuple_type].arguments.size()) {
+                    fail("HIR tuple expansion shape does not match its input");
+                }
+                for (std::size_t index = 0; index < statement.expansion.size(); ++index) {
+                    const auto &iteration = statement.expansion[index];
+                    if (iteration.item.has_value() != iteration.item_value.has_value()) {
+                        fail("HIR tuple expansion item binding is incomplete");
+                    } else if (iteration.item) {
+                        const auto &item = *iteration.item;
+                        if (!declaration_exists(item.declaration) || !type_exists(item.type)
+                            || *iteration.item_value >= program.expressions.size()
+                            || !program.types.equivalent(
+                                item.type, program.expressions[*iteration.item_value].type)
+                            || program.expressions[*iteration.item_value].kind
+                                != HIRExpressionKind::Index
+                            || program.expressions[*iteration.item_value].tuple_index != index) {
+                            fail("HIR tuple expansion item has an invalid projection");
+                        }
+                    }
+                    for (const auto child : iteration.body)
+                        if (child >= program.statements.size())
+                            fail("HIR tuple expansion has an invalid body statement");
+                }
+            }
+        } else if (statement.expansion_input || !statement.expansion.empty()) {
+            fail("HIR tuple expansion data appears on another statement kind");
         }
         if (statement.kind != HIRStatementKind::Defer)
             continue;

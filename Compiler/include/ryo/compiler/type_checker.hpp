@@ -350,8 +350,12 @@ private:
         const VarRef &binding, std::vector<GenericArgument> arguments, SourceSpan span);
     ConstantExpression specialize_constant_application(const ConstantExpression &application);
     std::optional<ConstantExpression> execute_constant_expression(const Expr &expression);
-    std::optional<ConstantExpression> execute_constant_block(const std::vector<StmtPtr> &body);
-    std::optional<ConstantExpression> execute_constant_switch(const Stmt &statement);
+    struct ConstantBlockResult {
+        enum class Flow { Next, Return, Break, Continue } flow = Flow::Next;
+        std::optional<ConstantExpression> value;
+    };
+    ConstantBlockResult execute_constant_block(const std::vector<StmtPtr> &body);
+    ConstantBlockResult execute_constant_switch(const Stmt &statement);
 
     std::optional<ConstantExpression> resolve_constant_syntax(const Expr &expression,
         std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters,
@@ -398,8 +402,8 @@ private:
     const VarRef *lookup_global(const Expr &expression) const;
     std::optional<HIRType> check_global(const VarRef &global);
     void check_globals();
-    [[nodiscard]] bool block_can_fall_through(const std::vector<StmtPtr> &statements) const;
-    [[nodiscard]] bool statement_can_fall_through(const Stmt &statement) const;
+    [[nodiscard]] bool block_can_fall_through(const std::vector<StmtPtr> &statements);
+    [[nodiscard]] bool statement_can_fall_through(const Stmt &statement);
     void add_local(const std::string &name, const HIRType &type);
     void add_poisoned_local(const std::string &name);
     void check_condition(const Expr &expression);

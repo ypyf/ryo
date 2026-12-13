@@ -190,9 +190,11 @@ must satisfy its signature and every requirement of its selected computation.
 
 The permitted statements are local `var`, `:=`, `const`, assignment,
 compound assignment, nested blocks, `if`/`else`, `if case`, `switch`, `while`,
-`break`, `continue`, and `return`. Loops retain ordinary condition, scope,
-and control-flow rules. Iteration and recursive generic constant application
-share the evaluation's computation and memory budgets.
+tuple expansion, `break`, `continue`, and `return`. Tuple expansion follows the
+ordinary tuple semantics in
+[Compile-time tuple expansion](semantic.md#compile-time-tuple-expansion).
+Iteration and recursive generic constant application share the evaluation's
+computation and memory budgets.
 
 `var` and `const` retain their existing binding semantics. A variable has a
 concrete type, mutable value, ordinary defaulting, and lexical scope. During
