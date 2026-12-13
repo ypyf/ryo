@@ -1,0 +1,5 @@
+test { value := 1; print((&value)[..]); }
+
+// RUN: test --emit=llvm-ir
+// EXIT: 1
+// STDERR-CONTAINS: "range slicing requires an array, array pointer, or slice"

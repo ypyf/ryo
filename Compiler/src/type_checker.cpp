@@ -5106,6 +5106,39 @@ public:
                     added = true;
                 }
             }
+            for (const auto &[node, base] : slices_) {
+                if (expanded_member_accesses.contains(node))
+                    continue;
+                auto owner
+                    = checker_.resolve_alias(checker_.type_table_.records[solution.resolve(base)]);
+                bool read_only = owner.read_only;
+                if (owner.kind == HIRType::Kind::Pointer)
+                    owner = checker_.resolve_alias(
+                        checker_.type_table_.records[owner.arguments.front().type_id()]);
+                else if (owner.kind == HIRType::Kind::Array) {
+                    const auto access = read_only_location(
+                        *node->children.front(), checker_.type_table_,
+                        [&](const Expr &value) -> std::optional<TypeId> {
+                            const auto found = nodes_.find(&value);
+                            return found == nodes_.end()
+                                ? std::nullopt
+                                : std::optional { solution.resolve(found->second) };
+                        },
+                        [&](const Expr &value) {
+                            return checker_.constant_location_root(value) != nullptr;
+                        });
+                    if (!access)
+                        continue;
+                    read_only = *access;
+                }
+                if (owner.kind != HIRType::Kind::Array && owner.kind != HIRType::Kind::Slice)
+                    continue;
+                solver_.equate(nodes_.at(node),
+                    checker_.type_table_.slice_type(owner.arguments.front().type_id(), read_only),
+                    origin(node->span));
+                expanded_member_accesses.insert(node);
+                added = true;
+            }
             for (const auto &[field, base] : member_accesses_) {
                 if (expanded_member_accesses.contains(field))
                     continue;
@@ -5820,6 +5853,21 @@ private:
         case Expr::Kind::TypePredicate:
             equal(from_type(checker_.builtin_type(checker_.bool_type_, checker_.bool_type_->name)));
             break;
+        case Expr::Kind::Slice: {
+            const auto &source = *expression.children.front();
+            const auto base = collect(source);
+            const auto constant = checker_.expression_constant(source);
+            if (constant && !constant->is_typed()
+                && constant->category() == ConstantExpression::Category::String) {
+                solver_.coerce(base, checker_.byte_slice_type_, origin(source.span));
+                equal(checker_.byte_slice_type_);
+            } else {
+                slices_.emplace(&expression, base);
+            }
+            for (std::size_t i = 1; i < expression.children.size(); ++i)
+                collect(*expression.children[i]);
+            break;
+        }
         case Expr::Kind::Bracket: {
             const auto base = collect(*expression.children.front());
             if (expression.generic_arguments.size() == 1
@@ -6372,6 +6420,7 @@ private:
     std::vector<std::pair<const Expr *, const TypeDecl *>> enum_constructors_;
     std::unordered_map<const Expr *, TypeId> member_accesses_;
     std::unordered_map<const Expr *, TypeId> indices_;
+    std::unordered_map<const Expr *, TypeId> slices_;
     std::unordered_map<const Expr *, TypeId> pointer_operations_;
     std::unordered_map<const Expr *, TypeId> pointer_calls_;
     struct Call {
@@ -6691,6 +6740,9 @@ std::optional<HIRType> TypeChecker::check_expression(
         break;
     case Expr::Kind::Selector:
         result = infer_selector(expression, expected);
+        break;
+    case Expr::Kind::Slice:
+        result = infer_slice(expression);
         break;
     case Expr::Kind::Bracket:
         result = infer_index(expression);
@@ -8998,6 +9050,54 @@ std::optional<std::size_t> TypeChecker::tuple_index(const Expr &expression, cons
     }
     facts_.resolved_expressions[&expression].tuple_index = *index;
     return *index;
+}
+
+std::optional<HIRType> TypeChecker::infer_slice(const Expr &expression)
+{
+    const auto &source = *expression.children.front();
+    const auto constant = expression_constant(source);
+    const bool string = constant && !constant->is_typed()
+        && constant->category() == ConstantExpression::Category::String;
+    const auto string_type = type_table_.records[byte_slice_type_];
+    auto base = infer_expression(source, string ? &string_type : nullptr);
+    bool diverges = base && base->kind == HIRType::Kind::Never;
+    for (std::size_t i = 1; i < expression.children.size(); ++i) {
+        const auto bound = infer_expression(*expression.children[i]);
+        if (!bound)
+            return std::nullopt;
+        if (!integer_or_deferred_type(*bound))
+            report(current_file_, "slice bound must be an integer", expression.children[i]->span);
+        diverges |= bound->kind == HIRType::Kind::Never;
+    }
+    if (!base)
+        return std::nullopt;
+    if (base->kind == HIRType::Kind::Never)
+        return never_type();
+    base = resolve_alias(*base);
+    bool read_only = base->read_only;
+    if (base->kind == HIRType::Kind::Pointer) {
+        base = resolve_alias(type_table_.records[base->arguments.front().type_id()]);
+        if (base->kind != HIRType::Kind::Array) {
+            report(current_file_, "range slicing requires an array, array pointer, or slice",
+                source.span);
+            return std::nullopt;
+        }
+    } else if (base->kind == HIRType::Kind::Array) {
+        if (!is_location(source)) {
+            report(current_file_, "array slicing requires an addressable location", source.span);
+            return std::nullopt;
+        }
+        read_only = is_read_only(source);
+    }
+    if (base->kind != HIRType::Kind::Array && base->kind != HIRType::Kind::Slice) {
+        report(
+            current_file_, "range slicing requires an array, array pointer, or slice", source.span);
+        return std::nullopt;
+    }
+    if (diverges)
+        return never_type();
+    return type_table_
+        .records[type_table_.slice_type(base->arguments.front().type_id(), read_only)];
 }
 
 std::optional<HIRType> TypeChecker::infer_index(const Expr &expression)

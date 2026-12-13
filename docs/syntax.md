@@ -118,7 +118,7 @@ return var true false nil mut const control with resume uses Self extern defer n
 marks an incomplete nominal type declaration and is not a type expression. The string
 following `extern` or `export` must decode to `"C"`.
 
-`&`, `*`, `:=`, `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `+`, `-`, `!`, `~`, `/`, `%`, `<<`, `>>`, `|`, `^`, `:`, `.`, `...`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
+`&`, `*`, `:=`, `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `+`, `-`, `!`, `~`, `/`, `%`, `<<`, `>>`, `|`, `^`, `:`, `.`, `..`, `...`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
 
 The lexer recognizes `;` as an explicit semicolon token. Line breaks are
 whitespace and never create tokens or terminate productions. The lexer never
@@ -664,9 +664,10 @@ shift            ::= additive { ( "<<" | ">>" ) additive }
 additive         ::= multiplicative { ( "+" | "-" ) multiplicative }
 multiplicative   ::= unary { ( "*" | "/" | "%" ) unary }
 unary            ::= ( "-" | "!" | "~" | "&" | "*" ) unary | postfix
-postfix          ::= primary { selector_suffix | index_suffix | call_suffix }
+postfix          ::= primary { selector_suffix | index_suffix | slice_suffix | call_suffix }
 selector_suffix  ::= "." identifier
 index_suffix     ::= "[" expression "]"
+slice_suffix     ::= "[" [ expression ] ".." [ expression ] "]"
 call_suffix      ::= "(" [ argument_list ] ")"
 primary          ::= int_lit
                    | float_lit
@@ -695,6 +696,10 @@ field_init       ::= identifier ":" expression
 handler_group    ::= "{" expression { "," expression } [ "," ] "}"
 resume_expr      ::= "resume" "(" [ expression ] ")"
 ```
+
+A slice suffix uses `..` as a separator, not a standalone range operator.
+An omitted start is normalized to zero; an omitted end uses the length of the
+already evaluated base. See [Range slicing](pointers-and-slices.md#range-slicing).
 
 `with` applies to the complete expression immediately before it. A single
 handler value may follow `with` directly or appear inside a handler group.

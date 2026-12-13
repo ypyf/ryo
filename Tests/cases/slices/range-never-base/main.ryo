@@ -1,0 +1,11 @@
+func base(data: *[2]i32) *[2]i32 { print("base"); return data; }
+func start() i32 { print("start"); return 0; }
+func end() i32 { print("end"); return 2; }
+test { data := [2]i32{1, 2}; print(panic()[start()..end()]); print("after"); }
+
+// RUN: test --opt-level=0
+// EXIT: failure
+// STDOUT-EXACT: ""
+// RUN: test --opt-level=3
+// EXIT: failure
+// STDOUT-EXACT: ""

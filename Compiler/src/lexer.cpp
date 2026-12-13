@@ -402,6 +402,7 @@ LexResult Lexer::lex(std::string_view source)
         const auto two_character
             = position + 1 < source.size() ? source.substr(position, 2) : std::string_view { };
         constexpr std::array two_character_operators {
+            std::string_view { ".." },
             std::string_view { "+=" },
             std::string_view { "-=" },
             std::string_view { "*=" },

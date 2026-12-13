@@ -122,10 +122,11 @@ The language has only the following undefined behavior. Any source operation not
 
 ### 3.1 Invalid Pointer Access
 
-Pointer access or slice construction that violates the validity, layout,
+Pointer access, slice construction, or range slicing that violates the validity, layout,
 alignment, initialization, provenance, region-size, or lifetime requirements
 in [Pointers and Slices](pointers-and-slices.md) is undefined behavior. Checked
-index bounds failures have the defined panic behavior instead. This includes
+element-index bounds failures have the defined panic behavior instead. Invalid
+[range bounds](pointers-and-slices.md#range-slicing) are undefined behavior. This includes
 using a slice after the lifetime of its backing region has ended.
 
 ### 3.2 Corrupt Runtime Representation

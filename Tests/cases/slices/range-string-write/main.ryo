@@ -1,0 +1,5 @@
+test { "abc"[..][0] = 1; }
+
+// RUN: test --emit=llvm-ir
+// EXIT: 1
+// STDERR-CONTAINS: "read-only"

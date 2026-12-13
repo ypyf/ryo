@@ -916,7 +916,8 @@ private:
         }
         if ((expression.kind == HIRExpressionKind::Read
                 || expression.kind == HIRExpressionKind::Dereference
-                || expression.kind == HIRExpressionKind::Index)
+                || expression.kind == HIRExpressionKind::Index
+                || expression.kind == HIRExpressionKind::SliceRange)
             && expression.category == HIRValueCategory::Never) {
             // Evaluate the projection's base location before its index. A divergent
             // operand prevents the projection itself from producing a location.
@@ -929,8 +930,9 @@ private:
                     return std::nullopt;
                 }
             }
-            if (expression.index && !lower_expression(*expression.index, false))
-                return std::nullopt;
+            for (const auto bound : { expression.index, expression.left, expression.right })
+                if (bound && !lower_expression(*bound, false))
+                    return std::nullopt;
             MirTerminator terminator;
             terminator.kind = MirTerminatorKind::Unreachable;
             terminator.span = active_span_;
@@ -1072,6 +1074,15 @@ private:
             if (!value.has_value())
                 return std::nullopt;
             operands.push_back(value->id);
+        } else if (expression.kind == HIRExpressionKind::SliceRange) {
+            for (const auto child : { expression.operand, expression.left, expression.right }) {
+                if (!child)
+                    continue;
+                const auto value = lower_expression(*child, false);
+                if (!value)
+                    return std::nullopt;
+                operands.push_back(value->id);
+            }
         } else if (expression.kind == HIRExpressionKind::SliceConstruct
             && expression.left.has_value() && expression.right.has_value()) {
             const auto pointer = lower_expression(*expression.left, true);
@@ -1126,6 +1137,9 @@ private:
             break;
         case HIRExpressionKind::ArrayToSlice:
             opcode = MirOpcode::ArrayToSlice;
+            break;
+        case HIRExpressionKind::SliceRange:
+            opcode = MirOpcode::SliceRange;
             break;
         case HIRExpressionKind::SliceConstruct:
             opcode = MirOpcode::SliceConstruct;
@@ -2704,6 +2718,7 @@ private:
                 && source.syntax_operator == SyntaxOperator::Dereference
             ? HIRExpressionKind::Dereference
             : source.kind == Expr::Kind::Unary   ? HIRExpressionKind::Unary
+            : source.kind == Expr::Kind::Slice   ? HIRExpressionKind::SliceRange
             : source.kind == Expr::Kind::Bracket ? HIRExpressionKind::Index
             : source.kind == Expr::Kind::Binary  ? HIRExpressionKind::Binary
             : source.kind == Expr::Kind::Handle  ? HIRExpressionKind::Handle
@@ -3130,6 +3145,32 @@ private:
                 typed.left = children[0];
                 typed.right = children[1];
             }
+        } else if (source.kind == Expr::Kind::Slice) {
+            if (const auto original = facts_->implicit_conversion_sources.find(&source);
+                original != facts_->implicit_conversion_sources.end())
+                typed.type = register_type(original->second);
+            auto base = children.front();
+            const auto source_type = program_.expressions[base].type;
+            const auto source_kind
+                = program_.types.records[program_.types.resolve_alias(source_type)].kind;
+            if (source_kind == HIRType::Kind::Array && typed.category != HIRValueCategory::Never) {
+                HIRExpression address;
+                address.id = static_cast<NodeId>(program_.expressions.size());
+                address.span = typed.span;
+                address.kind = HIRExpressionKind::AddressOf;
+                address.type = register_type(program_.types.pointer_type(source_type,
+                    program_.types.records[program_.types.resolve_alias(typed.type)].read_only));
+                address.operand = base;
+                program_.expressions.push_back(std::move(address));
+                base = static_cast<NodeId>(program_.expressions.size() - 1);
+            }
+            if ((source_kind == HIRType::Kind::Array || source_kind == HIRType::Kind::Pointer)
+                && typed.category != HIRValueCategory::Never)
+                base = append_conversion(base, typed.type);
+            typed.operand = base;
+            typed.left = children[1];
+            if (children.size() == 3)
+                typed.right = children[2];
         } else if (source.kind == Expr::Kind::Bracket) {
             typed.operand = children.front();
             typed.tuple_index = resolution.tuple_index;
@@ -4590,6 +4631,11 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                         diagnose(function.id, block.id, instruction.span,
                             "MIR HandleEnd must have at most one body result");
                     break;
+                case MirOpcode::SliceRange:
+                    if (instruction.operands.size() != 2 && instruction.operands.size() != 3)
+                        diagnose(function.id, block.id, instruction.span,
+                            "MIR slice range requires a source, start, and optional end");
+                    break;
                 case MirOpcode::Binary:
                 case MirOpcode::SliceConstruct:
                     arity = 2;
@@ -5217,6 +5263,20 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                     if (source && !types.implicitly_convertible(*source, instruction.type))
                         diagnose(function.id, block.id, instruction.span,
                             "MIR array-to-slice conversion has incompatible types");
+                }
+                if (instruction.opcode == MirOpcode::SliceRange) {
+                    const auto &slice = types.records[types.resolve_alias(instruction.type)];
+                    if (!has_open_type(instruction.type) && slice.kind != HIRType::Kind::Slice)
+                        diagnose(function.id, block.id, instruction.span,
+                            "MIR slice range requires a slice result type");
+                    validate_value_type(function.id, block.id, instruction.span,
+                        instruction.operands.front(), instruction.type, "slice range source");
+                    for (std::size_t i = 1; i < instruction.operands.size(); ++i) {
+                        const auto bound = value_type(instruction.operands[i]);
+                        if (bound && !has_open_type(*bound) && !is_integer(*bound))
+                            diagnose(function.id, block.id, instruction.span,
+                                "MIR slice range bound requires an integer type");
+                    }
                 }
                 if (instruction.opcode == MirOpcode::SliceConstruct) {
                     const auto &slice

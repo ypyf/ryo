@@ -413,8 +413,56 @@ pointer type, which may be null. If non-null, it satisfies the alignment
 requirement, but designates no object and must not be dereferenced or used as
 storage.
 
-Range slicing is not a language construct. The pointer validity and
-aliasing rules apply to every nonzero-sized slice access.
+The pointer validity and aliasing rules apply to every nonzero-sized slice access.
+
+## Range slicing
+
+`value[start..end]` produces a slice view of the half-open range `[start, end)`.
+Either bound may be omitted: the start defaults to zero and the end to the
+source length. `value[..]` therefore views the entire source. The result is
+always a slice, even when both bounds are constants.
+
+| Source | Result |
+| --- | --- |
+| Addressable mutable `[N]T` | `[]T` |
+| Addressable read-only `[N]T` | `[]const T` |
+| `*[N]T` | `[]T` |
+| `*const [N]T` | `[]const T` |
+| `[]T` | `[]T` |
+| `[]const T` | `[]const T` |
+| Untyped string constant | `[]const u8` |
+
+A slice binding's own read-only status does not change its element permission.
+Array values without an addressable location cannot be sliced directly; an
+explicit address of an anonymous array follows the existing temporary-storage
+rules. Ordinary element pointers have no length and cannot be range-sliced.
+This operation does not introduce an implicit array-value-to-slice conversion.
+
+The base, explicit start, and explicit end are evaluated once, in that order.
+Omitted bounds use the already evaluated base. Bounds must be integers; their
+mathematical values must satisfy `0 <= start <= end <= length`. Violating this
+condition is undefined behavior. `--check-unsafe` checks range bounds before
+narrowing them to pointer-sized offsets. Ordinary element indexing retains its
+separate checked-failure behavior.
+
+Empty ranges, including `value[length..]`, are valid. A nil slice may be sliced
+with `[..]`, and zero-sized elements follow the existing slice validity rules.
+Slicing shares storage without copying elements, allocating storage, or
+extending the source object's lifetime. Mutations are visible through all
+views; dangling views follow the existing lifetime rules. String bounds count
+bytes and may split a UTF-8 sequence.
+
+```ryo
+var data: [5]u8 = [5]u8{1, 2, 3, 4, 5};
+middle := data[1..3];
+prefix := data[..3];
+whole := data[..];
+tail := whole[1..];
+empty := data[5..5];
+```
+
+The range separator is confined to slice brackets; steps, inclusive end bounds,
+and range assignment are not supported.
 
 ## Variadic Parameters
 

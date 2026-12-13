@@ -1215,6 +1215,13 @@ continues evaluation from the suspension point. A transfer that abandons the
 assignment skips its remaining computation and store; already-performed side
 effects remain observable.
 
+### Range slice expressions
+
+Range slice expressions produce borrowed views of array storage or existing
+slices. Their source permissions, evaluation order, and bounds validity are
+specified in [Range slicing](pointers-and-slices.md#range-slicing). Invalid
+range bounds are undefined behavior, unlike checked element indexing.
+
 ### Type errors
 
 A type error occurs when known types conflict, a required type cannot be

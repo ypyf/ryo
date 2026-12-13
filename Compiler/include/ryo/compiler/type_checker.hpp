@@ -451,6 +451,7 @@ private:
     std::optional<HIRType> infer_selector(const Expr &expression, const HIRType *expected);
     std::optional<std::size_t> tuple_index(const Expr &expression, const HIRType &tuple);
     std::optional<HIRType> infer_index(const Expr &expression);
+    std::optional<HIRType> infer_slice(const Expr &expression);
     std::optional<HIRType> infer_struct_literal(const Expr &expression);
     std::optional<HIRType> infer_array_literal(const Expr &expression);
     std::optional<HIRType> infer_unary(const Expr &expression);

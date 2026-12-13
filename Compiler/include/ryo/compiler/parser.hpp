@@ -110,6 +110,7 @@ struct Expr {
         Name,
         Selector,
         Bracket,
+        Slice, // children: base, start (zero if omitted), optional end.
         ArrayLiteral,
         TupleLiteral,
         StructLiteral,

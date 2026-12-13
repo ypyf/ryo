@@ -1,0 +1,5 @@
+test { data := [2]i32{1, 2}; var view: []const i32 = &data; view[..][0] = 3; }
+
+// RUN: test --emit=llvm-ir
+// EXIT: 1
+// STDERR-CONTAINS: "read-only"

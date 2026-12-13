@@ -1789,19 +1789,49 @@ private:
                 application->kind = Expr::Kind::Bracket;
                 application->span.begin_offset = expression->span.begin_offset;
                 application->children.push_back(std::move(expression));
-                if (!at("]")) {
-                    do {
+                if (at("..")) {
+                    auto zero = std::make_shared<Expr>();
+                    zero->kind = Expr::Kind::Integer;
+                    zero->value = "0";
+                    zero->integer_value = BigInt(0);
+                    zero->span = { 0, current().begin_offset, current().end_offset };
+                    application->children.emplace_back(std::move(zero));
+                } else if (!at("]")) {
+                    auto argument = parse_generic_argument();
+                    if (!argument)
+                        return nullptr;
+                    application->generic_arguments.emplace_back(std::move(*argument));
+                }
+                if (consume("..")) {
+                    application->kind = Expr::Kind::Slice;
+                    if (!application->generic_arguments.empty()) {
+                        auto &start = application->generic_arguments.front().expression;
+                        if (!start) {
+                            report("slice bound must be a value expression");
+                            return nullptr;
+                        }
+                        application->children.emplace_back(std::move(start));
+                        application->generic_arguments.clear();
+                    }
+                    if (!at("]")) {
+                        auto end = parse_expression();
+                        if (!end)
+                            return nullptr;
+                        application->children.emplace_back(std::move(end));
+                    }
+                } else if (!application->generic_arguments.empty()) {
+                    while (consume(",") && !at("]")) {
                         auto argument = parse_generic_argument();
                         if (!argument)
                             return nullptr;
-                        application->generic_arguments.push_back(std::move(*argument));
-                    } while (consume(",") && !at("]"));
+                        application->generic_arguments.emplace_back(std::move(*argument));
+                    }
                 }
                 if (!expect("]"))
                     return nullptr;
                 application->span.end_offset = tokens_[position_ - 1].end_offset;
                 expression = std::move(application);
-                if (at("{") && !parsing_condition_) {
+                if (expression->kind == Expr::Kind::Bracket && at("{") && !parsing_condition_) {
                     const auto &base = expression->reference();
                     std::string name;
                     std::optional<std::string> qualifier;

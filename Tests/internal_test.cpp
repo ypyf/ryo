@@ -507,6 +507,77 @@ TEST_CASE("MIR slice construction verifies descriptor operand types")
     }
 }
 
+TEST_CASE("MIR range slicing validates source and bounds")
+{
+    using namespace ryo::compiler;
+    MirProgram program;
+    const auto integer
+        = program.types.intern(HIRType { .kind = HIRType::Kind::Named, .name = "i32" });
+    program.types.records[integer].layout
+        = TypeLayoutFacts { .scalar_bits = 32, .scalar_signed = true };
+    const auto slice = program.types.slice_type(integer);
+    MirFunction function;
+    function.return_type = slice;
+    function.scopes = { { 0, std::nullopt } };
+    function.slots = {
+        { .id = 0, .root_kind = LocationRootKind::Parameter, .root_declaration = 1, .type = slice },
+        { .id = 1,
+            .root_kind = LocationRootKind::Parameter,
+            .root_declaration = 2,
+            .type = integer },
+    };
+    function.parameter_slots = { 0, 1 };
+    MirBlock block;
+    block.instructions = {
+        { .id = 0, .opcode = MirOpcode::Read, .result = 0, .type = slice, .slots = { 0 } },
+        { .id = 1, .opcode = MirOpcode::Read, .result = 1, .type = integer, .slots = { 1 } },
+        { .id = 2,
+            .opcode = MirOpcode::SliceRange,
+            .result = 2,
+            .type = slice,
+            .operands = { 0, 1 } },
+    };
+    block.terminator = MirTerminator { .kind = MirTerminatorKind::Return, .operands = { 2 } };
+    function.blocks.push_back(block);
+    program.functions.push_back(function);
+    const auto initial = MirVerifier { }.verify(program);
+    for (const auto &diagnostic : initial.diagnostics)
+        MESSAGE(diagnostic.message);
+    REQUIRE(initial.valid());
+    auto &range = program.functions[0].blocks[0].instructions[2];
+    std::string expected;
+    SUBCASE("explicit end") { range.operands.push_back(1); }
+    SUBCASE("missing start")
+    {
+        range.operands.resize(1);
+        expected = "requires a source, start, and optional end";
+    }
+    SUBCASE("non-slice source")
+    {
+        range.operands[0] = 1;
+        expected = "slice range source has type";
+    }
+    SUBCASE("noninteger bound")
+    {
+        range.operands[1] = 0;
+        expected = "bound requires an integer type";
+    }
+    SUBCASE("result permission cannot differ from source")
+    {
+        range.type = program.types.slice_type(integer, true);
+        expected = "slice range source has type";
+    }
+    const auto checked = MirVerifier { }.verify(program);
+    if (expected.empty())
+        CHECK(checked.valid());
+    else {
+        CHECK_FALSE(checked.valid());
+        CHECK(std::ranges::any_of(checked.diagnostics, [&](const DiagnosticRecord &diagnostic) {
+            return diagnostic.message.find(expected) != std::string::npos;
+        }));
+    }
+}
+
 TEST_CASE("failed common computations stop dependent constraint validation")
 {
     using namespace ryo::compiler;

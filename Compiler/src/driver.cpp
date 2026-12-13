@@ -1050,7 +1050,7 @@ CompileResult Driver::compile(const CompileOptions &options)
 
     emit_stage(MirDumpStage::Verified);
 
-    auto backend = LlvmBackend { mir, triple, options.opt_level };
+    auto backend = LlvmBackend { mir, triple, options.opt_level, options.check_unsafe };
     const auto llvm = backend.lower();
     for (const auto &diagnostic : llvm.diagnostics) {
         result.diagnostics.push_back(attach_source(diagnostic, root, nullptr));
