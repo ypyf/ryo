@@ -1,0 +1,11 @@
+test "floating-point switches do not use equality-based case matching" {
+    var value: f64 = 1.5;
+    switch value {
+        case 1.5:
+            return;
+    }
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "value switch requires an integer or bool value"

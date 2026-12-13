@@ -1368,6 +1368,55 @@ private:
             const auto value = lower_expression(*statement.expression, false);
             if (!value.has_value())
                 return;
+            const bool value_switch = std::ranges::all_of(statement.cases,
+                [](const auto &clause) { return clause.value.has_value() || clause.is_default; });
+            if (value_switch) {
+                const auto merge = new_block();
+                auto check_block = current_;
+                const HIRSwitchCase *default_case = nullptr;
+                for (const auto &clause : statement.cases) {
+                    current_ = check_block;
+                    if (clause.is_default) {
+                        default_case = &clause;
+                        continue;
+                    }
+                    const auto case_value = lower_expression(*clause.value, false);
+                    if (!case_value)
+                        return;
+                    const auto body_block = new_block();
+                    const auto next_check = new_block();
+                    const auto matched = emit(MirOpcode::Binary, builtin_type("bool"), { },
+                        { value->id, case_value->id });
+                    if (!matched)
+                        return;
+                    mir_.blocks[current_].instructions.back().scalar_operator
+                        = ScalarOperator::Equal;
+                    MirTerminator branch;
+                    branch.kind = MirTerminatorKind::ConditionalBranch;
+                    branch.span = active_span_;
+                    branch.operands.push_back(matched->id);
+                    branch.successors = { edge(body_block, MirEdgeKind::True),
+                        edge(next_check, MirEdgeKind::False) };
+                    mir_.blocks[current_].terminator = std::move(branch);
+                    current_ = body_block;
+                    lower_statements(clause.body, true);
+                    branch_to(merge);
+                    check_block = next_check;
+                }
+                if (default_case) {
+                    current_ = check_block;
+                    const auto body_block = new_block();
+                    branch_to(body_block);
+                    current_ = body_block;
+                    lower_statements(default_case->body, true);
+                    branch_to(merge);
+                } else {
+                    current_ = check_block;
+                    branch_to(merge);
+                }
+                current_ = merge;
+                return;
+            }
             const auto source_slot = temporary_slot(value->type);
             emit(MirOpcode::Initialize, value->type, { }, { value->id }, { }, source_slot, false);
             const auto merge = new_block();
@@ -2224,20 +2273,9 @@ private:
                 const auto switch_type = typed.expression.has_value()
                     ? program_.types.records[program_.expressions[*typed.expression].type]
                     : HIRType { };
-                std::vector<const EnumPattern *> patterns;
-                std::vector<const std::vector<StmtPtr> *> bodies;
                 if (source->pattern.has_value()) {
-                    patterns.push_back(&*source->pattern);
-                    bodies.push_back(&source->body);
-                } else {
-                    for (const auto &source_case : source->cases) {
-                        patterns.push_back(&source_case.pattern);
-                        bodies.push_back(&source_case.body);
-                    }
-                }
-                for (std::size_t case_index = 0; case_index < patterns.size(); ++case_index) {
                     HIRSwitchCase clause;
-                    const auto &pattern = *patterns[case_index];
+                    const auto &pattern = *source->pattern;
                     const auto resolved_pattern = facts_->resolved_patterns.find(&pattern);
                     clause.variant = resolved_pattern != facts_->resolved_patterns.end()
                         ? variant_declarations_.at(resolved_pattern->second)
@@ -2253,9 +2291,77 @@ private:
                         clause.binding = HIRParameter { declaration, *pattern.binding, payload_type,
                             { current_file_, pattern.span.begin_offset, pattern.span.end_offset } };
                     }
-                    clause.body = build_statements(*bodies[case_index], false);
+                    clause.body = build_statements(source->body, false);
                     scopes_.pop_back();
                     typed.cases.push_back(std::move(clause));
+                } else {
+                    const auto enum_type = std::find_if(program_.types.records.begin(),
+                        program_.types.records.end(), [&](const HIRType &candidate) {
+                            return !candidate.variants.empty()
+                                && candidate.kind == HIRType::Kind::Named
+                                && (switch_type.symbol != 0 ? candidate.symbol == switch_type.symbol
+                                                            : candidate.name == switch_type.name);
+                        });
+                    std::unordered_set<DeclarationId> explicit_variants;
+                    if (enum_type != program_.types.records.end())
+                        for (const auto &source_case : source->cases)
+                            if (source_case.pattern) {
+                                const auto resolved_pattern
+                                    = facts_->resolved_patterns.find(&*source_case.pattern);
+                                explicit_variants.insert(
+                                    resolved_pattern != facts_->resolved_patterns.end()
+                                        ? variant_declarations_.at(resolved_pattern->second)
+                                        : resolve_variant(
+                                              switch_type, source_case.pattern->variant));
+                            }
+                    for (const auto &source_case : source->cases) {
+                        HIRSwitchCase clause;
+                        if (const auto value = facts_->switch_case_values.find(&source_case);
+                            value != facts_->switch_case_values.end()) {
+                            clause.value = build_constant_expression(value->second,
+                                program_.types.intern(switch_type), source_case.value->span);
+                            clause.body = build_statements(source_case.body, true);
+                        } else if (source_case.wildcard) {
+                            if (enum_type == program_.types.records.end()) {
+                                clause.is_default = true;
+                                clause.body = build_statements(source_case.body, true);
+                                typed.cases.push_back(std::move(clause));
+                            } else {
+                                for (const auto &variant : enum_type->variants) {
+                                    if (explicit_variants.contains(variant.declaration))
+                                        continue;
+                                    HIRSwitchCase fallback;
+                                    fallback.variant = variant.declaration;
+                                    fallback.body = build_statements(source_case.body, true);
+                                    typed.cases.push_back(std::move(fallback));
+                                }
+                            }
+                            continue;
+                        } else {
+                            const auto &pattern = *source_case.pattern;
+                            const auto resolved_pattern = facts_->resolved_patterns.find(&pattern);
+                            clause.variant = resolved_pattern != facts_->resolved_patterns.end()
+                                ? variant_declarations_.at(resolved_pattern->second)
+                                : resolve_variant(switch_type, pattern.variant);
+                            clause.discard_payload = pattern.discard;
+                            scopes_.emplace_back();
+                            if (pattern.binding.has_value()) {
+                                const auto payload_type
+                                    = facts_->resolved_pattern_payloads.at(&pattern);
+                                const auto declaration
+                                    = add_declaration(HIRDeclarationKind::Local, *pattern.binding,
+                                        payload_type, current_function_declaration_, pattern.span);
+                                scopes_.back().emplace(*pattern.binding, declaration);
+                                clause.binding
+                                    = HIRParameter { declaration, *pattern.binding, payload_type,
+                                          { current_file_, pattern.span.begin_offset,
+                                              pattern.span.end_offset } };
+                            }
+                            clause.body = build_statements(source_case.body, false);
+                            scopes_.pop_back();
+                        }
+                        typed.cases.push_back(std::move(clause));
+                    }
                 }
                 if (source->pattern.has_value() && typed.expression.has_value()) {
                     const auto type = std::find_if(program_.types.records.begin(),

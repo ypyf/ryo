@@ -33,6 +33,7 @@ constexpr OperatorSyntax operators[] {
     { "<=", OperatorContext::Binary, SyntaxOperator::LessEqual, 7 },
     { ">", OperatorContext::Binary, SyntaxOperator::Greater, 7 },
     { ">=", OperatorContext::Binary, SyntaxOperator::GreaterEqual, 7 },
+    { "is", OperatorContext::Binary, SyntaxOperator::TypeIs, 7 },
     { "<<", OperatorContext::Binary, SyntaxOperator::ShiftLeft, 8 },
     { ">>", OperatorContext::Binary, SyntaxOperator::ShiftRight, 8 },
     { "+", OperatorContext::Binary, SyntaxOperator::Add, 9 },
@@ -1497,10 +1498,38 @@ private:
                 return std::nullopt;
             }
             SwitchCase clause;
-            auto pattern = parse_enum_pattern();
-            if (!pattern.has_value())
-                return std::nullopt;
-            clause.pattern = std::move(*pattern);
+            const auto pattern_start = position_;
+            if (consume("_")) {
+                clause.wildcard = true;
+            } else {
+                const auto parse_enum = [&]() {
+                    const auto errors = diagnostics_.size();
+                    auto pattern = parse_enum_pattern();
+                    const auto end = position_;
+                    const bool accepted = pattern && at(":");
+                    position_ = pattern_start;
+                    diagnostics_.rollback(errors);
+                    if (accepted)
+                        clause.pattern = std::move(*pattern);
+                    return accepted ? end : pattern_start;
+                };
+                const auto parse_value = [&]() {
+                    const auto errors = diagnostics_.size();
+                    auto value = parse_expression();
+                    const auto end = position_;
+                    const bool accepted = value && at(":");
+                    position_ = pattern_start;
+                    diagnostics_.rollback(errors);
+                    if (accepted)
+                        clause.value = std::shared_ptr<Expr>(std::move(value));
+                    return accepted ? end : pattern_start;
+                };
+                const auto enum_end = parse_enum();
+                const auto value_end = parse_value();
+                if (enum_end == pattern_start && value_end == pattern_start)
+                    return std::nullopt;
+                position_ = std::max(enum_end, value_end);
+            }
             if (!expect(":")) {
                 return std::nullopt;
             }
@@ -1613,10 +1642,28 @@ private:
         if (!left) {
             return nullptr;
         }
-        while (current().kind == TokenKind::Operator) {
+        while (current().kind == TokenKind::Operator || at("is")) {
             const auto *op = find_operator(current().lexeme, OperatorContext::Binary);
             if (!op || op->precedence < minimum_precedence) {
                 break;
+            }
+            if (op->operation == SyntaxOperator::TypeIs) {
+                if (left->kind == Expr::Kind::TypePredicate) {
+                    report("type predicates cannot be chained");
+                    return nullptr;
+                }
+                ++position_;
+                auto pattern = parse_type();
+                if (!pattern)
+                    return nullptr;
+                auto predicate = std::make_shared<Expr>();
+                predicate->kind = Expr::Kind::TypePredicate;
+                predicate->children.push_back(std::move(left));
+                predicate->type_pattern = std::move(*pattern);
+                predicate->span = { 0, predicate->children.front()->span.begin_offset,
+                    predicate->type_pattern->span.end_offset };
+                left = std::move(predicate);
+                continue;
             }
             ++position_;
             auto right = parse_expression(op->precedence + 1);

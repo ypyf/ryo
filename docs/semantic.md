@@ -93,6 +93,130 @@ is no wider than the destination bound. Function values do not capture a
 handler. See [External Functions](external-functions.md) for native callback
 and ABI rules.
 
+## Compile-time type predicates
+
+`A is B` produces a typed `bool` constant by testing type identity or matching
+a type structure. Its left operand denotes a type, not a value whose runtime
+type is inspected. Syntax is defined in [Syntax](syntax.md#5-expressions).
+The predicate is resolved at compile time and generates no runtime type test.
+Its Boolean result may be used by ordinary expressions and control flow.
+
+### Type identity
+
+When the right operand contains no captures, `is` tests exact type identity
+after generic substitution and transparent alias normalization. Representation,
+implicit conversion, and assignability do not establish identity. Distinct
+nominal declarations remain distinct, including a new named type and its
+underlying type. Access qualifications and all other identity-bearing type
+components remain significant.
+
+```ryo
+type UserId = u64;
+type AccountId = UserId;
+
+const first = UserId is u64;       // true
+const second = AccountId is u64;   // true
+const same = UserId is AccountId;  // true
+
+type DistinctId u64;
+const distinct = DistinctId is u64; // false
+```
+
+### Structural patterns and captures
+
+A type pattern matches constructors recursively after alias normalization.
+Array patterns match length and element type; pointer and slice patterns match
+their qualification and referent type; tuple patterns match ordered elements
+and arity. Other type constructors retain all components of their ordinary
+identity. A nominal generic pattern matches only instances of the same
+declaration, then matches its ordered type and constant arguments. Matching
+does not unwrap a nominal type to inspect its underlying representation.
+
+An unqualified identifier may introduce a capture when it occupies a complete
+nested type position, an entire array-length position, or an entire generic
+argument position. The enclosing constructor must be known. A visible name
+always refers to its existing binding; a pattern does not shadow it. Otherwise
+the identifier introduces a new capture of the kind required by that position.
+Qualified names and the outermost bare type name are references, never captures:
+`T is Unknown` is invalid if `Unknown` does not resolve to a type. A name of the
+wrong kind is an error, not a new capture or a failed match.
+
+Type captures bind types. An array-length capture binds a typed `usize`
+constant; a generic value-argument capture retains the corresponding
+parameter's integer or Boolean type. Repeated occurrences of a capture must
+have compatible kinds and match the same type identity or normalized constant
+value. For example, `(U, U)` requires two identical element types.
+
+Captures are direct extraction, not algebraic inference. In `[N + 1]U`, `N`
+must already be bound; the matcher does not solve for it. Existing value
+expressions in patterns obey ordinary constant-expression and type-position
+requirements. Mutable local variables cannot supply pattern lengths or generic
+value arguments. All captures are established together on a successful match;
+a failed match exposes no partial bindings.
+
+```ryo
+const element_size[T]: usize = {
+    if T is [N]U {
+        const length = N;
+        var buffer: [length]U;
+        return sizeof(U);
+    }
+    return sizeof(T);
+};
+```
+
+Here `N` and `U` come from the matched type, not mutable execution-frame state.
+They may participate in type construction under the usual validity rules.
+Structure mismatch produces `false`; an invalid type, unresolved reference,
+or invalid constant expression remains an error wherever semantic checking is
+required.
+
+### Conditional binding scope
+
+A successful pattern introduces immutable bindings into the remainder of its
+`&&` condition and the corresponding true branch. Parentheses preserve this
+scope. Each following conjunct can use bindings established by preceding
+conjuncts:
+
+```ryo
+if T is [N]U && U is u8 {
+    var bytes: [N]u8;
+}
+```
+
+In a generic constant body, an `if` condition using `is` selects a compile-time
+type pattern after generic substitution. Captures from a successful match are
+available in that `if` branch. `switch` selects values or enum variants; it
+does not select types. Use `if T is Pattern` for type-dependent computation.
+
+Bindings do not escape to the `else` branch or beyond the conditional. Neither
+`||` nor `!` exports captures from its operands; a capture from one `||` operand
+is not visible in another. Their operands may still contain local conjunctions
+that use their own captures. Saving a predicate's Boolean result in a binding
+does not save or export its captures. No bindings are recovered from a later
+test of that Boolean or from an early return on the opposite path.
+
+### Dependent predicates and constant expressions
+
+A predicate depending on unresolved generic parameters remains symbolic until
+the required arguments are concrete; an unresolved match is not `false`.
+Successful capture bindings retain their dependency on that match. They are
+not inferred independently from uses in its branch.
+
+Type predicates are constant expressions. Captured value bindings are constant
+sources, subject to their successful-match scope. Storing a predicate result
+or a captured value in `var` does not make reads of that variable constant
+expressions. The constant-expression and type-construction boundaries remain
+those defined in [Constants](constants.md#constant-expressions).
+
+In generic constant bodies, predicates use
+[selected-branch specialization](generic-constants.md#specialization-and-selected-branches).
+Pattern captures are supported in those bodies' `if` branches.
+Ordinary generic functions retain their existing template validation rules;
+`is` does not by itself exempt an unselected function branch from checking.
+A predicate produces a Boolean value; it does not introduce type-valued
+constants or conditional type aliases.
+
 ## Product types
 
 Ryo supports nominal structures, positional tuples, and anonymous structures.
@@ -365,6 +489,18 @@ storage and pointer or slice access are specified in
 In `switch` and `if case`, a payload pattern `_` matches the selected variant
 without introducing a name or copying its payload into a local binding. The
 scrutinee remains usable after the match.
+
+A `switch` over an enum uses enum patterns and must cover each variant exactly
+once unless it has a `_` case. A `switch` over an integer or Boolean value uses
+constant-expression cases convertible to the scrutinee type. Case values must
+be unique after conversion and generic substitution. `_` is an optional default
+case and may occur once. It handles the value only when no explicit case
+matches, regardless of its position. The scrutinee is evaluated once and cases
+do not fall through. Without a default, a scalar switch with no matching case
+executes no case body. In a generic constant body, the same case forms select
+the body evaluated at compile time.
+Type-dependent selection uses `if` with `is`; a type is not a `switch`
+scrutinee.
 
 Array representation, inferred-length syntax, initialization, indexing,
 `.len`, and array-specific constant requirements are specified in

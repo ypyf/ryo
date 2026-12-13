@@ -221,8 +221,10 @@ struct HIRExpression {
 
 struct HIRSwitchCase {
     DeclarationId variant = 0;
+    std::optional<NodeId> value;
     std::optional<HIRParameter> binding;
     bool discard_payload = false;
+    bool is_default = false;
     std::vector<NodeId> body;
 };
 
@@ -643,6 +645,7 @@ struct CheckedExpressions {
     std::unordered_map<const Expr *, ResolvedExpression> resolved_expressions;
     std::unordered_map<const EnumPattern *, const VariantDecl *> resolved_patterns;
     std::unordered_map<const EnumPattern *, TypeId> resolved_pattern_payloads;
+    std::unordered_map<const SwitchCase *, ConstantExpression> switch_case_values;
     std::unordered_map<const Expr *, EffectOperationCall> effect_calls;
     std::unordered_map<const TypeExpr *, TypeId> checked_type_expressions;
     std::unordered_map<const Parameter *, TypeId> parameter_value_types;

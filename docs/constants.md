@@ -319,6 +319,7 @@ The compile-time constant sources are integer, floating-point, character, Boolea
 literals; references to `const` bindings;
 [generic constant applications](generic-constants.md);
 integer and Boolean generic value parameters;
+[type predicates and their captured value bindings](semantic.md#compile-time-type-predicates);
 the operators listed below over constant operands; explicit scalar conversions
 of constants; typed aggregate construction; constant field selection and
 constant-index projection; `sizeof(T)`; `alignof(T)`; and `.len` on a

@@ -1,16 +1,15 @@
 # Ryo Compiler Design
 
-This document records architectural decisions, phase boundaries, and invariants
-that are not adequately expressed by implementation code or language
-specifications. Language specifications define source behavior; tests define
-observable behavior. This document explains why the compiler is divided into
-phases and what each phase must guarantee to the next.
+This document records compiler architecture: phase ownership, cross-phase
+contracts, and invariants that source-language specifications do not need to
+repeat. Source behavior is specified by the documents linked below; tests
+define observable implementation behavior.
 
 ## Phase ownership
 
 | Phase | Owns | Required handoff |
 | --- | --- | --- |
-| Parsing | Grammar and local normalization | Syntax and context-dependent ambiguity |
+| Parsing | Grammar and local normalization | Syntax and unresolved context-dependent forms |
 | Module loading | Module identity and dependencies | Complete graph for name resolution |
 | Name resolution | Declaration identity, scopes, and visibility | Bound declarations without type inference |
 | Type checking | Source validity, canonical types, and constraints | Checked semantic facts |
@@ -19,154 +18,126 @@ phases and what each phase must guarantee to the next.
 | Concrete preparation | Substitution, layout, and ABI decisions | Discharged symbolic obligations |
 | LLVM backend | Target representation and ABI classification | Verified target IR |
 
-An implementation may combine traversals for efficiency, but it must preserve
-these ownership boundaries. A later phase can reject a broken contract; it
-cannot make a semantic decision assigned to an earlier phase or silently repair
-its result.
+Implementations may combine traversals for efficiency, but they must preserve
+these ownership boundaries. A later phase may reject a broken handoff; it must
+not make a source-level decision owned by an earlier phase or repair an invalid
+representation.
 
 ## Semantic ownership and identity
 
-The parsed AST is immutable and contains source syntax and locations, not
-semantic results. Resolved declarations, inferred types, selected operations,
-access capabilities, and conversions belong to compilation-owned semantic
-state. This allows syntax to be checked in different contexts without stale
-bindings being retained in the AST.
+The AST is immutable and contains source syntax and locations, not semantic
+results. Resolved declarations, inferred types, selected operations, access
+capabilities, and conversions belong to compilation-owned semantic state. This
+allows the same source declaration to be checked in multiple contexts without
+retaining stale bindings in the AST.
 
 Each semantic decision has one authoritative owner. Module loading owns module
 identity and dependency edges; name resolution owns declaration bindings; the
-shared HIR type table owns canonical type identity; type checking owns
-source-level validity and constraints; HIR records checked operations;
-MIR records control-flow and storage facts; the backend owns physical ABI
-decisions. Later phases consume those results rather than reconstructing them
-from source spelling.
+shared type table owns canonical type identity; type checking owns source
+validity and constraints; HIR records checked operations; MIR records
+control-flow and storage facts; the backend owns physical ABI decisions.
+Later phases consume those results instead of reconstructing them from source
+spelling.
 
-Type identity is shared from checking through HIR and MIR. This avoids lossy
-per-phase type translations that could change nominal identity, aliases, or
-generic instantiations. Lowering and IR copying must preserve identity and all
-references to it. Unresolved inference variables or unbound names cannot cross
-the checked-HIR boundary.
-
-Checker recovery state, such as a poisoned binding, is not a language type and
-must not escape into HIR or MIR. Recovery exists to suppress cascading errors;
-it does not authorize later phases to reinterpret or repair an invalid
-program.
+Type identity is shared from checking through HIR and MIR. Lowering and IR
+copying must preserve identity and every embedded type reference. Unresolved
+inference variables, unbound names, and checker recovery state cannot cross the
+checked-HIR boundary. Recovery suppresses cascading diagnostics; it does not
+authorize later phases to reinterpret invalid source.
 
 ## Parsing and name resolution boundaries
 
 The parser may normalize only forms whose meaning follows from local grammar.
-When declaration identity, type information, or value category determines the
-meaning, the AST must retain the ambiguity for semantic analysis.
+When declaration identity, type information, or value category affects the
+meaning, the AST retains the ambiguity for semantic analysis.
 
-Name resolution is identity-based rather than spelling-based. In particular,
-a generic parameter takes precedence over an equally named nominal type in its
-active generic scope. A selector that denotes a module must remain a module
-lookup when that lookup fails; it must not fall back to value lookup and change
-the meaning of the source after an error.
+Name resolution is identity-based rather than spelling-based. It owns lookup,
+scope construction, visibility, and the source locations attached to binding
+decisions. It must preserve the distinction between lookup categories after an
+error so a failed lookup cannot silently change the meaning of the source.
 
 ## Constraint and lowering contracts
 
 Type checking owns source-level compatibility and retains source provenance as
-requirements propagate through generic calls. Requirements on rigid generic
+requirements propagate through generic uses. Requirements involving symbolic
 parameters remain symbolic until specialization; forcing them into concrete
-types during checking would make generic validity depend on an arbitrary
+types during template checking would make validity depend on an arbitrary
 caller.
 
 HIR is the first representation where checked meaning is explicit. It carries
-canonical type identity and selected semantic operations, including accepted
-conversions. Later phases consume these decisions rather than rechecking
-whether source expressions are compatible. HIR verification protects this
-representation contract; it detects invalid compiler state rather than
-providing a second interpretation of the source language.
+canonical type identity, selected operations, conversions, and the provenance
+needed by later diagnostics. HIR verification protects this representation
+contract; it is not a second source-language checker.
 
 MIR may restructure operations into control flow, but it must preserve
-evaluation order, panic and effect behavior, continuation targets, and canonical
-type identity. Analyses and optimizations must use the checked facts rather
-than infer new source-level meaning.
+evaluation order, panic and effect behavior, continuation targets, and
+canonical type identity. Analyses and optimizations consume checked facts
+rather than infer new source meaning.
 
 ## Compile-time evaluation
 
-Generic constant specialization is owned by the semantic service. It retains
-immutable source declarations because branch selection depends on concrete
-arguments. Each invocation owns isolated scopes and checked facts; the service
-owns instance identity, successful results, cycle detection, and resource
-budgets. Ordinary constant resolution cannot read mutable execution frames.
-This enforces the same constant-expression boundary in local `const`
-initializers and type construction.
+The semantic service owns generic-constant specialization and the associated
+instance state. It retains immutable source declarations, creates isolated
+evaluation scopes, and records checked facts, results, dependencies, cycles,
+and resource accounting. The source-level rules for generic constants and
+constant expressions are specified in [Generic Constants](generic-constants.md)
+and [Constants](constants.md).
 
 Symbolic applications retain declaration identity, complete arguments, and a
-result contract. Concrete preparation requests their values from the semantic
-service and materializes the resulting scalar or aggregate through ordinary
-IR operations. It does not resolve source names or check discarded branches.
-Type-table compaction and retained semantic state have different index spaces;
-transfers preserve nominal symbols and translate every embedded type reference,
-including references inside application arguments and aggregate constants.
-No table index can be used as a cross-table identity.
+result contract until concrete preparation can discharge their obligations.
+Concrete preparation requests values from the semantic service and materializes
+them through ordinary checked IR operations. It does not resolve source names,
+recheck discarded paths, or interpret evaluation bodies a second time.
+
+Type predicates follow the same ownership boundary. Parsing preserves their
+source form; name resolution assigns binding identities; type checking records
+canonical predicate and capture facts; specialization consumes those facts.
+They remain semantic data rather than AST annotations, and later IR stages do
+not implement a runtime type matcher.
+
+When semantic state is transferred between type tables, table indices are not
+identities. Transfers preserve nominal symbols and translate every embedded
+type reference, including references inside symbolic applications and aggregate
+constants.
 
 ## Storage and generic analysis
 
-Storage identity and lifetime are observable through pointers, slices, deferred
-calls, handlers, and external calls. A storage slot may be reused only when
-analysis proves that no surviving alias can distinguish the reuse. Values
-whose addresses are observed or whose lifetimes overlap require distinct
-storage; keeping address-free values in SSA remains an implementation choice
-that must preserve this invariant.
+Storage identity and lifetime are compiler-wide invariants. MIR and its
+analyses own storage reuse, alias visibility, and control-flow lifetime; HIR
+provides the checked operations and source provenance needed to make those
+decisions. The value and effect specifications define the observable lifetime
+and resource rules.
 
-For source variadics, checking owns the element signature, the parameter's body
-slice type, and each call's fixed-argument boundary and instantiated slice type.
-HIR makes packing explicit as a temporary array, its address, and an array-to-slice
-conversion. MIR consumes these operations through ordinary storage and effect
-lifetime analysis; it does not rediscover variadic semantics from declarations.
-For a generic type pack, checking instead binds the pack to the ordered tuple of
-trailing argument types and records the call's fixed boundary and tuple type.
-Before checking a variadic generic body, checking specializes its parameter list
-by tuple arity. The pack becomes an ordinary tuple of independent generic element
-types; the body uses the existing tuple rules for indexing, mutation, copying,
-and addressability. Each declaration/arity pair owns its checked body, obligations,
-and effect summary. Recursive calls reuse the same instance; newly discovered
-arities enter the checking work queue. Uncalled pack bodies have no instantiated
-shape and are not lowered.
+Generic analysis creates a separate checked semantic instance for each required
+shape. For generic type packs, checking records the instantiated tuple shape
+and obligations; HIR consumes that checked shape as an ordinary call
+signature. MIR specializes types and storage without reinterpreting pack syntax
+or rechecking the source body. Declaration signatures remain separate from
+instance substitutions so recursive and cross-instance calls cannot reuse a
+caller's facts accidentally.
 
-HIR consumes those checked instances as ordinary generic functions, constructs
-one tuple argument, and records the flattened element type arguments on calls.
-MIR specializes element types without interpreting packs or rechecking bodies.
-Declaration signatures remain separate from instance facts so recursive and
-cross-instance calls cannot accidentally reuse a caller's type substitution.
-
-Generic MIR remains symbolic until concrete preparation. Effect, resume, and
-pointer analyses summarize obligations across calls and substitute canonical
-type arguments through the call graph. This avoids rechecking a callee body for
-every caller while ensuring that concrete code is emitted only after its
-obligations are discharged.
-
-Global initialization uses the ordinary initialization-function path so the
-existing control-flow, effect, storage, and reachability rules apply uniformly.
-Global locations remain shared roots rather than invocation-owned storage.
+Global initialization uses the ordinary initialization path and therefore shares
+the normal control-flow, effect, storage, and reachability machinery. Its
+source ordering and dependency rules are specified with module and global
+declarations, not here.
 
 ## Backend boundary
 
-Source-level type identity is independent of physical representation. The
-internal Ryo calling convention and native C ABI are separate contracts; C
-layout and ABI classification are target-dependent backend responsibilities.
-The backend must consume prepared signatures and must not infer source types,
-conversions, pointer validity, or C intent from LLVM's opaque pointer types.
+Source-level type identity is independent of physical representation. Concrete
+preparation supplies the backend with target-specific layout, calling
+convention, and ABI decisions; the LLVM backend must not infer source types,
+conversions, pointer validity, or language intent from LLVM types alone.
 
-Tuple identity belongs to the shared type table and is determined by the
-ordered component types after alias normalization. Type checking records each
-tuple construction and its compile-time projection index in HIR; lowering does
-not recover tuple meaning from parentheses or recheck index validity. The
-backend uses aggregate storage for tuples and preserves component order for
-projection and protocol equality. Equality invokes the checked component
-operations and never compares padding or storage bytes. Tuple values remain
-inside the Ryo ABI; zero-sized parameters are omitted consistently from both
-internal signatures and call sites so they cannot shift later machine
-arguments.
+The internal Ryo calling convention and native C ABI are separate contracts.
+C layout and ABI classification remain backend responsibilities, while source
+checking and concrete preparation provide the validated signatures and layout
+inputs.
 
 ## Diagnostics and verification
 
 The phase that detects a source error owns its diagnostic. Lowering preserves
 the source origin of generated operations so diagnostics can identify the
-construct that caused them. Later verification layers protect representation
-invariants: HIR checks checked semantic facts, MIR checks symbolic and concrete
-structure, and LLVM verification checks target IR. These gates distinguish a
-user-facing source error from an internal compiler invariant failure; they do
+construct that caused them. HIR and MIR verification protect representation
+invariants, and LLVM verification protects target IR. These gates distinguish
+user-facing source errors from internal compiler invariant failures; they do
 not duplicate language-level checking.

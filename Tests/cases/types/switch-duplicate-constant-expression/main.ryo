@@ -1,0 +1,15 @@
+const BASE: i32 = 4;
+
+test "switch rejects duplicate constant expression cases" {
+    var value: i32 = 0;
+    switch value {
+        case BASE:
+            return;
+        case 2 + 2:
+            return;
+    }
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "duplicate switch case value"

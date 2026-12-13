@@ -164,8 +164,14 @@ std::optional<bool> HIRConstantConstraint::satisfied(const HIRTypeTable &types) 
         return true;
     if (kind == Kind::Boolean)
         return std::holds_alternative<bool>(*value);
-    if (kind == Kind::Equal)
-        return right && value == evaluate(*right);
+    if (kind == Kind::Equal || kind == Kind::NotEqual) {
+        if (!right)
+            return false;
+        const auto other = evaluate(*right);
+        if (!other)
+            return false;
+        return kind == Kind::Equal ? value == other : value != other;
+    }
     const auto *integer = std::get_if<BigInt>(&*value);
     if (!type || *type >= types.records.size())
         return false;
@@ -193,7 +199,9 @@ void ConstantConstraints::add(HIRConstantConstraint constraint)
 {
     auto left = constraint.left.identity();
     auto right = constraint.right ? std::optional { constraint.right->identity() } : std::nullopt;
-    if (constraint.kind == HIRConstantConstraint::Kind::Equal && right && left > *right) {
+    if ((constraint.kind == HIRConstantConstraint::Kind::Equal
+            || constraint.kind == HIRConstantConstraint::Kind::NotEqual)
+        && right && left > *right) {
         std::swap(left, *right);
         std::swap(constraint.left, *constraint.right);
     }

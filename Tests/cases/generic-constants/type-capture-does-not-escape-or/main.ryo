@@ -1,0 +1,11 @@
+const invalid[T]: usize = {
+    if T is [N]U || false {
+        return N;
+    }
+    return 0;
+};
+const value = invalid[[2]u8];
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "invalid operation in compile-time evaluation"

@@ -1,0 +1,65 @@
+import "std/testing";
+
+const base: i32 = 4;
+const upper: i32 = 3;
+
+test "value switch cases accept arbitrary constant expressions" {
+    var result: i32 = 0;
+    switch 3 {
+        case base - 1:
+            result = 10;
+        case 20 / 2:
+            result = 20;
+    }
+    testing.expect(result == 10);
+
+    var fallback_result: i32 = 0;
+    switch 9 {
+        case _:
+            fallback_result = 9;
+        case 1:
+            fallback_result = 1;
+    }
+    testing.expect(fallback_result == 9);
+
+    var explicit_result: i32 = 0;
+    switch 1 {
+        case _:
+            explicit_result = 9;
+        case 1:
+            explicit_result = 1;
+    }
+    testing.expect(explicit_result == 1);
+
+    var bool_result: i32 = 0;
+    switch true {
+        case false:
+            bool_result = 1;
+        case !false:
+            bool_result = 2;
+    }
+    testing.expect(bool_result == 2);
+
+}
+
+const select[N: i32]: i32 = {
+    var result: i32 = 0;
+    switch N {
+        case _:
+            result = 44;
+        case 1:
+            result = 11;
+        case 1 + 1:
+            result = 22;
+        case upper:
+            result = 33;
+    }
+    return result;
+};
+
+test "generic constant value switch evaluates constant cases" {
+    testing.expect(select[1] == 11);
+    testing.expect(select[2] == 22);
+    testing.expect(select[3] == 33);
+    testing.expect(select[4] == 44);
+}

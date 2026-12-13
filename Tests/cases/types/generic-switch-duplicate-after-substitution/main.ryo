@@ -1,0 +1,17 @@
+func choose[N: usize](value: usize) usize {
+    switch value {
+        case N + 1:
+            return 1;
+        case N * 2:
+            return 2;
+    }
+    return 0;
+}
+
+test "generic switch rejects cases equal after substitution" {
+    var value = choose[1](2);
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "duplicate switch case value"
