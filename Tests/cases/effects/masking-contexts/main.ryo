@@ -121,7 +121,7 @@ test "outward completion abandons an inner waiting resume with a different resul
         completed = completed + 1;
         "done";
     } with ViaInner{};
-    expect_bytes("done", actual);
+    expect_bytes("done", &actual);
     testing.expect_eq(1, completed);
     testing.expect_eq(0, resumed);
 }

@@ -270,20 +270,13 @@ TypeCheckResult TypeChecker::check(bool check_unsafe)
             auto type = resolve_type_syntax(*syntax, binding.file_index, scope);
             facts_.checked_type_expressions[&*syntax] = type_table_.intern(type);
             validate_type(type, binding.file_index, declaration.generic_parameters, true);
-            const auto *constraint = declaration_for(resolve_alias(type));
             if (declaration.generic_parameter_packs.size() > index
                 && declaration.generic_parameter_packs[index]
                 && symbols_.generic_parameters.at(symbols_.parameters.at(&declaration)[index]).kind
                     == GenericParameter::Kind::Type)
                 report(binding.file_index,
                     "generic constant type parameter packs must be unconstrained", syntax->span);
-            if (constraint && constraint->kind != TypeDecl::Kind::Interface
-                && !constant_integer_type(type) && constant_primitive(type) != bool_type_
-                && !type_table_.is_byte_slice(type_table_.intern(type)))
-                report(binding.file_index,
-                    "generic parameter constraint must name an interface, integer type, bool, or "
-                    "string",
-                    syntax->span);
+            validate_interface_constraint(*syntax, binding.file_index);
         }
         if (declaration.declared_type) {
             const auto type
@@ -820,9 +813,11 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
         if (parameter.kind == GenericParameter::Kind::Type)
             return std::nullopt;
         auto result = ConstantExpression::parameter_value(found->second);
-        if (parameter.kind == GenericParameter::Kind::String)
+        if (parameter.kind == GenericParameter::Kind::String) {
             result.string_type = true;
-        else if (parameter.constraint)
+            if (parameter.constraint)
+                result.result_type = *parameter.constraint;
+        } else if (parameter.constraint)
             result.integer_type = constant_integer_type(type_table_.records[*parameter.constraint]);
         return TypeSubstitution(type_table_, effect_arguments_).constant(result);
     }
@@ -1546,50 +1541,6 @@ bool TypeChecker::is_tuple_pack_parameter(
     return generic != symbols_.generic_parameters.end() && generic->second.variadic;
 }
 
-std::optional<std::vector<GenericArgument>> TypeChecker::normalize_function_generic_arguments(
-    const FuncDecl &function, const std::vector<GenericArgument> &arguments, SourceSpan span)
-{
-    if (arguments.empty())
-        return arguments;
-    const auto pack = std::ranges::find(function.generic_parameter_packs, true);
-    if (pack == function.generic_parameter_packs.end()) {
-        if (arguments.size() != function.generic_parameters.size()) {
-            report(current_file_, "wrong number of function type arguments", span);
-            return std::nullopt;
-        }
-        return arguments;
-    }
-    const auto fixed_count
-        = static_cast<std::size_t>(pack - function.generic_parameter_packs.begin());
-    if (arguments.size() < fixed_count) {
-        report(current_file_, "wrong number of function type arguments", span);
-        return std::nullopt;
-    }
-    if (arguments.size() == fixed_count)
-        return arguments;
-
-    std::vector<GenericArgument> normalized(
-        arguments.begin(), arguments.begin() + static_cast<long>(fixed_count));
-    if (arguments.size() == fixed_count + 1 && arguments.back().is_type()) {
-        const auto &last = type_table_.records[arguments.back().type_id()];
-        if (resolve_alias(last).kind == HIRType::Kind::Tuple) {
-            normalized.push_back(arguments.back());
-            return normalized;
-        }
-    }
-    HIRType tuple;
-    tuple.kind = HIRType::Kind::Tuple;
-    for (auto index = fixed_count; index < arguments.size(); ++index) {
-        if (!arguments[index].is_type()) {
-            report(current_file_, "variadic generic arguments must be types", span);
-            return std::nullopt;
-        }
-        tuple.arguments.push_back(GenericArgument { arguments[index].type_id() });
-    }
-    normalized.emplace_back(type_table_.intern(std::move(tuple)));
-    return normalized;
-}
-
 TypeChecker::SemanticMethod TypeChecker::method_type(const InterfaceMethod &method) const
 {
     std::vector<GenericParameter> generic_parameters;
@@ -1742,7 +1693,7 @@ void TypeChecker::bind_type_syntax()
     }
     const auto classify = [&](const HIRType &type, std::unordered_set<SymbolId> &active,
                               const auto &self) -> GenericParameter::Kind {
-        if (type_table_.is_byte_slice(type_table_.intern(type)))
+        if (type_table_.is_byte_array(type_table_.intern(type)))
             return GenericParameter::Kind::String;
         const auto *declaration = declaration_for(type);
         if (!declaration || !active.insert(type.symbol).second)
@@ -3686,11 +3637,11 @@ void TypeChecker::validate_interface_constraint(const TypeExpr &constraint, std:
 {
     const auto type = resolve_alias(type_of(constraint));
     const auto *declaration = declaration_for(type);
-    if (declaration != nullptr && declaration->kind != TypeDecl::Kind::Interface
-        && !is_numeric_type(type) && !is_scalar_value(type, bool_type_))
+    if ((!declaration || declaration->kind != TypeDecl::Kind::Interface)
+        && !is_integer_type(type) && !is_scalar_value(type, bool_type_)
+        && !type_table_.is_byte_array(type_table_.intern(type)))
         report(file_index,
-            "generic parameter constraint must name an interface, integer type, or bool, got `"
-                + type.name + "`",
+            "generic parameter constraint must name an interface, integer type, bool, or byte array",
             constraint.span);
 }
 
@@ -5343,6 +5294,10 @@ public:
                         *subject, *bound, parameters, origin(call->span));
                 }
             }
+            if (added) {
+                solution = solver_.solve_constraints(solver_.unify(), default_integer, false);
+                continue;
+            }
             for (const auto &[call, entry] : calls_) {
                 if (!entry.function)
                     continue;
@@ -5671,6 +5626,9 @@ private:
         if (!checker_.check_member_reference(reference, checker_.current_file_))
             return result;
         if (const auto constant = checker_.expression_constant(expression)) {
+            if (!constant->is_typed()
+                && constant->category() == ConstantExpression::Category::String)
+                solver_.conversion_sources.emplace(result, checker_.byte_slice_type_);
             if (!constant->is_typed()
                 && (constant->category() == ConstantExpression::Category::Integer
                     || constant->category() == ConstantExpression::Category::Floating))
@@ -6208,6 +6166,13 @@ private:
             return;
         }
         if (callee.kind == Expr::Kind::Name && callee.value == "print") {
+            if (actuals.size() == 1) {
+                const auto constant = checker_.expression_constant(*expression.children[1]);
+                if (constant && !constant->is_typed()
+                    && constant->category() == ConstantExpression::Category::String)
+                    solver_.coerce(actuals.front(), checker_.byte_slice_type_,
+                        origin(expression.children[1]->span));
+            }
             solver_.equate(result, constructed(HIRType::Kind::Tuple), origin(expression.span));
             return;
         }
@@ -6573,6 +6538,10 @@ std::optional<HIRType> TypeChecker::check_expression(
     if (auto constant = expression_constant(expression)) {
         if (!constant_location_projection) {
             auto type = constant_type(*constant);
+            if (expected && !constant->is_typed()
+                && constant->category() == ConstantExpression::Category::String
+                && type_table_.is_byte_slice(type_table_.intern(*expected)))
+                type = *expected;
             const bool untyped_integer
                 = constant->category() == ConstantExpression::Category::Integer
                 && !constant->is_typed();
@@ -8593,7 +8562,12 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
                 infer_expression(*argument);
             return std::nullopt;
         }
-        const auto argument = infer_expression(*arguments.front());
+        const auto constant = expression_constant(*arguments.front());
+        const auto *context = constant && !constant->is_typed()
+                && constant->category() == ConstantExpression::Category::String
+            ? &type_table_.records[byte_slice_type_]
+            : nullptr;
+        const auto argument = infer_expression(*arguments.front(), context);
         if (!argument.has_value())
             return std::nullopt;
         if (argument->kind == HIRType::Kind::Never)
@@ -9562,6 +9536,26 @@ void TypeChecker::check_generic_argument(const GenericArgument &argument,
                 "function type argument does not satisfy its interface constraint", span);
     } else {
         const auto category = argument.constant().category();
+        const auto resolved_bound = resolve_alias(*bound);
+        if (kind == GenericParameter::Kind::String
+            && (category == ConstantExpression::Category::String
+                || category == ConstantExpression::Category::Aggregate)) {
+            const auto &value = argument.constant();
+            if (value.is_typed()) {
+                if (!same_or_deferred_type(constant_type(value), resolved_bound))
+                    report_type_mismatch(current_file_, "generic constant argument",
+                        resolved_bound, constant_type(value), span);
+            } else if (!value.dependent() && resolved_bound.array_length
+                && !resolved_bound.array_length->dependent()) {
+                if (!constant_matches_type(value, resolved_bound))
+                    report_type_mismatch(current_file_, "generic constant argument",
+                        resolved_bound, constant_type(value), span);
+            } else {
+                require_constant({ HIRConstantConstraint::Kind::Representable, value,
+                    std::nullopt, type_table_.intern(resolved_bound), { span } });
+            }
+            return;
+        }
         const bool correct_kind = kind == GenericParameter::Kind::Boolean
             ? category == ConstantExpression::Category::Boolean
             : kind == GenericParameter::Kind::String

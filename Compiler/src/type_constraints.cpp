@@ -179,6 +179,12 @@ std::optional<bool> HIRConstantConstraint::satisfied(const HIRTypeTable &types) 
     if (target.parameter || target.kind == HIRType::Kind::Inference
         || target.kind == HIRType::Kind::Common)
         return std::nullopt;
+    if (types.is_byte_array(*type) && std::holds_alternative<std::string>(*value)) {
+        const auto length = concrete_integer(*target.array_length);
+        if (!length && target.array_length->dependent())
+            return std::nullopt;
+        return length && length->to_uint64() == std::get<std::string>(*value).size();
+    }
     if (types.is_byte_slice(*type))
         return std::holds_alternative<std::string>(*value);
     if (const auto bits = types.float_type(*type)) {

@@ -73,12 +73,12 @@ one byte. Both uppercase and lowercase digits are accepted; missing or
 non-hexadecimal digits are lexical errors. Following characters are processed
 normally, so `"\x410"` has the same bytes as `"A0"`. Decoded bytes are not
 interpreted as further escapes. String literals remain untyped byte constants
-until contextual typing or defaulting selects `[]const u8`, as defined in
+until a context selects a type or defaulting selects `[N]u8`, as defined in
 [Constants](constants.md).
 
 An adjacent `c"..."` is a C string literal with the same byte escapes and an
 appended NUL. It has type `*const ffi.c_char`; unlike ordinary strings it is not an
-untyped slice constant. Its storage and validity rules are defined in
+untyped byte constant. Its storage and validity rules are defined in
 [C Interoperability](c-interop.md#records-pointers-and-strings).
 
 A character literal denotes exactly one Unicode scalar value: a code point
@@ -280,11 +280,15 @@ call-site inference.
 
 A parameter constraint that resolves to an interface declares a type
 parameter, as in `T: Reader`. A constraint that resolves to a built-in integer
-or `bool` type declares a constant parameter, as in `N: u8` or `B: bool`;
-aliases to these built-in types are also accepted. This distinction is determined by
-semantic name resolution, not by spelling. Other constraint types are invalid.
-Generic argument lists may mix types and constants in declaration order, for
-example `Buffer[i32, 12, true]`.
+or `bool` type declares a scalar constant parameter, as in `N: u8` or `B: bool`.
+A fixed byte-array constraint `[N]u8` declares an array-valued constant
+parameter. A symbolic length `N` must be declared separately; omission of
+its application argument follows [generic argument inference](semantic.md#generic-argument-inference).
+Slice constraints such as `[]const u8` do not declare a generic value parameter.
+Aliases to these supported constraint types retain their value kinds.
+This distinction is determined by semantic name resolution and type shape,
+not by spelling. Generic argument lists may mix types and constants in
+declaration order, for example `Buffer[i32, 12, true]` or `f["aa"]`.
 
 The declaration forms include a new named type (`type Name Existing`), an
 alias (`type Name = Existing`), a parameterized alias, a structure, an enum,

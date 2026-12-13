@@ -154,8 +154,17 @@ HIRType TypeChecker::constant_type(const ConstantExpression &constant)
     }
     if (constant.category() == ConstantExpression::Category::Boolean)
         return builtin_type(bool_type_, bool_type_->name);
-    if (constant.category() == ConstantExpression::Category::String)
+    if (constant.category() == ConstantExpression::Category::String && constant.is_typed())
         return type_table_.records[byte_slice_type_];
+    if (constant.category() == ConstantExpression::Category::String) {
+        HIRType type;
+        type.kind = HIRType::Kind::Array;
+        type.arguments.emplace_back(type_table_.intern(builtin_type(
+            types_.at(SymbolKey { core_module, "u8" }).declaration, "u8")));
+        type.array_length = ConstantExpression::integer_value(
+            BigInt(static_cast<std::int64_t>(constant.bytes.size())));
+        return type_table_.records[type_table_.intern(std::move(type))];
+    }
     if (constant.category() == ConstantExpression::Category::Floating) {
         const auto name = "f" + std::to_string(constant.float_type.value_or(64));
         for (const auto *declaration : scalar_types_)
@@ -180,6 +189,15 @@ bool TypeChecker::constant_matches_type(const ConstantExpression &value, const H
         return type_table_.equivalent(
             value.result_type.value_or(value.aggregate_type), type_table_.intern(target));
     const auto category = value.category();
+    const auto resolved_target = resolve_alias(target);
+    if (category == ConstantExpression::Category::String
+        && type_table_.is_byte_array(type_table_.intern(resolved_target))) {
+        if (value.is_typed())
+            return type_table_.equivalent(
+                type_table_.intern(constant_type(value)), type_table_.intern(target));
+        const auto length = concrete_integer(*resolved_target.array_length);
+        return length && length->to_uint64() == value.bytes.size();
+    }
     return (category == ConstantExpression::Category::Integer
                && (constant_integer_type(target)
                    || (!value.is_typed() && type_table_.float_type(type_table_.intern(target)))))
@@ -188,13 +206,21 @@ bool TypeChecker::constant_matches_type(const ConstantExpression &value, const H
         || (category == ConstantExpression::Category::Boolean
             && constant_primitive(target) == bool_type_)
         || (category == ConstantExpression::Category::String
-            && type_table_.is_byte_slice(type_table_.intern(target)));
+            && type_table_.is_byte_slice(type_table_.intern(target))
+            && (!value.is_typed()
+                || type_table_.is_byte_slice(type_table_.intern(constant_type(value)))));
 }
 
 ConstantExpression TypeChecker::contextualize_constant(
     ConstantExpression value, const HIRType &target)
 {
     const auto tuple = resolve_alias(target);
+    if (value.category() == ConstantExpression::Category::String
+        && (tuple.kind == HIRType::Kind::Array || tuple.kind == HIRType::Kind::Slice)) {
+        value.result_type = type_table_.intern(target);
+        value.typed = true;
+        return value;
+    }
     if (tuple.kind == HIRType::Kind::Tuple && value.kind == ConstantExpression::Kind::Aggregate
         && tuple.arguments.size() == value.elements.size()) {
         std::vector<ConstantExpression> components;
@@ -295,7 +321,8 @@ std::optional<ConstantExpression> TypeChecker::check_const_binding(const Expr &i
             || (value->category() == ConstantExpression::Category::Boolean
                 && constant_primitive(type) == bool_type_)
             || (value->category() == ConstantExpression::Category::String
-                && type_table_.is_byte_slice(type_table_.intern(type)))) {
+                && constant_matches_type(*value, type))) {
+            value = contextualize_constant(std::move(*value), type);
             value->typed = true;
         } else {
             report_type_mismatch(

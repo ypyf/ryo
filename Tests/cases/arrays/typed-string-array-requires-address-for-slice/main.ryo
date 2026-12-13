@@ -1,0 +1,6 @@
+const text: [2]u8 = "ab";
+test "typed string arrays require an address for slice conversion" { var view: []const u8 = text; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "expected `[]const u8`"

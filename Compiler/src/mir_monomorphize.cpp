@@ -49,15 +49,21 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
             key += ':';
             if (const auto *type = std::get_if<TypeId>(&argument.value))
                 key += "t" + std::to_string(*type);
-            else if (const auto value = evaluate(argument.constant())) {
-                if (const auto *integer = std::get_if<BigInt>(&*value))
-                    key += "i" + integer->decimal();
-                else
-                    key += std::get<bool>(*value) ? "b1" : "b0";
-            } else {
-                diagnostics.push_back({ caller, std::nullopt, call_span,
-                    "generic specialization requires concrete constant arguments" });
-                return std::nullopt;
+            else {
+                const auto &constant = argument.constant();
+                const auto complete = [](const ConstantExpression &value, const auto &self) -> bool {
+                    if (value.kind != ConstantExpression::Kind::Aggregate)
+                        return evaluate(value).has_value();
+                    return std::ranges::all_of(value.elements,
+                        [&](const auto &element) { return element && self(*element, self); });
+                };
+                if (!complete(constant, complete)) {
+                    diagnostics.push_back({ caller, std::nullopt, call_span,
+                        "generic specialization requires concrete constant arguments" });
+                    return std::nullopt;
+                }
+                const auto identity = constant.identity();
+                key += std::to_string(identity.size()) + ":" + identity;
             }
         }
         if (const auto found = instances.find(key); found != instances.end())

@@ -172,7 +172,7 @@ effect Read[T] for NestedBox[T] {
 }
 test "nested generic controls retain specialization-local types" {
     testing.expect_eq(42, Read[i32].read() with NestedBox{value:42});
-    expect_bytes("yes", Read[[]const u8].read() with NestedBox{value:"yes"});
+    expect_bytes("yes", Read[[]const u8].read() with NestedBox[[]const u8]{value:"yes"});
 }
 
 type Abort effect { stop(); }

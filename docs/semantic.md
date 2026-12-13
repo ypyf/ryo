@@ -559,14 +559,14 @@ other expressions.
 A generic enum variant constructor may omit the enum's generic arguments when
 its payload and expression context together uniquely determine every argument.
 For `Option[T]` with a variant `Some(T)`, `Option.Some("hello")` determines
-`T = []const u8`. An expected enum type can supply arguments absent from the
+`T = [5]u8`. An expected enum type can supply arguments absent from the
 selected payload: returning `result.Result.Err(error)` from a function with
 result type `result.Result[[]T, AllocationError]` determines both arguments.
 Function parameter types, explicit function generic arguments, and an expected
 call result type contribute through the same expression inference rules.
 
 For `Variant[B, C]` with variants `First(B)` and `Second(C)`,
-`Variant.First("hello")` determines `B = []const u8` and leaves `C` undetermined.
+`Variant.First("hello")` determines `B = [5]u8` and leaves `C` undetermined.
 `Variant.Second(true)` determines `C = bool` and leaves `B` undetermined.
 Each construction needs additional context or a complete explicit argument
 list, such as `Variant[[]const u8, bool].First("hello")`. Separate statements do
@@ -605,18 +605,23 @@ the program may provide that argument explicitly.
 ### Generic argument inference
 
 For a generic use without an explicit argument list, each type parameter and
-integer or Boolean constant parameter starts as a distinct unknown in its own
-domain.
+integer, Boolean, or byte-array constant parameter starts as a distinct
+unknown in its own domain.
 The actual argument types and an expected result type constrain the
 substituted signature. Matching a parameterized type recursively compares
-type arguments and integer or Boolean constant arguments. For example,
-matching `[N]T` with
+type arguments and integer or Boolean constant arguments. A byte-array
+parameter additionally matches a constant `[N]u8` value, including an untyped
+string literal. For example, matching `[N]T` with
 `[3]i32` determines `N = 3` and `T = i32`; matching `Tagged[B]` with
 `Tagged[true]` determines `B = true`. These equations are solved
 together; argument order does not choose a solution. Conflicts are errors,
 and every parameter must be uniquely determined. An explicit argument list
-supplies the complete ordered list and is checked against the same signature
-requirements. Partial explicit argument lists are not defined.
+is checked against the same signature requirements. For functions and generic
+constants without a parameter pack, leading integer parameters may be omitted
+when their values are determined by the lengths of supplied byte-array value
+arguments. For example, `[N: usize, S: [N]u8]` accepts `["hello"]` and infers
+`N = 5`. Supplied arguments occupy the remaining trailing positions; other
+partial explicit argument lists are not defined.
 
 For example, given `func copy[T](destination: []T, source: []const T) usize`,
 `copy(destination, source)` infers `T` from the slice element types; the
@@ -697,12 +702,15 @@ A generic parameter is either a type parameter or a compile-time value
 parameter. In `T: Reader`, `T` is a type parameter constrained by an
 interface. When the constraint resolves to a built-in integer type, as in
 `N: u8`, `N` is an integer constant parameter. When it resolves to `bool`, as
-in `B: bool`, `B` is a Boolean constant parameter. When it resolves to
-`[]const u8`, `S` is a string constant parameter. Aliases that resolve to a
-built-in integer, `bool`, or byte slice are accepted; a distinct new named type
-is not. Other non-interface constraints are errors. The built-in type
-annotation defines the value kind and, for integers, the representable range;
-it is not an interface obligation.
+in `B: bool`, `B` is a Boolean constant parameter. A fixed byte-array
+constraint `[N]u8` declares an array-valued constant parameter, as in
+`S: [N]u8`. A symbolic length `N` must be declared as an integer parameter;
+its omission at an application follows [generic argument inference](#generic-argument-inference).
+Aliases to built-in integers, `bool`, and fixed byte arrays retain their value
+kinds; distinct named types do not. Slice types such
+as `[]const u8` are not generic value parameter constraints. Other
+non-interface constraints are errors. Integer constraints specify the value
+kind and representable range; they are not interface obligations.
 
 Type and constant parameters may be declared by generic functions, parameterized
 aliases, structures, enums, interfaces, and effects. An effect operation may
@@ -710,18 +718,20 @@ declare its own type and constant parameters. Methods on parameterized named
 types use the owner's complete parameter list and cannot add another list.
 Effect-set parameters used in function types and `uses` bounds are a separate
 parameter kind with the rules in [Effect System](effect-system.md); they are
-not type parameters or integer/Boolean constant parameters.
+not type parameters or compile-time value parameters.
 
-Type arguments and integer, Boolean, or string constant arguments occupy one ordered
+Type, integer, Boolean, and byte-array constant arguments occupy one ordered
 generic argument list. Each argument is checked against the corresponding
 parameter's kind. A type argument cannot satisfy a value parameter, and a
-constant cannot satisfy a type parameter. Type, integer, and Boolean
-inference use separate domains and equations; a value is never represented as
-a type or unified with a type variable.
+constant cannot satisfy a type parameter. Type, scalar-constant, and
+byte-array inference use separate domains and equations; a value is never
+represented as a type or unified with a type variable.
 
 Type parameters are inferred by matching parameter types and an expected
 result type as specified above. Integer and Boolean constant parameters are
-inferred by matching constant arguments embedded in those types. For example,
+inferred by matching constant arguments embedded in those types. A byte-array
+parameter's length is inferred by matching its constant argument to the
+`[N]u8` constraint. For example,
 a parameter of type `[N]T` matched with an argument of type `[3]i32`
 determines `N = 3`
 and `T = i32`; a nominal type `Flagged[B]` matched with `Flagged[true]`
@@ -776,10 +786,10 @@ type parameter is a type error reported by name at its declaration.
 An integer constant parameter is used when it occurs in a type-level integer
 expression, another generic argument, or a body expression. A Boolean
 constant parameter is used when it occurs in a generic argument or body
-expression. A string constant parameter follows the same use rule. Declaring
-an unused value parameter is a type error. A parameter used only in the body
-may still require an explicit argument when no call input or expected result
-determines it.
+expression. A byte-array constant parameter follows the same use rule.
+Declaring an unused value parameter is a type error. A parameter used only in
+the body may still require an explicit argument when no call input or expected
+result determines it.
 
 A generic constant may declare one final parameter pack using the same syntax
 as a generic function. An unconstrained `...T` is a type pack and receives one
@@ -816,8 +826,9 @@ A value parameter declared `N: u8` has type `u8` in body expressions. Thus
 
 An integer or Boolean constant parameter is a rigid symbolic value within its
 generic declaration. It is not an inference variable and cannot be assigned a
-value by analyzing the generic body. Distinct parameters are not assumed
-equal; a concrete substitution may map them to the same value. Constraints
+value by analyzing the generic body. A byte-array parameter is likewise a
+rigid compile-time value whose length is fixed by its argument. Distinct
+parameters are not assumed equal; a concrete substitution may map them to the same value. Constraints
 relating symbolic values remain obligations and must be propagated and
 validated like type constraints. Type and value substitutions are separate,
 even when both occur in one generic type such as `[N]T`.

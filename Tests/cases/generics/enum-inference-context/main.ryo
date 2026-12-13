@@ -8,7 +8,7 @@ func retain[B, C](value: Variant[B, C]) Variant[B, C] { return value; }
 test "enum arguments combine payload and expression context" {
     inferred := Option.Some("hello");
     if inferred case Option.Some(value) {
-        expect_bytes("hello", value);
+        expect_bytes("hello", &value);
     } else {
         testing.expect(false);
     }

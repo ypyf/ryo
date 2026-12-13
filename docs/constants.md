@@ -20,7 +20,7 @@ concrete type or runtime representation. The categories are:
 | Untyped integer | An exact mathematical integer, without width or signedness | Integer and character literals | `i32` |
 | Untyped floating-point | An exact rational number, with a sign for zero and no fixed precision | Floating-point literals and mixed untyped numeric arithmetic | `f64` |
 | Untyped Boolean | `true` or `false` | Boolean literals | `bool` |
-| Untyped string | An exact byte sequence | Decoded string literals | `[]const u8` |
+| Untyped string | An exact byte sequence | Decoded string literals | `[N]u8`, where `N` is the decoded byte count |
 
 These categories are not source-level types. They cannot be used as variable,
 field, parameter, result, or generic type arguments. Untyped strings are
@@ -61,7 +61,7 @@ An integer constant's value must be representable in its selected integer
 primitive type. A floating-point constant has a concrete IEEE format, including
 rounded finite values, signed zeros, infinities, and NaNs, as defined in
 [Floating-Point Types](floating-point.md). A Boolean constant has type `bool`; a materialized string
-constant has type `[]const u8`. Typed constant operations follow ordinary
+constant has its selected array or read-only slice type. Typed constant operations follow ordinary
 typed operator rules, including their result types; evaluation does not erase
 the selected types.
 
@@ -75,7 +75,7 @@ folding does not change source-level typing or make a call a constant expression
 For example, `100 + 1` is an untyped integer constant, `var a = 100 + 1`
 initializes an `i32` variable, and later reads of `a` produce `i32` values.
 Similarly, `var flag = true` and `var text = "hello"` create variables of type
-`bool` and `[]const u8`, not untyped constant bindings. Their storage and
+`bool` and `[5]u8`, not untyped constant bindings. Their storage and
 lifetime follow the ordinary rules for those types. This distinction also
 applies at module level: `const` binds a compile-time value, while `var`
 creates [global storage](semantic.md#global-variables), even when initialized
@@ -231,14 +231,14 @@ The selected type must accept its category and value:
 - A floating-point context accepts an untyped integer or floating-point constant
   using the rounding and range rules under [Floating-point evaluation](#floating-point-evaluation).
 - A Boolean context selects `bool`.
-- An untyped string constant implicitly converts to `[]const u8` when that
-  type is required by context, without changing its bytes.
+- An untyped string constant initializes `[N]u8` when `N` equals its decoded
+  byte count, or implicitly converts to `[]const u8` when required by context.
+  Neither conversion changes its bytes; it cannot directly initialize `[]u8`.
 
 Aliases follow their target types. These rules do not add implicit conversions
 to distinct named types or between other constant categories. An untyped
 floating-point constant does not implicitly convert to an integer, even if its
-value is integral; use an explicit conversion. A materialized string
-literal is a read-only byte slice.
+value is integral; use an explicit conversion.
 
 ```ryo
 var a: []const u8 = "aaa"; // implicit conversion to the declared type
@@ -284,6 +284,13 @@ conversion rules.
 
 ### Byte storage and materialization
 
+Without a slice context, a string constant materializes as `[N]u8`, including
+`[0]u8` for the empty string. Array materialization copies the bytes into ordinary
+value storage: `var bytes = "Hello";` is a writable five-element array, while
+`const bytes: [5]u8 = "Hello";` is a read-only array binding. Array-to-slice
+conversion then requires an array pointer, following the general
+[slice construction rules](pointers-and-slices.md#slice-construction).
+
 Each unescaped Unicode scalar value in a literal contributes its UTF-8
 encoding. Escapes contribute the bytes defined in [Syntax](syntax.md).
 The constant records the exact decoded bytes and their count; neither UTF-8
@@ -306,7 +313,7 @@ writable bytes require separately provided mutable storage.
 const prefix = "hello";                  // untyped byte constant
 const greeting = prefix + " world";      // untyped byte constant
 var bytes: []const u8 = greeting;        // static read-only bytes
-var inferred = "\xFF\0";                // []const u8, length 2
+var inferred = "\xFF\0";                // [2]u8
 const fixed: []const u8 = "hello";         // typed slice constant
 ```
 
@@ -318,15 +325,15 @@ constants participate in the constant concatenation and equality rules below.
 The compile-time constant sources are integer, floating-point, character, Boolean, and string
 literals; references to `const` bindings;
 [generic constant applications](generic-constants.md);
-integer and Boolean generic value parameters;
+integer, Boolean, and fixed byte-array generic value parameters;
 [type predicates and their captured value bindings](semantic.md#compile-time-type-predicates);
 the operators listed below over constant operands; explicit scalar conversions
 of constants; typed aggregate construction; constant field selection and
 constant-index projection; `sizeof(T)`; `alignof(T)`; and `.len` on a
-fixed-size array. This list is exhaustive. Generic
-value parameters retain their declared types; layout queries and array lengths
-retain their specified types. String constants do not add string-valued generic
-parameters. Generic parameter kinds are defined in
+fixed-size array. This list is exhaustive. Generic value parameters retain
+their declared types; layout queries and array lengths retain their specified
+types. A string argument may supply a `[N]u8` generic value parameter, with
+`N` determined by its decoded byte length. Generic parameter kinds are defined in
 [Type System Specification](semantic.md); array length and `.len` semantics are
 defined in [Fixed-Size Arrays](fixed-arrays.md).
 
@@ -352,7 +359,7 @@ var total = 100 + 1;                 // untyped integer result, then i32
 var ordered = 100 < 101;             // untyped Boolean result, then bool
 var enabled = !false && true;        // untyped Boolean result, then bool
 var same = "A" == "\x41";            // untyped Boolean result, then bool
-var text = "hello" + " world";       // untyped string result, then []const u8
+var text = "hello" + " world";       // untyped string result, then [11]u8
 ```
 
 ### Integer evaluation
@@ -508,20 +515,27 @@ After local expression constraints and enclosing contextual information have
 been considered, an untyped constant that still needs a concrete type and has
 no type selected by context receives its category's default type: integer
 defaults to `i32`, floating-point to `f64`, Boolean to `bool`, and
-string constants default to `[]const u8`. An integer outside the `i32` range
+string constants default to `[N]u8`, where `N` is their decoded byte count. An integer outside the `i32` range
 is a compile-time error when defaulted; defaulting does not search for a wider
 type. Floating-point defaulting applies the materialization rules above and
 does not search for a wider format when the value overflows `f64`.
 
 ```ryo
-var a = "aaa"; // no target type supplied; defaults to []const u8
+var a = "aaa"; // no target type supplied; defaults to [3]u8
 ```
 
 Defaulting applies to inferred local and module-level `var` declarations and
 otherwise unconstrained generic call arguments. With `func identity[T](value: T) T`, `identity(10)`
 infers `T = i32`, `identity(0.5)` infers `T = f64`, `identity(true)` infers `T = bool`, and `identity("hello")`
-infers `T = []const u8`. A function call produces its declared typed result,
+infers `T = [5]u8`. A function call produces its declared typed result,
 not an untyped constant. `var x = expression` and `x := expression` use the same rules.
+
+A parameter `value: [N]u8` can infer `N` from an untyped string argument,
+including zero-length and multibyte strings. A parameter `value: []const u8`
+accepts an untyped string through its contextual slice conversion. These are
+distinct contexts: slice types are not generic value parameter constraints;
+use `[N]u8` when a string or byte array is a generic value argument. The same
+array rule applies to generic functions, constants, and types.
 
 Only values that require materialization or a concrete type are defaulted;
 intermediate untyped operands of an all-untyped constant expression retain

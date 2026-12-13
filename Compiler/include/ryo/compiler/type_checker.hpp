@@ -5,6 +5,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -79,6 +80,10 @@ private:
     HIRType parameter_value_type(const Parameter &parameter, const FuncDecl *function = nullptr);
     [[nodiscard]] bool is_tuple_pack_parameter(
         const FuncDecl &function, const Parameter &parameter) const;
+    [[nodiscard]] std::optional<std::vector<GenericArgument>> normalize_fixed_generic_arguments(
+        std::span<const SymbolId> parameters, const std::vector<GenericArgument> &arguments,
+        std::size_t file_index, SourceSpan span, std::string_view arity_error);
+    GenericArgument pack_generic_types(std::vector<GenericArgument> arguments);
     [[nodiscard]] std::optional<std::vector<GenericArgument>> normalize_function_generic_arguments(
         const FuncDecl &function, const std::vector<GenericArgument> &arguments, SourceSpan span);
     SemanticMethod method_type(const InterfaceMethod &method) const;

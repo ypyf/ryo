@@ -1,9 +1,23 @@
 import "std/testing";
 
-const echo[S: []const u8]: []const u8 = S;
-type Tagged[S: []const u8] struct {}
-const tagged: Tagged["Alice"] = Tagged["Alice"]{};
+const echo[N: usize, S: [N]u8]: [N]u8 = S;
+const string_length[N: usize, str: [N]u8]: usize = {
+    return N;
+};
+type Tagged[N: usize, S: [N]u8] struct { value: [N]u8 }
 
-test "string generic argument" {
-    testing.expect(echo["Alice"] == "Alice");
+const tagged: Tagged[5, "Alice"] = Tagged[5, "Alice"]{value: "Alice"};
+
+test "byte-array generic constant arguments" {
+    testing.expect_eq(5, string_length["hello"]);
+    testing.expect_eq(97, echo["aa"][0]);
+    testing.expect_eq(97, echo["a" + "a"][1]);
+    testing.expect_eq(0, echo[""].len);
+
+    const name = "Alice";
+    testing.expect_eq(65, echo[name][0]);
+
+    const bytes = [2]u8{97, 98};
+    testing.expect_eq(98, echo[bytes][1]);
+    testing.expect_eq(5, tagged.value.len);
 }

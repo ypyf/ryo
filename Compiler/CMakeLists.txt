@@ -14,6 +14,7 @@ add_library(compiler
         src/constant_expression.cpp
         src/constant_solver.cpp
         src/generic_constant.cpp
+        src/generic_arguments.cpp
         src/constant_check.cpp
         src/constant_evaluator.cpp
         src/parser.cpp

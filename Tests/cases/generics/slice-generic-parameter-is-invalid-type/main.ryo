@@ -1,0 +1,7 @@
+type Invalid[S: []const u8] struct {}
+
+test "slice generic value constraints are rejected" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "generic parameter constraint"
