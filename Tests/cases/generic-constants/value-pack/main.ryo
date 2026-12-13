@@ -1,0 +1,9 @@
+import "std/testing";
+
+const second[...N: usize]: usize = N[1];
+const empty[...N: usize]: usize = 7;
+
+test "generic constant value packs" {
+    testing.expect(second[10, 20, 30] == 20);
+    testing.expect(empty[] == 7);
+}

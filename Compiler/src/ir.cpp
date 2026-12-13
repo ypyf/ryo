@@ -2973,7 +2973,9 @@ private:
                                 lowered.arguments.emplace_back(program_.types.intern(type));
                             } else {
                                 auto value = ConstantExpression::parameter_value(parameter.symbol);
-                                if (parameter.constraint)
+                                if (parameter.kind == GenericParameter::Kind::String)
+                                    value.string_type = true;
+                                else if (parameter.constraint)
                                     value.integer_type
                                         = program_.types.integer_type(*parameter.constraint);
                                 lowered.arguments.emplace_back(std::move(value));

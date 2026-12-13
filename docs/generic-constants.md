@@ -32,11 +32,33 @@ inside functions, nested blocks, or other generic constant bodies are not
 permitted, nor are captures of an enclosing local environment. The rationale is described in
 [Compile-time evaluation](compiler-design.md#compile-time-evaluation).
 
-Parameters reuse the existing type, integer, and Boolean parameter kinds and
-bounds. Every application supplies the complete ordered argument list:
-`foo[u8, 10, true]`. There is no argument inference from the expected result,
-partial application, default argument, or generic parameter pack. A bare
+Parameters reuse the existing type, integer, Boolean, and string parameter
+kinds and bounds. A string parameter is constrained by `[]const u8`, for
+example `const echo[S: []const u8]: []const u8 = S;`. Fixed application
+arguments are supplied in order. A bare
 generic constant name is not a value; `fib(10)` is not an application.
+
+Generic constants may declare one final parameter pack, using the same syntax
+as generic functions. An unconstrained `...T` is a type pack and receives one
+tuple type. A constrained `...N: C` is a value pack and receives one tuple
+constant whose elements satisfy `C`. The pack may be empty and then receives
+`()`. Trailing explicit arguments are collected into the pack, while an
+explicit tuple argument supplies the pack directly:
+
+```ryo
+const count[...T]: usize = sizeof(T);
+const second[...N: usize]: usize = N[1];
+const text[S: []const u8]: []const u8 = S;
+
+const a = count[i32, bool];
+const b = second[10, 20];
+const c = text["Alice"];
+```
+
+Pack arguments are checked before the constant body is evaluated. A type pack
+cannot receive values, a value pack cannot receive types, and a value outside
+its bound is rejected. The pack parameter is bound as an ordinary tuple type
+or tuple constant inside the body.
 
 Postfix brackets retain their existing syntactic ambiguity. Declaration
 identity determines whether `base[...]` is indexing or generic application.

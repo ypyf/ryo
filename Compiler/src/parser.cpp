@@ -1240,12 +1240,19 @@ private:
                 report("generic constants must be declared at module scope");
                 return std::nullopt;
             }
+            bool saw_variadic_parameter = false;
             do {
                 const auto parameter_start = current();
+                const bool variadic_parameter = consume("...");
+                if (saw_variadic_parameter) {
+                    report("variadic generic parameter must be last");
+                    return std::nullopt;
+                }
                 auto parameter = take_name(true);
                 if (!parameter)
                     return std::nullopt;
                 declaration.generic_parameters.emplace_back(std::move(*parameter));
+                declaration.generic_parameter_packs.push_back(variadic_parameter);
                 std::optional<TypeExpr> constraint;
                 if (consume(":")) {
                     constraint = parse_type();
@@ -1254,7 +1261,14 @@ private:
                 }
                 declaration.parameter_constraints.emplace_back(std::move(constraint));
                 declaration.parameter_spans.emplace_back(span_from(parameter_start));
-            } while (consume(",") && !at("]"));
+                saw_variadic_parameter = variadic_parameter;
+                if (!consume(","))
+                    break;
+                if (saw_variadic_parameter && !at("]")) {
+                    report("variadic generic parameter must be last");
+                    return std::nullopt;
+                }
+            } while (!at("]"));
             if (!expect("]"))
                 return std::nullopt;
         }
@@ -1775,12 +1789,14 @@ private:
                 application->kind = Expr::Kind::Bracket;
                 application->span.begin_offset = expression->span.begin_offset;
                 application->children.push_back(std::move(expression));
-                do {
-                    auto argument = parse_generic_argument();
-                    if (!argument)
-                        return nullptr;
-                    application->generic_arguments.push_back(std::move(*argument));
-                } while (consume(",") && !at("]"));
+                if (!at("]")) {
+                    do {
+                        auto argument = parse_generic_argument();
+                        if (!argument)
+                            return nullptr;
+                        application->generic_arguments.push_back(std::move(*argument));
+                    } while (consume(",") && !at("]"));
+                }
                 if (!expect("]"))
                     return nullptr;
                 application->span.end_offset = tokens_[position_ - 1].end_offset;

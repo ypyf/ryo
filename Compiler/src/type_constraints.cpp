@@ -179,6 +179,8 @@ std::optional<bool> HIRConstantConstraint::satisfied(const HIRTypeTable &types) 
     if (target.parameter || target.kind == HIRType::Kind::Inference
         || target.kind == HIRType::Kind::Common)
         return std::nullopt;
+    if (types.is_byte_slice(*type))
+        return std::holds_alternative<std::string>(*value);
     if (const auto bits = types.float_type(*type)) {
         if (integer)
             return BigFloat::integer_is_exactly_representable(*integer, *bits);
