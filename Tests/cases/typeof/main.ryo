@@ -1,0 +1,70 @@
+import "std/testing";
+
+var x: i64 = 0;
+var calls: i32 = 0;
+
+func bump() i32 {
+    calls += 1;
+    return calls;
+}
+
+func forward_query() typeof(later()) {
+    return 2;
+}
+
+func later() i32 {
+    return 1;
+}
+
+type QueryEffect effect { run() i32; }
+
+func effectful() i32 uses [QueryEffect] {
+    return QueryEffect.run();
+}
+
+type X = typeof(x);
+type XX typeof(x);
+
+var global_copy: typeof(x) = 20;
+
+func id(x: i32) typeof(x) {
+    return i64(x);
+}
+
+func local_query(x: i32) i32 {
+    var copy: typeof(x) = x;
+    return copy;
+}
+
+func generic_query[N: usize]() typeof(N) {
+    return N;
+}
+
+func unevaluated_query() i32 {
+    var value: typeof(bump()) = 1;
+    return value;
+}
+
+func effect_query() i32 {
+    var value: typeof(effectful()) = 3;
+    return value;
+}
+
+const IsX[T]: bool = T is typeof(x);
+const Is[T]: bool = typeof(x) is T;
+const IsUsize[N: usize]: bool = typeof(N) is usize;
+
+test "typeof type queries" {
+    testing.expect_eq(20, global_copy);
+    testing.expect_eq(30, id(30));
+    testing.expect_eq(40, local_query(40));
+    testing.expect_eq(5, generic_query[5]());
+    testing.expect_eq(2, forward_query());
+    testing.expect_eq(1, unevaluated_query());
+    testing.expect_eq(3, effect_query());
+    testing.expect_eq(0, calls);
+    testing.expect(IsX[i64]);
+    testing.expect(Is[i64]);
+    testing.expect(!IsX[i32]);
+    testing.expect(IsUsize[5]);
+}

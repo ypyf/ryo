@@ -85,6 +85,7 @@ struct TypeExpr {
         Slice,
         Array,
         Tuple,
+        TypeOf,
         Never,
     } kind = Kind::Named;
     std::optional<std::string> qualifier;
@@ -93,6 +94,7 @@ struct TypeExpr {
     std::vector<GenericArgumentSyntax> generic_arguments;
     SourceSpan span;
     std::shared_ptr<Expr> array_length;
+    std::shared_ptr<Expr> queried_expression;
     bool omitted_array_length = false;
     bool read_only = false;
     bool c_variadic = false;

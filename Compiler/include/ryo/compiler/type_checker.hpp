@@ -274,6 +274,8 @@ private:
     void bind_type_syntax();
     bool binding_syntax_ = false;
     unsigned constant_context_depth_ = 0;
+    unsigned unevaluated_type_query_depth_ = 0;
+    std::unordered_set<const TypeExpr *> active_type_queries_;
     void refresh_type_syntax(const TypeExpr &syntax);
     void refresh_generic_syntax(const GenericArgumentSyntax &syntax);
     void refresh_expression_syntax(const Expr &expression);
@@ -363,6 +365,8 @@ private:
     std::optional<ConstantExpression> resolve_type_predicate(const Expr &expression,
         std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters);
     HIRType resolve_type_syntax(const TypeExpr &syntax, std::size_t file,
+        const std::unordered_map<std::string, SymbolId> &parameters);
+    HIRType resolve_typeof_expression(const Expr &expression, std::size_t file,
         const std::unordered_map<std::string, SymbolId> &parameters);
     GenericArgument resolve_generic_syntax(const GenericArgumentSyntax &syntax, std::size_t file,
         const std::unordered_map<std::string, SymbolId> &parameters);
