@@ -1,0 +1,12 @@
+const is_pointer[T]: bool = {
+    if T is *U { return true; }
+    return false;
+};
+
+test "a mismatching constructor still requires valid arguments" {
+    const result = is_pointer[[]Missing];
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "unknown type `Missing`"

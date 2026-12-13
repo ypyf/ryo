@@ -1,0 +1,9 @@
+type Box[T] struct { value: T }
+const yes[T]: bool = true;
+test "unused arguments require complete generic types" {
+    const result = yes[*Box];
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "wrong number of type arguments for `Box`"

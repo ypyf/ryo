@@ -1,0 +1,6 @@
+const yes[T]: bool = true;
+const result = yes[*Missing];
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "unknown type `Missing`"

@@ -1,0 +1,9 @@
+const yes[T]: bool = true;
+
+test "unused type arguments must resolve" {
+    const result = yes[Missing];
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "unknown type `Missing`"

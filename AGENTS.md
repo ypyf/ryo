@@ -71,7 +71,6 @@
 
 - Update `docs/syntax.md` for syntax and desugaring changes.
 - Update `docs/semantic.md` for language semantics and validity rules.
-- Update `docs/compiler-design.md` for phase responsibilities, representation invariants, and lowering rules.
 - Keep specifications, examples, and tests consistent.
 - Write concise, normative documentation with one authoritative definition for each concept.
 - Document why, not how. Focus on design rationale, architectural decisions, and trade-offs rather than implementation details.

@@ -1013,20 +1013,18 @@ std::optional<ConstantExpression> TypeChecker::resolve_type_predicate(const Expr
         report(file, "left operand of `is` must denote a type", expression.children.front()->span);
         return std::nullopt;
     }
+    const auto checkpoint = diagnostics_.size();
     const auto subject = TypeSubstitution(type_table_, effect_arguments_)
                              .apply(resolve_type_syntax(*subject_syntax, file, parameters));
-    if (subject.kind == HIRType::Kind::Named && subject.symbol == 0 && subject.parameter == 0
-        && subject.effect_declaration == 0) {
-        report(file, "left operand of `is` does not resolve to a type",
-            expression.children.front()->span);
-        return std::nullopt;
-    }
     const auto *subject_declaration = declaration_for(resolve_alias(subject));
     if (subject.effect_declaration != 0
         || (subject_declaration && subject_declaration->kind == TypeDecl::Kind::Interface)) {
         report(file, "`is` requires a concrete type operand", expression.children.front()->span);
         return std::nullopt;
     }
+    check_constant_type(subject, file);
+    if (diagnostics_.size() != checkpoint)
+        return std::nullopt;
     const auto is_dependent
         = [&](const HIRType &root, const auto &self, std::unordered_set<TypeId> &visited) -> bool {
         if (root.parameter != 0 || (root.array_length && root.array_length->dependent()))
@@ -1045,7 +1043,6 @@ std::optional<ConstantExpression> TypeChecker::resolve_type_predicate(const Expr
 
     auto captures = collect_type_captures_ ? pending_type_captures_
                                            : std::unordered_map<std::string, GenericArgument> { };
-    const auto checkpoint = diagnostics_.size();
     const auto matched = match_type_pattern(
         *expression.type_pattern, subject, file, parameters, captures, true, true);
     if (diagnostics_.size() != checkpoint)

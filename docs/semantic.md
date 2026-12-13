@@ -101,6 +101,11 @@ type is inspected. Syntax is defined in [Syntax](syntax.md#5-expressions).
 The predicate is resolved at compile time and generates no runtime type test.
 Its Boolean result may be used by ordinary expressions and control flow.
 
+The complete left operand must be a valid type in the surrounding scope,
+including every nested type argument and referent. Matching cannot turn an
+unresolved name into a capture or suppress an invalid operand on a constructor
+mismatch. Only the right-hand pattern may introduce captures.
+
 ### Type identity
 
 When the right operand contains no captures, `is` tests exact type identity
