@@ -1,0 +1,16 @@
+const select[N: usize]: usize = {
+    var value = 1.5;
+    switch value {
+        case 1.5:
+            return N;
+    }
+    return 0;
+};
+
+test "generic constant switches reject floating-point cases" {
+    var result = select[1];
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "value switch requires an integer or bool value"

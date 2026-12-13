@@ -1,0 +1,18 @@
+import "std/testing";
+
+type Choice enum { First, Second, Third }
+
+func select(choice: Choice) i32 {
+    switch choice {
+        case _:
+            return 0;
+        case Choice.First:
+            return 1;
+    }
+}
+
+test "enum switch uses the final wildcard as a fallback" {
+    testing.expect(select(Choice.First) == 1);
+    testing.expect(select(Choice.Second) == 0);
+    testing.expect(select(Choice.Third) == 0);
+}

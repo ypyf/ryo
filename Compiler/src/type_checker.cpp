@@ -433,6 +433,10 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
             }
         }
     }
+    if (expression.kind == Expr::Kind::Name)
+        if (const auto capture = pending_type_captures_.find(expression.value);
+            capture != pending_type_captures_.end() && !capture->second.is_type())
+            return capture->second.constant();
     if (expression.kind == Expr::Kind::Bracket && expression.children.size() == 1) {
         const auto &base = *expression.children.front();
         if (!(base.kind == Expr::Kind::Name && is_local_name(base.value)))
@@ -663,7 +667,7 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
             return resolve_const_binding(*binding);
         }
     }
-    const auto projection = [&](ConstantExpression base, HIRType type,
+    const auto projection = [&](ConstantExpression base, const HIRType &type,
                                 std::optional<ConstantExpression> index = std::nullopt) {
         ConstantExpression result;
         result.kind = ConstantExpression::Kind::Projection;
@@ -870,9 +874,19 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
         result.float_type = float_target;
         return result;
     }
+    if (expression.kind == Expr::Kind::TypePredicate)
+        return resolve_type_predicate(expression, file, parameters);
     if (expression.kind != Expr::Kind::Unary && expression.kind != Expr::Kind::Binary)
         return std::nullopt;
-    const auto left = operand_constant(*expression.children[0]);
+    const bool logical_or = expression.kind == Expr::Kind::Binary
+        && expression.syntax_operator == SyntaxOperator::LogicalOr && collect_type_captures_;
+    const bool logical_not = expression.kind == Expr::Kind::Unary
+        && expression.syntax_operator == SyntaxOperator::LogicalNot && collect_type_captures_;
+    auto saved_captures
+        = (logical_or || logical_not) ? std::optional { pending_type_captures_ } : std::nullopt;
+    auto left = operand_constant(*expression.children[0]);
+    if (saved_captures)
+        pending_type_captures_ = *saved_captures;
     if (!left)
         return std::nullopt;
     if (expression.kind == Expr::Kind::Unary) {
@@ -905,6 +919,8 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
         }
     }
     auto right = operand_constant(*expression.children[1]);
+    if (saved_captures)
+        pending_type_captures_ = std::move(*saved_captures);
     if (!right)
         return std::nullopt;
     auto a = *left;
@@ -987,6 +1003,58 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
     return result;
 }
 
+std::optional<ConstantExpression> TypeChecker::resolve_type_predicate(const Expr &expression,
+    std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters)
+{
+    if (expression.children.size() != 1 || !expression.type_pattern)
+        return std::nullopt;
+    const auto subject_syntax = type_from_syntax(*expression.children.front());
+    if (!subject_syntax) {
+        report(file, "left operand of `is` must denote a type", expression.children.front()->span);
+        return std::nullopt;
+    }
+    const auto subject = TypeSubstitution(type_table_, effect_arguments_)
+                             .apply(resolve_type_syntax(*subject_syntax, file, parameters));
+    if (subject.kind == HIRType::Kind::Named && subject.symbol == 0 && subject.parameter == 0
+        && subject.effect_declaration == 0) {
+        report(file, "left operand of `is` does not resolve to a type",
+            expression.children.front()->span);
+        return std::nullopt;
+    }
+    const auto *subject_declaration = declaration_for(resolve_alias(subject));
+    if (subject.effect_declaration != 0
+        || (subject_declaration && subject_declaration->kind == TypeDecl::Kind::Interface)) {
+        report(file, "`is` requires a concrete type operand", expression.children.front()->span);
+        return std::nullopt;
+    }
+    const auto is_dependent
+        = [&](const HIRType &root, const auto &self, std::unordered_set<TypeId> &visited) -> bool {
+        if (root.parameter != 0 || (root.array_length && root.array_length->dependent()))
+            return true;
+        return std::ranges::any_of(root.arguments, [&](const GenericArgument &argument) {
+            if (!argument.is_type())
+                return argument.constant().dependent();
+            if (!visited.insert(argument.type_id()).second)
+                return false;
+            return self(type_table_.records[argument.type_id()], self, visited);
+        });
+    };
+    std::unordered_set<TypeId> visited;
+    if (!executing_constant_ && is_dependent(subject, is_dependent, visited))
+        return std::nullopt;
+
+    auto captures = collect_type_captures_ ? pending_type_captures_
+                                           : std::unordered_map<std::string, GenericArgument> { };
+    const auto checkpoint = diagnostics_.size();
+    const auto matched = match_type_pattern(
+        *expression.type_pattern, subject, file, parameters, captures, true, true);
+    if (diagnostics_.size() != checkpoint)
+        return std::nullopt;
+    if (collect_type_captures_ && matched)
+        pending_type_captures_ = std::move(captures);
+    return ConstantExpression::boolean_value(matched);
+}
+
 HIRType TypeChecker::resolve_type_syntax(const TypeExpr &syntax, std::size_t file,
     const std::unordered_map<std::string, SymbolId> &parameters)
 {
@@ -1032,6 +1100,13 @@ HIRType TypeChecker::resolve_type_syntax(const TypeExpr &syntax, std::size_t fil
         return type;
     }
     type.name = syntax.qualifier ? *syntax.qualifier + "." + syntax.name : syntax.name;
+    if (syntax.kind == TypeExpr::Kind::Named && !syntax.qualifier) {
+        if (const auto *captured = type_capture(syntax.name)) {
+            if (!syntax.generic_arguments.empty())
+                report(file, "a captured type cannot take generic arguments", syntax.span);
+            return *captured;
+        }
+    }
     if (!syntax.qualifier && syntax.name == "void") {
         type.kind = HIRType::Kind::Void;
         if (!syntax.generic_arguments.empty())
@@ -1084,6 +1159,180 @@ HIRType TypeChecker::resolve_type_syntax(const TypeExpr &syntax, std::size_t fil
     if (constant_depth_ && !binding_syntax_)
         type = TypeSubstitution(type_table_, effect_arguments_).apply(type);
     return type;
+}
+
+const HIRType *TypeChecker::type_capture(std::string_view name) const
+{
+    if (const auto found = pending_type_captures_.find(std::string(name));
+        found != pending_type_captures_.end() && found->second.is_type())
+        return &type_table_.records[found->second.type_id()];
+    for (auto scope = type_capture_scopes_.rbegin(); scope != type_capture_scopes_.rend(); ++scope)
+        if (const auto found = scope->find(std::string(name)); found != scope->end())
+            return &found->second;
+    return nullptr;
+}
+
+bool TypeChecker::match_type_pattern(const TypeExpr &pattern, const HIRType &candidate,
+    std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters,
+    std::unordered_map<std::string, GenericArgument> &captures, bool capture_position,
+    bool outermost)
+{
+    const auto actual_id = type_table_.intern(resolve_alias(candidate));
+    const auto &actual = type_table_.records[actual_id];
+    const auto match_capture = [&](std::string_view name, GenericArgument value) {
+        if (const auto found = captures.find(std::string(name)); found != captures.end())
+            return found->second == value;
+        captures.emplace(std::string(name), std::move(value));
+        return true;
+    };
+    const auto known_type_name = [&](const TypeExpr &syntax) {
+        return syntax.qualifier || parameters.contains(syntax.name)
+            || lookup_type(syntax, file) != nullptr
+            || effects_.contains(syntax_symbol(syntax, file));
+    };
+    if (pattern.kind == TypeExpr::Kind::Named && known_type_name(pattern)) {
+        auto base_syntax = pattern;
+        base_syntax.generic_arguments.clear();
+        const auto referenced = resolve_type_syntax(base_syntax, file, parameters);
+        const auto *declaration = declaration_for(resolve_alias(referenced));
+        if (referenced.effect_declaration != 0
+            || (declaration && declaration->kind == TypeDecl::Kind::Interface)) {
+            report(file, "`is` pattern must denote a concrete type", pattern.span);
+            return false;
+        }
+    }
+    if (pattern.kind == TypeExpr::Kind::Named && !pattern.qualifier
+        && pattern.generic_arguments.empty()) {
+        if (const auto found = captures.find(pattern.name); found != captures.end())
+            return found->second.is_type()
+                && type_table_.equivalent(found->second.type_id(), actual_id);
+        if (const auto *existing = type_capture(pattern.name))
+            return type_table_.equivalent(type_table_.intern(*existing), actual_id);
+        if (!known_type_name(pattern) && capture_position && !outermost) {
+            if (local_binding(pattern.name)) {
+                report(file, "a value binding cannot be captured as a type", pattern.span);
+                return false;
+            }
+            return match_capture(pattern.name, GenericArgument { actual_id });
+        }
+    }
+
+    if (pattern.kind == TypeExpr::Kind::Named && !pattern.generic_arguments.empty()) {
+        auto base_syntax = pattern;
+        base_syntax.generic_arguments.clear();
+        const auto base = resolve_type_syntax(base_syntax, file, parameters);
+        const auto base_id = type_table_.intern(resolve_alias(base));
+        const auto &canonical_base = type_table_.records[base_id];
+        if (actual.kind != canonical_base.kind || actual.symbol != canonical_base.symbol
+            || actual.effect_declaration != canonical_base.effect_declaration
+            || actual.arguments.size() != pattern.generic_arguments.size())
+            return false;
+        for (std::size_t index = 0; index < pattern.generic_arguments.size(); ++index) {
+            const auto &written = pattern.generic_arguments[index];
+            const auto &given = actual.arguments[index];
+            if (given.is_type()) {
+                if (!written.type
+                    || !match_type_pattern(*written.type, type_table_.records[given.type_id()],
+                        file, parameters, captures, true))
+                    return false;
+            } else if (written.expression) {
+                const auto &expression = *written.expression;
+                if (expression.kind == Expr::Kind::Name && !parameters.contains(expression.value)
+                    && !local_binding(expression.value) && !lookup_constant_binding(expression)) {
+                    if (!match_capture(expression.value, GenericArgument { given.constant() }))
+                        return false;
+                } else {
+                    if (expression.kind == Expr::Kind::Name)
+                        if (const auto *local = local_binding(expression.value);
+                            local && !local->constant) {
+                            report(file, "a mutable local cannot determine a type pattern",
+                                expression.span);
+                            return false;
+                        }
+                    const auto saved_execution = std::exchange(executing_constant_, false);
+                    const auto checkpoint = diagnostics_.size();
+                    const auto expected = resolve_constant_syntax(expression, file, parameters);
+                    executing_constant_ = saved_execution;
+                    if (!expected && diagnostics_.size() == checkpoint)
+                        report(file, "generic constant pattern requires a constant expression",
+                            expression.span);
+                    if (!expected || *expected != given.constant())
+                        return false;
+                }
+            } else
+                return false;
+        }
+        return true;
+    }
+
+    if (pattern.kind == TypeExpr::Kind::Array) {
+        if (actual.kind != HIRType::Kind::Array || !actual.array_length || !pattern.array_length
+            || actual.arguments.size() != 1 || !pattern.element)
+            return false;
+        bool length_matches = false;
+        const auto &length = *pattern.array_length;
+        if (length.kind == Expr::Kind::Name && !parameters.contains(length.value)
+            && !local_binding(length.value) && !lookup_constant_binding(length)) {
+            auto value = *actual.array_length;
+            if (auto converted = convert_constant_value(std::move(value),
+                    builtin_type(
+                        types_.at(SymbolKey { core_module, "usize" }).declaration, "usize"),
+                    length.span))
+                length_matches = match_capture(length.value, GenericArgument { *converted });
+        } else {
+            if (length.kind == Expr::Kind::Name)
+                if (const auto *local = local_binding(length.value); local && !local->constant) {
+                    report(file, "a mutable local cannot determine a type pattern", length.span);
+                    return false;
+                }
+            const auto saved_execution = std::exchange(executing_constant_, false);
+            const auto checkpoint = diagnostics_.size();
+            const auto expected = resolve_constant_syntax(length, file, parameters);
+            executing_constant_ = saved_execution;
+            if (!expected && diagnostics_.size() == checkpoint)
+                report(file, "array length pattern requires a constant expression", length.span);
+            const auto a = expected ? evaluate(*expected) : std::nullopt;
+            const auto b = evaluate(*actual.array_length);
+            length_matches = a && b && *a == *b;
+        }
+        return length_matches
+            && match_type_pattern(*pattern.element,
+                type_table_.records[actual.arguments.front().type_id()], file, parameters, captures,
+                true);
+    }
+    if (pattern.kind == TypeExpr::Kind::Pointer || pattern.kind == TypeExpr::Kind::Slice) {
+        const auto kind = pattern.kind == TypeExpr::Kind::Pointer ? HIRType::Kind::Pointer
+                                                                  : HIRType::Kind::Slice;
+        return actual.kind == kind && actual.read_only == pattern.read_only
+            && actual.arguments.size() == 1 && pattern.element
+            && match_type_pattern(*pattern.element,
+                type_table_.records[actual.arguments.front().type_id()], file, parameters, captures,
+                true);
+    }
+    if (pattern.kind == TypeExpr::Kind::Tuple) {
+        if (actual.kind != HIRType::Kind::Tuple
+            || actual.arguments.size() != pattern.generic_arguments.size())
+            return false;
+        for (std::size_t index = 0; index < pattern.generic_arguments.size(); ++index) {
+            const auto &component = pattern.generic_arguments[index].type;
+            if (!component || !actual.arguments[index].is_type()
+                || !match_type_pattern(*component,
+                    type_table_.records[actual.arguments[index].type_id()], file, parameters,
+                    captures, true))
+                return false;
+        }
+        return true;
+    }
+    if (pattern.kind == TypeExpr::Kind::CFunction) {
+        const auto expected = resolve_type_syntax(pattern, file, parameters);
+        return type_table_.equivalent(type_table_.intern(expected), actual_id);
+    }
+    if (pattern.kind == TypeExpr::Kind::Named && !known_type_name(pattern) && outermost) {
+        report(file, "unknown type in `is` pattern", pattern.span);
+        return false;
+    }
+    const auto expected = resolve_type_syntax(pattern, file, parameters);
+    return type_table_.equivalent(type_table_.intern(expected), actual_id);
 }
 
 GenericArgument TypeChecker::resolve_generic_syntax(const GenericArgumentSyntax &syntax,
@@ -1741,8 +1990,10 @@ void TypeChecker::bind_type_syntax()
                 for (const auto &body : node.else_body)
                     self(*body, self, expression);
                 for (const auto &clause : node.cases) {
-                    if (clause.pattern.enum_type.has_value())
-                        bind(*clause.pattern.enum_type, bind);
+                    if (clause.pattern && clause.pattern->enum_type)
+                        bind(*clause.pattern->enum_type, bind);
+                    if (clause.value)
+                        expression(*clause.value, expression, self);
                     for (const auto &body : clause.body)
                         self(*body, self, expression);
                 }
@@ -4097,8 +4348,8 @@ void TypeChecker::check_statement(const Stmt &statement)
     if (statement.pattern && statement.pattern->enum_type.has_value())
         refresh_type_syntax(*statement.pattern->enum_type);
     for (const auto &clause : statement.cases)
-        if (clause.pattern.enum_type.has_value())
-            refresh_type_syntax(*clause.pattern.enum_type);
+        if (clause.pattern && clause.pattern->enum_type)
+            refresh_type_syntax(*clause.pattern->enum_type);
     switch (statement.kind) {
     case Stmt::Kind::Declaration: {
         const auto &declaration = *statement.declaration;
@@ -4238,16 +4489,27 @@ void TypeChecker::check_statement(const Stmt &statement)
     case Stmt::Kind::If:
         return statement.else_body.empty() || block_can_fall_through(statement.body)
             || block_can_fall_through(statement.else_body);
-    case Stmt::Kind::Switch:
+    case Stmt::Kind::Switch: {
         if (statement.cases.empty()) {
             return true;
         }
+        if (!statement.expression)
+            return true;
+        const auto found = facts_.expression_types.find(statement.expression.get());
+        if (found == facts_.expression_types.end())
+            return true;
+        const bool enum_switch = find_enum(type_table_.records[found->second]) != nullptr;
+        const bool has_default = std::ranges::any_of(
+            statement.cases, [](const SwitchCase &clause) { return clause.wildcard; });
+        if (!enum_switch && !has_default)
+            return true;
         for (const auto &clause : statement.cases) {
             if (block_can_fall_through(clause.body)) {
                 return true;
             }
         }
         return false;
+    }
     case Stmt::Kind::Block:
         return block_can_fall_through(statement.body);
     case Stmt::Kind::Defer:
@@ -4450,16 +4712,73 @@ void TypeChecker::check_switch(const Stmt &statement)
     }
     const auto *enum_type = find_enum(*inspected);
     if (enum_type == nullptr) {
-        report(current_file_, "switch expression must have an enum type");
+        const auto resolved = resolve_alias(*inspected);
+        if (type_table_.float_type(type_table_.intern(resolved))) {
+            report(current_file_, "value switch requires an integer or bool value",
+                statement.expression->span);
+            return;
+        }
+        std::vector<std::pair<ConstantExpression, SourceSpan>> seen;
+        bool has_default = false;
+        for (std::size_t index = 0; index < statement.cases.size(); ++index) {
+            const auto &clause = statement.cases[index];
+            if (clause.wildcard) {
+                if (has_default)
+                    report(current_file_, "duplicate switch default case", statement.span);
+                has_default = true;
+                check_block(clause.body, true);
+                continue;
+            }
+            if (!clause.value) {
+                report(current_file_, "value switch case must be a constant expression",
+                    clause.pattern ? clause.pattern->span : statement.span);
+                continue;
+            }
+            const auto value = check_switch_case_value(*clause.value, *inspected);
+            if (!value)
+                continue;
+            bool duplicate = false;
+            for (const auto &[previous, previous_span] : seen) {
+                if (value->identity() == previous.identity()) {
+                    report(current_file_, "duplicate switch case value", clause.value->span);
+                    duplicate = true;
+                    break;
+                }
+                if (value->dependent() || previous.dependent())
+                    require_constant({ HIRConstantConstraint::Kind::NotEqual, *value, previous,
+                        std::nullopt, { previous_span, clause.value->span } });
+            }
+            if (duplicate)
+                continue;
+            seen.emplace_back(*value, clause.value->span);
+            facts_.switch_case_values.insert_or_assign(&clause, *value);
+            check_block(clause.body, true);
+        }
         return;
     }
     std::unordered_set<std::string> seen;
-    for (const auto &clause : statement.cases) {
-        const auto info = check_enum_pattern(clause.pattern, *inspected, *enum_type, "switch case");
+    bool has_default = false;
+    for (std::size_t index = 0; index < statement.cases.size(); ++index) {
+        const auto &clause = statement.cases[index];
+        if (clause.wildcard) {
+            if (has_default)
+                report(current_file_, "duplicate switch default case", statement.span);
+            has_default = true;
+            check_block(clause.body, true);
+            continue;
+        }
+        if (!clause.pattern) {
+            report(current_file_, "enum switch case must be an enum pattern",
+                clause.value ? clause.value->span : statement.span);
+            continue;
+        }
+        const auto info
+            = check_enum_pattern(*clause.pattern, *inspected, *enum_type, "switch case");
         if (!info.has_value())
             continue;
         if (!seen.insert(info->variant->name).second) {
-            report(current_file_, "duplicate switch case `" + info->variant->name + "`");
+            report(current_file_, "duplicate switch case `" + info->variant->name + "`",
+                clause.pattern->span);
             continue;
         }
         scopes_.emplace_back();
@@ -4468,9 +4787,54 @@ void TypeChecker::check_switch(const Stmt &statement)
         check_block(clause.body, false);
         scopes_.pop_back();
     }
-    if (seen.size() != enum_type->variants.size()) {
+    if (!has_default && seen.size() != enum_type->variants.size()) {
         report(current_file_, "switch must cover every enum variant exactly once");
     }
+}
+
+std::optional<ConstantExpression> TypeChecker::check_switch_case_value(
+    const Expr &expression, const HIRType &switch_type)
+{
+    const auto type = resolve_alias(switch_type);
+    const auto integer = constant_integer_type(type);
+    const bool boolean = constant_primitive(type) == bool_type_;
+    if (!integer && !boolean) {
+        report(current_file_, "value switch requires an integer or bool value", expression.span);
+        return std::nullopt;
+    }
+    auto value = expression_constant(expression);
+    if (!value) {
+        report(current_file_, "switch case must be a constant expression", expression.span);
+        return std::nullopt;
+    }
+    if (!constant_matches_type(*value, type)) {
+        report_type_mismatch(
+            current_file_, "switch case", type, constant_type(*value), expression.span);
+        return std::nullopt;
+    }
+    if (value->dependent()) {
+        if (integer) {
+            if (value->integer_type && !value->integer_type->converts_to(*integer)) {
+                report(current_file_, "switch case cannot be converted to the switch type",
+                    expression.span);
+                return std::nullopt;
+            }
+            if (!value->integer_type || value->integer_type != integer) {
+                value = ConstantExpression::unary(ScalarOperator::None, std::move(*value));
+                value->kind = ConstantExpression::Kind::Contextual;
+                value->integer_type = integer;
+                value->typed = true;
+            }
+        } else if (boolean && value->category() != ConstantExpression::Category::Boolean) {
+            report_type_mismatch(
+                current_file_, "switch case", type, constant_type(*value), expression.span);
+            return std::nullopt;
+        }
+        require_constant({ HIRConstantConstraint::Kind::Defined, *value, std::nullopt, std::nullopt,
+            { expression.span } });
+        return value;
+    }
+    return convert_constant_value(std::move(*value), type, expression.span);
 }
 
 class TypeChecker::ExpressionConstraints {
@@ -5226,6 +5590,9 @@ private:
             }
             break;
         }
+        case Expr::Kind::TypePredicate:
+            equal(from_type(checker_.builtin_type(checker_.bool_type_, checker_.bool_type_->name)));
+            break;
         case Expr::Kind::Bracket: {
             const auto base = collect(*expression.children.front());
             if (expression.generic_arguments.size() == 1
@@ -6106,6 +6473,9 @@ std::optional<HIRType> TypeChecker::check_expression(
                 == ScalarOperatorKind::Equality) {
             resolve_equality(expression);
         }
+        break;
+    case Expr::Kind::TypePredicate:
+        report(current_file_, "type predicate requires concrete type arguments", expression.span);
         break;
     case Expr::Kind::Call:
         result = infer_call(expression, expected);
@@ -8852,6 +9222,8 @@ void TypeChecker::require_constant(HIRConstantConstraint constraint)
             report(span.file_index,
                 constraint.kind == HIRConstantConstraint::Kind::Equal
                     ? "constant arguments or array lengths do not match"
+                    : constraint.kind == HIRConstantConstraint::Kind::NotEqual
+                    ? "duplicate switch case value"
                     : constraint.kind == HIRConstantConstraint::Kind::Representable
                     ? "generic constant argument is out of range or has the wrong kind"
                     : "constant expression is invalid",

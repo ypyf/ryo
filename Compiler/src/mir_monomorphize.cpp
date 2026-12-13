@@ -101,7 +101,10 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
         for (const auto &constraint : instance.constant_constraints.entries()) {
             if (constraint.satisfied(program.types) != std::optional<bool> { true }) {
                 diagnostics.push_back({ caller, std::nullopt, constraint.origins.front(),
-                    "constant obligation is not satisfied in `" + display + "`",
+                    constraint.kind == HIRConstantConstraint::Kind::NotEqual
+                        ? "duplicate switch case value after generic substitution in `" + display
+                            + "`"
+                        : "constant obligation is not satisfied in `" + display + "`",
                     { constraint.origins.begin() + 1, constraint.origins.end() } });
                 return std::nullopt;
             }

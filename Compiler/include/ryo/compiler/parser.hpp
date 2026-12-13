@@ -49,6 +49,7 @@ enum class SyntaxOperator {
     LessEqual,
     Greater,
     GreaterEqual,
+    TypeIs,
     LogicalAnd,
     LogicalOr,
     Assign,
@@ -112,6 +113,7 @@ struct Expr {
         StructLiteral,
         Unary,
         Binary,
+        TypePredicate,
         Call,
         TypeConstructor,
         Handle,
@@ -126,6 +128,7 @@ struct Expr {
     std::vector<std::string> names;
     std::vector<GenericArgumentSyntax> generic_arguments;
     std::optional<TypeExpr> type_expression;
+    std::optional<TypeExpr> type_pattern;
     std::vector<std::shared_ptr<Expr>> children;
     std::vector<std::shared_ptr<Stmt>> body;
     std::vector<std::shared_ptr<Expr>> handlers;
@@ -152,7 +155,9 @@ struct EnumPattern {
 };
 
 struct SwitchCase {
-    EnumPattern pattern;
+    std::optional<EnumPattern> pattern;
+    ExprPtr value;
+    bool wildcard = false;
     std::vector<StmtPtr> body;
 };
 

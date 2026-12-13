@@ -314,6 +314,16 @@ private:
         std::optional<ConstantExpression> value;
         TypeId type;
     };
+    std::vector<std::unordered_map<std::string, HIRType>> type_capture_scopes_;
+    std::unordered_map<std::string, GenericArgument> pending_type_captures_;
+    bool collect_type_captures_ = false;
+    [[nodiscard]] const HIRType *type_capture(std::string_view name) const;
+    bool match_type_pattern(const TypeExpr &pattern, const HIRType &candidate, std::size_t file,
+        const std::unordered_map<std::string, SymbolId> &parameters,
+        std::unordered_map<std::string, GenericArgument> &captures, bool capture_position,
+        bool outermost = false);
+    [[nodiscard]] std::optional<ConstantExpression> check_switch_case_value(
+        const Expr &expression, const HIRType &switch_type);
     std::vector<std::unordered_map<std::string, ConstantFrameBinding>> constant_frames_;
     bool executing_constant_ = false;
     std::size_t constant_depth_ = 0;
@@ -341,10 +351,13 @@ private:
     ConstantExpression specialize_constant_application(const ConstantExpression &application);
     std::optional<ConstantExpression> execute_constant_expression(const Expr &expression);
     std::optional<ConstantExpression> execute_constant_block(const std::vector<StmtPtr> &body);
+    std::optional<ConstantExpression> execute_constant_switch(const Stmt &statement);
 
     std::optional<ConstantExpression> resolve_constant_syntax(const Expr &expression,
         std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters,
         bool type_query = true);
+    std::optional<ConstantExpression> resolve_type_predicate(const Expr &expression,
+        std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters);
     HIRType resolve_type_syntax(const TypeExpr &syntax, std::size_t file,
         const std::unordered_map<std::string, SymbolId> &parameters);
     GenericArgument resolve_generic_syntax(const GenericArgumentSyntax &syntax, std::size_t file,

@@ -110,7 +110,7 @@ Reserved keywords are:
 
 ```text
 import as from private type struct enum interface instance for effect func if else while break continue switch case test
-return var true false nil mut const control with resume uses Self extern defer noreturn void unknown
+return var true false nil mut const control with resume uses Self extern defer noreturn void unknown is
 ```
 
 `export` is a contextual declaration marker, not a reserved lexer keyword.
@@ -369,8 +369,8 @@ function_type_parameter ::= type_parameter | "..." identifier
 ```
 
 Omitting a callable result type means `()`; a function body may reach its end
-normally with that result. An explicit empty-tuple result is written `: ()`.
-`: noreturn` specifies the built-in `Never` result type. `noreturn` may appear only in callable
+normally with that result. An explicit empty-tuple result is written `()`.
+`noreturn` specifies the built-in `Never` result type. `noreturn` may appear only in callable
 return type positions and cannot be used as a general-purpose type name. A
 `control` implementation has no operation result annotation and cannot use
 `noreturn`.
@@ -562,10 +562,11 @@ if_stmt            ::= "if" expression [ "case" enum_pattern ] block
 while_stmt         ::= "while" expression block
 return_stmt        ::= "return" [ expression ]
 switch_stmt        ::= "switch" expression "{" { case_clause } "}"
-case_clause        ::= "case" enum_pattern ":" { statement }
+case_clause        ::= "case" ( "_" | enum_pattern | expression ) ":" { statement }
 enum_pattern       ::= enum_variant_ref
                         [ "(" ( identifier | "_" ) ")" ]
 enum_variant_ref   ::= named_type "." identifier | identifier
+type_pattern       ::= type_expr
 ```
 
 A standalone block introduces a lexical scope and ends at its closing `}`.
@@ -574,10 +575,17 @@ resolution and type checking establish whether that expression denotes an
 executable call. Deferred calls are primitive statements, with registration
 and scope-exit semantics defined in [Defer](defer.md).
 
-The grammar has no `default` case or fallthrough statement. Patterns are not
-general expressions.
+The grammar has no `default` keyword or fallthrough statement. `_` is the
+optional default case. Patterns are not general expressions. A switch
+dispatches on an enum value, integer, or Boolean value; a value case is a
+constant expression. Case expressions and enum
+patterns share some spellings, so the scrutinee type determines which form is
+checked. Type patterns are available through `is`, not as switch cases.
 Within an enum payload pattern, `_` denotes the ignore pattern; every other
 identifier denotes a payload binding.
+Switch selection and case validity are defined in
+[Compile-time type predicates](semantic.md#compile-time-type-predicates) and
+[Generic Constants](generic-constants.md#specialization-and-selected-branches).
 
 `const name = expression;` or `const name: Type = expression;` declares a
 compile-time value binding at module level or in a statement block. The initializer is required. Binding,
@@ -625,6 +633,9 @@ bitwise_xor      ::= bitwise_and { "^" bitwise_and }
 bitwise_and      ::= equality { "&" equality }
 equality         ::= comparison { ( "==" | "!=" ) comparison }
 comparison       ::= shift { ( "<" | "<=" | ">" | ">=" ) shift }
+                   | type_predicate
+type_predicate   ::= type_expr "is" type_pattern
+type_pattern     ::= type_expr
 shift            ::= additive { ( "<<" | ">>" ) additive }
 additive         ::= multiplicative { ( "+" | "-" ) multiplicative }
 multiplicative   ::= unary { ( "*" | "/" | "%" ) unary }
@@ -696,6 +707,12 @@ operators, multiplication and division, addition and subtraction, shifts,
 relational comparison, equality comparison, bitwise `&`, bitwise `^`, bitwise
 `|`, `&&`, and `||`. Operators at the same precedence associate left-to-right.
 Unary operators associate right-to-left.
+`is` occupies the relational-comparison level but does not chain. Its left
+operand is type syntax, and its right operand is type-pattern syntax, not a
+value expression. Use `!(T is u8)` to negate a predicate. Thus
+`T is u8 || T is u64` combines two predicates, while `T is U is V` is invalid.
+Type patterns reuse type syntax; capture positions, name lookup, and binding
+scope are defined in [Compile-time type predicates](semantic.md#compile-time-type-predicates).
 `==` and `!=` retain this grammar when using the standard `Eq` protocol. Their
 checked call expansion and operand evaluation rules are defined in
 [Equality Protocol](equality.md); no operator-declaration syntax is introduced.

@@ -46,7 +46,7 @@ private:
 };
 
 struct HIRConstantConstraint {
-    enum class Kind { Equal, Representable, Boolean, Defined } kind = Kind::Defined;
+    enum class Kind { Equal, NotEqual, Representable, Boolean, Defined } kind = Kind::Defined;
     ConstantExpression left;
     std::optional<ConstantExpression> right;
     std::optional<TypeId> type;

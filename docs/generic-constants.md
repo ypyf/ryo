@@ -124,10 +124,38 @@ checked and need not name existing members or contain type-correct expressions.
 
 Each reached condition or scrutinee is checked before it is evaluated. Its
 value selects the branch whose body is checked and executed. `switch` and
-`if case` retain the existing enum-pattern and control-flow rules: dispatch
-patterns must be valid for the concrete scrutinee, and existing exhaustiveness
-requirements still apply. Only the selected arm's statements are checked.
-Pattern bindings exist only in their matching branch.
+`if case` use enum patterns for enum values; a `switch` may use one `_` case as
+a fallback wherever it appears. Explicit matching cases take precedence.
+Without a fallback, enum switches remain exhaustive. Only the selected arm's
+statements are checked. Pattern bindings exist only in their matching branch.
+
+[Type predicates](semantic.md#compile-time-type-predicates) can select a branch
+by type identity or structure. Successful structural matches provide scoped
+type and constant bindings for the selected computation.
+
+```ryo
+const is_integer[T]: bool = {
+    return T is i8 || T is i16 || T is i32 || T is i64 || T is isize
+        || T is u8 || T is u16 || T is u32 || T is u64 || T is usize;
+};
+
+const capacity[T]: usize = {
+    if T is u8 {
+        return 128;
+    } else if T is u64 {
+        return 16;
+    }
+    return 64;
+};
+
+const check = is_integer[i32]; // true
+const byte_capacity = capacity[u8]; // 128
+```
+
+Type-pattern `if` conditions are resolved after generic argument substitution.
+Their selected body is checked with the successful pattern's captures in scope.
+`switch` dispatches on values or enum variants and does not accept type patterns;
+use `if T is Pattern` for type-dependent computation.
 
 ```ryo
 const guarded[N: usize]: usize = {

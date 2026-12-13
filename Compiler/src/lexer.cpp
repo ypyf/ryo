@@ -159,6 +159,7 @@ struct CharacterValue {
         "noreturn",
         "void",
         "unknown",
+        "is",
         "defer",
         "const",
         "var",

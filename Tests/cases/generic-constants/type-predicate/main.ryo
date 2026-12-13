@@ -1,0 +1,86 @@
+import "std/testing";
+
+type UserId = u64;
+type AccountId = UserId;
+type DistinctId u64;
+
+const alias_matches = AccountId is u64;
+const aliases_match = UserId is AccountId;
+const newtype_matches = DistinctId is u64;
+
+const is_integer[T]: bool = {
+    return T is i8 || T is i16 || T is i32 || T is i64 || T is isize
+        || T is u8 || T is u16 || T is u32 || T is u64 || T is usize;
+};
+
+const array_info[T]: usize = {
+    if T is [N]U && U is u8 {
+        const length = N;
+        var bytes: [length]U;
+        return length + sizeof(U);
+    }
+    return 0;
+};
+
+const nested[T]: usize = {
+    if T is [N]U {
+        if U is u16 {
+            return N + sizeof(U);
+        }
+    }
+    return 0;
+};
+
+test "compile-time type predicates" {
+    testing.expect(alias_matches);
+    testing.expect(aliases_match);
+    testing.expect(!newtype_matches);
+    testing.expect(is_integer[i32]);
+    testing.expect(!is_integer[f32]);
+    testing.expect(array_info[[4]u8] == 5);
+    testing.expect(array_info[[4]u16] == 0);
+    testing.expect(nested[[3]u16] == 5);
+    testing.expect(nested[[3]u8] == 0);
+}
+
+const switch_info[T]: usize = {
+    if T is [N]U {
+        return N + sizeof(U);
+    }
+    return sizeof(T);
+};
+
+test "generic constant type predicate selects its matching branch" {
+    testing.expect(switch_info[[5]u8] == 6);
+    testing.expect(switch_info[u32] == 4);
+}
+
+const array_identity[T]: bool = T is [4]u8;
+const tuple_pattern[T]: bool = T is (U, U);
+
+test "constant expression type identity and structural matching" {
+    testing.expect(i32 is i32);
+    testing.expect(!(i32 is u32));
+    testing.expect(array_identity[[4]u8]);
+    testing.expect(!array_identity[[5]u8]);
+    testing.expect(tuple_pattern[(u8, u8)]);
+    testing.expect(!tuple_pattern[(u8, u16)]);
+}
+
+const direct_type_predicate[T]: usize = {
+    if T is i32 { return 1; }
+    return 2;
+};
+
+test "type predicate accepts concrete type expressions" {
+    testing.expect(direct_type_predicate[i32] == 1);
+}
+
+func concrete_type_predicate() bool {
+    if i32 is i32 { return true; }
+    return false;
+}
+
+test "concrete type predicates are ordinary constant Boolean expressions" {
+    testing.expect(concrete_type_predicate());
+}
