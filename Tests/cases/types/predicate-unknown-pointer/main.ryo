@@ -1,0 +1,7 @@
+test "type predicates validate the pointee before capture" {
+    const result = *Missing is *U;
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "unknown type `Missing`"

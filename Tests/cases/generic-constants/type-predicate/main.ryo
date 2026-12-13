@@ -84,3 +84,39 @@ func concrete_type_predicate() bool {
 test "concrete type predicates are ordinary constant Boolean expressions" {
     testing.expect(concrete_type_predicate());
 }
+
+const is_pointer[T]: bool = {
+    if T is *U { return true; }
+    return false;
+};
+const accepts_type[T]: bool = true;
+const pointee_is_pointer[T]: bool = {
+    if T is *U { return is_pointer[U]; }
+    return false;
+};
+const forwarded_pointer[T]: bool = is_pointer[*T];
+func pointer_of[T](value: T) bool { return forwarded_pointer[T]; }
+type Opaque unknown;
+type PointerAlias = *u32;
+
+test "valid type arguments retain identity and capture scope" {
+    testing.expect(is_pointer[*i32]);
+    testing.expect(is_pointer[PointerAlias]);
+    testing.expect(is_pointer[*void]);
+    testing.expect(is_pointer[*Opaque]);
+    testing.expect(!is_pointer[[]i32]);
+    testing.expect(pointee_is_pointer[**i32]);
+    testing.expect(!pointee_is_pointer[*i32]);
+    testing.expect(pointer_of(1));
+    testing.expect(accepts_type[(*i32, [2][]u8)]);
+    testing.expect(*Opaque is *U);
+}
+
+const selected_type[B: bool]: bool = {
+    if B { return is_pointer[*u8]; }
+    return is_pointer[*Missing];
+};
+
+test "discarded generic constant branches do not validate their applications" {
+    testing.expect(selected_type[true]);
+}

@@ -1,0 +1,8 @@
+type Box[T] struct { value: T }
+test "type predicates require complete generic types" {
+    const result = *Box is *U;
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "wrong number of type arguments for `Box`"

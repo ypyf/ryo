@@ -83,6 +83,20 @@ and resource accounting. The source-level rules for generic constants and
 constant expressions are specified in [Generic Constants](generic-constants.md)
 and [Constants](constants.md).
 
+The module-level declaration boundary keeps specialization independent of an
+enclosing execution frame. Local declarations with access to enclosing generic
+parameters would require an implicit environment: those parameters would have
+to accompany deferred applications and participate in instance identity, cache
+lookup, and cycle detection. Access to ordinary local bindings would also need
+separate rules distinguishing constants from mutable frame state; evaluation
+at compile time does not itself make that state a constant expression.
+
+Ryo avoids that additional environment model. Module-level helpers with explicit
+generic arguments provide the same computations, with visible dependencies and
+no captured frame. Local declarations would primarily improve scope and code
+organization; that benefit does not justify the added binding and specialization
+contracts. This is a language design boundary, not a parsing limitation.
+
 Symbolic applications retain declaration identity, complete arguments, and a
 result contract until concrete preparation can discharge their obligations.
 Concrete preparation requests values from the semantic service and materializes

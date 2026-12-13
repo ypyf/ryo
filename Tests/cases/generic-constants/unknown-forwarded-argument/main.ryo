@@ -1,0 +1,9 @@
+const yes[T]: bool = true;
+func forwarded[A](value: A) bool { return yes[(A, *Missing)]; }
+test "symbolic applications validate every argument component" {
+    forwarded(1);
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "unknown type `Missing`"

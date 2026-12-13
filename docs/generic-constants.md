@@ -27,8 +27,10 @@ Declaration syntax is defined in [Syntax](syntax.md#34-generic-constants).
 
 Generic constants may be declared only at module level. Ordinary visibility,
 imports, name collisions, and declaration identity apply. Forward references,
-self-recursion, and mutual recursion are supported. Local generic declarations
-and captures are not permitted.
+self-recursion, and mutual recursion are supported. Generic constant declarations
+inside functions, nested blocks, or other generic constant bodies are not
+permitted, nor are captures of an enclosing local environment. The rationale is described in
+[Compile-time evaluation](compiler-design.md#compile-time-evaluation).
 
 Parameters reuse the existing type, integer, and Boolean parameter kinds and
 bounds. Every application supplies the complete ordered argument list:
@@ -39,6 +41,10 @@ generic constant name is not a value; `fib(10)` is not an application.
 Postfix brackets retain their existing syntactic ambiguity. Declaration
 identity determines whether `base[...]` is indexing or generic application.
 Module-qualified and imported generic constants follow the same rule.
+
+Type arguments must be valid in the application's scope, including nested
+referents and generic arguments, even when the constant body does not use the
+parameter. An unbound name is an error, not a symbolic generic parameter.
 
 ## Constant-expression boundary
 

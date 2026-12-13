@@ -1,0 +1,7 @@
+test "type predicates validate every nested component before matching" {
+    const result = (*i32, [2][]*Missing) is (U, V);
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "unknown type `Missing`"

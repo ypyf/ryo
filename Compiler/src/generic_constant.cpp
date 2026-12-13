@@ -380,6 +380,11 @@ std::optional<ConstantExpression> TypeChecker::evaluate_generic_constant(
     for (std::size_t i = 0; i < ids.size(); ++i) {
         auto &argument = arguments[i];
         const auto &parameter = symbols_.generic_parameters.at(ids[i]);
+        if (argument.is_type()) {
+            check_constant_type(type_table_.records[argument.type_id()], span.file_index);
+            if (diagnostics_.size() != checkpoint)
+                return std::nullopt;
+        }
         if (parameter.constraint && !argument.is_type()) {
             const auto type = TypeSubstitution(type_table_, bindings).apply(*parameter.constraint);
             check_generic_argument(argument, parameter.kind, type_table_.records[type], span);
