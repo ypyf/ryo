@@ -133,6 +133,92 @@ std::optional<ConstantExpression> TypeChecker::convert_constant_value(
     return value;
 }
 
+std::optional<std::vector<GenericArgument>> TypeChecker::normalize_generic_constant_arguments(
+    const VarDecl &declaration, const Expr &application, std::size_t file,
+    const std::unordered_map<std::string, SymbolId> &parameters)
+{
+    const auto &ids = symbols_.parameters.at(&declaration);
+    std::vector<GenericArgument> supplied;
+    const auto pack = std::ranges::find_if(
+        ids, [&](SymbolId id) { return symbols_.generic_parameters.at(id).variadic; });
+    if (pack == ids.end()) {
+        if (ids.size() != application.generic_arguments.size()) {
+            report(file, "wrong number of generic arguments", application.span);
+            return std::nullopt;
+        }
+        for (const auto &syntax : application.generic_arguments)
+            supplied.push_back(resolve_generic_syntax(syntax, file, parameters));
+    } else {
+        const auto pack_index = static_cast<std::size_t>(pack - ids.begin());
+        if (application.generic_arguments.size() < pack_index) {
+            report(file, "wrong number of generic arguments", application.span);
+            return std::nullopt;
+        }
+        for (std::size_t index = 0; index < pack_index; ++index)
+            supplied.push_back(
+                resolve_generic_syntax(application.generic_arguments[index], file, parameters));
+        const auto &pack_parameter = symbols_.generic_parameters.at(*pack);
+        const auto tail_begin
+            = application.generic_arguments.begin() + static_cast<std::ptrdiff_t>(pack_index);
+        const auto tail_count = application.generic_arguments.size() - pack_index;
+        if (pack_parameter.kind == GenericParameter::Kind::Type) {
+            std::vector<GenericArgument> elements;
+            for (auto it = tail_begin; it != application.generic_arguments.end(); ++it) {
+                auto argument = resolve_generic_syntax(*it, file, parameters);
+                if (!argument.is_type()) {
+                    report(file, "variadic generic type argument must be a type", it->span);
+                    return std::nullopt;
+                }
+                elements.push_back(std::move(argument));
+            }
+            if (tail_count == 1 && elements.front().is_type()
+                && resolve_alias(type_table_.records[elements.front().type_id()]).kind
+                    == HIRType::Kind::Tuple)
+                supplied.push_back(std::move(elements.front()));
+            else {
+                HIRType tuple;
+                tuple.kind = HIRType::Kind::Tuple;
+                for (auto &element : elements)
+                    tuple.arguments.emplace_back(std::move(element));
+                supplied.emplace_back(type_table_.intern(std::move(tuple)));
+            }
+        } else {
+            std::vector<ConstantExpression> elements;
+            for (auto it = tail_begin; it != application.generic_arguments.end(); ++it) {
+                if (!it->expression) {
+                    report(file, "variadic generic value argument must be a constant expression",
+                        it->span);
+                    return std::nullopt;
+                }
+                auto value = resolve_constant_syntax(*it->expression, file, parameters);
+                if (!value) {
+                    report(file, "variadic generic value argument must be a constant expression",
+                        it->span);
+                    return std::nullopt;
+                }
+                elements.push_back(std::move(*value));
+            }
+            if (tail_count == 1 && elements.front().kind == ConstantExpression::Kind::Aggregate)
+                supplied.emplace_back(std::move(elements.front()));
+            else {
+                HIRType tuple;
+                tuple.kind = HIRType::Kind::Tuple;
+                for (const auto &element : elements)
+                    tuple.arguments.emplace_back(
+                        GenericArgument { type_table_.intern(constant_type(element)) });
+                const auto tuple_id = type_table_.intern(std::move(tuple));
+                supplied.emplace_back(
+                    ConstantExpression::aggregate_value(tuple_id, std::move(elements)));
+            }
+        }
+    }
+    if (supplied.size() != ids.size()) {
+        report(file, "wrong number of generic arguments", application.span);
+        return std::nullopt;
+    }
+    return supplied;
+}
+
 std::optional<ConstantExpression> TypeChecker::apply_generic_constant(const VarRef &binding,
     const Expr &application, std::size_t file,
     const std::unordered_map<std::string, SymbolId> &parameters)
@@ -143,27 +229,24 @@ std::optional<ConstantExpression> TypeChecker::apply_generic_constant(const VarR
             application.span);
         return std::nullopt;
     }
-    const auto &ids = symbols_.parameters.at(&declaration);
-    if (ids.size() != application.generic_arguments.size()) {
-        report(file, "wrong number of generic arguments", application.span);
+    auto supplied
+        = normalize_generic_constant_arguments(declaration, application, file, parameters);
+    if (!supplied)
         return std::nullopt;
-    }
     std::vector<GenericArgument> arguments;
+    arguments.reserve(supplied->size());
     const auto checkpoint = diagnostics_.size();
-    for (std::size_t index = 0; index < application.generic_arguments.size(); ++index) {
-        const auto &syntax = application.generic_arguments[index];
+    const auto &ids = symbols_.parameters.at(&declaration);
+    for (std::size_t index = 0; index < supplied->size(); ++index) {
+        const auto syntax_span = index < application.generic_arguments.size()
+            ? application.generic_arguments[index].span
+            : application.span;
         const auto &parameter = symbols_.generic_parameters.at(ids[index]);
-        std::optional<ConstantExpression> value;
-        if (parameter.kind != GenericParameter::Kind::Type) {
-            if (syntax.expression)
-                value = resolve_constant_syntax(*syntax.expression, file, parameters);
-            if (!value) {
-                report(file, "generic value argument must be a constant expression", syntax.span);
-                return std::nullopt;
-            }
+        auto argument = (*supplied)[index];
+        if (parameter.kind != GenericParameter::Kind::Type && argument.is_type()) {
+            report(file, "generic value argument must be a constant expression", syntax_span);
+            return std::nullopt;
         }
-        auto argument
-            = value ? GenericArgument { *value } : resolve_generic_syntax(syntax, file, parameters);
         arguments.emplace_back(argument.is_type()
                 ? GenericArgument { TypeSubstitution(type_table_, effect_arguments_)
                           .apply(argument.type_id()) }
@@ -387,12 +470,21 @@ std::optional<ConstantExpression> TypeChecker::evaluate_generic_constant(
         }
         if (parameter.constraint && !argument.is_type()) {
             const auto type = TypeSubstitution(type_table_, bindings).apply(*parameter.constraint);
-            check_generic_argument(argument, parameter.kind, type_table_.records[type], span);
+            if (parameter.variadic
+                && argument.constant().kind == ConstantExpression::Kind::Aggregate) {
+                for (const auto &element : argument.constant().elements)
+                    if (element)
+                        check_generic_argument(GenericArgument { *element }, parameter.kind,
+                            type_table_.records[type], span);
+            } else
+                check_generic_argument(argument, parameter.kind, type_table_.records[type], span);
             if (diagnostics_.size() != checkpoint)
                 return std::nullopt;
-            auto value = contextualize_constant(argument.constant(), type_table_.records[type]);
-            if (const auto integer = constant_integer_type(type_table_.records[type]);
-                integer && value.integer_type != integer) {
+            auto value = argument.constant();
+            if (!parameter.variadic)
+                value = contextualize_constant(std::move(value), type_table_.records[type]);
+            if (!parameter.variadic && (constant_integer_type(type_table_.records[type]))) {
+                const auto integer = constant_integer_type(type_table_.records[type]);
                 value = ConstantExpression::unary(ScalarOperator::None, std::move(value));
                 value.kind = ConstantExpression::Kind::Contextual;
                 value.integer_type = integer;

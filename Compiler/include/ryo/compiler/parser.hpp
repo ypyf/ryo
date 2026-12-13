@@ -170,6 +170,7 @@ struct VarDecl {
     std::optional<TypeExpr> declared_type;
     ExprPtr expression;
     std::vector<std::string> generic_parameters;
+    std::vector<bool> generic_parameter_packs;
     std::vector<SourceSpan> parameter_spans;
     std::vector<std::optional<TypeExpr>> parameter_constraints;
     std::optional<std::vector<StmtPtr>> body;

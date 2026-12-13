@@ -344,6 +344,9 @@ private:
     std::optional<ConstantExpression> apply_generic_constant(const VarRef &binding,
         const Expr &application, std::size_t file,
         const std::unordered_map<std::string, SymbolId> &parameters);
+    std::optional<std::vector<GenericArgument>> normalize_generic_constant_arguments(
+        const VarDecl &declaration, const Expr &application, std::size_t file,
+        const std::unordered_map<std::string, SymbolId> &parameters);
     std::vector<VarRef> generic_constant_declarations_;
     std::unordered_map<const VarDecl *, std::optional<ConstantExpression>> constant_contracts_;
     std::unordered_set<const VarDecl *> active_constant_contracts_;

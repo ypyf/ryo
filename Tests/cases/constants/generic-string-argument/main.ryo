@@ -4,4 +4,4 @@ test { size[x](); }
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "out of range"
+// STDERR-CONTAINS: "generic constant argument type mismatch"

@@ -1,0 +1,8 @@
+import "std/testing";
+
+const tuple_size[...T]: usize = sizeof(T);
+
+test "generic constant type packs" {
+    testing.expect(tuple_size[i32, bool] == sizeof((i32, bool)));
+    testing.expect(tuple_size[] == sizeof(()));
+}

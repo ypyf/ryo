@@ -76,6 +76,7 @@ struct ConstantExpression {
     BigFloat floating;
     std::optional<unsigned> float_type;
     std::optional<ConstantIntegerType> integer_type;
+    bool string_type = false;
     bool boolean = false;
     std::string bytes;
     bool typed = false;

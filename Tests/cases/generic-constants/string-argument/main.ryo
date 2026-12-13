@@ -1,0 +1,9 @@
+import "std/testing";
+
+const echo[S: []const u8]: []const u8 = S;
+type Tagged[S: []const u8] struct {}
+const tagged: Tagged["Alice"] = Tagged["Alice"]{};
+
+test "string generic argument" {
+    testing.expect(echo["Alice"] == "Alice");
+}

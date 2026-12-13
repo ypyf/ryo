@@ -3,4 +3,4 @@ test { var x = value[true]; }
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "wrong value kind"
+// STDERR-CONTAINS: "generic constant argument type mismatch"

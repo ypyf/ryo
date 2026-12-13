@@ -697,11 +697,12 @@ A generic parameter is either a type parameter or a compile-time value
 parameter. In `T: Reader`, `T` is a type parameter constrained by an
 interface. When the constraint resolves to a built-in integer type, as in
 `N: u8`, `N` is an integer constant parameter. When it resolves to `bool`, as
-in `B: bool`, `B` is a Boolean constant parameter. Aliases that resolve to a
-built-in integer or `bool` type are accepted; a distinct new named type is
-not. Other non-interface constraints are errors. The built-in type annotation
-defines the value kind and, for integers, the representable range; it is not
-an interface obligation.
+in `B: bool`, `B` is a Boolean constant parameter. When it resolves to
+`[]const u8`, `S` is a string constant parameter. Aliases that resolve to a
+built-in integer, `bool`, or byte slice are accepted; a distinct new named type
+is not. Other non-interface constraints are errors. The built-in type
+annotation defines the value kind and, for integers, the representable range;
+it is not an interface obligation.
 
 Type and constant parameters may be declared by generic functions, parameterized
 aliases, structures, enums, interfaces, and effects. An effect operation may
@@ -711,7 +712,7 @@ Effect-set parameters used in function types and `uses` bounds are a separate
 parameter kind with the rules in [Effect System](effect-system.md); they are
 not type parameters or integer/Boolean constant parameters.
 
-Type arguments and integer or Boolean constant arguments occupy one ordered
+Type arguments and integer, Boolean, or string constant arguments occupy one ordered
 generic argument list. Each argument is checked against the corresponding
 parameter's kind. A type argument cannot satisfy a value parameter, and a
 constant cannot satisfy a type parameter. Type, integer, and Boolean
@@ -775,9 +776,17 @@ type parameter is a type error reported by name at its declaration.
 An integer constant parameter is used when it occurs in a type-level integer
 expression, another generic argument, or a body expression. A Boolean
 constant parameter is used when it occurs in a generic argument or body
-expression. Declaring an unused value parameter is a type error. A parameter
-used only in the body may still require an explicit argument when no call
-input or expected result determines it.
+expression. A string constant parameter follows the same use rule. Declaring
+an unused value parameter is a type error. A parameter used only in the body
+may still require an explicit argument when no call input or expected result
+determines it.
+
+A generic constant may declare one final parameter pack using the same syntax
+as a generic function. An unconstrained `...T` is a type pack and receives one
+tuple type containing the trailing type arguments. A constrained `...N: C` is
+a value pack and receives one tuple constant containing the trailing values;
+each element must satisfy `C`. Both packs may be empty and then receive `()`.
+Fixed parameters precede the pack, and no parameter may follow it.
 
 ### Rigid type variables
 
@@ -813,7 +822,7 @@ relating symbolic values remain obligations and must be propagated and
 validated like type constraints. Type and value substitutions are separate,
 even when both occur in one generic type such as `[N]T`.
 
-Generic constants use the same parameter kinds and binding identities. Their
+Generic constants use the same parameter kinds, pack syntax, and binding identities. Their
 bodies obey [compile-time evaluation semantics](generic-constants.md), with
 branch checks selected by concrete arguments. Local `const` still requires an
 ordinary constant expression; mutable frame values cannot enter type

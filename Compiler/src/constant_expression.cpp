@@ -98,9 +98,9 @@ ConstantExpression::Category ConstantExpression::category() const
         return left->category();
     if (kind == Kind::Aggregate)
         return Category::Aggregate;
-    if (kind == Kind::String)
+    if (kind == Kind::String || (kind == Kind::Parameter && string_type))
         return Category::String;
-    if (kind == Kind::Boolean || (kind == Kind::Parameter && !integer_type)
+    if (kind == Kind::Boolean || (kind == Kind::Parameter && !integer_type && !string_type)
         || (kind == Kind::Unary && operation == ScalarOperator::LogicalNot)
         || (kind == Kind::Binary && operation >= ScalarOperator::Equal))
         return Category::Boolean;
@@ -171,7 +171,11 @@ std::string ConstantExpression::canonical() const
         return result + ")";
     }
     case Kind::Parameter:
-        return "p(" + std::to_string(parameter) + ")";
+        return "p(" + std::to_string(parameter)
+            + (string_type         ? ":s"
+                    : integer_type ? ":i"
+                                   : ":b")
+            + ")";
     case Kind::Variable:
         return "v(" + std::to_string(parameter) + ")";
     case Kind::Contextual:
@@ -233,6 +237,8 @@ ConstantExpression substitute_constant(
         if (found == bindings.end())
             return expression;
         auto result = found->second;
+        if (result.kind == ConstantExpression::Kind::Variable)
+            result.string_type = expression.string_type;
         if (result.kind == ConstantExpression::Kind::Variable)
             result.integer_type = expression.integer_type;
         else if (expression.integer_type && result.integer_type != expression.integer_type) {

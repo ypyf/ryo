@@ -528,7 +528,14 @@ An explicit result annotation follows the generic parameter list:
 ```ryo
 const size[T]: usize = sizeof(T);
 const identity[N: usize] = { return N; };
+const type_count[...T]: usize = sizeof(T);
+const value_at[...N: usize]: usize = N[0];
 ```
+
+The generic parameter list uses the same syntax and pack placement rules as a
+function generic parameter list. A final `...T` declares a type pack; a final
+`...N: type` declares a compile-time value pack. A pack may be empty at an
+application site, so `type_count[]` is valid.
 
 A block initializer is a compile-time evaluation body, not a general-purpose
 block expression. Application, result typing, and the permitted statements are
