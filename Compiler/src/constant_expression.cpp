@@ -247,6 +247,8 @@ ConstantExpression substitute_constant(
             result.integer_type = expression.integer_type;
         }
         result.typed = expression.is_typed();
+        if (expression.result_type)
+            result.result_type = expression.result_type;
         return result;
     }
     auto result = expression;
@@ -261,6 +263,21 @@ ConstantExpression substitute_constant(
     for (const auto &element : expression.elements)
         result.elements.push_back(
             std::make_shared<const ConstantExpression>(substitute_constant(*element, bindings)));
+    if (result.kind == ConstantExpression::Kind::Projection && result.left && result.right
+        && result.left->kind == ConstantExpression::Kind::String) {
+        if (const auto index = concrete_integer(*result.right)) {
+            const auto offset = index->to_unsigned_bounded(64);
+            if (offset && *offset < result.left->bytes.size()) {
+                auto byte = ConstantExpression::integer_value(
+                    BigInt(static_cast<unsigned char>(result.left->bytes[*offset])));
+                byte.integer_type = result.integer_type;
+                byte.result_type = result.result_type;
+                byte.typed = result.is_typed();
+                return byte;
+            }
+            result.kind = ConstantExpression::Kind::Invalid;
+        }
+    }
     if (result.kind == ConstantExpression::Kind::Projection && result.left
         && result.left->kind == ConstantExpression::Kind::Aggregate) {
         const auto &base = *result.left;
@@ -283,6 +300,7 @@ ConstantExpression substitute_constant(
         folded.integer_type = result.integer_type;
         folded.float_type = result.float_type;
         folded.typed = result.is_typed();
+        folded.result_type = result.result_type;
         return folded;
     }
     return result;

@@ -1,0 +1,17 @@
+func main() {
+    print("\n");
+    print("hello");
+    print("");
+    const newline = "\n";
+    print(newline);
+    print("a" + "\0b");
+    var bytes = "\n";
+    print(bytes);
+    var text: []const u8 = "text";
+    print(text);
+}
+
+// RUN: run --opt-level=0
+// STDOUT-EXACT: "\nhello\na\u0000b[10]text"
+// RUN: run --opt-level=3
+// STDOUT-EXACT: "\nhello\na\u0000b[10]text"

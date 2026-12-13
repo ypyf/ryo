@@ -70,6 +70,8 @@ public:
 
     ConstantSolver constants;
     std::unordered_set<TypeId> argument_variables;
+    // Contextual constant conversions retain their default type as inference evidence.
+    std::unordered_map<TypeId, TypeId> conversion_sources;
     std::vector<std::vector<SourceSpan>> origins;
 
 private:

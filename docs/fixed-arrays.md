@@ -40,7 +40,8 @@ number `M` of element expressions. Its type is `[M]T`; the empty literal
 and evaluated in source order. `_` is only a length-inference marker here; it
 does not occur in the resulting type.
 
-An array literal is the only direct array construction form. A variable,
+An array literal constructs an array directly. An untyped string constant can
+also initialize an exact-length byte array under [Constants](constants.md). A variable,
 field, or parameter may also receive an array value by assignment, copy, or
 function return according to the ordinary value rules. There is no implicit
 zero-fill construction: `var x: [N]T` creates storage without initializing its
@@ -110,14 +111,10 @@ the corresponding element and follows its initialization and type rules.
 
 Taking the address of an in-bounds element produces `*T` from a writable
 location and `*const T` from a read-only location, and follows ordinary pointer
-validity and lifetime rules. An array value does not convert directly to a
-slice. A pointer to a writable array, `*[N]T`, converts implicitly to `[]T` or
-`[]const T`; a pointer to a read-only array, `*const [N]T`, converts to
-`[]const T`. The result views the array's elements and has length `N`. The
-conversion's storage, initialization, and lifetime requirements are the slice
-requirements in [Pointers and Slices](pointers-and-slices.md).
-For `N == 0`, the conversion produces a zero-length slice without taking the
-address of an element.
+validity and lifetime rules. Array pointers implicitly convert to slices under
+[Slice Construction](pointers-and-slices.md#slice-construction), which defines
+access capability, storage identity, and lifetime requirements. Array values
+require taking their address first.
 
 An element of a zero-sized type is still a logical array element. Taking its
 address produces an aligned pointer to that logical element, valid only while

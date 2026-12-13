@@ -1,0 +1,35 @@
+import "std/testing";
+
+func array_length[N: usize, S: [N]u8]() usize { return S.len; }
+func first_byte[N: usize, S: [N]u8]() u8 { return S[0]; }
+func forward_byte[N: usize, S: [N]u8]() u8 { return first_byte[N, S](); }
+func inferred_forward[N: usize, S: [N]u8]() u8 { return first_byte[S](); }
+func array_value[N: usize, S: [N]u8]() [N]u8 { return S; }
+type ByteArray[N: usize, S: [N]u8] = [N]u8;
+type TaggedBytes[N: usize, S: [N]u8] struct { value: [N]u8 }
+
+test "byte-array values infer their length in every generic declaration" {
+    testing.expect_eq(2, array_length["aa"]());
+    testing.expect_eq(0, array_length[""]());
+    testing.expect_eq(98, first_byte["ba"]());
+    testing.expect_eq(97, first_byte["ab"]());
+    testing.expect_eq(2, array_length[[2]u8{97, 98}]());
+    testing.expect_eq(97, first_byte["aa"]());
+
+    const bytes = [2]u8{97, 98};
+    testing.expect_eq(97, first_byte[bytes]());
+    testing.expect_eq(255, first_byte["\xff"]());
+    testing.expect_eq(255, forward_byte["\xff"]());
+    testing.expect_eq(98, inferred_forward["ba"]());
+    testing.expect_eq(0, first_byte["\0"]());
+    var copy: [2]u8 = array_value["ab"]();
+    testing.expect_eq(98, copy[1]);
+    var aggregate_copy = array_value[bytes]();
+    testing.expect_eq(97, aggregate_copy[0]);
+    testing.expect_eq(98, aggregate_copy[1]);
+
+    const alias: ByteArray[2, "xy"] = "ab";
+    const tagged: TaggedBytes[2, "xy"] = TaggedBytes[2, "xy"]{value: "ab"};
+    testing.expect_eq(97, alias[0]);
+    testing.expect_eq(98, tagged.value[1]);
+}

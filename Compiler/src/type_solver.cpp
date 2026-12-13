@@ -208,7 +208,7 @@ TypeSolution TypeSolver::unify() const
     }
     std::vector<Equation> inference;
     for (const auto &equation : equations_) {
-        if (!equation.coercion)
+        if (!equation.coercion || conversion_sources.contains(equation.left))
             continue;
         const auto source = solution.resolve(equation.left);
         const auto target = solution.resolve(equation.right);
@@ -220,11 +220,38 @@ TypeSolution TypeSolver::unify() const
     }
     for (const auto &equation : inference)
         unify(equation.left, equation.right, equation.origin, unify);
-    for (const auto &equation : equations_) {
-        if (!equation.coercion)
-            continue;
-        const auto source = solution.resolve(equation.left);
-        const auto target = solution.resolve(equation.right);
+    // Establish signature contexts before selecting a constant's conversion or default.
+    std::vector<const Equation *> conversions;
+    for (const auto &equation : equations_)
+        if (equation.coercion && !conversion_sources.contains(equation.left))
+            conversions.push_back(&equation);
+    for (const auto &equation : equations_)
+        if (equation.coercion && conversion_sources.contains(equation.left))
+            conversions.push_back(&equation);
+    for (const auto *conversion : conversions) {
+        const auto &equation = *conversion;
+        auto source = solution.resolve(equation.left);
+        auto target = solution.resolve(equation.right);
+        if (const auto alternative = conversion_sources.find(equation.left);
+            alternative != conversion_sources.end() && kind(target) == HIRType::Kind::Inference) {
+            for (const auto &requirement : requirements_) {
+                if (requirement.kind != HIRTypeConstraint::Kind::EqualityComparable)
+                    continue;
+                const auto left = solution.resolve(requirement.term);
+                const auto right = solution.resolve(*requirement.right);
+                const auto other = left == target ? right : right == target ? left : target;
+                if (types_.implicitly_convertible(alternative->second, other)) {
+                    unify(target, other, equation.origin, unify);
+                    target = solution.resolve(target);
+                }
+            }
+        }
+        if (const auto alternative = conversion_sources.find(equation.left);
+            alternative != conversion_sources.end()
+            && kind(target) == kind(alternative->second)) {
+            source = alternative->second;
+            solution.bind(equation.left, source);
+        }
         const auto &a = types_.records[source];
         const auto &b = types_.records[target];
         if ((a.kind == HIRType::Kind::Inference || b.kind == HIRType::Kind::Inference)
@@ -278,6 +305,18 @@ TypeSolution TypeSolver::unify() const
     for (const auto &equation : equations_) {
         contextualize(equation.left, equation.right, contextualize);
         contextualize(equation.right, equation.left, contextualize);
+    }
+    for (const auto &requirement : requirements_) {
+        if (requirement.kind != HIRTypeConstraint::Kind::EqualityComparable)
+            continue;
+        const auto select_conversion = [&](TypeId term, TypeId other) {
+            const auto alternative = conversion_sources.find(term);
+            if (alternative != conversion_sources.end()
+                && types_.implicitly_convertible(alternative->second, solution.resolve(other)))
+                solution.bind(term, alternative->second);
+        };
+        select_conversion(requirement.term, *requirement.right);
+        select_conversion(*requirement.right, requirement.term);
     }
     // Equality relates ordered operands without equating their types. Only
     // primitive contexts constrain unresolved literal/pointer operands here.

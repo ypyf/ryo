@@ -32,11 +32,19 @@ inside functions, nested blocks, or other generic constant bodies are not
 permitted, nor are captures of an enclosing local environment. The rationale is described in
 [Compile-time evaluation](compiler-design.md#compile-time-evaluation).
 
-Parameters reuse the existing type, integer, Boolean, and string parameter
-kinds and bounds. A string parameter is constrained by `[]const u8`, for
-example `const echo[S: []const u8]: []const u8 = S;`. Fixed application
-arguments are supplied in order. A bare
+Parameters reuse the existing type, integer, Boolean, and fixed byte-array
+value parameter kinds. A byte-array value parameter is constrained by
+`[N]u8`; an untyped string argument supplies that array value. The length
+parameter `N` must be declared. A slice
+constraint such as `[]const u8` is not a generic value parameter kind. Fixed
+application arguments are supplied in order. A bare
 generic constant name is not a value; `fib(10)` is not an application.
+
+String literals and concatenations used as generic arguments retain their
+exact decoded bytes and infer the byte-array length. Constant array values of
+type `[N]u8` are also accepted. This is the same value-parameter rule as for
+generic functions and types; it does not turn a slice into a generic constant
+value.
 
 Generic constants may declare one final parameter pack, using the same syntax
 as generic functions. An unconstrained `...T` is a type pack and receives one
@@ -48,7 +56,7 @@ explicit tuple argument supplies the pack directly:
 ```ryo
 const count[...T]: usize = sizeof(T);
 const second[...N: usize]: usize = N[1];
-const text[S: []const u8]: []const u8 = S;
+const text[N: usize, S: [N]u8]: [N]u8 = S;
 
 const a = count[i32, bool];
 const b = second[10, 20];

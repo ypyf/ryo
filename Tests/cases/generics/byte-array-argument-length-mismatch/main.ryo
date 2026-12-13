@@ -1,0 +1,6 @@
+func first[S: [2]u8]() u8 { return S[0]; }
+test "array length is part of a generic value constraint" { first["abc"](); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "generic constant argument type mismatch: expected `[2]u8`, got `[3]u8`"

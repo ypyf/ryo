@@ -1399,6 +1399,11 @@ Value *LlvmBackend::constant(TypeId id, std::string_view text,
         const APInt encoding(bits, ArrayRef<std::uint64_t>(*floating_value));
         return ConstantFP::get(context_, APFloat(type->getFltSemantics(), encoding));
     }
+    if (const auto *array = dyn_cast<ArrayType>(type);
+        array && array->getElementType()->isIntegerTy(8)) {
+        assert(array->getNumElements() == text.size());
+        return ConstantDataArray::getString(context_, StringRef(text.data(), text.size()), false);
+    }
     if (auto *structure = dyn_cast<StructType>(type);
         structure != nullptr && program_.types.is_byte_slice(id)) {
         auto *global

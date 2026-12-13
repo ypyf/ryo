@@ -1,0 +1,7 @@
+func first[S: [2]u8]() u8 { return S[0]; }
+const text: []const u8 = "ab";
+test "typed slices cannot supply array generic values" { first[text](); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "generic constant argument type mismatch"

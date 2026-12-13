@@ -1,0 +1,9 @@
+test "array values require their address for slice conversion" {
+    var values: [2]u8 = [2]u8{1, 2};
+    var view: []u8 = values;
+    view[0] = 3;
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "expected `[]u8`"

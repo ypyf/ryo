@@ -263,18 +263,23 @@ For `[]T(pointer, length)`, the pointer operand must have static type `*T`.
 For `[]const T(pointer, length)`, it may have type `*T` or `*const T`. The
 length operand must have static type `usize`.
 
-In a type-compatibility context, a value of type `*[N]T` implicitly converts
-to `[]T`; a value of type `*[N]T` or `*const [N]T` implicitly converts to
-`[]const T`. The element type must match exactly after alias normalization.
-This applies wherever ordinary type compatibility is checked, including
-initialization, assignment, call arguments, and return values. The conversion
-creates the same non-owning view as the corresponding explicit slice
-construction: it preserves the array's base address and uses its fixed element
-count. It does not copy the array, transfer ownership, or extend its lifetime.
-The implicit conversion is limited to this pointer-to-array and slice
-element-type match; it is not a conversion from an array value or a general
-pointer-to-slice conversion. A pointer to a read-only array cannot produce a
-writable slice.
+In a type-compatibility context, the following conversions are supported:
+
+| Source | Target |
+| --- | --- |
+| `*[N]T` | `[]T` or `[]const T` |
+| `*const [N]T` | `[]const T` |
+
+Element types must match exactly after alias normalization. Initialization,
+assignment, call arguments, and return values use these rules. An array value
+does not implicitly convert to a slice; take its address to obtain an array
+pointer. A read-only array pointer cannot supply a writable slice. The
+conversion views the original storage without copying, transferring ownership,
+or extending its lifetime. The slice length is `N`; zero-length arrays require
+no element address. These rules do not permit general pointer-to-slice
+conversion. An untyped string constant has a separate contextual conversion to
+`[]const u8`; its static backing and default array type are specified in
+[Constants](constants.md#byte-storage-and-materialization).
 
 The only implicit pointer and slice qualification conversions add read-only
 access at the outermost level: `*T` converts to `*const T`, and `[]T` converts

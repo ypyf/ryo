@@ -11,6 +11,10 @@ operands are formatted according to their concrete type after instantiation.
 `print(value)` evaluates `value` exactly once and formats the resulting value.
 The unit result contains no reference to its operand.
 
+An untyped string operand receives the context `[]const u8`, so
+`print("\n")` writes a newline. A value already typed as an array retains
+the array format below.
+
 `print` is a predeclared operation. A source declaration with the same name
 shadows it; calls to that name then use the source declaration.
 

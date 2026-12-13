@@ -1,0 +1,5 @@
+test "string constant slice backing is readonly" { var view: []u8 = "ab"; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "expected `[]u8`"

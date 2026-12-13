@@ -13,7 +13,7 @@ test "nested effect results use the enclosing handle type" {
         testing.expect_eq(4, calculate());
         "done";
     } with Answer{};
-    expect_bytes("done", result);
+    expect_bytes("done", &result);
 }
 
 func expect_bytes(expected: []const u8, actual: []const u8) uses [testing.Failure] {

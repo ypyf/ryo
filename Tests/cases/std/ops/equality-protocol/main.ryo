@@ -99,6 +99,9 @@ test "byte slices including typed string constants compare by contents" {
     testing.expect(a == b);
     const typed: []const u8 = "abc";
     testing.expect(typed == "abc");
+    testing.expect("abc" == typed);
+    testing.expect(typed != "abcd");
+    testing.expect("abcd" != typed);
 }
 
 test "primitive instances satisfy explicit constraints" {

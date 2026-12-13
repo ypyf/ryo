@@ -281,6 +281,15 @@ bool HIRTypeTable::is_byte_slice(TypeId id) const
     return byte && byte->bits == 8 && !byte->is_signed && !byte->pointer_sized;
 }
 
+bool HIRTypeTable::is_byte_array(TypeId id) const
+{
+    const auto &type = records[resolve_alias(id)];
+    if (type.kind != HIRType::Kind::Array || !type.array_length || type.arguments.size() != 1)
+        return false;
+    const auto byte = integer_type(type.arguments.front().type_id());
+    return byte && byte->bits == 8 && !byte->is_signed && !byte->pointer_sized;
+}
+
 TypeId HIRTypeTable::common_type(TypeId left, TypeId right)
 {
     HIRType type;

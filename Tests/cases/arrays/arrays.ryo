@@ -89,6 +89,10 @@ func next_byte[N: u8]() u8 { return small_value[N + 1](); }
 func forwarded_conversion[N: u16]() u8 { return small_value[u8(N)](); }
 func inferred_result[N: usize, T]() [N]T { var result: [N]T; return result; }
 func copy_slice[T](values: []T) T { return values[1]; }
+func copy_const_slice[T](values: []const T) T { return values[1]; }
+func generic_identity[T](value: T) T { return value; }
+func inferred_string_length[N: usize](value: [N]u8) usize { return N; }
+func first_string_slice(value: []const u8) u8 { return value[0]; }
 type ArrayView struct { values: []i32 }
 type ArrayViewChoice enum { Some([]i32) }
 func nominal_length[N: usize, T](box: ArrayBox[N, T]) usize { return N; }
@@ -143,6 +147,42 @@ test "array contexts include aliases expected results and slices" {
     // The expected result fixes both parameters; .len forms no array read.
     var zero: [0]i32 = inferred_result();
     testing.expect_eq(0, zero.len);
+}
+
+test "array pointers and string literals convert through slice contexts" {
+    var values: [3]u8 = [3]u8{1, 2, 3};
+    var mutable: []u8 = &values;
+    var readonly: []const u8 = &values;
+    mutable[0] = 9;
+    testing.expect_eq(9, values[0]);
+    testing.expect_eq(9, readonly[0]);
+
+    var pointer: *[3]u8 = &values;
+    var pointer_mutable: []u8 = pointer;
+    var pointer_readonly: []const u8 = pointer;
+    var const_pointer: *const [3]u8 = &values;
+    var const_pointer_slice: []const u8 = const_pointer;
+    testing.expect_eq(3, pointer_mutable.len);
+    testing.expect_eq(3, pointer_readonly.len);
+    testing.expect_eq(3, const_pointer_slice.len);
+
+    inferred := "Hello";
+    testing.expect_eq(5, inferred.len);
+    testing.expect_eq(72, inferred[0]);
+    inferred[0] = 73;
+    testing.expect_eq(73, inferred[0]);
+    var fixed: [5]u8 = "Hello";
+    const fixed_const: [5]u8 = "Hello";
+    var text: []const u8 = "Hello";
+    testing.expect_eq(5, fixed.len);
+    testing.expect_eq(72, fixed_const[0]);
+    testing.expect_eq(5, text.len);
+    testing.expect_eq(101, text[1]);
+    testing.expect_eq(72, first_string_slice("Hello"));
+    testing.expect_eq(5, inferred_string_length("Hello"));
+    var copied: [5]u8 = generic_identity("Hello");
+    testing.expect_eq(111, copied[4]);
+    testing.expect_eq(3, inferred_string_length("你"));
 }
 
 test "array lengths are constants and selectors follow each index" {

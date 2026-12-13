@@ -1,0 +1,6 @@
+func first[N: usize, S: [N]u8]() u8 { return S[0]; }
+test "empty byte arrays have no first element" { first[""](); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "constant expression is invalid"

@@ -56,7 +56,7 @@ test "generic owners retain identity with pointer receivers" {
     box := Box{value: 42};
     testing.expect_eq(42, Read[i32].read() with box);
     testing.expect_eq(42, read_box(&box));
-    text := Box{value: "hello"};
+    text := Box[[]const u8]{value: "hello"};
     expect_bytes("hello", read_box(&text));
 }
 
