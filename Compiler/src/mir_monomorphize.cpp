@@ -52,6 +52,8 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
             else {
                 const auto &constant = argument.constant();
                 const auto complete = [](const ConstantExpression &value, const auto &self) -> bool {
+                    if (value.kind == ConstantExpression::Kind::Invalid)
+                        return true;
                     if (value.kind != ConstantExpression::Kind::Aggregate)
                         return evaluate(value).has_value();
                     return std::ranges::all_of(value.elements,

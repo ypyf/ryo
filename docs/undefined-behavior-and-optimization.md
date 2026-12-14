@@ -73,10 +73,14 @@ that field without initializing its siblings. Nested field assignments
 initialize only the designated subobject. An enum is initialized as a whole
 value; inactive variant payloads are not independently addressable fields. A
 whole-structure read requires all of its fields to be initialized.
+The same rule applies to arrays: assigning `a[i]` initializes only the
+selected element, and reading an uninitialized element is undefined behavior.
 
 Reading an uninitialized local or subobject is undefined behavior. This
-includes using its value in an expression, returning it, passing it as an
-argument, or copying a whole partially initialized aggregate. Merely forming
+includes using its value in an expression, returning an element, or passing an
+uninitialized element as an argument. Copying a partially initialized aggregate
+preserves its initialization state; it does not read the uninitialized elements.
+Merely forming
 an assignable location, such as the destination `x.name`, does not read the
 old value of that location. An operation that reads the old value, such as
 `x.count = x.count + 1`, is undefined if `x.count` was not initialized.
