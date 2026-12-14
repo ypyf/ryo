@@ -228,6 +228,16 @@ ordinary tuple semantics in
 Iteration and recursive generic constant application share the evaluation's
 computation and memory budgets.
 
+`while` evaluates its condition before every iteration, including the first.
+The condition must evaluate to a Boolean during the current specialization;
+it may read initialized frame variables. A false condition skips the body.
+Each iteration has a fresh body scope. `break` exits the nearest loop or tuple
+expansion, `continue` advances that iteration construct (`while` rechecks its
+condition), and `return` exits the generic constant. Condition evaluation is
+charged to the shared computation budget even for an empty body or an
+unconditional `continue`, so nonterminating loops fail with a resource-limit
+diagnostic. Sequential iterations do not increase generic evaluation depth.
+
 `var` and `const` retain their existing binding semantics. A variable has a
 concrete type, mutable value, ordinary defaulting, and lexical scope. During
 compile-time execution its value is held in the evaluation frame. That storage

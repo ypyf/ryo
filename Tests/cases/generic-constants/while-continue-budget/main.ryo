@@ -1,0 +1,5 @@
+const bad(N: usize): usize = { while true { continue; } return 0; };
+const value = bad(0);
+// RUN: test --const-work=100
+// EXIT: 1
+// STDERR-CONTAINS: "generic constant computation budget exceeded"

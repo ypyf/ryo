@@ -1,0 +1,58 @@
+import "std/testing";
+
+const sum(N: usize): usize = {
+    var i: usize = 0;
+    var total: usize = 0;
+    while i < N {
+        var step = i;
+        i += 1;
+        if step == 2 { continue; }
+        if step == 5 { break; }
+        total += step;
+    }
+    return total;
+};
+const nested(N: usize): usize = {
+    var i: usize = 0;
+    var total: usize = 0;
+    while i < N {
+        i += 1;
+        while true { total += 1; break; }
+        ... (1, 2, 3) |item| {
+            if item == 1 { continue; }
+            total += 1;
+            break;
+        }
+    }
+    return total;
+};
+const early(N: usize): usize = {
+    while N > 0 { return N; }
+    while false { return missing; }
+    return 0;
+};
+const byte_sum(N: usize, S: [N]u8): usize = {
+    var i: usize = 0;
+    var total: usize = 0;
+    while i < N {
+        total += usize(S[i]);
+        i += 1;
+    }
+    return total;
+};
+const count(N: usize): usize = {
+    var i: usize = 0;
+    while i < N { i += 1; }
+    return i;
+};
+test "compile-time while conditions and control flow" {
+    testing.expect(sum(0) == 0);
+    testing.expect(sum(4) == 4);
+    testing.expect(sum(10) == 8);
+    testing.expect(nested(3) == 6);
+    testing.expect(early(0) == 0);
+    testing.expect(early(7) == 7);
+    testing.expect(byte_sum("ABC") == 198);
+    testing.expect(count(600) == 600);
+}
+// RUN: test --const-depth=1
