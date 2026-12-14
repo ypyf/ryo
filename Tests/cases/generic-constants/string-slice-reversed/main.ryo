@@ -1,0 +1,5 @@
+const view(N: usize, S: [N]u8): []const u8 = S[2..1];
+const invalid = view("abc");
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "invalid operation in compile-time evaluation"

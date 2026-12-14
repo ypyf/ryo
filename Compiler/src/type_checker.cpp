@@ -428,6 +428,23 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
 {
     if (constant_depth_ && !charge_constant_work(1, expression.span))
         return std::nullopt;
+    // Keep recursive calls out of the large value-resolution frame, including
+    // in debug builds where disjoint branches still reserve stack storage.
+    if (expression.kind == Expr::Kind::Call && !expression.children.empty()) {
+        const auto &callee = *expression.children.front();
+        if (!(callee.kind == Expr::Kind::Name && is_local_name(callee.value)))
+            if (const auto *binding = lookup_variable(callee, file);
+                binding && !binding->declaration->generic_parameters.empty())
+                return apply_generic_constant(*binding, expression, file, parameters);
+    }
+    if (expression.kind == Expr::Kind::Unary || expression.kind == Expr::Kind::Binary)
+        return resolve_constant_operator_syntax(expression, file, parameters, type_query);
+    return resolve_constant_value_syntax(expression, file, parameters, type_query);
+}
+
+std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(const Expr &expression,
+    std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters, bool type_query)
+{
     if (executing_constant_ && expression.kind == Expr::Kind::Name) {
         for (std::size_t i = scopes_.size(); i > 0; --i) {
             if (const auto local = scopes_[i - 1].find(expression.value);
@@ -454,13 +471,6 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
         if (const auto capture = pending_type_captures_.find(expression.value);
             capture != pending_type_captures_.end() && !capture->second.is_type())
             return capture->second.constant();
-    if (expression.kind == Expr::Kind::Call && !expression.children.empty()) {
-        const auto &callee = *expression.children.front();
-        if (!(callee.kind == Expr::Kind::Name && is_local_name(callee.value)))
-            if (const auto *binding = lookup_variable(callee, file);
-                binding && !binding->declaration->generic_parameters.empty())
-                return apply_generic_constant(*binding, expression, file, parameters);
-    }
     if (type_query && !check_member_reference(expression, file))
         return std::nullopt;
     if (expression.kind == Expr::Kind::Floating && expression.float_value)
@@ -684,127 +694,13 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
             return resolve_const_binding(*binding);
         }
     }
-    const auto projection = [&](ConstantExpression base, const HIRType &type,
-                                std::optional<ConstantExpression> index = std::nullopt) {
-        ConstantExpression result;
-        result.kind = ConstantExpression::Kind::Projection;
-        result.result_type = type_table_.intern(type);
-        result.left = std::make_shared<const ConstantExpression>(std::move(base));
-        result.variant_name = expression.value;
-        if (index)
-            result.right = std::make_shared<const ConstantExpression>(std::move(*index));
-        auto contract = ConstantExpression::aggregate_value(*result.result_type, { });
-        if (const auto integer = constant_integer_type(type)) {
-            contract = ConstantExpression::integer_value(BigInt { });
-            result.integer_type = contract.integer_type = integer;
-        } else if (constant_primitive(type) == bool_type_)
-            contract = ConstantExpression::boolean_value(false);
-        else if (const auto bits = type_table_.float_type(*result.result_type)) {
-            contract = ConstantExpression::float_value(BigFloat { });
-            result.float_type = contract.float_type = bits;
-        } else if (type_table_.is_byte_slice(*result.result_type))
-            contract = ConstantExpression::string_value({ });
-        result.elements.emplace_back(
-            std::make_shared<const ConstantExpression>(std::move(contract)));
-        result.typed = true;
-        return result;
-    };
-    if (expression.kind == Expr::Kind::Selector && expression.children.size() == 1) {
-        auto base = resolve_constant_syntax(*expression.children.front(), file, parameters);
-        if (base && base->result_type && base->dependent()) {
-            const auto type = resolve_alias(type_table_.records[*base->result_type]);
-            if (type.kind == HIRType::Kind::Array && expression.value == "len" && type.array_length)
-                return type.array_length;
-            for (const auto &field : type.fields)
-                if (field.name == expression.value) {
-                    const auto *structure = find_structure(type);
-                    if (field.is_private && structure
-                        && module_key(type_decl_file(*structure)) != module_key(file)) {
-                        report(file, "private field cannot be referenced from another module",
-                            expression.span);
-                        return std::nullopt;
-                    }
-                    return projection(std::move(*base), type_table_.records[field.type]);
-                }
-        }
-        if (base && base->kind == ConstantExpression::Kind::Aggregate) {
-            const auto type_id = base->aggregate_type;
-            if (type_id < type_table_.records.size()) {
-                const auto &type = type_table_.records[type_id];
-                if (expression.value == "len" && type.kind == HIRType::Kind::Array) {
-                    return ConstantExpression::integer_value(
-                        BigInt(static_cast<std::int64_t>(base->elements.size())));
-                }
-                const auto field = std::find_if(type.fields.begin(), type.fields.end(),
-                    [&](const auto &candidate) { return candidate.name == expression.value; });
-                if (field != type.fields.end()) {
-                    const auto *structure = find_structure(type);
-                    if (field->is_private && structure
-                        && module_key(type_decl_file(*structure)) != module_key(file)) {
-                        report(file, "private field cannot be accessed from another module",
-                            expression.span);
-                        return std::nullopt;
-                    }
-                    for (std::size_t index = 0; index < base->member_names.size(); ++index)
-                        if (base->member_names[index] == expression.value)
-                            return *base->elements[index];
-                }
-            }
-        }
+    if (expression.kind == Expr::Kind::Selector || expression.kind == Expr::Kind::Bracket) {
+        auto value = resolve_constant_projection_syntax(expression, file, parameters);
+        if (value || expression.kind == Expr::Kind::Bracket)
+            return value;
     }
-    if (expression.kind == Expr::Kind::Bracket && expression.children.size() == 1
-        && expression.generic_arguments.size() == 1
-        && expression.generic_arguments.front().expression) {
-        if (expression.children.front()->kind == Expr::Kind::Name) {
-            const auto found = parameters.find(expression.children.front()->value);
-            if (found != parameters.end()) {
-                if (const auto bound = effect_arguments_.constants.find(found->second);
-                    bound != effect_arguments_.constants.end()
-                    && bound->second.kind == ConstantExpression::Kind::Aggregate) {
-                    auto index = resolve_constant_syntax(
-                        *expression.generic_arguments.front().expression, file, parameters);
-                    if (index) {
-                        const auto offset = concrete_integer(*index);
-                        if (offset) {
-                            const auto value = offset->to_unsigned_bounded(64);
-                            if (value && *value < bound->second.elements.size())
-                                return *bound->second.elements[static_cast<std::size_t>(*value)];
-                        }
-                    }
-                }
-            }
-        }
-        auto base = resolve_constant_syntax(*expression.children.front(), file, parameters);
-        auto index = resolve_constant_syntax(
-            *expression.generic_arguments.front().expression, file, parameters);
-        if (base && index && base->result_type && base->dependent()) {
-            const auto type = resolve_alias(type_table_.records[*base->result_type]);
-            if (type.kind == HIRType::Kind::Tuple) {
-                const auto integer = concrete_integer(*index);
-                const auto offset = integer ? integer->to_unsigned_bounded(64) : std::nullopt;
-                if (offset && *offset < type.arguments.size())
-                    return projection(std::move(*base),
-                        type_table_
-                            .records[type.arguments[static_cast<std::size_t>(*offset)].type_id()],
-                        std::move(*index));
-                return std::nullopt;
-            }
-            if (type.kind == HIRType::Kind::Array && type.arguments.size() == 1
-                && index->category() == ConstantExpression::Category::Integer) {
-                auto result = projection(std::move(*base),
-                    type_table_.records[type.arguments.front().type_id()], std::move(*index));
-                require_constant({ HIRConstantConstraint::Kind::Defined, result, std::nullopt,
-                    std::nullopt, { expression.span } });
-                return result;
-            }
-        }
-        if (base && index && base->kind == ConstantExpression::Kind::Aggregate) {
-            const auto concrete = concrete_integer(*index);
-            const auto value = concrete ? concrete->to_unsigned_bounded(64) : std::nullopt;
-            if (value && *value < base->elements.size())
-                return *base->elements[static_cast<std::size_t>(*value)];
-        }
-    }
+    if (expression.kind == Expr::Kind::Slice)
+        return resolve_constant_slice_syntax(expression, file, parameters);
     if (expression.kind == Expr::Kind::Name) {
         const auto found = parameters.find(expression.value);
         if (found == parameters.end() || !symbols_.generic_parameters.contains(found->second))
@@ -916,8 +812,20 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
     }
     if (expression.kind == Expr::Kind::TypePredicate)
         return resolve_type_predicate(expression, file, parameters);
-    if (expression.kind != Expr::Kind::Unary && expression.kind != Expr::Kind::Binary)
-        return std::nullopt;
+    return std::nullopt;
+}
+
+std::optional<ConstantExpression> TypeChecker::resolve_constant_operator_syntax(
+    const Expr &expression, std::size_t file,
+    const std::unordered_map<std::string, SymbolId> &parameters, bool type_query)
+{
+    const auto operand_constant = [&](const Expr &operand) {
+        auto value = type_query ? resolve_constant_syntax(operand, file, parameters)
+                                : expression_constant(operand);
+        if (value && constant_depth_)
+            value = TypeSubstitution(type_table_, effect_arguments_).constant(*value);
+        return value;
+    };
     const bool logical_or = expression.kind == Expr::Kind::Binary
         && expression.syntax_operator == SyntaxOperator::LogicalOr && collect_type_captures_;
     const bool logical_not = expression.kind == Expr::Kind::Unary
@@ -1040,6 +948,169 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
     if (!comparison && operation != ScalarOperator::LogicalAnd
         && operation != ScalarOperator::LogicalOr)
         result.integer_type = result.left->integer_type;
+    return result;
+}
+
+std::optional<ConstantExpression> TypeChecker::resolve_constant_projection_syntax(
+    const Expr &expression, std::size_t file,
+    const std::unordered_map<std::string, SymbolId> &parameters)
+{
+    const auto projection = [&](ConstantExpression base, const HIRType &type,
+                                std::optional<ConstantExpression> index = std::nullopt) {
+        ConstantExpression result;
+        result.kind = ConstantExpression::Kind::Projection;
+        result.result_type = type_table_.intern(type);
+        result.left = std::make_shared<const ConstantExpression>(std::move(base));
+        result.variant_name = expression.value;
+        if (index)
+            result.right = std::make_shared<const ConstantExpression>(std::move(*index));
+        auto contract = ConstantExpression::aggregate_value(*result.result_type, { });
+        if (const auto integer = constant_integer_type(type)) {
+            contract = ConstantExpression::integer_value(BigInt { });
+            result.integer_type = contract.integer_type = integer;
+        } else if (constant_primitive(type) == bool_type_)
+            contract = ConstantExpression::boolean_value(false);
+        else if (const auto bits = type_table_.float_type(*result.result_type)) {
+            contract = ConstantExpression::float_value(BigFloat { });
+            result.float_type = contract.float_type = bits;
+        } else if (type_table_.is_byte_slice(*result.result_type))
+            contract = ConstantExpression::string_value({ });
+        result.elements.emplace_back(
+            std::make_shared<const ConstantExpression>(std::move(contract)));
+        result.typed = true;
+        return result;
+    };
+    if (expression.kind == Expr::Kind::Selector && expression.children.size() == 1) {
+        auto base = resolve_constant_syntax(*expression.children.front(), file, parameters);
+        if (base)
+            *base = TypeSubstitution(type_table_, effect_arguments_).constant(*base);
+        if (base && expression.value == "len"
+            && (base->kind == ConstantExpression::Kind::String
+                || base->kind == ConstantExpression::Kind::Slice)) {
+            const auto &type = types_.at(SymbolKey { core_module, "usize" });
+            return projection(std::move(*base), builtin_type(type.declaration, "usize"));
+        }
+        if (base && base->result_type && base->dependent()) {
+            const auto type = resolve_alias(type_table_.records[*base->result_type]);
+            if (type.kind == HIRType::Kind::Array && expression.value == "len" && type.array_length)
+                return type.array_length;
+            for (const auto &field : type.fields)
+                if (field.name == expression.value) {
+                    const auto *structure = find_structure(type);
+                    if (field.is_private && structure
+                        && module_key(type_decl_file(*structure)) != module_key(file)) {
+                        report(file, "private field cannot be referenced from another module",
+                            expression.span);
+                        return std::nullopt;
+                    }
+                    return projection(std::move(*base), type_table_.records[field.type]);
+                }
+        }
+        if (base && base->kind == ConstantExpression::Kind::Aggregate) {
+            const auto type_id = base->aggregate_type;
+            if (type_id < type_table_.records.size()) {
+                const auto &type = type_table_.records[type_id];
+                if (expression.value == "len" && type.kind == HIRType::Kind::Array) {
+                    return ConstantExpression::integer_value(
+                        BigInt(static_cast<std::int64_t>(base->elements.size())));
+                }
+                const auto field = std::find_if(type.fields.begin(), type.fields.end(),
+                    [&](const auto &candidate) { return candidate.name == expression.value; });
+                if (field != type.fields.end()) {
+                    const auto *structure = find_structure(type);
+                    if (field->is_private && structure
+                        && module_key(type_decl_file(*structure)) != module_key(file)) {
+                        report(file, "private field cannot be accessed from another module",
+                            expression.span);
+                        return std::nullopt;
+                    }
+                    for (std::size_t index = 0; index < base->member_names.size(); ++index)
+                        if (base->member_names[index] == expression.value)
+                            return *base->elements[index];
+                }
+            }
+        }
+    }
+    if (expression.kind == Expr::Kind::Bracket && expression.children.size() == 1
+        && expression.generic_arguments.size() == 1
+        && expression.generic_arguments.front().expression) {
+        if (expression.children.front()->kind == Expr::Kind::Name) {
+            const auto found = parameters.find(expression.children.front()->value);
+            if (found != parameters.end()) {
+                if (const auto bound = effect_arguments_.constants.find(found->second);
+                    bound != effect_arguments_.constants.end()
+                    && bound->second.kind == ConstantExpression::Kind::Aggregate) {
+                    auto index = resolve_constant_syntax(
+                        *expression.generic_arguments.front().expression, file, parameters);
+                    if (index)
+                        if (const auto integer = concrete_integer(*index))
+                            if (const auto offset = integer->to_uint64();
+                                offset && *offset < bound->second.elements.size())
+                                return *bound->second.elements[static_cast<std::size_t>(*offset)];
+                }
+            }
+        }
+        auto base = resolve_constant_syntax(*expression.children.front(), file, parameters);
+        auto index = resolve_constant_syntax(
+            *expression.generic_arguments.front().expression, file, parameters);
+        if (base)
+            *base = TypeSubstitution(type_table_, effect_arguments_).constant(*base);
+        if (index)
+            *index = TypeSubstitution(type_table_, effect_arguments_).constant(*index);
+        if (base && index) {
+            const auto type = resolve_alias(constant_type(*base));
+            if (type.kind == HIRType::Kind::Tuple) {
+                const auto integer = concrete_integer(*index);
+                const auto offset = integer ? integer->to_uint64() : std::nullopt;
+                if (offset && *offset < type.arguments.size())
+                    return projection(std::move(*base),
+                        type_table_
+                            .records[type.arguments[static_cast<std::size_t>(*offset)].type_id()],
+                        std::move(*index));
+                return std::nullopt;
+            }
+            if ((type.kind == HIRType::Kind::Array || type.kind == HIRType::Kind::Slice)
+                && type.arguments.size() == 1
+                && index->category() == ConstantExpression::Category::Integer) {
+                auto result = projection(std::move(*base),
+                    type_table_.records[type.arguments.front().type_id()], std::move(*index));
+                require_constant({ HIRConstantConstraint::Kind::Defined, result, std::nullopt,
+                    std::nullopt, { expression.span } });
+                return result;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<ConstantExpression> TypeChecker::resolve_constant_slice_syntax(const Expr &expression,
+    std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters)
+{
+    if (expression.children.size() < 2)
+        return std::nullopt;
+    auto base = resolve_constant_syntax(*expression.children.front(), file, parameters);
+    auto start = resolve_constant_syntax(*expression.children[1], file, parameters);
+    if (!base || !start || start->category() != ConstantExpression::Category::Integer)
+        return std::nullopt;
+    *base = TypeSubstitution(type_table_, effect_arguments_).constant(*base);
+    *start = TypeSubstitution(type_table_, effect_arguments_).constant(*start);
+    const auto source_type = resolve_alias(constant_type(*base));
+    const auto source_id = type_table_.intern(source_type);
+    if (!type_table_.is_byte_array(source_id) && !type_table_.is_byte_slice(source_id))
+        return std::nullopt;
+    ConstantExpression result;
+    result.kind = ConstantExpression::Kind::Slice;
+    result.left = std::make_shared<const ConstantExpression>(std::move(*base));
+    result.right = std::make_shared<const ConstantExpression>(std::move(*start));
+    if (expression.children.size() > 2) {
+        auto end = resolve_constant_syntax(*expression.children[2], file, parameters);
+        if (!end || end->category() != ConstantExpression::Category::Integer)
+            return std::nullopt;
+        *end = TypeSubstitution(type_table_, effect_arguments_).constant(*end);
+        result.elements.emplace_back(std::make_shared<const ConstantExpression>(std::move(*end)));
+    }
+    result.result_type = byte_slice_type_;
+    result.typed = true;
     return result;
 }
 

@@ -98,7 +98,7 @@ ConstantExpression::Category ConstantExpression::category() const
         return left->category();
     if (kind == Kind::Aggregate)
         return Category::Aggregate;
-    if (kind == Kind::String || (kind == Kind::Parameter && string_type))
+    if (kind == Kind::String || kind == Kind::Slice || (kind == Kind::Parameter && string_type))
         return Category::String;
     if (kind == Kind::Boolean || (kind == Kind::Parameter && !integer_type && !string_type)
         || (kind == Kind::Unary && operation == ScalarOperator::LogicalNot)
@@ -196,6 +196,9 @@ std::string ConstantExpression::canonical() const
     case Kind::Projection:
         return "project(" + left->canonical() + "," + variant_name
             + (right ? "," + right->canonical() : "") + ")";
+    case Kind::Slice:
+        return "slice(" + left->canonical() + "," + right->canonical()
+            + (elements.empty() ? "" : "," + elements.front()->canonical()) + ")";
     case Kind::Deferred:
         return "query(" + std::to_string(parameter) + ")";
     case Kind::Invalid:
@@ -263,10 +266,57 @@ ConstantExpression substitute_constant(
     for (const auto &element : expression.elements)
         result.elements.push_back(
             std::make_shared<const ConstantExpression>(substitute_constant(*element, bindings)));
+    if (result.kind == ConstantExpression::Kind::Slice && result.left && result.right) {
+        const auto &base = *result.left;
+        if (base.kind == ConstantExpression::Kind::String
+            || base.kind == ConstantExpression::Kind::Aggregate) {
+            const auto length = base.kind == ConstantExpression::Kind::String
+                ? base.bytes.size()
+                : base.elements.size();
+            const auto start = concrete_integer(*result.right);
+            const auto end = result.elements.empty()
+                ? std::optional<BigInt> { BigInt(static_cast<std::int64_t>(length)) }
+                : concrete_integer(*result.elements.front());
+            if (start && end) {
+                const auto begin = start->to_uint64();
+                const auto limit = end->to_uint64();
+                if (!begin || !limit || *begin > *limit || *limit > length) {
+                    result.kind = ConstantExpression::Kind::Invalid;
+                    return result;
+                }
+                std::string bytes;
+                if (base.kind == ConstantExpression::Kind::String)
+                    bytes = base.bytes.substr(*begin, *limit - *begin);
+                else {
+                    bytes.reserve(*limit - *begin);
+                    for (auto i = *begin; i < *limit; ++i) {
+                        const auto byte = concrete_integer(*base.elements[i]);
+                        const auto value = byte ? byte->to_unsigned_bounded(255) : std::nullopt;
+                        if (!value)
+                            return result;
+                        bytes += static_cast<char>(*value);
+                    }
+                }
+                auto folded = ConstantExpression::string_value(std::move(bytes));
+                folded.typed = true;
+                folded.result_type = result.result_type;
+                return folded;
+            }
+        }
+    }
+    if (result.kind == ConstantExpression::Kind::Projection && result.left && !result.right
+        && result.variant_name == "len" && result.left->kind == ConstantExpression::Kind::String) {
+        auto length = ConstantExpression::integer_value(
+            BigInt(static_cast<std::int64_t>(result.left->bytes.size())));
+        length.integer_type = result.integer_type;
+        length.result_type = result.result_type;
+        length.typed = true;
+        return length;
+    }
     if (result.kind == ConstantExpression::Kind::Projection && result.left && result.right
         && result.left->kind == ConstantExpression::Kind::String) {
         if (const auto index = concrete_integer(*result.right)) {
-            const auto offset = index->to_unsigned_bounded(64);
+            const auto offset = index->to_uint64();
             if (offset && *offset < result.left->bytes.size()) {
                 auto byte = ConstantExpression::integer_value(
                     BigInt(static_cast<unsigned char>(result.left->bytes[*offset])));
@@ -283,7 +333,7 @@ ConstantExpression substitute_constant(
         const auto &base = *result.left;
         if (result.right) {
             if (const auto index = concrete_integer(*result.right)) {
-                const auto offset = index->to_unsigned_bounded(64);
+                const auto offset = index->to_uint64();
                 if (offset && *offset < base.elements.size())
                     return *base.elements[static_cast<std::size_t>(*offset)];
                 result.kind = ConstantExpression::Kind::Invalid;

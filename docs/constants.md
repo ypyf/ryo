@@ -329,11 +329,17 @@ integer, Boolean, and fixed byte-array generic value parameters;
 [type predicates and their captured value bindings](semantic.md#compile-time-type-predicates);
 the operators listed below over constant operands; explicit scalar conversions
 of constants; typed aggregate construction; constant field selection and
-constant-index projection; `sizeof(T)`; `alignof(T)`; and `.len` on a
-fixed-size array. This list is exhaustive. Generic value parameters retain
-their declared types; layout queries and array lengths retain their specified
-types. A string argument may supply a `[N]u8` generic value parameter, with
-`N` determined by its decoded byte length. Generic parameter kinds are defined in
+constant-index projection; byte-sequence slicing; `sizeof(T)`; `alignof(T)`;
+and `.len` on a fixed-size array or constant byte slice. This list is exhaustive.
+Constant-index projection includes byte indexing of string constants and generic
+`[N]u8` value parameters. String constants and constant byte arrays may be
+range-sliced with constant bounds; the resulting `[]const u8` value can be indexed
+or queried for `.len` during constant evaluation. Bounds must satisfy the
+ordinary indexing and slicing rules; invalid bounds fail constant evaluation.
+Generic value parameters retain their declared types; layout queries and array
+lengths retain their specified types. A string argument may supply a `[N]u8`
+generic value parameter, with `N` determined by its decoded byte length.
+Generic parameter kinds are defined in
 [Type System Specification](semantic.md); array length and `.len` semantics are
 defined in [Fixed-Size Arrays](fixed-arrays.md).
 

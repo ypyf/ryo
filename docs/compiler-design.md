@@ -83,6 +83,25 @@ and resource accounting. The source-level rules for generic constants and
 constant expressions are specified in [Generic Constants](generic-constants.md)
 and [Constants](constants.md).
 
+Recursive evaluation must keep host stack frames small enough to reach the
+supported evaluation-depth limit in debug builds. Large syntax dispatchers can
+reserve stack space for temporaries in mutually exclusive branches even when
+those branches are not executed. Adding a branch can therefore cause stack
+overflow in otherwise unrelated recursive constants before the evaluator can
+report its resource limit.
+
+Keep recursive dispatch thin and isolate branch-specific temporaries in
+helpers. Retain only state needed after a recursive call; avoid copying large
+semantic state or adding per-call heap allocations as a substitute for bounded
+frame size. Do not rely on optimization, a larger process stack, or a reduced
+language evaluation limit to hide excessive stack use. Changes to recursive
+evaluation paths must verify debug-build success at the supported depth and
+the resource-limit diagnostic beyond it, including recursion through newly
+supported expression forms. Regression coverage is in
+[depth-default](../Tests/cases/generic-constants/depth-default/main.ryo),
+[depth-override](../Tests/cases/generic-constants/depth-override/main.ryo), and
+[string-projection](../Tests/cases/generic-constants/string-projection/main.ryo).
+
 The module-level declaration boundary keeps specialization independent of an
 enclosing execution frame. Local declarations with access to enclosing generic
 parameters would require an implicit environment: those parameters would have

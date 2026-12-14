@@ -370,6 +370,16 @@ private:
     std::optional<ConstantExpression> resolve_constant_syntax(const Expr &expression,
         std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters,
         bool type_query = true);
+    std::optional<ConstantExpression> resolve_constant_projection_syntax(const Expr &expression,
+        std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters);
+    std::optional<ConstantExpression> resolve_constant_operator_syntax(const Expr &expression,
+        std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters,
+        bool type_query);
+    std::optional<ConstantExpression> resolve_constant_value_syntax(const Expr &expression,
+        std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters,
+        bool type_query);
+    std::optional<ConstantExpression> resolve_constant_slice_syntax(const Expr &expression,
+        std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters);
     std::optional<ConstantExpression> resolve_type_predicate(const Expr &expression,
         std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters);
     HIRType resolve_type_syntax(const TypeExpr &syntax, std::size_t file,
