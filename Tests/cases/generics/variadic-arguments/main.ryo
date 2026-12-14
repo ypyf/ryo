@@ -2,21 +2,17 @@ import "std/testing";
 
 func sum[T](values: ...T) T {
     var result: T = 0;
-    var index: usize = 0;
-    while index < values.len {
-        result += values[index];
-        index += 1;
-    }
+    ...values |value| { result += value; }
     return result;
 }
 
-func count[T](values: ...T) usize { return values.len; }
+func count[T](values: ...T) usize {
+    var result: usize = 0;
+    ...values |_| { result += 1; }
+    return result;
+}
 func with_fixed[T](initial: T, values: ...T) T {
-    var index: usize = 0;
-    while index < values.len {
-        initial += values[index];
-        index += 1;
-    }
+    ...values |value| { initial += value; }
     return initial;
 }
 func next(state: *i64) i64 {
@@ -33,7 +29,11 @@ func overwrite(values: ...i64) i64 {
 func overwrite_pointer(values: ...*i64) { *values[0] = 42; }
 type Empty struct {}
 type Counter struct {}
-func Counter.count(self: Counter, values: ...i64) usize { return values.len; }
+func Counter.count(self: Counter, values: ...i64) usize {
+    var count: usize = 0;
+    ...values |_| { count += 1; }
+    return count;
+}
 
 test "generic variadics infer and pack every element" {
     testing.expect_eq(6, sum(1, 2, 3));

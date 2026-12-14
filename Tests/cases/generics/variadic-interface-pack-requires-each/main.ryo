@@ -1,0 +1,12 @@
+type Display interface { number(self) i32; }
+instance Display for i32 {
+    func number(self: Self) i32 { return self; }
+}
+func take[T: Display](args: ...T) {}
+test "each variadic element must satisfy its interface constraint" {
+    take(i32(1), true);
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "does not satisfy its interface constraint"

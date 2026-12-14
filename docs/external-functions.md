@@ -49,7 +49,7 @@ within a compilation are a compile-time error. A missing native definition is
 a link error when linking is required. External declarations are not templates
 and do not participate in generic function instantiation.
 
-Legacy source variadic parameters retain their Ryo slice-packing meaning. They do not
+Ryo source variadic parameters pack their arguments into a tuple. They do not
 declare a C variadic function. Ryo function values carry the Ryo calling
 contract; they cannot be treated as native callback pointers without an
 explicit compiler/runtime ABI bridge. `export "C"` requests that bridge;

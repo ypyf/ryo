@@ -1,0 +1,16 @@
+type E effect { value() i32; }
+type Counter interface { count(self, args: ...i32) i32; }
+type Value struct {}
+instance Counter for Value {
+    func count(self: Self, args: ...i32) i32 {
+        ...args |_| { E.value(); }
+        return 0;
+    }
+}
+func use(value: Value) {
+    value.count(1);
+    value.count();
+}
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "inferred effects of interface method `count` exceed its uses bound"

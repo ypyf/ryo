@@ -1623,7 +1623,8 @@ public:
                 if (const auto *function
                     = std::get_if<FuncDecl>(&files_[file].declarations[index].value)) {
                     if (!function->is_control
-                        && !std::ranges::contains(function->generic_parameter_packs, true))
+                        && !std::ranges::contains(function->generic_parameter_packs, true)
+                        && (function->parameters.empty() || !function->parameters.back().variadic))
                         build_function(*function, function_ids_.at(function), file);
                 }
             }
@@ -1639,6 +1640,23 @@ public:
             build_function(*instance.function,
                 static_cast<FunctionId>(symbols_.functions.size() + dispatches_.size() + i),
                 instance.file, &instance);
+        }
+        for (auto &implementation : program_.instances.entries) {
+            implementation.variadic_methods.resize(implementation.methods.size());
+            for (std::size_t method = 0; method < implementation.methods.size(); ++method) {
+                const auto original = implementation.methods[method];
+                const auto found = function_sources_.find(original);
+                if (found != function_sources_.end() && !found->second->parameters.empty()
+                    && found->second->parameters.back().variadic) {
+                    const auto *source = found->second;
+                    auto &shapes = implementation.variadic_methods[method].emplace();
+                    for (std::size_t i = 0; i < instances_.size(); ++i)
+                        if (instances_[i].function == source)
+                            shapes.emplace(instances_[i].arity,
+                                static_cast<FunctionId>(
+                                    symbols_.functions.size() + dispatches_.size() + i));
+                }
+            }
         }
         facts_ = ordinary_facts;
         build_global_initializer();
@@ -2229,7 +2247,10 @@ private:
                       return type;
                   }()));
             call.resolved_call = HIRCallTarget { HIRCallTarget::Kind::Function, std::nullopt,
-                function_ids_.at(&source), dispatch.arguments };
+                dispatch.function_instance ? static_cast<FunctionId>(symbols_.functions.size()
+                                                 + dispatches_.size() + *dispatch.function_instance)
+                                           : function_ids_.at(&source),
+                dispatch.arguments };
             const auto add_argument = [&](const HIRParameter &parameter) {
                 HIRExpression read;
                 read.kind = HIRExpressionKind::Read;
@@ -2611,61 +2632,24 @@ private:
         if (found == facts_->variadic_calls.end())
             return;
         const auto &pack = found->second;
-        if (pack.tuple_pack) {
-            const auto tuple_type = register_type(pack.tuple_type);
-            const auto &tuple = program_.types.records[tuple_type];
-            HIRExpression storage;
-            storage.id = static_cast<NodeId>(program_.expressions.size());
-            storage.kind = HIRExpressionKind::ConstructTuple;
-            storage.span = call.span;
-            storage.type = tuple_type;
-            storage.category = HIRValueCategory::Value;
-            for (std::size_t index = pack.fixed_count; index < call.arguments.size(); ++index) {
-                const auto tuple_index = index - pack.fixed_count;
-                assert(tuple.kind == HIRType::Kind::Tuple && tuple_index < tuple.arguments.size());
-                const auto component_type = tuple.arguments[tuple_index].type_id();
-                storage.arguments.push_back({ call.arguments[index].value, component_type });
-            }
-            program_.expressions.push_back(std::move(storage));
-            call.arguments.resize(pack.fixed_count);
-            call.arguments.push_back(
-                { static_cast<NodeId>(program_.expressions.size() - 1), tuple_type });
-            return;
-        }
-        const auto slice_type = register_type(pack.slice_type);
-        const auto element_type = program_.types.records[slice_type].arguments.front().type_id();
-        HIRType array;
-        array.kind = HIRType::Kind::Array;
-        array.arguments.emplace_back(element_type);
-        array.array_length = ConstantExpression::integer_value(
-            BigInt(static_cast<std::int64_t>(call.arguments.size() - pack.fixed_count)));
-        const auto array_type = register_type(program_.types.intern(std::move(array)));
+        const auto tuple_type = register_type(pack.tuple_type);
+        const auto &tuple = program_.types.records[tuple_type];
         HIRExpression storage;
         storage.id = static_cast<NodeId>(program_.expressions.size());
-        storage.kind = HIRExpressionKind::ConstructArray;
+        storage.kind = HIRExpressionKind::ConstructTuple;
         storage.span = call.span;
-        storage.type = array_type;
-        storage.category = HIRValueCategory::Location;
-        for (std::size_t index = pack.fixed_count; index < call.arguments.size(); ++index)
-            storage.arguments.push_back({ call.arguments[index].value, element_type });
+        storage.type = tuple_type;
+        storage.category = HIRValueCategory::Value;
+        for (std::size_t index = pack.fixed_count; index < call.arguments.size(); ++index) {
+            const auto tuple_index = index - pack.fixed_count;
+            assert(tuple.kind == HIRType::Kind::Tuple && tuple_index < tuple.arguments.size());
+            const auto component_type = tuple.arguments[tuple_index].type_id();
+            storage.arguments.push_back({ call.arguments[index].value, component_type });
+        }
         program_.expressions.push_back(std::move(storage));
-        HIRExpression address;
-        address.id = static_cast<NodeId>(program_.expressions.size());
-        address.kind = HIRExpressionKind::AddressOf;
-        address.span = call.span;
-        address.type = register_type(program_.types.pointer_type(array_type));
-        address.operand = address.id - 1;
-        program_.expressions.push_back(std::move(address));
-        HIRExpression slice;
-        slice.id = static_cast<NodeId>(program_.expressions.size());
-        slice.kind = HIRExpressionKind::ArrayToSlice;
-        slice.span = call.span;
-        slice.type = slice_type;
-        slice.operand = slice.id - 1;
-        program_.expressions.push_back(std::move(slice));
         call.arguments.resize(pack.fixed_count);
         call.arguments.push_back(
-            { static_cast<NodeId>(program_.expressions.size() - 1), slice_type });
+            { static_cast<NodeId>(program_.expressions.size() - 1), tuple_type });
     }
 
     NodeId build_expression(const Expr &source, std::optional<TypeId> expected_type = std::nullopt)
@@ -3633,9 +3617,14 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
         else if (program.types.records[instance.interface_type].declaration_kind
             != TypeDecl::Kind::Interface)
             fail("HIR instance owner is not an interface");
-        for (const auto method : instance.methods)
-            if (!function_exists(method))
+        for (std::size_t i = 0; i < instance.methods.size(); ++i) {
+            if (i < instance.variadic_methods.size() && instance.variadic_methods[i]) {
+                for (const auto &[arity, method] : *instance.variadic_methods[i])
+                    if (!function_exists(method))
+                        fail("HIR instance has an invalid variadic implementation");
+            } else if (!function_exists(instance.methods[i]))
                 fail("HIR instance has an invalid method implementation");
+        }
     }
     for (const auto &type : program.types.records) {
         if (type.id >= program.types.records.size())

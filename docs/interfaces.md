@@ -21,7 +21,7 @@ names and signatures coincide. Parameter names do not participate in signature
 matching. Variadic status and element types do participate: `...T` and `[]T`
 have different signatures. Interface methods may declare generic parameters independently of their interface
 parameters;
-a variadic parameter must be last. See [Pointers and Slices](pointers-and-slices.md).
+a variadic parameter must be last. See [Generic Parameters](semantic.md#generic-parameters).
 
 An interface may have no directly declared methods. Its instance body is then
 empty, while its prerequisite instances remain required. An interface with no
@@ -38,7 +38,7 @@ the interface method's bound. These bounds describe algebraic effects and do
 not specify native output, mutation, or other observable behavior. See
 [Effect System](effect-system.md) for bound semantics.
 Variadic argument packing and its lifetime are defined in
-[Variadic Parameters](pointers-and-slices.md#variadic-parameters).
+[Generic Parameters](semantic.md#generic-parameters).
 
 In an interface, `Self` denotes the implementing type. A first parameter may
 use these receiver shorthands:

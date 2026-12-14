@@ -82,8 +82,8 @@ std::optional<std::vector<GenericArgument>> TypeChecker::normalize_function_gene
         return arguments;
     const auto &ids = symbols_.parameters.at(&function);
     const auto offset = ids.size() - function.generic_parameters.size();
-    const auto pack = std::ranges::find(function.generic_parameter_packs, true);
-    const auto count = static_cast<std::size_t>(pack - function.generic_parameter_packs.begin());
+    const auto count = function.generic_parameters.size()
+        - (!function.generic_parameters.empty() && function.generic_parameters.back() == "$args");
     return normalize_fixed_generic_arguments(std::span { ids }.subspan(offset, count), arguments,
         current_file_, span, "wrong number of function type arguments");
 }

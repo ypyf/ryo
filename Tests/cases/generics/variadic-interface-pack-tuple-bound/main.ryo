@@ -1,0 +1,12 @@
+type Display interface { number(self) i32; }
+instance Display for (i32, bool) {
+    func number(self: Self) i32 { return 0; }
+}
+func take[T: Display](args: ...T) {}
+test "a tuple instance does not satisfy constraints on its elements" {
+    take(i32(1), true);
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "does not satisfy its interface constraint"
