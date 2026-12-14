@@ -3683,35 +3683,10 @@ void TypeChecker::validate_func_decl(const FuncDecl &function, std::size_t file_
         report(file_index, "duplicate function type parameter", function.span);
     if (function.generic_parameter_packs.size() != function.generic_parameters.size())
         report(file_index, "function type parameter metadata is inconsistent", function.span);
-    const auto pack = std::ranges::find(function.generic_parameter_packs, true);
-    if (pack != function.generic_parameter_packs.end()) {
-        const auto index
-            = static_cast<std::size_t>(pack - function.generic_parameter_packs.begin());
-        const bool is_final_parameter = index + 1 == function.generic_parameter_packs.size();
-        const bool has_pack_argument = index < function.generic_parameters.size()
-            && !function.parameters.empty() && function.parameters.back().variadic
-            && function.parameters.back().type.kind == TypeExpr::Kind::Named
-            && !function.parameters.back().type.qualifier
-            && function.parameters.back().type.name == function.generic_parameters[index];
-        if (index + 1 < function.generic_parameter_packs.size()
-            && std::ranges::find(pack + 1, function.generic_parameter_packs.end(), true)
-                != function.generic_parameter_packs.end())
-            report(file_index, "only one variadic generic parameter is supported", function.span);
-        if (!is_final_parameter)
-            report(file_index, "variadic generic parameter must be last", function.span);
-        if (index < function.parameter_constraints.size() && function.parameter_constraints[index])
-            report(file_index, "variadic generic parameters cannot have constraints",
-                index < function.parameter_spans.size() ? function.parameter_spans[index]
-                                                        : function.span);
-        if (!has_pack_argument)
-            report(file_index,
-                "variadic generic parameter must be used by the final `...` parameter",
-                function.span);
-        if (function.is_control || function.method_owner || function.effect_owner)
-            report(file_index,
-                "variadic generic parameters are supported only on top-level functions",
-                function.span);
-    }
+    if (std::ranges::contains(function.generic_parameter_packs, true)
+        && (function.is_control || function.method_owner || function.effect_owner))
+        report(file_index, "variadic generic parameters are supported only on top-level functions",
+            function.span);
     if (function.parameter_constraints.size() != function.generic_parameters.size())
         report(file_index, "function type parameter constraints do not match type parameters",
             function.span);

@@ -466,10 +466,13 @@ and range assignment are not supported.
 
 ## Variadic Parameters
 
-A final parameter declared `values: ...T` accepts zero or more arguments of
-type T after the fixed parameters. Inside the body, `values` has type `[]T`.
+A final homogeneous parameter declared `values: ...T` accepts zero or more
+arguments of type T after the fixed parameters. Inside the body, `values` has
+type `[]T`.
 The variadic flag and element type remain part of the callable signature;
 `...T` is not signature-equivalent to a fixed parameter `[]T`.
+The heterogeneous `values: ...any` form instead binds a tuple, as defined in
+[Generic Parameters](semantic.md#generic-parameters).
 
 ```ryo
 func first_or_zero(values: ...i32) i32 {

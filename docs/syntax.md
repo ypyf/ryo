@@ -373,7 +373,7 @@ function_type   ::= "func" "(" [ type_list ] ")" [ return_type ]
                     [ "uses" ( effect_set | qualified_name ) ]
 type_list       ::= type_expr { "," type_expr }
 function_type_params ::= "[" function_type_parameter { "," function_type_parameter } [ "," ] "]"
-function_type_parameter ::= type_parameter | "..." identifier
+function_type_parameter ::= type_parameter
 ```
 
 Omitting a callable result type means `()`; a function body may reach its end
@@ -421,10 +421,11 @@ and lifetime rules are defined in
 call-site slice expansion syntax. Method and method-set rules are defined in
 [Interfaces](interfaces.md).
 
-A function may declare one final generic type pack as `...T`. Its final source
-variadic parameter must use `T` directly, as in `func collect[...T](args: ...T) T`.
-Inside the body, `args` has tuple type `T`; calls infer one component type per
-trailing argument, including the empty tuple when no arguments are supplied.
+A function may declare a final heterogeneous variadic parameter as
+`args: ...any`, as in `func count(args: ...any) usize`. Inside the body,
+`args` is a tuple; calls infer one component type per trailing argument,
+including the empty tuple when no arguments are supplied. Here `any` is a
+variadic parameter marker, not a runtime element type.
 Pack placement, constraints, and explicit generic arguments are defined in
 [Generic Parameters](semantic.md#generic-parameters).
 Within an interface method specification, `self`, `*self`, or `*const self`
@@ -539,9 +540,8 @@ const type_count(...T): usize = sizeof(T);
 const value_at(...N: usize): usize = N[0];
 ```
 
-The generic parameter list uses parentheses, with the same parameter forms and
-pack placement rules as a function generic parameter list. A final `...T`
-declares a type pack; a final `...N: type` declares a compile-time value pack.
+The generic parameter list uses parentheses. A final `...T` declares a type
+pack; a final `...N: type` declares a compile-time value pack.
 A pack may be empty at an application site, so `type_count()` is valid.
 
 Applications also use parentheses: `size(i32)` and `identity(3)`. Their

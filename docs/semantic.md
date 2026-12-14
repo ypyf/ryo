@@ -754,32 +754,29 @@ result type depends on the value. The call must provide `foo[7](&x)`. By
 contrast, `func first[N: usize, T](xs: [N]T) T` can infer both parameters from
 an argument of type `[3]i32`, producing `N = 3` and `T = i32`.
 
-A function may declare one final type pack with `...T`. It must be unconstrained
-and used directly by the final source variadic parameter, such as
-`func collect[...T](args: ...T) T`. For each call, the compiler forms `T` from a
-tuple containing the types of the trailing arguments in order; an empty tail
-infers `()`. Fixed parameters are checked normally. In the body, the variadic
-parameter has the ordinary tuple type `T`: indexing, mutation, copying,
-address-taking, and passing or returning it follow the ordinary tuple rules.
+A function may declare one final heterogeneous variadic parameter with
+`args: ...any`. It accepts values, including runtime values, but not types.
+For each call, `args` has a tuple type containing the types of the trailing
+arguments in order; an empty tail infers `()`. Fixed parameters are checked
+normally. In the body, the variadic parameter is an ordinary tuple: indexing,
+mutation, copying, address-taking, and passing or returning it follow the
+ordinary tuple rules.
 Bodies are checked for each called arity before lowering, with independent
 generic element types. A constant index must be within that arity; a call with
 too few elements is rejected at the indexing expression. Runtime indexing is
 not permitted. Uncalled pack bodies are not instantiated.
-Generic packs are currently supported only by top-level functions, and pack
-constraints, multiple packs, and pack expansion are not supported.
+Heterogeneous variadic parameters are currently supported only by top-level
+functions. Ordinary homogeneous variadics `args: ...T` retain their slice
+semantics.
 
-An explicit generic argument may provide the pack as one tuple type, for
-example `collect[(i32, bool)](1, true)`. Alternatively, trailing explicit type
-arguments are collected into the pack, as in `collect[i32, bool](1, true)`.
-Explicit fixed arguments may be followed by an omitted pack, which is inferred
-from the call's trailing values.
+The types of `...any` arguments are inferred from the trailing values. Explicit
+generic arguments correspond only to the function's declared generic parameters.
 
 When equations conflict, the call is rejected. If a type or constant argument
 remains undetermined after signature matching and expected-type information
 have been considered, the call is rejected and may be made explicit. An
-explicit argument list supplies the complete ordered argument list, except that
-a variadic generic function may omit its final pack after providing its fixed
-generic arguments.
+explicit argument list supplies the complete ordered list of declared generic
+parameters.
 
 Each type parameter must be used in its declaration or body. An occurrence
 in the owner, receiver, parameter or result types, a generic constraint, an
@@ -795,11 +792,10 @@ Declaring an unused value parameter is a type error. A parameter used only in
 the body may still require an explicit argument when no call input or expected
 result determines it.
 
-A generic constant may declare one final parameter pack using the same
-parameter forms as a generic function. An unconstrained `...T` is a type pack
-and receives one tuple type containing the trailing type arguments. A
-constrained `...N: C` is a value pack and receives one tuple constant
-containing the trailing values; each element must satisfy `C`. Both packs may
+A generic constant may declare one final parameter pack. An unconstrained
+`...T` is a type pack and receives one tuple type containing the trailing type
+arguments. A constrained `...N: C` is a value pack and receives one tuple
+constant containing the trailing values; each element must satisfy `C`. Both packs may
 be empty and then receive `()`.
 Fixed parameters precede the pack, and no parameter may follow it.
 

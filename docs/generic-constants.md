@@ -47,12 +47,11 @@ generic functions and types; it does not turn a slice into a generic constant
 value.
 
 Generic constants use parentheses around their parameter list and application
-arguments. They may declare one final parameter pack using the same parameter
-forms as generic functions. An unconstrained `...T` is a type pack and receives
-one tuple type. A constrained `...N: C` is a value pack and receives one tuple
-constant whose elements satisfy `C`. The pack may be empty and then receives
-`()`. Trailing explicit arguments are collected into the pack, while an
-explicit tuple argument supplies the pack directly:
+arguments. They may declare one final parameter pack. An unconstrained `...T`
+is a type pack and receives one tuple type. A constrained `...N: C` is a value
+pack and receives one tuple constant whose elements satisfy `C`. The pack may
+be empty and then receives `()`. Trailing explicit arguments are collected into
+the pack, while an explicit tuple argument supplies the pack directly:
 
 ```ryo
 const count(...T): usize = sizeof(T);

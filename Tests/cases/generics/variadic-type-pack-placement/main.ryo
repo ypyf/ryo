@@ -1,6 +1,6 @@
-func invalid[...T, U](args: ...T) {}
+func invalid(args: ...any, next: i32) {}
 test "variadic generic packs must be final" {}
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "variadic generic parameter must be last"
+// STDERR-CONTAINS: "variadic parameter must be last"
