@@ -222,6 +222,8 @@ test of that Boolean or from an early return on the opposite path.
 
 A predicate depending on unresolved generic parameters remains symbolic until
 the required arguments are concrete; an unresolved match is not `false`.
+This applies to either operand of a type identity test, including `typeof`
+queries of tuple expansion bindings in variadic generic functions.
 Successful capture bindings retain their dependency on that match. They are
 not inferred independently from uses in its branch.
 

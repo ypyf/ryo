@@ -469,6 +469,18 @@ HIRType TypeSubstitution::apply(const HIRType &type)
 
 ConstantExpression TypeSubstitution::constant(const ConstantExpression &expression)
 {
+    if (expression.kind == ConstantExpression::Kind::TypeIdentity) {
+        auto result = expression;
+        bool dependent = false;
+        for (auto &argument : result.argument_types) {
+            argument = apply(*argument);
+            dependent |= TypeAnalysis(types_).inspect(*argument).dependent;
+        }
+        if (!dependent)
+            return ConstantExpression::boolean_value(
+                types_.equivalent(*result.argument_types[0], *result.argument_types[1]));
+        return result;
+    }
     if (expression.kind == ConstantExpression::Kind::Application) {
         auto result = expression;
         bool concrete = true;

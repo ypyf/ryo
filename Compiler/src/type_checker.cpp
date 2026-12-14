@@ -1173,8 +1173,26 @@ std::optional<ConstantExpression> TypeChecker::resolve_type_predicate(const Expr
         });
     };
     std::unordered_set<TypeId> visited;
-    if (!executing_constant_ && is_dependent(subject, is_dependent, visited))
-        return std::nullopt;
+    const bool dependent_subject = is_dependent(subject, is_dependent, visited);
+    const auto &pattern = *expression.type_pattern;
+    const bool queried_pattern = pattern.kind == TypeExpr::Kind::TypeOf;
+    const bool parameter_pattern = pattern.kind == TypeExpr::Kind::Named && !pattern.qualifier
+        && pattern.generic_arguments.empty() && parameters.contains(pattern.name);
+    std::optional<HIRType> expected;
+    if (!executing_constant_ && (dependent_subject || queried_pattern || parameter_pattern)) {
+        expected = resolve_type_syntax(*expression.type_pattern, file, parameters);
+        check_constant_type(*expected, file);
+        if (diagnostics_.size() != checkpoint)
+            return std::nullopt;
+    }
+    visited.clear();
+    if (expected && (dependent_subject || is_dependent(*expected, is_dependent, visited))) {
+        ConstantExpression result;
+        result.kind = ConstantExpression::Kind::TypeIdentity;
+        result.typed = true;
+        result.argument_types = { type_table_.intern(subject), type_table_.intern(*expected) };
+        return TypeSubstitution(type_table_, effect_arguments_).constant(result);
+    }
 
     auto captures = collect_type_captures_ ? pending_type_captures_
                                            : std::unordered_map<std::string, GenericArgument> { };

@@ -49,7 +49,8 @@ bool ConstantExpression::dependent() const
 {
     return kind == Kind::Application || kind == Kind::Deferred || kind == Kind::Parameter
         || kind == Kind::Variable || kind == Kind::Size || kind == Kind::Alignment
-        || (left && left->dependent()) || (right && right->dependent())
+        || kind == Kind::TypeIdentity || (left && left->dependent())
+        || (right && right->dependent())
         || std::any_of(elements.begin(), elements.end(),
             [](const auto &element) { return element && element->dependent(); });
 }
@@ -100,7 +101,8 @@ ConstantExpression::Category ConstantExpression::category() const
         return Category::Aggregate;
     if (kind == Kind::String || kind == Kind::Slice || (kind == Kind::Parameter && string_type))
         return Category::String;
-    if (kind == Kind::Boolean || (kind == Kind::Parameter && !integer_type && !string_type)
+    if (kind == Kind::Boolean || kind == Kind::TypeIdentity
+        || (kind == Kind::Parameter && !integer_type && !string_type)
         || (kind == Kind::Unary && operation == ScalarOperator::LogicalNot)
         || (kind == Kind::Binary && operation >= ScalarOperator::Equal))
         return Category::Boolean;
@@ -186,6 +188,9 @@ std::string ConstantExpression::canonical() const
         return "sizeof(" + std::to_string(type_operand.value_or(0)) + ")";
     case Kind::Alignment:
         return "alignof(" + std::to_string(type_operand.value_or(0)) + ")";
+    case Kind::TypeIdentity:
+        return "type_identity(" + std::to_string(*argument_types[0]) + ","
+            + std::to_string(*argument_types[1]) + ")";
     case Kind::Application: {
         std::string result = "application(" + std::to_string(parameter);
         for (std::size_t i = 0; i < argument_types.size(); ++i)
