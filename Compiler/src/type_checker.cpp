@@ -1186,11 +1186,21 @@ std::optional<ConstantExpression> TypeChecker::resolve_type_predicate(const Expr
     std::unordered_set<TypeId> visited;
     const bool dependent_subject = is_dependent(subject, is_dependent, visited);
     const auto &pattern = *expression.type_pattern;
+    const auto contains_tuple_rest = [&](const auto &self, const TypeExpr &syntax) -> bool {
+        if (syntax.tuple_rest)
+            return true;
+        if (syntax.element && self(self, *syntax.element))
+            return true;
+        return std::ranges::any_of(syntax.generic_arguments,
+            [&](const auto &argument) { return argument.type && self(self, *argument.type); });
+    };
+    const bool structural_tuple_pattern = contains_tuple_rest(contains_tuple_rest, pattern);
     const bool queried_pattern = pattern.kind == TypeExpr::Kind::TypeOf;
     const bool parameter_pattern = pattern.kind == TypeExpr::Kind::Named && !pattern.qualifier
         && pattern.generic_arguments.empty() && parameters.contains(pattern.name);
     std::optional<HIRType> expected;
-    if (!executing_constant_ && (dependent_subject || queried_pattern || parameter_pattern)) {
+    if (!executing_constant_ && !structural_tuple_pattern
+        && (dependent_subject || queried_pattern || parameter_pattern)) {
         expected = resolve_type_syntax(*expression.type_pattern, file, parameters);
         check_constant_type(*expected, file);
         if (diagnostics_.size() != checkpoint)
@@ -1214,18 +1224,6 @@ std::optional<ConstantExpression> TypeChecker::resolve_type_predicate(const Expr
     if (collect_type_captures_ && matched)
         pending_type_captures_ = std::move(captures);
     return ConstantExpression::boolean_value(matched);
-}
-
-std::optional<HIRType> TypeChecker::resolve_type_operand(const Expr &expression)
-{
-    if (expression.kind == Expr::Kind::Name && is_local_name(expression.value))
-        return std::nullopt;
-    const auto syntax = type_from_syntax(expression);
-    const auto parameters = current_parameters();
-    if (!syntax || !is_typeof_type_operand(*syntax, current_file_, parameters))
-        return std::nullopt;
-    return TypeSubstitution(type_table_, effect_arguments_)
-        .apply(resolve_type_syntax(*syntax, current_file_, parameters));
 }
 
 HIRType TypeChecker::resolve_type_syntax(const TypeExpr &syntax, std::size_t file,
@@ -1630,7 +1628,8 @@ bool TypeChecker::match_type_pattern(const TypeExpr &pattern, const HIRType &can
     }
     if (pattern.kind == TypeExpr::Kind::Tuple) {
         if (actual.kind != HIRType::Kind::Tuple
-            || actual.arguments.size() != pattern.generic_arguments.size())
+            || (pattern.tuple_rest ? actual.arguments.size() < pattern.generic_arguments.size()
+                                   : actual.arguments.size() != pattern.generic_arguments.size()))
             return false;
         for (std::size_t index = 0; index < pattern.generic_arguments.size(); ++index) {
             const auto &component = pattern.generic_arguments[index].type;
@@ -1639,6 +1638,17 @@ bool TypeChecker::match_type_pattern(const TypeExpr &pattern, const HIRType &can
                     type_table_.records[actual.arguments[index].type_id()], file, parameters,
                     captures, true))
                 return false;
+        }
+        if (pattern.tuple_rest && pattern.tuple_rest->binding) {
+            HIRType tail;
+            tail.kind = HIRType::Kind::Tuple;
+            tail.arguments.assign(
+                actual.arguments.begin() + static_cast<long>(pattern.generic_arguments.size()),
+                actual.arguments.end());
+            TypeExpr binding;
+            binding.name = *pattern.tuple_rest->binding;
+            binding.span = pattern.tuple_rest->span;
+            return match_type_pattern(binding, tail, file, parameters, captures, true);
         }
         return true;
     }

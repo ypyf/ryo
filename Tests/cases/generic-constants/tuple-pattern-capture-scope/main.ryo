@@ -1,0 +1,8 @@
+const invalid(T): usize = {
+    if T is (Head, ...Tail) { return 1; }
+    return sizeof(Tail);
+};
+const result = invalid(i32);
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "unknown type `Tail`"

@@ -877,36 +877,24 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_block(
         }
         case Stmt::Kind::CompileTimeExpansion: {
             const auto &expression = *statement.expression;
-            const auto type_operand = resolve_type_operand(expression);
-            const bool type_iteration = type_operand.has_value();
             std::optional<ConstantExpression> iterable;
             HIRType tuple;
-            if (type_iteration) {
-                tuple = resolve_alias(*type_operand);
-                if (tuple.kind != HIRType::Kind::Tuple) {
-                    report(current_file_, "compile-time expansion requires a tuple type",
-                        expression.span);
-                    break;
-                }
-            } else {
-                iterable = execute_constant_expression(expression);
-                if (!iterable)
-                    break;
-                tuple = resolve_alias(constant_type(*iterable));
-                if (tuple.kind != HIRType::Kind::Tuple
-                    || iterable->kind != ConstantExpression::Kind::Aggregate
-                    || iterable->elements.size() != tuple.arguments.size()) {
-                    report(current_file_, "compile-time expansion requires a constant tuple value",
-                        expression.span);
-                    break;
-                }
+            iterable = execute_constant_expression(expression);
+            if (!iterable)
+                break;
+            tuple = resolve_alias(constant_type(*iterable));
+            if (tuple.kind != HIRType::Kind::Tuple
+                || iterable->kind != ConstantExpression::Kind::Aggregate
+                || iterable->elements.size() != tuple.arguments.size()) {
+                report(current_file_, "compile-time expansion requires a constant tuple value",
+                    expression.span);
+                break;
             }
             for (std::size_t index = 0; index < tuple.arguments.size(); ++index) {
                 if (!charge_constant_work(1, statement.span))
                     break;
                 scopes_.emplace_back();
                 constant_frames_.emplace_back();
-                type_capture_scopes_.emplace_back();
                 const auto bind = [&](const std::string &name, TypeId type,
                                       std::optional<ConstantExpression> value) {
                     if (name == "_")
@@ -919,16 +907,9 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_block(
                         constant_frames_.back().emplace(
                             name, ConstantFrameBinding { std::move(value), type });
                 };
-                if (type_iteration) {
-                    if (statement.expansion_item != "_")
-                        type_capture_scopes_.back().emplace(statement.expansion_item,
-                            type_table_.records[tuple.arguments[index].type_id()]);
-                } else {
-                    bind(statement.expansion_item, tuple.arguments[index].type_id(),
-                        *iterable->elements[index]);
-                }
+                bind(statement.expansion_item, tuple.arguments[index].type_id(),
+                    *iterable->elements[index]);
                 auto result = execute_constant_block(statement.body);
-                type_capture_scopes_.pop_back();
                 constant_frames_.pop_back();
                 scopes_.pop_back();
                 if (result.flow == ConstantBlockResult::Flow::Return)

@@ -547,13 +547,12 @@ An explicit result annotation follows the generic parameter list:
 ```ryo
 const size(T): usize = sizeof(T);
 const identity(N: usize) = { return N; };
-const type_count(...T): usize = sizeof(T);
 const value_at(...N: usize): usize = N[0];
 ```
 
 The generic parameter list uses parentheses. A final `...T` declares a type
 pack; a final `...N: type` declares a compile-time value pack.
-A pack may be empty at an application site, so `type_count()` is valid.
+A pack may be empty at an application site.
 
 Applications also use parentheses: `size(i32)` and `identity(3)`. Their
 arguments may denote types or constant values, according to the resolved
@@ -679,7 +678,10 @@ equality         ::= comparison { ( "==" | "!=" ) comparison }
 comparison       ::= shift { ( "<" | "<=" | ">" | ">=" ) shift }
                    | type_predicate
 type_predicate   ::= type_expr "is" type_pattern
-type_pattern     ::= type_expr
+type_pattern     ::= type_expr  /* nested types may use tuple_pattern */
+tuple_pattern    ::= "(" "..." [ "," ] ")"
+                  | "(" type_pattern "," { type_pattern "," }
+                        "..." [ identifier ] [ "," ] ")"
 shift            ::= additive { ( "<<" | ">>" ) additive }
 additive         ::= multiplicative { ( "+" | "-" ) multiplicative }
 multiplicative   ::= unary { ( "*" | "/" | "%" ) unary }

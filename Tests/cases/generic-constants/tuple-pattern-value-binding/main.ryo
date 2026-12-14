@@ -1,0 +1,8 @@
+const invalid(T): bool = {
+    var Tail: usize = 0;
+    return T is (Head, ...Tail);
+};
+const result = invalid((i32, bool));
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "a value binding cannot be captured as a type"

@@ -145,6 +145,72 @@ Equal strings therefore hash identically, independently of their addresses or
 capacities. Comparisons and hashing do not allocate and require no `Alloc`
 handler.
 
+## `std/meta`
+
+`const len(T): usize` returns the number of tuple components or the outer
+length of a fixed array. Other types are rejected. For a runtime tuple or
+array `args`, use `meta.len(typeof(args))`; its element values are not evaluated.
+
+## `std/fmt`
+
+This module provides compile-time parsed format strings and allocation-free
+formatting into caller-provided byte storage:
+
+```ryo
+type Error enum {
+    BufferTooSmall,
+}
+
+type Buffer struct {
+    private data: []u8,
+    private used: usize,
+}
+
+func Buffer.init(data: []u8) Self;
+func Buffer.append(self: *Self, bytes: []const u8) Result[(), Error];
+func Buffer.written(self: Self) []const u8;
+
+type Display interface {
+    write(self, out: *Buffer) Result[(), Error];
+}
+
+const parse(N: usize, S: [N]u8): Spec[N];
+func format[N: usize](const fmt: [N]u8, out: *Buffer, args: ...Display)
+    Result[(), Error];
+```
+
+`parse` is a generic constant and returns an opaque `Spec[N]` containing the
+parsed representation of its compile-time byte-array argument. A literal or
+another compile-time `[N]u8` value supplies the format string; a runtime slice
+does not. The grammar accepts `{}` placeholders and the escapes `{{` and `}}`.
+Any other brace form, including a format specifier such as `{:x}`, is invalid.
+The number of placeholders is bounded only by the format string's length.
+
+`format` calls `parse` at compile time. Callers pass the format string directly,
+for example `fmt.format("name={}, age={}", &out, "Alice", i32(20))`.
+Different format strings specialize the formatting wrapper; integer conversion
+and buffer operations remain shared functions.
+
+`format` writes the format's literal bytes and each argument's `Display`
+output, in placeholder order, into the buffer. Arguments are supplied as
+`...Display`, so their types are checked at compile time and different
+formattable types may be mixed. Malformed format strings and too few or too
+many arguments are compile-time errors reported through `compile_error`.
+Calling `parse` directly also rejects malformed strings at compile time.
+A full buffer produces `BufferTooSmall`. An error may leave a prefix of
+the output in the buffer. Formatting performs no allocation and has no
+effects.
+
+`Buffer.init` records caller storage, `Buffer.append` copies bytes only when
+all of them fit, and `Buffer.written` returns a view of the initialized
+prefix. Mutation of the buffer or its storage invalidates the view. The
+buffer does not own or extend the storage lifetime.
+
+`Display` instances are provided for `bool`, every built-in integer type,
+`[]const u8`, `[]u8`, `[N]u8`, and `String`. Floating-point types, aggregate
+types, alignment, base conversion, and positional placeholder syntax are not
+provided; user types may implement `Display`.
+
 ## `std/vec`
 
 This module exports `Vec[T]`:

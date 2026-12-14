@@ -387,7 +387,6 @@ private:
         std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters);
     std::optional<ConstantExpression> resolve_type_predicate(const Expr &expression,
         std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters);
-    std::optional<HIRType> resolve_type_operand(const Expr &expression);
     HIRType resolve_type_syntax(const TypeExpr &syntax, std::size_t file,
         const std::unordered_map<std::string, SymbolId> &parameters);
     HIRType resolve_typeof_expression(const Expr &expression, std::size_t file,

@@ -154,6 +154,17 @@ identity. A nominal generic pattern matches only instances of the same
 declaration, then matches its ordered type and constant arguments. Matching
 does not unwrap a nominal type to inspect its underlying representation.
 
+Tuple patterns may end in one rest marker. `(...)` matches every tuple,
+including `()`, and rejects non-tuple types. `(A, B)` still matches exactly
+two components; `(A, ...)` matches at least one component. A rest marker
+after a nonempty prefix may bind the remaining tuple type, as in
+`(Head, ...Tail)`. The remainder is `()` when the prefix consumes all
+components. The rest marker must be last; it is pattern syntax, not a tuple
+type or value constructor. These patterns may be nested in other patterns.
+
+Rest bindings follow the ordinary type-capture rules below, including
+existing-name references, repeated-capture equality, and successful-match scope.
+
 An unqualified identifier may introduce a capture when it occupies a complete
 nested type position, an entire array-length position, or an entire generic
 argument position. The enclosing constructor must be known. A visible name
