@@ -1,0 +1,10 @@
+const count_holes(N: usize, S: [N]u8): usize = N;
+func probe[N: usize](fmt: [N]u8) usize {
+    const holes = count_holes(N, fmt);
+    return N + holes;
+}
+test "explicit length does not make a runtime array a constant" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "generic value argument must be a constant expression"
