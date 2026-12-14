@@ -312,8 +312,8 @@ std::optional<ConstantExpression> TypeChecker::generic_constant_contract(const V
                         auto contract = generic_constant_contract(*target);
                         if (contract
                             && !TypeAnalysis(type_table_)
-                                    .inspect(type_table_.intern(constant_type(*contract)))
-                                    .dependent)
+                                .inspect(type_table_.intern(constant_type(*contract)))
+                                .dependent)
                             return contract;
                     }
             }
@@ -807,10 +807,12 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_block(
             return { ConstantBlockResult::Flow::Break, std::nullopt };
         case Stmt::Kind::Continue:
             return { ConstantBlockResult::Flow::Continue, std::nullopt };
-        case Stmt::Kind::While:
-            report(current_file_, "loops in compile-time evaluation are not yet supported",
-                statement.span);
+        case Stmt::Kind::While: {
+            auto result = execute_constant_while(statement);
+            if (result.flow != ConstantBlockResult::Flow::Next)
+                return result;
             break;
+        }
         default:
             report(current_file_, "statement is not permitted in compile-time evaluation",
                 statement.span);
@@ -820,6 +822,32 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_block(
             return { };
     }
     return { };
+}
+
+TypeChecker::ConstantBlockResult TypeChecker::execute_constant_while(const Stmt &statement)
+{
+    const auto checkpoint = diagnostics_.size();
+    for (;;) {
+        // Expression evaluation charges the shared budget even for empty bodies.
+        const auto condition = execute_constant_expression(*statement.expression);
+        if (!condition)
+            return { };
+        const auto value = evaluate(*condition);
+        if (!value || !std::holds_alternative<bool>(*value)) {
+            report(
+                current_file_, "while condition must have type bool", statement.expression->span);
+            return { };
+        }
+        if (!std::get<bool>(*value))
+            return { };
+        auto result = execute_constant_block(statement.body);
+        if (diagnostics_.size() != checkpoint)
+            return { };
+        if (result.flow == ConstantBlockResult::Flow::Return)
+            return result;
+        if (result.flow == ConstantBlockResult::Flow::Break)
+            return { };
+    }
 }
 
 TypeChecker::ConstantBlockResult TypeChecker::execute_constant_switch(const Stmt &statement)

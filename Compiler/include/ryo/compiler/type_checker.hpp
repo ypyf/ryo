@@ -366,6 +366,7 @@ private:
     };
     ConstantBlockResult execute_constant_block(const std::vector<StmtPtr> &body);
     ConstantBlockResult execute_constant_switch(const Stmt &statement);
+    ConstantBlockResult execute_constant_while(const Stmt &statement);
 
     std::optional<ConstantExpression> resolve_constant_syntax(const Expr &expression,
         std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters,

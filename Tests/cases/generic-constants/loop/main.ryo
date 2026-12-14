@@ -1,8 +1,6 @@
-const next(N: usize): usize = N + 1;
-func ordinary() usize { return 1; }
 const bad(N: usize): usize = { while true {} return N; };
 test { var value = bad(0); }
 
-// RUN: test
+// RUN: test --const-work=100
 // EXIT: 1
-// STDERR-CONTAINS: "loops in compile-time evaluation are not yet supported"
+// STDERR-CONTAINS: "generic constant computation budget exceeded"

@@ -1,0 +1,5 @@
+const bad(N: usize): usize = { while 1 {} return 0; };
+const value = bad(0);
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "while condition must have type bool"

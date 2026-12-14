@@ -1,0 +1,10 @@
+const bad(N: usize): usize = {
+    while true {
+        var value: usize;
+        return value;
+    }
+};
+const value = bad(0);
+// RUN: test --const-work=100
+// EXIT: 1
+// STDERR-CONTAINS: "read of uninitialized compile-time variable"

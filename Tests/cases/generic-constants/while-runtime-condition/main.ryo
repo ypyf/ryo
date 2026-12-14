@@ -1,0 +1,6 @@
+func condition() bool { return true; }
+const bad(N: usize): usize = { while condition() {} return 0; };
+const value = bad(0);
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "invalid operation in compile-time evaluation"
