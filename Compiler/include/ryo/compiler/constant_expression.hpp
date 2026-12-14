@@ -66,6 +66,7 @@ struct ConstantExpression {
         Contextual,
         Size,
         Alignment,
+        TypeIdentity,
         Aggregate,
         Deferred,
         Application,
@@ -96,6 +97,7 @@ struct ConstantExpression {
     std::string variant_name;
     // A symbolic application carries declaration identity, complete arguments,
     // and its result contract. It is resolved by the compilation semantic service.
+    // TypeIdentity uses two type arguments and no value elements.
     std::vector<std::optional<std::uint32_t>> argument_types;
     std::optional<std::uint32_t> result_type;
     SourceSpan application_span;

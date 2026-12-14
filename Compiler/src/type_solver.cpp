@@ -35,6 +35,9 @@ ConstantExpression TypeSolution::resolve(const ConstantExpression &expression) c
         = [&](ConstantExpression value, const auto &self) -> ConstantExpression {
         if (value.type_operand)
             value.type_operand = resolve(*value.type_operand);
+        for (auto &argument : value.argument_types)
+            if (argument)
+                argument = resolve(*argument);
         if (value.left)
             value.left = std::make_shared<const ConstantExpression>(self(*value.left, self));
         if (value.right)
@@ -247,8 +250,7 @@ TypeSolution TypeSolver::unify() const
             }
         }
         if (const auto alternative = conversion_sources.find(equation.left);
-            alternative != conversion_sources.end()
-            && kind(target) == kind(alternative->second)) {
+            alternative != conversion_sources.end() && kind(target) == kind(alternative->second)) {
             source = alternative->second;
             solution.bind(equation.left, source);
         }

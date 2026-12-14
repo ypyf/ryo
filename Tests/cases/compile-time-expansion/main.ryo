@@ -91,6 +91,53 @@ func empty() {
     }
 }
 
+func count_i32[...T](args: ...T) u32 {
+    var count: u32 = 0;
+    ...args |arg| {
+        if typeof(arg) is i32 { count += 1; }
+    }
+    return count;
+}
+
+func concrete_type_predicates(args: (i32, bool, i32)) u32 {
+    var count: u32 = 0;
+    ...args |arg| {
+        if typeof(arg) is i32 { count += 1; }
+    }
+    return count;
+}
+
+func matches[T](arg: T) bool { return typeof(arg) is i32; }
+func reverse_matches[T](arg: T) bool { return i32 is typeof(arg); }
+
+type Box[T] struct { value: T }
+func matches_box(arg: Box[i32]) bool { return typeof(arg) is Box[U]; }
+
+func first_i32[...T](args: ...T) u32 {
+    ...args |arg| {
+        if typeof(arg) is i32 { return 1; }
+    }
+    return 0;
+}
+
+test "type predicates use each expansion binding's type" {
+    var number: i32 = 7;
+    testing.expect_eq(2, concrete_type_predicates((number, true, number)));
+    testing.expect_eq(2, count_i32(number, true, number));
+    testing.expect_eq(1, count_i32(true, number, false));
+    testing.expect_eq(0, count_i32(true, "text"));
+    testing.expect_eq(1, count_i32(number));
+    testing.expect_eq(0, count_i32(true));
+    testing.expect_eq(0, count_i32());
+    testing.expect_eq(1, first_i32(true, number));
+    testing.expect_eq(0, first_i32("text"));
+    testing.expect(matches(number));
+    testing.expect(!matches(true));
+    testing.expect(reverse_matches(number));
+    testing.expect(!reverse_matches(true));
+    testing.expect(matches_box(Box[i32]{value: number}));
+}
+
 test "compile-time tuple expansion" {
     testing.expect_eq(2, walk((0, 1, 2)));
     visit((10, "hello", 3.14));
