@@ -1,0 +1,22 @@
+import "std/meta";
+import "std/testing";
+
+func count(args: ...any) usize {
+    const n = meta.len(typeof(args));
+    return n;
+}
+
+test "tuple arity uses types without reading runtime values" {
+    var value: i32 = 7;
+    testing.expect(count() == 0);
+    testing.expect(count(value) == 1);
+    testing.expect(count(value, true, "abc") == 3);
+    testing.expect(meta.len((i32, bool)) == 2);
+    testing.expect(meta.len(((), [0]u8, u64)) == 3);
+    testing.expect(meta.len([7]u16) == 7);
+    testing.expect(meta.len([0]u8) == 0);
+    testing.expect(meta.len([3][5]u8) == 3);
+    testing.expect(meta.len(typeof("hello")) == 5);
+    var array: [4]i32;
+    testing.expect(meta.len(typeof(array)) == 4);
+}

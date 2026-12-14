@@ -2945,7 +2945,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             }
         }
         {
-            if (!lowering_continuation_ && suspension_status_ != nullptr
+            // Nested boundaries also consume their suspension inside an outer continuation.
+            if (suspension_status_ != nullptr
                 && handle_results_.contains(instruction.handler_scope.value_or(instruction.id))
                 && handle_context_slots_.contains(
                     instruction.handler_scope.value_or(instruction.id))) {

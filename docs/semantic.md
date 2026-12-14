@@ -388,11 +388,6 @@ nearest tuple expansion or `while` loop.
 Expansion is a statement and produces no value. Ordinary execution accepts
 only tuple values as iterables; expanding `()` executes no bodies.
 
-During generic constant evaluation, the iterable may also be a tuple type.
-Each iteration then binds the component type rather than a value; `_` skips
-the binding. This permits type-based utilities without constructing values
-or requiring runtime tuple components to be constants.
-
 ### Contextual structure initialization
 
 Use `{ ... }` as an expression when a unique expected nominal or anonymous

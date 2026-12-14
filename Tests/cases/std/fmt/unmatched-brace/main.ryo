@@ -1,0 +1,6 @@
+import "std/fmt";
+const parsed = fmt.parse("}");
+func main() {}
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "format: unmatched '}' (escape it as '}}')"
