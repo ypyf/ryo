@@ -95,12 +95,14 @@ and ABI rules.
 
 ## Type queries
 
-`typeof(expression)` denotes the static type of an expression. It is valid
-wherever an ordinary type is accepted and does not evaluate its operand or
-produce a runtime type value. The operand is checked as an expression, and its
-name lookup follows the lexical scope at the query site. In a function
-signature, value parameters are not in scope: a same-named outer binding is
-resolved there, while function parameters become visible in the body.
+`typeof(expression)` denotes the static type of an expression, while
+`typeof(type_expr)` denotes the type denoted by `type_expr`. Both forms are
+valid wherever an ordinary type is accepted and neither evaluates its operand
+nor produces a runtime type value. The expression form follows ordinary value
+lookup. The type form follows type lookup; a generic type parameter is a valid
+type operand. In a function signature, value parameters are not in scope: a
+same-named outer binding is resolved there, while function parameters become
+visible in the body.
 
 The expression must have a uniquely determined type under ordinary type
 inference. A query may depend on generic parameters; substitution resolves that

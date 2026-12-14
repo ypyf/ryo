@@ -95,6 +95,7 @@ struct TypeExpr {
     SourceSpan span;
     std::shared_ptr<Expr> array_length;
     std::shared_ptr<Expr> queried_expression;
+    std::shared_ptr<TypeExpr> queried_type;
     bool omitted_array_length = false;
     bool read_only = false;
     bool c_variadic = false;

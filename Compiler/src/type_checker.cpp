@@ -73,6 +73,8 @@ struct SpanScope {
         TypeExpr type;
         type.kind = TypeExpr::Kind::TypeOf;
         type.queried_expression = expression.children.back();
+        if (const auto queried_type = type_from_syntax(*expression.children.back()))
+            type.queried_type = std::make_shared<TypeExpr>(*queried_type);
         type.span = expression.span;
         return type;
     }
@@ -1217,15 +1219,22 @@ HIRType TypeChecker::resolve_type_syntax(const TypeExpr &syntax, std::size_t fil
         type.kind = HIRType::Kind::Tuple;
         break;
     case TypeExpr::Kind::TypeOf:
-        if (!syntax.queried_expression) {
-            report(file, "`typeof` requires an expression", syntax.span);
+        if (!syntax.queried_expression && !syntax.queried_type) {
+            report(file, "`typeof` requires an expression or type", syntax.span);
             return unit_type();
         }
         if (!active_type_queries_.insert(&syntax).second) {
             report(file, "cyclic `typeof` type query", syntax.span);
             return unit_type();
         }
-        type = resolve_typeof_expression(*syntax.queried_expression, file, parameters);
+        if (syntax.queried_type && is_typeof_type_operand(*syntax.queried_type, file, parameters))
+            type = resolve_type_syntax(*syntax.queried_type, file, parameters);
+        else if (syntax.queried_expression)
+            type = resolve_typeof_expression(*syntax.queried_expression, file, parameters);
+        else {
+            report(file, "`typeof` operand is neither a type nor an expression", syntax.span);
+            type = unit_type();
+        }
         active_type_queries_.erase(&syntax);
         if (constant_depth_ && !binding_syntax_)
             type = TypeSubstitution(type_table_, effect_arguments_).apply(type);
@@ -1391,6 +1400,43 @@ HIRType TypeChecker::resolve_typeof_expression(const Expr &expression, std::size
     if (auto type = infer_expression(expression))
         return *type;
     return unit_type();
+}
+
+bool TypeChecker::is_typeof_type_operand(const TypeExpr &syntax, std::size_t file,
+    const std::unordered_map<std::string, SymbolId> &parameters) const
+{
+    if (syntax.kind == TypeExpr::Kind::Pointer || syntax.kind == TypeExpr::Kind::Slice
+        || syntax.kind == TypeExpr::Kind::Array)
+        return syntax.element && is_typeof_type_operand(*syntax.element, file, parameters);
+    switch (syntax.kind) {
+    case TypeExpr::Kind::Named:
+        if (syntax.name == "void")
+            return true;
+        if (syntax.qualifier)
+            return lookup_type(syntax, file) != nullptr;
+        if (const auto found = parameters.find(syntax.name); found != parameters.end())
+            if (const auto generic = symbols_.generic_parameters.find(found->second);
+                generic != symbols_.generic_parameters.end()
+                && generic->second.kind == GenericParameter::Kind::Type)
+                return true;
+        return lookup_type(syntax, file) != nullptr || type_capture(syntax.name) != nullptr;
+    case TypeExpr::Kind::Tuple:
+    case TypeExpr::Kind::CFunction:
+        return std::ranges::all_of(syntax.generic_arguments, [&](const auto &argument) {
+            return argument.type && is_typeof_type_operand(*argument.type, file, parameters);
+        });
+    case TypeExpr::Kind::TypeOf:
+        return (syntax.queried_type
+                   && is_typeof_type_operand(*syntax.queried_type, file, parameters))
+            || (syntax.queried_expression != nullptr);
+    case TypeExpr::Kind::Pointer:
+    case TypeExpr::Kind::Slice:
+    case TypeExpr::Kind::Array:
+        return false;
+    case TypeExpr::Kind::Never:
+        return true;
+    }
+    return false;
 }
 
 const HIRType *TypeChecker::type_capture(std::string_view name) const
@@ -2106,6 +2152,8 @@ void TypeChecker::bind_type_syntax()
                         self(*node.array_length, self);
                     if (node.queried_expression)
                         self(*node.queried_expression, self);
+                    if (node.queried_type)
+                        self(*node.queried_type, self);
                 } else if constexpr (std::is_same_v<std::decay_t<decltype(node)>,
                                          GenericArgumentSyntax>) {
                     if (node.type)
@@ -3736,11 +3784,12 @@ void TypeChecker::validate_interface_constraint(const TypeExpr &constraint, std:
 {
     const auto type = resolve_alias(type_of(constraint));
     const auto *declaration = declaration_for(type);
-    if ((!declaration || declaration->kind != TypeDecl::Kind::Interface)
-        && !is_integer_type(type) && !is_scalar_value(type, bool_type_)
+    if ((!declaration || declaration->kind != TypeDecl::Kind::Interface) && !is_integer_type(type)
+        && !is_scalar_value(type, bool_type_)
         && !type_table_.is_byte_array(type_table_.intern(type)))
         report(file_index,
-            "generic parameter constraint must name an interface, integer type, bool, or byte array",
+            "generic parameter constraint must name an interface, integer type, bool, or byte "
+            "array",
             constraint.span);
 }
 
@@ -4451,6 +4500,8 @@ void TypeChecker::refresh_type_syntax(const TypeExpr &syntax)
 {
     if (syntax.queried_expression)
         refresh_expression_syntax(*syntax.queried_expression);
+    if (syntax.queried_type)
+        refresh_type_syntax(*syntax.queried_type);
     if (syntax.element)
         refresh_type_syntax(*syntax.element);
     for (const auto &argument : syntax.generic_arguments)
@@ -9745,16 +9796,16 @@ void TypeChecker::check_generic_argument(const GenericArgument &argument,
             const auto &value = argument.constant();
             if (value.is_typed()) {
                 if (!same_or_deferred_type(constant_type(value), resolved_bound))
-                    report_type_mismatch(current_file_, "generic constant argument",
-                        resolved_bound, constant_type(value), span);
+                    report_type_mismatch(current_file_, "generic constant argument", resolved_bound,
+                        constant_type(value), span);
             } else if (!value.dependent() && resolved_bound.array_length
                 && !resolved_bound.array_length->dependent()) {
                 if (!constant_matches_type(value, resolved_bound))
-                    report_type_mismatch(current_file_, "generic constant argument",
-                        resolved_bound, constant_type(value), span);
+                    report_type_mismatch(current_file_, "generic constant argument", resolved_bound,
+                        constant_type(value), span);
             } else {
-                require_constant({ HIRConstantConstraint::Kind::Representable, value,
-                    std::nullopt, type_table_.intern(resolved_bound), { span } });
+                require_constant({ HIRConstantConstraint::Kind::Representable, value, std::nullopt,
+                    type_table_.intern(resolved_bound), { span } });
             }
             return;
         }

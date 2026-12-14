@@ -1023,12 +1023,13 @@ private:
         if (consume("typeof")) {
             if (!expect("("))
                 return std::nullopt;
-            auto expression = parse_expression();
-            if (!expression || !expect(")"))
+            auto operand = parse_generic_argument(")");
+            if (!operand || !expect(")"))
                 return std::nullopt;
             TypeExpr type;
             type.kind = TypeExpr::Kind::TypeOf;
-            type.queried_expression = std::move(expression);
+            type.queried_expression = std::move(operand->expression);
+            type.queried_type = std::move(operand->type);
             type.span = span_from(start);
             return type;
         }

@@ -24,8 +24,11 @@ func effectful() i32 uses [QueryEffect] {
 
 type X = typeof(x);
 type XX typeof(x);
+type I32 = typeof(i32);
+type ReadonlyI32 = typeof(*const i32);
 
 var global_copy: typeof(x) = 20;
+var type_copy: typeof(i32) = 123;
 
 func id(x: i32) typeof(x) {
     return i64(x);
@@ -40,6 +43,10 @@ func generic_query[N: usize]() typeof(N) {
     return N;
 }
 
+func generic_type[T](value: T) typeof(T) {
+    return value;
+}
+
 func unevaluated_query() i32 {
     var value: typeof(bump()) = 1;
     return value;
@@ -52,19 +59,23 @@ func effect_query() i32 {
 
 const IsX(T): bool = T is typeof(x);
 const Is(T): bool = typeof(x) is T;
+const IsI32(T): bool = typeof(i32) is T;
 const IsUsize(N: usize): bool = typeof(N) is usize;
 
 test "typeof type queries" {
     testing.expect_eq(20, global_copy);
+    testing.expect_eq(123, type_copy);
     testing.expect_eq(30, id(30));
     testing.expect_eq(40, local_query(40));
     testing.expect_eq(5, generic_query[5]());
+    testing.expect_eq(7, generic_type[i32](7));
     testing.expect_eq(2, forward_query());
     testing.expect_eq(1, unevaluated_query());
     testing.expect_eq(3, effect_query());
     testing.expect_eq(0, calls);
     testing.expect(IsX(i64));
     testing.expect(Is(i64));
+    testing.expect(IsI32(i32));
     testing.expect(!IsX(i32));
     testing.expect(IsUsize(5));
 }
