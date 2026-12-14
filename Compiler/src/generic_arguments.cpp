@@ -103,8 +103,17 @@ std::optional<std::vector<GenericArgument>> TypeChecker::normalize_generic_const
         }
         std::vector<GenericArgument> explicit_arguments;
         explicit_arguments.reserve(application.generic_arguments.size());
-        for (const auto &syntax : application.generic_arguments)
-            explicit_arguments.push_back(resolve_generic_syntax(syntax, file, parameters));
+        const auto omitted = ids.size() - application.generic_arguments.size();
+        for (const auto &syntax : application.generic_arguments) {
+            auto argument = resolve_generic_syntax(syntax, file, parameters);
+            const auto &parameter
+                = symbols_.generic_parameters.at(ids[omitted + explicit_arguments.size()]);
+            if (parameter.kind != GenericParameter::Kind::Type && argument.is_type()) {
+                report(file, "generic value argument must be a constant expression", syntax.span);
+                return std::nullopt;
+            }
+            explicit_arguments.push_back(std::move(argument));
+        }
         return normalize_fixed_generic_arguments(
             ids, explicit_arguments, file, application.span, "wrong number of generic arguments");
     } else {
