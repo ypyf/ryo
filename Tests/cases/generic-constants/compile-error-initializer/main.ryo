@@ -1,0 +1,6 @@
+const message = "invalid " + "configuration";
+const result = compile_error(message);
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "invalid configuration"
+// STDERR-ABSENT: "const initializer must be a constant expression"

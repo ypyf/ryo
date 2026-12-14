@@ -1,0 +1,29 @@
+import "std/testing";
+const validate(N: usize): usize = {
+    if N == 0 { compile_error("zero"); }
+    return N;
+    compile_error("unreachable");
+};
+const unused(N: usize): usize = { compile_error("unused"); };
+const fail(N: usize): bool = { compile_error("short circuit"); };
+const skipped = false && fail(0);
+const skipped_or = true || fail(0);
+const selected(N: usize): bool = {
+    return (false && fail(N)) || (true || fail(N));
+};
+func probe(const n: usize) usize {
+    const checked = validate(n);
+    return checked;
+}
+func conditional(const skip: bool) bool {
+    const accepted = skip || fail(0);
+    return accepted;
+}
+test "discarded compile-time diagnostics" {
+    testing.expect(validate(2) == 2);
+    testing.expect(probe(3) == 3);
+    testing.expect(selected(1));
+    testing.expect(!skipped);
+    testing.expect(skipped_or);
+    testing.expect(conditional(true));
+}

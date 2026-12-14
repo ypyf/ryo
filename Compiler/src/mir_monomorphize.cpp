@@ -107,6 +107,16 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
         instance.type_constraints.substitute(program.types, substitution);
         program.types.complete_instances();
         instance.constant_constraints.substitute(substitution);
+        if (!program.types.constant_diagnostics.empty()) {
+            for (auto &diagnostic : program.types.constant_diagnostics)
+                diagnostics.emplace_back(std::move(diagnostic));
+            program.types.constant_diagnostics.clear();
+            DiagnosticRecord note(
+                call_span.file_index, call_span, "while instantiating function " + target.name);
+            note.severity = DiagnosticSeverity::Note;
+            diagnostics.push_back(std::move(note));
+            return std::nullopt;
+        }
         for (const auto &constraint : instance.constant_constraints.entries()) {
             if (constraint.satisfied(program.types) != std::optional<bool> { true }) {
                 diagnostics.push_back({ caller, std::nullopt, constraint.origins.front(),

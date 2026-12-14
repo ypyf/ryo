@@ -1,0 +1,11 @@
+const validate(N: usize): usize = {
+    if N == 0 { compile_error("count " + "must be positive"); }
+    return N;
+};
+const result = validate(0);
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "count must be positive"
+// STDERR-CONTAINS: "while evaluating generic constant validate"
+// STDERR-ABSENT: "invalid operation in compile-time evaluation"
+// STDERR-ABSENT: "body must return"

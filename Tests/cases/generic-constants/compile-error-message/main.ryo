@@ -1,0 +1,5 @@
+const fail(N: usize): usize = { compile_error(42); };
+const result = fail(0);
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "compile_error message must be a compile-time string"

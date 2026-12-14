@@ -374,8 +374,13 @@ The single binding is required and may be `_` to discard the component. Each
 iteration has a separate lexical scope, and `break` and `continue` target the
 nearest tuple expansion or `while` loop.
 `return` exits the enclosing function or compile-time constant evaluation.
-Expansion is a statement and produces no value. Only tuple values are valid
-iterables; expanding `()` executes no bodies.
+Expansion is a statement and produces no value. Ordinary execution accepts
+only tuple values as iterables; expanding `()` executes no bodies.
+
+During generic constant evaluation, the iterable may also be a tuple type.
+Each iteration then binds the component type rather than a value; `_` skips
+the binding. This permits type-based utilities without constructing values
+or requiring runtime tuple components to be constants.
 
 ### Contextual structure initialization
 
@@ -1323,3 +1328,26 @@ Evaluation order and observable effects are defined by
 [Effect System](effect-system.md). Module visibility is specified in
 [Modules](modules.md); test-entry and assertion behavior is specified in
 [Testing](testing.md).
+
+## Compile-time diagnostics
+
+`compile_error(message)` is a built-in call of type `never`. When reached during
+constant evaluation, it reports `message` through the ordinary semantic diagnostic
+system and fails that evaluation. The message must evaluate to a string or a
+`[N]u8` constant. Discarded generic-constant branches and uninstantiated applications
+do not emit diagnostics. Evaluation notes identify the enclosing constant calls.
+
+The call requires a constant-evaluation context. A function's `const` parameters
+do not make its ordinary statements execute at compile time; use a generic
+constant to validate them. This operation has no runtime implementation.
+
+```ryo
+const checked(N: usize): usize = {
+    if N == 0 { compile_error("count must be positive"); }
+    return N;
+};
+func use_count(const n: usize) usize {
+    const valid = checked(n);
+    return valid;
+}
+```

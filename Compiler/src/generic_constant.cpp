@@ -414,7 +414,7 @@ std::optional<ConstantExpression> TypeChecker::evaluate_generic_constant(
     check_generic_arguments(ids, arguments, span);
     if (diagnostics_.size() != checkpoint)
         return std::nullopt;
-    if (!concrete) {
+    if (!concrete || defer_constant_applications_) {
         ConstantExpression application;
         application.kind = ConstantExpression::Kind::Application;
         application.application_span = span;
@@ -467,7 +467,7 @@ std::optional<ConstantExpression> TypeChecker::evaluate_generic_constant(
         constant_work_ = 0;
     ++constant_depth_;
     active_constant_instances_.insert(key);
-    constant_trace_.emplace_back(key, span);
+    constant_trace_.emplace_back(declaration.name, span);
     const auto saved_file = std::exchange(current_file_, binding.file_index);
     const auto saved_function = std::exchange(current_function_, nullptr);
     const auto saved_parameters
@@ -543,6 +543,53 @@ std::optional<ConstantExpression> TypeChecker::evaluate_generic_constant(
     return value;
 }
 
+void TypeChecker::execute_compile_error(const Expr &expression, std::size_t file,
+    const std::unordered_map<std::string, SymbolId> &parameters)
+{
+    if (expression.children.size() != 2
+        || !expression.children.front()->generic_arguments.empty()) {
+        report(file, "compile_error requires exactly one message and no generic arguments",
+            expression.span);
+        return;
+    }
+    const auto checkpoint = diagnostics_.size();
+    auto message = resolve_constant_syntax(*expression.children[1], file, parameters);
+    if (message)
+        message = TypeSubstitution(type_table_, effect_arguments_).constant(*message);
+    if (diagnostics_.size() != checkpoint)
+        return;
+    std::optional<std::string> text;
+    if (message && !message->dependent()) {
+        if (const auto value = evaluate(*message)) {
+            if (const auto *bytes = std::get_if<std::string>(&*value))
+                text = *bytes;
+        } else if (message->kind == ConstantExpression::Kind::Aggregate) {
+            const auto type = resolve_alias(constant_type(*message));
+            if (type.kind == HIRType::Kind::Array && !type.arguments.empty()
+                && type_table_.equivalent(type.arguments[0].type_id(),
+                    type_table_.intern(builtin_type(
+                        types_.at(SymbolKey { core_module, "u8" }).declaration, "u8")))) {
+                text.emplace();
+                for (const auto &element : message->elements) {
+                    const auto byte = element ? concrete_integer(*element) : std::nullopt;
+                    const auto integer = byte ? byte->to_unsigned_bounded(255) : std::nullopt;
+                    if (!integer) {
+                        text.reset();
+                        break;
+                    }
+                    text->push_back(static_cast<char>(*integer));
+                }
+            }
+        }
+    }
+    if (!text) {
+        report(file, "compile_error message must be a compile-time string",
+            expression.children[1]->span);
+        return;
+    }
+    report(file, *text, expression.span);
+}
+
 std::optional<ConstantExpression> TypeChecker::execute_constant_expression(const Expr &expression)
 {
     if (!charge_constant_work(1, expression.span))
@@ -589,6 +636,9 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_block(
         if (!charge_constant_work(1, statement.span))
             return { };
         switch (statement.kind) {
+        case Stmt::Kind::Expression:
+            execute_constant_expression(*statement.expression);
+            break;
         case Stmt::Kind::Return:
             if (!statement.expression) {
                 report(current_file_, "generic constant return requires a value", statement.span);
@@ -826,18 +876,34 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_block(
             break;
         }
         case Stmt::Kind::CompileTimeExpansion: {
-            auto iterable = execute_constant_expression(*statement.expression);
-            if (!iterable)
-                break;
-            const auto tuple = resolve_alias(constant_type(*iterable));
-            if (tuple.kind != HIRType::Kind::Tuple
-                || iterable->kind != ConstantExpression::Kind::Aggregate
-                || iterable->elements.size() != tuple.arguments.size()) {
-                report(current_file_, "compile-time expansion requires a constant tuple value",
-                    statement.expression->span);
-                break;
+            const auto &expression = *statement.expression;
+            const auto type_operand = resolve_type_operand(expression);
+            const bool type_iteration = type_operand.has_value();
+            std::optional<ConstantExpression> iterable;
+            HIRType tuple;
+            if (type_iteration) {
+                tuple = resolve_alias(*type_operand);
+                if (tuple.kind != HIRType::Kind::Tuple) {
+                    report(current_file_, "compile-time expansion requires a tuple type",
+                        expression.span);
+                    break;
+                }
+            } else {
+                iterable = execute_constant_expression(expression);
+                if (!iterable)
+                    break;
+                tuple = resolve_alias(constant_type(*iterable));
+                if (tuple.kind != HIRType::Kind::Tuple
+                    || iterable->kind != ConstantExpression::Kind::Aggregate
+                    || iterable->elements.size() != tuple.arguments.size()) {
+                    report(current_file_, "compile-time expansion requires a constant tuple value",
+                        expression.span);
+                    break;
+                }
             }
             for (std::size_t index = 0; index < tuple.arguments.size(); ++index) {
+                if (!charge_constant_work(1, statement.span))
+                    break;
                 scopes_.emplace_back();
                 constant_frames_.emplace_back();
                 type_capture_scopes_.emplace_back();
@@ -853,8 +919,14 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_block(
                         constant_frames_.back().emplace(
                             name, ConstantFrameBinding { std::move(value), type });
                 };
-                bind(statement.expansion_item, tuple.arguments[index].type_id(),
-                    *iterable->elements[index]);
+                if (type_iteration) {
+                    if (statement.expansion_item != "_")
+                        type_capture_scopes_.back().emplace(statement.expansion_item,
+                            type_table_.records[tuple.arguments[index].type_id()]);
+                } else {
+                    bind(statement.expansion_item, tuple.arguments[index].type_id(),
+                        *iterable->elements[index]);
+                }
                 auto result = execute_constant_block(statement.body);
                 type_capture_scopes_.pop_back();
                 constant_frames_.pop_back();

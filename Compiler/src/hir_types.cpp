@@ -496,7 +496,7 @@ ConstantExpression TypeSubstitution::constant(const ConstantExpression &expressi
         }
         if (result.result_type)
             result.result_type = apply(*result.result_type);
-        if (concrete && types_.constant_application) {
+        if (concrete && !defer_constant_applications_ && types_.constant_application) {
             auto evaluate_application = types_.constant_application;
             return evaluate_application(types_, result);
         }
@@ -525,8 +525,20 @@ ConstantExpression TypeSubstitution::constant(const ConstantExpression &expressi
     }
     if (result.left)
         result.left = std::make_shared<const ConstantExpression>(constant(*result.left));
+    const bool logical_binary = result.kind == ConstantExpression::Kind::Binary
+        && (result.operation == ScalarOperator::LogicalAnd
+            || result.operation == ScalarOperator::LogicalOr);
+    if (logical_binary) {
+        if (const auto value = evaluate(*result.left))
+            if (const auto *boolean = std::get_if<bool>(&*value);
+                boolean && *boolean == (result.operation == ScalarOperator::LogicalOr))
+                return ConstantExpression::boolean_value(*boolean);
+    }
+    const auto saved_deferral = defer_constant_applications_;
+    defer_constant_applications_ |= logical_binary && result.left->dependent();
     if (result.right)
         result.right = std::make_shared<const ConstantExpression>(constant(*result.right));
+    defer_constant_applications_ = saved_deferral;
     for (auto &element : result.elements)
         element = std::make_shared<const ConstantExpression>(constant(*element));
     return ryo::compiler::substitute_constant(result, { });

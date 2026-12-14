@@ -1,0 +1,5 @@
+const number(N: usize): usize = N;
+const value = false && number(1);
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "const initializer must be a constant expression"

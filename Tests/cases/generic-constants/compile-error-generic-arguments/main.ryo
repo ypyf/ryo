@@ -1,0 +1,5 @@
+const fail(N: usize): usize = { compile_error[u8]("message"); };
+const result = fail(0);
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "compile_error requires exactly one message and no generic arguments"

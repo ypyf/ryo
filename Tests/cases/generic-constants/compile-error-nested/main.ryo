@@ -1,0 +1,11 @@
+const inner(N: usize): usize = { return compile_error("nested failure"); };
+const outer(N: usize): usize = inner(N);
+const result = outer(0);
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "nested failure"
+// STDERR-CONTAINS: "while evaluating generic constant inner"
+// STDERR-CONTAINS: "while evaluating generic constant outer"
+// STDERR-ABSENT: "invalid operation in compile-time evaluation"
+// STDERR-ABSENT: "body must return"

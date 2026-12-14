@@ -183,6 +183,7 @@ private:
     HIRTypeTable &types_;
     GenericBindings bindings_;
     std::unordered_map<TypeId, TypeId> results_;
+    bool defer_constant_applications_ = false;
 };
 
 } // namespace ryo::compiler

@@ -334,6 +334,7 @@ private:
         const Expr &expression, const HIRType &switch_type);
     std::vector<std::unordered_map<std::string, ConstantFrameBinding>> constant_frames_;
     bool executing_constant_ = false;
+    bool defer_constant_applications_ = false;
     std::size_t constant_depth_ = 0;
     std::size_t constant_work_ = 0;
     std::size_t constant_memory_ = 0;
@@ -368,6 +369,8 @@ private:
     ConstantBlockResult execute_constant_block(const std::vector<StmtPtr> &body);
     ConstantBlockResult execute_constant_switch(const Stmt &statement);
     ConstantBlockResult execute_constant_while(const Stmt &statement);
+    void execute_compile_error(const Expr &expression, std::size_t file,
+        const std::unordered_map<std::string, SymbolId> &parameters);
 
     std::optional<ConstantExpression> resolve_constant_syntax(const Expr &expression,
         std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters,
@@ -384,6 +387,7 @@ private:
         std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters);
     std::optional<ConstantExpression> resolve_type_predicate(const Expr &expression,
         std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters);
+    std::optional<HIRType> resolve_type_operand(const Expr &expression);
     HIRType resolve_type_syntax(const TypeExpr &syntax, std::size_t file,
         const std::unordered_map<std::string, SymbolId> &parameters);
     HIRType resolve_typeof_expression(const Expr &expression, std::size_t file,
