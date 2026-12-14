@@ -421,6 +421,11 @@ and lifetime rules are defined in
 call-site argument expansion syntax. Method and method-set rules are defined in
 [Interfaces](interfaces.md).
 
+A direct parameter annotation may name an interface or constraint alias, as in
+`func render(value: Drawable)`. This is shorthand for an anonymous constrained
+type parameter; its inference rules are defined in
+[Generic Parameters](semantic.md#generic-parameters).
+
 A function may declare a final heterogeneous variadic parameter as
 `args: ...any`, as in `func count(args: ...any) usize`. Inside the body,
 `args` is a tuple; calls infer one component type per trailing argument,

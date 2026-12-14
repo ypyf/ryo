@@ -754,6 +754,20 @@ result type depends on the value. The call must provide `foo[7](&x)`. By
 contrast, `func first[N: usize, T](xs: [N]T) T` can infer both parameters from
 an argument of type `[3]i32`, producing `N = 3` and `T = i32`.
 
+A direct function parameter annotation that resolves to an interface or constraint
+alias introduces a fresh, inferred type parameter with that constraint.
+`func render(value: Drawable)` is equivalent to
+`func render[T: Drawable](value: T)`. Each parameter introduces an independent
+type: `func render(a: Drawable, b: Drawable)` permits different argument types.
+Use an explicit shared type parameter to require identical types. Anonymous
+parameters are inferred from calls and have no explicit generic argument slot;
+explicit arguments continue to refer only to declared generic parameters.
+This shorthand applies only to the complete parameter annotation, not nested
+types, fields, local variables, or result types, and follows the support boundaries
+of the corresponding explicit generic declaration. A variadic annotation
+`args: ...Drawable` introduces a heterogeneous constrained tuple parameter,
+equivalent to `func f[T: Drawable](args: ...T)`.
+
 A function may declare one final heterogeneous variadic parameter with
 `args: ...any`. It accepts values, including runtime values, but not types.
 For each call, `args` has a tuple type containing the types of the trailing

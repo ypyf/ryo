@@ -1,0 +1,7 @@
+type Drawable interface { draw(self) i32; }
+func render(value: Drawable) {}
+test "interface parameter requires an explicit instance" { render(true); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "does not satisfy its interface constraint"

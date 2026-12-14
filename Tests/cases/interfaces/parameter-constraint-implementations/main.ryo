@@ -1,0 +1,27 @@
+import "std/testing";
+
+type Drawable interface { draw(self) i32; }
+instance Drawable for i32 {
+    func draw(self: Self) i32 { return self; }
+}
+instance Drawable for bool {
+    func draw(self: Self) i32 { if self { return 10; } return 0; }
+}
+type Apply interface { apply[T: Drawable](self, value: T) i32; }
+type Target struct {}
+instance Apply for Target {
+    func apply(self: Self, value: Drawable) i32 { return value.draw(); }
+}
+func invoke[T: Apply](target: T) i32 { return target.apply(true); }
+
+type Paint effect { paint[T: Drawable](value: T) i32; }
+effect Paint for Target {
+    func paint(self: Self, value: Drawable) i32 { return value.draw(); }
+}
+
+test "anonymous constraints match explicit generic implementation contracts" {
+    testing.expect_eq(3, Apply(Target).apply(Target{}, i32(3)));
+    testing.expect_eq(10, invoke(Target{}));
+    testing.expect_eq(3, Paint.paint(i32(3)) with Target{});
+    testing.expect_eq(10, Paint.paint(true) with Target{});
+}
