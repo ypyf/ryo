@@ -434,6 +434,12 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
     // in debug builds where disjoint branches still reserve stack storage.
     if (expression.kind == Expr::Kind::Call && !expression.children.empty()) {
         const auto &callee = *expression.children.front();
+        if (callee.reference().kind == Expr::Kind::Name
+            && callee.reference().value == "compile_error") {
+            if (type_query)
+                execute_compile_error(expression, file, parameters);
+            return std::nullopt;
+        }
         if (!(callee.kind == Expr::Kind::Name && is_local_name(callee.value)))
             if (const auto *binding = lookup_variable(callee, file);
                 binding && !binding->declaration->generic_parameters.empty())
@@ -858,17 +864,22 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_operator_syntax(
         }
         return result;
     }
-    if (executing_constant_
-        && (expression.syntax_operator == SyntaxOperator::LogicalAnd
-            || expression.syntax_operator == SyntaxOperator::LogicalOr)) {
+    bool short_circuit = false;
+    const bool logical_binary = expression.syntax_operator == SyntaxOperator::LogicalAnd
+        || expression.syntax_operator == SyntaxOperator::LogicalOr;
+    if (logical_binary) {
         const auto value = evaluate(*left);
         if (value && std::holds_alternative<bool>(*value)) {
             const auto boolean = std::get<bool>(*value);
-            if (boolean == (expression.syntax_operator == SyntaxOperator::LogicalOr))
+            short_circuit = boolean == (expression.syntax_operator == SyntaxOperator::LogicalOr);
+            if (short_circuit && executing_constant_)
                 return ConstantExpression::boolean_value(boolean);
         }
     }
+    const auto saved_deferral = defer_constant_applications_;
+    defer_constant_applications_ |= short_circuit || (logical_binary && left->dependent());
     auto right = operand_constant(*expression.children[1]);
+    defer_constant_applications_ = saved_deferral;
     if (saved_captures)
         pending_type_captures_ = std::move(*saved_captures);
     if (!right)
@@ -1203,6 +1214,18 @@ std::optional<ConstantExpression> TypeChecker::resolve_type_predicate(const Expr
     if (collect_type_captures_ && matched)
         pending_type_captures_ = std::move(captures);
     return ConstantExpression::boolean_value(matched);
+}
+
+std::optional<HIRType> TypeChecker::resolve_type_operand(const Expr &expression)
+{
+    if (expression.kind == Expr::Kind::Name && is_local_name(expression.value))
+        return std::nullopt;
+    const auto syntax = type_from_syntax(expression);
+    const auto parameters = current_parameters();
+    if (!syntax || !is_typeof_type_operand(*syntax, current_file_, parameters))
+        return std::nullopt;
+    return TypeSubstitution(type_table_, effect_arguments_)
+        .apply(resolve_type_syntax(*syntax, current_file_, parameters));
 }
 
 HIRType TypeChecker::resolve_type_syntax(const TypeExpr &syntax, std::size_t file,
@@ -4364,11 +4387,20 @@ void TypeChecker::propagate_generic_summaries()
         const auto constant_constraints = direct_constant_constraints.find(item.edge.callee);
         if (constant_constraints != direct_constant_constraints.end()) {
             for (auto constraint : constant_constraints->second.entries()) {
+                const auto checkpoint = diagnostics_.checkpoint();
                 constraint.left = substitution.constant(constraint.left);
                 if (constraint.right)
                     constraint.right = substitution.constant(*constraint.right);
                 if (constraint.type)
                     constraint.type = substitution.apply(*constraint.type);
+                if (diagnostics_.changed_since(checkpoint)) {
+                    DiagnosticRecord note(item.edge.origins.front().file_index,
+                        item.edge.origins.front(),
+                        std::format("while instantiating function {}", item.edge.callee->name));
+                    note.severity = DiagnosticSeverity::Note;
+                    diagnostics_.push_back(std::move(note));
+                    continue;
+                }
                 constraint.origins = merge_origins(item.edge.origins, constraint.origins);
                 if (const auto valid = constraint.satisfied(type_table_)) {
                     if (!*valid)
@@ -5598,8 +5630,7 @@ public:
                                 ids[function_generic_offset + index], method.arguments[index]);
                         bind_constant_arguments(function, *call, function_parameters,
                             method.selection->function.file_index, method.receiver_form ? 1 : 0);
-                        apply_function_constraints(
-                            function, function_parameters, method.selection->function.file_index);
+                        apply_function_constraints(function, function_parameters, call->span);
                     }
                     added = true;
                 }
@@ -5674,11 +5705,19 @@ public:
                     std::nullopt, solver_.origins.at(equation.origin) });
         }
         for (auto constraint : constant_requirements_.entries()) {
+            const auto checkpoint = checker_.diagnostics_.checkpoint();
             constraint.left = solution.resolve(constraint.left);
             if (constraint.right)
                 constraint.right = solution.resolve(*constraint.right);
             if (constraint.type)
                 constraint.type = solution.resolve(*constraint.type);
+            if (checker_.diagnostics_.changed_since(checkpoint)) {
+                DiagnosticRecord note(constraint.origins.front().file_index,
+                    constraint.origins.front(), "while checking this function call");
+                note.severity = DiagnosticSeverity::Note;
+                checker_.diagnostics_.push_back(std::move(note));
+                continue;
+            }
             if (!has_inference_variable(constraint.left)
                 && (!constraint.right || !has_inference_variable(*constraint.right)))
                 checker_.require_constant(std::move(constraint));
@@ -6331,6 +6370,10 @@ private:
             return;
         const auto &callee_syntax = *expression.children.front();
         const auto &callee = callee_syntax.reference();
+        if (callee.kind == Expr::Kind::Name && callee.value == "compile_error") {
+            solver_.equate(result, from_type(never_type()), origin(expression.span));
+            return;
+        }
         if (callee.kind == Expr::Kind::Name
             && (callee.value == "sizeof" || callee.value == "alignof")) {
             solver_.equate(result,
@@ -6530,7 +6573,7 @@ private:
                             origin(expression.children[index + 1]->span));
                 }
             }
-            apply_function_constraints(function, parameters, found->file_index);
+            apply_function_constraints(function, parameters, expression.span);
             solver_.equate(result,
                 from_type(function.return_type ? checker_.signature_type(*function.return_type)
                                                : unit_type(),
@@ -6654,7 +6697,7 @@ private:
     }
 
     void apply_function_constraints(const FuncDecl &function,
-        const std::unordered_map<SymbolId, GenericArgument> &parameters, std::size_t)
+        const std::unordered_map<SymbolId, GenericArgument> &parameters, SourceSpan call_span)
     {
         if (!function.parameters.empty()
             && checker_.is_tuple_pack_parameter(function.parameters.back()))
@@ -6666,9 +6709,20 @@ private:
         if (const auto constants = checker_.constant_constraints_.find(&function);
             constants != checker_.constant_constraints_.end()) {
             auto instantiated = constants->second;
+            const auto checkpoint = checker_.diagnostics_.checkpoint();
             instantiated.substitute(substitution);
-            for (const auto &constraint : instantiated.entries())
-                constant_requirements_.add(constraint);
+            if (checker_.diagnostics_.changed_since(checkpoint)) {
+                DiagnosticRecord note(checker_.current_file_, call_span,
+                    std::format("while instantiating function {}", function.name));
+                note.severity = DiagnosticSeverity::Note;
+                checker_.diagnostics_.push_back(std::move(note));
+                return;
+            }
+            call_span.file_index = checker_.current_file_;
+            for (auto constraint : instantiated.entries()) {
+                constraint.origins.insert(constraint.origins.begin(), call_span);
+                constant_requirements_.add(std::move(constraint));
+            }
         }
         const auto found = checker_.type_constraints_.find(&function);
         if (found == checker_.type_constraints_.end())
@@ -8909,6 +8963,12 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
     if (callee.kind == Expr::Kind::TypeConstructor)
         return infer_type_constructor_call(expression, callee);
 
+    if (callee.kind == Expr::Kind::Name && callee.value == "compile_error") {
+        report(
+            current_file_, "compile_error requires a constant-evaluation context", expression.span);
+        return never_type();
+    }
+
     if (callee.kind == Expr::Kind::Name
         && (callee.value == "sizeof" || callee.value == "alignof")) {
         if (!callee_syntax.generic_arguments.empty() || arguments.size() != 1) {
@@ -10027,11 +10087,14 @@ bool TypeChecker::numeric_or_deferred_type(const HIRType &type, bool floating)
 
 void TypeChecker::require_constant(HIRConstantConstraint constraint)
 {
+    const auto checkpoint = diagnostics_.checkpoint();
     type_table_.complete_instances();
     TypeSubstitution substitution(type_table_);
     constraint.left = substitution.constant(constraint.left);
     if (constraint.right)
         constraint.right = substitution.constant(*constraint.right);
+    if (diagnostics_.changed_since(checkpoint))
+        return;
     if (const auto valid = constraint.satisfied(type_table_)) {
         if (!*valid) {
             const auto span = constraint.origins.front();

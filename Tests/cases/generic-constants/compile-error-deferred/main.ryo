@@ -1,0 +1,16 @@
+const validate(N: usize): usize = {
+    if N == 0 { compile_error("count must be positive"); }
+    return N;
+};
+func probe(const n: usize) usize {
+    const checked = validate(n);
+    return checked;
+}
+func main() { probe(0); }
+// RUN: run
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "count must be positive"
+// STDERR-CONTAINS: "while evaluating generic constant validate"
+// STDERR-REGEX: "main.ryo:9:.*note:"
+// STDERR-ABSENT: "invalid constant expression"

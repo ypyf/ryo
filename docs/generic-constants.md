@@ -208,7 +208,8 @@ Likewise, `fib(0)` must not instantiate `fib(N - 1)` or `fib(N - 2)`. `return`
 terminates the current evaluation; statements after that return on the selected
 path do not generate semantic obligations.
 
-Every selected body must produce a value through an explicit `return`.
+Every selected body must produce a value through an explicit `return` or fail
+evaluation with [`compile_error`](semantic.md#compile-time-diagnostics).
 There is no implicit final-expression return or implicit unit result. Use
 `return ();` for the empty tuple. Fallthrough is rejected by checking the
 specialized control flow; discarded paths do not need returns.
@@ -221,9 +222,14 @@ must satisfy its signature and every requirement of its selected computation.
 
 The permitted statements are local `var`, `:=`, `const`, assignment,
 compound assignment, nested blocks, `if`/`else`, `if case`, `switch`, `while`,
-tuple expansion, `break`, `continue`, and `return`. Tuple expansion follows the
+tuple expansion, `break`, `continue`, `return`, and constant expression statements
+(including `compile_error(message)`). Tuple expansion follows the
 ordinary tuple semantics in
 [Compile-time tuple expansion](semantic.md#compile-time-tuple-expansion).
+
+Tuple types may also be expanded during constant evaluation, binding each
+component as a type: `...T |Element| { ... }`. This inspects the tuple's
+structure without constructing or reading its values.
 Iteration and recursive generic constant application share the evaluation's
 computation and memory budgets.
 
@@ -342,6 +348,11 @@ information. They survive dependency analysis, substitution, type identity,
 and constant obligations until evaluation is possible. Concrete preparation
 may request evaluation through the same semantic service. It must not read
 source syntax and repair an unchecked application itself.
+
+Substitution must preserve short-circuit control dependence: an application in
+a logical right operand stays unevaluated until the left operand selects it.
+An evaluation failure retains the semantic service's diagnostic and adds caller
+context; consumers must not replace it with a generic obligation failure.
 
 Generic constant applications must not be propagated as unconditional runtime
 generic-call edges. A discarded branch contributes neither a callee instance

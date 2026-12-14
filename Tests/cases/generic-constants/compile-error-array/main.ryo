@@ -1,0 +1,6 @@
+const fail(N: usize, S: [N]u8): usize = { compile_error(S[1..]); };
+const message = [5]u8{120, 111, 111, 112, 115};
+const result = fail(message);
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "oops"

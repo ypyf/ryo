@@ -1,0 +1,43 @@
+import "std/testing";
+
+type Pair = (u8, i32);
+const sum_sizes(T): usize = {
+    var result: usize = 0;
+    ...T |Element| { result += sizeof(Element); }
+    return result;
+};
+const count_until(T): usize = {
+    var result: usize = 0;
+    ...T |Element| {
+        if Element is bool { continue; }
+        if Element is u64 { break; }
+        result += 1;
+    }
+    return result;
+};
+const nested(T): usize = {
+    var result: usize = 0;
+    ...T |Element| {
+        ...Element |_| { result += 1; }
+    }
+    return result;
+};
+const early(T): usize = {
+    ...T |Element| { return sizeof(Element); }
+    return 0;
+};
+const direct(T): usize = {
+    var size: usize = 0;
+    ...(u8, u16) |Element| { size += sizeof(Element); }
+    return size;
+};
+
+test "type expansion binds types and preserves loop control" {
+    testing.expect(sum_sizes(Pair) == 5);
+    testing.expect(sum_sizes(()) == 0);
+    testing.expect(count_until((i32, bool, u8, u64, i32)) == 2);
+    testing.expect(nested(((i32,), (), (bool, u8))) == 3);
+    testing.expect(early((u16, u64)) == 2);
+    testing.expect(early(()) == 0);
+    testing.expect(direct(i32) == 3);
+}

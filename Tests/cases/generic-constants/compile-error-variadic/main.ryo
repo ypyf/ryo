@@ -1,0 +1,16 @@
+const parse(N: usize, S: [N]u8): usize = {
+    if N == 0 { compile_error("empty format"); }
+    return N;
+};
+func format[N: usize](const fmt: [N]u8, args: ...any) usize {
+    const size = parse(fmt);
+    return size;
+}
+func main() { format("", 1, true); }
+// RUN: run
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "empty format"
+// STDERR-CONTAINS: "while evaluating generic constant parse"
+// STDERR-REGEX: "main.ryo:9:.*note:"
+// STDERR-ABSENT: "constant obligation is not satisfied"

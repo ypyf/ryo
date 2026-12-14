@@ -1,0 +1,4 @@
+func main() { compile_error("runtime"); }
+// RUN: run
+// EXIT: 1
+// STDERR-CONTAINS: "compile_error requires a constant-evaluation context"

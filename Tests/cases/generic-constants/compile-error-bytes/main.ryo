@@ -1,0 +1,13 @@
+const fail(N: usize): usize = {
+    var message: [4]u8;
+    message[0] = 111;
+    message[1] = 111;
+    message[2] = 112;
+    message[3] = 115;
+    compile_error(message);
+};
+const result = fail(0);
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "oops"

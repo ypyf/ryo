@@ -1,0 +1,8 @@
+func fail(const n: usize) usize {
+    if n == 0 { compile_error("zero"); }
+    return n;
+}
+func main() { fail(1); }
+// RUN: run
+// EXIT: 1
+// STDERR-CONTAINS: "compile_error requires a constant-evaluation context"
