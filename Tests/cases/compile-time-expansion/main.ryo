@@ -91,7 +91,7 @@ func empty() {
     }
 }
 
-func count_i32[...T](args: ...T) u32 {
+func count_i32(args: ...any) u32 {
     var count: u32 = 0;
     ...args |arg| {
         if typeof(arg) is i32 { count += 1; }
@@ -113,7 +113,7 @@ func reverse_matches[T](arg: T) bool { return i32 is typeof(arg); }
 type Box[T] struct { value: T }
 func matches_box(arg: Box[i32]) bool { return typeof(arg) is Box[U]; }
 
-func first_i32[...T](args: ...T) u32 {
+func first_i32(args: ...any) u32 {
     ...args |arg| {
         if typeof(arg) is i32 { return 1; }
     }

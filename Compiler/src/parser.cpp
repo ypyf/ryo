@@ -840,15 +840,9 @@ private:
             return std::nullopt;
         }
         if (!external && consume("[")) {
-            bool saw_variadic_parameter = false;
             while (!at("]") && !at_end()) {
                 const auto parameter_span
                     = SourceSpan { 0, current().begin_offset, current().end_offset };
-                const bool variadic_parameter = consume("...");
-                if (saw_variadic_parameter) {
-                    report("variadic generic parameter must be last");
-                    return std::nullopt;
-                }
                 auto parameter_name = take_name(true);
                 if (!parameter_name.has_value())
                     return std::nullopt;
@@ -860,16 +854,11 @@ private:
                     constraint = std::move(*parsed_constraint);
                 }
                 declaration.generic_parameters.push_back(std::move(*parameter_name));
-                declaration.generic_parameter_packs.push_back(variadic_parameter);
+                declaration.generic_parameter_packs.push_back(false);
                 declaration.parameter_spans.push_back(parameter_span);
                 declaration.parameter_constraints.push_back(std::move(constraint));
-                saw_variadic_parameter = variadic_parameter;
                 if (!consume(","))
                     break;
-                if (saw_variadic_parameter && !at("]")) {
-                    report("variadic generic parameter must be last");
-                    return std::nullopt;
-                }
             }
             if (!expect("]"))
                 return std::nullopt;
@@ -901,6 +890,20 @@ private:
         }
         if (!expect(")")) {
             return std::nullopt;
+        }
+        // Normalize the anonymous tuple pack into the existing generic signature.
+        // The generated name cannot be written as a source identifier.
+        if (!declaration.parameters.empty()) {
+            auto &parameter = declaration.parameters.back();
+            auto &type = parameter.type;
+            if (parameter.variadic && type.kind == TypeExpr::Kind::Named && type.name == "any"
+                && !type.qualifier && type.generic_arguments.empty()) {
+                type.name = "$args";
+                declaration.generic_parameters.emplace_back(type.name);
+                declaration.generic_parameter_packs.push_back(true);
+                declaration.parameter_constraints.emplace_back(std::nullopt);
+                declaration.parameter_spans.emplace_back(parameter.span);
+            }
         }
         if (!at("{") && !at("uses") && !at("as") && !at(";") && !at(TokenKind::Semicolon)) {
             const auto result_start = current();

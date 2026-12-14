@@ -1,0 +1,9 @@
+func take(args: ...any) {}
+
+test "heterogeneous variadic function arguments must be values" {
+    take(i32);
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "unknown value `i32`"

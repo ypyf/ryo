@@ -1,0 +1,7 @@
+type Counter struct {}
+func Counter.invalid(self: Counter, args: ...any) {}
+test "heterogeneous variadics remain restricted to top-level functions" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "variadic generic parameters are supported only on top-level functions"

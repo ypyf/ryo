@@ -80,33 +80,12 @@ std::optional<std::vector<GenericArgument>> TypeChecker::normalize_function_gene
 {
     if (arguments.empty())
         return arguments;
+    const auto &ids = symbols_.parameters.at(&function);
+    const auto offset = ids.size() - function.generic_parameters.size();
     const auto pack = std::ranges::find(function.generic_parameter_packs, true);
-    if (pack == function.generic_parameter_packs.end()) {
-        const auto &ids = symbols_.parameters.at(&function);
-        const auto offset = ids.size() - function.generic_parameters.size();
-        return normalize_fixed_generic_arguments(std::span { ids }.subspan(offset), arguments,
-            current_file_, span, "wrong number of function type arguments");
-    }
-    const auto fixed_count
-        = static_cast<std::size_t>(pack - function.generic_parameter_packs.begin());
-    if (arguments.size() < fixed_count) {
-        report(current_file_, "wrong number of function type arguments", span);
-        return std::nullopt;
-    }
-    if (arguments.size() == fixed_count)
-        return arguments;
-
-    std::vector<GenericArgument> normalized(
-        arguments.begin(), arguments.begin() + static_cast<long>(fixed_count));
-    for (auto index = fixed_count; index < arguments.size(); ++index) {
-        if (!arguments[index].is_type()) {
-            report(current_file_, "variadic generic arguments must be types", span);
-            return std::nullopt;
-        }
-    }
-    normalized.push_back(pack_generic_types(
-        { arguments.begin() + static_cast<std::ptrdiff_t>(fixed_count), arguments.end() }));
-    return normalized;
+    const auto count = static_cast<std::size_t>(pack - function.generic_parameter_packs.begin());
+    return normalize_fixed_generic_arguments(std::span { ids }.subspan(offset, count), arguments,
+        current_file_, span, "wrong number of function type arguments");
 }
 
 std::optional<std::vector<GenericArgument>> TypeChecker::normalize_generic_constant_arguments(
