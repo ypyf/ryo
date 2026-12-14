@@ -1,0 +1,4 @@
+type Invalid = (...);
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "tuple rest syntax is only allowed in type patterns"

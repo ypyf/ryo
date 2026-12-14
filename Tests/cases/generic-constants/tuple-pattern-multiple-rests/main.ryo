@@ -1,0 +1,4 @@
+const invalid(T): bool = T is (Head, ...Tail, ...Other);
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "tuple rest pattern must be last"

@@ -227,9 +227,9 @@ tuple expansion, `break`, `continue`, `return`, and constant expression statemen
 ordinary tuple semantics in
 [Compile-time tuple expansion](semantic.md#compile-time-tuple-expansion).
 
-Tuple types may also be expanded during constant evaluation, binding each
-component as a type: `...T |Element| { ... }`. This inspects the tuple's
-structure without constructing or reading its values.
+Tuple type structure can be processed with recursive type patterns such as
+`T is (Head, ...Tail)`. Type patterns inspect tuple type structure without
+constructing tuple values or emitting runtime operations.
 Iteration and recursive generic constant application share the evaluation's
 computation and memory budgets.
 

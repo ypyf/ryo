@@ -78,6 +78,10 @@ struct TestDecl {
 };
 
 struct TypeExpr {
+    struct TupleRestPattern {
+        std::optional<std::string> binding;
+        SourceSpan span;
+    };
     enum class Kind {
         Named,
         CFunction,
@@ -92,6 +96,7 @@ struct TypeExpr {
     std::string name;
     std::shared_ptr<TypeExpr> element;
     std::vector<GenericArgumentSyntax> generic_arguments;
+    std::optional<TupleRestPattern> tuple_rest;
     SourceSpan span;
     std::shared_ptr<Expr> array_length;
     std::shared_ptr<Expr> queried_expression;

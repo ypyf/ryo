@@ -1,0 +1,92 @@
+import "std/testing";
+
+type Pair = (i32, bool);
+type DistinctPair (i32, bool);
+type Box[T] struct { value: T, }
+type TailType = (bool, u8);
+
+const is_tuple(T): bool = T is (...);
+const length(T): usize = {
+    if T is () { return 0; }
+    if T is (Head, ...Tail) { return 1 + length(Tail); }
+    compile_error("expected a tuple");
+};
+const head_size(T): usize = {
+    if T is (Head, ...Tail) { return sizeof(Head); }
+    return 0;
+};
+const prefix(T): bool = T is (i32, ...);
+const tail_matches(T): bool = T is (i32, ...TailType);
+const repeated(T): bool = T is (Tail, ...Tail);
+const nested(T): usize = {
+    if T is Box[(Head, ...Tail)] { return length(Tail); }
+    return 99;
+};
+const tuple_array(T): usize = {
+    if T is [N](Head, ...Tail) { return N + length(Tail); }
+    return 0;
+};
+const tuple_pointer(T): bool = T is *(...);
+const tuple_slice(T): bool = T is [](...);
+const scoped(T): bool = {
+    if T is (Head, ...Tail) && Tail is (bool,) { return Head is i32; }
+    return false;
+};
+const fixed(T): bool = T is (Element, Element);
+const with_tail(T, Expected): bool = T is (i32, ...Expected);
+
+func variadic(args: ...any) bool { return typeof(args) is (...); }
+
+test "tuple patterns in ordinary generic functions" {
+    testing.expect(variadic());
+    testing.expect(variadic(1, true));
+    testing.expect((i32, bool, u8) is (i32, bool, ...));
+    testing.expect((i32,) is (i32, ...Rest,));
+    testing.expect((i32, bool) is (...,));
+}
+
+test "tuple category and fixed-prefix patterns" {
+    testing.expect(is_tuple(()));
+    testing.expect(is_tuple((i32,)));
+    testing.expect(is_tuple(Pair));
+    testing.expect(!is_tuple(DistinctPair));
+    testing.expect(!is_tuple(i32));
+    testing.expect(!is_tuple([2]i32));
+    testing.expect(!is_tuple([]i32));
+    testing.expect(!is_tuple(*Pair));
+    testing.expect(prefix((i32,)));
+    testing.expect(prefix((i32, bool, u8)));
+    testing.expect(!prefix(()));
+    testing.expect(!prefix((bool, i32)));
+    testing.expect(fixed((u8, u8)));
+    testing.expect(!fixed((u8, u16)));
+    testing.expect(!fixed((u8, u8, u8)));
+}
+
+test "rest captures are tuple types with ordinary identity rules" {
+    testing.expect(length(()) == 0);
+    testing.expect(length((u8,)) == 1);
+    testing.expect(length((u8, bool, (), [3]u8)) == 4);
+    testing.expect(head_size((u16, bool)) == 2);
+    testing.expect(head_size(()) == 0);
+    testing.expect(tail_matches((i32, bool, u8)));
+    testing.expect(!tail_matches((i32, u8, bool)));
+    testing.expect(with_tail((i32,), ()));
+    testing.expect(with_tail((i32, bool), (bool,)));
+    testing.expect(!with_tail((i32, bool), (u8,)));
+    testing.expect(repeated(((bool,), bool)));
+    testing.expect(!repeated((bool, bool)));
+    testing.expect(scoped(Pair));
+    testing.expect(!scoped((i32, u8)));
+}
+
+test "tuple rest patterns compose with other type constructors" {
+    testing.expect(nested(Box[(u8, bool, u16)]) == 2);
+    testing.expect(tuple_array([3](u8, bool)) == 4);
+    testing.expect(tuple_pointer(*Pair));
+    testing.expect(!tuple_pointer(*i32));
+    testing.expect(tuple_slice([]Pair));
+    testing.expect(!tuple_slice([]i32));
+    testing.expect((i32, bool) is (...));
+    testing.expect(!(i32 is (...)));
+}

@@ -994,7 +994,7 @@ private:
             is_const };
     }
 
-    std::optional<TypeExpr> parse_named_type()
+    std::optional<TypeExpr> parse_named_type(bool type_pattern = false)
     {
         const auto start = current();
         auto name = take_name();
@@ -1013,7 +1013,7 @@ private:
         }
         if (consume("[")) {
             while (!at("]") && !at_end()) {
-                auto argument = parse_generic_argument();
+                auto argument = parse_generic_argument("]", type_pattern);
                 if (!argument.has_value()) {
                     return std::nullopt;
                 }
@@ -1030,7 +1030,7 @@ private:
         return type;
     }
 
-    std::optional<TypeExpr> parse_type(bool allow_omitted_length = false)
+    std::optional<TypeExpr> parse_type(bool allow_omitted_length = false, bool type_pattern = false)
     {
         const auto start = current();
         if (consume("typeof")) {
@@ -1101,26 +1101,44 @@ private:
             TypeExpr type;
             type.kind = TypeExpr::Kind::Tuple;
             if (!consume(")")) {
-                auto first = parse_type();
-                if (!first)
-                    return std::nullopt;
-                if (!consume(",")) {
-                    if (!expect(")"))
-                        return std::nullopt;
-                    first->span = span_from(start);
-                    return first;
-                }
-                type.kind = TypeExpr::Kind::Tuple;
-                GenericArgumentSyntax component;
-                component.type = std::make_shared<TypeExpr>(std::move(*first));
-                type.generic_arguments.push_back(std::move(component));
                 while (!at(")") && !at_end()) {
-                    auto child = parse_type();
+                    const auto rest_start = current();
+                    if (consume("...")) {
+                        if (!type_pattern) {
+                            report("tuple rest syntax is only allowed in type patterns");
+                            return std::nullopt;
+                        }
+                        TypeExpr::TupleRestPattern rest;
+                        if (!at(",") && !at(")")) {
+                            if (type.generic_arguments.empty()) {
+                                report("tuple rest binding requires a prefix");
+                                return std::nullopt;
+                            }
+                            rest.binding = take_name();
+                            if (!rest.binding)
+                                return std::nullopt;
+                        }
+                        rest.span = span_from(rest_start);
+                        type.tuple_rest = std::move(rest);
+                        consume(",");
+                        if (!at(")")) {
+                            report("tuple rest pattern must be last");
+                            return std::nullopt;
+                        }
+                        break;
+                    }
+                    auto child = parse_type(false, type_pattern);
                     if (!child)
                         return std::nullopt;
+                    if (type.generic_arguments.empty() && !at(",")) {
+                        if (!expect(")"))
+                            return std::nullopt;
+                        child->span = span_from(start);
+                        return child;
+                    }
                     GenericArgumentSyntax argument;
                     argument.type = std::make_shared<TypeExpr>(std::move(*child));
-                    type.generic_arguments.push_back(std::move(argument));
+                    type.generic_arguments.emplace_back(std::move(argument));
                     if (!consume(","))
                         break;
                 }
@@ -1132,7 +1150,7 @@ private:
         }
         if (consume("*")) {
             const bool read_only = consume("const");
-            auto pointee = parse_type();
+            auto pointee = parse_type(false, type_pattern);
             if (!pointee.has_value()) {
                 return std::nullopt;
             }
@@ -1146,7 +1164,7 @@ private:
         if (consume("[")) {
             if (consume("]")) {
                 const bool read_only = consume("const");
-                auto element = parse_type();
+                auto element = parse_type(false, type_pattern);
                 if (!element.has_value())
                     return std::nullopt;
                 TypeExpr type;
@@ -1170,7 +1188,7 @@ private:
             }
             if (!expect("]"))
                 return std::nullopt;
-            auto element = parse_type();
+            auto element = parse_type(false, type_pattern);
             if (!element.has_value()) {
                 return std::nullopt;
             }
@@ -1183,18 +1201,19 @@ private:
             type.span = span_from(start);
             return type;
         }
-        return parse_named_type();
+        return parse_named_type(type_pattern);
     }
 
     std::optional<TypeExpr> parse_return_type() { return parse_type(); }
 
-    std::optional<GenericArgumentSyntax> parse_generic_argument(std::string_view closing = "]")
+    std::optional<GenericArgumentSyntax> parse_generic_argument(
+        std::string_view closing = "]", bool type_pattern = false)
     {
         const auto start = position_;
         const auto errors = diagnostics_.size();
         GenericArgumentSyntax argument;
         if (!at("true") && !at("false")) {
-            if (auto type = parse_type(); type && (at(",") || at(closing))) {
+            if (auto type = parse_type(false, type_pattern); type && (at(",") || at(closing))) {
                 const auto end = position_;
                 argument.span = type->span;
                 argument.type = std::make_shared<TypeExpr>(std::move(*type));
@@ -1724,7 +1743,7 @@ private:
                     return nullptr;
                 }
                 ++position_;
-                auto pattern = parse_type();
+                auto pattern = parse_type(false, true);
                 if (!pattern)
                     return nullptr;
                 auto predicate = std::make_shared<Expr>();
