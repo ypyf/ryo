@@ -9499,7 +9499,10 @@ std::optional<HIRType> TypeChecker::infer_index(const Expr &expression)
     }
     if ((base->kind != HIRType::Kind::Slice && base->kind != HIRType::Kind::Array)
         || base->arguments.size() != 1) {
-        report(current_file_, "indexing requires a slice", expression.span);
+        report(current_file_,
+            std::format("cannot index value of type `{}`: expected an array, slice, or tuple",
+                type_table_.display(type_table_.intern(*base))),
+            expression.children.front()->span);
         return std::nullopt;
     }
     if (!integer_or_deferred_type(*index))
