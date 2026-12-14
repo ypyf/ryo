@@ -1,0 +1,88 @@
+import "std/testing";
+
+const first(N: usize, S: [N]u8): u8 = S[0];
+const last(N: usize, S: [N]u8): u8 = S[N - 1];
+const at(N: usize, S: [N]u8, I: usize): u8 = S[I];
+const tail(N: usize, S: [N]u8): []const u8 = S[1..];
+const middle(N: usize, S: [N]u8): []const u8 = S[1..N - 1];
+const tail_first(N: usize, S: [N]u8): u8 = S[1..][0];
+const tail_length(N: usize, S: [N]u8): usize = S[1..].len;
+const recursive_view(N: usize): []const u8 = {
+    if N == 0 { return "ABC"; }
+    return recursive_view(N - 1)[..];
+};
+
+const bytes = [3]u8{65, 0, 255};
+const second = bytes[1];
+const literal_first = "ABC"[0];
+const joined_last = ("A" + "BC")[2];
+const literal_slice = "ABC"[1..];
+const typed_string: [3]u8 = "ABC";
+const typed_slice = typed_string[..2];
+const readonly: []const u8 = "ABC";
+const readonly_byte = readonly[1];
+const readonly_slice = readonly[1..];
+const long_text = "0123456789012345678901234567890123456789012345678901234567890123456789";
+const long_byte = long_text[69];
+const long_tail = long_text[65..];
+const array_tail = bytes[1..];
+func window[N: usize, S: [N]u8, Begin: usize, End: usize]() u8 {
+    const view = S[Begin..End];
+    const length = view.len;
+    const byte: u8 = view[0];
+    testing.expect(length == End - Begin);
+    return byte;
+}
+func dependent[N: usize, S: [N]u8]() u8 {
+    const value = S[N - 1];
+    const view = S[1..];
+    const interior = S[1..N - 1];
+    const interior_byte: u8 = interior[0];
+    const size = view.len;
+    testing.expect_eq(N - 1, size);
+    testing.expect_eq(N - 2, interior.len);
+    testing.expect(interior_byte == 66);
+    testing.expect(interior[0] == 66);
+    return value;
+}
+
+test "constant byte sequence indexing and slicing" {
+    testing.expect_eq(67, recursive_view(511)[2]);
+    testing.expect_eq(65, first("ABC"));
+    testing.expect_eq(67, last("ABC"));
+    testing.expect_eq(66, at(3, "ABC", 1));
+    testing.expect_eq(65, first(bytes));
+    testing.expect_eq(255, last(bytes));
+    testing.expect_eq(0, second);
+    testing.expect_eq(65, literal_first);
+    testing.expect_eq(67, joined_last);
+    testing.expect_eq(66, literal_slice[0]);
+    testing.expect_eq(2, typed_slice.len);
+    testing.expect_eq(66, readonly_byte);
+    testing.expect_eq(2, readonly_slice.len);
+    testing.expect_eq(57, long_byte);
+    testing.expect_eq(5, long_tail.len);
+    testing.expect_eq(255, array_tail[1]);
+    testing.expect_eq(67, dependent[3, "ABC"]());
+    testing.expect_eq(66, window[3, "ABC", 1, 2]());
+    testing.expect_eq(255, window[3, bytes, 2, 3]());
+    testing.expect_eq(66, tail("ABC")[0]);
+    testing.expect_eq(1, middle("ABC").len);
+    testing.expect_eq(66, tail_first("ABC"));
+    testing.expect_eq(2, tail_length("ABC"));
+    testing.expect_eq(0, tail("A").len);
+    testing.expect_eq(0, tail(bytes)[0]);
+    testing.expect_eq(255, tail(bytes)[1]);
+    const empty = ""[..];
+    const full = "ABC"[..];
+    const prefix = "ABC"[..2];
+    const end = "ABC"[3..];
+    const nested = "ABCDE"[1..4][1..];
+    const utf8 = "é"[1..];
+    testing.expect_eq(0, empty.len);
+    testing.expect_eq(3, full.len);
+    testing.expect_eq(2, prefix.len);
+    testing.expect_eq(0, end.len);
+    testing.expect_eq(67, nested[0]);
+    testing.expect_eq(0xa9, utf8[0]);
+}

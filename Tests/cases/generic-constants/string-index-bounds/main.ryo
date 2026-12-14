@@ -1,0 +1,5 @@
+const at(N: usize, S: [N]u8, I: usize): u8 = S[I];
+const invalid = at(0, "", 0);
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "constant"

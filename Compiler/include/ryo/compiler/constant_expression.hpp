@@ -70,6 +70,7 @@ struct ConstantExpression {
         Deferred,
         Application,
         Projection,
+        Slice,
         Invalid
     } kind = Kind::Integer;
     BigInt integer;
@@ -85,6 +86,8 @@ struct ConstantExpression {
     ScalarOperator operation = ScalarOperator::None;
     std::shared_ptr<const ConstantExpression> left;
     std::shared_ptr<const ConstantExpression> right;
+    // Slice uses left for the source, right for the start, and elements[0]
+    // for an explicit end. An absent end means the source length.
     // Aggregate constants stay symbolic rather than being forced through
     // CompileTimeValue's scalar representation.
     std::uint32_t aggregate_type = 0;

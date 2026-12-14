@@ -1218,6 +1218,8 @@ effects remain observable.
 
 ### Range slice expressions
 
+Compile-time byte-sequence slicing is defined in [Constant Expressions](constants.md#constant-expressions).
+
 Range slice expressions produce borrowed views of array storage or existing
 slices. Their source permissions, evaluation order, and bounds validity are
 specified in [Range slicing](pointers-and-slices.md#range-slicing). Invalid
