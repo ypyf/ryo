@@ -120,6 +120,8 @@ std::optional<ConstantExpression> TypeChecker::convert_constant_value(
     }
     value = TypeSubstitution(type_table_, effect_arguments_).constant(value);
     const auto complete = [&](const ConstantExpression &component, const auto &self) -> bool {
+        if (component.kind == ConstantExpression::Kind::Invalid)
+            return true;
         if (component.kind != ConstantExpression::Kind::Aggregate)
             return evaluate(component).has_value();
         return std::ranges::all_of(component.elements,
@@ -550,12 +552,15 @@ std::optional<ConstantExpression> TypeChecker::execute_constant_expression(const
     if (value)
         value = TypeSubstitution(type_table_, effect_arguments_).constant(*value);
     const auto complete = [&](const ConstantExpression &component, const auto &self) -> bool {
+        if (component.kind == ConstantExpression::Kind::Invalid)
+            return true;
         if (component.kind != ConstantExpression::Kind::Aggregate)
             return evaluate(component).has_value();
         return std::ranges::all_of(component.elements,
             [&](const auto &element) { return element && self(*element, self); });
     };
-    if (!value || value->dependent() || !complete(*value, complete)) {
+    if (!value || value->kind == ConstantExpression::Kind::Invalid || value->dependent()
+        || !complete(*value, complete)) {
         if (diagnostics_.size() == checkpoint)
             report(current_file_, "invalid operation in compile-time evaluation", expression.span);
         return std::nullopt;
@@ -641,18 +646,36 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_block(
             if (!type)
                 break;
             const auto id = type_table_.intern(*type);
+            if (!value && type->kind == HIRType::Kind::Array && type->array_length) {
+                if (const auto length = concrete_integer(*type->array_length)) {
+                    const auto count = length->to_uint64();
+                    if (!count)
+                        break;
+                    std::vector<ConstantExpression> elements;
+                    ConstantExpression uninitialized;
+                    uninitialized.kind = ConstantExpression::Kind::Invalid;
+                    elements.resize(static_cast<std::size_t>(*count), uninitialized);
+                    value = ConstantExpression::aggregate_value(id, std::move(elements));
+                }
+            }
             scopes_.back().emplace(local.name, LocalBinding { id, std::nullopt, false, nullptr });
             constant_frames_.back().emplace(
                 local.name, ConstantFrameBinding { std::move(value), id });
             break;
         }
         case Stmt::Kind::Assignment: {
-            if (statement.expression->kind != Expr::Kind::Name) {
+            const bool element_assignment = statement.expression->kind == Expr::Kind::Bracket
+                && statement.expression->children.size() == 1
+                && statement.expression->generic_arguments.size() == 1
+                && statement.expression->generic_arguments.front().expression
+                && statement.expression->children.front()->kind == Expr::Kind::Name;
+            const auto &name = element_assignment ? statement.expression->children.front()->value
+                                                  : statement.expression->value;
+            if (!element_assignment && statement.expression->kind != Expr::Kind::Name) {
                 report(current_file_, "compile-time assignment requires a local variable",
                     statement.span);
                 break;
             }
-            const auto &name = statement.expression->value;
             const auto *local = local_binding(name);
             if (!local || local->read_only) {
                 report(current_file_, "compile-time assignment requires a mutable local variable",
@@ -662,6 +685,46 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_block(
             auto value = execute_constant_expression(*statement.second_expression);
             if (!value)
                 break;
+            if (element_assignment) {
+                auto index = execute_constant_expression(
+                    *statement.expression->generic_arguments.front().expression);
+                if (!index)
+                    break;
+                const auto offset = concrete_integer(*index);
+                if (!offset || !offset->to_uint64()) {
+                    report(current_file_, "array index must be a non-negative constant",
+                        statement.span);
+                    break;
+                }
+                for (auto frame = constant_frames_.rbegin(); frame != constant_frames_.rend();
+                    ++frame) {
+                    const auto found = frame->find(name);
+                    if (found == frame->end())
+                        continue;
+                    if (!found->second.value
+                        || found->second.value->kind != ConstantExpression::Kind::Aggregate) {
+                        report(current_file_,
+                            "compile-time array assignment requires an array local",
+                            statement.span);
+                        break;
+                    }
+                    auto &array = *found->second.value;
+                    const auto position = offset->to_uint64();
+                    if (!position || *position >= array.elements.size()) {
+                        report(current_file_, "array index is out of bounds", statement.span);
+                        break;
+                    }
+                    const auto type = type_table_.records[found->second.type];
+                    const auto element_type = type_table_.records[type.arguments.front().type_id()];
+                    value = convert_constant_value(std::move(*value), element_type, statement.span);
+                    if (!value || !charge_constant_value(*value, statement.span))
+                        break;
+                    array.elements[static_cast<std::size_t>(*position)]
+                        = std::make_shared<const ConstantExpression>(std::move(*value));
+                    break;
+                }
+                break;
+            }
             for (auto frame = constant_frames_.rbegin(); frame != constant_frames_.rend();
                 ++frame) {
                 const auto found = frame->find(name);

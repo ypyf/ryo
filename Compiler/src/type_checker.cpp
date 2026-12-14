@@ -1045,8 +1045,16 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_projection_synta
                     if (index)
                         if (const auto integer = concrete_integer(*index))
                             if (const auto offset = integer->to_uint64();
-                                offset && *offset < bound->second.elements.size())
-                                return *bound->second.elements[static_cast<std::size_t>(*offset)];
+                                offset && *offset < bound->second.elements.size()) {
+                                const auto &element
+                                    = *bound->second.elements[static_cast<std::size_t>(*offset)];
+                                if (element.kind == ConstantExpression::Kind::Invalid) {
+                                    report(file, "read of uninitialized compile-time variable",
+                                        expression.span);
+                                    return std::nullopt;
+                                }
+                                return element;
+                            }
                 }
             }
         }
@@ -1058,6 +1066,20 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_projection_synta
         if (index)
             *index = TypeSubstitution(type_table_, effect_arguments_).constant(*index);
         if (base && index) {
+            if (base->kind == ConstantExpression::Kind::Aggregate) {
+                if (const auto integer = concrete_integer(*index)) {
+                    if (const auto offset = integer->to_uint64();
+                        offset && *offset < base->elements.size()) {
+                        const auto &element = *base->elements[static_cast<std::size_t>(*offset)];
+                        if (element.kind == ConstantExpression::Kind::Invalid) {
+                            report(file, "read of uninitialized compile-time variable",
+                                expression.span);
+                            return std::nullopt;
+                        }
+                        return element;
+                    }
+                }
+            }
             const auto type = resolve_alias(constant_type(*base));
             if (type.kind == HIRType::Kind::Tuple) {
                 const auto integer = concrete_integer(*index);

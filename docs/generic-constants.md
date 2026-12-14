@@ -246,6 +246,9 @@ A variable initializer accepts every supported constant-expression form and
 may additionally read frame variables or pass their values to generic constants.
 A declaration without an initializer preserves ordinary uninitialized storage
 semantics; reading that storage during evaluation is invalid.
+Array locals use the same element initialization state. `r[i] = value`
+initializes only that element; reading an element before such a write is
+undefined behavior and the compile-time evaluator rejects the evaluation.
 
 Local `const` follows the same constant-expression rules as every ordinary
 `const`. It may depend on generic value parameters and other constants, and

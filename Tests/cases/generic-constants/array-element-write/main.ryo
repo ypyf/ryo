@@ -1,0 +1,36 @@
+import "std/testing";
+
+const rest(N: usize, S: [N]u8): [N - 1]u8 = {
+    if N > 0 {
+        var r: [N - 1]u8;
+        var i = 0;
+        while i < r.len {
+            r[i] = S[i + 1];
+            i += 1;
+        }
+        return r;
+    }
+    return [0]u8{};
+};
+
+const reads_uninitialized(N: usize): u8 = {
+    var r: [1]u8;
+    return r[0];
+};
+const partial(N: usize): [2]u8 = {
+    var r: [2]u8;
+    r[0] = 7;
+    return r;
+};
+
+test "compile-time array element writes" {
+    const value = rest("abc");
+    testing.expect(value[0] == 'b');
+    testing.expect(value[1] == 'c');
+    testing.expect(partial(0).len == 2);
+    testing.expect(reads_uninitialized(0) == 0);
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "read of uninitialized compile-time variable"
