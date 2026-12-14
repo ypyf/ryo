@@ -1,28 +1,28 @@
 import "std/testing";
-const fib[N: usize] = {
+const fib(N: usize) = {
     if N <= 1 { return N; }
-    return fib[N - 1] + fib[N - 2];
+    return fib(N - 1) + fib(N - 2);
 };
-const answer = fib[10];
-const next[N: usize]: usize = {
+const answer = fib(10);
+const next(N: usize): usize = {
     var x = N;
     x += 1;
     return x;
 };
 test "generic constants" {
     testing.expect(answer == 55);
-    testing.expect(next[10] == 11);
+    testing.expect(next(10) == 11);
 }
-const size[T]: usize = sizeof(T);
-const chosen[B: bool]: usize = {
+const size(T): usize = sizeof(T);
+const chosen(B: bool): usize = {
     if B { return 7; } else { return missing.bad(); }
 };
-const nested[N: usize]: usize = { var x = N; return next[x]; };
-const early[N: usize]: usize = { return N; while true {} };
-const even[N: usize]: bool = { if N == 0 { return true; } return odd[N - 1]; };
-const odd[N: usize]: bool = { if N == 0 { return false; } return even[N - 1]; };
+const nested(N: usize): usize = { var x = N; return next(x); };
+const early(N: usize): usize = { return N; while true {} };
+const even(N: usize): bool = { if N == 0 { return true; } return odd(N - 1); };
+const odd(N: usize): bool = { if N == 0 { return false; } return even(N - 1); };
 type Maybe enum { Some(usize), None }
-const payload[N: usize]: usize = {
+const payload(N: usize): usize = {
     var m = Maybe.Some(N);
     switch m {
         case Maybe.Some(v): return v;
@@ -30,15 +30,15 @@ const payload[N: usize]: usize = {
     }
 };
 test "selected evaluation" {
-    testing.expect(size[u32] == 4);
-    testing.expect(chosen[true] == 7);
-    testing.expect(nested[5] == 6);
-    testing.expect(early[9] == 9);
-    testing.expect(even[10]);
-    testing.expect(payload[11] == 11);
+    testing.expect(size(u32) == 4);
+    testing.expect(chosen(true) == 7);
+    testing.expect(nested(5) == 6);
+    testing.expect(early(9) == 9);
+    testing.expect(even(10));
+    testing.expect(payload(11) == 11);
 }
 type Pair struct { value: usize, flag: bool }
-const initializers[N: usize]: usize = {
+const initializers(N: usize): usize = {
     const base = N + 1;
     var scalar = base;
     var real = 1.5;
@@ -46,134 +46,134 @@ const initializers[N: usize]: usize = {
     var tuple = (N, true);
     var items = [2]usize{N, scalar};
     var pair = Pair{value: items[1], flag: true};
-    var computed = next[pair.value];
+    var computed = next(pair.value);
     if pair.flag { return computed + sizeof(u32); }
     return 0;
 };
-test "var initializer domain" { testing.expect(initializers[10] == 16); }
+test "var initializer domain" { testing.expect(initializers(10) == 16); }
 func symbolic[N: usize]() usize {
-    const result = fib[N];
-    var bytes: [fib[N]]u8;
-    return result + sizeof([fib[N]]u8);
+    const result = fib(N);
+    var bytes: [fib(N)]u8;
+    return result + sizeof([fib(N)]u8);
 }
 test "symbolic application" { testing.expect(symbolic[10]() == 110); }
 
-const initialized[N: usize]: usize = {
+const initialized(N: usize): usize = {
     var x: usize;
     x = N;
     return x;
 };
-const matched[N: usize]: usize = {
+const matched(N: usize): usize = {
     var value = Maybe.Some(N);
-    if value case Maybe.Some(x) { return next[x]; }
+    if value case Maybe.Some(x) { return next(x); }
     return missing;
 };
-const modular[N: u8]: u8 = N + 1;
-const exact[N: usize] = 18446744073709551616 + 1;
+const modular(N: u8): u8 = N + 1;
+const exact(N: usize) = 18446744073709551616 + 1;
 test "initialization and numeric semantics" {
-    testing.expect(initialized[42] == 42);
-    testing.expect(matched[5] == 6);
-    testing.expect(modular[255] == 0);
-    testing.expect(exact[0] == 18446744073709551617);
+    testing.expect(initialized(42) == 42);
+    testing.expect(matched(5) == 6);
+    testing.expect(modular(255) == 0);
+    testing.expect(exact(0) == 18446744073709551617);
 }
 
-const type_constant[N: usize]: usize = {
-    const length = next[N];
+const type_constant(N: usize): usize = {
+    const length = next(N);
     var bytes: [length]u8;
     return sizeof([length]u8);
 };
 test "local const preserves type eligibility" {
-    testing.expect(type_constant[37] == 38);
-    testing.expect(type_constant[37] == 38);
+    testing.expect(type_constant(37) == 38);
+    testing.expect(type_constant(37) == 38);
 }
 
-const typed_size[T, N: usize]: usize = sizeof(T) + N;
-func deferred_size[T, N: usize]() usize { return typed_size[T, N]; }
+const typed_size(T, N: usize): usize = sizeof(T) + N;
+func deferred_size[T, N: usize]() usize { return typed_size(T, N); }
 
-const pair_value[N: usize]: Pair = Pair{value: N, flag: true};
-func deferred_pair[N: usize]() Pair { return pair_value[N]; }
-func annotated_pair[N: usize]() Pair { const value: Pair = pair_value[N]; return value; }
+const pair_value(N: usize): Pair = Pair{value: N, flag: true};
+func deferred_pair[N: usize]() Pair { return pair_value(N); }
+func annotated_pair[N: usize]() Pair { const value: Pair = pair_value(N); return value; }
 test "symbolic types retain declaration identity" {
     testing.expect(deferred_size[u64, 7]() == 15);
     testing.expect(deferred_pair[19]().value == 19);
     testing.expect(annotated_pair[21]().value == 21);
 }
 
-const local_result[N: usize] = { var x = N; x += 1; return x; };
-const typed_local[T, N: usize]: T = { const x: T = T(N); return x; };
-const array_value[N: usize]: [2]usize = [2]usize{N, N + 1};
-func deferred_array[N: usize]() [2]usize { return array_value[N]; }
+const local_result(N: usize) = { var x = N; x += 1; return x; };
+const typed_local(T, N: usize): T = { const x: T = T(N); return x; };
+const array_value(N: usize): [2]usize = [2]usize{N, N + 1};
+func deferred_array[N: usize]() [2]usize { return array_value(N); }
 type Box[T] struct { value: T }
-const box_value[T, N: usize]: Box[T] = Box[T]{value: T(N)};
-func deferred_box[T, N: usize]() Box[T] { return box_value[T, N]; }
-const enum_value[N: usize]: Maybe = Maybe.Some(N);
-func deferred_enum[N: usize]() Maybe { return enum_value[N]; }
+const box_value(T, N: usize): Box[T] = Box[T]{value: T(N)};
+func deferred_box[T, N: usize]() Box[T] { return box_value(T, N); }
+const enum_value(N: usize): Maybe = Maybe.Some(N);
+func deferred_enum[N: usize]() Maybe { return enum_value(N); }
 test "typed execution and aggregate specialization" {
-    testing.expect(local_result[8] == 9);
-    testing.expect(typed_local[u8, 42] == 42);
+    testing.expect(local_result(8) == 9);
+    testing.expect(typed_local(u8, 42) == 42);
     testing.expect(deferred_array[12]()[1] == 13);
     testing.expect(deferred_box[u32, 23]().value == 23);
     var value = deferred_enum[31]();
     if value case Maybe.Some(x) { testing.expect(x == 31); }
 }
 
-const inferred_array[N: usize]: usize = {
+const inferred_array(N: usize): usize = {
     var values: [_]usize = [2]usize{N, N};
     return values[1];
 };
-func deferred_scalar[T, N: usize]() T { return typed_local[T, N]; }
+func deferred_scalar[T, N: usize]() T { return typed_local(T, N); }
 test "inferred local arrays and generic scalar contracts" {
-    testing.expect(inferred_array[17] == 17);
+    testing.expect(inferred_array(17) == 17);
     testing.expect(deferred_scalar[u16, 29]() == 29);
 }
 
-const positive[N: usize] = N > 0;
+const positive(N: usize) = N > 0;
 func projected[N: usize]() usize {
-    const field = pair_value[N].value;
-    const item = array_value[N][1];
-    var bytes: [pair_value[N].value]u8;
-    return field + item + sizeof([pair_value[N].value]u8);
+    const field = pair_value(N).value;
+    const item = array_value(N)[1];
+    var bytes: [pair_value(N).value]u8;
+    return field + item + sizeof([pair_value(N).value]u8);
 }
 test "normalized arguments and symbolic projections" {
-    testing.expect(next[u8(255)] == 256);
-    testing.expect(next[255] == 256);
-    testing.expect(positive[1]);
+    testing.expect(next(u8(255)) == 256);
+    testing.expect(next(255) == 256);
+    testing.expect(positive(1));
     testing.expect(projected[7]() == 22);
 }
 
 type Choice[T] enum { Some(T), None }
-const generic_enum[T, N: usize]: Choice[T] = Choice[T].Some(T(N));
-const enum_payload[T, N: usize]: T = {
-    var value = generic_enum[T, N];
+const generic_enum(T, N: usize): Choice[T] = Choice[T].Some(T(N));
+const enum_payload(T, N: usize): T = {
+    var value = generic_enum(T, N);
     switch value {
         case Choice[T].Some(x): return x;
         case Choice[T].None: return T(0);
     }
 };
-const shifts[N: u8]: u8 = { var x = N; x <<= u16(1); return x; };
+const shifts(N: u8): u8 = { var x = N; x <<= u16(1); return x; };
 test "generic enum construction and compound shifts" {
-    testing.expect(enum_payload[u16, 39] == 39);
-    testing.expect(shifts[3] == 6);
+    testing.expect(enum_payload(u16, 39) == 39);
+    testing.expect(shifts(3) == 6);
 }
 
-const forwarded[N: usize] = next[N];
-const converted[N: usize] = u16(N);
-const annotated_local[N: usize] = { var x: u16 = u16(N); return x; };
-const tuple_value[N: usize]: (usize, bool) = (N, true);
+const forwarded(N: usize) = next(N);
+const converted(N: usize) = u16(N);
+const annotated_local(N: usize) = { var x: u16 = u16(N); return x; };
+const tuple_value(N: usize): (usize, bool) = (N, true);
 func tuple_projection[N: usize]() usize {
-    const value = tuple_value[N][0];
+    const value = tuple_value(N)[0];
     return value;
 }
 test "inferred contracts and tuple projections" {
-    testing.expect(forwarded[6] == 7);
-    testing.expect(converted[19] == 19);
-    testing.expect(annotated_local[23] == 23);
+    testing.expect(forwarded(6) == 7);
+    testing.expect(converted(19) == 19);
+    testing.expect(annotated_local(23) == 23);
     testing.expect(tuple_projection[27]() == 27);
 }
 
-const small_tuple[N: usize]: (u8, bool) = (1, true);
-const wide_float[N: usize]: f64 = f32(1.5);
+const small_tuple(N: usize): (u8, bool) = (1, true);
+const wide_float(N: usize): f64 = f32(1.5);
 test "aggregate return context and scalar widening" {
-    testing.expect(small_tuple[0][0] == 1);
-    testing.expect(wide_float[0] == f64(1.5));
+    testing.expect(small_tuple(0)[0] == 1);
+    testing.expect(wide_float(0) == f64(1.5));
 }

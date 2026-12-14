@@ -1,4 +1,4 @@
-const invalid[S: []const u8]: usize = 1;
+const invalid(S: []const u8): usize = 1;
 
 test "slice generic value constraints are rejected" {}
 

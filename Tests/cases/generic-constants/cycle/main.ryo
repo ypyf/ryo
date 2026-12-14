@@ -1,5 +1,5 @@
-const bad[N: usize]: usize = bad[N];
-test { var x = bad[1]; }
+const bad(N: usize): usize = bad(N);
+test { var x = bad(1); }
 
 // RUN: test
 // EXIT: 1

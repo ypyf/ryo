@@ -454,10 +454,10 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
         if (const auto capture = pending_type_captures_.find(expression.value);
             capture != pending_type_captures_.end() && !capture->second.is_type())
             return capture->second.constant();
-    if (expression.kind == Expr::Kind::Bracket && expression.children.size() == 1) {
-        const auto &base = *expression.children.front();
-        if (!(base.kind == Expr::Kind::Name && is_local_name(base.value)))
-            if (const auto *binding = lookup_variable(base, file);
+    if (expression.kind == Expr::Kind::Call && !expression.children.empty()) {
+        const auto &callee = *expression.children.front();
+        if (!(callee.kind == Expr::Kind::Name && is_local_name(callee.value)))
+            if (const auto *binding = lookup_variable(callee, file);
                 binding && !binding->declaration->generic_parameters.empty())
                 return apply_generic_constant(*binding, expression, file, parameters);
     }
@@ -1256,9 +1256,10 @@ HIRType TypeChecker::resolve_typeof_expression(const Expr &expression, std::size
     const auto prepare_signatures = [&](const Expr &node, const auto &self) -> void {
         for (const auto &child : node.children)
             self(*child, self);
-        for (const auto &argument : node.generic_arguments)
-            if (argument.expression)
-                self(*argument.expression, self);
+        if (node.kind != Expr::Kind::Call)
+            for (const auto &argument : node.generic_arguments)
+                if (argument.expression)
+                    self(*argument.expression, self);
         if (node.kind != Expr::Kind::Call || node.children.empty())
             return;
         const auto &written_callee = *node.children.front();
@@ -2025,8 +2026,12 @@ void TypeChecker::bind_type_syntax()
                             used_generic_parameters.insert(found->second);
                     for (const auto &child : node.children)
                         self(*child, self);
-                    for (const auto &argument : node.generic_arguments)
-                        self(argument, self);
+                    // Calls keep both parses of each argument. Their children hold
+                    // the expression parse, or a TypeConstructor when only a type
+                    // parse exists, so don't also walk the alternate syntax here.
+                    if (node.kind != Expr::Kind::Call)
+                        for (const auto &argument : node.generic_arguments)
+                            self(argument, self);
                     if (node.type_expression)
                         self(*node.type_expression, self);
                 }
@@ -2068,8 +2073,9 @@ void TypeChecker::bind_type_syntax()
                     else if (const auto type = type_from_syntax(argument); type.has_value())
                         mark_parameter_uses(*type, mark_parameter_uses);
                 }
-                for (const auto &type : node.generic_arguments)
-                    bind(type, bind);
+                if (node.kind != Expr::Kind::Call)
+                    for (const auto &type : node.generic_arguments)
+                        bind(type, bind);
                 if (node.type_expression.has_value())
                     bind(*node.type_expression, bind);
                 for (const auto &child : node.children)
@@ -4376,8 +4382,11 @@ void TypeChecker::refresh_generic_syntax(const GenericArgumentSyntax &syntax)
 
 void TypeChecker::refresh_expression_syntax(const Expr &expression)
 {
-    for (const auto &argument : expression.generic_arguments)
-        refresh_generic_syntax(argument);
+    // Parenthesized arguments retain both parses until the callee is resolved.
+    // Ordinary call arguments must not be resolved as generic arguments.
+    if (expression.kind != Expr::Kind::Call)
+        for (const auto &argument : expression.generic_arguments)
+            refresh_generic_syntax(argument);
     if (expression.type_expression)
         refresh_type_syntax(*expression.type_expression);
     for (const auto &child : expression.children)
@@ -5671,7 +5680,7 @@ private:
                 equal(from_type(checker_.constant_type(*constant)));
             return result;
         }
-        if (expression.kind == Expr::Kind::Bracket && expression.children.size() == 1) {
+        if (expression.kind == Expr::Kind::Call && !expression.children.empty()) {
             const auto &base = *expression.children.front();
             if (!(base.kind == Expr::Kind::Name && checker_.is_local_name(base.value)))
                 if (const auto *binding = checker_.lookup_variable(base, checker_.current_file_);

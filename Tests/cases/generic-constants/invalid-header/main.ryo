@@ -1,4 +1,4 @@
-const unused[N: f64]: usize = 1;
+const unused(N: f64): usize = 1;
 test {}
 // RUN: test
 // EXIT: 1

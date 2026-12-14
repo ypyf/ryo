@@ -521,8 +521,10 @@ func example() i64 {
 ### 3.4 Generic Constants
 
 ```ebnf
-generic_const_decl ::= "const" identifier type_params [ ":" type_expr ]
+generic_const_decl ::= "const" identifier constant_params [ ":" type_expr ]
                        "=" ( expression | block )
+constant_params ::= "(" constant_parameter { "," constant_parameter } [ "," ] ")"
+constant_parameter ::= [ "..." ] type_parameter
 ```
 
 A generic constant is a module-level declaration with an expression or block
@@ -530,16 +532,20 @@ initializer. Its terminator is `;`, including when the initializer is a block.
 An explicit result annotation follows the generic parameter list:
 
 ```ryo
-const size[T]: usize = sizeof(T);
-const identity[N: usize] = { return N; };
-const type_count[...T]: usize = sizeof(T);
-const value_at[...N: usize]: usize = N[0];
+const size(T): usize = sizeof(T);
+const identity(N: usize) = { return N; };
+const type_count(...T): usize = sizeof(T);
+const value_at(...N: usize): usize = N[0];
 ```
 
-The generic parameter list uses the same syntax and pack placement rules as a
-function generic parameter list. A final `...T` declares a type pack; a final
-`...N: type` declares a compile-time value pack. A pack may be empty at an
-application site, so `type_count[]` is valid.
+The generic parameter list uses parentheses, with the same parameter forms and
+pack placement rules as a function generic parameter list. A final `...T`
+declares a type pack; a final `...N: type` declares a compile-time value pack.
+A pack may be empty at an application site, so `type_count()` is valid.
+
+Applications also use parentheses: `size(i32)` and `identity(3)`. Their
+arguments may denote types or constant values, according to the resolved
+declaration. Function and type generic argument lists continue to use brackets.
 
 A block initializer is a compile-time evaluation body, not a general-purpose
 block expression. Application, result typing, and the permitted statements are

@@ -1,4 +1,4 @@
-const select[N: usize]: usize = {
+const select(N: usize): usize = {
     var value = 1.5;
     switch value {
         case 1.5:
@@ -8,7 +8,7 @@ const select[N: usize]: usize = {
 };
 
 test "generic constant switches reject floating-point cases" {
-    var result = select[1];
+    var result = select(1);
 }
 
 // RUN: test

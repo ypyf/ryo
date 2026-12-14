@@ -175,7 +175,7 @@ value arguments. All captures are established together on a successful match;
 a failed match exposes no partial bindings.
 
 ```ryo
-const element_size[T]: usize = {
+const element_size(T): usize = {
     if T is [N]U {
         const length = N;
         var buffer: [length]U;
@@ -791,11 +791,12 @@ Declaring an unused value parameter is a type error. A parameter used only in
 the body may still require an explicit argument when no call input or expected
 result determines it.
 
-A generic constant may declare one final parameter pack using the same syntax
-as a generic function. An unconstrained `...T` is a type pack and receives one
-tuple type containing the trailing type arguments. A constrained `...N: C` is
-a value pack and receives one tuple constant containing the trailing values;
-each element must satisfy `C`. Both packs may be empty and then receive `()`.
+A generic constant may declare one final parameter pack using the same
+parameter forms as a generic function. An unconstrained `...T` is a type pack
+and receives one tuple type containing the trailing type arguments. A
+constrained `...N: C` is a value pack and receives one tuple constant
+containing the trailing values; each element must satisfy `C`. Both packs may
+be empty and then receive `()`.
 Fixed parameters precede the pack, and no parameter may follow it.
 
 ### Rigid type variables

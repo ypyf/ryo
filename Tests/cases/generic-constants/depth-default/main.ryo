@@ -1,8 +1,8 @@
 import "std/testing";
-const descend[N: usize]: usize = {
+const descend(N: usize): usize = {
     if N == 0 { return 0; }
-    return descend[N - 1] + 1;
+    return descend(N - 1) + 1;
 };
 test "512 active evaluations fit the default depth" {
-    testing.expect(descend[511] == 511);
+    testing.expect(descend(511) == 511);
 }

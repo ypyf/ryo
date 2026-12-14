@@ -50,9 +50,9 @@ func effect_query() i32 {
     return value;
 }
 
-const IsX[T]: bool = T is typeof(x);
-const Is[T]: bool = typeof(x) is T;
-const IsUsize[N: usize]: bool = typeof(N) is usize;
+const IsX(T): bool = T is typeof(x);
+const Is(T): bool = typeof(x) is T;
+const IsUsize(N: usize): bool = typeof(N) is usize;
 
 test "typeof type queries" {
     testing.expect_eq(20, global_copy);
@@ -63,8 +63,8 @@ test "typeof type queries" {
     testing.expect_eq(1, unevaluated_query());
     testing.expect_eq(3, effect_query());
     testing.expect_eq(0, calls);
-    testing.expect(IsX[i64]);
-    testing.expect(Is[i64]);
-    testing.expect(!IsX[i32]);
-    testing.expect(IsUsize[5]);
+    testing.expect(IsX(i64));
+    testing.expect(Is(i64));
+    testing.expect(!IsX(i32));
+    testing.expect(IsUsize(5));
 }

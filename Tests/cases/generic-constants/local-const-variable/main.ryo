@@ -1,6 +1,6 @@
-const next[N: usize]: usize = N + 1;
-const bad[N: usize]: usize = { var x = N; const y = x; return N; };
-test { var result = bad[0]; }
+const next(N: usize): usize = N + 1;
+const bad(N: usize): usize = { var x = N; const y = x; return N; };
+test { var result = bad(0); }
 
 // RUN: test
 // EXIT: 1

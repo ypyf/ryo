@@ -1174,13 +1174,13 @@ private:
 
     std::optional<TypeExpr> parse_return_type() { return parse_type(); }
 
-    std::optional<GenericArgumentSyntax> parse_generic_argument()
+    std::optional<GenericArgumentSyntax> parse_generic_argument(std::string_view closing = "]")
     {
         const auto start = position_;
         const auto errors = diagnostics_.size();
         GenericArgumentSyntax argument;
         if (!at("true") && !at("false")) {
-            if (auto type = parse_type(); type && (at(",") || at("]"))) {
+            if (auto type = parse_type(); type && (at(",") || at(closing))) {
                 const auto end = position_;
                 argument.span = type->span;
                 argument.type = std::make_shared<TypeExpr>(std::move(*type));
@@ -1235,7 +1235,7 @@ private:
         declaration.kind = kind;
         declaration.is_private = is_private;
         declaration.name = std::move(*name);
-        if (consume("[")) {
+        if (consume("(")) {
             if (!module_scope || kind != VarDecl::Kind::Const) {
                 report("generic constants must be declared at module scope");
                 return std::nullopt;
@@ -1264,12 +1264,12 @@ private:
                 saw_variadic_parameter = variadic_parameter;
                 if (!consume(","))
                     break;
-                if (saw_variadic_parameter && !at("]")) {
+                if (saw_variadic_parameter && !at(")")) {
                     report("variadic generic parameter must be last");
                     return std::nullopt;
                 }
-            } while (!at("]"));
-            if (!expect("]"))
+            } while (!at(")"));
+            if (!expect(")"))
                 return std::nullopt;
         }
         if (consume(":")) {
@@ -1875,14 +1875,21 @@ private:
                 call->children.push_back(std::move(expression));
                 if (!at(")")) {
                     while (true) {
-                        auto argument = parse_expression();
-                        if (!argument) {
+                        auto argument = parse_generic_argument(")");
+                        if (!argument)
                             return nullptr;
+                        if (argument->expression) {
+                            call->children.emplace_back(argument->expression);
+                        } else {
+                            auto type_argument = std::make_shared<Expr>();
+                            type_argument->kind = Expr::Kind::TypeConstructor;
+                            type_argument->type_expression = *argument->type;
+                            type_argument->span = argument->span;
+                            call->children.emplace_back(std::move(type_argument));
                         }
-                        call->children.push_back(std::move(argument));
-                        if (!consume(",")) {
+                        call->generic_arguments.emplace_back(std::move(*argument));
+                        if (!consume(","))
                             break;
-                        }
                         if (at(")"))
                             break;
                     }

@@ -8,15 +8,15 @@ A generic constant accepts generic arguments and produces a compile-time
 constant value. It is not a function value or a runtime computation.
 
 ```ryo
-const fib[N: usize] = {
+const fib(N: usize) = {
     if N <= 1 {
         return N;
     }
-    return fib[N - 1] + fib[N - 2];
+    return fib(N - 1) + fib(N - 2);
 };
 
-const result = fib[10];
-const size[T]: usize = sizeof(T);
+const result = fib(10);
+const size(T): usize = sizeof(T);
 ```
 
 Both expression and block initializers are supported. A block is a dedicated
@@ -35,10 +35,10 @@ permitted, nor are captures of an enclosing local environment. The rationale is 
 Parameters reuse the existing type, integer, Boolean, and fixed byte-array
 value parameter kinds. A byte-array value parameter is constrained by
 `[N]u8`; an untyped string argument supplies that array value. The length
-parameter `N` must be declared. A slice
-constraint such as `[]const u8` is not a generic value parameter kind. Fixed
-application arguments are supplied in order. A bare
-generic constant name is not a value; `fib(10)` is not an application.
+parameter `N` must be declared. A slice constraint such as `[]const u8` is not
+a generic value parameter kind. Fixed application arguments are supplied in
+order. A bare generic constant name is not a value; `fib(10)` instantiates the
+constant at compile time.
 
 String literals and concatenations used as generic arguments retain their
 exact decoded bytes and infer the byte-array length. Constant array values of
@@ -46,21 +46,22 @@ type `[N]u8` are also accepted. This is the same value-parameter rule as for
 generic functions and types; it does not turn a slice into a generic constant
 value.
 
-Generic constants may declare one final parameter pack, using the same syntax
-as generic functions. An unconstrained `...T` is a type pack and receives one
-tuple type. A constrained `...N: C` is a value pack and receives one tuple
+Generic constants use parentheses around their parameter list and application
+arguments. They may declare one final parameter pack using the same parameter
+forms as generic functions. An unconstrained `...T` is a type pack and receives
+one tuple type. A constrained `...N: C` is a value pack and receives one tuple
 constant whose elements satisfy `C`. The pack may be empty and then receives
 `()`. Trailing explicit arguments are collected into the pack, while an
 explicit tuple argument supplies the pack directly:
 
 ```ryo
-const count[...T]: usize = sizeof(T);
-const second[...N: usize]: usize = N[1];
-const text[N: usize, S: [N]u8]: [N]u8 = S;
+const count(...T): usize = sizeof(T);
+const second(...N: usize): usize = N[1];
+const text(N: usize, S: [N]u8): [N]u8 = S;
 
-const a = count[i32, bool];
-const b = second[10, 20];
-const c = text["Alice"];
+const a = count(i32, bool);
+const b = second(10, 20);
+const c = text("Alice");
 ```
 
 Pack arguments are checked before the constant body is evaluated. A type pack
@@ -68,8 +69,9 @@ cannot receive values, a value pack cannot receive types, and a value outside
 its bound is rejected. The pack parameter is bound as an ordinary tuple type
 or tuple constant inside the body.
 
-Postfix brackets retain their existing syntactic ambiguity. Declaration
-identity determines whether `base[...]` is indexing or generic application.
+Declaration identity determines whether `base(...)` is an ordinary call or a
+generic constant application. Generic constant arguments may denote types or
+constant values. Function and type generic argument lists still use brackets.
 Module-qualified and imported generic constants follow the same rule.
 
 Type arguments must be valid in the application's scope, including nested
@@ -86,13 +88,13 @@ expression rules. It does not make arbitrary blocks, ordinary
 calls, or variable reads into constant expressions.
 
 ```ryo
-const count = fib[10];
-var value = fib[10];
-var bytes: [fib[10]]u8;
+const count = fib(10);
+var value = fib(10);
+var bytes: [fib(10)]u8;
 
 func example[N: usize]() {
-    const count = fib[N];
-    var bytes: [fib[N]]u8;
+    const count = fib(N);
+    var bytes: [fib(N)]u8;
 }
 ```
 
@@ -100,7 +102,7 @@ An application with unresolved enclosing generic parameters remains symbolic.
 It is evaluated when its required arguments become concrete. Type positions
 retain all existing kind, representability, and layout requirements.
 An application is never algebraically inverted to infer an argument: matching
-`[fib[N]]u8` against `[55]u8` does not determine `N`.
+`[fib(N)]u8` against `[55]u8` does not determine `N`.
 
 Outside a compile-time evaluation body, a runtime variable cannot supply a
 generic value argument, even when initialized from a constant.
@@ -137,7 +139,7 @@ body execution and is checked against each selected return.
 All numeric operations, conversions, contextual typing, and defaulting retain
 the rules in [Constants](constants.md) and [Primitive Types](primitive-types.md).
 Compile-time execution does not introduce a different arithmetic mode.
-Consequently, `fib[10]` above is a typed `usize` constant with value `55`;
+Consequently, `fib(10)` above is a typed `usize` constant with value `55`;
 addition at larger arguments follows the selected target's `usize` width and
 modular arithmetic. All-untyped arithmetic retains its existing exact rules.
 The expected type at a use does not change an instance's internal computation.
@@ -170,12 +172,12 @@ by type identity or structure. Successful structural matches provide scoped
 type and constant bindings for the selected computation.
 
 ```ryo
-const is_integer[T]: bool = {
+const is_integer(T): bool = {
     return T is i8 || T is i16 || T is i32 || T is i64 || T is isize
         || T is u8 || T is u16 || T is u32 || T is u64 || T is usize;
 };
 
-const capacity[T]: usize = {
+const capacity(T): usize = {
     if T is u8 {
         return 128;
     } else if T is u64 {
@@ -184,8 +186,8 @@ const capacity[T]: usize = {
     return 64;
 };
 
-const check = is_integer[i32]; // true
-const byte_capacity = capacity[u8]; // 128
+const check = is_integer(i32); // true
+const byte_capacity = capacity(u8); // 128
 ```
 
 Type-pattern `if` conditions are resolved after generic argument substitution.
@@ -194,7 +196,7 @@ Their selected body is checked with the successful pattern's captures in scope.
 use `if T is Pattern` for type-dependent computation.
 
 ```ryo
-const guarded[N: usize]: usize = {
+const guarded(N: usize): usize = {
     if N == 0 {
         return 0;
     }
@@ -202,8 +204,8 @@ const guarded[N: usize]: usize = {
 };
 ```
 
-`guarded[0]` returns without checking or evaluating the subsequent division.
-Likewise, `fib[0]` must not instantiate `fib[N - 1]` or `fib[N - 2]`. `return`
+`guarded(0)` returns without checking or evaluating the subsequent division.
+Likewise, `fib(0)` must not instantiate `fib(N - 1)` or `fib(N - 2)`. `return`
 terminates the current evaluation; statements after that return on the selected
 path do not generate semantic obligations.
 
@@ -242,18 +244,18 @@ requirements. It cannot snapshot a frame variable or an application whose
 arguments depend on frame variables.
 
 ```ryo
-const calculate[N: usize]: usize = {
-    const length = next[N];
+const calculate(N: usize): usize = {
+    const length = next(N);
     var bytes: [length]u8;
     var x = N;
-    var y = next[x];
+    var y = next(x);
     y += 1;
     return y;
 };
 ```
 
-`const frozen = x;` and `const frozen = next[x];` are invalid when `x` is a
-frame variable. Likewise, `[x]u8` and `[next[x]]u8` are invalid types.
+`const frozen = x;` and `const frozen = next(x);` are invalid when `x` is a
+frame variable. Likewise, `[x]u8` and `[next(x)]u8` are invalid types.
 Compile-time execution capability does not confer constant-expression
 eligibility, and inserting a `const` cannot promote a variable into a
 constant-expression source.

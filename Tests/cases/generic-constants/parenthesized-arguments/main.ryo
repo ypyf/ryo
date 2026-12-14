@@ -1,0 +1,18 @@
+import "std/testing";
+
+const next(N: usize): usize = N + 1;
+const recursive(N: usize): usize = { if N == 0 { return 0; } return recursive(N - 1) + 1; };
+const is_pointer(T): bool = T is *u8;
+const text_length(N: usize, S: [N]u8): usize = N;
+
+func array_size() usize { var values: [next(2)]u8; return values.len; }
+func increment(value: i32) i32 { return value + 1; }
+
+test "generic constants use parentheses for parameters and applications" {
+    testing.expect_eq(4, next(3));
+    testing.expect_eq(5, recursive(5));
+    testing.expect(is_pointer(*u8));
+    testing.expect_eq(2, text_length("hi"));
+    testing.expect_eq(3, array_size());
+    testing.expect_eq(8, increment(7));
+}

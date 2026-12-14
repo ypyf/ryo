@@ -303,24 +303,19 @@ std::optional<ConstantExpression> TypeChecker::generic_constant_contract(const V
                     TypeExpr type;
                     type.kind = TypeExpr::Kind::Named;
                     type.name = callee.value;
-                    return annotated(type);
+                    if (auto result = annotated(type))
+                        return result;
                 }
-            }
-            break;
-        case Expr::Kind::Bracket:
-            if (expression.children.size() == 1) {
-                const auto &callee = *expression.children.front();
-                if (callee.kind == Expr::Kind::Name && locals.contains(callee.value))
-                    break;
-                if (const auto *target = lookup_variable(callee, binding.file_index);
-                    target && !target->declaration->generic_parameters.empty()) {
-                    auto contract = generic_constant_contract(*target);
-                    if (contract
-                        && !TypeAnalysis(type_table_)
-                            .inspect(type_table_.intern(constant_type(*contract)))
-                            .dependent)
-                        return contract;
-                }
+                if (!(callee.kind == Expr::Kind::Name && locals.contains(callee.value)))
+                    if (const auto *target = lookup_variable(callee, binding.file_index);
+                        target && !target->declaration->generic_parameters.empty()) {
+                        auto contract = generic_constant_contract(*target);
+                        if (contract
+                            && !TypeAnalysis(type_table_)
+                                    .inspect(type_table_.intern(constant_type(*contract)))
+                                    .dependent)
+                            return contract;
+                    }
             }
             break;
         default:

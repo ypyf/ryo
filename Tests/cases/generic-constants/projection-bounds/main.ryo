@@ -1,5 +1,5 @@
-const values[N: usize]: [1]usize = [1]usize{N};
-func read[N: usize]() usize { const value = values[N][1]; return value; }
+const values(N: usize): [1]usize = [1]usize{N};
+func read[N: usize]() usize { const value = values(N)[1]; return value; }
 test { var value = read[0](); }
 // RUN: test
 // EXIT: 1

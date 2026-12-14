@@ -1,1 +1,1 @@
-private const hidden[N: usize]: usize = N;
+private const hidden(N: usize): usize = N;
