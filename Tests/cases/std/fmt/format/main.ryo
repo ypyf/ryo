@@ -1,0 +1,179 @@
+import "std/fmt";
+import "std/mem";
+import "std/string";
+import "std/testing";
+import { Result, Result.Ok, Result.Err } from "std/result";
+
+const greeting = "hello, {}!";
+
+func expect_error(value: Result[(), fmt.Error], expected: fmt.Error) {
+    switch value {
+    case Ok(_):
+        testing.expect(false);
+    case Err(error):
+        switch expected {
+        case fmt.Error.BufferTooSmall:
+            if error case fmt.Error.BufferTooSmall { return; }
+        case fmt.Error.InvalidFormat:
+            if error case fmt.Error.InvalidFormat { return; }
+        case fmt.Error.MissingArgument:
+            if error case fmt.Error.MissingArgument { return; }
+        case fmt.Error.ExtraArgument:
+            if error case fmt.Error.ExtraArgument { return; }
+        }
+        testing.expect(false);
+    }
+}
+
+type Pair struct {
+    left: i32,
+    right: i32,
+}
+
+instance fmt.Display for Pair {
+    func write(self: Pair, out: *fmt.Buffer) Result[(), fmt.Error] {
+        return fmt.format("({}, {})", out, self.left, self.right);
+    }
+}
+
+func render_string() uses [mem.Alloc, testing.Failure] {
+    var storage: [32]u8;
+    var out = fmt.Buffer.init(storage[..]);
+    switch string.String.from_slice("ryo") {
+    case Ok(text):
+        defer text.drop();
+        switch fmt.format("<{}>", &out, text) {
+        case Ok(_):
+            testing.expect(out.written() == "<ryo>");
+        case Err(_):
+            testing.expect(false);
+        }
+    case Err(_):
+        testing.expect(false);
+    }
+}
+
+test "format writes placeholders, literals, and escaped braces" {
+    var storage: [64]u8;
+    var out = fmt.Buffer.init(storage[..]);
+    switch fmt.format("{} + {} = {{ok}}", &out, i32(-3), true) {
+    case Ok(_):
+        testing.expect(out.written() == "-3 + true = {ok}");
+    case Err(_):
+        testing.expect(false);
+    }
+
+    var literal = fmt.Buffer.init(storage[..]);
+    switch fmt.format("no placeholders", &literal) {
+    case Ok(_):
+        testing.expect(literal.written() == "no placeholders");
+    case Err(_):
+        testing.expect(false);
+    }
+
+    var escaped = fmt.Buffer.init(storage[..]);
+    switch fmt.format("{{}}", &escaped) {
+    case Ok(_):
+        testing.expect(escaped.written() == "{}");
+    case Err(_):
+        testing.expect(false);
+    }
+
+    var string_out = fmt.Buffer.init(storage[..]);
+    switch fmt.format("hello {}!", &string_out, "world") {
+    case Ok(_):
+        testing.expect(string_out.written() == "hello world!");
+    case Err(_):
+        testing.expect(false);
+    }
+
+    var empty = fmt.Buffer.init(storage[..]);
+    switch fmt.format("", &empty) {
+    case Ok(_):
+        testing.expect(empty.written() == "");
+    case Err(_):
+        testing.expect(false);
+    }
+}
+
+test "integer Display covers zero and signed/unsigned limits" {
+    var storage: [128]u8;
+    var out = fmt.Buffer.init(storage[..]);
+    switch fmt.format("{} {} {}",
+        &out,
+        u64(18446744073709551615),
+        i64(-9223372036854775807 - 1),
+        u8(0)) {
+    case Ok(_):
+        testing.expect(
+            out.written() == "18446744073709551615 -9223372036854775808 0");
+    case Err(_):
+        testing.expect(false);
+    }
+}
+
+test "user-defined Display nests format" {
+    var storage: [64]u8;
+    var out = fmt.Buffer.init(storage[..]);
+    switch fmt.format("pair = {}", &out, Pair{left: -2, right: 7}) {
+    case Ok(_):
+        testing.expect(out.written() == "pair = (-2, 7)");
+    case Err(_):
+        testing.expect(false);
+    }
+}
+
+test "format accepts a named compile-time string" {
+    var storage: [32]u8;
+    var out = fmt.Buffer.init(storage[..]);
+    switch fmt.format(greeting, &out, "Ryo") {
+    case Ok(_):
+        testing.expect(out.written() == "hello, Ryo!");
+    case Err(_):
+        testing.expect(false);
+    }
+}
+
+test "String implements Display" {
+    render_string() with mem.HeapAlloc{};
+}
+
+test "format reports argument and buffer errors" {
+    var storage: [8]u8;
+
+    var missing = fmt.Buffer.init(storage[..]);
+    expect_error(
+        fmt.format("{} {}", &missing, i32(1)),
+        fmt.Error.MissingArgument);
+
+    var extra = fmt.Buffer.init(storage[..]);
+    expect_error(
+        fmt.format("{}", &extra, i32(1), i32(2)),
+        fmt.Error.ExtraArgument);
+
+    var malformed = fmt.Buffer.init(storage[..]);
+    expect_error(
+        fmt.format("{} {", &malformed, i32(1), i32(2)),
+        fmt.Error.InvalidFormat);
+
+    var specifier = fmt.Buffer.init(storage[..]);
+    expect_error(
+        fmt.format("{:x}", &specifier, i32(1)),
+        fmt.Error.InvalidFormat);
+
+    var small = fmt.Buffer.init(storage[..]);
+    expect_error(
+        fmt.format("{}", &small, i32(123456789)),
+        fmt.Error.BufferTooSmall);
+}
+
+test "placeholder capacity follows the format string" {
+    var storage: [32]u8;
+    var out = fmt.Buffer.init(storage[..]);
+    switch fmt.format("{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}", &out,
+        i32(1), i32(2), i32(3), i32(4), i32(5), i32(6), i32(7), i32(8),
+        i32(9), i32(0), i32(1), i32(2), i32(3), i32(4), i32(5), i32(6), i32(7)) {
+    case Ok(_): testing.expect(out.written() == "12345678901234567");
+    case Err(_): testing.expect(false);
+    }
+}

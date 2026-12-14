@@ -1,0 +1,6 @@
+// RUN: run
+
+func mutate(const n: i32) { n = 2; }
+func main() { mutate(1); }
+// EXIT: 1
+// STDERR-CONTAINS: "assignment target is not a location"

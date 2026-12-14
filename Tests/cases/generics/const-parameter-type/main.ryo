@@ -1,0 +1,5 @@
+func only(const text: []const u8) {}
+test "const parameter types follow generic value parameter rules" {}
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "const parameter requires an integer, bool, or fixed byte-array type"

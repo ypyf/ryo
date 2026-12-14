@@ -702,6 +702,27 @@ the argument remains an inference error.
 
 ### Compile-time value parameters
 
+A function parameter declared `const name: Type` binds a compile-time value
+from an ordinary call argument. Its type must be an existing generic value
+parameter type: a built-in integer, `bool`, or fixed byte array, including
+aliases. The argument must be a constant expression; a runtime variable does
+not qualify even when initialized from a constant. Enclosing generic constant
+parameters may be forwarded symbolically until specialization.
+
+Each such parameter introduces a hidden generic value parameter, without an
+explicit generic argument slot. Ordinary signature inference still determines
+declared parameters such as `N` in `const text: [N]u8`. Specializations are
+identified by the converted constant values together with the other generic
+arguments; different values have distinct instances, and equal values reuse
+an instance. A `const` parameter is immutable and available as a constant
+expression throughout the function body. It has no runtime argument slot;
+runtime uses materialize its value inside the specialization. Parameter names
+retain their ordinary scope and are not made visible in signature types.
+This modifier does not make the function a compile-time computation.
+It is supported on ordinary functions and type-owned methods, for fixed
+parameters only. Interface and effect operation signatures and foreign
+function boundaries do not admit `const` parameters.
+
 A generic parameter is either a type parameter or a compile-time value
 parameter. In `T: Reader`, `T` is a type parameter constrained by an
 interface. When the constraint resolves to a built-in integer type, as in

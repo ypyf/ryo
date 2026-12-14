@@ -1,5 +1,7 @@
 #include <ryo/compiler/constant_solver.hpp>
 
+#include <algorithm>
+
 namespace ryo::compiler {
 
 ConstantExpression ConstantSolver::variable() { return ConstantExpression::variable(next_++); }
@@ -20,6 +22,8 @@ ConstantExpression ConstantSolver::resolve(const ConstantExpression &expression)
         result.left = std::make_shared<const ConstantExpression>(resolve(*result.left));
     if (result.right)
         result.right = std::make_shared<const ConstantExpression>(resolve(*result.right));
+    for (auto &element : result.elements)
+        element = std::make_shared<const ConstantExpression>(resolve(*element));
     return substitute_constant(result, { });
 }
 
@@ -29,7 +33,9 @@ void ConstantSolver::solve()
         = [&](std::uint32_t id, const ConstantExpression &value, const auto &self) -> bool {
         return (value.kind == ConstantExpression::Kind::Variable && value.parameter == id)
             || (value.left && self(id, *value.left, self))
-            || (value.right && self(id, *value.right, self));
+            || (value.right && self(id, *value.right, self))
+            || std::ranges::any_of(
+                value.elements, [&](const auto &element) { return self(id, *element, self); });
     };
     bool changed;
     do {

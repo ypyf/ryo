@@ -236,6 +236,7 @@ struct Parameter {
     TypeExpr type;
     bool variadic = false;
     SourceSpan span;
+    bool is_const = false;
 };
 
 struct TypeDecl {

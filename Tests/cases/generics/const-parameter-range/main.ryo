@@ -1,0 +1,6 @@
+// RUN: run
+
+func byte(const n: u8) u8 { return n; }
+func main() { byte(256); }
+// EXIT: 1
+// STDERR-CONTAINS: "integer constant is out of range for `u8`"

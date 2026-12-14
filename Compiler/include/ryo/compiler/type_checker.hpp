@@ -431,6 +431,7 @@ private:
     [[nodiscard]] bool block_can_fall_through(const std::vector<StmtPtr> &statements);
     [[nodiscard]] bool statement_can_fall_through(const Stmt &statement);
     void add_local(const std::string &name, const HIRType &type);
+    void add_function_parameter(const Parameter &parameter, const FuncDecl &function);
     void add_poisoned_local(const std::string &name);
     void check_condition(const Expr &expression);
     void check_if_case(const Stmt &statement);

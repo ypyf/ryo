@@ -2193,6 +2193,8 @@ private:
             for (const auto effect : inferred->second)
                 typed.effect_bounds.push_back(register_type(effect));
         for (const auto &parameter : function.parameters) {
+            if (symbols_.constant_parameters.contains(&parameter))
+                continue;
             typed.parameters.push_back(add_parameter(parameter, HIRDeclarationKind::Parameter));
         }
         if (!function.external_symbol)
@@ -3338,6 +3340,18 @@ private:
             typed.resolved_call->function = static_cast<FunctionId>(
                 symbols_.functions.size() + dispatches_.size() + instance->second.instance);
             typed.resolved_call->arguments = instance->second.arguments;
+        }
+        if (source.kind == Expr::Kind::Call && !source.children.empty()) {
+            const auto callee
+                = facts_->resolved_expressions.find(&source.children.front()->reference());
+            if (callee != facts_->resolved_expressions.end() && callee->second.function) {
+                const auto &parameters = callee->second.function->parameters;
+                for (std::size_t index = std::min(parameters.size(), typed.arguments.size());
+                    index > 0; --index)
+                    if (symbols_.constant_parameters.contains(&parameters[index - 1]))
+                        typed.arguments.erase(
+                            typed.arguments.begin() + static_cast<std::ptrdiff_t>(index - 1));
+            }
         }
         if (resolution.function
             && (source.kind == Expr::Kind::Name || source.kind == Expr::Kind::Selector)
