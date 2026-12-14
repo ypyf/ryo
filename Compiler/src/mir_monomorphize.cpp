@@ -51,7 +51,8 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                 key += "t" + std::to_string(*type);
             else {
                 const auto &constant = argument.constant();
-                const auto complete = [](const ConstantExpression &value, const auto &self) -> bool {
+                const auto complete
+                    = [](const ConstantExpression &value, const auto &self) -> bool {
                     if (value.kind == ConstantExpression::Kind::Invalid)
                         return true;
                     if (value.kind != ConstantExpression::Kind::Aggregate)
@@ -450,8 +451,24 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                             "interface requirement has no unique concrete instance" });
                         continue;
                     }
-                    instruction.callee = program.instances.entries[matches.front().instance]
-                                             .methods[requirement.method];
+                    const auto &implementation
+                        = program.instances.entries[matches.front().instance];
+                    if (requirement.method < implementation.variadic_methods.size()
+                        && implementation.variadic_methods[requirement.method]) {
+                        const auto tuple
+                            = program.types.resolve_alias(requirement.parameter_types.back());
+                        const auto arity = program.types.records[tuple].arguments.size();
+                        const auto &shapes = *implementation.variadic_methods[requirement.method];
+                        const auto shape = shapes.find(arity);
+                        if (shape == shapes.end()) {
+                            diagnostics.emplace_back(source_id, block.id, instruction.span,
+                                "interface variadic arity was not checked");
+                            continue;
+                        }
+                        instruction.callee = shape->second;
+                    } else {
+                        instruction.callee = implementation.methods[requirement.method];
+                    }
                     instruction.generic_arguments = matches.front().arguments;
                     instruction.generic_arguments.insert(instruction.generic_arguments.end(),
                         requirement.generic_arguments.begin(), requirement.generic_arguments.end());

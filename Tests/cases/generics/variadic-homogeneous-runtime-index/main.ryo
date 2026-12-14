@@ -1,0 +1,5 @@
+func at(index: usize, args: ...i32) i32 { return args[index]; }
+test "homogeneous tuple indexing requires a constant" { at(0, 7); }
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "tuple index must be a nonnegative compile-time integer less than its arity"

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -622,6 +623,14 @@ struct EffectOperationCall {
     std::vector<GenericArgument> arguments;
 };
 
+struct VariadicEffect {
+    TypeId effect = 0;
+    std::string operation;
+    std::size_t arity = 0;
+    auto operator<=>(const VariadicEffect &) const = default;
+};
+using VariadicEffects = std::set<VariadicEffect>;
+
 struct CheckedHandlerScope {
     std::vector<bool> addressed_entries;
     std::vector<bool> read_only_entries;
@@ -630,8 +639,6 @@ struct CheckedHandlerScope {
 
 struct CheckedVariadicCall {
     std::size_t fixed_count = 0;
-    TypeId slice_type = 0;
-    bool tuple_pack = false;
     TypeId tuple_type = 0;
 };
 
@@ -678,6 +685,7 @@ struct CheckedExpressions {
 
 struct CheckedEffectDispatch {
     const FuncDecl *function = nullptr;
+    std::optional<std::size_t> function_instance;
     std::size_t file = 0;
     TypeId result = 0;
     std::vector<GenericArgument> arguments;
@@ -693,6 +701,7 @@ struct CheckedFunctionInstance {
     std::size_t file = 0;
     std::size_t arity = 0;
     GenericBindings bindings;
+    VariadicEffects variadic_effects;
     std::vector<GenericParameter> parameters;
     CheckedExpressions body;
     TypeConstraints type_constraints;

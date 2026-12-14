@@ -16,6 +16,8 @@ struct InterfaceInstance {
     std::vector<GenericParameter> parameters;
     // Positions correspond to the interface's directly declared methods.
     std::vector<FunctionId> methods;
+    // Variadic implementations are checked separately for each called arity.
+    std::vector<std::optional<std::map<std::size_t, FunctionId>>> variadic_methods;
     std::size_t file_index = 0;
     SourceSpan span;
 };

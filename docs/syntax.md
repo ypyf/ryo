@@ -415,10 +415,10 @@ argument rules are defined in [Type System Specification](semantic.md) and
 The `...` parameter form is restricted to the final position by the grammar.
 A parameter list may contain one optional trailing comma, including after a
 variadic parameter. Passing separate values to that parameter is semantic
-shorthand for constructing a temporary slice argument; its typing, evaluation,
+shorthand for constructing a tuple argument; its typing, evaluation,
 and lifetime rules are defined in
-[Variadic Parameters](pointers-and-slices.md#variadic-parameters). There is no
-call-site slice expansion syntax. Method and method-set rules are defined in
+[Generic Parameters](semantic.md#generic-parameters). There is no
+call-site argument expansion syntax. Method and method-set rules are defined in
 [Interfaces](interfaces.md).
 
 A function may declare a final heterogeneous variadic parameter as
@@ -426,6 +426,8 @@ A function may declare a final heterogeneous variadic parameter as
 `args` is a tuple; calls infer one component type per trailing argument,
 including the empty tuple when no arguments are supplied. Here `any` is a
 variadic parameter marker, not a runtime element type.
+The form `func print_args[T: Display](args: ...T)` names the tuple type `T`
+and applies the interface constraint to each element type.
 Pack placement, constraints, and explicit generic arguments are defined in
 [Generic Parameters](semantic.md#generic-parameters).
 Within an interface method specification, `self`, `*self`, or `*const self`
@@ -889,49 +891,6 @@ func compute(raw: i32) i32 {
         return 0;
     } else {
         return value;
-    }
-}
-
-```
-
-## 6. Complete Program Example
-
-```ryo
-type Item struct {
-    id: i32,
-}
-
-type SameItem = Item;
-
-type Option[T] enum {
-    None,
-    Some(T),
-}
-
-func Item.ID(item: Item) i32 {
-    return item.id;
-}
-
-func Item.SetID(item: *Item, id: i32) {
-    item.id = id;
-}
-
-func load(id: i32) Option[Item] {
-    if id < 0 {
-        return Option.None;
-    }
-    return Option.Some(Item{id: id});
-}
-
-func main() {
-    value := load(7);
-    switch value {
-    case Option.Some(item):
-        if item.id > 0 {
-            return;
-        }
-    case Option.None:
-        return;
     }
 }
 ```

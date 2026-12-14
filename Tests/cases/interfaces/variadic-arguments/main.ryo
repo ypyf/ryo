@@ -2,7 +2,11 @@ import "std/testing";
 type Counter interface { count(self, values: ...i64) usize; }
 type Value struct {}
 instance Counter for Value {
-    func count(self: Self, values: ...i64) usize { return values.len; }
+    func count(self: Self, values: ...i64) usize {
+        var count: usize = 0;
+        ...values |_| { count += 1; }
+        return count;
+    }
 }
 func count[T: Counter](value: T) usize { return value.count(1, 2, 3); }
 func empty[T: Counter](value: T) usize { return value.count(); }
@@ -15,10 +19,39 @@ test "interface variadic calls pack arguments" {
 type GenericCounter interface { count[T](self, values: ...T) usize; }
 type GenericValue struct {}
 instance GenericCounter for GenericValue {
-    func count[T](self: Self, values: ...T) usize { return values.len; }
+    func count[T](self: Self, values: ...T) usize {
+        var count: usize = 0;
+        ...values |_| { count += 1; }
+        return count;
+    }
 }
 func generic_count[T: GenericCounter](value: T) usize { return value.count(1, 2, 3); }
 test "generic interface methods infer variadic element types" {
     testing.expect_eq(3, generic_count(GenericValue{}));
     testing.expect_eq(0, GenericValue{}.count[i64]());
+}
+
+type Bag[T] struct { seed: T }
+func Bag.add(self: Self, args: ...T) T {
+    var result = self.seed;
+    ...args |item| { result += item; }
+    return result;
+}
+test "variadic methods retain owner generic arguments" {
+    bag := Bag[i32]{seed: 4};
+    testing.expect_eq(4, bag.add());
+    testing.expect_eq(9, bag.add(2, 3));
+}
+
+type Seeded[T] interface { sum(self, args: ...T) T; }
+instance [T] Seeded[T] for Bag[T] {
+    func sum(self: Self, args: ...T) T {
+        var result = self.seed;
+        ...args |item| { result += item; }
+        return result;
+    }
+}
+func via_instance[T: Seeded[i32]](value: T) i32 { return value.sum(1, 2); }
+test "variadic dispatch substitutes generic instance arguments" {
+    testing.expect_eq(7, via_instance(Bag[i32]{seed: 4}));
 }

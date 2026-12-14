@@ -765,12 +765,41 @@ Bodies are checked for each called arity before lowering, with independent
 generic element types. A constant index must be within that arity; a call with
 too few elements is rejected at the indexing expression. Runtime indexing is
 not permitted. Uncalled pack bodies are not instantiated.
+
+With an interface-constrained type parameter, `func print_args[T: Display](args: ...T)`
+also declares a heterogeneous tuple parameter. `T` denotes the tuple type of
+the trailing arguments, including `()` for an empty pack. Each element type
+must independently satisfy `Display`; the tuple itself need not implement it.
+Within the pack's constraint, references to `T` denote the element type being
+checked, so `T: Same[T]` checks `Same[Element]` for every element. In all other
+positions, including result types and fixed parameters, `T` denotes the complete
+tuple type. Explicit generic arguments may supply `T` as one tuple type.
+
 Heterogeneous variadic parameters are currently supported only by top-level
-functions. Ordinary homogeneous variadics `args: ...T` retain their slice
-semantics.
+functions. A variadic parameter with a concrete element type, or an unconstrained
+generic element type, is homogeneous: `func sum[T](args: ...T) T` and
+`func sum(args: ...i32) i32` bind tuples whose components all have the element
+type. Here `T` denotes the element type, not the tuple type. Ordinary argument
+inference and implicit conversions apply to each element. An empty tail binds
+`()`, but supplies no information for inferring `T`; an explicit argument or
+another inference source is required. These tuple rules also apply to homogeneous
+variadic methods, interface methods, and effect operations. Their bodies are
+checked separately for each called arity, including control implementations.
 
 The types of `...any` arguments are inferred from the trailing values. Explicit
 generic arguments correspond only to the function's declared generic parameters.
+
+Fixed arguments and then variadic elements are evaluated once, left to right.
+The callee receives the packed tuple by value, following ordinary copy semantics.
+Packing performs no heap allocation and invokes no `Alloc` effect; zero-sized
+elements retain their tuple positions. Argument temporaries remain live through
+the complete invocation, including effect handling and synchronous suspension
+and resumption. Retaining an element pointer does not extend their lifetime.
+
+Variadic status is part of a callable's signature: `...T` is not equivalent to
+a fixed tuple or slice parameter, including for interface matching. A slice
+argument supplies one value, not an expanded sequence of elements. Source
+variadics do not use the native C varargs convention.
 
 When equations conflict, the call is rejected. If a type or constant argument
 remains undetermined after signature matching and expected-type information

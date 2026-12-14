@@ -891,8 +891,7 @@ private:
         if (!expect(")")) {
             return std::nullopt;
         }
-        // Normalize the anonymous tuple pack into the existing generic signature.
-        // The generated name cannot be written as a source identifier.
+        // Normalize tuple variadics into the existing generic signature.
         if (!declaration.parameters.empty()) {
             auto &parameter = declaration.parameters.back();
             auto &type = parameter.type;
@@ -903,6 +902,15 @@ private:
                 declaration.generic_parameter_packs.push_back(true);
                 declaration.parameter_constraints.emplace_back(std::nullopt);
                 declaration.parameter_spans.emplace_back(parameter.span);
+            } else if (parameter.variadic && type.kind == TypeExpr::Kind::Named && !type.qualifier
+                && type.generic_arguments.empty()) {
+                const auto named = std::ranges::find(declaration.generic_parameters, type.name);
+                if (named != declaration.generic_parameters.end()) {
+                    const auto index
+                        = static_cast<std::size_t>(named - declaration.generic_parameters.begin());
+                    if (declaration.parameter_constraints[index])
+                        declaration.generic_parameter_packs[index] = true;
+                }
             }
         }
         if (!at("{") && !at("uses") && !at("as") && !at(";") && !at(TokenKind::Semicolon)) {

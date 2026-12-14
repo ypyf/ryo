@@ -3079,8 +3079,11 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                     = builder_.CreateStructGEP(effect_dispatch_entry_type_, masked_entry, 2);
                 auto *parent_entry
                     = builder_.CreateLoad(PointerType::getUnqual(context_), parent_field);
+                // Unused variadic arities have no binding or parent in this context.
+                auto *source = builder_.CreateSelect(
+                    builder_.CreateIsNotNull(parent_entry), parent_entry, masked_entry);
                 builder_.CreateStore(
-                    builder_.CreateLoad(effect_dispatch_entry_type_, parent_entry), masked_entry);
+                    builder_.CreateLoad(effect_dispatch_entry_type_, source), masked_entry);
             }
             const auto argument_count = instruction.operands.size();
             auto *argv_type = ArrayType::get(PointerType::getUnqual(context_),

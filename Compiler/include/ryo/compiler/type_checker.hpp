@@ -139,6 +139,7 @@ private:
         std::optional<HIRType> result;
         std::vector<GenericParameter> parameters;
         std::unordered_map<const TypeExpr *, TypeId> types;
+        VariadicEffects variadic_effects;
     };
 
     struct EffectImplementation {
@@ -482,20 +483,28 @@ private:
     std::tuple<CheckedEffectDispatch, std::vector<HIRType>, bool> check_control(
         const HandlerSelection &selection, const InterfaceMethod &operation,
         const FunctionRef &member, const HIRType *result_type,
-        const CheckedExpressions *previous = nullptr);
+        const CheckedExpressions *previous = nullptr,
+        std::optional<std::size_t> arity = std::nullopt);
+    std::vector<std::optional<std::size_t>> operation_arities(
+        const HandlerSelection &selection, const InterfaceMethod &operation);
     void check_handler_dispatches();
     std::optional<HIRType> infer_resume(const Expr &expression);
-    void require_effect(const HIRType &effect, SourceSpan span);
+    void require_effect(const HIRType &effect, SourceSpan span,
+        std::optional<std::pair<std::string, std::size_t>> variadic = std::nullopt);
+    void require_variadic_effects(
+        const VariadicEffects &effects, TypeSubstitution &substitution, SourceSpan span);
     std::vector<HIRType> checked_effect_bound(const FuncDecl &function,
         const std::unordered_set<TypeId> &escaping_effects, bool validate);
     void require_function_effects(
-        const FuncDecl &function, const std::vector<GenericArgument> &arguments, SourceSpan span);
+        const FuncDecl &function, const std::vector<GenericArgument> &arguments, const Expr &call);
     std::optional<HIRType> infer_field(const Expr &expression);
     std::optional<HIRType> check_function_call(const Expr &call, const FuncDecl &function,
         const std::vector<const Expr *> &arguments,
         const std::vector<GenericArgument> &generic_arguments = { },
         std::optional<std::pair<const Expr *, HIRType>> implicit_first = std::nullopt);
     std::size_t function_instance(const FuncDecl &function, std::size_t arity);
+    std::vector<GenericArgument> function_instance_arguments(
+        const FuncDecl &function, const std::vector<GenericArgument> &arguments) const;
     void check_function_instances(const CheckedExpressions &baseline);
     HIRType signature_type(const TypeExpr &syntax) const;
     void check_call_arguments(const Expr &call, const std::vector<const Expr *> &arguments,
@@ -587,9 +596,12 @@ private:
     SourceSpan active_span_;
     std::unordered_map<const FuncDecl *, std::unordered_set<TypeId>> direct_effects_;
     std::unordered_map<const FuncDecl *, std::unordered_set<TypeId>> inferred_effects_;
+    std::unordered_map<const FuncDecl *, VariadicEffects> direct_variadic_effects_;
+    std::unordered_map<const FuncDecl *, VariadicEffects> inferred_variadic_effects_;
     std::vector<HandlerSelection> handler_checks_;
     CheckedExpressions facts_;
     GenericBindings effect_arguments_;
+    std::optional<std::size_t> variadic_arity_;
     std::vector<CheckedFunctionInstance> function_instances_;
     const CheckedExpressions *signature_facts_ = nullptr;
     std::vector<GenericParameter> active_generic_parameters_;

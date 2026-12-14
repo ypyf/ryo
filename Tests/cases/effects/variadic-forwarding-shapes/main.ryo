@@ -1,0 +1,35 @@
+import "std/testing";
+type Total effect { sum(values: ...i64) i64; }
+type Identity effect { value(input: i64) i64; }
+type Forward struct {}
+effect Total for Forward {
+    func sum(self: Self, values: ...i64) i64 {
+        var result: i64 = 0;
+        ...values |value| { result += Identity.value(value); }
+        return result;
+    }
+}
+type Receiver struct {}
+effect Identity for Receiver {
+    func value(self: Self, input: i64) i64 { return input; }
+}
+func totals() i64 uses [Total] { return Total.sum(1, 2) + Total.sum(); }
+test "ordinary variadic handlers forward each shape's inferred effects" {
+    testing.expect_eq(3, (totals() with Forward{}) with Receiver{});
+}
+
+type Trigger effect { run() i64; }
+type TriggerHandler struct {}
+effect Trigger for TriggerHandler {
+    func run(self: Self) i64 uses [Total] { return Total.sum(7, 8); }
+}
+effect Total for Receiver {
+    func sum(self: Self, values: ...i64) i64 {
+        var result: i64 = 0;
+        ...values |value| { result += value; }
+        return result;
+    }
+}
+test "fixed handler operations forward variadic operation arities" {
+    testing.expect_eq(15, (Trigger.run() with TriggerHandler{}) with Receiver{});
+}
