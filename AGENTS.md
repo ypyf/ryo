@@ -85,12 +85,13 @@ Goal: Preserve essential architectural knowledge without turning design document
 
 For non-trivial changes:
 
-1. Trace the relevant implementation, callers, dependencies, and tests.
-2. Identify the responsible compiler phase and its invariants.
-3. Check relevant specifications.
-4. Implement the smallest coherent change.
-5. Add or update tests and documentation as needed.
-6. Build, test, and verify affected intermediate representations.
-7. Review the final diff for correctness and scope.
+1. Investigate: Trace the relevant implementation, callers, dependencies, and existing tests. Identify affected components and their invariants.
+2. Understand: Review relevant specifications, design constraints, and expected behavior.
+3. Test First: Add or update tests before implementation. Verify that new tests fail for the expected reason.
+4. Implement: Follow the Red-Green-Refactor cycle. Make the smallest coherent change that satisfies the requirements.
+5. Verify: Build with CMake and run relevant tests through CTest. Inspect affected intermediate representations when applicable.
+6. Format and Lint: Format modified C++ files with clang-format, then run configured lint tools (e.g. clang-tidy). Resolve all introduced issues.
+7. Re-verify: Rebuild and rerun relevant tests after formatting and linting.
+8. Review: Review the final diff for correctness, regressions, unnecessary changes, and scope.
 
-For small changes, avoid unnecessary investigation and process.
+For small changes, use appropriate judgment and avoid unnecessary investigation or process. Never skip relevant tests, linting, or formatting.
