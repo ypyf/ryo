@@ -1,0 +1,34 @@
+import "std/mem";
+import { Result.Err } from "std/result";
+
+type Writer effect {
+    write_all(bytes: []const u8);
+}
+
+type BufferError enum {
+    BufferTooSmall,
+}
+
+type FixedBuffer struct {
+    private data: []u8,
+    private used: usize,
+}
+
+func FixedBuffer.init(data: []u8) Self {
+    return Self{data: data, used: 0};
+}
+
+func FixedBuffer.written(self: Self) []const u8 {
+    return self.data[..self.used];
+}
+
+effect Writer for FixedBuffer {
+    control write_all(self: *Self, bytes: []const u8) {
+        if bytes.len > self.data.len - self.used {
+            return Err(BufferError.BufferTooSmall);
+        }
+        mem.copy(self.data[self.used..], bytes);
+        self.used += bytes.len;
+        return resume();
+    }
+}

@@ -1,0 +1,68 @@
+import "std/io";
+import "std/testing";
+import { Result, Result.Ok, Result.Err } from "std/result";
+
+func expect_error(value: Result[(), io.BufferError], expected: io.BufferError) {
+    switch value {
+    case Ok(_):
+        testing.expect(false);
+    case Err(error):
+        switch expected {
+        case io.BufferError.BufferTooSmall:
+            if error case io.BufferError.BufferTooSmall { return; }
+        }
+        testing.expect(false);
+    }
+}
+
+test "FixedBuffer accepts empty and exact writes and preserves output on failure" {
+    var storage: [3]u8;
+    var out = io.FixedBuffer.init(storage[..]);
+    var empty_result: Result[(), io.BufferError] = {
+        io.Writer.write_all("");
+        Ok(());
+    } with &out;
+    switch empty_result {
+    case Ok(_): testing.expect(out.written() == "");
+    case Err(_): testing.expect(false);
+    }
+    var exact_result: Result[(), io.BufferError] = {
+        io.Writer.write_all("abc");
+        Ok(());
+    } with &out;
+    switch exact_result {
+    case Ok(_): testing.expect(out.written() == "abc");
+    case Err(_): testing.expect(false);
+    }
+    expect_error({ io.Writer.write_all("d"); Ok(()); } with &out,
+        io.BufferError.BufferTooSmall);
+    testing.expect(out.written() == "abc");
+    var full_result: Result[(), io.BufferError] = {
+        io.Writer.write_all("");
+        Ok(());
+    } with &out;
+    switch full_result {
+    case Ok(_): testing.expect(out.written() == "abc");
+    case Err(_): testing.expect(false);
+    }
+}
+
+test "write failure abandons the remaining handled computation" {
+    var storage: [1]u8;
+    var out = io.FixedBuffer.init(storage[..]);
+    var reached = false;
+    var result: Result[usize, io.BufferError] = {
+        io.Writer.write_all("a");
+        io.Writer.write_all("b");
+        reached = true;
+        Ok(42);
+    } with &out;
+    switch result {
+    case Ok(_): testing.expect(false);
+    case Err(error):
+        if error case io.BufferError.BufferTooSmall {} else { testing.expect(false); }
+    }
+    testing.expect(!reached);
+    testing.expect(out.written() == "a");
+}
+

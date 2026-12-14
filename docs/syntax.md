@@ -623,8 +623,6 @@ Switch selection and case validity are defined in
 
 `compile_time_expansion` is a statement that expands a tuple body once per
 component. Its binding names the component value or uses `_` to discard it.
-During generic constant evaluation, a tuple type may be used instead, and
-the binding then names each component type.
 The iterable expression ends at the first top-level `|`; parenthesize a bitwise-OR
 expression used as the iterable. Its tuple shape and per-component types are
 determined by ordinary type checking, as defined in

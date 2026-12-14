@@ -1,0 +1,6 @@
+import "std/meta";
+const count = meta.len(i32);
+func main() {}
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "len requires an array or tuple type"

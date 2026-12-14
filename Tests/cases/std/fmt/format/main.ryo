@@ -1,4 +1,5 @@
 import "std/fmt";
+import "std/io";
 import "std/mem";
 import "std/string";
 import "std/testing";
@@ -6,20 +7,33 @@ import { Result, Result.Ok, Result.Err } from "std/result";
 
 const greeting = "hello, {}!";
 
-func expect_error(value: Result[(), fmt.Error], expected: fmt.Error) {
+func render_value[N: usize](const pattern: [N]u8, value: i32) uses [io.Writer] {
+    fmt.format(pattern, value);
+}
+
+test "format validates shape without requiring constant argument values" {
+    var storage: [32]u8;
+    var out = io.FixedBuffer.init(storage[..]);
+    var value: i32 = 41;
+    value += 1;
+    var result: Result[(), io.BufferError] = {
+        render_value("{{{}}}", value);
+        Ok(());
+    } with &out;
+    switch result {
+    case Ok(_): testing.expect(out.written() == "{42}");
+    case Err(_): testing.expect(false);
+    }
+}
+
+func expect_error(value: Result[(), io.BufferError], expected: io.BufferError) {
     switch value {
     case Ok(_):
         testing.expect(false);
     case Err(error):
         switch expected {
-        case fmt.Error.BufferTooSmall:
-            if error case fmt.Error.BufferTooSmall { return; }
-        case fmt.Error.InvalidFormat:
-            if error case fmt.Error.InvalidFormat { return; }
-        case fmt.Error.MissingArgument:
-            if error case fmt.Error.MissingArgument { return; }
-        case fmt.Error.ExtraArgument:
-            if error case fmt.Error.ExtraArgument { return; }
+        case io.BufferError.BufferTooSmall:
+            if error case io.BufferError.BufferTooSmall { return; }
         }
         testing.expect(false);
     }
@@ -31,18 +45,83 @@ type Pair struct {
 }
 
 instance fmt.Display for Pair {
-    func write(self: Pair, out: *fmt.Buffer) Result[(), fmt.Error] {
-        return fmt.format("({}, {})", out, self.left, self.right);
+    func write(self: Pair) uses [io.Writer] {
+        fmt.format("({}, {})", self.left, self.right);
     }
+}
+
+type SinkError enum { Full, }
+type ByteCounter struct { count: usize }
+effect io.Writer for ByteCounter {
+    func write_all(self: *Self, bytes: []const u8) {
+        self.count += bytes.len;
+    }
+}
+
+test "nested writer bindings restore the outer destination" {
+    var outer = ByteCounter{count: 0};
+    var inner = ByteCounter{count: 0};
+    {
+        fmt.format("ab");
+        fmt.format("{}", Pair{left: -2, right: 7}) with &inner;
+        fmt.format("c");
+    } with &outer;
+    testing.expect_eq(3, outer.count);
+    testing.expect_eq(7, inner.count);
+}
+
+type CountingWriter struct { remaining: usize, written: usize }
+effect io.Writer for CountingWriter {
+    control write_all(self: *Self, bytes: []const u8) {
+        if bytes.len > self.remaining { return Err(SinkError.Full); }
+        self.remaining -= bytes.len;
+        self.written += bytes.len;
+        return resume();
+    }
+}
+
+test "format accepts independent writers and propagates their errors" {
+    var out = CountingWriter{remaining: 20, written: 0};
+    var pair_result: Result[(), SinkError] = {
+        fmt.format("{}", Pair{left: -2, right: 7});
+        Ok(());
+    } with &out;
+    switch pair_result {
+    case Ok(_): testing.expect_eq(7, out.written);
+    case Err(_): testing.expect(false);
+    }
+    var next_result: Result[(), SinkError] = {
+        fmt.format("{}", "abc");
+        Ok(());
+    } with &out;
+    switch next_result {
+    case Ok(_): testing.expect_eq(10, out.written);
+    case Err(_): testing.expect(false);
+    }
+    var small = CountingWriter{remaining: 1, written: 0};
+    var failed_result: Result[(), SinkError] = {
+        fmt.format("x{}!", true);
+        Ok(());
+    } with &small;
+    switch failed_result {
+    case Ok(_): testing.expect(false);
+    case Err(error):
+        if error case SinkError.Full {} else { testing.expect(false); }
+    }
+    testing.expect_eq(1, small.written);
 }
 
 func render_string() uses [mem.Alloc, testing.Failure] {
     var storage: [32]u8;
-    var out = fmt.Buffer.init(storage[..]);
+    var out = io.FixedBuffer.init(storage[..]);
     switch string.String.from_slice("ryo") {
     case Ok(text):
         defer text.drop();
-        switch fmt.format("<{}>", &out, text) {
+        var result: Result[(), io.BufferError] = {
+            fmt.format("<{}>", text);
+            Ok(());
+        } with &out;
+        switch result {
         case Ok(_):
             testing.expect(out.written() == "<ryo>");
         case Err(_):
@@ -55,40 +134,60 @@ func render_string() uses [mem.Alloc, testing.Failure] {
 
 test "format writes placeholders, literals, and escaped braces" {
     var storage: [64]u8;
-    var out = fmt.Buffer.init(storage[..]);
-    switch fmt.format("{} + {} = {{ok}}", &out, i32(-3), true) {
+    var out = io.FixedBuffer.init(storage[..]);
+    var result: Result[(), io.BufferError] = {
+        fmt.format("{} + {} = {{ok}}", i32(-3), true);
+        Ok(());
+    } with &out;
+    switch result {
     case Ok(_):
         testing.expect(out.written() == "-3 + true = {ok}");
     case Err(_):
         testing.expect(false);
     }
 
-    var literal = fmt.Buffer.init(storage[..]);
-    switch fmt.format("no placeholders", &literal) {
+    var literal = io.FixedBuffer.init(storage[..]);
+    var literal_result: Result[(), io.BufferError] = {
+        fmt.format("no placeholders");
+        Ok(());
+    } with &literal;
+    switch literal_result {
     case Ok(_):
         testing.expect(literal.written() == "no placeholders");
     case Err(_):
         testing.expect(false);
     }
 
-    var escaped = fmt.Buffer.init(storage[..]);
-    switch fmt.format("{{}}", &escaped) {
+    var escaped = io.FixedBuffer.init(storage[..]);
+    var escaped_result: Result[(), io.BufferError] = {
+        fmt.format("{{}}");
+        Ok(());
+    } with &escaped;
+    switch escaped_result {
     case Ok(_):
         testing.expect(escaped.written() == "{}");
     case Err(_):
         testing.expect(false);
     }
 
-    var string_out = fmt.Buffer.init(storage[..]);
-    switch fmt.format("hello {}!", &string_out, "world") {
+    var string_out = io.FixedBuffer.init(storage[..]);
+    var string_result: Result[(), io.BufferError] = {
+        fmt.format("hello {}!", "world");
+        Ok(());
+    } with &string_out;
+    switch string_result {
     case Ok(_):
         testing.expect(string_out.written() == "hello world!");
     case Err(_):
         testing.expect(false);
     }
 
-    var empty = fmt.Buffer.init(storage[..]);
-    switch fmt.format("", &empty) {
+    var empty = io.FixedBuffer.init(storage[..]);
+    var empty_result: Result[(), io.BufferError] = {
+        fmt.format("");
+        Ok(());
+    } with &empty;
+    switch empty_result {
     case Ok(_):
         testing.expect(empty.written() == "");
     case Err(_):
@@ -98,12 +197,12 @@ test "format writes placeholders, literals, and escaped braces" {
 
 test "integer Display covers zero and signed/unsigned limits" {
     var storage: [128]u8;
-    var out = fmt.Buffer.init(storage[..]);
-    switch fmt.format("{} {} {}",
-        &out,
-        u64(18446744073709551615),
-        i64(-9223372036854775807 - 1),
-        u8(0)) {
+    var out = io.FixedBuffer.init(storage[..]);
+    var result: Result[(), io.BufferError] = {
+        fmt.format("{} {} {}", u64(18446744073709551615), i64(-9223372036854775807 - 1), u8(0));
+        Ok(());
+    } with &out;
+    switch result {
     case Ok(_):
         testing.expect(
             out.written() == "18446744073709551615 -9223372036854775808 0");
@@ -114,8 +213,12 @@ test "integer Display covers zero and signed/unsigned limits" {
 
 test "user-defined Display nests format" {
     var storage: [64]u8;
-    var out = fmt.Buffer.init(storage[..]);
-    switch fmt.format("pair = {}", &out, Pair{left: -2, right: 7}) {
+    var out = io.FixedBuffer.init(storage[..]);
+    var result: Result[(), io.BufferError] = {
+        fmt.format("pair = {}", Pair{left: -2, right: 7});
+        Ok(());
+    } with &out;
+    switch result {
     case Ok(_):
         testing.expect(out.written() == "pair = (-2, 7)");
     case Err(_):
@@ -125,8 +228,12 @@ test "user-defined Display nests format" {
 
 test "format accepts a named compile-time string" {
     var storage: [32]u8;
-    var out = fmt.Buffer.init(storage[..]);
-    switch fmt.format(greeting, &out, "Ryo") {
+    var out = io.FixedBuffer.init(storage[..]);
+    var result: Result[(), io.BufferError] = {
+        fmt.format(greeting, "Ryo");
+        Ok(());
+    } with &out;
+    switch result {
     case Ok(_):
         testing.expect(out.written() == "hello, Ryo!");
     case Err(_):
@@ -138,41 +245,23 @@ test "String implements Display" {
     render_string() with mem.HeapAlloc{};
 }
 
-test "format reports argument and buffer errors" {
+test "format reports insufficient buffer capacity" {
     var storage: [8]u8;
 
-    var missing = fmt.Buffer.init(storage[..]);
+    var small = io.FixedBuffer.init(storage[..]);
     expect_error(
-        fmt.format("{} {}", &missing, i32(1)),
-        fmt.Error.MissingArgument);
-
-    var extra = fmt.Buffer.init(storage[..]);
-    expect_error(
-        fmt.format("{}", &extra, i32(1), i32(2)),
-        fmt.Error.ExtraArgument);
-
-    var malformed = fmt.Buffer.init(storage[..]);
-    expect_error(
-        fmt.format("{} {", &malformed, i32(1), i32(2)),
-        fmt.Error.InvalidFormat);
-
-    var specifier = fmt.Buffer.init(storage[..]);
-    expect_error(
-        fmt.format("{:x}", &specifier, i32(1)),
-        fmt.Error.InvalidFormat);
-
-    var small = fmt.Buffer.init(storage[..]);
-    expect_error(
-        fmt.format("{}", &small, i32(123456789)),
-        fmt.Error.BufferTooSmall);
+        { fmt.format("{}", i32(123456789)); Ok(()); } with &small,
+        io.BufferError.BufferTooSmall);
 }
 
 test "placeholder capacity follows the format string" {
     var storage: [32]u8;
-    var out = fmt.Buffer.init(storage[..]);
-    switch fmt.format("{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}", &out,
-        i32(1), i32(2), i32(3), i32(4), i32(5), i32(6), i32(7), i32(8),
-        i32(9), i32(0), i32(1), i32(2), i32(3), i32(4), i32(5), i32(6), i32(7)) {
+    var out = io.FixedBuffer.init(storage[..]);
+    var result: Result[(), io.BufferError] = {
+        fmt.format("{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}", i32(1), i32(2), i32(3), i32(4), i32(5), i32(6), i32(7), i32(8), i32(9), i32(0), i32(1), i32(2), i32(3), i32(4), i32(5), i32(6), i32(7));
+        Ok(());
+    } with &out;
+    switch result {
     case Ok(_): testing.expect(out.written() == "12345678901234567");
     case Err(_): testing.expect(false);
     }

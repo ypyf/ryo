@@ -1,0 +1,6 @@
+const len(T): usize = {
+    if T is [N]Element { return N; }
+    if T is () { return 0; }
+    if T is (Head, ...Tail) { return 1 + len(Tail); }
+    compile_error("len requires an array or tuple type");
+};

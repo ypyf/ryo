@@ -1,0 +1,48 @@
+import "std/testing";
+import { Result, Result.Ok, Result.Err } from "std/result";
+
+type Read effect { get() i32; }
+type Write effect { put(); }
+
+type Source struct {}
+effect Read for Source {
+    func get(self: Self) i32 { return 1; }
+}
+
+type Sink struct { fail: bool }
+effect Write for Sink {
+    control put(self: Self) {
+        if self.fail { return Err(42); }
+        return resume();
+    }
+}
+
+func read() i32 uses [Read] { return Read.get(); }
+func write() uses [Write] { Write.put(); }
+
+func run(count: *i32, fail: bool) uses [Read, testing.Failure] {
+    var value = read();
+    var result: Result[(), i32] = {
+        write();
+        Ok(());
+    } with Sink{fail: fail};
+    *count += value;
+    // Bound repeated completion so a regression fails instead of hanging.
+    if *count > 1 { panic(); }
+    switch result {
+    case Ok(_): testing.expect(!fail);
+    case Err(error): testing.expect(fail && error == 42);
+    }
+}
+
+test "nested boundaries complete once inside an outer resumption" {
+    var count = 0;
+    run(&count, false) with Source{};
+    testing.expect_eq(1, count);
+}
+
+test "nested abandonment is consumed before subsequent effectful calls" {
+    var count = 0;
+    run(&count, true) with Source{};
+    testing.expect_eq(1, count);
+}

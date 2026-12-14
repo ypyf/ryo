@@ -1,0 +1,14 @@
+import "std/fmt";
+import "std/io";
+import { Result, Result.Ok } from "std/result";
+func main() {
+    var storage: [8]u8;
+    var out = io.FixedBuffer.init(storage[..]);
+    var result: Result[(), io.BufferError] = {
+        fmt.format("{}", i32(1), i32(2));
+        Ok(());
+    } with &out;
+}
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "format: too many arguments"
