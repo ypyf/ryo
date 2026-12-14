@@ -42,7 +42,7 @@ test "value switch cases accept arbitrary constant expressions" {
 
 }
 
-const select[N: i32]: i32 = {
+const select(N: i32): i32 = {
     var result: i32 = 0;
     switch N {
         case _:
@@ -58,8 +58,8 @@ const select[N: i32]: i32 = {
 };
 
 test "generic constant value switch evaluates constant cases" {
-    testing.expect(select[1] == 11);
-    testing.expect(select[2] == 22);
-    testing.expect(select[3] == 33);
-    testing.expect(select[4] == 44);
+    testing.expect(select(1) == 11);
+    testing.expect(select(2) == 22);
+    testing.expect(select(3) == 33);
+    testing.expect(select(4) == 44);
 }

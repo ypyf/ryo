@@ -1,4 +1,4 @@
-const unused[N: usize]: Missing = 1;
+const unused(N: usize): Missing = 1;
 test {}
 // RUN: test
 // EXIT: 1

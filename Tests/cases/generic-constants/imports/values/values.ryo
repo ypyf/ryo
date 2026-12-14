@@ -1,1 +1,1 @@
-const value[N: usize]: usize = N + 1;
+const value(N: usize): usize = N + 1;

@@ -1,10 +1,10 @@
-const is_pointer[T]: bool = {
+const is_pointer(T): bool = {
     if T is *U { return true; }
     return false;
 };
 
 test "type arguments resolve in the caller scope" {
-    const result = is_pointer[T];
+    const result = is_pointer(T);
 }
 
 // RUN: test

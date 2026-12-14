@@ -1,5 +1,5 @@
-const yes[T]: bool = true;
-const result = yes[*Missing];
+const yes(T): bool = true;
+const result = yes(*Missing);
 
 // RUN: test
 // EXIT: 1

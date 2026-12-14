@@ -1,4 +1,4 @@
-test { const value[N: usize] = N; }
+test { const value(N: usize) = N; }
 
 // RUN: test
 // EXIT: 1

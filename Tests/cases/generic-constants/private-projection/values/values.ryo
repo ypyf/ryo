@@ -1,2 +1,2 @@
 type Value struct { private hidden: usize }
-const value[N: usize]: Value = Value{hidden: N};
+const value(N: usize): Value = Value{hidden: N};

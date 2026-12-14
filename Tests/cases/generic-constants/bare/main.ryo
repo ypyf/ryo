@@ -1,4 +1,4 @@
-const value[N: usize] = N;
+const value(N: usize) = N;
 test { var x = value; }
 
 // RUN: test

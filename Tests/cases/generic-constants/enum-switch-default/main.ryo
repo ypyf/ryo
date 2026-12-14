@@ -2,7 +2,7 @@ import "std/testing";
 
 type Choice enum { First, Second }
 
-const select[N: usize]: usize = {
+const select(N: usize): usize = {
     var choice = Choice.Second;
     switch choice {
         case _:
@@ -13,7 +13,7 @@ const select[N: usize]: usize = {
     return 0;
 };
 
-const select_explicit[N: usize]: usize = {
+const select_explicit(N: usize): usize = {
     var choice = Choice.First;
     switch choice {
         case _:
@@ -25,6 +25,6 @@ const select_explicit[N: usize]: usize = {
 };
 
 test "generic constant enum switch uses its fallback" {
-    testing.expect(select[7] == 7);
-    testing.expect(select_explicit[5] == 5);
+    testing.expect(select(7) == 7);
+    testing.expect(select_explicit(5) == 5);
 }

@@ -67,7 +67,7 @@ func evaluate_once() i32 {
     return state * 10 + total;
 }
 
-const second[N: usize]: usize = {
+const second(N: usize): usize = {
     ...(N, N + 1) |item| {
         item += 1;
         if item == N + 2 { return item; }
@@ -75,7 +75,7 @@ const second[N: usize]: usize = {
     return 0;
 };
 
-const before_two[N: usize]: usize = {
+const before_two(N: usize): usize = {
     var total: usize = 0;
     ...(N, N + 1, N + 2) |item| {
         if item == N + 1 { continue; }
@@ -100,7 +100,7 @@ test "compile-time tuple expansion" {
     testing.expect_eq(2, return_from_expansion((1, 2)));
     testing.expect_eq(8, first((8,)));
     testing.expect_eq(23, evaluate_once());
-    testing.expect_eq(9, second[7]);
-    testing.expect_eq(7, before_two[7]);
+    testing.expect_eq(9, second(7));
+    testing.expect_eq(7, before_two(7));
     empty();
 }

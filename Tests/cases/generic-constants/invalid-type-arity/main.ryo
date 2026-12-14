@@ -1,7 +1,7 @@
 type Box[T] struct { value: T }
-const yes[T]: bool = true;
+const yes(T): bool = true;
 test "unused arguments require complete generic types" {
-    const result = yes[*Box];
+    const result = yes(*Box);
 }
 
 // RUN: test

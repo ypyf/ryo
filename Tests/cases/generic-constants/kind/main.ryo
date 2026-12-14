@@ -1,5 +1,5 @@
-const value[N: usize] = N;
-test { var x = value[true]; }
+const value(N: usize) = N;
+test { var x = value(true); }
 
 // RUN: test
 // EXIT: 1

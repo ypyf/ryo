@@ -1,8 +1,8 @@
-const narrow[N: usize]: usize = {
+const narrow(N: usize): usize = {
     var value = [1]u8{u16(1)};
     return N;
 };
-test { var value = narrow[0]; }
+test { var value = narrow(0); }
 // RUN: test
 // EXIT: 1
 // STDERR-CONTAINS: "compile-time value"

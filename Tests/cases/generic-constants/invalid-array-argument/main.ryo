@@ -1,6 +1,6 @@
-const yes[T]: bool = true;
+const yes(T): bool = true;
 test "unused arguments require valid array lengths" {
-    const result = yes[[-1]u8];
+    const result = yes([-1]u8);
 }
 
 // RUN: test

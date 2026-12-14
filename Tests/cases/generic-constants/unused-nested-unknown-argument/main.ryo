@@ -1,7 +1,7 @@
-const yes[T]: bool = true;
+const yes(T): bool = true;
 
 test "unused nested type arguments must resolve" {
-    const result = yes[(*i32, [2][]*Missing)];
+    const result = yes((*i32, [2][]*Missing));
 }
 
 // RUN: test

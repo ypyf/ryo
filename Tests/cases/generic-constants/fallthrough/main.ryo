@@ -1,7 +1,7 @@
-const next[N: usize]: usize = N + 1;
+const next(N: usize): usize = N + 1;
 func ordinary() usize { return 1; }
-const bad[N: usize]: usize = { var x = N; };
-test { var value = bad[0]; }
+const bad(N: usize): usize = { var x = N; };
+test { var value = bad(0); }
 
 // RUN: test
 // EXIT: 1

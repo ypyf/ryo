@@ -1,0 +1,10 @@
+const next(N: usize): usize = N + 1;
+
+func invalid() usize {
+    const next = 7;
+    return next(1);
+}
+
+// RUN: test --emit=llvm-ir
+// EXIT: 1
+// STDERR-CONTAINS: "value `next` is not callable"

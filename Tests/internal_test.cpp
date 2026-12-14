@@ -13,13 +13,18 @@
 #include <sstream>
 #include <string>
 
+using ryo::compiler::Driver;
+using ryo::compiler::Lexer;
+using ryo::compiler::MirBuilder;
+using ryo::compiler::MirVerifier;
+
 namespace {
 
 std::string read_fixture(const char *name)
 {
     std::ifstream stream(std::filesystem::path(RYO_TEST_FIXTURES) / name);
     REQUIRE(stream.is_open());
-    return std::string(std::istreambuf_iterator<char> { stream }, { });
+    return { std::istreambuf_iterator<char> { stream }, { } };
 }
 
 } // namespace
@@ -38,7 +43,7 @@ TEST_CASE("character literals reject malformed UTF-8 source bytes")
     for (const auto *bytes : { "\x80", "\xc2", "\xc2\x41", "\xc0\xaf", "\xe0\x80\xaf",
              "\xf0\x80\x80\xaf", "\xed\xa0\x80", "\xf4\x90\x80\x80", "\xf5\x80\x80\x80" }) {
         const auto source = std::string("'") + bytes + "'";
-        const auto lexed = ryo::compiler::Lexer { }.lex(source);
+        const auto lexed = Lexer::lex(source);
         CHECK(lexed.diagnostics.size() == 1);
     }
 }
@@ -46,7 +51,7 @@ TEST_CASE("character literals reject malformed UTF-8 source bytes")
 TEST_CASE("unterminated character literals recover at the next line or end of file")
 {
     for (const auto *source : { "'", "'\\", "'a\n42", "'a\r\n42" }) {
-        const auto lexed = ryo::compiler::Lexer { }.lex(source);
+        const auto lexed = Lexer::lex(source);
         REQUIRE(lexed.diagnostics.size() == 1);
         CHECK(lexed.diagnostics.front().message == "unterminated character literal");
         if (std::string_view(source).ends_with("42")) {
@@ -64,7 +69,7 @@ TEST_CASE("import bindings belong to each checking context and HIR outlives sour
         for (const auto *fixture :
             { "imports/main.ryo", "imports/first.ryo", "imports/second.ryo" }) {
             const auto source = read_fixture(fixture);
-            auto parsed = ryo::compiler::parse(ryo::compiler::Lexer { }.lex(source).tokens);
+            auto parsed = ryo::compiler::parse(Lexer::lex(source).tokens);
             REQUIRE(parsed.source.has_value());
             files.push_back(std::move(*parsed.source));
         }
@@ -83,14 +88,14 @@ TEST_CASE("import bindings belong to each checking context and HIR outlives sour
     }
     const auto verified = ryo::compiler::verify_hir(hir);
     REQUIRE(verified.valid());
-    auto mir = ryo::compiler::MirBuilder { }.lower(*verified.verified);
+    auto mir = MirBuilder::lower(*verified.verified);
     ryo::compiler::analyze_mir_continuations(mir);
     CHECK(ryo::compiler::MirVerifier { }.verify(mir).valid());
 }
 
 TEST_CASE("effect contracts and lexical handler selection reach MIR")
 {
-    const auto lexed = ryo::compiler::Lexer { }.lex(read_fixture("effects.ryo"));
+    const auto lexed = Lexer::lex(read_fixture("effects.ryo"));
     REQUIRE(lexed.diagnostics.empty());
     auto parsed = ryo::compiler::parse(lexed.tokens);
     REQUIRE(parsed.source.has_value());
@@ -104,9 +109,9 @@ TEST_CASE("effect contracts and lexical handler selection reach MIR")
     REQUIRE(analyzed.diagnostics.empty());
     const auto verified = ryo::compiler::verify_hir(analyzed.hir_program);
     REQUIRE(verified.valid());
-    auto mir = ryo::compiler::MirBuilder { }.lower(*verified.verified);
+    auto mir = MirBuilder::lower(*verified.verified);
     ryo::compiler::analyze_mir_continuations(mir);
-    const auto mir_verification = ryo::compiler::MirVerifier { }.verify(mir);
+    const auto mir_verification = MirVerifier::verify(mir);
     std::string verification_messages;
     for (const auto &diagnostic : mir_verification.diagnostics)
         verification_messages += diagnostic.message + "\n";
@@ -382,7 +387,7 @@ TEST_CASE("MIR verification rejects malformed storage before LLVM lowering")
         expected = "method has an unknown parameter type";
     }
     REQUIRE_FALSE(expected.empty());
-    const auto checked = MirVerifier { }.verify(program);
+    const auto checked = MirVerifier::verify(program);
     CHECK_FALSE(checked.valid());
     CHECK(std::ranges::any_of(checked.diagnostics, [&](const DiagnosticRecord &diagnostic) {
         return diagnostic.message.find(expected) != std::string::npos;
@@ -496,7 +501,7 @@ TEST_CASE("MIR slice construction verifies descriptor operand types")
             .underlying = 5,
             .declaration_kind = TypeDecl::Kind::Alias };
     }
-    const auto checked = MirVerifier { }.verify(program);
+    const auto checked = MirVerifier::verify(program);
     if (expected.empty()) {
         CHECK(checked.valid());
     } else {
@@ -540,7 +545,7 @@ TEST_CASE("MIR range slicing validates source and bounds")
     block.terminator = MirTerminator { .kind = MirTerminatorKind::Return, .operands = { 2 } };
     function.blocks.push_back(block);
     program.functions.push_back(function);
-    const auto initial = MirVerifier { }.verify(program);
+    const auto initial = MirVerifier::verify(program);
     for (const auto &diagnostic : initial.diagnostics)
         MESSAGE(diagnostic.message);
     REQUIRE(initial.valid());
@@ -567,7 +572,7 @@ TEST_CASE("MIR range slicing validates source and bounds")
         range.type = program.types.slice_type(integer, true);
         expected = "slice range source has type";
     }
-    const auto checked = MirVerifier { }.verify(program);
+    const auto checked = ryo::compiler::MirVerifier::verify(program);
     if (expected.empty())
         CHECK(checked.valid());
     else {
@@ -803,7 +808,7 @@ TEST_CASE("local inference resolves shared computations without expanding their 
 }
 TEST_CASE("driver rejects a missing project directory")
 {
-    const auto result = ryo::compiler::Driver { }.compile({
+    const auto result = Driver::compile({
         .project_directory = "/tmp/ryo-package-that-does-not-exist",
         .output = "/tmp/ryo-output",
     });
@@ -817,7 +822,7 @@ TEST_CASE("interface requirement verification guards generic and concrete IR")
 {
     using namespace ryo::compiler;
     const auto source = read_fixture("interface_instances.ryo");
-    auto parsed = parse(Lexer { }.lex(source).tokens);
+    auto parsed = parse(Lexer::lex(source).tokens);
     REQUIRE(parsed.source.has_value());
     std::vector<SourceFile> files;
     files.push_back(std::move(*parsed.source));
@@ -826,7 +831,7 @@ TEST_CASE("interface requirement verification guards generic and concrete IR")
     auto &hir = checked.hir_program;
     const auto verified = verify_hir(hir);
     REQUIRE(verified.valid());
-    auto mir = MirBuilder { }.lower(*verified.verified);
+    auto mir = MirBuilder::lower(*verified.verified);
     REQUIRE(MirVerifier { }.verify(mir).valid());
     auto call = std::ranges::find_if(hir.expressions, [](const auto &expression) {
         return expression.resolved_call && expression.resolved_call->requirement;
@@ -869,7 +874,7 @@ TEST_CASE("interface requirement verification guards generic and concrete IR")
 TEST_CASE("MIR independently verifies readonly access and address results")
 {
     using namespace ryo::compiler;
-    auto parsed = parse(Lexer { }.lex(read_fixture("readonly.ryo")).tokens);
+    auto parsed = parse(Lexer::lex(read_fixture("readonly.ryo")).tokens);
     REQUIRE(parsed.source.has_value());
     std::vector<SourceFile> files;
     files.push_back(std::move(*parsed.source));
@@ -877,7 +882,7 @@ TEST_CASE("MIR independently verifies readonly access and address results")
     REQUIRE(checked.diagnostics.empty());
     const auto hir = verify_hir(checked.hir_program);
     REQUIRE(hir.valid());
-    auto mir = MirBuilder { }.lower(*hir.verified);
+    auto mir = MirBuilder::lower(*hir.verified);
     analyze_mir_continuations(mir);
     REQUIRE(MirVerifier { }.verify(mir).valid());
     auto function = std::ranges::find_if(
@@ -913,7 +918,7 @@ TEST_CASE("MIR independently verifies readonly access and address results")
         instructions.push_back(write);
         expected = "write targets a read-only location";
     }
-    const auto result = MirVerifier { }.verify(mir);
+    const auto result = MirVerifier::verify(mir);
     CHECK_FALSE(result.valid());
     CHECK(std::ranges::any_of(result.diagnostics, [&](const DiagnosticRecord &diagnostic) {
         return diagnostic.message.find(expected) != std::string::npos;
@@ -998,11 +1003,11 @@ TEST_CASE("generic constant evaluation survives source and checker lifetimes")
     HIRProgram hir;
     {
         const std::string source = R"(
-            const size[T, N: usize]: usize = sizeof(T) + N;
-            func value[T, N: usize]() usize { return size[T, N]; }
+            const size(T, N: usize): usize = sizeof(T) + N;
+            func value[T, N: usize]() usize { return size(T, N); }
             func main() { var result = value[u32, 5](); }
         )";
-        auto parsed = parse(Lexer { }.lex(source).tokens);
+        auto parsed = parse(Lexer::lex(source).tokens);
         REQUIRE(parsed.source.has_value());
         std::vector<SourceFile> files;
         files.emplace_back(std::move(*parsed.source));
@@ -1012,7 +1017,7 @@ TEST_CASE("generic constant evaluation survives source and checker lifetimes")
     }
     const auto verified = verify_hir(hir);
     REQUIRE(verified.valid());
-    auto mir = MirBuilder { }.lower(*verified.verified);
+    auto mir = MirBuilder::lower(*verified.verified);
     CHECK(collect_monomorphized_mir(mir).empty());
     analyze_mir_continuations(mir);
     CHECK(MirVerifier { }.verify(mir).valid());

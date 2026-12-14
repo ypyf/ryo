@@ -1,5 +1,5 @@
-const recurse[N: usize]: usize = { if N == 0 { return 0; } return recurse[N - 1] + 1; };
-test { var value = recurse[20]; }
+const recurse(N: usize): usize = { if N == 0 { return 0; } return recurse(N - 1) + 1; };
+test { var value = recurse(20); }
 // RUN: test --const-depth=4
 // EXIT: 1
 // STDERR-CONTAINS: "resource limit exceeded"

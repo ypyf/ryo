@@ -1,5 +1,5 @@
-const bad[N: usize]: usize = 1 / N;
-func f[N: usize]() usize { return bad[N]; }
+const bad(N: usize): usize = 1 / N;
+func f[N: usize]() usize { return bad(N); }
 test { var x = f[0](); }
 
 // RUN: test

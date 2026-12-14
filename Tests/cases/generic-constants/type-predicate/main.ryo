@@ -8,12 +8,12 @@ const alias_matches = AccountId is u64;
 const aliases_match = UserId is AccountId;
 const newtype_matches = DistinctId is u64;
 
-const is_integer[T]: bool = {
+const is_integer(T): bool = {
     return T is i8 || T is i16 || T is i32 || T is i64 || T is isize
         || T is u8 || T is u16 || T is u32 || T is u64 || T is usize;
 };
 
-const array_info[T]: usize = {
+const array_info(T): usize = {
     if T is [N]U && U is u8 {
         const length = N;
         var bytes: [length]U;
@@ -22,7 +22,7 @@ const array_info[T]: usize = {
     return 0;
 };
 
-const nested[T]: usize = {
+const nested(T): usize = {
     if T is [N]U {
         if U is u16 {
             return N + sizeof(U);
@@ -35,15 +35,15 @@ test "compile-time type predicates" {
     testing.expect(alias_matches);
     testing.expect(aliases_match);
     testing.expect(!newtype_matches);
-    testing.expect(is_integer[i32]);
-    testing.expect(!is_integer[f32]);
-    testing.expect(array_info[[4]u8] == 5);
-    testing.expect(array_info[[4]u16] == 0);
-    testing.expect(nested[[3]u16] == 5);
-    testing.expect(nested[[3]u8] == 0);
+    testing.expect(is_integer(i32));
+    testing.expect(!is_integer(f32));
+    testing.expect(array_info([4]u8) == 5);
+    testing.expect(array_info([4]u16) == 0);
+    testing.expect(nested([3]u16) == 5);
+    testing.expect(nested([3]u8) == 0);
 }
 
-const switch_info[T]: usize = {
+const switch_info(T): usize = {
     if T is [N]U {
         return N + sizeof(U);
     }
@@ -51,29 +51,29 @@ const switch_info[T]: usize = {
 };
 
 test "generic constant type predicate selects its matching branch" {
-    testing.expect(switch_info[[5]u8] == 6);
-    testing.expect(switch_info[u32] == 4);
+    testing.expect(switch_info([5]u8) == 6);
+    testing.expect(switch_info(u32) == 4);
 }
 
-const array_identity[T]: bool = T is [4]u8;
-const tuple_pattern[T]: bool = T is (U, U);
+const array_identity(T): bool = T is [4]u8;
+const tuple_pattern(T): bool = T is (U, U);
 
 test "constant expression type identity and structural matching" {
     testing.expect(i32 is i32);
     testing.expect(!(i32 is u32));
-    testing.expect(array_identity[[4]u8]);
-    testing.expect(!array_identity[[5]u8]);
-    testing.expect(tuple_pattern[(u8, u8)]);
-    testing.expect(!tuple_pattern[(u8, u16)]);
+    testing.expect(array_identity([4]u8));
+    testing.expect(!array_identity([5]u8));
+    testing.expect(tuple_pattern((u8, u8)));
+    testing.expect(!tuple_pattern((u8, u16)));
 }
 
-const direct_type_predicate[T]: usize = {
+const direct_type_predicate(T): usize = {
     if T is i32 { return 1; }
     return 2;
 };
 
 test "type predicate accepts concrete type expressions" {
-    testing.expect(direct_type_predicate[i32] == 1);
+    testing.expect(direct_type_predicate(i32) == 1);
 }
 
 func concrete_type_predicate() bool {
@@ -85,38 +85,38 @@ test "concrete type predicates are ordinary constant Boolean expressions" {
     testing.expect(concrete_type_predicate());
 }
 
-const is_pointer[T]: bool = {
+const is_pointer(T): bool = {
     if T is *U { return true; }
     return false;
 };
-const accepts_type[T]: bool = true;
-const pointee_is_pointer[T]: bool = {
-    if T is *U { return is_pointer[U]; }
+const accepts_type(T): bool = true;
+const pointee_is_pointer(T): bool = {
+    if T is *U { return is_pointer(U); }
     return false;
 };
-const forwarded_pointer[T]: bool = is_pointer[*T];
-func pointer_of[T](value: T) bool { return forwarded_pointer[T]; }
+const forwarded_pointer(T): bool = is_pointer(*T);
+func pointer_of[T](value: T) bool { return forwarded_pointer(T); }
 type Opaque unknown;
 type PointerAlias = *u32;
 
 test "valid type arguments retain identity and capture scope" {
-    testing.expect(is_pointer[*i32]);
-    testing.expect(is_pointer[PointerAlias]);
-    testing.expect(is_pointer[*void]);
-    testing.expect(is_pointer[*Opaque]);
-    testing.expect(!is_pointer[[]i32]);
-    testing.expect(pointee_is_pointer[**i32]);
-    testing.expect(!pointee_is_pointer[*i32]);
+    testing.expect(is_pointer(*i32));
+    testing.expect(is_pointer(PointerAlias));
+    testing.expect(is_pointer(*void));
+    testing.expect(is_pointer(*Opaque));
+    testing.expect(!is_pointer([]i32));
+    testing.expect(pointee_is_pointer(**i32));
+    testing.expect(!pointee_is_pointer(*i32));
     testing.expect(pointer_of(1));
-    testing.expect(accepts_type[(*i32, [2][]u8)]);
+    testing.expect(accepts_type((*i32, [2][]u8)));
     testing.expect(*Opaque is *U);
 }
 
-const selected_type[B: bool]: bool = {
-    if B { return is_pointer[*u8]; }
-    return is_pointer[*Missing];
+const selected_type(B: bool): bool = {
+    if B { return is_pointer(*u8); }
+    return is_pointer(*Missing);
 };
 
 test "discarded generic constant branches do not validate their applications" {
-    testing.expect(selected_type[true]);
+    testing.expect(selected_type(true));
 }

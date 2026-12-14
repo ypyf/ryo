@@ -1,5 +1,5 @@
-const bad[B: bool] = { if B { return 1; } return "text"; };
-test { var x = bad[false]; }
+const bad(B: bool) = { if B { return 1; } return "text"; };
+test { var x = bad(false); }
 // RUN: test
 // EXIT: 1
 // STDERR-CONTAINS: "inferred contract"
