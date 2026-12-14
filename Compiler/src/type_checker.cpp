@@ -2291,6 +2291,10 @@ void TypeChecker::bind_type_syntax()
                         &*method.parameter_constraints[index], parameter.constraint.value());
                 }
                 for (const auto &parameter : method.parameters) {
+                    if (parameter.is_const)
+                        report(file,
+                            "const parameters are not supported in interface or effect operations",
+                            parameter.span);
                     facts_.checked_type_expressions.insert_or_assign(&parameter.type,
                         type_table_.intern(
                             resolve_type_syntax(parameter.type, file, method_scope)));
@@ -2457,6 +2461,42 @@ void TypeChecker::bind_type_syntax()
                 continue;
             for (const auto &parameter : function->parameters) {
                 const auto constraint = resolve_alias(type_of(parameter.type));
+                if (parameter.is_const) {
+                    if (function->effect_owner || function->external_symbol
+                        || function->export_symbol
+                        || (function->method_owner && function->method_owner->interface)) {
+                        report(file.file_index,
+                            "const parameters require an ordinary function or type-owned method",
+                            parameter.span);
+                        continue;
+                    }
+                    std::unordered_set<SymbolId> active;
+                    GenericParameter generic;
+                    generic.kind = classify(constraint, active, classify);
+                    if (generic.kind == GenericParameter::Kind::Type) {
+                        report(file.file_index,
+                            "const parameter requires an integer, bool, or fixed byte-array type",
+                            parameter.type.span);
+                        continue;
+                    }
+                    if (parameter.variadic) {
+                        report(
+                            file.file_index, "const parameters cannot be variadic", parameter.span);
+                        continue;
+                    }
+                    generic.symbol = symbols_.next++;
+                    generic.constraint = type_table_.intern(constraint);
+                    generic.implicit = true;
+                    symbols_.generic_parameters.emplace(generic.symbol, generic);
+                    symbols_.parameters.at(function).push_back(generic.symbol);
+                    symbols_.constant_parameters.emplace(&parameter, generic.symbol);
+                    if (!symbols_.scopes.at(function)
+                            .emplace(parameter.name, generic.symbol)
+                            .second)
+                        report(file.file_index,
+                            "const parameter conflicts with a generic parameter", parameter.span);
+                    continue;
+                }
                 const auto *declaration = declaration_for(constraint);
                 if (!declaration || declaration->kind != TypeDecl::Kind::Interface)
                     continue;
@@ -3771,7 +3811,7 @@ void TypeChecker::validate_func_decl(const FuncDecl &function, std::size_t file_
                 report(file_index,
                     "Type-owned method must be declared in the type definition module",
                     function.span);
-            if (owner->parameters.size() != symbols_.parameters.at(&function).size())
+            if (owner->parameters.size() != function_parameter_offset(function))
                 report(file_index, "method owner type parameters do not match the named type",
                     syntax.target.span);
             if (representation_has_field(*owner, function.name))
@@ -4548,10 +4588,7 @@ void TypeChecker::check_function(const FuncDecl &function, std::size_t file_inde
     scopes_.emplace_back();
     handler_scopes_.clear();
     for (const auto &parameter : function.parameters) {
-        add_local(parameter.name,
-            bool(function.owner_target()) ? bind_self(parameter_value_type(parameter, &function),
-                                                type_of(*function.owner_target()))
-                                          : parameter_value_type(parameter, &function));
+        add_function_parameter(parameter, function);
     }
     handler_checks_.clear();
     check_block(function.body, false);
@@ -5018,6 +5055,28 @@ void TypeChecker::add_local(const std::string &name, const HIRType &type)
             .emplace(name, LocalBinding { type_table_.intern(type), std::nullopt, false, nullptr })
             .second) {
         report(current_file_, "duplicate local name `" + name + "`");
+    }
+}
+
+void TypeChecker::add_function_parameter(const Parameter &parameter, const FuncDecl &function)
+{
+    auto type = parameter_value_type(parameter, &function);
+    if (function.owner_target())
+        type = bind_self(type, type_of(*function.owner_target()));
+    add_local(parameter.name, type);
+    if (const auto found = symbols_.constant_parameters.find(&parameter);
+        found != symbols_.constant_parameters.end()) {
+        auto value = ConstantExpression::parameter_value(found->second);
+        const auto &generic = symbols_.generic_parameters.at(found->second);
+        if (generic.kind == GenericParameter::Kind::String) {
+            value.string_type = true;
+            value.result_type = type_table_.intern(type);
+        } else {
+            value.integer_type = constant_integer_type(type);
+        }
+        auto &local = scopes_.back().at(parameter.name);
+        local.constant = TypeSubstitution(type_table_, effect_arguments_).constant(value);
+        local.read_only = true;
     }
 }
 
@@ -5537,6 +5596,8 @@ public:
                         for (std::size_t index = 0; index < method.arguments.size(); ++index)
                             function_parameters.emplace(
                                 ids[function_generic_offset + index], method.arguments[index]);
+                        bind_constant_arguments(function, *call, function_parameters,
+                            method.selection->function.file_index, method.receiver_form ? 1 : 0);
                         apply_function_constraints(
                             function, function_parameters, method.selection->function.file_index);
                     }
@@ -5811,7 +5872,9 @@ private:
             || (value.type_operand
                 && TypeAnalysis(checker_.type_table_).inspect(*value.type_operand).inference)
             || (value.left && has_inference_variable(*value.left))
-            || (value.right && has_inference_variable(*value.right));
+            || (value.right && has_inference_variable(*value.right))
+            || std::ranges::any_of(value.elements,
+                [&](const auto &element) { return has_inference_variable(*element); });
     }
 
     static ConstantBindings constant_bindings(
@@ -5856,6 +5919,42 @@ private:
                 checker_.type_table_.records[argument.type_id()], parameters, definition_file) };
         return GenericArgument { substitute_constant(
             argument.constant(), constant_bindings(parameters)) };
+    }
+
+    void bind_constant_arguments(const FuncDecl &function, const Expr &call,
+        const std::unordered_map<SymbolId, GenericArgument> &parameters, std::size_t file,
+        std::size_t offset = 0)
+    {
+        for (std::size_t index = offset;
+            index < function.parameters.size() && index - offset + 1 < call.children.size();
+            ++index) {
+            const auto &parameter = function.parameters[index];
+            const auto symbol = checker_.symbols_.constant_parameters.find(&parameter);
+            if (symbol == checker_.symbols_.constant_parameters.end())
+                continue;
+            const auto &argument = *call.children[index - offset + 1];
+            auto value = checker_.expression_constant(argument);
+            if (!value) {
+                checker_.report(checker_.current_file_,
+                    std::format("argument for const parameter `{}` must be a constant expression",
+                        parameter.name),
+                    argument.span);
+                continue;
+            }
+            const auto target
+                = from_type(checker_.signature_type(parameter.type), parameters, file);
+            *value = checker_.contextualize_constant(
+                std::move(*value), checker_.type_table_.records[target]);
+            if (const auto integer
+                = checker_.constant_integer_type(checker_.type_table_.records[target]);
+                integer && value->integer_type != integer) {
+                *value = ConstantExpression::unary(ScalarOperator::None, std::move(*value));
+                value->kind = ConstantExpression::Kind::Contextual;
+                value->integer_type = integer;
+            }
+            solver_.constants.equate(
+                parameters.at(symbol->second).constant(), *value, origin(argument.span));
+        }
     }
 
     TypeId from_type(const HIRType &type,
@@ -6399,6 +6498,7 @@ private:
                 parameters.emplace(ids[index], variable);
                 variables.push_back(std::move(variable));
             }
+            bind_constant_arguments(function, expression, parameters, found->file_index);
             calls_.emplace(&expression, Call { &function, variables, parameters });
             if (!function.parameters.empty() && function.parameters.back().variadic
                 && checker_.is_tuple_pack_parameter(function.parameters.back())) {
@@ -6526,31 +6626,15 @@ private:
                 const auto method = checker_.methods_.find(
                     { checker_.symbols_.id(found->declaration), callee.value });
                 if (method != checker_.methods_.end()) {
-                    const auto &declaration = *method->second.declaration;
-                    std::unordered_map<SymbolId, GenericArgument> parameters;
-                    for (std::size_t index = 0;
-                        index < std::min(checker_.symbols_.parameters.at(&declaration).size(),
-                            explicit_arguments->size());
-                        ++index)
-                        parameters.emplace(checker_.symbols_.parameters.at(&declaration)[index],
-                            supplied_argument(checker_.symbols_.parameters.at(&declaration)[index],
-                                (*explicit_arguments)[index]));
                     auto owner_type
                         = checker_.builtin_type(found->declaration, found->declaration->name);
                     owner_type.arguments = checker_.generic_arguments_of(*explicit_arguments);
-                    parameters.insert_or_assign(
-                        checker_.symbols_.scopes.at(&declaration).at(self_type_name),
-                        GenericArgument { from_type(owner_type) });
-                    for (std::size_t index = 0;
-                        index < std::min(actuals.size(), declaration.parameters.size()); ++index)
-                        solver_.coerce(actuals[index],
-                            from_type(checker_.type_of(declaration.parameters[index].type),
-                                parameters, method->second.file_index),
-                            origin(expression.span));
-                    solver_.equate(result,
-                        from_type(checker_.function_result_type(declaration), parameters,
-                            method->second.file_index),
-                        origin(expression.span));
+                    methods_.emplace(&expression,
+                        MethodCall { .callee = &callee,
+                            .call_syntax = &callee_syntax,
+                            .actuals = std::move(actuals),
+                            .result = result,
+                            .explicit_target = std::move(owner_type) });
                     return;
                 }
             }
@@ -8014,6 +8098,10 @@ std::vector<TypeChecker::MethodSelection> TypeChecker::method_candidates(
                     type_table_, symbols_.parameters.at(&function), owner.arguments);
                 SemanticMethod signature { function.name, { }, parameter_types(function.parameters),
                     function_result_type(function), { } };
+                const auto &ids = symbols_.parameters.at(&function);
+                for (auto index = function_parameter_offset(function); index < ids.size(); ++index)
+                    signature.generic_parameters.push_back(
+                        symbols_.generic_parameters.at(ids[index]));
                 for (auto &parameter : signature.parameters)
                     parameter.type = substitution.apply(parameter.type);
                 signature.return_type = substitution.apply(function_result_type(function));

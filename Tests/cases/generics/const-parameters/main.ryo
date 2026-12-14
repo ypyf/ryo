@@ -1,0 +1,70 @@
+import "std/testing";
+
+const count(N: usize, S: [N]u8): usize = N;
+func scalar(const n: i32, value: i32) i32 {
+    const twice = n + n;
+    return twice + value;
+}
+func flag(const b: bool) bool { return b; }
+func step(const n: i32) i32 { return scalar(n + 1, 0); }
+func text[N: usize](const fmt: [N]u8) usize {
+    const holes = count(fmt);
+    return N + holes;
+}
+func forward[N: usize](const fmt: [N]u8) usize { return text(fmt); }
+func generic_forward[N: usize, S: [N]u8]() usize { return forward(S); }
+func bytes[N: usize](const fmt: [N]u8) [N]u8 { return fmt; }
+func total(const base: i32, args: ...any) i32 {
+    var sum = base;
+    ...args |arg| { sum += arg; }
+    return sum;
+}
+type Number = i32;
+func alias(const n: Number) i32 { return n; }
+func mixed(value: i32, const n: i32, other: i32, const enabled: bool) i32 {
+    if enabled { return value + n + other; }
+    return value;
+}
+type Counter struct { value: i32 }
+func Counter.add(self: Self, const n: i32) i32 { return self.value + n; }
+func Counter.seed(const n: i32) Self { return Self{value: n}; }
+type Box[T] struct { value: T }
+func Box.make(const n: i32, value: T) Self { return Self{value: value}; }
+func Box.offset(self: *Self, const n: i32) i32 { return n; }
+const outer = i64(5);
+func signature_scope(const outer: i32) typeof(outer) { return i64(outer); }
+
+test "const parameters bind values and materialize only inside instances" {
+    var runtime: i32 = 7;
+    testing.expect_eq(11, scalar(2, runtime));
+    testing.expect_eq(13, scalar(3, runtime));
+    testing.expect_eq(11, scalar(1 + 1, runtime));
+    testing.expect_eq(6, step(2));
+    testing.expect_eq(8, step(3));
+    testing.expect_eq(i64(3), signature_scope(3));
+    testing.expect(flag(true));
+    testing.expect(!flag(false));
+    testing.expect_eq(4, text("aa"));
+    testing.expect_eq(0, text(""));
+    testing.expect_eq(4, text[2]("aa"));
+    testing.expect_eq(4, forward("ab"));
+    testing.expect_eq(4, generic_forward["ab"]());
+    var copy = bytes("ab");
+    testing.expect_eq(98, copy[1]);
+    var other = bytes("xy");
+    testing.expect_eq(121, other[1]);
+    const array = [2]u8{97, 98};
+    var array_copy = bytes(array);
+    testing.expect_eq(97, array_copy[0]);
+    testing.expect_eq(6, total(1, i32(2), i32(3)));
+    testing.expect_eq(2, total(2));
+    testing.expect_eq(3, alias(3));
+    testing.expect_eq(11, scalar(i8(2), runtime));
+    testing.expect_eq(10, mixed(runtime, 1, 2, true));
+    testing.expect_eq(7, mixed(runtime, 1, 2, false));
+    var counter = Counter.seed(3);
+    testing.expect_eq(5, counter.add(2));
+    var box = Box[i32].make(1, runtime);
+    testing.expect_eq(7, box.value);
+    testing.expect_eq(4, box.offset(4));
+}

@@ -1,0 +1,6 @@
+// RUN: run
+
+type Invalid interface { read(const n: i32) i32; }
+func main() {}
+// EXIT: 1
+// STDERR-CONTAINS: "const parameters are not supported in interface or effect operations"

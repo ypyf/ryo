@@ -362,7 +362,7 @@ parameter_list  ::= parameter_list_fixed | parameter_list_variadic
 parameter_list_fixed ::= parameter { "," parameter } [ "," ]
 parameter_list_variadic ::= [ parameter { "," parameter } "," ]
                             variadic_parameter [ "," ]
-parameter       ::= identifier ":" type_expr
+parameter       ::= [ "const" ] identifier ":" type_expr
 variadic_parameter ::= identifier ":" "..." type_expr
 return_type     ::= result_type | "noreturn"
 result_type     ::= named_type | pointer_type | slice_type | array_type | tuple_type | typeof_type
@@ -425,6 +425,10 @@ A direct parameter annotation may name an interface or constraint alias, as in
 `func render(value: Drawable)`. This is shorthand for an anonymous constrained
 type parameter; its inference rules are defined in
 [Generic Parameters](semantic.md#generic-parameters).
+
+A named function parameter may be prefixed with `const`, as in
+`func render[N: usize](const text: [N]u8)`. Its argument is supplied in the
+ordinary call argument list; see [Compile-time value parameters](semantic.md#compile-time-value-parameters).
 
 A function may declare a final heterogeneous variadic parameter as
 `args: ...any`, as in `func count(args: ...any) usize`. Inside the body,

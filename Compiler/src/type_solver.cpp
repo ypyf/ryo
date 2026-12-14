@@ -35,6 +35,10 @@ ConstantExpression TypeSolution::resolve(const ConstantExpression &expression) c
         = [&](ConstantExpression value, const auto &self) -> ConstantExpression {
         if (value.type_operand)
             value.type_operand = resolve(*value.type_operand);
+        if (value.result_type)
+            value.result_type = resolve(*value.result_type);
+        if (value.kind == ConstantExpression::Kind::Aggregate)
+            value.aggregate_type = resolve(value.aggregate_type);
         for (auto &argument : value.argument_types)
             if (argument)
                 argument = resolve(*argument);
@@ -42,6 +46,8 @@ ConstantExpression TypeSolution::resolve(const ConstantExpression &expression) c
             value.left = std::make_shared<const ConstantExpression>(self(*value.left, self));
         if (value.right)
             value.right = std::make_shared<const ConstantExpression>(self(*value.right, self));
+        for (auto &element : value.elements)
+            element = std::make_shared<const ConstantExpression>(self(*element, self));
         return value;
     };
     return TypeSubstitution(*types_, GenericBindings { })

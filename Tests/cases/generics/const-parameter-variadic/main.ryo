@@ -1,0 +1,6 @@
+// RUN: run
+
+func collect(const args: ...i32) {}
+func main() {}
+// EXIT: 1
+// STDERR-CONTAINS: "const parameters cannot be variadic"

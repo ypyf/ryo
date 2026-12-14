@@ -1,0 +1,8 @@
+func only(const n: i32) i32 { return n; }
+test "runtime variables cannot bind const parameters" {
+    var n: i32 = 1;
+    only(n);
+}
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "argument for const parameter `n` must be a constant expression"

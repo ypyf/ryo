@@ -978,6 +978,7 @@ private:
     std::optional<Parameter> parse_parameter()
     {
         const auto start = current();
+        const bool is_const = consume("const");
         auto name = take_name(true);
         if (!name.has_value()) {
             return std::nullopt;
@@ -989,7 +990,8 @@ private:
         if (!type.has_value()) {
             return std::nullopt;
         }
-        return Parameter { std::move(*name), std::move(*type), variadic, span_from(start) };
+        return Parameter { std::move(*name), std::move(*type), variadic, span_from(start),
+            is_const };
     }
 
     std::optional<TypeExpr> parse_named_type()
