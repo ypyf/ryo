@@ -1,0 +1,58 @@
+import "std/testing";
+import "std/hash";
+
+type Drawable interface { draw(self) i32; }
+instance Drawable for i32 {
+    func draw(self: Self) i32 { return self; }
+}
+instance Drawable for bool {
+    func draw(self: Self) i32 { if self { return 10; } return 0; }
+}
+type Bound = Drawable;
+type BoundAgain = Bound;
+func render(value: Drawable) i32 { return value.draw(); }
+func pair(a: Drawable, b: Bound) i32 { return a.draw() + b.draw(); }
+func relay[T: Drawable](value: T) i32 { return render(value); }
+func total(values: ...Drawable) i32 {
+    var result: i32 = 0;
+    ...values |value| { result += value.draw(); }
+    return result;
+}
+func prefixed[T](prefix: T, value: Bound) T {
+    testing.expect_eq(3, value.draw());
+    return prefix;
+}
+type ReadAs[R] interface { read(self) R; }
+instance ReadAs[i32] for bool {
+    func read(self: Self) i32 { if self { return 1; } return 0; }
+}
+func read[R](value: ReadAs[R]) R { return value.read(); }
+type ReadBound[R] = ReadAs[R];
+func read_alias[R](value: ReadBound[R]) R { return value.read(); }
+func total_alias(values: ...BoundAgain) i32 {
+    var result: i32 = 0;
+    ...values |value| { result += value.draw(); }
+    return result;
+}
+func mixed(head: Drawable, tail: ...any) i32 { return head.draw(); }
+func homogeneous[T](head: Drawable, tail: ...T) T { return tail[0]; }
+func accepts_hash(value: hash.Hash) bool { return true; }
+
+test "interface parameter annotations introduce independent inferred types" {
+    var n: i32 = 3;
+    testing.expect_eq(3, render(n));
+    testing.expect_eq(10, render(true));
+    testing.expect_eq(13, pair(n, true));
+    testing.expect_eq(3, relay(n));
+    testing.expect_eq(13, total(n, true));
+    testing.expect_eq(0, total());
+    testing.expect_eq(7, prefixed[i32](7, n));
+    testing.expect_eq(1, read(true));
+    testing.expect_eq(1, read[i32](true));
+    testing.expect_eq(1, read_alias(true));
+    testing.expect_eq(13, total_alias(n, true));
+    testing.expect_eq(0, total_alias());
+    testing.expect_eq(3, mixed(n, true, "hello"));
+    testing.expect_eq(7, homogeneous[i32](n, 7, 8));
+    testing.expect(accepts_hash(n));
+}

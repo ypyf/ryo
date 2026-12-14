@@ -81,7 +81,7 @@ std::optional<std::vector<GenericArgument>> TypeChecker::normalize_function_gene
     if (arguments.empty())
         return arguments;
     const auto &ids = symbols_.parameters.at(&function);
-    const auto offset = ids.size() - function.generic_parameters.size();
+    const auto offset = function_parameter_offset(function);
     const auto count = function.generic_parameters.size()
         - (!function.generic_parameters.empty() && function.generic_parameters.back() == "$args");
     return normalize_fixed_generic_arguments(std::span { ids }.subspan(offset, count), arguments,

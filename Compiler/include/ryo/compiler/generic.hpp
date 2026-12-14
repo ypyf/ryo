@@ -38,6 +38,7 @@ struct GenericParameter {
     SymbolId symbol = 0;
     std::optional<TypeId> constraint;
     bool variadic = false;
+    bool implicit = false;
 };
 
 struct GenericBindings {

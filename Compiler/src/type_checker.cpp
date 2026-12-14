@@ -1677,7 +1677,7 @@ HIRType TypeChecker::parameter_value_type(const Parameter &parameter, const Func
 {
     auto type = type_table_.intern(type_of(parameter.type));
     if (parameter.variadic && variadic_arity_
-        && (function == nullptr || !is_tuple_pack_parameter(*function, parameter))) {
+        && (function == nullptr || !is_tuple_pack_parameter(parameter))) {
         HIRType tuple;
         tuple.kind = HIRType::Kind::Tuple;
         tuple.arguments.assign(*variadic_arity_, GenericArgument { type });
@@ -1687,19 +1687,11 @@ HIRType TypeChecker::parameter_value_type(const Parameter &parameter, const Func
     return type_table_.records[type];
 }
 
-bool TypeChecker::is_tuple_pack_parameter(
-    const FuncDecl &function, const Parameter &parameter) const
+bool TypeChecker::is_tuple_pack_parameter(const Parameter &parameter) const
 {
-    if (!parameter.variadic || parameter.type.kind != TypeExpr::Kind::Named
-        || parameter.type.qualifier)
+    if (!parameter.variadic)
         return false;
-    const auto scope = symbols_.scopes.find(&function);
-    if (scope == symbols_.scopes.end())
-        return false;
-    const auto binding = scope->second.find(parameter.type.name);
-    if (binding == scope->second.end())
-        return false;
-    const auto generic = symbols_.generic_parameters.find(binding->second);
+    const auto generic = symbols_.generic_parameters.find(signature_type(parameter.type).parameter);
     return generic != symbols_.generic_parameters.end() && generic->second.variadic;
 }
 
@@ -1744,6 +1736,14 @@ std::vector<std::string> TypeChecker::function_type_parameter_names(const FuncDe
             result.push_back(name->first);
     }
     return result;
+}
+
+std::size_t TypeChecker::function_parameter_offset(const FuncDecl &function) const
+{
+    const auto &ids = symbols_.parameters.at(&function);
+    return ids.size() - function.generic_parameters.size()
+        - std::ranges::count_if(
+            ids, [&](SymbolId id) { return symbols_.generic_parameters.at(id).implicit; });
 }
 
 void TypeChecker::bind_type_syntax()
@@ -2449,6 +2449,38 @@ void TypeChecker::bind_type_syntax()
             type_table_.define(std::move(type));
         }
     }
+    // Resolve aliases before interpreting direct interface annotations as constraints.
+    for (const auto &file : files_) {
+        for (const auto &top : file.declarations) {
+            const auto *function = std::get_if<FuncDecl>(&top.value);
+            if (!function)
+                continue;
+            for (const auto &parameter : function->parameters) {
+                const auto constraint = resolve_alias(type_of(parameter.type));
+                const auto *declaration = declaration_for(constraint);
+                if (!declaration || declaration->kind != TypeDecl::Kind::Interface)
+                    continue;
+                validate_type(type_of(parameter.type), file.file_index,
+                    function_type_parameter_names(*function), true);
+                GenericParameter generic;
+                generic.symbol = symbols_.next++;
+                generic.constraint = type_table_.intern(constraint);
+                generic.variadic = parameter.variadic;
+                generic.implicit = true;
+                symbols_.generic_parameters.emplace(generic.symbol, generic);
+                symbols_.parameters.at(function).push_back(generic.symbol);
+                const auto name = std::format("$parameter{}", generic.symbol);
+                symbols_.scopes.at(function).emplace(name, generic.symbol);
+                HIRType type;
+                type.parameter = generic.symbol;
+                type.name = name;
+                type.span = parameter.type.span;
+                facts_.checked_type_expressions.insert_or_assign(
+                    &parameter.type, type_table_.intern(std::move(type)));
+                parameter_value_type(parameter, function);
+            }
+        }
+    }
 }
 
 HIRValueCategory TypeChecker::classify_expression_category(
@@ -2957,12 +2989,12 @@ void TypeChecker::validate_effect_implementations()
                 continue;
             }
             const auto &function = *found->second.declaration;
-            bool valid = function.parameters.size() == operation.parameters.size() + 1
-                && function.generic_parameters.size() == operation.generic_parameters.size();
             GenericBindings alpha;
             const auto &function_ids = symbols_.parameters.at(&function);
-            const auto offset = function_ids.size() - function.generic_parameters.size();
+            const auto offset = function_parameter_offset(function);
             const auto &operation_ids = symbols_.parameters.at(&operation);
+            bool valid = function.parameters.size() == operation.parameters.size() + 1
+                && function_ids.size() - offset == operation_ids.size();
             for (std::size_t p = 0; valid && p < operation_ids.size(); ++p) {
                 const auto &actual = symbols_.generic_parameters.at(function_ids[offset + p]);
                 const auto &required = symbols_.generic_parameters.at(operation_ids[p]);
@@ -3684,7 +3716,7 @@ void TypeChecker::validate_func_decl(const FuncDecl &function, std::size_t file_
         report(file_index, "duplicate function type parameter", function.span);
     if (function.generic_parameter_packs.size() != function.generic_parameters.size())
         report(file_index, "function type parameter metadata is inconsistent", function.span);
-    if (std::ranges::contains(function.generic_parameter_packs, true)
+    if ((!function.parameters.empty() && is_tuple_pack_parameter(function.parameters.back()))
         && (function.is_control || function.method_owner || function.effect_owner))
         report(file_index, "variadic generic parameters are supported only on top-level functions",
             function.span);
@@ -4335,7 +4367,8 @@ void TypeChecker::validate_effect_contracts()
         for (const auto &top : files_[file_index].declarations) {
             const auto *function = std::get_if<FuncDecl>(&top.value);
             if (function == nullptr || function->is_control
-                || std::ranges::contains(function->generic_parameter_packs, true))
+                || (!function->parameters.empty()
+                    && is_tuple_pack_parameter(function->parameters.back())))
                 continue;
             const auto effects = checked_effect_bound(*function, direct_effects_[function], true);
             if (!function->uses.has_value()) {
@@ -4365,7 +4398,7 @@ void TypeChecker::validate_effect_contracts()
                 continue;
             const auto &function = *source->second.declaration;
             const auto &function_ids = symbols_.parameters.at(&function);
-            const auto offset = function_ids.size() - function.generic_parameters.size();
+            const auto offset = function_parameter_offset(function);
             GenericBindings alpha;
             for (std::size_t parameter = 0;
                 parameter < requirements[index].generic_parameters.size(); ++parameter) {
@@ -5495,7 +5528,7 @@ public:
                         const auto &function = *method.selection->function.declaration;
                         const auto &ids = checker_.symbols_.parameters.at(&function);
                         const auto function_generic_offset
-                            = ids.size() - function.generic_parameters.size();
+                            = checker_.function_parameter_offset(function);
                         std::unordered_map<SymbolId, GenericArgument> function_parameters;
                         for (std::size_t index = 0; index < method.selection->arguments.size();
                             ++index)
@@ -5541,10 +5574,11 @@ public:
             for (const auto &[call, entry] : calls_) {
                 if (!entry.function)
                     continue;
-                for (std::size_t index = 0; index < entry.function->parameter_constraints.size();
-                    ++index) {
-                    if (!entry.function->parameter_constraints[index].has_value()
-                        || expanded[call].contains(index))
+                const auto &ids = checker_.symbols_.parameters.at(entry.function);
+                for (std::size_t index = 0; index < ids.size(); ++index) {
+                    const auto &parameter = checker_.symbols_.generic_parameters.at(ids[index]);
+                    if (!parameter.constraint || parameter.kind != GenericParameter::Kind::Type
+                        || parameter.variadic || expanded[call].contains(index))
                         continue;
                     const auto *term = std::get_if<TypeId>(&entry.parameters[index].value);
                     if (term == nullptr)
@@ -5554,8 +5588,8 @@ public:
                         continue;
                     expanded[call].insert(index);
                     added |= collect_interface_arguments(*subject,
-                        checker_.type_of(*entry.function->parameter_constraints[index]),
-                        entry.arguments, origin(call->span));
+                        checker_.type_table_.records[*parameter.constraint], entry.arguments,
+                        origin(call->span));
                 }
             }
             if (!added)
@@ -6366,10 +6400,8 @@ private:
                 variables.push_back(std::move(variable));
             }
             calls_.emplace(&expression, Call { &function, variables, parameters });
-            const auto pack = std::ranges::find(function.generic_parameter_packs, true);
-            if (pack != function.generic_parameter_packs.end() && !function.parameters.empty()
-                && function.parameters.back().variadic
-                && checker_.is_tuple_pack_parameter(function, function.parameters.back())) {
+            if (!function.parameters.empty() && function.parameters.back().variadic
+                && checker_.is_tuple_pack_parameter(function.parameters.back())) {
                 const auto fixed_count = function.parameters.size() - 1;
                 for (std::size_t index = 0; index < std::min(actuals.size(), fixed_count); ++index)
                     solver_.coerce(actuals[index],
@@ -6384,10 +6416,8 @@ private:
                 tuple.kind = HIRType::Kind::Tuple;
                 tuple.arguments = std::move(tuple_arguments);
                 const auto tuple_type = checker_.type_table_.intern(std::move(tuple));
-                const auto pack_index
-                    = static_cast<std::size_t>(pack - function.generic_parameter_packs.begin());
-                const auto generic_offset = ids.size() - function.generic_parameters.size();
-                const auto generic_id = ids[generic_offset + pack_index];
+                const auto generic_id
+                    = checker_.signature_type(function.parameters.back().type).parameter;
                 solver_.equate(std::get<TypeId>(parameters.at(generic_id).value), tuple_type,
                     origin(expression.span));
             } else {
@@ -6542,7 +6572,8 @@ private:
     void apply_function_constraints(const FuncDecl &function,
         const std::unordered_map<SymbolId, GenericArgument> &parameters, std::size_t)
     {
-        if (std::ranges::contains(function.generic_parameter_packs, true))
+        if (!function.parameters.empty()
+            && checker_.is_tuple_pack_parameter(function.parameters.back()))
             return;
         GenericBindings bindings;
         for (const auto &[parameter, argument] : parameters)
@@ -7075,7 +7106,7 @@ std::tuple<CheckedEffectDispatch, std::vector<HIRType>, bool> TypeChecker::check
         effect_arguments_.bind(implementation.parameters[i].symbol, selection.arguments[i]);
     const auto &member_ids = symbols_.parameters.at(&function);
     const auto &operation_ids = symbols_.parameters.at(&operation);
-    const auto member_offset = member_ids.size() - function.generic_parameters.size();
+    const auto member_offset = function_parameter_offset(function);
     for (std::size_t i = 0; i < operation_ids.size(); ++i) {
         const auto &parameter = symbols_.generic_parameters.at(member_ids[member_offset + i]);
         active_generic_parameters_.push_back(parameter);
@@ -7359,8 +7390,7 @@ void TypeChecker::check_handler_dispatches()
                 }
                 dispatch.generic_parameters = selection.owner->parameters;
                 const auto &member_ids = symbols_.parameters.at(member.declaration);
-                const auto offset
-                    = member_ids.size() - member.declaration->generic_parameters.size();
+                const auto offset = function_parameter_offset(*member.declaration);
                 for (std::size_t p = offset; p < member_ids.size(); ++p) {
                     auto parameter = symbols_.generic_parameters.at(member_ids[p]);
                     dispatch.generic_parameters.push_back(parameter);
@@ -7885,10 +7915,10 @@ void TypeChecker::validate_instances()
             const auto &function = *function_sources_.at(instance.methods[index]).declaration;
             const auto &required = requirements[index];
             const auto &function_ids = symbols_.parameters.at(&function);
-            const auto method_parameter_offset
-                = function_ids.size() - function.generic_parameters.size();
+            const auto method_parameter_offset = function_parameter_offset(function);
             bool valid = function.parameters.size() == required.parameters.size()
-                && function.generic_parameters.size() == required.generic_parameters.size();
+                && function_ids.size() - method_parameter_offset
+                    == required.generic_parameters.size();
             GenericBindings alpha;
             for (std::size_t p = 0; valid && p < required.generic_parameters.size(); ++p) {
                 const auto implementation
@@ -8211,7 +8241,7 @@ std::optional<HIRType> TypeChecker::check_method_call(const Expr &call, const Ex
             const auto &function = *found->second.declaration;
             const auto &ids = symbols_.parameters.at(&function);
             GenericBindings bindings;
-            const auto offset = ids.size() - function.generic_parameters.size();
+            const auto offset = function_parameter_offset(function);
             for (std::size_t i = 0; i < method_arguments.size(); ++i)
                 bindings.bind(ids[offset + i], method_arguments[i]);
             TypeSolver solver(type_table_);
@@ -9507,7 +9537,7 @@ std::optional<HIRType> TypeChecker::check_function_call(const Expr &call, const 
             bound = bind_self(bound, owner);
         }
         parameter_types.push_back(
-            { std::move(bound), parameter.variadic, is_tuple_pack_parameter(function, parameter) });
+            { std::move(bound), parameter.variadic, is_tuple_pack_parameter(parameter) });
     }
     check_call_arguments(
         call, arguments, parameter_types, function.c_variadic, std::move(implicit_first));

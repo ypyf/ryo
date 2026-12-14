@@ -1,0 +1,10 @@
+type Drawable interface { draw(self) i32; }
+instance Drawable for i32 {
+    func draw(self: Self) i32 { return self; }
+}
+func render(values: ...Drawable) {}
+test "each interface variadic element requires an instance" { render(i32(1), true); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "does not satisfy its interface constraint"

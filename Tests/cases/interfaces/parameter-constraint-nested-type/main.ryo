@@ -1,0 +1,7 @@
+type Drawable interface { draw(self) i32; }
+func render(values: []Drawable) {}
+test "nested parameter types do not introduce anonymous constraints" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "interface name may only be used in a constraint or embedding"

@@ -2,7 +2,9 @@
 
 This document defines interface declarations, interface instances, method sets,
 interface embedding, and static interface constraints. Interfaces are
-compile-time constraints; an interface name is not a value type.
+compile-time constraints; an interface name is not a value type. Direct function
+parameter annotations may use interfaces as anonymous generic constraints; see
+[Generic Parameters](semantic.md#generic-parameters).
 
 ## 1. Interface Declarations
 
@@ -80,8 +82,10 @@ A method's generic parameter list is independent of the enclosing interface's
 parameter list. Its type, integer-constant, and Boolean-constant parameters are
 in scope throughout that method's constraints, parameter types, and result
 type. Interface-instance implementations declare the corresponding method
-parameters after the implementation method name. The implementation and
-interface lists must have the same length and parameter kinds. Their names may
+parameters explicitly or use anonymous parameter constraints. For signature
+matching, anonymous parameters follow the explicitly declared parameters in
+parameter order. The resulting implementation and interface lists must have
+the same length and parameter kinds. Their names may
 differ; constraints and signatures must agree after positional alpha-renaming,
 interface-argument substitution, and binding `Self` to the instance target.
 
@@ -154,7 +158,7 @@ Effect operations use ordinary explicitly typed parameters; the interface-only
 `self` forms do not apply to them. Their handler matching rules are defined in
 [Effect System](effect-system.md).
 
-All type parameter names in an interface, function, or parameterized alias are bound before their constraints are resolved. A constraint may refer to any parameter in the same list, including itself, as in `T: Equal[T]`. Constraint checking records each active `(type, constraint)` obligation. Re-encountering the same active obligation does not recursively expand it; the required explicit interface instance is still checked. A distinct unresolved constraint cycle is a compile-time error. An interface name is used as a compile-time constraint. An interface name may appear as an embedded interface name or as the target of a type alias. A type alias whose target is an interface declaration, an interface instantiation, or another constraint alias remains a constraint alias and cannot be used as a value type, field type, parameter type, result type, or type argument.
+All type parameter names in an interface, function, or parameterized alias are bound before their constraints are resolved. A constraint may refer to any parameter in the same list, including itself, as in `T: Equal[T]`. Constraint checking records each active `(type, constraint)` obligation. Re-encountering the same active obligation does not recursively expand it; the required explicit interface instance is still checked. A distinct unresolved constraint cycle is a compile-time error. An interface name is used as a compile-time constraint. An interface name may appear as an embedded interface name or as the target of a type alias. A type alias whose target is an interface declaration, an interface instantiation, or another constraint alias remains a constraint alias. It may appear as a direct function parameter annotation under the anonymous constraint shorthand, but cannot be used as a stored value type, field type, result type, or type argument.
 
 F-bounded constraints are permitted. A self-reference such as `T: Equal[T]` is valid because `Equal` has no parameter constraint that recursively requires `T: Equal[T]`. The compiler resolves constraints with a finite obligation worklist:
 
@@ -450,7 +454,8 @@ during concrete preparation; see
   interface artifact after concrete MIR instantiation.
 - Generic interface calls use the statically selected method for each concrete
   MIR instance.
-- Interface names may appear in constraints, embeddings, aliases, instance
+- Interface names may appear in constraints, direct function parameter annotations,
+  embeddings, aliases, instance
   declarations, and explicit instance-owner selectors. They are not value types.
 - Parameterized interfaces are instantiated before their explicit instance is validated.
 - Parameterized interface names and parameterized constraint aliases are not value types or type arguments.

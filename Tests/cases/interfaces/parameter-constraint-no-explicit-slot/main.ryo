@@ -1,0 +1,10 @@
+type Drawable interface { draw(self) i32; }
+instance Drawable for i32 {
+    func draw(self: Self) i32 { return self; }
+}
+func render(value: Drawable) i32 { return value.draw(); }
+test "anonymous parameters have no explicit generic argument slot" { render[i32](i32(1)); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "wrong number of function type arguments"
