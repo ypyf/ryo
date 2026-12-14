@@ -387,6 +387,8 @@ private:
         const std::unordered_map<std::string, SymbolId> &parameters);
     HIRType resolve_typeof_expression(const Expr &expression, std::size_t file,
         const std::unordered_map<std::string, SymbolId> &parameters);
+    [[nodiscard]] bool is_typeof_type_operand(const TypeExpr &syntax, std::size_t file,
+        const std::unordered_map<std::string, SymbolId> &parameters) const;
     GenericArgument resolve_generic_syntax(const GenericArgumentSyntax &syntax, std::size_t file,
         const std::unordered_map<std::string, SymbolId> &parameters);
     HIRType type_of(const TypeExpr &syntax) const;
