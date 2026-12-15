@@ -182,7 +182,6 @@ struct ResolvedHandlerSelection {
         TypeId receiver_type = 0;
     };
     TypeId effect = 0;
-    std::size_t entry = 0;
     std::vector<Operation> operations;
 };
 
@@ -209,7 +208,7 @@ struct HIRExpression {
     std::optional<NodeId> left;
     std::optional<NodeId> right;
     std::vector<HIRArgument> arguments;
-    std::vector<NodeId> handler_entries;
+    std::optional<NodeId> handler_entry;
     std::vector<HandlerBinding> handler_bindings;
     std::vector<NodeId> body;
     std::vector<GenericArgument> effect_operation_arguments;
@@ -269,13 +268,9 @@ struct HIRFunction {
     std::vector<TypeId> effect_bounds;
     std::vector<NodeId> body;
     bool is_private = false;
-    bool is_handler = false;
-    bool is_entry = false;
-    bool is_initializer = false;
-    bool is_test_body = false;
-    bool is_test_entry = false;
-    bool is_test_failure_handler = false;
-    std::string test_name;
+    FunctionRole role = FunctionRole::Ordinary;
+    std::optional<TestOrigin> test_origin;
+    std::optional<TestOrigin> failure_origin;
     std::optional<std::string> external_symbol;
     std::optional<std::string> export_symbol;
     bool external_c_abi = false;
@@ -527,26 +522,25 @@ struct MirScope {
 struct MirCleanup {
     SlotId pending = 0;
     ScopeId scope = 0;
-    std::vector<NodeId> handlers;
+    std::vector<NodeId> handler_scopes;
+    bool panic = false;
+    MirInstruction call;
+    std::vector<SlotId> arguments;
 };
 
 struct MirFunction {
     FunctionId id = 0;
     DeclarationId declaration = 0;
     std::string name;
-    bool has_receiver = false;
-    bool is_handler = false;
-    bool is_entry = false;
-    bool is_initializer = false;
-    bool is_test_body = false;
-    bool is_test_entry = false;
-    bool is_test_failure_handler = false;
-    std::string test_name;
+    FunctionRole role = FunctionRole::Ordinary;
+    std::optional<TestOrigin> test_origin;
+    std::optional<TestOrigin> failure_origin;
     std::optional<std::string> external_symbol;
     std::optional<std::string> export_symbol;
     bool external_c_abi = false;
     bool c_variadic = false;
     bool has_continuation = false;
+    bool requires_effect_context = false;
     std::vector<GenericParameter> generic_parameters;
     TypeConstraints type_constraints;
     ConstantConstraints constant_constraints;
@@ -632,8 +626,8 @@ struct VariadicEffect {
 using VariadicEffects = std::set<VariadicEffect>;
 
 struct CheckedHandlerScope {
-    std::vector<bool> addressed_entries;
-    std::vector<bool> read_only_entries;
+    bool addressed_entry = false;
+    bool read_only_entry = false;
     std::vector<ResolvedHandlerSelection> bindings;
 };
 
@@ -647,7 +641,15 @@ struct CheckedFunctionInstanceCall {
     std::vector<GenericArgument> arguments;
 };
 
+struct InferredEffectBounds {
+    std::vector<TypeId> uses;
+
+    [[nodiscard]] bool empty() const { return uses.empty(); }
+    auto operator==(const InferredEffectBounds &) const -> bool = default;
+};
+
 struct CheckedExpressions;
+struct CheckedCatchScope;
 
 struct CheckedCompileTimeExpansionIteration {
     TypeId item_type = 0;
@@ -676,11 +678,47 @@ struct CheckedExpressions {
     std::unordered_map<const Parameter *, TypeId> parameter_value_types;
     std::unordered_map<const Expr *, CheckedVariadicCall> variadic_calls;
     std::unordered_map<const Expr *, CheckedFunctionInstanceCall> function_instances;
-    std::unordered_map<const FuncDecl *, std::vector<TypeId>> inferred_function_effect_bounds;
+    std::unordered_map<const FuncDecl *, InferredEffectBounds> inferred_function_effect_bounds;
     std::unordered_map<const Expr *, HIRValueCategory> expression_categories;
     std::unordered_map<const Expr *, std::shared_ptr<CheckedHandlerScope>> handler_selections;
+    std::unordered_map<const Expr *, std::shared_ptr<CheckedCatchScope>> catch_scopes;
     std::unordered_map<const Stmt *, std::vector<CheckedCompileTimeExpansionIteration>>
         compile_time_expansions;
+};
+
+struct CheckedCatchDispatch {
+    TypeId effect_type = 0;
+    std::string operation;
+    std::vector<GenericArgument> operation_arguments;
+    std::vector<std::string> parameter_names;
+    std::vector<TypeId> parameter_types;
+    std::vector<GenericParameter> generic_parameters;
+    TypeConstraints type_constraints;
+    ConstantConstraints constant_constraints;
+    TypeId result = 0;
+    std::size_t file_index = 0;
+    std::optional<TestOrigin> failure_origin;
+    const CatchClause *clause = nullptr;
+    std::shared_ptr<CheckedExpressions> body;
+};
+
+struct CheckedCatchBinding {
+    TypeId effect_type = 0;
+    std::string operation;
+    std::size_t dispatch = 0;
+    std::vector<GenericArgument> operation_arguments;
+};
+
+struct CheckedCatchScope {
+    std::vector<CheckedCatchBinding> bindings;
+    const CatchClause *wildcard_clause = nullptr;
+    std::shared_ptr<CheckedExpressions> wildcard_body;
+    std::vector<GenericParameter> generic_parameters;
+    TypeConstraints type_constraints;
+    ConstantConstraints constant_constraints;
+    TypeId result = 0;
+    std::size_t file_index = 0;
+    std::optional<TestOrigin> failure_origin;
 };
 
 struct CheckedEffectDispatch {
@@ -711,6 +749,7 @@ struct CheckedFunctionInstance {
 [[nodiscard]] HIRProgram make_hir_program(HIRTypeTable types, const std::vector<SourceFile> &files,
     const CheckedExpressions &facts, const SourceBindings &symbols,
     const std::vector<CheckedEffectDispatch> &dispatches,
+    const std::vector<CheckedCatchDispatch> &catch_dispatches,
     const std::vector<CheckedFunctionInstance> &instances,
     const std::unordered_map<const FuncDecl *, TypeConstraints> &type_constraints,
     const std::unordered_map<const FuncDecl *, ConstantConstraints> &constant_constraints,

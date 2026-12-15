@@ -22,7 +22,7 @@ test "abandonment cleanup retains copied arguments until invocation" {
     storage := [1]i64{0};
     original := make(&scalar, &storage);
     output := i64(0);
-    result := abandoned(original, &output) with Stopper{};
+    result := abandoned(original, &output) |> Stopper{};
     testing.expect_eq(7, result);
     testing.expect_eq(1, output);
     testing.expect_eq(1, original.items[0]);

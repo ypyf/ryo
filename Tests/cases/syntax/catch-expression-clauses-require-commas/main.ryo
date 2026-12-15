@@ -1,0 +1,10 @@
+func main() {
+    0 catch {
+        First.operation(_) => ()
+        _ => ()
+    };
+}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "expected `,` between catch clauses"

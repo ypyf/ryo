@@ -12,7 +12,7 @@ effect Ask for Answer {
 func ask() i64 uses [Ask] { return Ask.value(); }
 
 test "control bodies cannot exceed their declared effect bound" {
-    ask() with Answer{};
+    ask() |> Answer{};
 }
 
 // RUN: test

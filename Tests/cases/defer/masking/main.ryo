@@ -15,7 +15,7 @@ effect Log for Inner {
 }
 func main() {
     {
-        { Log.write(10); } with Inner{};
+        { Log.write(10); } |> Inner{};
         print(30);
-    } with Outer{};
+    } |> Outer{};
 }

@@ -95,13 +95,13 @@ test "readonly receivers work in ordinary and control dispatch" {
     number := 1;
     cell := Cell{value: 42, pointer: &number, items: nil, array: [2]i32{0, 0}};
     var readonly: *const Cell = &cell;
-    testing.expect_eq(42, Get.value() with cell);
-    testing.expect_eq(42, Get.value() with &cell);
-    testing.expect_eq(42, Get.value() with readonly);
-    testing.expect_eq(42, Get.value() with *readonly);
-    testing.expect_eq(43, Adjust.value() with cell);
-    testing.expect_eq(43, Adjust.value() with readonly);
-    testing.expect_eq(43, Adjust.value() with *readonly);
+    testing.expect_eq(42, Get.value() |> cell);
+    testing.expect_eq(42, Get.value() |> &cell);
+    testing.expect_eq(42, Get.value() |> readonly);
+    testing.expect_eq(42, Get.value() |> *readonly);
+    testing.expect_eq(43, Adjust.value() |> cell);
+    testing.expect_eq(43, Adjust.value() |> readonly);
+    testing.expect_eq(43, Adjust.value() |> *readonly);
 }
 
 type Inspect interface { get(self: *const Self) i32; }
@@ -121,8 +121,8 @@ test "qualified receivers preserve interface evidence and mixed handler captures
     var readonly: *const Mark = &mark;
     testing.expect_eq(41, inspect(&mark));
     testing.expect_eq(41, inspect(readonly));
-    testing.expect_eq(82, { PairRead.copied() + PairRead.referenced(); } with mark);
-    testing.expect_eq(82, { PairRead.copied() + PairRead.referenced(); } with *readonly);
+    testing.expect_eq(82, { PairRead.copied() + PairRead.referenced(); } |> mark);
+    testing.expect_eq(82, { PairRead.copied() + PairRead.referenced(); } |> *readonly);
     cast := ptr_cast[*const Mark](&mark);
     testing.expect(cast == readonly);
     var pointers: []*Mark = &[_]*Mark{&mark};

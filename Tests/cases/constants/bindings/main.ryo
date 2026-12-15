@@ -1,4 +1,5 @@
 import "std/testing";
+import "std/effects";
 
 const later = first + 1;
 const first = 100;
@@ -108,12 +109,12 @@ effect Read for Adjust {
     }
 }
 test "const bindings in handler dispatch bodies" {
-    testing.expect_eq(100, Read.number() with Base{});
-    testing.expect_eq(101, (Read.number() with Adjust{}) with Base{});
-    testing.expect_eq(102, ((Read.number() with Adjust{}) with Adjust{}) with Base{});
+    testing.expect_eq(100, Read.number() |> Base{});
+    testing.expect_eq(101, (Read.number() |> Adjust{}) |> Base{});
+    testing.expect_eq(102, ((Read.number() |> Adjust{}) |> Adjust{}) |> Base{});
 }
 
-func expect_bytes(expected: []const u8, actual: []const u8) uses [testing.Failure] {
+func expect_bytes(expected: []const u8, actual: []const u8) uses [effects.Failure[()]] {
     testing.expect_eq(expected.len, actual.len);
     var index: usize = 0;
     while index < expected.len {

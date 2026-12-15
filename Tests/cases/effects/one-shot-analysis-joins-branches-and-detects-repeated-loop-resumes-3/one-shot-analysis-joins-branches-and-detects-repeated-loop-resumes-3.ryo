@@ -9,7 +9,7 @@ effect Ask for Answer {
     }
 }
 func read() i64 uses [Ask] { return Ask.value() ;}
-test "one shot analysis joins branches and detects repeated loop resumes 3" { print(read() with Answer{}); }
+test "one shot analysis joins branches and detects repeated loop resumes 3" { print(read() |> Answer{}); }
 
 // RUN: test
 // EXIT: 1

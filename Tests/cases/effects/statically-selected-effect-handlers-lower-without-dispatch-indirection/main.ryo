@@ -8,7 +8,7 @@ effect Ask for Answer {
 }
 
 test "statically selected effect handlers lower without dispatch indirection" {
-    value := Ask.value() with Answer{number: 7};
+    value := Ask.value() |> Answer{number: 7};
 }
 
 // RUN: test --emit=llvm-ir

@@ -20,6 +20,6 @@ func work() i64 uses [Ask] {
     return value;
 }
 func main() {
-    value := work() with Provider{};
+    value := work() |> Provider{};
     print(6);
 }

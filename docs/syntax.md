@@ -109,8 +109,8 @@ Comments use `//` or `/* ... */`; block comments do not nest.
 Reserved keywords are:
 
 ```text
-import as from private type struct enum interface instance for effect func if else while break continue switch case test
-return var true false nil mut const control with resume uses Self extern defer noreturn void unknown is
+import as from private type struct enum interface instance for effect error func if else while break continue switch case test catch
+return var true false nil mut const control resume uses Self extern defer noreturn void unknown is
 ```
 
 `export` is a contextual declaration marker, not a reserved lexer keyword.
@@ -118,7 +118,7 @@ return var true false nil mut const control with resume uses Self extern defer n
 marks an incomplete nominal type declaration and is not a type expression. The string
 following `extern` or `export` must decode to `"C"`.
 
-`&`, `*`, `:=`, `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `+`, `-`, `!`, `~`, `/`, `%`, `<<`, `>>`, `|`, `^`, `:`, `.`, `..`, `...`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
+`&`, `*`, `:=`, `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `|>`, `+`, `-`, `!`, `~`, `/`, `%`, `<<`, `>>`, `|`, `^`, `:`, `.`, `..`, `...`, `,`, `;`, `(`, `)`, `{`, `}`, `[`, and `]` are operators or delimiters.
 
 The lexer recognizes `;` as an explicit semicolon token. Line breaks are
 whitespace and never create tokens or terminate productions. The lexer never
@@ -252,10 +252,10 @@ c_record_decl   ::= "type" identifier "extern" '"C"' "struct"
 unknown_decl     ::= "type" identifier "unknown" ";"
 type_params     ::= "[" type_parameter { "," type_parameter } "]"
 type_parameter  ::= identifier [ ":" constraint ]
-constraint      ::= qualified_name [ "[" type_arg_list "]" ]
+constraint      ::= "effects" | qualified_name [ "[" type_arg_list "]" ]
 interface_spec  ::= method_spec | embedded_interface
 method_spec     ::= identifier [ type_params ] "(" [ interface_parameter_list ] ")"
-                    [ return_type ] [ "uses" effect_set ] ";"
+                    [ return_type ] [ "uses" effect_set ]  ";"
 interface_parameter_list ::= interface_self_parameter [ "," [ parameter_list ] ]
                            | parameter_list
 interface_self_parameter ::= "self" | "*" [ "const" ] "self"
@@ -336,9 +336,9 @@ type Ask effect {
 
 ```ebnf
 function_decl   ::= "func" identifier [ function_type_params ] "(" [ parameter_list ] ")"
-                    [ return_type ] [ "uses" effect_set ] block
+                    [ return_type ] [ "uses" effect_set ]  block
 extern_func_decl ::= "extern" "func" identifier "(" [ parameter_list ] ")"
-                     [ return_type ] [ "uses" effect_set ] [ "as" string ] ";"
+                     [ return_type ] [ "uses" effect_set ]  [ "as" string ] ";"
                    | "extern" '"C"' "func" identifier "(" [ c_parameter_list ] ")"
                      [ return_type ] [ "as" string ] ";"
 c_parameter_list ::= parameter_list_fixed | parameter { "," parameter } "," "..."
@@ -346,18 +346,19 @@ c_export_decl    ::= "export" '"C"' "func" identifier "(" [ parameter_list_fixed
                      [ return_type ] [ "as" string ] block
 method_decl     ::= "func" method_owner "." identifier
                     "(" [ parameter_list ] ")" [ return_type ]
-                    [ "uses" effect_set ] block
+                    [ "uses" effect_set ]  block
 method_owner    ::= identifier
 instance_decl   ::= "instance" [ type_params ] named_type "for" type_expr
                     "{" { instance_method } "}"
 instance_method ::= [ "private" ] "func" identifier [ type_params ]
                     "(" [ parameter_list ] ")" [ return_type ]
-                    [ "uses" effect_set ] block
+                    [ "uses" effect_set ]  block
 effect_impl_decl ::= "effect" named_type "for" named_type
                      "{" effect_impl_member { effect_impl_member } "}"
 effect_impl_member ::= function_decl | control_decl
 control_decl    ::= "control" identifier [ type_params ]
-                    "(" [ parameter_list ] ")" [ "uses" effect_set ] block
+                    "(" [ parameter_list ] ")" [ "uses" effect_set ]
+                     block
 parameter_list  ::= parameter_list_fixed | parameter_list_variadic
 parameter_list_fixed ::= parameter { "," parameter } [ "," ]
 parameter_list_variadic ::= [ parameter { "," parameter } "," ]
@@ -368,9 +369,10 @@ return_type     ::= result_type | "noreturn"
 result_type     ::= named_type | pointer_type | slice_type | array_type | tuple_type | typeof_type
                   | anonymous_struct_type | function_type | self_type
 effect_name     ::= named_type
-effect_set      ::= "[" [ effect_name { "," effect_name } ] "]"
+effect_set      ::= "[" [ effect_item { "," effect_item } ] "]"
+effect_item     ::= effect_name | ".." identifier
 function_type   ::= "func" "(" [ type_list ] ")" [ return_type ]
-                    [ "uses" ( effect_set | qualified_name ) ]
+                    [ "uses" effect_set ]
 type_list       ::= type_expr { "," type_expr }
 function_type_params ::= "[" function_type_parameter { "," function_type_parameter } [ "," ] "]"
 function_type_parameter ::= type_parameter
@@ -450,25 +452,26 @@ use ordinary `function_decl` syntax or `control name(...) { ... }`. Both forms
 write the receiver as their first explicit parameter, using `self: T`,
 `self: *T`, or `self: *const T` (or another parameter name); `Self` denotes the
 named owner `T`.
-An addressable `with` entry may supply a pointer receiver through the same
+An addressable `|>` entry may supply a pointer receiver through the same
 implicit address conversion as an ordinary method call. This conversion is
 resolved during type checking. A `func` implementation retains ordinary
 function-return semantics and is adapted to resume automatically when invoked by effect
 dispatch. This adaptation is semantic shorthand, established after name and
-type resolution. A `control` implementation may explicitly use `resume`, has
-no written result type, and may declare a `uses` bound. A function definition
-with a body may omit `uses` to infer its exposed effect bound. An explicit
-`uses []` declares an empty bound, while `uses [E, ...]` declares the complete
-upper bound. Function types and declarations without bodies use `uses` as a
-call contract; when omitted, their bound is empty. Implementation matching,
-adaptation, and control-body result rules are defined in
-[Effect System](effect-system.md).
+type resolution. A `control` implementation may explicitly use `resume` and
+has no written result type. Its body completion and `return` rules are defined
+in [Effect control results](semantic.md#effect-control-results).
+Its effect requirements use the same `uses` bound as other function declarations.
+
+`uses` takes effect names. The contextual
+constraint `effects` declares a row parameter. A bound expands it with
+`..R`. Row arguments are inferred. See [Effect System](effect-system.md)
+for row meaning, omitted-bound inference and handler result inference.
 
 Explicit C records, incomplete types, native function pointers, `extern "C"`
 imports and `export "C"` definitions are specified in
 [C Interoperability](c-interop.md). Native function pointer parameter lists
 contain types, without parameter names. Explicit C signatures do not accept
-`uses`; C exports cannot be private or variadic. C record construction keeps
+`uses`. C exports cannot be private or variadic. C record construction keeps
 the existing `Color{r: 230, g: 41, b: 55, a: 255}` form.
 
 Tuple types and values are positional. Parentheses without a comma are grouping,
@@ -664,9 +667,19 @@ defined in [Assignment](semantic.md#assignment).
 Top-level test declarations are defined in [Testing](testing.md).
 
 ```ebnf
-expression       ::= with_expr
-with_expr        ::= logical_or [ "with" ( logical_or | handler_group ) ]
-                   | block "with" ( logical_or | handler_group )
+expression       ::= catch_expr
+catch_expr       ::= pipeline_expr { "catch" ( catch_clause
+                                    | "{" [ catch_clause { [ "," ] catch_clause } [ "," ] ] "}" ) }
+catch_clause     ::= catch_pattern "=>" ( block | expression )
+/* An omitted inter-clause comma is valid only after a block-bodied clause. */
+catch_pattern    ::= "_" | error_operation_call
+error_operation_call ::= identifier [ "[" type_arg_list "]" ]
+                         { "." identifier [ "[" type_arg_list "]" ] }
+                         "(" [ catch_argument_list ] ")"
+catch_argument_list ::= ( identifier | "_" )
+                        { "," ( identifier | "_" ) } [ "," ]
+pipeline_expr    ::= logical_or { pipeline_step } | block pipeline_step { pipeline_step }
+pipeline_step    ::= "|>" logical_or
 logical_or       ::= logical_and { "||" logical_and }
 logical_and      ::= bitwise_or { "&&" bitwise_or }
 bitwise_or       ::= bitwise_xor { "|" bitwise_xor }
@@ -713,7 +726,6 @@ array_literal    ::= ( array_type | inferred_array_type )
                      "{" [ expression { "," expression } [ "," ] ] "}"
 slice_conversion ::= "[" "]" [ "const" ] type_expr "(" expression "," expression ")"
 field_init       ::= identifier ":" expression
-handler_group    ::= "{" expression { "," expression } [ "," ] "}"
 resume_expr      ::= "resume" "(" [ expression ] ")"
 ```
 
@@ -721,15 +733,24 @@ A slice suffix uses `..` as a separator, not a standalone range operator.
 An omitted start is normalized to zero; an omitted end uses the length of the
 already evaluated base. See [Range slicing](pointers-and-slices.md#range-slicing).
 
-`with` applies to the complete expression immediately before it. A single
-handler value may follow `with` directly or appear inside a handler group.
-Multiple handler values require a group. A group uses commas and may have an
-optional trailing comma. A block may also be followed by `with` and a handler
-value or group.
+`|>` installs one provider around the computation on its left. Pipelines
+associate left to right, so `body |> A |> B` means `(body |> A) |> B`; `B` is
+outer to `A`. Provider expressions are evaluated once, from the outermost
+provider inward before the body runs. Install additional providers by adding
+pipeline steps. Effects propagate through ordinary calls and pipelines
+according to the enclosing `uses` row. Handler result and continuation rules
+are defined in [Effect control results](semantic.md#effect-control-results).
+
+`catch` clauses match error-operation calls or use `_` as a fallback. A single
+clause may omit the outer braces. In a braced catch expression, a comma
+separates expression-bodied clauses, and a final comma is optional. A statement
+block body may omit its following comma because its closing brace ends the
+body. See [Error catches](effect-system.md#error-catches) for result and
+matching semantics.
 
 The fields in a structure declaration and the variants in an enum declaration
 are separated by commas. Their final comma is optional. Structure literal
-fields, handler-group entries, function-call argument lists, and function,
+fields, function-call argument lists, and function,
 method, interface, control, and effect-operation parameter lists use the same
 optional-final-comma rule. A comma may not replace the explicit
 semicolon required by a statement, import, interface specification, effect

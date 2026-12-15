@@ -31,7 +31,7 @@ struct InterfaceRequirement {
     std::size_t method = 0;
     std::vector<TypeId> parameter_types;
     TypeId return_type = 0;
-    std::vector<TypeId> effect_bounds;
+    std::vector<TypeId> uses_bounds;
     std::vector<GenericParameter> generic_parameters;
     std::vector<GenericArgument> generic_arguments;
 };

@@ -417,13 +417,10 @@ Type expressions retain `struct { field Type }`; contextual initializers use
 The parser recognizes initializer syntax without resolving its expected type.
 Type checking supplies and validates that type later. At the start of a
 statement, or where a control-flow or function body is required, `{` begins a
-block; a standalone initializer expression must be parenthesized. Immediately
-after `with`, `{` begins a handler group. In expression position, `{ identifier :`
-begins a field initializer; other nonempty brace forms retain the existing
-block-with-handler grammar. In expression position, empty `{}` is an initializer,
-except that `{} with ...` retains its existing empty-block meaning. Parenthesize
-an empty initializer as `({})` when it is the expression being handled by a
-following `with`.
+block; a standalone initializer expression must be parenthesized. In expression
+position, `{ identifier :` begins a field initializer; other nonempty brace
+forms are blocks, and an empty `{}` is an initializer. Parenthesize an empty
+initializer when needed to make its expression position explicit.
 
 Empty initialization is valid only when the expected structure has no required
 fields; it introduces no implicit zero initialization or field defaults.
@@ -465,8 +462,11 @@ its separately declared instance and preserves that interface's method owners.
 `Self` is bound in interface method specifications and method implementations
 as specified in [Interfaces](interfaces.md), and denotes the target type inside
 an effect implementation as specified in [Effect System](effect-system.md).
-A handler supplied to `with` is an ordinary value of its target type; the
-explicit effect implementation determines which operations it provides.
+A `with` entry selects a named handler applied to receiver state or an
+implicit implementation on an ordinary value. Row parameters have a
+distinct kind and cannot stand for value types or constants. The
+[handler typing rules](effect-system.md#handler-typing) determine both
+the resulting value type and the remaining effect requirements.
 
 ### Imported symbols
 
@@ -575,7 +575,7 @@ A generic enum variant constructor may omit the enum's generic arguments when
 its payload and expression context together uniquely determine every argument.
 For `Option[T]` with a variant `Some(T)`, `Option.Some("hello")` determines
 `T = [5]u8`. An expected enum type can supply arguments absent from the
-selected payload: returning `result.Result.Err(error)` from a function with
+selected payload: returning `result.Result.Err(err)` from a function with
 result type `result.Result[[]T, AllocationError]` determines both arguments.
 Function parameter types, explicit function generic arguments, and an expected
 call result type contribute through the same expression inference rules.
@@ -1172,6 +1172,25 @@ types with no written result type also have result type `()`. A non-unit result
 must be produced on every reachable normal exit. `noreturn` declares that no
 normal result is produced. `()` is also permitted as an explicitly written
 callable result type.
+
+### Effect control results
+
+For `body |> provider`, each `control` implementation handles an operation's
+suspended continuation and may either resume it or abandon it. `resume(value)`
+supplies the operation result to that continuation. `return value` abandons the
+continuation and supplies `value` as the result of the handled `body |> provider`
+expression. A bare `return;` supplies `()` and is valid only when that handled
+expression has result type `()`.
+
+Reaching the end of a `control` block also abandons the continuation. The block's
+normal result is supplied to the handled expression, using its final expression
+when present and `()` otherwise. This differs from an explicit `return` by
+evaluating the remaining statements; explicit return exits the control body
+immediately and follows the ordinary scope-exit rules. Every normal
+control-block completion must match the handled expression's result type. The
+operation result type does not determine that boundary result. In particular,
+a `noreturn` operation cannot be resumed, but handling it may still complete
+the handled expression with `()` or another result type.
 
 ### Type compatibility
 

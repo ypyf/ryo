@@ -34,10 +34,11 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
             worklist.push_back(id);
     };
     for (const auto &function : templates) {
-        if ((function.is_entry || function.is_initializer || function.export_symbol)
+        if ((function.role == FunctionRole::Entry || function.role == FunctionRole::Initializer
+                || function.export_symbol)
             && function.generic_parameters.empty())
             enqueue_root(function.id);
-        if (function.is_test_entry && function.generic_parameters.empty())
+        if (function.role == FunctionRole::TestEntry && function.generic_parameters.empty())
             enqueue_root(function.id);
     }
 
@@ -240,7 +241,7 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                     requirement.return_type = substitution.apply(requirement.return_type);
                     for (auto &parameter : requirement.parameter_types)
                         parameter = substitution.apply(parameter);
-                    for (auto &effect : requirement.effect_bounds)
+                    for (auto &effect : requirement.uses_bounds)
                         effect = substitution.apply(effect);
                     for (auto &argument : requirement.generic_arguments) {
                         if (argument.is_type())

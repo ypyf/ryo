@@ -1,0 +1,33 @@
+import "std/testing";
+
+type Log effect { write(); }
+type Failure effect { fail(); }
+
+type Sink interface {
+    write(self: Self) u32 uses [Log, Failure];
+}
+
+type Target struct {}
+instance Sink for Target {
+    func write(self: Self) u32 uses [Log, Failure] {
+        Log.write();
+        Failure.fail();
+        return 100;
+    }
+}
+
+type Logger struct {}
+effect Log for Logger { func write(self: Self) {} }
+
+type Recovery struct { value: u32 }
+effect Failure for Recovery {
+    control fail(self: Self) { return self.value; }
+}
+
+func invoke[T: Sink](target: T) u32 uses [Log, Failure] {
+    return target.write();
+}
+
+test "interface methods share one uses row" {
+    testing.expect_eq(42, invoke(Target{}) |> Logger{} |> Recovery{value: 42});
+}

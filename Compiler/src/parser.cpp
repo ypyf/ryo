@@ -106,6 +106,23 @@ private:
         return { 0, start.begin_offset, end.end_offset };
     }
 
+    [[nodiscard]] bool block_followed_by_pipeline() const
+    {
+        if (!at("{"))
+            return false;
+        std::size_t depth = 0;
+        for (std::size_t index = position_; index < tokens_.size(); ++index) {
+            if (tokens_[index].lexeme == "{") {
+                ++depth;
+            } else if (tokens_[index].lexeme == "}") {
+                --depth;
+                if (depth == 0)
+                    return index + 1 < tokens_.size() && tokens_[index + 1].lexeme == "|>";
+            }
+        }
+        return false;
+    }
+
     [[nodiscard]] static SourceSpan span_from(const Token &start, const SourceSpan &end)
     {
         return { 0, start.begin_offset, end.end_offset };
@@ -310,7 +327,9 @@ private:
                     ++after_name;
                 } while (after_name < tokens_.size() && depth != 0);
             }
-            if (after_name < tokens_.size() && tokens_[after_name].lexeme == "effect") {
+            if (after_name < tokens_.size()
+                && (tokens_[after_name].lexeme == "effect"
+                    || tokens_[after_name].lexeme == "error")) {
                 auto effect = parse_effect_decl(is_private);
                 if (!effect.has_value())
                     return false;
@@ -462,7 +481,11 @@ private:
             if (!expect("]"))
                 return std::nullopt;
         }
-        if (!expect("effect") || !expect("{"))
+        if (consume("error"))
+            effect.is_error = true;
+        else if (!expect("effect"))
+            return std::nullopt;
+        if (!expect("{"))
             return std::nullopt;
         while (!at("}") && !at_end()) {
             const auto member_start = current();
@@ -509,7 +532,7 @@ private:
             }
             if (!expect(")"))
                 return std::nullopt;
-            if (!at(";") && !at("}")) {
+            if (!effect.is_error && !at(";") && !at("}")) {
                 const auto result_start = current();
                 if (consume("noreturn")) {
                     TypeExpr result;
@@ -521,6 +544,12 @@ private:
                     if (!operation.return_type.has_value())
                         return std::nullopt;
                 }
+            }
+            if (effect.is_error) {
+                TypeExpr never;
+                never.kind = TypeExpr::Kind::Never;
+                never.span = span_from(member_start);
+                operation.return_type = std::move(never);
             }
             if (!expect(";"))
                 return std::nullopt;
@@ -1378,14 +1407,30 @@ private:
             if (!body)
                 return std::nullopt;
             auto statement = std::make_shared<Stmt>();
-            if (consume("with")) {
+            if (consume("|>")) {
                 statement->expression = std::make_shared<Expr>();
                 auto &handle = *statement->expression;
                 handle.kind = Expr::Kind::Handle;
                 handle.body = std::move(*body);
-                if (!parse_handler_values(handle) || !expect(";"))
+                auto provider = parse_expression(1);
+                if (!provider)
                     return std::nullopt;
+                handle.handler = std::move(provider);
                 handle.span = span_from(start);
+                while (consume("|>")) {
+                    auto outer = std::make_shared<Expr>();
+                    outer->kind = Expr::Kind::Handle;
+                    outer->span.begin_offset = start.begin_offset;
+                    outer->children.push_back(std::move(statement->expression));
+                    auto outer_provider = parse_expression(1);
+                    if (!outer_provider)
+                        return std::nullopt;
+                    outer->handler = std::move(outer_provider);
+                    outer->span.end_offset = position_ == 0 ? 0 : tokens_[position_ - 1].end_offset;
+                    statement->expression = std::move(outer);
+                }
+                if (!expect(";"))
+                    return std::nullopt;
             } else {
                 statement->kind = Stmt::Kind::Block;
                 statement->body = std::move(*body);
@@ -1768,15 +1813,73 @@ private:
             expression->children.push_back(std::move(right));
             left = std::move(expression);
         }
-        if (minimum_precedence == 0 && consume("with")) {
+        while (minimum_precedence == 0 && consume("|>")) {
             auto handled = std::make_shared<Expr>();
             handled->kind = Expr::Kind::Handle;
             handled->span.begin_offset = left->span.begin_offset;
             handled->children.push_back(std::move(left));
-            if (!parse_handler_values(*handled))
+            auto provider = parse_expression(1);
+            if (!provider)
                 return nullptr;
+            handled->handler = std::move(provider);
             handled->span.end_offset = position_ == 0 ? 0 : tokens_[position_ - 1].end_offset;
             left = std::move(handled);
+        }
+        while (minimum_precedence == 0 && consume("catch")) {
+            const auto start = left->span.begin_offset;
+            auto caught = std::make_shared<Expr>();
+            caught->kind = Expr::Kind::Catch;
+            caught->children.push_back(std::move(left));
+            const auto parse_clause = [&]() -> std::shared_ptr<CatchClause> {
+                auto clause = std::make_shared<CatchClause>();
+                const auto clause_start = current();
+                if (consume("_")) {
+                    clause->wildcard = true;
+                } else {
+                    clause->operation = parse_expression();
+                    if (!clause->operation)
+                        return { };
+                }
+                if (!expect("=>"))
+                    return { };
+                const bool statement_block = at("{") && !block_followed_by_pipeline();
+                if (statement_block) {
+                    clause->body = parse_block();
+                    if (!clause->body)
+                        return { };
+                } else {
+                    clause->value = parse_expression();
+                    if (!clause->value)
+                        return { };
+                }
+                clause->span = span_from(clause_start);
+                return clause;
+            };
+
+            if (consume("{")) {
+                while (!at("}") && !at_end()) {
+                    auto clause = parse_clause();
+                    if (!clause)
+                        return nullptr;
+                    const bool statement_block = clause->body.has_value();
+                    caught->catch_clauses.push_back(std::move(clause));
+                    if (consume(","))
+                        continue;
+                    if (!statement_block && !at("}")) {
+                        report("expected `,` between catch clauses");
+                        return nullptr;
+                    }
+                }
+                if (!expect("}"))
+                    return nullptr;
+            } else {
+                auto clause = parse_clause();
+                if (!clause)
+                    return nullptr;
+                caught->catch_clauses.push_back(std::move(clause));
+            }
+            caught->span = { 0, start, position_ == 0 ? 0 : tokens_[position_ - 1].end_offset };
+            left = std::move(caught);
         }
         return left;
     }
@@ -1955,13 +2058,15 @@ private:
         if (at("{")) {
             const auto start = current();
             auto body = parse_block();
-            if (!body.has_value() || !expect("with"))
+            if (!body.has_value() || !expect("|>"))
                 return nullptr;
             auto expression = std::make_shared<Expr>();
             expression->kind = Expr::Kind::Handle;
             expression->body = std::move(*body);
-            if (!parse_handler_values(*expression))
+            auto provider = parse_expression(1);
+            if (!provider)
                 return nullptr;
+            expression->handler = std::move(provider);
             expression->span = span_from(start);
             return expression;
         }
@@ -2112,7 +2217,7 @@ private:
                     return false;
                 const auto next = lookahead(brace_offset + 2).lexeme;
                 return next == "{" || next == ")" || next == "," || next == "." || next == "["
-                    || next == "with" || find_operator(next, OperatorContext::Binary) != nullptr;
+                    || next == "|>" || find_operator(next, OperatorContext::Binary) != nullptr;
             };
             if (at(".") && lookahead(1).kind == TokenKind::Identifier && lookahead(2).lexeme == "{"
                 && starts_struct_literal(2)) {
@@ -2169,34 +2274,6 @@ private:
         }
         expression->span = span_from(start);
         return expression;
-    }
-
-    bool parse_handler_values(Expr &expression)
-    {
-        if (consume("{")) {
-            while (!at("}") && !at_end()) {
-                auto entry = parse_expression();
-                if (!entry)
-                    return false;
-                expression.handlers.push_back(std::move(entry));
-                if (!consume(",") && !at("}")) {
-                    report("expected `,` or `}`");
-                    return false;
-                }
-            }
-            if (!expect("}"))
-                return false;
-        } else {
-            auto entry = parse_expression(1);
-            if (!entry)
-                return false;
-            expression.handlers.push_back(std::move(entry));
-        }
-        if (expression.handlers.empty()) {
-            report("handler group requires at least one value");
-            return false;
-        }
-        return true;
     }
 };
 

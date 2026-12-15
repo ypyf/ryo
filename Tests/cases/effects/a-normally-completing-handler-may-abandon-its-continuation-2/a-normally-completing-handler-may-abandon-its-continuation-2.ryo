@@ -6,7 +6,7 @@ effect Ask for Answer {
 }
 func read() i64 uses [Ask] { return Ask.value() ;}
 test "a normally completing handler may abandon its continuation" {
-    print(read() with { Answer{} });
+    print(read() |> Answer{});
 }
 
 // RUN: test --emit=llvm-ir

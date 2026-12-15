@@ -5,7 +5,7 @@ effect Stop for Recover {
     control stop(self: Recover) { panic(); }
 }
 test "handler results infer a handle type when its body never completes" {
-    { Stop.stop(); panic(); } with Recover{};
+    { Stop.stop(); panic(); } |> Recover{};
 }
 
 // RUN: test --emit=llvm-ir

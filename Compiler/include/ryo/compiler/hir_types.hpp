@@ -37,7 +37,7 @@ struct HIRInterfaceMethod {
     std::vector<TypeId> parameter_types;
     std::vector<bool> variadic;
     std::optional<TypeId> return_type;
-    std::vector<TypeId> effect_bounds;
+    std::vector<TypeId> uses_bounds;
     SourceSpan span;
 };
 

@@ -1,18 +1,18 @@
 import "std/fmt";
 import "std/io";
-import { Result, Result.Ok } from "std/result";
+
+type Sink struct {}
+effect io.Writer for Sink {
+    func write_all(self: Self, bytes: []const u8) {}
+}
+
 func render[N: usize](const pattern: [N]u8, value: i32) uses [io.Writer] {
     fmt.format(pattern, value);
 }
 func main() {
-    var storage: [8]u8;
-    var out = io.FixedBuffer.init(storage[..]);
-    var result: Result[(), io.BufferError] = {
-        render("{} {}", 1);
-        Ok(());
-    } with &out;
+    render("{} {}", 1) |> Sink{};
 }
 // RUN: build
 // EXIT: 1
 // STDERR-CONTAINS: "format: too few arguments"
-// STDERR-REGEX: "main.ryo:5:.*note: while instantiating function"
+// STDERR-REGEX: "main.ryo:10:.*note: while instantiating function"

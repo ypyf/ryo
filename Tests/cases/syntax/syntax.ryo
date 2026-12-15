@@ -57,9 +57,7 @@ test "line breaks in declarations" {
 
 test "trailing argument commas" {
     testing.expect_eq(3, add(1, 2,));
-    actual := compute() with {
-        Answer{number: 41},
-    };
+    actual := compute() |> Answer{number: 41};
     testing.expect_eq(42, actual);
 }
 

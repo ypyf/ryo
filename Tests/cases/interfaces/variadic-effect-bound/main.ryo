@@ -11,6 +11,7 @@ func use(value: Value) {
     value.count(1);
     value.count();
 }
+func main() {}
 // RUN: compile
 // EXIT: 1
-// STDERR-CONTAINS: "inferred effects of interface method `count` exceed its uses bound"
+// STDERR-CONTAINS: "inferred uses requirements of interface method `count` exceed its uses bound"

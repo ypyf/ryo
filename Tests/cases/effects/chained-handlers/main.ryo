@@ -1,0 +1,12 @@
+import "std/testing";
+
+type Ask effect { get() i32; }
+type Answer struct { value: i32 }
+effect Ask for Answer {
+    func get(self: Self) i32 { return self.value; }
+}
+
+test "the innermost binding handles the operation" {
+    value := Ask.get() |> Answer{value: 1} |> Answer{value: 2};
+    testing.expect(value == 1);
+}

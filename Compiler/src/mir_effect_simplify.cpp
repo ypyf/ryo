@@ -36,8 +36,8 @@ public:
         const auto count = program_.functions.size();
         for (std::size_t i = 0; i < count; ++i) {
             const auto &source = program_.functions[i];
-            if (!installations_.contains(source.id) || source.is_handler || source.external_symbol
-                || !source.cleanups.empty() || source.unwind_entry)
+            if (!installations_.contains(source.id) || source.role == FunctionRole::Handler
+                || source.external_symbol || !source.cleanups.empty() || source.unwind_entry)
                 continue;
             auto function = source;
             simplify(function);
@@ -132,7 +132,8 @@ private:
         direct_[handler] = std::nullopt;
         const auto &source = get(handler);
         const auto result = operation_result(source);
-        if (!result || !source.is_handler || !source.cleanups.empty() || source.unwind_entry)
+        if (!result || source.role != FunctionRole::Handler || !source.cleanups.empty()
+            || source.unwind_entry)
             return std::nullopt;
         auto function = source;
         bool resumed = false;
@@ -172,8 +173,7 @@ private:
         if (!resumed)
             return std::nullopt;
         function.name += "$direct";
-        function.is_handler = false;
-        function.has_receiver = false;
+        function.role = FunctionRole::Ordinary;
         function.return_type = *result;
         function.effect_bounds.clear();
         const auto id = append(std::move(function));
@@ -214,7 +214,8 @@ private:
             if (!visited.insert(id).second || ordinary(id))
                 continue;
             const auto &function = get(id);
-            if (function.is_handler || function.external_symbol || control_.contains(id))
+            if (function.role == FunctionRole::Handler || function.external_symbol
+                || control_.contains(id))
                 return false;
             for (const auto &block : function.blocks) {
                 for (const auto &instruction : block.instructions) {
@@ -239,8 +240,9 @@ private:
             return found->second;
         auto function = get(source);
         function.name += "$providers";
-        function.is_entry = function.is_initializer = function.is_test_entry = function.is_test_body
-            = false;
+        function.role = FunctionRole::Ordinary;
+        function.test_origin.reset();
+        function.failure_origin.reset();
         function.effect_bounds.clear();
         const auto id = append(MirFunction { });
         specialized_[key] = id;
@@ -516,8 +518,8 @@ private:
         std::unordered_set<FunctionId> live;
         std::vector<FunctionId> pending;
         for (const auto &function : program_.functions)
-            if (function.is_entry || function.is_initializer || function.is_test_entry
-                || function.export_symbol)
+            if (function.role == FunctionRole::Entry || function.role == FunctionRole::Initializer
+                || function.role == FunctionRole::TestEntry || function.export_symbol)
                 pending.push_back(function.id);
         while (!pending.empty()) {
             const auto id = pending.back();

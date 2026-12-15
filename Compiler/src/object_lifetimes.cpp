@@ -79,8 +79,8 @@ private:
             static_cast<void>(field);
             expression(entry, evaluation, temporary);
         }
-        for (const auto entry : value.handler_entries)
-            expression(entry, evaluation, temporary);
+        if (value.handler_entry)
+            expression(*value.handler_entry, evaluation, temporary);
         if (!value.body.empty()) {
             const auto body = child(evaluation, ObjectLifetime::Kind::Lexical, value.span);
             statements(value.body, body, temporary);
@@ -465,8 +465,10 @@ private:
             // Handler state is accessible through dynamically dispatched effects.
             // Until those contracts describe retention, escaping local storage
             // cannot be certified by this analysis.
-            for (const auto entry : expression.handler_entries)
+            if (expression.handler_entry) {
+                const auto entry = *expression.handler_entry;
                 capture(evaluate(entry), program_.expressions[entry].span);
+            }
             if (!expression.body.empty()) {
                 for (std::size_t index = 0; index < expression.body.size(); ++index) {
                     const auto &statement = program_.statements[expression.body[index]];

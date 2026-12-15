@@ -14,7 +14,7 @@ effect Ask for Inner {
 func read() i64 uses [Ask] { return Ask.value() ;}
 test "an effect performed by its handler reaches the outer handler" {
     result := {
-        read() with Inner{};
-    } with Outer{};
+        read() |> Inner{};
+    } |> Outer{};
     testing.expect_eq(42, result);
 }

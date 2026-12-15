@@ -12,6 +12,6 @@ func main() {
         defer print(3);
         defer call(first(), Stop.value());
         9;
-    } with Provider{};
+    } |> Provider{};
     print(result);
 }

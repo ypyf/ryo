@@ -124,17 +124,16 @@ The same function runs under each policy:
 
 ```ryo
 func main() {
-    delete_account() with Admin{};
-    delete_account() with LockedDown{};
-    delete_account() with AuditedAdmin{};
+    delete_account() |> Admin{};
+    delete_account() |> LockedDown{};
+    delete_account() |> AuditedAdmin{};
 }
 ```
 
 `func` handlers automatically resume with the operation result. `control`
 handlers decide whether to resume and can run code before or after the
-suspended computation. A handler is an ordinary value installed in a lexical
-`with` scope; the effect model needs no runtime effect registry or garbage
-collector.
+suspended computation. A handler is an ordinary value applied to a computation
+with `|>`; handler scope follows the pipeline nesting.
 
 ## Memory Allocation is an effect, too
 

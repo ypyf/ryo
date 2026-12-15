@@ -1,0 +1,9 @@
+type Failure effect { fail() noreturn; }
+type Recovery struct {}
+
+effect Failure for Recovery {
+    control fail(self: Self) {}
+}
+
+func ordinary_effect() uses [Failure] { Failure.fail(); }
+func main() { ordinary_effect() |> Recovery{}; }

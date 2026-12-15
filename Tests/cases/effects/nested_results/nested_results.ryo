@@ -1,4 +1,5 @@
 import "std/testing";
+import "std/effects";
 type Ask effect { value() i64; }
 type Answer struct {}
 effect Ask for Answer {
@@ -12,11 +13,11 @@ test "nested effect results use the enclosing handle type" {
     result := {
         testing.expect_eq(4, calculate());
         "done";
-    } with Answer{};
+    } |> Answer{};
     expect_bytes("done", &result);
 }
 
-func expect_bytes(expected: []const u8, actual: []const u8) uses [testing.Failure] {
+func expect_bytes(expected: []const u8, actual: []const u8) uses [effects.Failure[()]] {
     testing.expect_eq(expected.len, actual.len);
     var index: usize = 0;
     while index < expected.len {

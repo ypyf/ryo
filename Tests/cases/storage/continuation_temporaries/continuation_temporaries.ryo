@@ -1,11 +1,12 @@
 import "std/testing";
+import "std/effects";
 type Cell struct { value: i64 }
 type Tick effect { step(); }
 type Clock struct {}
 effect Tick for Clock {
     control step(self: Clock) { return resume(); }
 }
-func exercise() uses [Tick, testing.Failure] {
+func exercise() uses [Tick, effects.Failure[()]] {
     var i: i64 = 0;
     while i < 3 {
         p := &Cell{value: i};
@@ -18,6 +19,6 @@ func exercise() uses [Tick, testing.Failure] {
         i += 1;
     }
 }
-test "bound temporaries survive synchronous continuation resumption" { exercise() with Clock{}; }
+test "bound temporaries survive synchronous continuation resumption" { exercise() |> Clock{}; }
 // RUN: test --opt-level=0
 // RUN: test --opt-level=3

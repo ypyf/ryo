@@ -85,5 +85,5 @@ func paused[T: Display, N: usize](seed: [N]i32, args: ...T) T {
     return args;
 }
 test "pack position does not affect effect argument substitution" {
-    testing.expect_eq((3, true), paused([1]i32{0}, i32(3), true) with Handler{});
+    testing.expect_eq((3, true), paused([1]i32{0}, i32(3), true) |> Handler{});
 }

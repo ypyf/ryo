@@ -236,6 +236,34 @@ masks the selected effect binding, preserving sibling effects and outer
 bindings. Continuations retain both the suspended computation and the
 handling boundary's completion route.
 
+### Effect row polymorphism
+
+Effect row polymorphism is specified but not implemented. In particular, the
+documented `R: effects` parameter and `..R` row tail are not recognized and
+checked as an open effect row. The compiler supports closed `uses` bounds
+containing concrete effect types, explicit upper-bound checking, and inferred
+effect sets for declarations whose `uses` clause is omitted.
+
+The current generic parameter model has no effect-row parameter kind, and
+effect requirements are represented as sets of concrete effect type IDs. There
+is no row-tail representation or row substitution and unification. Completing
+the feature therefore requires coordinated changes to syntax and binding,
+generic argument inference, effect-row composition and handler masking, and
+interface and effect-implementation signature checking. Checked symbolic rows
+must also remain available through HIR and compiler verification. Rows have no
+runtime representation, so this work should not add runtime row values or
+backend dispatch overhead.
+
+This is a substantial type-checker and semantic-model change rather than a
+parser-only extension. Before implementation, the specification must settle
+row-tail inference and ambiguity, how rows compose when a declaration adds
+concrete effects, and how open rows interact with handler masking and
+interface bounds. The feature is useful for reusable generic APIs that must
+preserve an unknown set of caller effects, but closed bounds and inferred rows
+already cover APIs with a fixed or body-determined effect set. Its priority
+should be based on concrete generic-interface or library use cases that need
+open effect sets.
+
 ### Pending effect optimizations
 
 The following optimization candidates remain unimplemented.

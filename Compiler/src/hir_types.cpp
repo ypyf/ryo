@@ -59,7 +59,7 @@ std::vector<std::string> HIRTypeTable::validate() const
                     errors.push_back("type method has an unknown parameter type");
             if (method.return_type.has_value())
                 reference(*method.return_type);
-            for (const auto effect : method.effect_bounds)
+            for (const auto effect : method.uses_bounds)
                 reference(effect);
             if (method.variadic.size() != method.parameter_types.size())
                 errors.push_back("type method has inconsistent parameter metadata");
@@ -414,7 +414,7 @@ TypeId TypeImport::apply(TypeId source)
             value = apply(value);
         if (method.return_type)
             method.return_type = apply(*method.return_type);
-        for (auto &effect : method.effect_bounds)
+        for (auto &effect : method.uses_bounds)
             effect = apply(effect);
     }
     for (auto &interface : record.embedded_interfaces)
@@ -589,7 +589,7 @@ void HIRTypeTable::complete_instance(TypeId id)
             parameter = substitution.apply(parameter);
         if (method.return_type.has_value())
             method.return_type = substitution.apply(*method.return_type);
-        for (auto &effect : method.effect_bounds)
+        for (auto &effect : method.uses_bounds)
             effect = substitution.apply(effect);
     }
     for (auto &interface : instance.embedded_interfaces)

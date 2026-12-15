@@ -4,6 +4,7 @@
 #include <ryo/compiler/core.hpp>
 #include <ryo/compiler/primitives.hpp>
 #include <ryo/compiler/type_checker.hpp>
+
 #include <ryo/compiler/type_solver.hpp>
 
 #include <algorithm>
@@ -388,12 +389,15 @@ TypeCheckResult TypeChecker::check(bool check_unsafe)
     categorize(facts_, categorize);
     for (auto &dispatch : effect_dispatches_)
         categorize(dispatch.body, categorize);
+    for (auto &dispatch : catch_dispatches_)
+        if (dispatch.body)
+            categorize(*dispatch.body, categorize);
     for (auto &instance : function_instances_)
         categorize(instance.body, categorize);
     auto typed = make_hir_program(
         generic_constant_declarations_.empty() ? std::move(type_table_) : type_table_, files_,
-        facts_, symbols_, effect_dispatches_, function_instances_, type_constraints_,
-        constant_constraints_, test_mode_);
+        facts_, symbols_, effect_dispatches_, catch_dispatches_, function_instances_,
+        type_constraints_, constant_constraints_, test_mode_);
     resolve_object_lifetimes(typed);
     if (check_unsafe)
         diagnostics_ = check_object_lifetimes(typed);
@@ -1736,14 +1740,14 @@ TypeChecker::SemanticMethod TypeChecker::method_type(const InterfaceMethod &meth
     assert(found->second.size() == method.generic_parameters.size());
     for (const auto id : found->second)
         generic_parameters.push_back(symbols_.generic_parameters.at(id));
-    std::vector<HIRType> effect_bounds;
+    std::vector<HIRType> uses_bounds;
     if (method.uses)
         for (const auto &effect : *method.uses)
-            effect_bounds.push_back(type_of(effect));
+            uses_bounds.push_back(type_of(effect));
     return { method.name, std::move(generic_parameters), parameter_types(method.parameters),
         method.return_type.has_value() ? std::optional<HIRType> { type_of(*method.return_type) }
                                        : std::nullopt,
-        std::move(effect_bounds) };
+        std::move(uses_bounds) };
 }
 
 HIRType TypeChecker::operation_result_type(const InterfaceMethod &operation) const
@@ -2276,8 +2280,8 @@ void TypeChecker::bind_type_syntax()
                     bind(*node.type_expression, bind);
                 for (const auto &child : node.children)
                     self(*child, self, statement);
-                for (const auto &handler : node.handlers)
-                    self(*handler, self, statement);
+                if (node.handler)
+                    self(*node.handler, self, statement);
                 for (const auto &body : node.body)
                     statement(*body, statement, self);
             };
@@ -2998,6 +3002,11 @@ void TypeChecker::validate_effect_implementations()
                 syntax.effect.span);
             continue;
         }
+        if (implementation.effect->is_error) {
+            report(current_file_,
+                "error effects are handled with `catch` and cannot be implemented", syntax.span);
+            continue;
+        }
         const auto effect_type = type_table_.records[implementation.effect_type];
         const auto target_type = type_table_.records[implementation.target_type];
         const auto *target = declaration_for(target_type);
@@ -3433,7 +3442,7 @@ void TypeChecker::validate_effect_bound(const std::optional<std::vector<TypeExpr
         check_generic_arguments(
             symbols_.parameters.at(found->second->declaration), effect.arguments, effect.span);
         if (!listed.insert(type_table_.intern(effect)).second)
-            report(file_index, "duplicate effect in uses", effect.span);
+            report(file_index, "duplicate effect in effect row", effect.span);
         for (const auto &argument : effect.arguments)
             if (argument.is_type())
                 validate_type(type_table_.records[argument.type_id()], file_index, parameters);
@@ -3764,7 +3773,7 @@ void TypeChecker::validate_func_decl(const FuncDecl &function, std::size_t file_
             report(file_index, "C export symbol `main` is reserved for the program entry",
                 function.span);
         if (function.uses.has_value())
-            report(file_index, "C declarations cannot have a uses clause", function.span);
+            report(file_index, "C declarations cannot have effect clauses", function.span);
         if (function.export_symbol
             && (function.is_private || function.method_owner || !function.generic_parameters.empty()
                 || function.c_variadic || function.export_symbol->empty()
@@ -4069,6 +4078,7 @@ void TypeChecker::validate_function_bodies()
     const auto baseline_type_constraints = type_constraints_;
     const auto baseline_constant_constraints = constant_constraints_;
     const auto baseline_effect_dispatches = effect_dispatches_;
+    const auto baseline_catch_dispatches = catch_dispatches_;
     const auto baseline_enum_variant_expressions = enum_variant_expressions_;
     const auto baseline_local_value_expressions = local_value_expressions_;
     const auto baseline_checked_generic_arguments = checked_generic_arguments_;
@@ -4093,6 +4103,7 @@ void TypeChecker::validate_function_bodies()
         type_constraints_ = baseline_type_constraints;
         constant_constraints_ = baseline_constant_constraints;
         effect_dispatches_ = baseline_effect_dispatches;
+        catch_dispatches_ = baseline_catch_dispatches;
         enum_variant_expressions_ = baseline_enum_variant_expressions;
         local_value_expressions_ = baseline_local_value_expressions;
         checked_generic_arguments_ = baseline_checked_generic_arguments;
@@ -4105,7 +4116,7 @@ void TypeChecker::validate_function_bodies()
         solved_method_arguments_.clear();
 
         const auto instance_count = function_instances_.size();
-        std::vector<std::vector<TypeId>> previous_instance_effects;
+        std::vector<InferredEffectBounds> previous_instance_effects;
         std::vector<VariadicEffects> previous_variadic_effects;
         for (const auto &instance : function_instances_) {
             previous_variadic_effects.push_back(instance.variadic_effects);
@@ -4113,7 +4124,7 @@ void TypeChecker::validate_function_bodies()
                 = instance.body.inferred_function_effect_bounds.find(instance.function);
             previous_instance_effects.push_back(
                 found == instance.body.inferred_function_effect_bounds.end()
-                    ? std::vector<TypeId> { }
+                    ? InferredEffectBounds { }
                     : found->second);
         }
         check_globals();
@@ -4122,23 +4133,28 @@ void TypeChecker::validate_function_bodies()
         visit_functions(false);
         check_function_instances(baseline_facts);
 
-        std::unordered_map<const FuncDecl *, std::unordered_set<TypeId>> next_effects;
+        std::unordered_map<const FuncDecl *, EffectRequirements> next_effects;
         for (const auto &file : files_)
             for (const auto &top : file.declarations) {
                 const auto *function = std::get_if<FuncDecl>(&top.value);
-                if (function == nullptr || function->is_control || function->uses.has_value()
+                if (function == nullptr || function->is_control
                     || std::ranges::contains(function->generic_parameter_packs, true)
                     || function->external_symbol.has_value())
                     continue;
-                next_effects.emplace(function, direct_effects_[function]);
+                auto &inferred = next_effects[function];
+                if (!function->uses)
+                    inferred.uses.insert(direct_effects_[function].uses.begin(),
+                        direct_effects_[function].uses.end());
             }
         for (const auto &instance : function_instances_) {
-            if (instance.function->uses)
-                continue;
             const auto found
                 = instance.body.inferred_function_effect_bounds.find(instance.function);
-            if (found != instance.body.inferred_function_effect_bounds.end())
-                next_effects[instance.function].insert(found->second.begin(), found->second.end());
+            if (found != instance.body.inferred_function_effect_bounds.end()) {
+                if (!instance.function->uses) {
+                    next_effects[instance.function].uses.insert(
+                        found->second.uses.begin(), found->second.uses.end());
+                }
+            }
         }
         bool stable_instances = instance_count == function_instances_.size();
         for (std::size_t i = 0; i < previous_instance_effects.size(); ++i)
@@ -4156,7 +4172,7 @@ void TypeChecker::validate_function_bodies()
         inferred_effects_ = std::move(next_effects);
         if (pass + 1 == maximum_inference_passes) {
             for (const auto &[function, effects] : inferred_effects_)
-                if (!effects.empty()) {
+                if (!effects.uses.empty()) {
                     const auto file = std::ranges::find_if(files_, [&](const SourceFile &source) {
                         return std::ranges::any_of(source.declarations, [&](const TopDecl &top) {
                             const auto *candidate = std::get_if<FuncDecl>(&top.value);
@@ -4282,8 +4298,12 @@ void TypeChecker::check_function_instances(const CheckedExpressions &baseline)
         instance.type_constraints = std::move(type_constraints_[function]);
         instance.constant_constraints = std::move(constant_constraints_[function]);
         const auto effects = checked_effect_bound(*function, direct_effects_[function], true);
-        for (const auto &effect : effects)
-            facts_.inferred_function_effect_bounds[function].push_back(type_table_.intern(effect));
+        if (!function->uses.has_value()) {
+            auto &inferred = facts_.inferred_function_effect_bounds[function];
+            if (!function->uses.has_value())
+                for (const auto &effect : effects.uses)
+                    inferred.uses.push_back(type_table_.intern(effect));
+        }
         instance.body = std::move(facts_);
     }
     effect_arguments_ = { };
@@ -4454,13 +4474,14 @@ void TypeChecker::validate_effect_contracts()
                 continue;
             const auto effects = checked_effect_bound(*function, direct_effects_[function], true);
             if (!function->uses.has_value()) {
-                auto &bounds = facts_.inferred_function_effect_bounds[function];
-                for (const auto &effect : effects)
-                    bounds.push_back(type_table_.intern(effect));
+                auto &inferred = facts_.inferred_function_effect_bounds[function];
+                if (!function->uses.has_value())
+                    for (const auto &effect : effects.uses)
+                        inferred.uses.push_back(type_table_.intern(effect));
             }
             if (!function->uses.has_value() && function->name == "main"
                 && files_[file_index].is_root_module) {
-                for (const auto &effect : effects)
+                for (const auto &effect : effects.uses)
                     report(file_index, "entry `main` leaves effect `" + effect.name + "` unhandled",
                         function->span);
             }
@@ -4473,7 +4494,7 @@ void TypeChecker::validate_effect_contracts()
         for (std::size_t index = 0; index < std::min(requirements.size(), methods.size());
             ++index) {
             const auto source = function_sources_.find(methods[index]);
-            if (source == function_sources_.end() || source->second.declaration->uses.has_value())
+            if (source == function_sources_.end())
                 continue;
             const auto inferred = inferred_effects_.find(source->second.declaration);
             if (inferred == inferred_effects_.end())
@@ -4503,18 +4524,23 @@ void TypeChecker::validate_effect_contracts()
                 }
             }
             TypeSubstitution substitution(type_table_, std::move(alpha));
-            for (const auto &key : inferred->second) {
-                const auto implementation_bound
-                    = resolve_alias(substitution.apply(type_table_.records[key]));
-                if (std::ranges::none_of(
-                        requirements[index].effect_bounds, [&](const HIRType &bound) {
-                            return same_type(implementation_bound, resolve_alias(bound));
-                        }))
-                    report(source->second.file_index,
-                        "inferred effects of interface method `" + function.name
-                            + "` exceed its uses bound",
-                        function.span);
-            }
+            const auto check_inferred_row
+                = [&](const std::unordered_set<TypeId> &row, const std::vector<HIRType> &bounds) {
+                      for (const auto key : row) {
+                          const auto implementation_bound
+                              = resolve_alias(substitution.apply(type_table_.records[key]));
+                          if (std::ranges::none_of(bounds, [&](const HIRType &bound) {
+                                  return same_type(implementation_bound, resolve_alias(bound));
+                              })) {
+                              report(source->second.file_index,
+                                  "inferred uses requirements of interface method `" + function.name
+                                      + "` exceed its uses bound",
+                                  function.span);
+                          }
+                      }
+                  };
+            if (!function.uses)
+                check_inferred_row(inferred->second.uses, requirements[index].uses_bounds);
         }
     }
 }
@@ -4701,8 +4727,8 @@ void TypeChecker::refresh_expression_syntax(const Expr &expression)
         refresh_type_syntax(*expression.type_expression);
     for (const auto &child : expression.children)
         refresh_expression_syntax(*child);
-    for (const auto &handler : expression.handlers)
-        refresh_expression_syntax(*handler);
+    if (expression.handler)
+        refresh_expression_syntax(*expression.handler);
 }
 
 std::optional<HIRType> TypeChecker::check_variable(const VarDecl &declaration)
@@ -6267,10 +6293,28 @@ private:
             break;
         }
         case Expr::Kind::Handle:
-            for (const auto &handler : expression.handlers)
-                collect(*handler);
+            if (expression.handler)
+                collect(*expression.handler);
             if (!expression.children.empty())
                 equal(collect(*expression.children.front()));
+            break;
+        case Expr::Kind::Catch:
+            if (!expression.children.empty())
+                equal(collect(*expression.children.front()));
+            for (const auto &clause : expression.catch_clauses) {
+                if (clause && clause->value) {
+                    solver_.equate(result, collect(*clause->value), origin(clause->span));
+                } else if (clause && clause->body
+                    && checker_.block_can_fall_through(*clause->body)) {
+                    const auto &body = *clause->body;
+                    if (!body.empty() && body.back()->kind == Stmt::Kind::Expression) {
+                        solver_.equate(
+                            result, collect(*body.back()->expression), origin(clause->span));
+                    } else {
+                        solver_.equate(result, from_type(unit_type()), origin(clause->span));
+                    }
+                }
+            }
             break;
         case Expr::Kind::Resume:
             if (checker_.handler_result_type_.has_value())
@@ -7159,6 +7203,9 @@ std::optional<HIRType> TypeChecker::check_expression(
     case Expr::Kind::Handle:
         result = infer_handle(expression, expected);
         break;
+    case Expr::Kind::Catch:
+        result = infer_catch(expression, expected);
+        break;
     case Expr::Kind::Resume:
         result = infer_resume(expression);
         break;
@@ -7345,7 +7392,7 @@ std::tuple<CheckedEffectDispatch, std::vector<HIRType>, bool> TypeChecker::check
     if (result_type) {
         disabled_handlers_.emplace_back(
             selection.owner->checked.get(), type_table_.intern(selection.effect));
-        for (const auto &effect : exposed_effects)
+        for (const auto &effect : exposed_effects.uses)
             require_effect(effect, function.span);
         TypeSubstitution identity(type_table_, GenericBindings { });
         require_variadic_effects(outward_variadic_effects, identity, function.span);
@@ -7364,19 +7411,19 @@ std::optional<HIRType> TypeChecker::infer_handle(const Expr &expression, const H
     auto scope = std::make_shared<HandlerScope>();
     scope->expression = &expression;
     scope->file = current_file_;
-    for (const auto &entry : expression.handlers) {
-        const auto type = infer_expression(*entry);
+    if (expression.handler) {
+        const auto type = infer_expression(*expression.handler);
         if (type.has_value()) {
-            scope->entries.push_back(*type);
-            scope->addressable.push_back(is_location(*entry));
-            scope->read_only.push_back(is_read_only(*entry));
+            scope->entry = *type;
+            scope->addressable = is_location(*expression.handler);
+            scope->read_only = is_read_only(*expression.handler);
         }
     }
     auto &checked = facts_.handler_selections[&expression];
     if (!checked)
         checked = std::make_shared<CheckedHandlerScope>();
-    checked->addressed_entries.resize(expression.handlers.size());
-    checked->read_only_entries = scope->read_only;
+    checked->addressed_entry = false;
+    checked->read_only_entry = scope->read_only;
     scope->checked = checked;
     scope->parameters = active_generic_parameters_;
     scope->types = facts_.checked_type_expressions;
@@ -7468,6 +7515,349 @@ std::optional<HIRType> TypeChecker::infer_handle(const Expr &expression, const H
     return result;
 }
 
+std::optional<HIRType> TypeChecker::infer_catch(const Expr &expression, const HIRType *expected)
+{
+    if (expression.children.size() != 1) {
+        report(current_file_, "catch requires one protected expression", expression.span);
+        return std::nullopt;
+    }
+
+    struct PendingClause {
+        const CatchClause *syntax = nullptr;
+        HIRType effect;
+        const EffectDecl *declaration = nullptr;
+        const InterfaceMethod *operation = nullptr;
+        std::vector<GenericArgument> operation_arguments;
+        std::vector<std::string> parameter_names;
+        std::vector<TypeId> parameter_types;
+    };
+
+    const auto resolve_arguments = [&](const std::vector<GenericArgumentSyntax> &syntax) {
+        std::vector<GenericArgument> arguments;
+        arguments.reserve(syntax.size());
+        for (const auto &argument : syntax) {
+            if (argument.type) {
+                arguments.emplace_back(type_table_.intern(
+                    resolve_type_syntax(*argument.type, current_file_, current_parameters())));
+            } else if (argument.expression) {
+                const auto value = resolve_constant_syntax(
+                    *argument.expression, current_file_, current_parameters());
+                if (value)
+                    arguments.emplace_back(*value);
+                else
+                    arguments.emplace_back(ConstantExpression { });
+            } else {
+                arguments.emplace_back(ConstantExpression { });
+            }
+        }
+        return arguments;
+    };
+
+    const auto infer_clause_body
+        = [&](const CatchClause &clause, const HIRType *expected_result) -> std::optional<HIRType> {
+        if (!clause.body) {
+            if (!clause.value)
+                return std::nullopt;
+            scopes_.emplace_back();
+            const auto result = infer_expression(
+                *clause.value, expected_result, ExpectedTypeDiagnosticOwner::Caller);
+            scopes_.pop_back();
+            return result;
+        }
+
+        scopes_.emplace_back();
+        check_handler_body(*clause.body, expected_result);
+        std::optional<HIRType> result;
+        if (block_can_fall_through(*clause.body)) {
+            result = unit_type();
+            if (!clause.body->empty() && clause.body->back()->kind == Stmt::Kind::Expression) {
+                const auto found
+                    = facts_.expression_types.find(clause.body->back()->expression.get());
+                if (found != facts_.expression_types.end())
+                    result = type_table_.records[found->second];
+            }
+        } else {
+            result = never_type();
+        }
+        scopes_.pop_back();
+        return result;
+    };
+
+    std::vector<PendingClause> pending;
+    std::unordered_map<TypeId, std::unordered_set<std::string>> covered_operations;
+    auto scope = std::make_shared<HandlerScope>();
+    scope->expression = &expression;
+    scope->file = current_file_;
+    scope->catches_errors = !expression.catch_clauses.empty();
+    scope->catch_all_errors = std::ranges::any_of(
+        expression.catch_clauses, [](const auto &clause) { return clause && clause->wildcard; });
+    auto &checked_scope = facts_.catch_scopes[&expression];
+    if (!checked_scope)
+        checked_scope = std::make_shared<CheckedCatchScope>();
+    checked_scope->bindings.clear();
+    checked_scope->wildcard_clause = nullptr;
+    checked_scope->wildcard_body.reset();
+    checked_scope->generic_parameters = active_generic_parameters_;
+    checked_scope->file_index = current_file_;
+    checked_scope->failure_origin.reset();
+    if (current_function_ && current_function_->role == FunctionRole::TestEntry)
+        checked_scope->failure_origin = current_function_->test_origin;
+    if (current_function_) {
+        if (const auto found = type_constraints_.find(current_function_);
+            found != type_constraints_.end())
+            checked_scope->type_constraints = found->second;
+        if (const auto found = constant_constraints_.find(current_function_);
+            found != constant_constraints_.end())
+            checked_scope->constant_constraints = found->second;
+    }
+    scope->checked_catch = checked_scope;
+    scope->parameters = active_generic_parameters_;
+
+    bool wildcard_seen = false;
+    for (const auto &clause_ptr : expression.catch_clauses) {
+        if (!clause_ptr || (!clause_ptr->value && !clause_ptr->body))
+            continue;
+        const auto &clause = *clause_ptr;
+        if (clause.wildcard) {
+            if (wildcard_seen)
+                report(current_file_, "catch has more than one wildcard clause", clause.span);
+            wildcard_seen = true;
+            continue;
+        }
+        if (!clause.operation || clause.operation->kind != Expr::Kind::Call
+            || clause.operation->children.empty()) {
+            report(current_file_, "catch clause must name an error operation call", clause.span);
+            continue;
+        }
+        const auto &call = *clause.operation;
+        const auto &callee_syntax = *call.children.front();
+        const auto &callee = callee_syntax.reference();
+        if (callee.kind != Expr::Kind::Selector || callee.children.empty()) {
+            report(
+                current_file_, "catch clause must name a qualified error operation", clause.span);
+            continue;
+        }
+        const auto &resolved = resolve_selector(callee, current_file_);
+        const auto *effect = resolved.owner_effect;
+        const auto *operation = resolved.operation;
+        if (effect == nullptr || operation == nullptr) {
+            report(
+                current_file_, "catch clause does not name a known effect operation", clause.span);
+            continue;
+        }
+        if (!effect->declaration->is_error) {
+            report(current_file_, "catch clauses can only handle error operations", clause.span);
+            continue;
+        }
+
+        const auto &effect_ids = symbols_.parameters.at(effect->declaration);
+        auto effect_arguments = resolve_arguments(callee.children.front()->generic_arguments);
+        check_generic_arguments(effect_ids, effect_arguments, clause.span);
+        if (effect_arguments.size() != effect_ids.size())
+            continue;
+        auto effect_type = named_type(effect->declaration->name);
+        effect_type.effect_declaration = symbols_.id(effect->declaration);
+        effect_type.arguments = effect_arguments;
+
+        const auto &operation_ids = symbols_.parameters.at(operation);
+        auto operation_arguments = resolve_arguments(callee.generic_arguments);
+        check_generic_arguments(operation_ids, operation_arguments, clause.span);
+        if (operation_arguments.size() != operation_ids.size())
+            continue;
+
+        GenericBindings bindings;
+        for (std::size_t i = 0; i < effect_ids.size(); ++i)
+            bindings.bind(effect_ids[i], effect_arguments[i]);
+        for (std::size_t i = 0; i < operation_ids.size(); ++i)
+            bindings.bind(operation_ids[i], operation_arguments[i]);
+        TypeSubstitution substitution(type_table_, std::move(bindings));
+
+        if (call.children.size() - 1 != operation->parameters.size()) {
+            report(current_file_, "catch operation pattern has the wrong number of arguments",
+                clause.span);
+            continue;
+        }
+        if (std::ranges::any_of(operation->parameters,
+                [](const Parameter &parameter) { return parameter.variadic; })) {
+            report(
+                current_file_, "error operations cannot have variadic parameters", operation->span);
+            continue;
+        }
+
+        PendingClause entry;
+        entry.syntax = &clause;
+        entry.effect = std::move(effect_type);
+        entry.declaration = effect->declaration;
+        entry.operation = operation;
+        entry.operation_arguments = std::move(operation_arguments);
+        entry.parameter_names.reserve(operation->parameters.size());
+        entry.parameter_types.reserve(operation->parameters.size());
+        for (std::size_t i = 0; i < operation->parameters.size(); ++i) {
+            const auto &pattern = *call.children[i + 1];
+            std::string binding;
+            if (pattern.kind == Expr::Kind::Name && pattern.value != "_")
+                binding = pattern.value;
+            else if (pattern.kind != Expr::Kind::Name) {
+                report(
+                    current_file_, "catch operation arguments must be names or `_`", pattern.span);
+                binding.clear();
+            }
+            entry.parameter_names.push_back(std::move(binding));
+            entry.parameter_types.push_back(
+                type_table_.intern(substitution.apply(type_of(operation->parameters[i].type))));
+        }
+
+        const auto effect_id = type_table_.intern(entry.effect);
+        const auto operation_key = std::pair { effect_id, operation->name };
+        if (!scope->caught_operations.insert(operation_key).second)
+            report(current_file_,
+                "duplicate catch clause for error operation `" + operation->name + "`",
+                clause.span);
+        covered_operations[effect_id].insert(operation->name);
+        pending.push_back(std::move(entry));
+    }
+
+    for (const auto &[effect_id, names] : covered_operations) {
+        const auto &effect_type = type_table_.records[effect_id];
+        const auto *declaration = symbols_.effect_sources.at(effect_type.effect_declaration);
+        if (names.size() == declaration->operations.size())
+            scope->caught_errors.push_back(effect_id);
+    }
+
+    handler_scopes_.push_back(scope);
+    auto protected_type = infer_expression(
+        *expression.children.front(), expected, ExpectedTypeDiagnosticOwner::Caller);
+    handler_scopes_.pop_back();
+
+    if (scope->catches_errors) {
+        const auto wildcard = std::ranges::find_if(expression.catch_clauses,
+            [](const auto &clause) { return clause && clause->wildcard; });
+        if (wildcard != expression.catch_clauses.end()) {
+            for (const auto effect_id : scope->encountered_errors) {
+                const auto &effect_type = type_table_.records[effect_id];
+                const auto *declaration
+                    = symbols_.effect_sources.at(effect_type.effect_declaration);
+                for (const auto &operation : declaration->operations) {
+                    const auto key = std::pair { effect_id, operation.name };
+                    if (scope->caught_operations.contains(key))
+                        continue;
+                    PendingClause entry;
+                    entry.syntax = wildcard->get();
+                    entry.effect = effect_type;
+                    entry.declaration = declaration;
+                    entry.operation = &operation;
+                    for (const auto &parameter : operation.parameters) {
+                        entry.parameter_names.emplace_back();
+                        entry.parameter_types.push_back(
+                            type_table_.intern(TypeSubstitution(type_table_,
+                                [&] {
+                                    GenericBindings operation_bindings;
+                                    const auto &ids = symbols_.parameters.at(declaration);
+                                    for (std::size_t i = 0; i < ids.size(); ++i)
+                                        operation_bindings.bind(ids[i], effect_type.arguments[i]);
+                                    return operation_bindings;
+                                }())
+                                    .apply(type_of(parameter.type))));
+                    }
+                    pending.push_back(std::move(entry));
+                    scope->caught_operations.insert(key);
+                }
+            }
+        }
+    }
+
+    std::optional<HIRType> result;
+    if (expected)
+        result = *expected;
+    else if (protected_type && protected_type->kind != HIRType::Kind::Never)
+        result = *protected_type;
+    if (protected_type && result && protected_type->kind != HIRType::Kind::Never
+        && !same_or_deferred_type(*protected_type, *result))
+        report_type_mismatch(current_file_, "protected catch expression", *result, *protected_type,
+            expression.children.front()->span);
+
+    const auto wildcard_clause = std::ranges::find_if(
+        expression.catch_clauses, [](const auto &clause) { return clause && clause->wildcard; });
+    if (wildcard_clause != expression.catch_clauses.end()) {
+        checked_scope->wildcard_clause = wildcard_clause->get();
+        const auto actual = infer_clause_body(**wildcard_clause, result ? &*result : nullptr);
+        if (actual && !result)
+            result = *actual;
+        else if (actual && result && actual->kind != HIRType::Kind::Never
+            && !same_or_deferred_type(*actual, *result))
+            report_type_mismatch(
+                current_file_, "catch wildcard result", *result, *actual, (*wildcard_clause)->span);
+        checked_scope->wildcard_body = std::make_shared<CheckedExpressions>(facts_);
+    }
+    if (result)
+        checked_scope->result = type_table_.intern(*result);
+
+    for (auto &entry : pending) {
+        const bool wildcard = entry.syntax == checked_scope->wildcard_clause;
+        if (!wildcard) {
+            scopes_.emplace_back();
+            for (std::size_t i = 0; i < entry.parameter_names.size(); ++i) {
+                const auto &name = entry.parameter_names[i];
+                if (!name.empty()
+                    && !scopes_.back()
+                        .emplace(name, LocalBinding { .type = entry.parameter_types[i] })
+                        .second)
+                    report(current_file_, "duplicate catch binding `" + name + "`",
+                        entry.syntax->span);
+            }
+            const auto actual = infer_clause_body(*entry.syntax, result ? &*result : nullptr);
+            if (actual && !result)
+                result = *actual;
+            else if (actual && result && actual->kind != HIRType::Kind::Never
+                && !same_or_deferred_type(*actual, *result))
+                report_type_mismatch(
+                    current_file_, "catch clause result", *result, *actual, entry.syntax->span);
+            scopes_.pop_back();
+        }
+        if (result)
+            checked_scope->result = type_table_.intern(*result);
+
+        CheckedCatchDispatch dispatch;
+        dispatch.effect_type = type_table_.intern(entry.effect);
+        dispatch.operation = entry.operation->name;
+        dispatch.operation_arguments = entry.operation_arguments;
+        dispatch.parameter_names = entry.parameter_names;
+        dispatch.parameter_types = entry.parameter_types;
+        dispatch.result = result ? type_table_.intern(*result) : type_table_.intern(unit_type());
+        dispatch.file_index = current_file_;
+        dispatch.failure_origin = checked_scope->failure_origin;
+        dispatch.clause = entry.syntax;
+        dispatch.body = wildcard ? checked_scope->wildcard_body
+                                 : std::make_shared<CheckedExpressions>(facts_);
+        dispatch.generic_parameters = active_generic_parameters_;
+        if (current_function_) {
+            if (const auto found = type_constraints_.find(current_function_);
+                found != type_constraints_.end())
+                dispatch.type_constraints = found->second;
+            if (const auto found = constant_constraints_.find(current_function_);
+                found != constant_constraints_.end())
+                dispatch.constant_constraints = found->second;
+        }
+        const auto dispatch_id = catch_dispatches_.size();
+        catch_dispatches_.push_back(std::move(dispatch));
+        checked_scope->bindings.push_back({ type_table_.intern(entry.effect), entry.operation->name,
+            dispatch_id, entry.operation_arguments });
+    }
+
+    if (!result && !pending.empty())
+        result = unit_type();
+    if (!result)
+        return std::nullopt;
+    scope->result = *result;
+    checked_scope->result = type_table_.intern(*result);
+    for (const auto &binding : checked_scope->bindings)
+        catch_dispatches_[binding.dispatch].result = checked_scope->result;
+    if (expected && !same_or_deferred_type(*result, *expected))
+        report_type_mismatch(
+            current_file_, "catch expression", *expected, *result, expression.span);
+    return result;
+}
+
 std::vector<std::optional<std::size_t>> TypeChecker::operation_arities(
     const HandlerSelection &selection, const InterfaceMethod &operation)
 {
@@ -7485,7 +7875,7 @@ void TypeChecker::check_handler_dispatches()
 {
     for (std::size_t i = 0; i < handler_checks_.size(); ++i) {
         const auto selection = handler_checks_[i];
-        if (!selection.owner->result)
+        if (!selection.owner->result || !selection.owner->entry)
             continue;
         auto saved_environment = std::exchange(handler_scopes_, selection.environment);
         auto saved_masks = std::exchange(disabled_handlers_, selection.masks);
@@ -7498,7 +7888,6 @@ void TypeChecker::check_handler_dispatches()
         if (!fresh)
             binding = *existing;
         binding.effect = type_table_.intern(selection.effect);
-        binding.entry = selection.entry;
         for (const auto &operation : selection.declaration->operations) {
             for (const auto arity : operation_arities(selection, operation)) {
                 const auto operation_name
@@ -7562,19 +7951,20 @@ void TypeChecker::check_handler_dispatches()
                         dispatch.function_instance = function_instance(*member.declaration, *arity);
                     auto exposed_effects = checked_effect_bound(
                         *member.declaration, direct_effects_[member.declaration], true);
-                    if (dispatch.function_instance && !member.declaration->uses) {
-                        exposed_effects.clear();
+                    if (dispatch.function_instance) {
                         const auto &bounds = function_instances_[*dispatch.function_instance]
                                                  .body.inferred_function_effect_bounds;
                         if (const auto found = bounds.find(member.declaration);
-                            found != bounds.end())
-                            for (const auto effect : found->second)
-                                exposed_effects.push_back(type_table_.records[effect]);
+                            found != bounds.end()) {
+                            if (!member.declaration->uses)
+                                for (const auto effect : found->second.uses)
+                                    exposed_effects.uses.push_back(type_table_.records[effect]);
+                        }
                     }
                     TypeSubstitution substitution(type_table_, member_ids, dispatch.arguments);
                     disabled_handlers_.emplace_back(
                         selection.owner->checked.get(), type_table_.intern(selection.effect));
-                    for (const auto &effect : exposed_effects)
+                    for (const auto &effect : exposed_effects.uses)
                         require_effect(substitution.apply(effect), member.declaration->span);
                     if (dispatch.function_instance)
                         require_variadic_effects(
@@ -7590,19 +7980,19 @@ void TypeChecker::check_handler_dispatches()
                     TypeSubstitution substitution(type_table_, member_ids, dispatch.arguments);
                     const auto receiver
                         = substitution.apply(type_of(member.declaration->parameters.front().type));
-                    const auto &entry = selection.owner->entries[selection.entry];
-                    const bool address = receiver_needs_address(
-                        receiver, entry, selection.owner->addressable[selection.entry]);
-                    if ((address && selection.owner->read_only[selection.entry]
+                    const auto &entry = *selection.owner->entry;
+                    const bool address
+                        = receiver_needs_address(receiver, entry, selection.owner->addressable);
+                    if ((address && selection.owner->read_only
                             && !resolve_alias(receiver).read_only)
                         || (!address
                             && !type_table_.implicitly_convertible(
                                 type_table_.intern(entry), type_table_.intern(receiver))))
                         report_type_mismatch(selection.owner->file,
                             std::format("handler entry for `{}`", operation.name), receiver, entry,
-                            selection.owner->expression->handlers[selection.entry]->span);
-                    selection.owner->checked->addressed_entries[selection.entry]
-                        = selection.owner->checked->addressed_entries[selection.entry] || address;
+                            selection.owner->expression->handler->span);
+                    selection.owner->checked->addressed_entry
+                        = selection.owner->checked->addressed_entry || address;
                     binding.operations.push_back({ operation_name, effect_dispatches_.size(),
                         address, type_table_.intern(receiver) });
                     effect_dispatches_.push_back(std::move(dispatch));
@@ -7841,7 +8231,7 @@ std::vector<TypeChecker::SemanticMethod> TypeChecker::interface_methods(
             parameter.type = bind_self(substitution.apply(parameter.type), target);
         method.return_type
             = bind_self(substitution.apply(method.return_type.value_or(unit_type())), target);
-        for (auto &effect : method.effect_bounds)
+        for (auto &effect : method.uses_bounds)
             effect = bind_self(substitution.apply(effect), target);
         result.push_back(std::move(method));
     }
@@ -8114,12 +8504,15 @@ void TypeChecker::validate_instances()
                 && type_table_.equivalent(
                     type_table_.intern(alpha_substitution.apply(function_result_type(function))),
                     type_table_.intern(required.return_type.value_or(unit_type())));
-            if (valid && function.uses)
-                for (const auto &effect : *function.uses) {
+            const auto validate_effects = [&](const std::optional<std::vector<TypeExpr>> &effects,
+                                              const std::vector<HIRType> &required_bounds) {
+                if (!valid || !effects)
+                    return;
+                for (const auto &effect : *effects) {
                     const auto implementation_bound
                         = resolve_alias(alpha_substitution.apply(type_of(effect)));
                     const bool admitted
-                        = std::ranges::any_of(required.effect_bounds, [&](const HIRType &bound) {
+                        = std::ranges::any_of(required_bounds, [&](const HIRType &bound) {
                               return same_type(implementation_bound, resolve_alias(bound));
                           });
                     if (!admitted) {
@@ -8127,6 +8520,8 @@ void TypeChecker::validate_instances()
                         break;
                     }
                 }
+            };
+            validate_effects(function.uses, required.uses_bounds);
             if (!valid)
                 report(current_file_,
                     "interface instance method `" + function.name
@@ -8169,6 +8564,9 @@ std::vector<TypeChecker::MethodSelection> TypeChecker::method_candidates(
                 for (auto &parameter : signature.parameters)
                     parameter.type = substitution.apply(parameter.type);
                 signature.return_type = substitution.apply(function_result_type(function));
+                if (function.uses)
+                    for (const auto &effect : *function.uses)
+                        signature.uses_bounds.push_back(substitution.apply(type_of(effect)));
                 result.push_back(
                     { found->second, owner.arguments, std::move(signature), std::nullopt });
             }
@@ -8187,8 +8585,8 @@ std::vector<TypeChecker::MethodSelection> TypeChecker::method_candidates(
                 requirement.parameter_types.push_back(type_table_.intern(parameter.type));
             requirement.return_type
                 = type_table_.intern(signatures[i].return_type.value_or(unit_type()));
-            for (const auto &effect : signatures[i].effect_bounds)
-                requirement.effect_bounds.push_back(type_table_.intern(effect));
+            for (const auto &effect : signatures[i].uses_bounds)
+                requirement.uses_bounds.push_back(type_table_.intern(effect));
             requirement.generic_parameters = signatures[i].generic_parameters;
             result.push_back({ { }, { }, signatures[i], std::move(requirement) });
         }
@@ -8331,7 +8729,7 @@ std::optional<HIRType> TypeChecker::check_method_call(const Expr &call, const Ex
             parameter = requirement_substitution.apply(parameter);
         resolved.requirement->return_type
             = requirement_substitution.apply(resolved.requirement->return_type);
-        for (auto &effect : resolved.requirement->effect_bounds) {
+        for (auto &effect : resolved.requirement->uses_bounds) {
             effect = requirement_substitution.apply(effect);
             require_effect(type_table_.records[effect], call.span);
         }
@@ -8948,9 +9346,10 @@ std::optional<HIRType> TypeChecker::check_effect_operation_call(const Expr &expr
         const auto arity = type_table_.records[tuple].arguments.size();
         facts_.effect_calls[&expression].operation
             = std::format("{}$tuple{}", operation->name, arity);
-        require_effect(instantiated, expression.span, std::pair { operation->name, arity });
+        require_effect(
+            instantiated, expression.span, std::pair { operation->name, arity }, operation->name);
     } else {
-        require_effect(instantiated, expression.span);
+        require_effect(instantiated, expression.span, std::nullopt, operation->name);
     }
     return substitution.apply(operation_result_type(*operation));
 }
@@ -9345,33 +9744,32 @@ std::optional<TypeChecker::HandlerSelection> TypeChecker::select_handler(
     if (declaration == nullptr)
         return std::nullopt;
     for (auto scope = handler_scopes_.rbegin(); scope != handler_scopes_.rend(); ++scope) {
+        if (!(*scope)->entry)
+            continue;
+        if (std::ranges::any_of(disabled_handlers_, [&](const auto &disabled) {
+                return disabled.first == (*scope)->checked.get()
+                    && disabled.second == type_table_.intern(effect);
+            }))
+            continue;
         std::optional<HandlerSelection> selected;
-        for (std::size_t index = 0; index < (*scope)->entries.size(); ++index) {
-            if (std::ranges::any_of(disabled_handlers_, [&](const auto &disabled) {
-                    return disabled.first == (*scope)->checked.get()
-                        && disabled.second == type_table_.intern(effect);
-                }))
+        for (std::size_t impl = 0; impl < effect_implementations_.size(); ++impl) {
+            const auto &implementation = effect_implementations_[impl];
+            if (implementation.syntax->is_private
+                && module_key(implementation.file) != module_key(current_file_))
                 continue;
-            for (std::size_t impl = 0; impl < effect_implementations_.size(); ++impl) {
-                const auto &implementation = effect_implementations_[impl];
-                if (implementation.syntax->is_private
-                    && module_key(implementation.file) != module_key(current_file_))
-                    continue;
-                auto target = type_table_.intern(resolve_alias((*scope)->entries[index]));
-                if (type_table_.records[target].kind == HIRType::Kind::Pointer)
-                    target = type_table_.records[target].arguments.front().type_id();
-                auto arguments = match_effect_implementation(
-                    implementation, type_table_.intern(effect), target);
-                if (!arguments)
-                    continue;
-                if (selected) {
-                    report(
-                        current_file_, "ambiguous handler for effect `" + effect.name + "`", span);
-                    return HandlerSelection { };
-                }
-                selected = HandlerSelection { *scope, effect, declaration, index, impl,
-                    std::move(*arguments), handler_scopes_, disabled_handlers_ };
+            auto target = type_table_.intern(resolve_alias(*(*scope)->entry));
+            if (type_table_.records[target].kind == HIRType::Kind::Pointer)
+                target = type_table_.records[target].arguments.front().type_id();
+            auto arguments
+                = match_effect_implementation(implementation, type_table_.intern(effect), target);
+            if (!arguments)
+                continue;
+            if (selected) {
+                report(current_file_, "ambiguous handler for effect `" + effect.name + "`", span);
+                return HandlerSelection { };
             }
+            selected = HandlerSelection { *scope, effect, declaration, impl, std::move(*arguments),
+                handler_scopes_, disabled_handlers_ };
         }
         if (selected.has_value())
             return selected;
@@ -9379,17 +9777,105 @@ std::optional<TypeChecker::HandlerSelection> TypeChecker::select_handler(
     return std::nullopt;
 }
 
+void TypeChecker::add_catch_dispatch(
+    HandlerScope &scope, const HIRType &effect, const InterfaceMethod &operation)
+{
+    const auto &checked = scope.checked_catch;
+    if (!checked || !checked->wildcard_clause || !checked->wildcard_body)
+        return;
+
+    const auto effect_type = resolve_alias(effect);
+    const auto effect_id = type_table_.intern(effect_type);
+    const auto key = std::pair { effect_id, operation.name };
+    if (scope.caught_operations.contains(key))
+        return;
+
+    const auto *declaration = symbols_.effect_sources.at(effect_type.effect_declaration);
+    const auto &effect_parameters = symbols_.parameters.at(declaration);
+    GenericBindings effect_bindings;
+    for (std::size_t i = 0; i < effect_parameters.size(); ++i)
+        effect_bindings.bind(effect_parameters[i], effect_type.arguments[i]);
+    TypeSubstitution substitution(type_table_, std::move(effect_bindings));
+
+    CheckedCatchDispatch dispatch;
+    dispatch.effect_type = effect_id;
+    dispatch.operation = operation.name;
+    dispatch.result = checked->result;
+    dispatch.file_index = scope.file;
+    dispatch.failure_origin = checked->failure_origin;
+    dispatch.clause = checked->wildcard_clause;
+    dispatch.body = checked->wildcard_body;
+    dispatch.generic_parameters = checked->generic_parameters;
+    dispatch.type_constraints = checked->type_constraints;
+    dispatch.constant_constraints = checked->constant_constraints;
+
+    for (const auto parameter : symbols_.parameters.at(&operation)) {
+        const auto generic = symbols_.generic_parameters.at(parameter);
+        dispatch.generic_parameters.push_back(generic);
+        if (generic.kind == GenericParameter::Kind::Type) {
+            HIRType type;
+            type.parameter = generic.symbol;
+            dispatch.operation_arguments.emplace_back(type_table_.intern(std::move(type)));
+        } else {
+            auto value = ConstantExpression::parameter_value(generic.symbol);
+            if (generic.kind == GenericParameter::Kind::String)
+                value.string_type = true;
+            else if (generic.constraint)
+                value.integer_type = type_table_.integer_type(*generic.constraint);
+            dispatch.operation_arguments.emplace_back(std::move(value));
+        }
+    }
+
+    for (const auto &parameter : operation.parameters) {
+        dispatch.parameter_names.emplace_back();
+        dispatch.parameter_types.push_back(
+            type_table_.intern(substitution.apply(type_of(parameter.type))));
+    }
+
+    const auto dispatch_id = catch_dispatches_.size();
+    catch_dispatches_.push_back(std::move(dispatch));
+    checked->bindings.push_back(
+        { effect_id, operation.name, dispatch_id, catch_dispatches_.back().operation_arguments });
+    scope.caught_operations.insert(key);
+}
+
 void TypeChecker::require_effect(const HIRType &effect, SourceSpan span,
-    std::optional<std::pair<std::string, std::size_t>> variadic)
+    std::optional<std::pair<std::string, std::size_t>> variadic, std::string_view operation_name)
 {
     if (constant_context_depth_ != 0 || unevaluated_type_query_depth_ != 0)
         return;
+    const auto effect_id = type_table_.intern(resolve_alias(effect));
+    if (effect.effect_declaration != 0) {
+        const auto *declaration = symbols_.effect_sources.at(effect.effect_declaration);
+        if (declaration->is_error) {
+            const std::optional<std::string> operation = !operation_name.empty()
+                ? std::optional<std::string> { operation_name }
+                : variadic ? std::optional<std::string> { variadic->first }
+                           : std::nullopt;
+            for (auto scope = handler_scopes_.rbegin(); scope != handler_scopes_.rend(); ++scope) {
+                if (!(*scope)->catches_errors)
+                    continue;
+                const bool caught = std::ranges::contains((*scope)->caught_errors, effect_id)
+                    || (*scope)->catch_all_errors
+                    || (operation
+                        && (*scope)->caught_operations.contains({ effect_id, *operation }));
+                if (!caught)
+                    continue;
+                if ((*scope)->catch_all_errors)
+                    for (const auto &operation : declaration->operations)
+                        add_catch_dispatch(**scope, effect, operation);
+                if (!std::ranges::contains((*scope)->encountered_errors, effect_id))
+                    (*scope)->encountered_errors.push_back(effect_id);
+                return;
+            }
+        }
+    }
     if (auto selected = select_handler(effect, span); selected.has_value()) {
         if (selected->owner == nullptr)
             return;
         if (variadic)
             selected->owner->variadic_effects.insert(
-                { type_table_.intern(effect), variadic->first, variadic->second });
+                { effect_id, variadic->first, variadic->second });
         if (std::none_of(handler_checks_.begin(), handler_checks_.end(), [&](const auto &existing) {
                 return existing.owner->checked == selected->owner->checked
                     && type_table_.intern(existing.effect) == type_table_.intern(effect)
@@ -9403,10 +9889,10 @@ void TypeChecker::require_effect(const HIRType &effect, SourceSpan span,
         return;
     }
     if (current_function_ != nullptr) {
-        direct_effects_[current_function_].insert(type_table_.intern(effect));
+        direct_effects_[current_function_].uses.insert(effect_id);
         if (variadic)
             direct_variadic_effects_[current_function_].insert(
-                { type_table_.intern(effect), variadic->first, variadic->second });
+                { effect_id, variadic->first, variadic->second });
     }
 }
 
@@ -9438,19 +9924,19 @@ void TypeChecker::require_function_effects(
             ids.push_back(parameter.symbol);
         TypeSubstitution substitution(type_table_, ids, expanded);
         require_variadic_effects(instance.variadic_effects, substitution, span);
-        if (function.uses) {
-            TypeSubstitution declared(type_table_, parameters, arguments);
+        TypeSubstitution declared(type_table_, parameters, arguments);
+        if (function.uses)
             for (const auto &effect : *function.uses)
                 require_effect(declared.apply(signature_type(effect)), span);
-        } else if (const auto found = instance.body.inferred_function_effect_bounds.find(&function);
+        if (const auto found = instance.body.inferred_function_effect_bounds.find(&function);
             found != instance.body.inferred_function_effect_bounds.end()) {
-            const auto effects = found->second;
-            for (const auto effect : effects)
-                require_effect(type_table_.records[substitution.apply(effect)], span);
+            if (!function.uses)
+                for (const auto effect : found->second.uses)
+                    require_effect(type_table_.records[substitution.apply(effect)], span);
         }
         return;
     }
-    static const std::unordered_set<TypeId> empty_effects;
+    static const EffectRequirements empty_effects;
     const auto inferred = inferred_effects_.find(&function);
     const auto &escaping_effects
         = inferred == inferred_effects_.end() ? empty_effects : inferred->second;
@@ -9459,37 +9945,42 @@ void TypeChecker::require_function_effects(
     if (const auto found = inferred_variadic_effects_.find(&function);
         found != inferred_variadic_effects_.end())
         require_variadic_effects(found->second, substitution, span);
-    for (const auto &effect : effects)
+    for (const auto &effect : effects.uses)
         require_effect(substitution.apply(effect), span);
 }
 
-std::vector<HIRType> TypeChecker::checked_effect_bound(
-    const FuncDecl &function, const std::unordered_set<TypeId> &escaping_effects, bool validate)
+TypeChecker::CheckedEffectBounds TypeChecker::checked_effect_bound(
+    const FuncDecl &function, const EffectRequirements &escaping_effects, bool validate)
 {
     const auto source = function_sources_.find(symbols_.functions.at(&function));
     const auto file_index
         = source == function_sources_.end() ? current_file_ : source->second.file_index;
-    std::vector<HIRType> upper_bound;
-    std::unordered_set<TypeId> allowed;
-    if (function.uses.has_value()) {
+    CheckedEffectBounds upper_bound;
+    std::unordered_set<TypeId> allowed_uses;
+    if (function.uses.has_value())
         for (const auto &syntax : *function.uses) {
             auto effect = resolve_alias(type_of(syntax));
-            allowed.insert(type_table_.intern(effect));
-            upper_bound.push_back(std::move(effect));
+            allowed_uses.insert(type_table_.intern(effect));
+            upper_bound.uses.push_back(std::move(effect));
         }
-    } else {
-        std::vector<TypeId> ordered(escaping_effects.begin(), escaping_effects.end());
+    const auto collect_row = [&](const std::unordered_set<TypeId> &required,
+                                 const std::optional<std::vector<TypeExpr>> &declared,
+                                 const std::unordered_set<TypeId> &allowed,
+                                 std::vector<HIRType> &result, std::string_view channel) {
+        std::vector<TypeId> ordered(required.begin(), required.end());
         std::ranges::sort(ordered);
-        for (const auto &key : ordered)
-            upper_bound.push_back(type_table_.records[key]);
-        return upper_bound;
-    }
-    if (validate)
-        for (const auto &key : escaping_effects)
-            if (!allowed.contains(key))
-                report(file_index,
-                    "effect `" + type_table_.records[key].name + "` exceeds uses bound",
-                    function.span);
+        if (!declared)
+            for (const auto effect : ordered)
+                result.push_back(type_table_.records[effect]);
+        if (validate && declared)
+            for (const auto effect : ordered)
+                if (!allowed.contains(effect))
+                    report(file_index,
+                        std::format("effect `{}` exceeds {} bound",
+                            type_table_.records[effect].name, channel),
+                        function.span);
+    };
+    collect_row(escaping_effects.uses, function.uses, allowed_uses, upper_bound.uses, "uses");
     return upper_bound;
 }
 

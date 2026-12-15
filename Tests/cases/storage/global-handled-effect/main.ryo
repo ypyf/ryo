@@ -5,5 +5,5 @@ effect Input for Source {
     control read(self: Self) { return resume(21) + 1; }
 }
 func read() i32 { return Input.read() * 2; }
-var initialized = read() with Source{};
+var initialized = read() |> Source{};
 test { testing.expect_eq(initialized, 43); }

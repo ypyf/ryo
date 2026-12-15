@@ -1,7 +1,8 @@
 import { Eq } from "std/ops";
 import "std/testing";
+import "std/effects";
 
-func check[L: Eq[R], R](left: L, right: R, different: R) uses [testing.Failure] {
+func check[L: Eq[R], R](left: L, right: R, different: R) uses [effects.Failure[()]] {
     testing.expect(Eq[R](L).eq(left, right));
     testing.expect(!Eq[R](L).eq(left, different));
     testing.expect(left == right);

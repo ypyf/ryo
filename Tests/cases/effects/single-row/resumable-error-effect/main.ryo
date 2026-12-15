@@ -1,0 +1,21 @@
+import "std/testing";
+
+type Failure effect { fail(); }
+type Recovery struct { value: u32 }
+
+effect Failure for Recovery {
+    control fail(self: Self) { return self.value; }
+}
+
+func fail() u32 uses [Failure] {
+    Failure.fail();
+    return 100;
+}
+
+func forward() u32 uses [Failure] {
+    return fail();
+}
+
+test "uses accepts ordinary effects and propagates through calls" {
+    testing.expect_eq(7, forward() |> Recovery{value: 7});
+}

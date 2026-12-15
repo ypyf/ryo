@@ -10,7 +10,7 @@ func unreachable_result() i32 {
     terminate();
 }
 
-func call_operation() noreturn uses [Stop] {
+func call_operation() noreturn  {
     Stop.stop();
 }
 
@@ -59,6 +59,6 @@ func invoke[T: Terminates](value: T) {
 }
 
 test "noreturn signatures and handler abandonment" {
-    var result: i32 = Escape.exit() with EscapeHandler{};
+    var result: i32 = Escape.exit() |> EscapeHandler{};
     testing.expect_eq(42, result);
 }

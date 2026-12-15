@@ -9,7 +9,7 @@ effect random.Random for UnexpectedDraw {
 }
 
 test "a zero bound panics before drawing a random word" {
-    random.random_bounded(0) with UnexpectedDraw{};
+    random.random_bounded(0) |> UnexpectedDraw{};
 }
 
 // RUN: test --opt-level=0

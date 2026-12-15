@@ -22,6 +22,6 @@ effect Paint for Target {
 test "anonymous constraints match explicit generic implementation contracts" {
     testing.expect_eq(3, Apply(Target).apply(Target{}, i32(3)));
     testing.expect_eq(10, invoke(Target{}));
-    testing.expect_eq(3, Paint.paint(i32(3)) with Target{});
-    testing.expect_eq(10, Paint.paint(true) with Target{});
+    testing.expect_eq(3, Paint.paint(i32(3)) |> Target{});
+    testing.expect_eq(10, Paint.paint(true) |> Target{});
 }

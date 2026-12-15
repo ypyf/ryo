@@ -12,5 +12,5 @@ effect Store[i32] for Answer {
 func save(value: i32) uses [Store[i32]] { put(value); }
 
 test "named effect operation imports resolve generic operations" {
-    save(42) with Answer{};
+    save(42) |> Answer{};
 }

@@ -17,8 +17,8 @@ func Vec.from_slice(items: []const T) Result[Self, mem.AllocationError] uses [me
     case Ok(buffer):
         mem.copy(buffer, items);
         return Ok(Self{data: buffer.ptr, length: items.len, cap: items.len});
-    case Err(error):
-        return Err(error);
+    case Err(err):
+        return Err(err);
     }
 }
 
@@ -62,8 +62,8 @@ private func Vec.ensure_capacity_and_append(self: *Self, required: usize, append
         }
     }
     switch mem.alloc[T](new_capacity) {
-    case Err(error):
-        return Err(error);
+    case Err(err):
+        return Err(err);
     case Ok(buffer):
         old := []const T(self.data, self.length);
         mem.copy([]T(buffer.ptr, self.length), old);
@@ -96,8 +96,8 @@ func Vec.append(self: *Self, items: []const T) Result[(), mem.AllocationError] u
 
 func Vec.push(self: *Self, value: T) Result[(), mem.AllocationError] uses [mem.Alloc] {
     switch Vec[T].reserve(self, 1) {
-    case Err(error):
-        return Err(error);
+    case Err(err):
+        return Err(err);
     case Ok(_):
         var storage = []T(self.data, self.cap);
         storage[self.length] = value;

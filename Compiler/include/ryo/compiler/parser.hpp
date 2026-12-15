@@ -3,6 +3,7 @@
 #include <ryo/compiler/diagnostics.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -20,6 +21,7 @@ struct TypeDecl;
 struct EffectDecl;
 struct FuncDecl;
 struct VariantDecl;
+struct CatchClause;
 struct Stmt;
 struct Expr;
 struct TypeExpr;
@@ -77,6 +79,19 @@ struct TestDecl {
     SourceSpan span;
 };
 
+enum class FunctionRole : std::uint8_t {
+    Ordinary,
+    Handler,
+    Entry,
+    Initializer,
+    TestBody,
+    TestEntry,
+};
+
+struct TestOrigin {
+    std::string display_name;
+};
+
 struct TypeExpr {
     struct TupleRestPattern {
         std::optional<std::string> binding;
@@ -126,6 +141,7 @@ struct Expr {
         Call,
         TypeConstructor,
         Handle,
+        Catch,
         Resume,
     } kind = Kind::Name;
     std::string value; // String expressions contain decoded bytes; their span retains the spelling.
@@ -140,7 +156,8 @@ struct Expr {
     std::optional<TypeExpr> type_pattern;
     std::vector<std::shared_ptr<Expr>> children;
     std::vector<std::shared_ptr<Stmt>> body;
-    std::vector<std::shared_ptr<Expr>> handlers;
+    std::shared_ptr<Expr> handler;
+    std::vector<std::shared_ptr<CatchClause>> catch_clauses;
     SourceSpan span;
 
     // A bracket application retains its base and written arguments. Whether
@@ -153,6 +170,14 @@ struct Expr {
 
 using StmtPtr = std::shared_ptr<Stmt>;
 using ExprPtr = std::shared_ptr<Expr>;
+
+struct CatchClause {
+    ExprPtr operation;
+    ExprPtr value;
+    std::optional<std::vector<StmtPtr>> body;
+    bool wildcard = false;
+    SourceSpan span;
+};
 
 struct EnumPattern {
     std::optional<TypeExpr> enum_type;
@@ -301,10 +326,8 @@ struct FuncDecl {
     }
 
     bool is_control = false;
-    bool is_test_body = false;
-    bool is_test_entry = false;
-    bool is_test_failure_handler = false;
-    std::string test_name;
+    FunctionRole role = FunctionRole::Ordinary;
+    std::optional<TestOrigin> test_origin;
     std::optional<std::vector<TypeExpr>> uses;
     std::optional<std::string> external_symbol;
     std::optional<std::string> export_symbol;
@@ -315,6 +338,7 @@ struct FuncDecl {
 
 struct EffectDecl {
     bool is_private = false;
+    bool is_error = false;
     std::string name;
     std::vector<std::string> parameters;
     std::vector<std::optional<TypeExpr>> parameter_constraints;

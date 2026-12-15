@@ -1,0 +1,16 @@
+import "std/testing";
+
+type Signal effect { value() u32; }
+type Answer struct { value: u32 }
+
+effect Signal for Answer {
+    control value(self: Self) { return self.value; }
+}
+
+func signal() u32 uses [Signal] {
+    return Signal.value();
+}
+
+test "effect identity is unified across calls" {
+    testing.expect_eq(7, signal() |> Answer{value: 7});
+}

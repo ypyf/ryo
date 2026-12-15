@@ -6,5 +6,5 @@ effect Ask for Answer {
 }
 func read() i64 uses [Ask] { return Ask.value() ;}
 func main() {
-    { Ask.value(); panic(); } with { Answer{number: 42} };
+    { Ask.value(); panic(); } |> Answer{number: 42};
 }

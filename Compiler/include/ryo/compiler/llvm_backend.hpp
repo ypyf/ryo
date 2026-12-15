@@ -85,6 +85,7 @@ private:
         bool external = false;
         bool c_variadic = false;
         bool caller_metadata = false;
+        bool effect_context = false;
     };
 
     std::uint64_t direct_aggregate_limit() const;

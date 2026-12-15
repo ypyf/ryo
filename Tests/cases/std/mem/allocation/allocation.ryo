@@ -1,8 +1,9 @@
 import "std/mem";
 import "std/testing";
 import { Result.Ok, Result.Err } from "std/result";
+import "std/effects";
 
-func exercise_allocation() uses [mem.Alloc, testing.Failure] {
+func exercise_allocation() uses [mem.Alloc, effects.Failure[()]] {
     allocated := mem.alloc[i32](2);
     switch allocated {
     case Ok(items):
@@ -17,7 +18,7 @@ func exercise_allocation() uses [mem.Alloc, testing.Failure] {
 }
 
 test "allocation returns usable slices" {
-    exercise_allocation() with mem.HeapAlloc{};
+    exercise_allocation() |> mem.HeapAlloc{};
 }
 
 test "allocation handles empty and overflow requests" {
@@ -45,5 +46,5 @@ test "allocation handles empty and overflow requests" {
         case Err(_):
             testing.expect(false);
         }
-    } with mem.HeapAlloc{};
+    } |> mem.HeapAlloc{};
 }

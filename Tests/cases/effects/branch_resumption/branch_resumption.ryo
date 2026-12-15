@@ -11,6 +11,6 @@ effect Ask for Choice {
 }
 func read() i64 uses [Ask] { return Ask.value() + 1; }
 test "a handler may resume on one branch and abandon on another" {
-    testing.expect_eq(6, read() with Choice{should_resume: true});
-    testing.expect_eq(40, read() with Choice{should_resume: false});
+    testing.expect_eq(6, read() |> Choice{should_resume: true});
+    testing.expect_eq(40, read() |> Choice{should_resume: false});
 }

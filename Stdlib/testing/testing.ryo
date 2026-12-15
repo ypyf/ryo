@@ -1,17 +1,14 @@
 import { Eq } from "std/ops";
+import { Failure } from "std/effects";
 
-type Failure effect {
-    fail();
-}
-
-func expect(condition: bool) uses [Failure] {
+func expect(condition: bool) uses [Failure[()]] {
     if !condition {
-        Failure.fail();
+        Failure[()].raise(());
     }
 }
 
-func expect_eq[E: Eq[T], T](expected: E, actual: T) uses [Failure] {
+func expect_eq[E: Eq[T], T](expected: E, actual: T) uses [Failure[()]] {
     if expected != actual {
-        Failure.fail();
+        Failure[()].raise(());
     }
 }

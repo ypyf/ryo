@@ -16,8 +16,8 @@ func unwrap[T](value: Result[T, mem.AllocationError]) T {
 func expect_overflow[T](value: Result[T, mem.AllocationError]) {
     switch value {
     case Ok(_): testing.expect(false);
-    case Err(error):
-        if error case mem.AllocationError.Overflow { return; }
+    case Err(err):
+        if err case mem.AllocationError.Overflow { return; }
         testing.expect(false);
     }
 }
@@ -57,7 +57,7 @@ test "Vec grows, mutates, pops, truncates, and clears" {
         values.clear();
         testing.expect(values.is_empty());
         testing.expect(values.capacity() >= 3);
-    } with mem.HeapAlloc{};
+    } |> mem.HeapAlloc{};
 }
 
 test "Vec append handles source aliasing during growth" {
@@ -82,7 +82,7 @@ test "Vec append handles source aliasing during growth" {
         testing.expect_eq(99, copy.as_slice()[0]);
         unwrap(values.append(nil));
         testing.expect_eq(6, values.len());
-    } with mem.HeapAlloc{};
+    } |> mem.HeapAlloc{};
 }
 
 test "Vec append handles source aliasing within reserved capacity" {
@@ -99,7 +99,7 @@ test "Vec append handles source aliasing within reserved capacity" {
             testing.expect_eq(expected[index], values.as_slice()[index]);
             index += 1;
         }
-    } with mem.HeapAlloc{};
+    } |> mem.HeapAlloc{};
 }
 
 test "Vec handles zero-sized elements and allocation overflow" {
@@ -112,7 +112,7 @@ test "Vec handles zero-sized elements and allocation overflow" {
         testing.expect(markers.as_slice().ptr == nil);
         if markers.pop() case option.Option.Some(_) {} else { testing.expect(false); }
         testing.expect_eq(1, markers.len());
-    } with mem.HeapAlloc{};
+    } |> mem.HeapAlloc{};
 
     {
         var values = vec.Vec[i32].new();
@@ -120,7 +120,7 @@ test "Vec handles zero-sized elements and allocation overflow" {
         expect_overflow(values.reserve(~usize(0)));
         testing.expect_eq(0, values.len());
         testing.expect_eq(0, values.capacity());
-    } with mem.HeapAlloc{};
+    } |> mem.HeapAlloc{};
 }
 
 test "Vec construction from a slice copies its elements" {
@@ -131,5 +131,5 @@ test "Vec construction from a slice copies its elements" {
         source[0] = 9;
         testing.expect_eq(1, values.as_slice()[0]);
         testing.expect_eq(3, values.capacity());
-    } with mem.HeapAlloc{};
+    } |> mem.HeapAlloc{};
 }

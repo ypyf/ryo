@@ -236,10 +236,10 @@ test "array condition temporaries initialize independently without escaping" {
 }
 
 test "effect parameters infer array lengths from the checked signature" {
-    value := ArrayRead.read([2]i32{10, 20}) with ArrayReader{};
+    value := ArrayRead.read([2]i32{10, 20}) |> ArrayReader{};
     testing.expect_eq(20, value);
-    explicit := ArrayRead[2].read([2]i32{30, 40}) with ArrayReader{};
+    explicit := ArrayRead[2].read([2]i32{30, 40}) |> ArrayReader{};
     testing.expect_eq(40, explicit);
-    forwarded := forward_array_read([2]i32{50, 60}) with ArrayReader{};
+    forwarded := forward_array_read([2]i32{50, 60}) |> ArrayReader{};
     testing.expect_eq(60, forwarded);
 }

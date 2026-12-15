@@ -21,7 +21,7 @@ effect Step for StepHandler { func amount(self: StepHandler) ffi.c_int { return 
 
 export "C" func recursive_callback(depth: ffi.c_int, data: *ffi.c_void) ffi.c_int {
     if depth == 0 { return *ptr_cast[*ffi.c_int](data); }
-    step := Step.amount() with StepHandler{};
+    step := Step.amount() |> StepHandler{};
     return step + reenter(recursive_callback, depth - 1, data);
 }
 

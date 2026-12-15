@@ -29,6 +29,6 @@ func increment() i64 { return read() + 1; }
 func control_read() i64 uses [Ask] { return Ask.value(); }
 
 test "omitted uses clauses infer and propagate function and control effects" {
-    testing.expect_eq(42, increment() with { Answer{}, Logger{} });
-    testing.expect_eq(41, control_read() with { ControlAnswer{}, Logger{} });
+    testing.expect_eq(42, increment() |> Answer{} |> Logger{});
+    testing.expect_eq(41, control_read() |> ControlAnswer{} |> Logger{});
 }

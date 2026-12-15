@@ -1,7 +1,7 @@
 # Ryo Testing
 
 This document defines source-level test blocks, the `ryo test` command, and
-the testing effect supplied by `std/testing`.
+how test assertions use `std.effects.Failure[()]`.
 
 ## Test Blocks
 
@@ -28,7 +28,7 @@ variables retain their shared storage across test blocks and are not reset by
 the runner. Their initialization follows
 [Global variables](semantic.md#global-variables).
 
-The runner supplies the `std/testing.Failure` handler at the test entry
+The runner supplies a handler for `std/effects.Failure[()]` at the test entry
 boundary. This boundary is part of test execution, not a special rule for
 individual assertion calls. Other effects remain subject to the ordinary
 effect contracts and handler rules. A test that reaches the end of its block
@@ -42,47 +42,44 @@ diagnose only in test mode.
 
 ## `testing.expect` and `testing.expect_eq`
 
-The `std/testing` module exports the `Failure` effect and two assertion
-functions:
+The `std/testing` module exports two assertion functions using
+`std/effects.Failure[()]`:
 
 ```ryo
 import { Eq } from "std/ops";
+import { Failure } from "std/effects";
 
-type Failure effect {
-    fail();
-}
-
-func expect(condition: bool) uses [Failure] {
+func expect(condition: bool) uses [Failure[()]] {
     if !condition {
-        Failure.fail();
+        Failure[()].raise(());
     }
 }
 
-func expect_eq[E: Eq[T], T](expected: E, actual: T) uses [Failure] {
+func expect_eq[E: Eq[T], T](expected: E, actual: T) uses [Failure[()]] {
     if expected != actual {
-        Failure.fail();
+        Failure[()].raise(());
     }
 }
 ```
 
-`expect` returns normally for a true condition and performs `Failure.fail()`
-for a false condition. `expect_eq` evaluates `expected` and `actual` once, in
+`expect` returns normally for a true condition and raises `Failure[()]` for a
+false condition. `expect_eq` evaluates `expected` and `actual` once, in
 that order, then applies the ordinary `!=` operator under the rules in
 [Equality Protocol](equality.md). The operands have independent type
 parameters constrained by the ordered `std/ops.Eq[Actual] for Expected`
 instance relation. Standard-library instances require identical operand types;
 custom instances may support different types. Built-in mixed-type operator
 comparisons do not by themselves satisfy this constraint.
-Neither assertion prints or returns a status; callers handle or propagate `Failure` through the usual
-effect rules.
+Neither assertion prints or returns a status; callers handle or propagate the
+failure through the usual effect rules.
 
 ## Locations and Failure Metadata
 
 Every PASS or FAIL entry includes the complete source path relative to the
 working directory where `ryo test` was invoked, the test declaration's line,
 and its name when supplied. A failure additionally reports the assertion's
-one-based line and column. A direct `Failure.fail()` reports its operation
-site. The declaration location identifies the test; it is not a substitute for
+one-based line and column. A direct `Failure[()].raise(())` reports its
+operation site. The declaration location identifies the test; it is not a substitute for
 the failing assertion location.
 
 In a test build, each internal function carries an implicit origin pointer. A
@@ -98,7 +95,7 @@ runtime stack walk, debug-symbol lookup, or shared last-failure state is used.
 
 Test builds retain source locations for failure reports. Ordinary `build`,
 `compile`, and `run` builds omit this diagnostic channel, including at
-optimization level 0. Assertions and their Failure operations still execute
+optimization level 0. Assertions and their failure operations still execute
 normally under user-supplied handlers.
 
 For example:
@@ -113,9 +110,9 @@ handler that recovers from a failure produces no automatic test report.
 
 ## Failure Handling
 
-For each test entry, the runner installs a handler for `Failure`. The handler
+For each test entry, the runner installs a handler for `Failure[()]`. The handler
 records that the current test failed and returns without resuming the
-continuation captured by `Failure.fail()`.
+continuation captured by `Failure[()].raise(())`.
 
 Consequently, a failed assertion abandons the remainder of the current test
 computation. Statements after the failed assertion are not executed, and the
@@ -143,12 +140,12 @@ test "collection operations" {
 }
 ```
 
-The assertions are evaluated in source order. If one performs `Failure.fail`,
+The assertions are evaluated in source order. If one raises `Failure[()]`,
 the later assertions are skipped because the test continuation is abandoned.
 
 ## Compile-Time Evaluation
 
-Constant folding and optimization must preserve the observable `Failure`
+Constant folding and optimization must preserve the observable failure
 operation. A condition known to be false, or an `expect_eq` comparison whose
 operands are known to differ, is not a compiler diagnostic; the compiled test
 still reports failure when its assertion executes.
