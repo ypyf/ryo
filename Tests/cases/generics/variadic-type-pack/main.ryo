@@ -56,15 +56,15 @@ func suspended(args: ...any) i64 uses [Pause] {
     return *saved;
 }
 test "tuple parameter storage survives suspension" {
-    testing.expect_eq(13, suspended(13, true) with Handler{});
+    testing.expect_eq(13, suspended(13, true) |> Handler{});
 }
 func inferred_suspend(args: ...any) i64 {
     Pause.wait();
     return args[0];
 }
 test "tuple instances infer effects through nested callers" {
-    testing.expect_eq(17, inferred_suspend(17) with Handler{});
-    testing.expect_eq(19, inferred_suspend(19, false) with Handler{});
+    testing.expect_eq(17, inferred_suspend(17) |> Handler{});
+    testing.expect_eq(19, inferred_suspend(19, false) |> Handler{});
 }
 func recurse(depth: i64, args: ...any) i64 {
     if depth == 0 { return args[0]; }

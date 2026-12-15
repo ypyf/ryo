@@ -1,4 +1,5 @@
 import "std/testing";
+import "std/effects";
 type Total effect { sum(values: ...i64) i64; }
 type Handler struct {}
 effect Total for Handler {
@@ -9,8 +10,8 @@ effect Total for Handler {
     }
 }
 test "effect operations receive variadic tuples" {
-    testing.expect_eq(6, Total.sum(1, 2, 3) with Handler{});
-    testing.expect_eq(0, Total.sum() with Handler{});
+    testing.expect_eq(6, Total.sum(1, 2, 3) |> Handler{});
+    testing.expect_eq(0, Total.sum() |> Handler{});
 }
 
 type Yield effect { value() i64; }
@@ -22,12 +23,12 @@ func after_resume(values: ...i64) i64 uses [Yield] {
     return offset + values[0] + values[1];
 }
 test "variadic backing storage survives suspension" {
-    testing.expect_eq(10, after_resume(1, 2) with Handler{});
+    testing.expect_eq(10, after_resume(1, 2) |> Handler{});
 }
 
 type ControlHandler struct {}
 effect Total for ControlHandler {
-    control sum(self: ControlHandler, values: ...i64) uses [testing.Failure] {
+    control sum(self: ControlHandler, values: ...i64) uses [effects.Failure[()]] {
         result := resume(values[0] + values[1]);
         testing.expect(typeof(values) is (i64, i64));
         testing.expect_eq(1, values[0]);
@@ -35,7 +36,7 @@ effect Total for ControlHandler {
     }
 }
 test "control operations retain variadic arguments across resume" {
-    testing.expect_eq(3, Total.sum(1, 2) with ControlHandler{});
+    testing.expect_eq(3, Total.sum(1, 2) |> ControlHandler{});
 }
 
 type GenericTotal effect { count[T](values: ...T) usize; }
@@ -47,8 +48,8 @@ effect GenericTotal for Handler {
     }
 }
 test "generic effect operations infer variadic elements" {
-    testing.expect_eq(3, GenericTotal.count(1, 2, 3) with Handler{});
-    testing.expect_eq(0, GenericTotal.count[i64]() with Handler{});
+    testing.expect_eq(3, GenericTotal.count(1, 2, 3) |> Handler{});
+    testing.expect_eq(0, GenericTotal.count[i64]() |> Handler{});
 }
 
 func explicit_total() i64 uses [Total] { return Total.sum(4, 5); }
@@ -60,9 +61,9 @@ func variadic_total(args: ...i64) i64 {
 }
 
 test "variadic operation arities propagate through function effects" {
-    testing.expect_eq(15, inferred_total() with Handler{});
-    testing.expect_eq(9, explicit_total() with Handler{});
-    testing.expect_eq(3, variadic_total(1, 2) with Handler{});
+    testing.expect_eq(15, inferred_total() |> Handler{});
+    testing.expect_eq(9, explicit_total() |> Handler{});
+    testing.expect_eq(3, variadic_total(1, 2) |> Handler{});
 }
 
 type ForwardHandler struct {}
@@ -73,7 +74,7 @@ effect Total for ForwardHandler {
 }
 
 test "variadic control forwarding preserves the outer handler" {
-    testing.expect_eq(9, (explicit_total() with ForwardHandler{}) with Handler{});
+    testing.expect_eq(9, (explicit_total() |> ForwardHandler{}) |> Handler{});
 }
 
 type Summable interface { total(self, values: ...i64) i64 uses [Total]; }
@@ -88,7 +89,7 @@ func through_bound[T: Summable](target: T) i64 uses [Total] {
     return target.total(1, 2);
 }
 test "variadic interface methods propagate operation arities" {
-    testing.expect_eq(3, through_bound(Handler{}) with Handler{});
+    testing.expect_eq(3, through_bound(Handler{}) |> Handler{});
 }
 
 type FixedSum interface { total(self) i64 uses [Total]; }
@@ -100,8 +101,8 @@ func fixed_bound[T: FixedSum](target: T) i64 uses [Total] {
 }
 func unused_total() i64 uses [Total] { return 42; }
 test "fixed interface methods propagate variadic operation arities" {
-    testing.expect_eq(27, fixed_bound(Handler{}) with Handler{});
-    testing.expect_eq(42, unused_total() with Handler{});
+    testing.expect_eq(27, fixed_bound(Handler{}) |> Handler{});
+    testing.expect_eq(42, unused_total() |> Handler{});
 }
 
 type Accumulate[T] effect { sum(values: ...T) T; }
@@ -117,6 +118,6 @@ func accumulate[T](value: T) T uses [Accumulate[T]] {
     return Accumulate[T].sum(value) + Accumulate[T].sum(value, value);
 }
 test "generic effect identities retain each tuple arity" {
-    testing.expect_eq(12, accumulate(i32(4)) with Accumulator[i32]{});
-    testing.expect_eq(15, accumulate(i64(5)) with Accumulator[i64]{});
+    testing.expect_eq(12, accumulate(i32(4)) |> Accumulator[i32]{});
+    testing.expect_eq(15, accumulate(i64(5)) |> Accumulator[i64]{});
 }

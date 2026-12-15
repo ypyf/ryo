@@ -1,0 +1,56 @@
+import "std/testing";
+
+type Writer effect {
+    write(amount: u32);
+}
+
+type BufferFull effect {
+    overflow(requested: u32, available: u32) noreturn;
+}
+
+type Sink struct {
+    capacity: u32,
+    written: u32,
+}
+
+type Recovery struct {
+    value: u32,
+}
+
+effect Writer for Sink {
+    func write(self: *Self, amount: u32) uses [BufferFull] {
+        available := self.capacity - self.written;
+        if amount > available {
+            BufferFull.overflow(amount, available);
+        }
+        self.written += amount;
+    }
+}
+
+effect BufferFull for Recovery {
+    control overflow(self: Self, requested: u32, available: u32) {
+        return self.value;
+    }
+}
+
+func render() u32 uses [Writer, BufferFull] {
+    Writer.write(4);
+    Writer.write(5);
+    return 12;
+}
+
+func forwarded() u32 uses [Writer, BufferFull] {
+    return render();
+}
+
+test "one effect row propagates provider effects through calls and handlers" {
+    var sufficient = Sink{capacity: 10, written: 0};
+    var completed: u32 = forwarded() |> &sufficient |> Recovery{value: 99};
+    testing.expect_eq(12, completed);
+    testing.expect_eq(9, sufficient.written);
+
+    var limited = Sink{capacity: 4, written: 0};
+    var recovered: u32 = forwarded() |> &limited |> Recovery{value: 7};
+    testing.expect_eq(7, recovered);
+    testing.expect_eq(4, limited.written);
+}

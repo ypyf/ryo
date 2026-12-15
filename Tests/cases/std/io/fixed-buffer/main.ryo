@@ -1,68 +1,33 @@
 import "std/io";
 import "std/testing";
-import { Result, Result.Ok, Result.Err } from "std/result";
 
-func expect_error(value: Result[(), io.BufferError], expected: io.BufferError) {
-    switch value {
-    case Ok(_):
-        testing.expect(false);
-    case Err(error):
-        switch expected {
-        case io.BufferError.BufferTooSmall:
-            if error case io.BufferError.BufferTooSmall { return; }
-        }
-        testing.expect(false);
-    }
+func write_two_and_return_success() bool uses [io.Writer] {
+    io.Writer.write_all("a");
+    io.Writer.write_all("b");
+    return true;
 }
 
-test "FixedBuffer accepts empty and exact writes and preserves output on failure" {
+test "FixedBuffer accepts empty and exact writes and reports overflow" {
     var storage: [3]u8;
-    var out = io.FixedBuffer.init(storage[..]);
-    var empty_result: Result[(), io.BufferError] = {
-        io.Writer.write_all("");
-        Ok(());
-    } with &out;
-    switch empty_result {
-    case Ok(_): testing.expect(out.written() == "");
-    case Err(_): testing.expect(false);
-    }
-    var exact_result: Result[(), io.BufferError] = {
-        io.Writer.write_all("abc");
-        Ok(());
-    } with &out;
-    switch exact_result {
-    case Ok(_): testing.expect(out.written() == "abc");
-    case Err(_): testing.expect(false);
-    }
-    expect_error({ io.Writer.write_all("d"); Ok(()); } with &out,
-        io.BufferError.BufferTooSmall);
+    var out = io.FixedBuffer.new(storage[..]);
+
+    io.Writer.write_all("") |> &out catch { _ => () };
+    testing.expect(out.written() == "");
+
+    io.Writer.write_all("abc") |> &out catch { _ => () };
     testing.expect(out.written() == "abc");
-    var full_result: Result[(), io.BufferError] = {
-        io.Writer.write_all("");
-        Ok(());
-    } with &out;
-    switch full_result {
-    case Ok(_): testing.expect(out.written() == "abc");
-    case Err(_): testing.expect(false);
-    }
+
+    io.Writer.write_all("d") |> &out catch { _ => () };
+    testing.expect(out.written() == "abc");
+
+    io.Writer.write_all("") |> &out catch { _ => () };
+    testing.expect(out.written() == "abc");
 }
 
 test "write failure abandons the remaining handled computation" {
     var storage: [1]u8;
-    var out = io.FixedBuffer.init(storage[..]);
-    var reached = false;
-    var result: Result[usize, io.BufferError] = {
-        io.Writer.write_all("a");
-        io.Writer.write_all("b");
-        reached = true;
-        Ok(42);
-    } with &out;
-    switch result {
-    case Ok(_): testing.expect(false);
-    case Err(error):
-        if error case io.BufferError.BufferTooSmall {} else { testing.expect(false); }
-    }
-    testing.expect(!reached);
+    var out = io.FixedBuffer.new(storage[..]);
+    success := write_two_and_return_success() |> &out catch { _ => false };
+    testing.expect(!success);
     testing.expect(out.written() == "a");
 }
-

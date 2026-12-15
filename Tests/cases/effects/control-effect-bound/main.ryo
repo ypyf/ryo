@@ -19,7 +19,7 @@ effect Ask for Answer {
 func ask() i64 uses [Ask] { return Ask.value(); }
 
 test "control uses bounds use sibling handlers and retain continuation semantics" {
-    testing.expect_eq(42, ask() with { Answer{}, Logger{} });
+    testing.expect_eq(42, ask() |> Answer{} |> Logger{});
 }
 
 type Audit[T] effect { record(value: T); }
@@ -44,5 +44,7 @@ func generic_ask[T](answer: GenericAnswer[T]) T uses [GenericAsk[T]] {
 
 test "control effect bounds substitute effect implementation parameters" {
     testing.expect_eq(42,
-        generic_ask(GenericAnswer{value:42}) with { GenericAnswer{value:42}, GenericLogger[i32]{} });
+        generic_ask(GenericAnswer{value:42})
+            |> GenericAnswer{value:42}
+            |> GenericLogger[i32]{});
 }

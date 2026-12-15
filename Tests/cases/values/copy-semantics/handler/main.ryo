@@ -29,6 +29,6 @@ test "handler dispatch copies large receivers arguments and results" {
         testing.expect_eq(3, second.items[0]);
         first.items[0] = 9;
         testing.expect_eq(1, original.items[0]);
-    } with handler;
+    } |> handler;
     testing.expect_eq(1, handler.saved.items[0]);
 }

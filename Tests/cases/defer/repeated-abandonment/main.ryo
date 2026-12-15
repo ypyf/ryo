@@ -21,6 +21,6 @@ func main() {
         first := Ask.value(1);
         defer print(1);
         Ask.value(2);
-    } with Provider{};
+    } |> Provider{};
     print(result);
 }

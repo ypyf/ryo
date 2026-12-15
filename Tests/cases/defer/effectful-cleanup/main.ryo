@@ -15,6 +15,6 @@ func work() i64 uses [Stop, Log] {
     return 9;
 }
 func main() {
-    value := { work() with Provider{}; } with Logger{};
+    value := { work() |> Provider{}; } |> Logger{};
     print(value);
 }

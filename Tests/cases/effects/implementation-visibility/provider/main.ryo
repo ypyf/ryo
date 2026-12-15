@@ -7,4 +7,4 @@ type Local struct {}
 private effect Read for Local {
     func read(self: Local) i64 { return 7; }
 }
-func local() i64 { return Read.read() with Local{}; }
+func local() i64 { return Read.read() |> Local{}; }

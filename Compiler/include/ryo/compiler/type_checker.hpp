@@ -74,7 +74,18 @@ private:
         std::vector<GenericParameter> generic_parameters;
         std::vector<SemanticParameter> parameters;
         std::optional<HIRType> return_type;
-        std::vector<HIRType> effect_bounds;
+        std::vector<HIRType> uses_bounds;
+    };
+    struct EffectRequirements {
+        std::unordered_set<TypeId> uses;
+
+        void clear() { uses.clear(); }
+        auto operator==(const EffectRequirements &) const -> bool = default;
+    };
+    struct CheckedEffectBounds {
+        std::vector<HIRType> uses;
+
+        [[nodiscard]] bool empty() const { return uses.empty(); }
     };
     std::vector<SemanticParameter> parameter_types(const std::vector<Parameter> &parameters) const;
     HIRType parameter_value_type(const Parameter &parameter, const FuncDecl *function = nullptr);
@@ -132,9 +143,15 @@ private:
     struct HandlerScope {
         const Expr *expression = nullptr;
         std::size_t file = 0;
-        std::vector<bool> addressable;
-        std::vector<bool> read_only;
-        std::vector<HIRType> entries;
+        std::optional<HIRType> entry;
+        bool addressable = false;
+        bool read_only = false;
+        bool catches_errors = false;
+        bool catch_all_errors = false;
+        std::vector<TypeId> caught_errors;
+        std::set<std::pair<TypeId, std::string>> caught_operations;
+        std::vector<TypeId> encountered_errors;
+        std::shared_ptr<CheckedCatchScope> checked_catch;
         std::shared_ptr<CheckedHandlerScope> checked;
         std::optional<HIRType> result;
         std::vector<GenericParameter> parameters;
@@ -156,7 +173,6 @@ private:
         std::shared_ptr<HandlerScope> owner;
         HIRType effect;
         const EffectDecl *declaration = nullptr;
-        std::size_t entry = 0;
         std::size_t implementation = 0;
         std::vector<GenericArgument> arguments;
         std::vector<std::shared_ptr<HandlerScope>> environment;
@@ -483,6 +499,7 @@ private:
         const std::vector<GenericArgumentSyntax> &generic_syntax,
         const std::vector<const Expr *> &arguments);
     std::optional<HIRType> infer_handle(const Expr &expression, const HIRType *expected);
+    std::optional<HIRType> infer_catch(const Expr &expression, const HIRType *expected);
     void check_handler_body(const std::vector<StmtPtr> &body, const HIRType *result_type);
     std::tuple<CheckedEffectDispatch, std::vector<HIRType>, bool> check_control(
         const HandlerSelection &selection, const InterfaceMethod &operation,
@@ -494,11 +511,14 @@ private:
     void check_handler_dispatches();
     std::optional<HIRType> infer_resume(const Expr &expression);
     void require_effect(const HIRType &effect, SourceSpan span,
-        std::optional<std::pair<std::string, std::size_t>> variadic = std::nullopt);
+        std::optional<std::pair<std::string, std::size_t>> variadic = std::nullopt,
+        std::string_view operation = { });
+    void add_catch_dispatch(
+        HandlerScope &scope, const HIRType &effect, const InterfaceMethod &operation);
     void require_variadic_effects(
         const VariadicEffects &effects, TypeSubstitution &substitution, SourceSpan span);
-    std::vector<HIRType> checked_effect_bound(const FuncDecl &function,
-        const std::unordered_set<TypeId> &escaping_effects, bool validate);
+    CheckedEffectBounds checked_effect_bound(
+        const FuncDecl &function, const EffectRequirements &escaping_effects, bool validate);
     void require_function_effects(
         const FuncDecl &function, const std::vector<GenericArgument> &arguments, const Expr &call);
     std::optional<HIRType> infer_field(const Expr &expression);
@@ -598,8 +618,8 @@ private:
     std::unordered_map<const Expr *, std::vector<GenericArgument>> solved_call_arguments_;
     std::unordered_map<const Expr *, std::vector<GenericArgument>> solved_method_arguments_;
     SourceSpan active_span_;
-    std::unordered_map<const FuncDecl *, std::unordered_set<TypeId>> direct_effects_;
-    std::unordered_map<const FuncDecl *, std::unordered_set<TypeId>> inferred_effects_;
+    std::unordered_map<const FuncDecl *, EffectRequirements> direct_effects_;
+    std::unordered_map<const FuncDecl *, EffectRequirements> inferred_effects_;
     std::unordered_map<const FuncDecl *, VariadicEffects> direct_variadic_effects_;
     std::unordered_map<const FuncDecl *, VariadicEffects> inferred_variadic_effects_;
     std::vector<HandlerSelection> handler_checks_;
@@ -610,6 +630,7 @@ private:
     const CheckedExpressions *signature_facts_ = nullptr;
     std::vector<GenericParameter> active_generic_parameters_;
     std::vector<CheckedEffectDispatch> effect_dispatches_;
+    std::vector<CheckedCatchDispatch> catch_dispatches_;
     std::unordered_map<const FuncDecl *, TypeConstraints> type_constraints_;
     std::unordered_map<const FuncDecl *, ConstantConstraints> constant_constraints_;
     std::unordered_map<const FuncDecl *, std::vector<GenericCallEdge>> generic_call_edges_;

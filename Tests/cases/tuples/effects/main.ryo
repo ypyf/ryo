@@ -12,5 +12,5 @@ func roundtrip(value: (i32, bool)) (bool, i32) uses [Exchange] {
     return (result[0], result[1] + (*saved)[0]);
 }
 test "tuples cross effect suspension and resumption" {
-    testing.expect_eq((true, 12), roundtrip((6, true)) with Handler{});
+    testing.expect_eq((true, 12), roundtrip((6, true)) |> Handler{});
 }

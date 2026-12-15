@@ -1,0 +1,64 @@
+import "std/testing";
+
+type Writer effect {
+    write(amount: u32);
+}
+
+type BufferFull effect {
+    overflow(requested: u32, available: u32) noreturn;
+}
+
+type Sink struct {
+    capacity: u32,
+    written: u32,
+}
+
+type Fallback struct {
+    value: u32,
+}
+
+effect Writer for Sink {
+    func write(self: *Self, amount: u32) uses [BufferFull] {
+        available := self.capacity - self.written;
+        if amount > available {
+            BufferFull.overflow(amount, available);
+        }
+        self.written += amount;
+    }
+}
+
+effect BufferFull for Fallback {
+    control overflow(self: Self, requested: u32, available: u32) {
+        return self.value;
+    }
+}
+
+func render() u32 uses [Writer, BufferFull] {
+    Writer.write(4);
+    Writer.write(5);
+    return 12;
+}
+
+test "ordinary writes resume and errors abandon the normal continuation" {
+    var large = Sink{capacity: 10, written: 0};
+    var success: u32 = render() |> &large |> Fallback{value: 99};
+    testing.expect_eq(12, success);
+    testing.expect_eq(9, large.written);
+
+    var small = Sink{capacity: 4, written: 0};
+    var recovered: u32 = render() |> &small |> Fallback{value: 7};
+    testing.expect_eq(7, recovered);
+    testing.expect_eq(4, small.written);
+}
+
+func forwarded() u32 uses [Writer, BufferFull] {
+    // Effect propagation is implicit.
+    return render();
+}
+
+test "uses propagate across calls and the nearest provider recovers" {
+    var small = Sink{capacity: 4, written: 0};
+    var recovered: u32 = forwarded() |> &small |> Fallback{value: 8};
+    testing.expect_eq(8, recovered);
+    testing.expect_eq(4, small.written);
+}

@@ -42,10 +42,10 @@ func exercise() u64 {
     first := Counter{value: 0};
     second := Counter{value: 100};
     audit := Auditor{};
-    a := total(3) with {first, audit};
-    b := total(2) with {second, audit};
-    c := recursive(3) with {first, audit};
-    d := read() with {Choice{high: true}, audit};
+    a := total(3) |> first |> audit;
+    b := total(2) |> second |> audit;
+    c := recursive(3) |> first |> audit;
+    d := read() |> Choice{high: true} |> audit;
     return a + b + c + d + first.value + second.value;
 }
 
@@ -58,13 +58,13 @@ test "lexical scopes keep nearest providers through loops" {
     var result: u64 = 0;
     {
         result += read();
-        result += read() with Choice{high: false};
+        result += read() |> Choice{high: false};
         var i: u64 = 0;
         while i < 3 {
             result += Step.next();
             i += 1;
         }
-    } with {counter, Auditor{}};
+    } |> counter |> Auditor{};
     testing.expect_eq(24, result);
     testing.expect_eq(5, counter.value);
 }
@@ -78,7 +78,7 @@ effect Step for Adjust {
 
 test "non-tail forwarding keeps its continuation under an outer simple provider" {
     counter := Counter{value: 0};
-    result := (read() with Adjust{}) with {counter, Auditor{}};
+    result := read() |> Adjust{} |> counter |> Auditor{};
     testing.expect_eq(101, result);
     testing.expect_eq(1, counter.value);
 }
@@ -94,7 +94,7 @@ effect Borrow for Local {
 func borrowed() u64 uses [Borrow] { return *Borrow.value(); }
 
 test "tail resumption preserves handler locals referenced by the continuation" {
-    testing.expect_eq(77, borrowed() with Local{});
+    testing.expect_eq(77, borrowed() |> Local{});
 }
 
 type Clean struct { done: *bool }
@@ -112,7 +112,7 @@ test "handler cleanup runs after the resumed body" {
         value := Step.next();
         if done { panic(); }
         value;
-    } with Clean{done: &done};
+    } |> Clean{done: &done};
     testing.expect_eq(7, result);
     testing.expect(done);
 }

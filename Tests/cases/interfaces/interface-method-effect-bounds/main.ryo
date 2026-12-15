@@ -25,7 +25,7 @@ func through_bound[T: Sink[i32]](target: T) uses [Audit[i32]] {
 
 test "interface method effect bounds are substituted and implementations may narrow them" {
     var target: Target;
-    target.send[i32](1) with Logger{};
+    target.send[i32](1) |> Logger{};
     target.put(2);
-    through_bound(target) with Logger{};
+    through_bound(target) |> Logger{};
 }

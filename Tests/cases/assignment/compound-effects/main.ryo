@@ -11,9 +11,9 @@ effect Ask for Provider {
 func work(value: *i64) uses [Ask] { *value += Ask.value(); }
 test "compound assignment preserves its old value across resumption and skips abandoned writes" {
     var value: i64 = 10;
-    work(&value) with Provider{target: &value, stop: false};
+    work(&value) |> Provider{target: &value, stop: false};
     testing.expect_eq(15, value);
     value = 10;
-    work(&value) with Provider{target: &value, stop: true};
+    work(&value) |> Provider{target: &value, stop: true};
     testing.expect_eq(100, value);
 }

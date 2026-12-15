@@ -4,7 +4,7 @@ effect Count for Counter {
     func next(self: *Counter) i64 { self.value += 1; return self.value; }
 }
 test "pointer receivers require an addressable handler entry" {
-    Count.next() with Counter{value: 0};
+    Count.next() |> Counter{value: 0};
 }
 
 // RUN: test

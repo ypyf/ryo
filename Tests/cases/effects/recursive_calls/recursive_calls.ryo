@@ -1,9 +1,10 @@
 import "std/testing";
+import "std/effects";
 type Ask effect { value() i64; }
 type Answer struct { number: i64 }
 
 effect Ask for Answer {
-    control value(a: Answer) uses [testing.Failure] {
+    control value(a: Answer) uses [effects.Failure[()]] {
     completed := resume(a.number);
     testing.expect_eq(43, completed);
     return completed + 1;
@@ -18,6 +19,6 @@ func descend(depth: i64) i64 uses [Ask] {
 }
 
 test "recursive calls resume before a handler computes its final result" {
-    result := descend(3) with Answer{number: 40};
+    result := descend(3) |> Answer{number: 40};
     testing.expect_eq(44, result);
 }

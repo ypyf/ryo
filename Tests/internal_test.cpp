@@ -61,6 +61,20 @@ TEST_CASE("unterminated character literals recover at the next line or end of fi
     }
 }
 
+TEST_CASE("error is a reserved keyword")
+{
+    const auto lexed = Lexer::lex("type Failure[E] error { raise(err: E); }");
+    REQUIRE(lexed.diagnostics.empty());
+    const auto error_token
+        = std::ranges::find(lexed.tokens, "error", &ryo::compiler::Token::lexeme);
+    REQUIRE(error_token != lexed.tokens.end());
+    CHECK(error_token->kind == ryo::compiler::TokenKind::Keyword);
+    const auto parsed = ryo::compiler::parse(lexed.tokens);
+    CHECK(parsed.source.has_value());
+    const auto invalid = ryo::compiler::parse(Lexer::lex("func main() { error := 1; }").tokens);
+    CHECK_FALSE(invalid.source.has_value());
+}
+
 TEST_CASE("import bindings belong to each checking context and HIR outlives source syntax")
 {
     ryo::compiler::HIRProgram hir;
@@ -142,7 +156,7 @@ TEST_CASE("effect contracts and lexical handler selection reach MIR")
     const auto handler = std::ranges::find_if(mir.functions,
         [&](const auto &function) { return function.id == binding.operations.front().function; });
     REQUIRE(handler != mir.functions.end());
-    CHECK(handler->is_handler);
+    CHECK(handler->role == ryo::compiler::FunctionRole::Handler);
 
     CHECK(read->continuation_points.size() == 1);
     CHECK(read->continuation_points.front().effects.size() == 1);

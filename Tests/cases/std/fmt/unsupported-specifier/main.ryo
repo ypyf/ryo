@@ -1,14 +1,14 @@
 import "std/fmt";
 import "std/io";
-import { Result, Result.Ok } from "std/result";
+
+type Sink struct {}
+effect io.Writer for Sink {
+    func write_all(self: Self, bytes: []const u8) {}
+}
+
 const invalid = "{:x}";
 func main() {
-    var storage: [8]u8;
-    var out = io.FixedBuffer.init(storage[..]);
-    var result: Result[(), io.BufferError] = {
-        fmt.format(invalid, i32(1));
-        Ok(());
-    } with &out;
+    fmt.format(invalid, i32(1)) |> Sink{};
 }
 // RUN: build
 // EXIT: 1

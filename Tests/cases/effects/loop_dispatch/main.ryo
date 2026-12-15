@@ -14,7 +14,7 @@ test "repeated installations reuse dispatch storage after completion" {
     var total: i64 = 0;
     var index: i64 = 0;
     while index < 100000 {
-        total += Step.next() with counter;
+        total += Step.next() |> counter;
         index += 1;
     }
     testing.expect_eq(100000, counter.value);
@@ -34,7 +34,7 @@ test "nested forwarding and resumed results survive repeated installations" {
     var total: i64 = 0;
     var index: i64 = 0;
     while index < 100000 {
-        total += { Step.next() with Adjust{}; } with counter;
+        total += { Step.next() |> Adjust{}; } |> counter;
         index += 1;
     }
     testing.expect_eq(100000, counter.value);
@@ -56,7 +56,7 @@ test "abandonment cleans up each iteration before reusing handler storage" {
             defer record(&cleaned);
             Step.next();
             panic();
-        } with Stop{};
+        } |> Stop{};
         total += result;
         index += 1;
     }

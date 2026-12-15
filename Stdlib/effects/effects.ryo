@@ -1,0 +1,3 @@
+type Failure[E] error {
+    raise(err: E);
+}

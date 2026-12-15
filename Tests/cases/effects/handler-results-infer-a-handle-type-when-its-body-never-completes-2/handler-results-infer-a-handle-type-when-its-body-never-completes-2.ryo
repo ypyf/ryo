@@ -4,7 +4,7 @@ type Recover struct {}
 effect Stop for Recover {
     control stop(self: Recover) { return resume(); }
 }
-test "handler results infer a handle type when its body never completes 2" { print({ Stop.stop(); panic(); } with Recover{}); }
+test "handler results infer a handle type when its body never completes 2" { print({ Stop.stop(); panic(); } |> Recover{}); }
 
 // RUN: test
 // EXIT: 1

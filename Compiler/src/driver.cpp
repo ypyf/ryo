@@ -461,6 +461,20 @@ struct ProjectMetadata {
     return type;
 }
 
+[[nodiscard]] TypeExpr generated_test_failure_effect(SourceSpan span, std::string qualifier)
+{
+    auto failure = generated_named_type("Failure", span);
+    failure.qualifier = std::move(qualifier);
+    TypeExpr unit;
+    unit.kind = TypeExpr::Kind::Tuple;
+    unit.span = span;
+    GenericArgumentSyntax argument;
+    argument.type = std::make_shared<TypeExpr>(std::move(unit));
+    argument.span = span;
+    failure.generic_arguments.push_back(std::move(argument));
+    return failure;
+}
+
 [[nodiscard]] ExprPtr generated_boolean(bool value, SourceSpan span)
 {
     auto expression = std::make_shared<Expr>();
@@ -478,6 +492,11 @@ void lower_test_declarations(std::vector<SourceFile> &sources, const std::vector
         auto &source = sources[file_index];
         if (source.tests.empty())
             continue;
+        const auto effects_import
+            = std::ranges::find_if(source.imports, [](const ImportDecl &import) {
+                  return import.kind == ImportDecl::Kind::Module && import.path == "std/effects";
+              });
+        const auto effects_alias = effects_import->module_alias.value_or("effects");
         for (auto &test : source.tests) {
             std::error_code path_error;
             const auto current_directory = std::filesystem::current_path(path_error);
@@ -498,53 +517,14 @@ void lower_test_declarations(std::vector<SourceFile> &sources, const std::vector
             if (test.name.has_value() && !test.name->empty())
                 display_name += " " + *test.name;
 
-            const auto handler_name = "__RyoAssertionHandler" + std::to_string(test_index);
-            TypeDecl handler_type;
-            handler_type.name = handler_name;
-            handler_type.kind = TypeDecl::Kind::Struct;
-            handler_type.is_private = true;
-            handler_type.span = test.span;
-            source.declarations.push_back(TopDecl { std::move(handler_type) });
-
-            FuncDecl failure_handler;
-            failure_handler.is_private = true;
-            failure_handler.is_control = true;
-            failure_handler.is_test_failure_handler = true;
-            failure_handler.test_name = display_name;
-            failure_handler.parameters.push_back(Parameter {
-                "state", generated_named_type(handler_name, test.span), false, test.span });
-            auto effect_owner = std::make_shared<EffectImplementationSyntax>();
-            effect_owner->target = generated_named_type(handler_name, test.span);
-            effect_owner->is_private = true;
-            effect_owner->span = test.span;
-            failure_handler.effect_owner = effect_owner;
-            source.effect_implementations.push_back(effect_owner);
-            failure_handler.name = "fail";
-            auto failure_return = std::make_shared<Stmt>();
-            failure_return->kind = Stmt::Kind::Return;
-            failure_return->expression = generated_boolean(false, test.span);
-            failure_return->span = test.span;
-            failure_handler.body.push_back(std::move(failure_return));
-            failure_handler.span = test.span;
-            source.declarations.push_back(TopDecl { std::move(failure_handler) });
-
             FuncDecl body_function;
             body_function.is_private = true;
-            body_function.is_test_body = true;
+            body_function.role = FunctionRole::TestBody;
             body_function.name = "__ryo_test_body_" + std::to_string(test_index);
             body_function.body = std::move(test.body);
+            body_function.uses
+                = std::vector<TypeExpr> { generated_test_failure_effect(test.span, effects_alias) };
             body_function.span = test.span;
-            auto failure_type = generated_named_type("Failure", test.span);
-            if (source.module_path != "std/testing") {
-                const auto imported
-                    = std::ranges::find_if(source.imports, [](const ImportDecl &import) {
-                          return import.kind == ImportDecl::Kind::Module
-                              && import.path == "std/testing";
-                      });
-                failure_type.qualifier = imported->module_alias.value_or("testing");
-            }
-            effect_owner->effect = failure_type;
-            body_function.uses = std::vector<TypeExpr> { failure_type };
             auto body_call = std::make_shared<Expr>();
             body_call->kind = Expr::Kind::Call;
             body_call->span = test.span;
@@ -555,35 +535,55 @@ void lower_test_declarations(std::vector<SourceFile> &sources, const std::vector
             body_call->children.push_back(std::move(body_name));
             source.declarations.push_back(TopDecl { std::move(body_function) });
 
-            auto handle = std::make_shared<Expr>();
-            handle->kind = Expr::Kind::Handle;
-            handle->span = test.span;
-            auto completed = std::make_shared<Stmt>();
-            completed->kind = Stmt::Kind::Expression;
-            completed->expression = generated_boolean(true, test.span);
-            completed->span = test.span;
+            FuncDecl completion_function;
+            completion_function.is_private = true;
+            completion_function.role = FunctionRole::TestBody;
+            completion_function.name = "__ryo_test_run_" + std::to_string(test_index);
+            completion_function.return_type = generated_named_type("bool", test.span);
+            completion_function.uses
+                = std::vector<TypeExpr> { generated_test_failure_effect(test.span, effects_alias) };
+            completion_function.span = test.span;
             auto invoke_body = std::make_shared<Stmt>();
             invoke_body->kind = Stmt::Kind::Expression;
             invoke_body->expression = std::move(body_call);
             invoke_body->span = test.span;
-            handle->body.push_back(std::move(invoke_body));
-            handle->body.push_back(std::move(completed));
-            auto handler_value = std::make_shared<Expr>();
-            handler_value->kind = Expr::Kind::StructLiteral;
-            handler_value->value = handler_name;
-            handler_value->span = test.span;
-            handle->handlers.push_back(std::move(handler_value));
+            completion_function.body.push_back(std::move(invoke_body));
+            auto success = std::make_shared<Stmt>();
+            success->kind = Stmt::Kind::Return;
+            success->expression = generated_boolean(true, test.span);
+            success->span = test.span;
+            completion_function.body.push_back(std::move(success));
+
+            auto completion_call = std::make_shared<Expr>();
+            completion_call->kind = Expr::Kind::Call;
+            completion_call->span = test.span;
+            auto completion_name = std::make_shared<Expr>();
+            completion_name->kind = Expr::Kind::Name;
+            completion_name->value = completion_function.name;
+            completion_name->span = test.span;
+            completion_call->children.push_back(std::move(completion_name));
+            source.declarations.push_back(TopDecl { std::move(completion_function) });
+
+            auto caught = std::make_shared<Expr>();
+            caught->kind = Expr::Kind::Catch;
+            caught->span = test.span;
+            caught->children.push_back(std::move(completion_call));
+            auto failure_clause = std::make_shared<CatchClause>();
+            failure_clause->wildcard = true;
+            failure_clause->value = generated_boolean(false, test.span);
+            failure_clause->span = test.span;
+            caught->catch_clauses.push_back(std::move(failure_clause));
 
             FuncDecl test_function;
             test_function.is_private = true;
             test_function.name = "__ryo_test_entry_" + std::to_string(test_index);
             test_function.return_type = generated_named_type("bool", test.span);
-            test_function.is_test_entry = true;
-            test_function.test_name = std::move(display_name);
+            test_function.role = FunctionRole::TestEntry;
+            test_function.test_origin = TestOrigin { std::move(display_name) };
             test_function.span = test.span;
             auto test_return = std::make_shared<Stmt>();
             test_return->kind = Stmt::Kind::Return;
-            test_return->expression = std::move(handle);
+            test_return->expression = std::move(caught);
             test_return->span = test.span;
             test_function.body.push_back(std::move(test_return));
             source.declarations.push_back(TopDecl { std::move(test_function) });
@@ -705,6 +705,17 @@ CompileResult Driver::compile(const CompileOptions &options)
                 testing_import.module_alias = "__RyoTesting";
                 testing_import.span = parsed.source->tests.front().span;
                 parsed.source->imports.push_back(std::move(testing_import));
+            }
+            if (options.test_mode && !parsed.source->tests.empty() && module_key != "std/effects"
+                && std::ranges::none_of(parsed.source->imports, [](const ImportDecl &import) {
+                       return import.kind == ImportDecl::Kind::Module
+                           && import.path == "std/effects";
+                   })) {
+                ImportDecl effects_import;
+                effects_import.path = "std/effects";
+                effects_import.module_alias = "__RyoEffects";
+                effects_import.span = parsed.source->tests.front().span;
+                parsed.source->imports.push_back(std::move(effects_import));
             }
 
             for (auto &import : parsed.source->imports) {

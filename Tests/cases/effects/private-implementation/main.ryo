@@ -1,6 +1,6 @@
 // PROJECT: .
 import { E, T } from "provider";
-func run() uses [] { E.value() with T{}; }
+func run() uses [] { E.value() |> T{}; }
 func main() { run(); }
 // RUN: build
 // EXIT: 1

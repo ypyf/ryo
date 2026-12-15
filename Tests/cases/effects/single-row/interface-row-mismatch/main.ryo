@@ -1,0 +1,16 @@
+type Failure effect { fail(); }
+
+type Sink interface {
+    write(self: Self) uses [];
+}
+
+type Target struct {}
+instance Sink for Target {
+    func write(self: Self) uses [Failure] {}
+}
+
+func main() {}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "incompatible signature"

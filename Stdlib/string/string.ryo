@@ -78,8 +78,8 @@ private func count_utf8(bytes: []const u8) Result[usize, StringError] {
         case Ok(step):
             byte_index += step.width;
             count += 1;
-        case Err(error):
-            return Err(error);
+        case Err(err):
+            return Err(err);
         }
     }
     return Ok(count);
@@ -92,7 +92,7 @@ func String.empty() Self {
 func String.from_slice(bytes: []const u8) Result[Self, StringError] uses [mem.Alloc] {
     switch count_utf8(bytes) {
     case Ok(_):
-    case Err(error): return Err(error);
+    case Err(err): return Err(err);
     }
     switch vec.Vec[u8].from_slice(bytes) {
     case Ok(storage):
@@ -184,7 +184,7 @@ func String.substring(self: Self, start: usize, end: usize) Result[Self, StringE
     view := []const u8(&bytes[start], end - start);
     switch count_utf8(view) {
     case Ok(_):
-    case Err(error): return Err(error);
+    case Err(err): return Err(err);
     }
     return String.from_slice(view);
 }
@@ -228,7 +228,7 @@ func String.chars(self: Self) Result[[]u32, StringError] uses [mem.Alloc] {
     var count: usize = 0;
     switch count_utf8(bytes) {
     case Ok(value): count = value;
-    case Err(error): return Err(error);
+    case Err(err): return Err(err);
     }
     switch mem.alloc[u32](count) {
     case Err(_): return Err(StringError.AllocationOverflow);
@@ -241,9 +241,9 @@ func String.chars(self: Self) Result[[]u32, StringError] uses [mem.Alloc] {
                 characters[char_index] = step.value;
                 byte_index += step.width;
                 char_index += 1;
-            case Err(error):
+            case Err(err):
                 mem.free(characters);
-                return Err(error);
+                return Err(err);
             }
         }
         return Ok(characters);
@@ -258,7 +258,7 @@ func String.append(self: *Self, suffix: []const u8) Result[(), StringError] uses
     if suffix.len == 0 { return Ok(()); }
     switch count_utf8(suffix) {
     case Ok(_):
-    case Err(error): return Err(error);
+    case Err(err): return Err(err);
     }
     switch self.storage.append(suffix) {
     case Ok(_):

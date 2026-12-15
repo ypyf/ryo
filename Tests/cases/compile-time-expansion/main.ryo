@@ -1,6 +1,7 @@
 import "std/testing";
+import "std/effects";
 
-func walk(values: (i32, i32, i32)) i32 uses [testing.Failure] {
+func walk(values: (i32, i32, i32)) i32 uses [effects.Failure[()]] {
     var total: i32 = 0;
     ...values |item| {
         if item == 1 { continue; }
@@ -10,7 +11,7 @@ func walk(values: (i32, i32, i32)) i32 uses [testing.Failure] {
     return total;
 }
 
-func visit(values: (i32, []const u8, f64)) uses [testing.Failure] {
+func visit(values: (i32, []const u8, f64)) uses [effects.Failure[()]] {
     ...values |item| {
         testing.expect(item == item);
     }

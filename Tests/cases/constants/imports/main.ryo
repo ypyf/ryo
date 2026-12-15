@@ -2,6 +2,7 @@ import "std/testing";
 import "values";
 import { Number, Message, Enabled, Size } from "values";
 import { Number as Again } from "values";
+import "std/effects";
 func check[N: usize, B: bool]() usize { if B { return N; } return 0; }
 test "imports preserve constant binding identity and category" {
     const byte = values.Byte(257);
@@ -23,7 +24,7 @@ test "imports preserve constant binding identity and category" {
     testing.expect_eq(101, values.Number);
 }
 
-func expect_bytes(expected: []const u8, actual: []const u8) uses [testing.Failure] {
+func expect_bytes(expected: []const u8, actual: []const u8) uses [effects.Failure[()]] {
     testing.expect_eq(expected.len, actual.len);
     var index: usize = 0;
     while index < expected.len {

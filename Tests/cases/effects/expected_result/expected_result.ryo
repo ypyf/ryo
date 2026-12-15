@@ -9,6 +9,6 @@ func fail() i64 uses [Failure] {
     panic();
 }
 test "a handler can supply the expected result when the handled body never completes" {
-    var result: i64 = fail() with Recover{};
+    var result: i64 = fail() |> Recover{};
     testing.expect_eq(9, result);
 }

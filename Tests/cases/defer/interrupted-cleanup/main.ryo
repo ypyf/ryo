@@ -22,7 +22,7 @@ func work() i64 uses [Stop, OuterStop] {
 func main() {
     value := {
         defer print(3);
-        work() with Provider{};
-    } with Outer{};
+        work() |> Provider{};
+    } |> Outer{};
     print(value);
 }

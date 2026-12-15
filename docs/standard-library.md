@@ -27,6 +27,20 @@ type Result[T, E] enum {
 The `Ok` and `Err` variants represent successful values and errors,
 respectively, and follow the ordinary generic enum semantics.
 
+## `std/effects`
+
+This module exports the generic `Failure[E]` effect:
+
+```ryo
+type Failure[E] effect {
+    raise(err: E) noreturn;
+}
+```
+
+It is an ordinary effect for typed failure propagation. The compiler assigns
+no special meaning to its name. Callers propagate it through `uses` and handle
+it with an ordinary control provider.
+
 ## `std/option`
 
 This module exports `Option[T]`, an enum representing a value that may be
@@ -179,17 +193,18 @@ type FixedBuffer struct {
     private used: usize,
 }
 
-func FixedBuffer.init(data: []u8) Self;
+func FixedBuffer.new(data: []u8) Self;
 func FixedBuffer.written(self: Self) []const u8;
 // FixedBuffer provides a Writer handler with a mutable pointer receiver.
 ```
 
-`FixedBuffer.init` records caller storage. Its `write_all` implementation copies
-bytes only when all of them fit. Its handler requires a boundary result of
-`Result[T, BufferError]`. On success it resumes the computation; insufficient
-capacity abandons the boundary with `Err(BufferError.BufferTooSmall)`, without
-changing that individual write's output. The successful body must explicitly
-construct `Ok(...)`; callers should annotate the boundary result type.
+`FixedBuffer.new` records caller storage. Its `write_all` implementation copies
+bytes only when all of them fit. Insufficient capacity raises
+`effects.Failure[BufferError]` with `BufferError.BufferTooSmall`. This abandons
+the remaining computation and preserves bytes written by earlier successful
+operations. Callers select a handler for that effect when they need to observe
+or recover from the failure. The writer operation and `fmt.format` do not
+return `Result`.
 `written` returns a read-only view of the initialized prefix. Mutation of the
 buffer or its storage invalidates the view. The buffer does not own or extend
 the storage lifetime and performs no allocation.
@@ -198,7 +213,7 @@ the storage lifetime and performs no allocation.
 
 This module provides compile-time parsed format strings and allocation-free
 formatting through `io.Writer`. Callers install `io.FixedBuffer` or their own
-writer handler with `with`:
+writer handler with `|>`:
 
 ```ryo
 type Display interface {
@@ -211,11 +226,18 @@ func format[N: usize](const fmt: [N]u8, args: ...Display) uses [io.Writer];
 
 ```ryo
 var storage: [64]u8;
-var out = io.FixedBuffer.init(storage[..]);
-var result: Result[(), io.BufferError] = {
+var out = io.FixedBuffer.new(storage[..]);
+type FormatStatus enum { Complete, Failed(io.BufferError), }
+type Capture struct {}
+effect effects.Failure[io.BufferError] for Capture {
+    control raise(self: Self, err: io.BufferError) {
+        return FormatStatus.Failed(err);
+    }
+}
+status := {
     fmt.format("name={}, age={}", "Alice", i32(20));
-    Ok(());
-} with &out;
+    FormatStatus.Complete;
+} |> &out |> Capture{};
 ```
 
 `parse` is a generic constant and returns an opaque `Spec[N]` containing the
@@ -236,9 +258,10 @@ output, in placeholder order, through the writer. Arguments are supplied as
 formattable types may be mixed. Malformed format strings and too few or too
 many arguments are compile-time errors reported through `compile_error`.
 Calling `parse` directly also rejects malformed strings at compile time.
-Nested formatting uses the current writer binding; an inner `with` can select
-another destination. Output failures follow the selected handler's policy and
-may leave a prefix written. `format` and the built-in `Display` instances expose
+Nested formatting uses the current writer binding; an inner `|>` can select
+another destination. `format` returns `()` on normal completion. A writer can
+raise `Failure[E]`; the selected handler controls the boundary result and may
+leave a prefix written. `format` and the built-in `Display` instances expose
 `io.Writer` and do not allocate. Custom handlers and instances determine their
 own storage requirements.
 
@@ -501,15 +524,12 @@ and pointer validity are specified in [Pointers and Slices](pointers-and-slices.
 
 ## `std/testing`
 
-This module exports the nominal `Failure` effect and two assertion functions:
+Assertions use `std.effects.Failure[()]`. This module exports two assertion
+functions:
 
 ```ryo
-type Failure effect {
-    fail();
-}
-
-func expect(condition: bool) uses [Failure];
-func expect_eq[E: Eq[T], T](expected: E, actual: T) uses [Failure];
+func expect(condition: bool) uses [effects.Failure[()]];
+func expect_eq[E: Eq[T], T](expected: E, actual: T) uses [effects.Failure[()]];
 ```
 
 Assertion behavior, equality requirements, failure metadata, and runner

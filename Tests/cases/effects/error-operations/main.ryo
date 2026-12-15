@@ -1,0 +1,44 @@
+import "std/testing";
+
+type Failure[E] error {
+    raise(err: E);
+}
+
+type ParseError error {
+    bad_port(raw: []const u8);
+    port_range(port: i32);
+}
+
+func parse_port(raw: []const u8, invalid: bool) i32 uses [Failure[i32], ParseError] {
+    if invalid {
+        Failure[i32].raise(7);
+    }
+    if raw == "" {
+        ParseError.bad_port(raw);
+    }
+    return 8080;
+}
+
+test "catch handles explicit error operations and a default branch" {
+    const fallback: i32 = 0;
+    bad_port := parse_port("", true) catch {
+        Failure[i32].raise(err) => fallback + err,
+        _ => -1,
+    };
+    testing.expect_eq(7, bad_port);
+
+    valid := parse_port("8080", false) catch {
+        Failure[i32].raise(_) => -1,
+        _ => -2
+    };
+    testing.expect_eq(8080, valid);
+
+    malformed := parse_port("", false) catch {
+        Failure[i32].raise(err) => err,
+        ParseError.bad_port(_) => {
+            fallback;
+        }
+        _ => -1,
+    };
+    testing.expect_eq(0, malformed);
+}

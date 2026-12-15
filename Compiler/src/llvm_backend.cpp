@@ -282,7 +282,7 @@ Function *LlvmBackend::handler_wrapper(FunctionId handler)
             invocation_type, invocation, { builder.getInt32(0), builder.getInt32(8) });
         auto *metadata = builder.CreateLoad(pointer, field);
         call_arguments.push_back(metadata);
-        if (source->is_test_failure_handler)
+        if (source->failure_origin)
             builder.CreateCall(test_report_function(*source), { metadata });
     }
     AllocaInst *sret = nullptr;
@@ -606,9 +606,11 @@ LlvmBackend::FunctionABI LlvmBackend::function_abi(const MirFunction &function)
 {
     FunctionABI result;
     result.external = function.external_symbol.has_value();
+    // MIR analysis marks direct and transitive paths that need effect state.
+    result.effect_context = !result.external && function.requires_effect_context;
     result.c_variadic = function.c_variadic;
-    result.caller_metadata = program_.test_mode && !result.external && !function.is_test_entry
-        && !function.is_test_body;
+    result.caller_metadata = program_.test_mode && !result.external
+        && function.role != FunctionRole::TestEntry && function.role != FunctionRole::TestBody;
     for (const auto slot : function.parameter_slots) {
         if (slot < function.slots.size())
             result.parameters.push_back(function.external_c_abi
@@ -644,10 +646,8 @@ LlvmBackend::FunctionABI LlvmBackend::function_abi(const MirFunction &function)
     };
     if (const auto attr = extension(result.result))
         result.attributes = result.attributes.addRetAttribute(context_, *attr);
-    unsigned index = (result.has_sret ? 1 : 0)
-        + (result.external               ? 0
-                : result.caller_metadata ? 6
-                                         : 5);
+    unsigned index
+        = (result.has_sret ? 1 : 0) + (result.effect_context ? 5 : 0) + result.caller_metadata;
     unsigned integer_registers = result.has_sret ? 1 : 0;
     unsigned float_registers = 0;
     for (auto &parameter : result.parameters) {
@@ -1060,8 +1060,8 @@ void LlvmBackend::declare_runtime()
 
 void LlvmBackend::declare_global_initializer()
 {
-    const auto found = std::ranges::find_if(
-        program_.functions, [](const MirFunction &function) { return function.is_initializer; });
+    const auto found = std::ranges::find_if(program_.functions,
+        [](const MirFunction &function) { return function.role == FunctionRole::Initializer; });
     if (found == program_.functions.end())
         return;
     auto *signature = FunctionType::get(Type::getVoidTy(context_), { }, false);
@@ -1069,11 +1069,14 @@ void LlvmBackend::declare_global_initializer()
         = Function::Create(signature, GlobalValue::InternalLinkage, "ryo.initialize", module_);
     IRBuilder<> builder(BasicBlock::Create(context_, "entry", wrapper));
     auto *pointer = PointerType::getUnqual(context_);
-    auto *status_type = StructType::get(Type::getInt1Ty(context_), pointer);
-    auto *status = builder.CreateAlloca(status_type);
-    builder.CreateStore(Constant::getNullValue(status_type), status);
     auto *null = ConstantPointerNull::get(pointer);
-    std::vector<Value *> arguments { null, null, null, null, status };
+    std::vector<Value *> arguments;
+    if (function_abis_.at(found->id).effect_context) {
+        auto *status_type = StructType::get(Type::getInt1Ty(context_), pointer);
+        auto *status = builder.CreateAlloca(status_type);
+        builder.CreateStore(Constant::getNullValue(status_type), status);
+        arguments = { null, null, null, null, status };
+    }
     if (function_abis_.at(found->id).caller_metadata)
         arguments.push_back(null);
     builder.CreateCall(functions_.at(found->id), arguments);
@@ -1097,7 +1100,7 @@ void LlvmBackend::declare_program_entry()
                 Type::getInt1Ty(context_), { pointer, Type::getInt64Ty(context_) }, false));
         Value *all_passed = entry_builder.getTrue();
         for (const auto &test : program_.functions) {
-            if (!test.is_test_entry)
+            if (test.role != FunctionRole::TestEntry)
                 continue;
             const auto found = functions_.find(test.id);
             if (found == functions_.end()) {
@@ -1109,6 +1112,8 @@ void LlvmBackend::declare_program_entry()
             std::vector<Value *> test_arguments { ConstantPointerNull::get(pointer),
                 ConstantPointerNull::get(pointer), ConstantPointerNull::get(pointer),
                 ConstantPointerNull::get(pointer), status };
+            if (!function_abis_.at(test.id).effect_context)
+                test_arguments.clear();
             if (function_abis_.at(test.id).caller_metadata)
                 test_arguments.push_back(ConstantPointerNull::get(pointer));
             auto *test_result
@@ -1119,7 +1124,7 @@ void LlvmBackend::declare_program_entry()
             entry_builder.CreateCondBr(test_result, passed_block, failed_block);
             const auto emit_report = [&](BasicBlock *report_block, std::string_view prefix) {
                 entry_builder.SetInsertPoint(report_block);
-                const auto message = std::string(prefix) + test.test_name + "\n";
+                const auto message = std::string(prefix) + test.test_origin->display_name + "\n";
                 auto *data = ConstantDataArray::getString(context_, message, true);
                 auto *global = new GlobalVariable(module_, data->getType(), true,
                     GlobalValue::PrivateLinkage, data, "test.report");
@@ -1141,7 +1146,7 @@ void LlvmBackend::declare_program_entry()
         return;
     }
     const auto found = std::find_if(program_.functions.begin(), program_.functions.end(),
-        [](const MirFunction &function) { return function.is_entry; });
+        [](const MirFunction &function) { return function.role == FunctionRole::Entry; });
     if (found == program_.functions.end()) {
         result_.diagnostics.emplace_back(
             DiagnosticPhase::Backend, "compilation unit has no `main` function");
@@ -1151,13 +1156,16 @@ void LlvmBackend::declare_program_entry()
     auto *entry = Function::Create(entry_type, GlobalValue::ExternalLinkage, "main", module_);
     auto *block = BasicBlock::Create(context_, "entry", entry);
     IRBuilder<> entry_builder(block);
-    auto *status_type
-        = StructType::get(Type::getInt1Ty(context_), PointerType::getUnqual(context_));
-    auto *status = entry_builder.CreateAlloca(status_type);
-    entry_builder.CreateStore(Constant::getNullValue(status_type), status);
-    auto *null_pointer = ConstantPointerNull::get(PointerType::getUnqual(context_));
-    entry_builder.CreateCall(functions_.at(found->id),
-        { null_pointer, null_pointer, null_pointer, null_pointer, status });
+    std::vector<Value *> arguments;
+    if (function_abis_.at(found->id).effect_context) {
+        auto *pointer = PointerType::getUnqual(context_);
+        auto *status_type = StructType::get(Type::getInt1Ty(context_), pointer);
+        auto *status = entry_builder.CreateAlloca(status_type);
+        entry_builder.CreateStore(Constant::getNullValue(status_type), status);
+        auto *null = ConstantPointerNull::get(pointer);
+        arguments = { null, null, null, null, status };
+    }
+    entry_builder.CreateCall(functions_.at(found->id), arguments);
     entry_builder.CreateRet(ConstantInt::get(Type::getInt32Ty(context_), 0));
 }
 
@@ -1184,8 +1192,8 @@ FunctionType *LlvmBackend::abi_signature(const FunctionABI &abi)
     std::vector<Type *> parameters;
     if (abi.has_sret)
         parameters.push_back(pointer);
-    if (!abi.external)
-        parameters.insert(parameters.end(), abi.caller_metadata ? 6 : 5, pointer);
+    parameters.insert(
+        parameters.end(), (abi.effect_context ? 5 : 0) + abi.caller_metadata, pointer);
     for (const auto &parameter : abi.parameters) {
         if (parameter.kind == ABIKind::Ignore)
             continue;
@@ -1227,7 +1235,7 @@ Function *LlvmBackend::declare_function(const MirFunction &function)
     llvm_function->setAttributes(
         AttributeList::get(context_, { llvm_function->getAttributes(), abi.attributes }));
     if (program_.types.records[function.return_type].kind == HIRType::Kind::Never
-        && !function.has_continuation && !function.is_handler)
+        && !function.has_continuation && function.role != FunctionRole::Handler)
         llvm_function->addFnAttr(Attribute::NoReturn);
     function_abis_.emplace(function.id, std::move(abi));
     functions_.emplace(function.id, llvm_function);
@@ -1268,9 +1276,6 @@ void LlvmBackend::declare_c_export(const MirFunction &function)
     builder_.SetInsertPoint(BasicBlock::Create(context_, "entry", wrapper));
     auto *pointer = PointerType::getUnqual(context_);
     auto *null = ConstantPointerNull::get(pointer);
-    auto *status_type = StructType::get(Type::getInt1Ty(context_), pointer);
-    auto *status = builder_.CreateAlloca(status_type);
-    builder_.CreateStore(Constant::getNullValue(status_type), status);
     std::vector<Value *> arguments;
     Value *result_slot = nullptr;
     if (internal.has_sret) {
@@ -1278,7 +1283,13 @@ void LlvmBackend::declare_c_export(const MirFunction &function)
             sret_storage_type(internal.result), internal.result.alignment, "callback.result");
         arguments.push_back(result_slot);
     }
-    arguments.insert(arguments.end(), { null, null, null, null, status });
+    auto *status_type = StructType::get(Type::getInt1Ty(context_), pointer);
+    AllocaInst *status = nullptr;
+    if (internal.effect_context) {
+        status = builder_.CreateAlloca(status_type);
+        builder_.CreateStore(Constant::getNullValue(status_type), status);
+        arguments.insert(arguments.end(), { null, null, null, null, status });
+    }
     if (internal.caller_metadata)
         arguments.push_back(null);
     unsigned physical = abi.has_sret ? 1 : 0;
@@ -1315,15 +1326,17 @@ void LlvmBackend::declare_c_export(const MirFunction &function)
     }
     auto *call = builder_.CreateCall(functions_.at(function.id), arguments);
     call->setAttributes(internal.attributes);
-    auto *suspended = builder_.CreateLoad(
-        Type::getInt1Ty(context_), builder_.CreateStructGEP(status_type, status, 0));
-    auto *failed = BasicBlock::Create(context_, "callback.invalid-suspension", wrapper);
-    auto *done = BasicBlock::Create(context_, "callback.return", wrapper);
-    builder_.CreateCondBr(suspended, failed, done);
-    builder_.SetInsertPoint(failed);
-    builder_.CreateCall(module_.getFunction("ryo_panic_abort"));
-    builder_.CreateUnreachable();
-    builder_.SetInsertPoint(done);
+    if (status) {
+        auto *suspended = builder_.CreateLoad(
+            Type::getInt1Ty(context_), builder_.CreateStructGEP(status_type, status, 0));
+        auto *failed = BasicBlock::Create(context_, "callback.invalid-suspension", wrapper);
+        auto *done = BasicBlock::Create(context_, "callback.return", wrapper);
+        builder_.CreateCondBr(suspended, failed, done);
+        builder_.SetInsertPoint(failed);
+        builder_.CreateCall(module_.getFunction("ryo_panic_abort"));
+        builder_.CreateUnreachable();
+        builder_.SetInsertPoint(done);
+    }
     if (semantic_type(function.return_type)->kind == HIRType::Kind::Never) {
         wrapper->addFnAttr(Attribute::NoReturn);
         builder_.CreateUnreachable();
@@ -1657,8 +1670,12 @@ void LlvmBackend::bind_parameters(const MirFunction &function)
         current_sret_ = &*argument++;
     else
         current_sret_ = nullptr;
-    builder_.CreateStore(&*argument++, effect_context_slot_);
-    std::advance(argument, abi.caller_metadata ? 5 : 4);
+    if (abi.effect_context) {
+        builder_.CreateStore(&*argument++, effect_context_slot_);
+        std::advance(argument, 4);
+    }
+    if (abi.caller_metadata)
+        ++argument;
     std::size_t parameter_index = 0;
     for (const auto slot_id : function.parameter_slots) {
         if (slot_id >= function.slots.size())
@@ -2197,7 +2214,7 @@ Function *LlvmBackend::test_report_function(const MirFunction &handler)
     current_function_ = function;
     builder_.SetInsertPoint(BasicBlock::Create(context_, "entry", function));
     begin_diagnostic_output();
-    emit_print_text("FAIL " + handler.test_name + "\n  at ");
+    emit_print_text("FAIL " + handler.failure_origin->display_name + "\n  at ");
     auto *metadata = function->getArg(0);
     auto *location = metadata;
     auto *location_type = diagnostic_metadata_type();
@@ -2242,7 +2259,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         auto *boundary = builder_.CreateLoad(
             pointer, builder_.CreateStructGEP(effect_dispatch_context_type_, context, 0));
         for (const auto &[scope, slot] : handle_context_slots_) {
-            if (std::ranges::find(cleanup.handlers, scope) != cleanup.handlers.end())
+            if (std::ranges::find(cleanup.handler_scopes, scope) != cleanup.handler_scopes.end())
                 continue;
             auto *local = builder_.CreateLoad(pointer, slot);
             auto *matches = builder_.CreateAnd(
@@ -2270,7 +2287,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                 [&](const auto &item) { return item.pending == instruction.slots.front(); });
         Value *exited = builder_.getTrue();
         for (const auto &[scope, slot] : handle_context_slots_) {
-            if (std::ranges::find(cleanup.handlers, scope) != cleanup.handlers.end())
+            if (std::ranges::find(cleanup.handler_scopes, scope) != cleanup.handler_scopes.end())
                 continue;
             auto *boundary = builder_.CreateLoad(pointer, slot);
             auto *matches = builder_.CreateAnd(
@@ -2716,7 +2733,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         const std::size_t first = indirect ? 1 : 0;
         auto *pointer = PointerType::getUnqual(context_);
         std::vector<Value *> arguments;
-        if (!abi.external) {
+        if (abi.effect_context) {
             auto *null_pointer = ConstantPointerNull::get(pointer);
             arguments = { builder_.CreateLoad(pointer, effect_context_slot_), null_pointer,
                 null_pointer, null_pointer, suspension_status_ };
@@ -3192,7 +3209,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         }
         break;
     case MirOpcode::Resume:
-        if (current_mir_ == nullptr || !current_mir_->is_handler) {
+        if (current_mir_ == nullptr || current_mir_->role != FunctionRole::Handler) {
             result = undef(argument_type(instruction.type));
             break;
         }
@@ -3464,7 +3481,7 @@ void LlvmBackend::lower_terminator(const MirTerminator &terminator)
                     current_function_->getArg(3) });
             builder_.CreateRetVoid();
             builder_.SetInsertPoint(finish);
-            if (current_mir_->is_handler) {
+            if (current_mir_->role == FunctionRole::Handler) {
                 auto *invocation = load_parent(4);
                 auto *invocation_type = ArrayType::get(pointer, program_.test_mode ? 9 : 8);
                 auto *handler_result_field = builder_.CreateInBoundsGEP(
@@ -3606,11 +3623,13 @@ void LlvmBackend::lower_function(const MirFunction &function)
         return;
     current_mir_ = &function;
     current_function_ = functions_.at(function.id);
-    const auto hidden_offset = function_abis_.at(function.id).has_sret ? 1U : 0U;
-    suspension_status_ = current_function_->getArg(4 + hidden_offset);
+    const auto &abi = function_abis_.at(function.id);
+    const auto hidden_offset = abi.has_sret ? 1U : 0U;
+    suspension_status_
+        = abi.effect_context ? current_function_->getArg(4 + hidden_offset) : nullptr;
     lowering_continuation_ = false;
-    caller_metadata_ = function_abis_.at(function.id).caller_metadata
-        ? current_function_->getArg(5 + hidden_offset)
+    caller_metadata_ = abi.caller_metadata
+        ? current_function_->getArg((abi.effect_context ? 5 : 0) + hidden_offset)
         : nullptr;
     current_sret_ = nullptr;
     values_.clear();
@@ -3619,6 +3638,7 @@ void LlvmBackend::lower_function(const MirFunction &function)
     slots_.clear();
     blocks_.clear();
     current_points_.clear();
+    effect_context_slot_ = nullptr;
     handle_frame_indices_.clear();
     handle_end_blocks_.clear();
     handle_results_.clear();
@@ -3643,9 +3663,10 @@ void LlvmBackend::lower_function(const MirFunction &function)
     }
     create_slots(function);
     builder_.SetInsertPoint(&current_function_->getEntryBlock());
-    effect_context_slot_ = create_alloca(PointerType::getUnqual(context_),
-        module_.getDataLayout().getABITypeAlign(PointerType::getUnqual(context_)).value(),
-        "effect.context.parameter");
+    if (abi.effect_context)
+        effect_context_slot_ = create_alloca(PointerType::getUnqual(context_),
+            module_.getDataLayout().getABITypeAlign(PointerType::getUnqual(context_)).value(),
+            "effect.context.parameter");
     auto *handle_pointer = PointerType::getUnqual(context_);
     for (const auto &block : function.blocks)
         for (const auto &instruction : block.instructions)

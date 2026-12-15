@@ -37,16 +37,16 @@ func expect_index(value: option.Option[usize], expected: usize) {
 func expect_error[T](value: Result[T, string.StringError], expected: string.StringError) {
     switch value {
     case Ok(_): testing.expect(false);
-    case Err(error):
+    case Err(err):
         switch expected {
         case string.StringError.InvalidUtf8:
-            if error case string.StringError.InvalidUtf8 { return; }
+            if err case string.StringError.InvalidUtf8 { return; }
         case string.StringError.InvalidRange:
-            if error case string.StringError.InvalidRange { return; }
+            if err case string.StringError.InvalidRange { return; }
         case string.StringError.NotFound:
-            if error case string.StringError.NotFound { return; }
+            if err case string.StringError.NotFound { return; }
         case string.StringError.AllocationOverflow:
-            if error case string.StringError.AllocationOverflow { return; }
+            if err case string.StringError.AllocationOverflow { return; }
         }
         testing.expect(false);
     }
@@ -68,7 +68,7 @@ test "String owns a copy and clone creates independent storage" {
         text.drop();
         testing.expect_eq("ryo", copy.as_bytes());
         testing.expect(text.is_empty());
-    } with mem.HeapAlloc{};
+    } |> mem.HeapAlloc{};
 }
 
 test "String growth supports self append and reuses capacity" {
@@ -92,7 +92,7 @@ test "String growth supports self append and reuses capacity" {
         testing.expect_eq("xx", text.as_bytes());
         expect_error(text.append("\xff"), string.StringError.InvalidUtf8);
         testing.expect_eq("xx", text.as_bytes());
-    } with mem.HeapAlloc{};
+    } |> mem.HeapAlloc{};
 }
 
 test "String byte operations handle empty and absent matches" {
@@ -127,7 +127,7 @@ test "String byte operations handle empty and absent matches" {
         if text.byte_at(11) case option.Option.None {} else { testing.expect(false); }
         if empty.byte_at(0) case option.Option.None {} else { testing.expect(false); }
         if text.byte_at(~usize(0)) case option.Option.None {} else { testing.expect(false); }
-    } with mem.HeapAlloc{};
+    } |> mem.HeapAlloc{};
 }
 
 test "String substrings and stripped results own independent copies" {
@@ -169,7 +169,7 @@ test "String substrings and stripped results own independent copies" {
         text.drop();
         testing.expect_eq("bca", part.as_bytes());
         testing.expect_eq("abcabc", whole.as_bytes());
-    } with mem.HeapAlloc{};
+    } |> mem.HeapAlloc{};
 }
 
 test "String Eq Hash and compare use byte contents" {
@@ -196,7 +196,7 @@ test "String Eq Hash and compare use byte contents" {
         testing.expect(!first.is_ascii());
         testing.expect(string.String.empty().is_ascii());
         expect_error(string.String.from_slice("\xff"), string.StringError.InvalidUtf8);
-    } with mem.HeapAlloc{};
+    } |> mem.HeapAlloc{};
 }
 
 test "String chars decodes scalar values into an independent allocation" {
@@ -218,7 +218,7 @@ test "String chars decodes scalar values into an independent allocation" {
         empty := unwrap(string.String.empty().chars());
         testing.expect_eq(0, empty.len);
         mem.free(empty);
-    } with mem.HeapAlloc{};
+    } |> mem.HeapAlloc{};
 }
 
 test "UTF-8 decoder accepts scalar boundaries and rejects malformed encodings" {
@@ -245,5 +245,5 @@ test "UTF-8 decoder accepts scalar boundaries and rejects malformed encodings" {
             expect_error(string.String.from_slice(malformed[index]), string.StringError.InvalidUtf8);
             index += 1;
         }
-    } with mem.HeapAlloc{};
+    } |> mem.HeapAlloc{};
 }

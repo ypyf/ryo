@@ -1,4 +1,5 @@
 import "std/testing";
+import "std/effects";
 type Choice[T] enum { Some(T), None }
 type Ask effect { value() i64; }
 type Answer struct {}
@@ -18,7 +19,7 @@ func makeChoice() Choice[i64] {
 }
 
 test "a resumed effect preserves if case payload bindings" {
-    testing.expect_eq(1, read() with Answer{});
+    testing.expect_eq(1, read() |> Answer{});
     choice := makeChoice();
     if choice case Choice.Some(value) {
         testing.expect_eq(7, value);
@@ -43,14 +44,14 @@ func check_user_name(user: *User) uses [Log] {
 test "effect dispatch through a pointer and generic enum match" {
     user := Choice.Some(User{id: 42, name: "Mark Wang"});
     if user case Choice.Some(value) {
-        check_user_name(&value) with Console{};
+        check_user_name(&value) |> Console{};
         expect_bytes("Mark Wang", value.name);
     } else {
         testing.expect(false);
     }
 }
 
-func expect_bytes(expected: []const u8, actual: []const u8) uses [testing.Failure] {
+func expect_bytes(expected: []const u8, actual: []const u8) uses [effects.Failure[()]] {
     testing.expect_eq(expected.len, actual.len);
     var index: usize = 0;
     while index < expected.len {

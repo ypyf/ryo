@@ -36,9 +36,9 @@ effect time.WallClock for CountingClock {
 
 test "captured timestamps outlive installation and never read the clock again" {
     clock := CountingClock{calls: 0};
-    first := time.WallClock.now() with clock;
+    first := time.WallClock.now() |> clock;
     copy := first;
-    second := time.WallClock.now() with clock;
+    second := time.WallClock.now() |> clock;
     testing.expect_eq(1, first.unix_nanos());
     testing.expect_eq(1, first.unix_nanos());
     testing.expect_eq(1, copy.unix_nanos());
@@ -47,24 +47,24 @@ test "captured timestamps outlive installation and never read the clock again" {
 }
 
 test "wall clocks support epoch and pre-epoch seeds" {
-    testing.expect_eq(0, seed() with FixedTime{nanos: 0});
-    testing.expect_eq(~u64(0), seed() with FixedTime{nanos: -1});
-    testing.expect_eq(42, seed() with FixedTime{nanos: 42});
+    testing.expect_eq(0, seed() |> FixedTime{nanos: 0});
+    testing.expect_eq(~u64(0), seed() |> FixedTime{nanos: -1});
+    testing.expect_eq(42, seed() |> FixedTime{nanos: 42});
 }
 
 test "a fixed clock reproduces the random sequence" {
-    first := random.SplitMix64.new(seed() with FixedTime{nanos: 123});
+    first := random.SplitMix64.new(seed() |> FixedTime{nanos: 123});
     second := random.SplitMix64.new(123);
     var index: usize = 0;
     while index < 8 {
-        testing.expect_eq(random.Random.next_u64() with first,
-            random.Random.next_u64() with second);
+        testing.expect_eq(random.Random.next_u64() |> first,
+            random.Random.next_u64() |> second);
         index += 1;
     }
 }
 
 test "system time supplies nanosecond Unix seeds" {
-    timestamp := time.WallClock.now() with time.SystemTime{};
+    timestamp := time.WallClock.now() |> time.SystemTime{};
     nanos := timestamp.unix_nanos();
     // Broad bounds detect seconds/milliseconds or a foreign epoch. No
     // monotonicity or distinctness is required of successive wall-clock reads.
@@ -72,6 +72,6 @@ test "system time supplies nanosecond Unix seeds" {
     testing.expect(nanos < 4102444800000000000); // 2100-01-01
     first := random.SplitMix64.new(u64(nanos));
     second := random.SplitMix64.new(u64(nanos));
-    testing.expect_eq(random.Random.next_u64() with first,
-        random.Random.next_u64() with second);
+    testing.expect_eq(random.Random.next_u64() |> first,
+        random.Random.next_u64() |> second);
 }

@@ -5,6 +5,6 @@ effect Stop for Recover {
     control value(self: Recover) { return 9; }
 }
 test "handler result inference with an outward return" {
-    actual := { Stop.value(); return; } with Recover{};
+    actual := { Stop.value(); return; } |> Recover{};
     testing.expect_eq(9, actual);
 }

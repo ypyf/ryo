@@ -15,7 +15,7 @@ effect Identity for Receiver {
 }
 func totals() i64 uses [Total] { return Total.sum(1, 2) + Total.sum(); }
 test "ordinary variadic handlers forward each shape's inferred effects" {
-    testing.expect_eq(3, (totals() with Forward{}) with Receiver{});
+    testing.expect_eq(3, (totals() |> Forward{}) |> Receiver{});
 }
 
 type Trigger effect { run() i64; }
@@ -31,5 +31,5 @@ effect Total for Receiver {
     }
 }
 test "fixed handler operations forward variadic operation arities" {
-    testing.expect_eq(15, (Trigger.run() with TriggerHandler{}) with Receiver{});
+    testing.expect_eq(15, (Trigger.run() |> TriggerHandler{}) |> Receiver{});
 }

@@ -8,4 +8,4 @@ effect Ask for Answer {
     }
 }
 func read() i64 uses [Ask] { return Ask.value() * 10 ;}
-test "effect return values resume into the suspended computation" { testing.expect_eq(411, read() with { Answer{number: 41} }); }
+test "effect return values resume into the suspended computation" { testing.expect_eq(411, read() |> Answer{number: 41}); }

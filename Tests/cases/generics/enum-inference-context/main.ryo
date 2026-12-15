@@ -1,4 +1,5 @@
 import "std/testing";
+import "std/effects";
 
 type Option[T] enum { Some(T), None, }
 type Variant[B, C] enum { First(B), Second(C), }
@@ -29,7 +30,7 @@ test "enum arguments combine payload and expression context" {
     }
 }
 
-func expect_bytes(expected: []const u8, actual: []const u8) uses [testing.Failure] {
+func expect_bytes(expected: []const u8, actual: []const u8) uses [effects.Failure[()]] {
     testing.expect_eq(expected.len, actual.len);
     var index: usize = 0;
     while index < expected.len {

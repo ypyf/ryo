@@ -83,7 +83,7 @@ void HIRProgram::finalize_types()
                 parameter = type(parameter);
             if (method.return_type)
                 method.return_type = type(*method.return_type);
-            for (auto &effect : method.effect_bounds)
+            for (auto &effect : method.uses_bounds)
                 effect = type(effect);
         }
         for (auto &interface : record.embedded_interfaces)
@@ -238,14 +238,9 @@ public:
         mir_.id = function_.id;
         mir_.declaration = function_.declaration;
         mir_.name = function_.name;
-        mir_.has_receiver = function_.receiver.has_value();
-        mir_.is_handler = function_.is_handler;
-        mir_.is_entry = function_.is_entry;
-        mir_.is_initializer = function_.is_initializer;
-        mir_.is_test_body = function_.is_test_body;
-        mir_.is_test_entry = function_.is_test_entry;
-        mir_.is_test_failure_handler = function_.is_test_failure_handler;
-        mir_.test_name = function_.test_name;
+        mir_.role = function_.role;
+        mir_.test_origin = function_.test_origin;
+        mir_.failure_origin = function_.failure_origin;
         mir_.external_symbol = function_.external_symbol;
         mir_.export_symbol = function_.export_symbol;
         mir_.external_c_abi = function_.external_c_abi;
@@ -281,7 +276,7 @@ public:
     {
         if (function_.external_symbol.has_value())
             return std::move(mir_);
-        if (function_.is_handler && !function_.body.empty()) {
+        if (function_.role == FunctionRole::Handler && !function_.body.empty()) {
             const auto &last = program_.statements[function_.body.back()];
             if (last.kind == HIRStatementKind::Expression && last.expression.has_value()) {
                 std::vector<NodeId> prefix(function_.body.begin(), function_.body.end() - 1);
@@ -357,12 +352,6 @@ private:
     std::vector<std::vector<SlotId>> scopes_;
     std::vector<ScopeId> scope_ids_;
     std::unordered_map<ValueId, TypeId> value_types_;
-    struct DeferredCall {
-        MirInstruction call;
-        std::vector<SlotId> arguments;
-        bool panic = false;
-    };
-    std::vector<DeferredCall> deferred_calls_;
     std::vector<NodeId> handler_ids_;
 
     TypeId builtin_type(std::string_view name)
@@ -400,20 +389,16 @@ private:
         emit(MirOpcode::CleanupEnter, builtin_type("bool"), { }, { }, { cleanup.pending },
             std::nullopt, false);
         set_pending(cleanup.pending, false);
-        const auto &deferred = deferred_calls_[index];
-        if (deferred.panic) {
+        if (cleanup.panic) {
             terminate_panic();
         } else {
-            auto call = deferred.call;
+            auto call = cleanup.call;
             call.id = next_instruction_++;
             call.scope = scope_ids_.back();
             call.operands.clear();
-            for (const auto slot : deferred.arguments)
+            for (const auto slot : cleanup.arguments)
                 call.operands.push_back(load_slot(slot, false)->id);
-            if (call.result) {
-                call.result = next_value_++;
-                value_types_.emplace(*call.result, call.type);
-            }
+            call.result.reset();
             // Exit-time dispatch must respect the current dynamic masks.
             call.static_handler.reset();
             mir_.blocks[current_].instructions.push_back(std::move(call));
@@ -434,31 +419,34 @@ private:
     void register_cleanup(NodeId expression)
     {
         const auto &source = program_.expressions[expression];
-        DeferredCall deferred;
-        deferred.panic = source.kind == HIRExpressionKind::Panic;
-        if (!deferred.panic) {
+        MirCleanup cleanup;
+        cleanup.panic = source.kind == HIRExpressionKind::Panic;
+        cleanup.handler_scopes = handler_ids_;
+        cleanup.scope = scope_ids_.back();
+        if (!cleanup.panic) {
             const auto result = lower_expression(expression, false, true);
             if (!result)
                 return;
-            deferred.call = std::move(mir_.blocks[current_].instructions.back());
+            cleanup.call = std::move(mir_.blocks[current_].instructions.back());
             mir_.blocks[current_].instructions.pop_back();
-            if (deferred.call.opcode == MirOpcode::Print && !deferred.call.slots.empty()) {
-                const auto value = load_slot(deferred.call.slots.front(), false);
-                deferred.call.operands = { value->id };
-                deferred.call.slots.clear();
+            if (cleanup.call.opcode == MirOpcode::Print && !cleanup.call.slots.empty()) {
+                const auto value = load_slot(cleanup.call.slots.front(), false);
+                cleanup.call.operands = { value->id };
+                cleanup.call.slots.clear();
             }
-            for (const auto operand : deferred.call.operands) {
+            for (const auto operand : cleanup.call.operands) {
                 const auto type = value_types_.at(operand);
-                const auto slot = temporary_slot(type);
-                mir_.slots[slot].scope = scope_ids_.front();
+                const auto slot = cleanup_slot(type);
                 emit(MirOpcode::Initialize, type, { }, { operand }, { }, slot, false);
-                deferred.arguments.push_back(slot);
+                cleanup.arguments.push_back(slot);
             }
+            cleanup.call.operands.clear();
+            cleanup.call.result.reset();
+            cleanup.call.slots.clear();
         }
-        const auto pending = temporary_slot(builtin_type("bool"));
-        mir_.slots[pending].scope = scope_ids_.front();
-        mir_.cleanups.push_back({ pending, scope_ids_.back(), handler_ids_ });
-        deferred_calls_.push_back(std::move(deferred));
+        const auto pending = cleanup_slot(builtin_type("bool"));
+        cleanup.pending = pending;
+        mir_.cleanups.push_back(std::move(cleanup));
         set_pending(pending, true);
     }
 
@@ -466,9 +454,9 @@ private:
     {
         if (mir_.cleanups.empty())
             return;
-        mir_.unwind_target = temporary_slot(pointer_type(builtin_type("bool")));
-        mir_.unwind_result = temporary_slot(pointer_type(builtin_type("bool")));
-        mir_.unwind_result_size = temporary_slot(builtin_type("usize"));
+        mir_.unwind_target = cleanup_slot(pointer_type(builtin_type("bool")));
+        mir_.unwind_result = cleanup_slot(pointer_type(builtin_type("bool")));
+        mir_.unwind_result_size = cleanup_slot(builtin_type("usize"));
         current_ = new_block();
         mir_.unwind_entry = current_;
         for (std::size_t i = mir_.cleanups.size(); i-- > 0;)
@@ -558,6 +546,15 @@ private:
         const auto declaration = next_temporary_--;
         const auto slot = make_slot(LocationRootKind::Temporary, declaration, type);
         scopes_.back().push_back(slot);
+        return slot;
+    }
+
+    SlotId cleanup_slot(TypeId type)
+    {
+        const auto declaration = next_temporary_--;
+        const auto slot = make_slot(LocationRootKind::Temporary, declaration, type);
+        mir_.slots[slot].scope = scope_ids_.front();
+        mir_.slots[slot].scope_depth = 0;
         return slot;
     }
 
@@ -776,26 +773,23 @@ private:
         if (expression.kind == HIRExpressionKind::Handle) {
             std::vector<ValueId> entries;
             auto bindings = expression.handler_bindings;
-            std::vector<std::vector<HandlerBinding::Operation *>> receivers(
-                expression.handler_entries.size());
-            for (auto &binding : bindings)
-                for (auto &operation : binding.operations)
-                    receivers[operation.entry].push_back(&operation);
-            for (std::size_t index = 0; index < expression.handler_entries.size(); ++index) {
-                const auto entry_id = expression.handler_entries[index];
-                const auto entry = lower_expression(entry_id, true);
-                if (!entry.has_value())
-                    return std::nullopt;
-                const auto captured = entries.size();
-                entries.push_back(entry->id);
-                std::optional<std::size_t> snapshot;
-                for (auto *operation : receivers[index]) {
-                    operation->entry = captured;
-                    if (!operation->dereference_receiver) {
-                        if (!output_.types.equivalent(entry->type, operation->receiver_type)) {
-                            operation->entry = entries.size();
+            if (!expression.handler_entry)
+                return std::nullopt;
+            const auto entry_id = *expression.handler_entry;
+            const auto entry = lower_expression(entry_id, true);
+            if (!entry.has_value())
+                return std::nullopt;
+            const auto captured = entries.size();
+            entries.push_back(entry->id);
+            std::optional<std::size_t> snapshot;
+            for (auto &binding : bindings) {
+                for (auto &operation : binding.operations) {
+                    operation.entry = captured;
+                    if (!operation.dereference_receiver) {
+                        if (!output_.types.equivalent(entry->type, operation.receiver_type)) {
+                            operation.entry = entries.size();
                             entries.push_back(emit(
-                                MirOpcode::Convert, operation->receiver_type, { }, { entry->id })
+                                MirOpcode::Convert, operation.receiver_type, { }, { entry->id })
                                     ->id);
                         }
                         continue;
@@ -808,8 +802,8 @@ private:
                         snapshot = entries.size();
                         entries.push_back(load_slot(indirect_slot(type, entry->id), true)->id);
                     }
-                    operation->entry = *snapshot;
-                    operation->dereference_receiver = false;
+                    operation.entry = *snapshot;
+                    operation.dereference_receiver = false;
                 }
             }
             std::vector<ActiveHandler> handlers;
@@ -1591,6 +1585,7 @@ public:
     HIRBuilder(HIRTypeTable types, const std::vector<SourceFile> &files,
         const CheckedExpressions &facts, const SourceBindings &symbols,
         const std::vector<CheckedEffectDispatch> &dispatches,
+        const std::vector<CheckedCatchDispatch> &catch_dispatches,
         const std::vector<CheckedFunctionInstance> &instances,
         const std::unordered_map<const FuncDecl *, TypeConstraints> &type_constraints,
         const std::unordered_map<const FuncDecl *, ConstantConstraints> &constant_constraints,
@@ -1600,6 +1595,7 @@ public:
         , signature_facts_(facts)
         , symbols_(symbols)
         , dispatches_(dispatches)
+        , catch_dispatches_(catch_dispatches)
         , instances_(instances)
         , type_constraints_(type_constraints)
         , constant_constraints_(constant_constraints)
@@ -1634,11 +1630,17 @@ public:
             facts_ = &dispatches_[i].body;
             build_dispatch(dispatches_[i], static_cast<FunctionId>(symbols_.functions.size() + i));
         }
+        for (std::size_t i = 0; i < catch_dispatches_.size(); ++i) {
+            facts_ = catch_dispatches_[i].body.get();
+            build_catch_dispatch(catch_dispatches_[i],
+                static_cast<FunctionId>(symbols_.functions.size() + dispatches_.size() + i));
+        }
         for (std::size_t i = 0; i < instances_.size(); ++i) {
             const auto &instance = instances_[i];
             facts_ = &instance.body;
             build_function(*instance.function,
-                static_cast<FunctionId>(symbols_.functions.size() + dispatches_.size() + i),
+                static_cast<FunctionId>(
+                    symbols_.functions.size() + dispatches_.size() + catch_dispatches_.size() + i),
                 instance.file, &instance);
         }
         for (auto &implementation : program_.instances.entries) {
@@ -1653,8 +1655,8 @@ public:
                     for (std::size_t i = 0; i < instances_.size(); ++i)
                         if (instances_[i].function == source)
                             shapes.emplace(instances_[i].arity,
-                                static_cast<FunctionId>(
-                                    symbols_.functions.size() + dispatches_.size() + i));
+                                static_cast<FunctionId>(symbols_.functions.size()
+                                    + dispatches_.size() + catch_dispatches_.size() + i));
                 }
             }
         }
@@ -1765,6 +1767,7 @@ private:
     const CheckedExpressions &signature_facts_;
     const SourceBindings &symbols_;
     const std::vector<CheckedEffectDispatch> &dispatches_;
+    const std::vector<CheckedCatchDispatch> &catch_dispatches_;
     const std::vector<CheckedFunctionInstance> &instances_;
     const std::unordered_map<const FuncDecl *, TypeConstraints> &type_constraints_;
     const std::unordered_map<const FuncDecl *, ConstantConstraints> &constant_constraints_;
@@ -2007,7 +2010,7 @@ private:
                         }
                         if (method.uses)
                             for (const auto &effect : *method.uses)
-                                lowered_method.effect_bounds.push_back(
+                                lowered_method.uses_bounds.push_back(
                                     register_type(facts_->checked_type_expressions.at(&effect)));
                         definition.interface_methods.push_back(std::move(lowered_method));
                     }
@@ -2060,7 +2063,7 @@ private:
         HIRFunction function;
         function.id = *facts_->global_initializer;
         function.name = "__global_init";
-        function.is_initializer = true;
+        function.role = FunctionRole::Initializer;
         function.return_type = program_.types.intern(unit);
         function.declaration = add_declaration(
             HIRDeclarationKind::Function, function.name, function.return_type, std::nullopt, { });
@@ -2164,13 +2167,11 @@ private:
             typed.constant_constraints = instance->constant_constraints;
         }
         typed.is_private = function.is_private;
-        typed.is_handler = false;
-        typed.is_test_body = function.is_test_body;
-        typed.is_test_entry = function.is_test_entry;
-        typed.is_test_failure_handler = function.is_test_failure_handler;
-        typed.test_name = function.test_name;
-        typed.is_entry = function.name == "main" && !function.method_owner && !function.effect_owner
-            && files_[file].is_root_module;
+        typed.role = function.role;
+        if (typed.role == FunctionRole::Ordinary && function.name == "main"
+            && !function.method_owner && !function.effect_owner && files_[file].is_root_module)
+            typed.role = FunctionRole::Entry;
+        typed.test_origin = function.test_origin;
         typed.external_symbol = function.external_symbol;
         typed.export_symbol = function.export_symbol;
         typed.external_c_abi = function.external_c_abi;
@@ -2188,10 +2189,13 @@ private:
             for (const auto &effect : *function.uses)
                 typed.effect_bounds.push_back(
                     register_type(facts_->checked_type_expressions.at(&effect)));
-        else if (const auto inferred = facts_->inferred_function_effect_bounds.find(&function);
-            inferred != facts_->inferred_function_effect_bounds.end())
-            for (const auto effect : inferred->second)
+        if (const auto inferred = facts_->inferred_function_effect_bounds.find(&function);
+            inferred != facts_->inferred_function_effect_bounds.end()) {
+            for (const auto effect : inferred->second.uses)
                 typed.effect_bounds.push_back(register_type(effect));
+            for (const auto effect : inferred->second.uses)
+                typed.effect_bounds.push_back(register_type(effect));
+        }
         for (const auto &parameter : function.parameters) {
             if (symbols_.constant_parameters.contains(&parameter))
                 continue;
@@ -2217,10 +2221,8 @@ private:
         function.name = source.name + "$dispatch";
         function.file_index = dispatch.file;
         function.return_type = register_type(dispatch.result);
-        function.is_handler = true;
+        function.role = FunctionRole::Handler;
         function.is_private = true;
-        function.is_test_failure_handler = source.is_test_failure_handler;
-        function.test_name = source.test_name;
         function.span = source.span;
         function.span.file_index = dispatch.file;
         function.generic_parameters = dispatch.generic_parameters;
@@ -2249,9 +2251,10 @@ private:
                       return type;
                   }()));
             call.resolved_call = HIRCallTarget { HIRCallTarget::Kind::Function, std::nullopt,
-                dispatch.function_instance ? static_cast<FunctionId>(symbols_.functions.size()
-                                                 + dispatches_.size() + *dispatch.function_instance)
-                                           : function_ids_.at(&source),
+                dispatch.function_instance
+                    ? static_cast<FunctionId>(symbols_.functions.size() + dispatches_.size()
+                          + catch_dispatches_.size() + *dispatch.function_instance)
+                    : function_ids_.at(&source),
                 dispatch.arguments };
             const auto add_argument = [&](const HIRParameter &parameter) {
                 HIRExpression read;
@@ -2286,6 +2289,87 @@ private:
             completion.span = function.span;
             function.body.push_back(static_cast<NodeId>(program_.statements.size()));
             program_.statements.push_back(std::move(completion));
+        }
+        program_.functions.push_back(std::move(function));
+        scopes_.clear();
+    }
+
+    void build_catch_dispatch(const CheckedCatchDispatch &dispatch, FunctionId id)
+    {
+        if (!dispatch.body || !dispatch.clause)
+            return;
+        const auto &clause = *dispatch.clause;
+        const auto span = clause.span;
+        current_file_ = dispatch.file_index;
+        scopes_.clear();
+        scopes_.emplace_back();
+        HIRType unit;
+        unit.kind = HIRType::Kind::Tuple;
+        const auto unit_type = register_type(program_.types.intern(std::move(unit)));
+        const auto return_type = register_type(dispatch.result);
+        const auto declaration = add_declaration(HIRDeclarationKind::Function,
+            "catch$" + dispatch.operation, return_type, std::nullopt, span);
+        current_function_declaration_ = declaration;
+
+        HIRFunction function;
+        function.id = id;
+        function.declaration = declaration;
+        function.name = "catch$" + dispatch.operation;
+        function.file_index = current_file_;
+        function.return_type = return_type;
+        function.generic_parameters = dispatch.generic_parameters;
+        function.type_constraints = dispatch.type_constraints;
+        function.constant_constraints = dispatch.constant_constraints;
+        function.role = FunctionRole::Handler;
+        function.is_private = true;
+        function.failure_origin = dispatch.failure_origin;
+        function.span = span;
+        function.span.file_index = current_file_;
+
+        const auto add_parameter = [&](std::string name, TypeId type) {
+            const auto parameter_declaration = add_declaration(
+                HIRDeclarationKind::Parameter, name, register_type(type), declaration, span);
+            HIRParameter parameter { parameter_declaration, std::move(name), register_type(type),
+                { current_file_, span.begin_offset, span.end_offset } };
+            scopes_.back().insert_or_assign(parameter.name, parameter_declaration);
+            return parameter;
+        };
+        function.receiver = add_parameter("self", unit_type);
+        for (std::size_t index = 0; index < dispatch.parameter_types.size(); ++index) {
+            function.parameters.push_back(
+                add_parameter(dispatch.parameter_names[index], dispatch.parameter_types[index]));
+        }
+        if (clause.value) {
+            HIRStatement completion;
+            completion.id = static_cast<NodeId>(program_.statements.size());
+            completion.kind = HIRStatementKind::Return;
+            completion.expression = build_expression(*clause.value, dispatch.result);
+            completion.span = function.span;
+            function.body.push_back(completion.id);
+            program_.statements.push_back(std::move(completion));
+        } else if (clause.body) {
+            HIRStatement body;
+            body.kind = HIRStatementKind::Block;
+            body.body = build_statements(*clause.body, true);
+            body.span = function.span;
+            body.id = static_cast<NodeId>(program_.statements.size());
+            function.body.push_back(body.id);
+            program_.statements.push_back(std::move(body));
+
+            const auto block_id = function.body.back();
+            const auto &block_body = program_.statements[block_id].body;
+            if (!clause.body->empty() && clause.body->back()->kind == Stmt::Kind::Expression
+                && !block_body.empty()) {
+                // The last expression in a catch block supplies the catch result.
+                program_.statements[block_body.back()].kind = HIRStatementKind::Return;
+            } else {
+                HIRStatement completion;
+                completion.id = static_cast<NodeId>(program_.statements.size());
+                completion.kind = HIRStatementKind::Return;
+                completion.span = function.span;
+                function.body.push_back(completion.id);
+                program_.statements.push_back(std::move(completion));
+            }
         }
         program_.functions.push_back(std::move(function));
         scopes_.clear();
@@ -2654,7 +2738,8 @@ private:
             { static_cast<NodeId>(program_.expressions.size() - 1), tuple_type });
     }
 
-    NodeId build_expression(const Expr &source, std::optional<TypeId> expected_type = std::nullopt)
+    NodeId build_expression(const Expr &source, std::optional<TypeId> expected_type = std::nullopt,
+        bool preserve_location = false)
     {
         const auto resolved_it = facts_->resolved_expressions.find(&source);
         const ResolvedExpression empty_resolution;
@@ -2662,7 +2747,8 @@ private:
             ? empty_resolution
             : resolved_it->second;
         if (resolution.applied_reference)
-            return build_expression(*resolution.applied_reference, expected_type);
+            return build_expression(
+                *resolution.applied_reference, expected_type, preserve_location);
         const auto append_conversion = [&](NodeId original, TypeId target) {
             HIRExpression converted;
             converted.id = static_cast<NodeId>(program_.expressions.size());
@@ -2707,9 +2793,10 @@ private:
             : source.kind == Expr::Kind::Slice   ? HIRExpressionKind::SliceRange
             : source.kind == Expr::Kind::Bracket ? HIRExpressionKind::Index
             : source.kind == Expr::Kind::Binary  ? HIRExpressionKind::Binary
-            : source.kind == Expr::Kind::Handle  ? HIRExpressionKind::Handle
-            : source.kind == Expr::Kind::Resume  ? HIRExpressionKind::Resume
-                                                 : HIRExpressionKind::Call;
+            : source.kind == Expr::Kind::Handle || source.kind == Expr::Kind::Catch
+            ? HIRExpressionKind::Handle
+            : source.kind == Expr::Kind::Resume ? HIRExpressionKind::Resume
+                                                : HIRExpressionKind::Call;
         if (resolution.type != nullptr) {
             const auto found = type_declarations_.find(resolution.type);
             if (found != type_declarations_.end())
@@ -2744,6 +2831,12 @@ private:
                 : append_conversion(result, conversion->second);
         }
         if (resolution.constant_binding) {
+            if (!preserve_location) {
+                if (const auto value
+                    = facts_->constant_binding_values.find(resolution.constant_binding);
+                    value != facts_->constant_binding_values.end())
+                    return build_constant_expression(value->second, typed.type, source.span);
+            }
             std::optional<DeclarationId> declaration;
             if (const auto found = global_declarations_.find(resolution.constant_binding);
                 found != global_declarations_.end())
@@ -2929,23 +3022,22 @@ private:
         }
         if (source.kind == Expr::Kind::Handle) {
             const auto checked = facts_->handler_selections.find(&source);
-            for (std::size_t index = 0; index < source.handlers.size(); ++index) {
-                auto entry = build_expression(*source.handlers[index]);
+            if (source.handler) {
+                auto entry = build_expression(*source.handler);
                 if (checked != facts_->handler_selections.end()
-                    && checked->second->addressed_entries[index]) {
-                    const auto pointer
-                        = program_.types.pointer_type(program_.expressions[entry].type,
-                            checked->second->read_only_entries[index]);
+                    && checked->second->addressed_entry) {
+                    const auto pointer = program_.types.pointer_type(
+                        program_.expressions[entry].type, checked->second->read_only_entry);
                     HIRExpression address;
                     address.id = static_cast<NodeId>(program_.expressions.size());
                     address.kind = HIRExpressionKind::AddressOf;
-                    address.span = source.handlers[index]->span;
+                    address.span = source.handler->span;
                     address.type = register_type(pointer);
                     address.operand = entry;
                     program_.expressions.push_back(std::move(address));
                     entry = static_cast<NodeId>(program_.expressions.size() - 1);
                 }
-                typed.handler_entries.push_back(entry);
+                typed.handler_entry = entry;
             }
             if (const auto selected = facts_->handler_selections.find(&source);
                 selected != facts_->handler_selections.end()) {
@@ -2956,10 +3048,8 @@ private:
                         HandlerBinding::Operation lowered;
                         lowered.name = operation.name;
                         lowered.receiver_type = register_type(operation.receiver_type);
-                        lowered.entry = selection.entry;
                         lowered.dereference_receiver
-                            = selected->second->addressed_entries[selection.entry]
-                            && !operation.address_receiver;
+                            = selected->second->addressed_entry && !operation.address_receiver;
                         lowered.function = static_cast<FunctionId>(
                             symbols_.functions.size() + operation.dispatch);
                         const auto &dispatch = dispatches_[operation.dispatch];
@@ -2991,6 +3081,55 @@ private:
                 typed.operand = build_expression(*source.children.front());
             else
                 typed.body = build_statements(source.body, true);
+            typed.id = static_cast<NodeId>(program_.expressions.size());
+            program_.expressions.push_back(std::move(typed));
+            return static_cast<NodeId>(program_.expressions.size() - 1);
+        }
+        if (source.kind == Expr::Kind::Catch) {
+            const auto found = facts_->catch_scopes.find(&source);
+            if (found == facts_->catch_scopes.end() || found->second->bindings.empty())
+                return build_expression(*source.children.front(), expected_type);
+
+            HIRType unit;
+            unit.kind = HIRType::Kind::Tuple;
+            const auto unit_type = register_type(program_.types.intern(std::move(unit)));
+            HIRExpression entry;
+            entry.id = static_cast<NodeId>(program_.expressions.size());
+            entry.span = source.span;
+            entry.kind = HIRExpressionKind::ConstructTuple;
+            entry.type = unit_type;
+            entry.category = HIRValueCategory::Value;
+            typed.handler_entry = entry.id;
+            program_.expressions.push_back(std::move(entry));
+
+            for (const auto &binding : found->second->bindings) {
+                HandlerBinding lowered_binding;
+                lowered_binding.effect_type = register_type(binding.effect_type);
+                HandlerBinding::Operation lowered;
+                lowered.name = binding.operation;
+                lowered.function = static_cast<FunctionId>(
+                    symbols_.functions.size() + dispatches_.size() + binding.dispatch);
+                lowered.receiver_type = unit_type;
+                lowered.operation_arguments = binding.operation_arguments;
+                const auto &dispatch = catch_dispatches_.at(binding.dispatch);
+                for (const auto &parameter : dispatch.generic_parameters) {
+                    if (parameter.kind == GenericParameter::Kind::Type) {
+                        HIRType type;
+                        type.parameter = parameter.symbol;
+                        lowered.arguments.emplace_back(program_.types.intern(std::move(type)));
+                    } else {
+                        auto value = ConstantExpression::parameter_value(parameter.symbol);
+                        if (parameter.kind == GenericParameter::Kind::String)
+                            value.string_type = true;
+                        else if (parameter.constraint)
+                            value.integer_type = program_.types.integer_type(*parameter.constraint);
+                        lowered.arguments.emplace_back(std::move(value));
+                    }
+                }
+                lowered_binding.operations.push_back(std::move(lowered));
+                typed.handler_bindings.push_back(std::move(lowered_binding));
+            }
+            typed.operand = build_expression(*source.children.front());
             typed.id = static_cast<NodeId>(program_.expressions.size());
             program_.expressions.push_back(std::move(typed));
             return static_cast<NodeId>(program_.expressions.size() - 1);
@@ -3037,7 +3176,14 @@ private:
                 && source.children[index]->kind == Expr::Kind::Selector) {
                 children.push_back(build_expression(*source.children[index], typed.type));
             } else {
-                children.push_back(build_expression(*source.children[index]));
+                const bool child_location = index == 0
+                    && ((source.kind == Expr::Kind::Unary
+                            && source.syntax_operator == SyntaxOperator::AddressOf)
+                        || (preserve_location
+                            && (source.kind == Expr::Kind::Selector
+                                || source.kind == Expr::Kind::Bracket)));
+                children.push_back(
+                    build_expression(*source.children[index], std::nullopt, child_location));
             }
         }
         if (source.kind == Expr::Kind::Name) {
@@ -3140,6 +3286,7 @@ private:
             const auto source_kind
                 = program_.types.records[program_.types.resolve_alias(source_type)].kind;
             if (source_kind == HIRType::Kind::Array && typed.category != HIRValueCategory::Never) {
+                program_.expressions[base].category = HIRValueCategory::Location;
                 HIRExpression address;
                 address.id = static_cast<NodeId>(program_.expressions.size());
                 address.span = typed.span;
@@ -3337,8 +3484,8 @@ private:
         }
         if (const auto instance = facts_->function_instances.find(&source);
             instance != facts_->function_instances.end() && typed.resolved_call) {
-            typed.resolved_call->function = static_cast<FunctionId>(
-                symbols_.functions.size() + dispatches_.size() + instance->second.instance);
+            typed.resolved_call->function = static_cast<FunctionId>(symbols_.functions.size()
+                + dispatches_.size() + catch_dispatches_.size() + instance->second.instance);
             typed.resolved_call->arguments = instance->second.arguments;
         }
         if (source.kind == Expr::Kind::Call && !source.children.empty()) {
@@ -3567,13 +3714,14 @@ private:
 HIRProgram make_hir_program(HIRTypeTable types, const std::vector<SourceFile> &files,
     const CheckedExpressions &facts, const SourceBindings &symbols,
     const std::vector<CheckedEffectDispatch> &dispatches,
+    const std::vector<CheckedCatchDispatch> &catch_dispatches,
     const std::vector<CheckedFunctionInstance> &instances,
     const std::unordered_map<const FuncDecl *, TypeConstraints> &type_constraints,
     const std::unordered_map<const FuncDecl *, ConstantConstraints> &constant_constraints,
     bool test_mode)
 {
-    return HIRBuilder(std::move(types), files, facts, symbols, dispatches, instances,
-        type_constraints, constant_constraints, test_mode)
+    return HIRBuilder(std::move(types), files, facts, symbols, dispatches, catch_dispatches,
+        instances, type_constraints, constant_constraints, test_mode)
         .build();
 }
 
@@ -3670,17 +3818,15 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
     }
     for (const auto &expression : program.expressions) {
         if (expression.kind == HIRExpressionKind::Handle) {
-            if (expression.handler_entries.empty())
-                fail("HIR handle has no handler entries");
-            for (const auto entry : expression.handler_entries)
-                if (entry >= program.expressions.size())
-                    fail("HIR handle has an invalid handler entry");
+            if (!expression.handler_entry)
+                fail("HIR handle has no handler entry");
+            else if (*expression.handler_entry >= program.expressions.size())
+                fail("HIR handle has an invalid handler entry");
             for (const auto &binding : expression.handler_bindings) {
                 if (!type_exists(binding.effect_type) || binding.operations.empty())
                     fail("HIR handle has an invalid effect binding");
                 for (const auto &operation : binding.operations)
-                    if (!function_exists(operation.function)
-                        || operation.entry >= expression.handler_entries.size())
+                    if (!function_exists(operation.function) || operation.entry != 0)
                         fail("HIR handle refers to an invalid handler operation");
             }
             for (const auto statement : expression.body)
@@ -3860,9 +4006,9 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
                         && !program.types.equivalent(expression.arguments[i].parameter_type,
                             requirement.parameter_types[i])))
                     fail("HIR interface call parameter type does not match its requirement");
-            for (const auto effect : requirement.effect_bounds)
+            for (const auto effect : requirement.uses_bounds)
                 if (!type_exists(effect))
-                    fail("HIR interface requirement has an invalid effect bound");
+                    fail("HIR interface requirement has an invalid uses bound");
             if (requirement.generic_arguments.size() != requirement.generic_parameters.size())
                 fail("HIR interface call has an incomplete method type-argument list");
             for (std::size_t index = 0; index < std::min(requirement.generic_arguments.size(),
@@ -3957,7 +4103,11 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
                     && (program.expressions[expression.operand.value()].category
                             != HIRValueCategory::Never
                         || expression.category != HIRValueCategory::Never)))) {
-            fail("HIR location operation operand is not a Location expression");
+            fail(std::format("HIR location operation operand is not a Location expression: expr {} "
+                             "operand {} kind {} category {}",
+                expression.id, *expression.operand,
+                static_cast<int>(program.expressions[expression.operand.value()].kind),
+                static_cast<int>(program.expressions[expression.operand.value()].category)));
         }
         if (expression.kind == HIRExpressionKind::AddressOf && expression.operand
             && *expression.operand < program.expressions.size()) {
@@ -4164,7 +4314,7 @@ void analyze_mir_continuations(MirProgram &program)
     bool functions_changed = true;
     while (functions_changed) {
         functions_changed = false;
-        for (const auto &function : program.functions) {
+        for (auto &function : program.functions) {
             if (suspending_functions.contains(function.id))
                 continue;
             for (const auto &block : function.blocks)
@@ -4176,6 +4326,30 @@ void analyze_mir_continuations(MirProgram &program)
     }
     for (auto &function : program.functions) {
         function.has_continuation = suspending_functions.contains(function.id);
+        // Synchronous cleanups cannot enter this suspension-only dispatcher.
+        if (!function.has_continuation && function.unwind_entry) {
+            std::unordered_set<BlockId> unwind_blocks;
+            std::vector<BlockId> pending { *function.unwind_entry };
+            while (!pending.empty()) {
+                const auto id = pending.back();
+                pending.pop_back();
+                if (!unwind_blocks.insert(id).second)
+                    continue;
+                const auto block = std::ranges::find(function.blocks, id, &MirBlock::id);
+                if (block == function.blocks.end() || !block->terminator)
+                    continue;
+                for (const auto &successor : block->terminator->successors)
+                    pending.push_back(successor.target);
+            }
+            std::erase_if(function.blocks,
+                [&](const MirBlock &block) { return unwind_blocks.contains(block.id); });
+            function.unwind_entry.reset();
+            function.unwind_target.reset();
+            function.unwind_result.reset();
+            function.unwind_result_size.reset();
+        }
+        function.requires_effect_context
+            = function.has_continuation || function.role == FunctionRole::Handler;
         function.continuation_points.clear();
         const auto may_suspend = [&](const MirInstruction &instruction) {
             if (instruction.opcode == MirOpcode::Perform || instruction.opcode == MirOpcode::Resume
@@ -4353,13 +4527,29 @@ void analyze_mir_continuations(MirProgram &program)
             }
         }
     }
+    bool context_changed = true;
+    while (context_changed) {
+        context_changed = false;
+        for (auto &function : program.functions) {
+            if (function.requires_effect_context)
+                continue;
+            for (const auto &block : function.blocks)
+                for (const auto &instruction : block.instructions)
+                    if (instruction.opcode == MirOpcode::Call && instruction.callee.has_value()) {
+                        const auto callee = std::ranges::find(
+                            program.functions, *instruction.callee, &MirFunction::id);
+                        if (callee != program.functions.end() && callee->requires_effect_context)
+                            context_changed |= function.requires_effect_context = true;
+                    }
+        }
+    }
 }
 
 MirVerificationResult verify_one_shot_continuations(const MirProgram &program)
 {
     MirVerificationResult result;
     for (const auto &function : program.functions) {
-        if (!function.is_handler || function.blocks.empty())
+        if (function.role != FunctionRole::Handler || function.blocks.empty())
             continue;
         MirControlFlow flow(function);
         std::unordered_map<BlockId, const MirBlock *> blocks;
@@ -4513,10 +4703,12 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                 diagnose(function.id, 0, slot.span, "MIR slot has an unknown object lifetime");
         }
         const bool has_cleanup = !function.cleanups.empty();
-        if (has_cleanup != function.unwind_entry.has_value()
-            || has_cleanup != function.unwind_target.has_value()
-            || has_cleanup != function.unwind_result.has_value()
-            || has_cleanup != function.unwind_result_size.has_value())
+        const bool has_cleanup_unwind = function.unwind_entry.has_value();
+        if (has_cleanup_unwind != function.unwind_target.has_value()
+            || has_cleanup_unwind != function.unwind_result.has_value()
+            || has_cleanup_unwind != function.unwind_result_size.has_value()
+            || (has_cleanup_unwind && !has_cleanup)
+            || (function.has_continuation && has_cleanup && !has_cleanup_unwind))
             diagnose(function.id, 0, { }, "MIR cleanup requires complete unwind state");
         if (function.unwind_entry && !block_by_id(function, *function.unwind_entry))
             diagnose(function.id, 0, { }, "MIR cleanup has an unknown unwind entry");
@@ -4530,6 +4722,20 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                 || !cleanup_slots.insert(cleanup.pending).second
                 || cleanup.scope >= function.scopes.size())
                 diagnose(function.id, 0, { }, "MIR cleanup has an invalid registration");
+            for (const auto slot : cleanup.arguments)
+                if (slot >= function.slots.size())
+                    diagnose(function.id, 0, { }, "MIR cleanup argument refers to an unknown Slot");
+            if (!cleanup.panic) {
+                const auto opcode = cleanup.call.opcode;
+                if (opcode != MirOpcode::Call && opcode != MirOpcode::IndirectCall
+                    && opcode != MirOpcode::Perform && opcode != MirOpcode::Print)
+                    diagnose(function.id, 0, cleanup.call.span,
+                        "MIR cleanup has an invalid deferred operation");
+                if (!cleanup.call.operands.empty() || !cleanup.call.slots.empty()
+                    || cleanup.call.result.has_value())
+                    diagnose(function.id, 0, cleanup.call.span,
+                        "MIR cleanup retains registration-time SSA state");
+            }
         }
         std::unordered_set<SlotId> parameters;
         for (const auto slot : function.parameter_slots) {
@@ -4781,7 +4987,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                 }
             }
         for (const auto &cleanup : function.cleanups)
-            for (const auto scope : cleanup.handlers)
+            for (const auto scope : cleanup.handler_scopes)
                 if (!handle_scopes.contains(scope))
                     diagnose(function.id, 0, { }, "MIR cleanup has an unknown handler scope");
         for (const auto &[scope, type] : handle_scopes) {
@@ -5882,10 +6088,10 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                                     "MIR interface call operand type does not match its "
                                     "requirement");
                         }
-                        for (const auto effect : requirement.effect_bounds)
+                        for (const auto effect : requirement.uses_bounds)
                             if (!valid_type(effect))
                                 diagnose(function.id, block.id, instruction.span,
-                                    "MIR interface call has an invalid effect bound");
+                                    "MIR interface call has an invalid uses bound");
                     }
                 }
                 if (instruction.opcode == MirOpcode::Call && !instruction.callee.has_value()

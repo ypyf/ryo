@@ -1,0 +1,12 @@
+type Log effect { write(); }
+type Logger struct {}
+
+effect Log for Logger {
+    func write(self: Self) {}
+}
+
+func recoverable() uses [Log] { Log.write(); }
+func main() { recoverable() |> Logger{}; }
+
+// RUN: compile
+// EXIT: 0

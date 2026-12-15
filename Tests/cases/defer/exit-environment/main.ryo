@@ -12,9 +12,9 @@ func work() uses [Log] {
     {
         defer Log.write(1);
         return;
-    } with Logger{offset: 100};
+    } |> Logger{offset: 100};
 }
 func main() {
-    { work(); } with Logger{offset: 0};
+    { work(); } |> Logger{offset: 0};
     print(3);
 }

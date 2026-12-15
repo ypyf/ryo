@@ -1,0 +1,12 @@
+// RUN: build --opt-level=0
+// RUN: execute
+// EXIT: failure
+// STDOUT-EXACT: "1"
+func terminate() noreturn {
+    panic();
+}
+
+func main() {
+    defer terminate();
+    print(1);
+}

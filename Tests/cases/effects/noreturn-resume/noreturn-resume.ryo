@@ -11,7 +11,7 @@ effect Exit for Stopper {
 }
 
 func main() {
-    Exit.stop() with Stopper{};
+    Exit.stop() |> Stopper{};
 }
 
 // RUN: compile

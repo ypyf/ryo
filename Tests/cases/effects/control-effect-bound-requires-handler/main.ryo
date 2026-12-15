@@ -11,7 +11,7 @@ effect Ask for Answer {
 func ask() i64 uses [Ask] { return Ask.value(); }
 
 test "a control bound is checked even when its body does not perform the effect" {
-    ask() with Answer{};
+    ask() |> Answer{};
 }
 
 // RUN: test

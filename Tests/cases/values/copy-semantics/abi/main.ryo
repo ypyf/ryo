@@ -21,7 +21,7 @@ test "handler dispatch preserves large-value ABI lowering" {
         pointer: &scalar,
         view: []i64(&storage[0], 1),
     };
-    result := invoke(value) with Transformer{saved: value};
+    result := invoke(value) |> Transformer{saved: value};
 }
 
 // RUN: test --emit=llvm-ir --opt-level=0 --target=aarch64-apple-macosx

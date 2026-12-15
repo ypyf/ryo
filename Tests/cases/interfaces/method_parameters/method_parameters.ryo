@@ -1,11 +1,12 @@
 import "std/testing";
+import "std/effects";
 type Readable interface { Read(value: Item) []const u8; }
 type Item struct { value: i64 }
 instance Readable for Item { func Read(value: Item) []const u8 { return "x"; } }
 func use[T: Readable](value: T) {}
 test "interfaces compare all explicit method parameters" { item := Item{value: 1}; use[Item](item); expect_bytes("x", Readable(Item).Read(item)); }
 
-func expect_bytes(expected: []const u8, actual: []const u8) uses [testing.Failure] {
+func expect_bytes(expected: []const u8, actual: []const u8) uses [effects.Failure[()]] {
     testing.expect_eq(expected.len, actual.len);
     var index: usize = 0;
     while index < expected.len {

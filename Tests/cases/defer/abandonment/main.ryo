@@ -22,6 +22,6 @@ func main() {
         defer print(1);
         middle();
         9;
-    } with Recover{};
+    } |> Recover{};
     print(value);
 }

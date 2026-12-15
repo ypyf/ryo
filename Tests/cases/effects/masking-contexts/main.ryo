@@ -1,4 +1,5 @@
 import "std/testing";
+import "std/effects";
 
 type E effect { get() i64; other() i64; }
 type F effect { get() i64; }
@@ -18,15 +19,15 @@ effect E for Value {
 }
 
 test "sibling dispatch preserves masks and forwards the whole effect" {
-    actual := (E.get() with { Forward{}, Relay{} }) with Value{value: 20};
+    actual := E.get() |> Forward{} |> Relay{} |> Value{value: 20};
     testing.expect_eq(31, actual);
 }
 
 func forwarded() i64 uses [E] {
-    return E.get() with { Forward{}, Relay{} };
+    return E.get() |> Forward{} |> Relay{};
 }
 test "unhandled dependencies propagate through uses" {
-    testing.expect_eq(41, forwarded() with Value{value: 30});
+    testing.expect_eq(41, forwarded() |> Value{value: 30});
 }
 
 type Same struct { offset: i64 }
@@ -35,7 +36,7 @@ effect E for Same {
     func other(self: Same) i64 { return self.offset; }
 }
 test "masks identify installations even for the same provider type" {
-    actual := ((E.get() with Same{offset: 1}) with Same{offset: 2}) with Value{value: 40};
+    actual := ((E.get() |> Same{offset: 1}) |> Same{offset: 2}) |> Value{value: 40};
     testing.expect_eq(43, actual);
 }
 
@@ -54,14 +55,14 @@ effect G for Local {
     func get(self: Local) i64 { return 30; }
 }
 test "outer dispatch retains active inner siblings" {
-    actual := (E.get() with { ViaOuter{}, Local{} }) with ViaInner{};
+    actual := E.get() |> ViaOuter{} |> Local{} |> ViaInner{};
     testing.expect_eq(41, actual);
 }
 
 type LocallyHandled struct {}
 effect F for LocallyHandled {
     control get(self: LocallyHandled) {
-        value := E.other() with Value{value: 30};
+        value := E.other() |> Value{value: 30};
         return resume(value);
     }
 }
@@ -69,7 +70,7 @@ func two_contexts() i64 uses [E, F] {
     return F.get() + E.get();
 }
 test "one control body is checked under each reachable mask environment" {
-    actual := two_contexts() with { Forward{}, LocallyHandled{} };
+    actual := two_contexts() |> Forward{} |> LocallyHandled{};
     testing.expect_eq(61, actual);
 }
 
@@ -82,7 +83,7 @@ effect Read[[]const u8] for Dual {
     func get(self: Dual) []const u8 { return "active"; }
 }
 test "masking distinguishes effect instantiations on one handler value" {
-    testing.expect_eq(42, Read[i64].get() with Dual{});
+    testing.expect_eq(42, Read[i64].get() |> Dual{});
 }
 
 type Box[T] struct { value: T }
@@ -92,12 +93,12 @@ effect Read[T] for Box[T] {
 }
 effect Read[T] for Nested[T] {
     control get(self: Nested[T]) {
-        value := Read[T].get() with Box[T]{value: self.value};
+        value := Read[T].get() |> Box[T]{value: self.value};
         return resume(value);
     }
 }
 func generic[T](value: T) T {
-    return Read[T].get() with Nested[T]{value: value};
+    return Read[T].get() |> Nested[T]{value: value};
 }
 test "nested installations retain generic control bindings" {
     testing.expect_eq(42, generic(42));
@@ -116,17 +117,17 @@ test "outward completion abandons an inner waiting resume with a different resul
     var resumed: i64 = 0;
     var completed: i64 = 0;
     actual := {
-        value := E.get() with { ViaOuter{}, TrackedLocal{resumed: &resumed} };
+        value := E.get() |> ViaOuter{} |> TrackedLocal{resumed: &resumed};
         testing.expect_eq(41, value);
         completed = completed + 1;
         "done";
-    } with ViaInner{};
+    } |> ViaInner{};
     expect_bytes("done", &actual);
     testing.expect_eq(1, completed);
     testing.expect_eq(0, resumed);
 }
 
-func expect_bytes(expected: []const u8, actual: []const u8) uses [testing.Failure] {
+func expect_bytes(expected: []const u8, actual: []const u8) uses [effects.Failure[()]] {
     testing.expect_eq(expected.len, actual.len);
     var index: usize = 0;
     while index < expected.len {

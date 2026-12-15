@@ -1,0 +1,11 @@
+func increment(value: i32) i32 { return value + 1; }
+func observe(value: i32) {}
+func deferred(value: i32) { defer observe(value); }
+func main() {
+    print(increment(41));
+    deferred(42);
+}
+
+// RUN: compile --emit=llvm-ir --opt-level=0
+// ARTIFACT-REGEX: "call i32 @ryo_fn_[0-9]+\\(i32 41\\)"
+// ARTIFACT-REGEX: "call void @ryo_fn_[0-9]+\\(i32 42\\)"

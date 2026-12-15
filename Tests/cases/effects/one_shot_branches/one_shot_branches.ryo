@@ -7,4 +7,4 @@ effect Ask for Answer {
     }
 }
 func read() i64 uses [Ask] { return Ask.value() ;}
-test "one shot analysis joins branches and detects repeated loop resumes 1" { testing.expect_eq(1, read() with { Answer{number: 1} }); }
+test "one shot analysis joins branches and detects repeated loop resumes 1" { testing.expect_eq(1, read() |> Answer{number: 1}); }

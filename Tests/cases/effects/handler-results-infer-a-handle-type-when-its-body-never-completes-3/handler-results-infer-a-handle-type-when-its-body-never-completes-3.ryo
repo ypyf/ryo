@@ -9,7 +9,7 @@ effect Right for Recovery {
     control right(self: Recovery) { return true; }
 }
 test "handler results infer a handle type when its body never completes 3" {
-    print({ Left.left(); Right.right(); panic(); } with Recovery{});
+    print({ Left.left(); Right.right(); panic(); } |> Recovery{});
 }
 
 // RUN: test
