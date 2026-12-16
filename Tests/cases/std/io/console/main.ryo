@@ -1,0 +1,8 @@
+import "std/io";
+
+test "Console writes bytes to standard output" {
+    io.Writer.write_all("console output") |> &io.Console{};
+}
+
+// RUN: test
+// STDOUT-CONTAINS: "console output"

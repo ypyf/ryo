@@ -28,12 +28,12 @@ variables retain their shared storage across test blocks and are not reset by
 the runner. Their initialization follows
 [Global variables](semantic.md#global-variables).
 
-The runner supplies a handler for `std/effects.Failure[()]` at the test entry
-boundary. This boundary is part of test execution, not a special rule for
+The runner wraps each test entry in a generated `catch` for
+`std/effects.Failure[()]`. A failure that reaches this boundary marks the test
+unsuccessful. This boundary is part of test execution, not a special rule for
 individual assertion calls. Other effects remain subject to the ordinary
 effect contracts and handler rules. A test that reaches the end of its block
-normally is successful; an assertion failure or abnormal termination makes it
-unsuccessful.
+normally is successful; abnormal termination also makes it unsuccessful.
 
 Test blocks are compiled and executed only by `ryo test`. The `build`,
 `compile`, and `run` commands ignore test blocks: they do not type-check,
@@ -71,7 +71,7 @@ instance relation. Standard-library instances require identical operand types;
 custom instances may support different types. Built-in mixed-type operator
 comparisons do not by themselves satisfy this constraint.
 Neither assertion prints or returns a status; callers handle or propagate the
-failure through the usual effect rules.
+error through `uses` and `catch`.
 
 ## Locations and Failure Metadata
 
@@ -88,15 +88,16 @@ forwards the same origin to nested calls and effect operations. Test entry
 functions start a fresh origin for their own calls. This is compiler metadata;
 it is absent from source signatures and ordinary builds.
 
-Failure metadata is associated with each effect invocation. A handler receives
-its operation's origin, and forwarding from that handler preserves the origin.
-Resuming a continuation restores that computation's diagnostic context. No
-runtime stack walk, debug-symbol lookup, or shared last-failure state is used.
+Failure metadata is associated with each error-operation invocation and follows
+it through forwarding calls. When an unhandled assertion failure reaches the
+generated test-entry catch, the runner reports its originating location. A
+catch clause inside the test body can recover from the error. No runtime stack
+walk, debug-symbol lookup, or shared last-failure state is used.
 
 Test builds retain source locations for failure reports. Ordinary `build`,
 `compile`, and `run` builds omit this diagnostic channel, including at
 optimization level 0. Assertions and their failure operations still execute
-normally under user-supplied handlers.
+normally when user code catches them.
 
 For example:
 
@@ -110,20 +111,19 @@ handler that recovers from a failure produces no automatic test report.
 
 ## Failure Handling
 
-For each test entry, the runner installs a handler for `Failure[()]`. The handler
-records that the current test failed and returns without resuming the
-continuation captured by `Failure[()].raise(())`.
+For each test entry, the runner generates a `catch` for `Failure[()]`. If an
+assertion failure reaches this boundary, it records the test as failed. The
+failed computation does not resume.
 
 Consequently, a failed assertion abandons the remainder of the current test
-computation. Statements after the failed assertion are not executed, and the
-runner reports the test as failed after the handler boundary completes. The
-default contract is first-failure termination; collecting several failures in
-one test would require a separate effect and handler policy.
+computation unless the test body catches it first. Statements after an
+uncaught failed assertion are not executed, and the runner reports the test as
+failed. The default contract is first-failure termination; collecting several
+failures in one test requires catching them explicitly.
 
-The handler is installed around the whole test body. It does not intercept
-unrelated effects, and it does not turn `panic()` or runtime-fatal termination
-into normal test completion. Those conditions follow their ordinary runtime
-rules.
+The generated catch does not intercept unrelated effects or turn `panic()` or
+runtime-fatal termination into normal test completion. Those conditions follow
+their ordinary runtime rules.
 
 ## Multiple Assertions
 
@@ -140,8 +140,8 @@ test "collection operations" {
 }
 ```
 
-The assertions are evaluated in source order. If one raises `Failure[()]`,
-the later assertions are skipped because the test continuation is abandoned.
+The assertions are evaluated in source order. If one raises `Failure[()]` and
+the test body does not catch it, later assertions are skipped.
 
 ## Compile-Time Evaluation
 

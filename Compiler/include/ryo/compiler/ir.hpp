@@ -602,6 +602,7 @@ struct ResolvedExpression {
         Address,
     } method_base = MethodBase::None;
     const FuncDecl *function = nullptr;
+    std::optional<HIRIntrinsic> intrinsic;
     const VarDecl *global = nullptr;
     const VarDecl *constant_binding = nullptr;
     std::optional<InterfaceRequirement> requirement;
