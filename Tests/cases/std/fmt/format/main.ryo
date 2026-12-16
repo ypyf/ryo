@@ -17,6 +17,10 @@ func render_value[N: usize](const pattern: [N]u8, value: i32) uses [io.Writer] {
     fmt.format(pattern, value);
 }
 
+func render_values[N: usize](const pattern: [N]u8, args: ...fmt.Display) uses [io.Writer] {
+    fmt.format(pattern, ...args);
+}
+
 type Pair struct {
     left: i32,
     right: i32,
@@ -42,6 +46,13 @@ test "format validates shape without requiring constant argument values" {
     value += 1;
     render_value("{{{}}}", value) |> &out catch { _ => () };
     testing.expect(out.written() == "{42}");
+}
+
+test "format accepts a forwarded Display tuple" {
+    var storage: [32]u8;
+    var out = io.FixedBuffer.new(storage[..]);
+    render_values("{} {}", -3, true) |> &out catch { _ => () };
+    testing.expect(out.written() == "-3 true");
 }
 
 test "nested writer bindings restore the outer destination" {

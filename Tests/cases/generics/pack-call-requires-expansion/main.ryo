@@ -1,0 +1,6 @@
+func fixed(value: i32) {}
+func invalid(args: ...i32) { fixed(args); }
+test "a parameter pack cannot be passed as one value" { invalid(1); }
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "parameter pack requires expansion"

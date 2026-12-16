@@ -16,34 +16,21 @@ func total[T: Display](args: ...T) i32 {
     ...args |arg| { result += arg.number(); }
     return result;
 }
-func collect[T: Display](args: ...T) T { return args; }
-func prefixed[T: Display, U](head: U, args: ...T) (U, T) {
-    return (head, args);
-}
-func with_prefix[U, T: Display](head: U, args: ...T) (U, T) {
-    return (head, args);
-}
+func prefixed[T: Display, U](head: U, args: ...T) i32 { return total(...args); }
+func with_prefix[U, T: Display](head: U, args: ...T) i32 { return total(...args); }
 func relay[U: Display](value: U) i32 { return total(value, true); }
-func mirrored[T: Display](head: T, args: ...T) T { return head; }
-type Pair = (i32, bool);
 
-test "interface variadics check each tuple element" {
+test "interface packs check each element" {
     var n: i32 = 3;
     testing.expect_eq(13, total(n, true));
     testing.expect_eq(3, total(false, n));
     testing.expect_eq(0, total());
-    testing.expect_eq((3, true), collect(n, true));
-    testing.expect_eq((), collect());
-    testing.expect_eq((), collect[()]());
-    testing.expect_eq((3,), collect(n));
-    testing.expect_eq(((3, true),), collect((n, true)));
-    testing.expect_eq((3, true), collect[(i32, bool)](n, true));
-    testing.expect_eq((3, true), collect[Pair](n, true));
-    testing.expect_eq((7, (3, true)), prefixed(7, n, true));
-    testing.expect_eq((7, (3, true)), prefixed[(i32, bool), i32](7, n, true));
-    testing.expect_eq((7, (3, true)), with_prefix[i32, (i32, bool)](7, n, true));
+    testing.expect_eq(3, total((n, true)));
+    testing.expect_eq(13, total[i32, bool](n, true));
+    testing.expect_eq(13, prefixed(7, n, true));
+    testing.expect_eq(13, prefixed[i32, bool, i32](7, n, true));
+    testing.expect_eq(13, with_prefix[i32, i32, bool](7, n, true));
     testing.expect_eq(13, relay(n));
-    testing.expect_eq((3, true), mirrored((n, true), n, true));
 }
 
 type Same[T] interface { same(self, other: T) bool; }
@@ -80,10 +67,10 @@ type Handler struct {}
 effect Pause for Handler {
     control wait(self: Handler) { return resume(); }
 }
-func paused[T: Display, N: usize](seed: [N]i32, args: ...T) T {
+func paused[T: Display, N: usize](seed: [N]i32, args: ...T) i32 {
     Pause.wait();
-    return args;
+    return total(...args);
 }
 test "pack position does not affect effect argument substitution" {
-    testing.expect_eq((3, true), paused([1]i32{0}, i32(3), true) |> Handler{});
+    testing.expect_eq(13, paused([1]i32{0}, i32(3), true) |> Handler{});
 }

@@ -35,11 +35,9 @@ const scoped(T): bool = {
 const fixed(T): bool = T is (Element, Element);
 const with_tail(T, Expected): bool = T is (i32, ...Expected);
 
-func variadic(args: ...any) bool { return typeof(args) is (...); }
-
-test "tuple patterns in ordinary generic functions" {
-    testing.expect(variadic());
-    testing.expect(variadic(1, true));
+test "tuple rest patterns in type expressions" {
+    testing.expect(is_tuple(()));
+    testing.expect(is_tuple((i32, bool)));
     testing.expect((i32, bool, u8) is (i32, bool, ...));
     testing.expect((i32,) is (i32, ...Rest,));
     testing.expect((i32, bool) is (...,));

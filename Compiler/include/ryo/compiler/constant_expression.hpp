@@ -68,6 +68,7 @@ struct ConstantExpression {
         Alignment,
         TypeIdentity,
         Aggregate,
+        Pack,
         Deferred,
         Application,
         Projection,

@@ -1,0 +1,17 @@
+import "std/testing";
+func pair[A, B](a: A, b: B) A { return a; }
+type Show interface { number(self) i32; }
+instance Show for i32 { func number(self: Self) i32 { return self; } }
+func relay[T: Show](args: ...T) i32 { return pair[...T](...args).number(); }
+func fixed(a: i32, b: i32) i32 { return a * 10 + b; }
+func pass(args: ...i32) i32 { return fixed(...args); }
+const add(A: usize, B: usize): usize = A + B;
+const forward(...N: usize): usize = add(...N);
+const width(A, B): usize = sizeof(A) + sizeof(B);
+const widths(...T): usize = width(...T);
+test "expand packs into fixed and generic arguments" {
+    testing.expect_eq(12, pass(1, 2));
+    testing.expect_eq(3, relay(i32(3), i32(4)));
+    testing.expect(forward(2, 5) == 7);
+    testing.expect(widths(i32, bool) == 5);
+}

@@ -238,7 +238,7 @@ printf(c"count=%d ratio=%.1f\n", ffi.c_int(7), ffi.c_double(1.5));
 ```
 
 Bare trailing `...` declares C variadics and requires at least one fixed
-parameter. It is distinct from Ryo's tuple-packing variadics. Numeric operands
+parameter. It is distinct from Ryo's compile-time parameter packs. Numeric operands
 in the variadic tail must have explicit types: bare `7` or `1.5` is rejected;
 a typed variable or `ffi.c_int(7)` is accepted. Supported operands are scalar
 integers, `f32`/`f64`, Boolean values, data pointers and C function pointers.

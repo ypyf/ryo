@@ -49,8 +49,9 @@ within a compilation are a compile-time error. A missing native definition is
 a link error when linking is required. External declarations are not templates
 and do not participate in generic function instantiation.
 
-Ryo source variadic parameters pack their arguments into a tuple. They do not
-declare a C variadic function. Ryo function values carry the Ryo calling
+Ryo source variadic parameters are compile-time packs and do not declare a C
+variadic function. Each call expands its arguments into scalar parameters in
+the specialized Ryo function. Ryo function values carry the Ryo calling
 contract; they cannot be treated as native callback pointers without an
 explicit compiler/runtime ABI bridge. `export "C"` requests that bridge;
 `extern "C" func(...)` denotes the resulting native pointer type. Declaring an external function does not

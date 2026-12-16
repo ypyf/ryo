@@ -191,8 +191,10 @@ std::string ConstantExpression::canonical() const
     case Kind::TypeIdentity:
         return "type_identity(" + std::to_string(*argument_types[0]) + ","
             + std::to_string(*argument_types[1]) + ")";
+    case Kind::Pack:
     case Kind::Application: {
-        std::string result = "application(" + std::to_string(parameter);
+        std::string result
+            = (kind == Kind::Pack ? "pack(" : "application(") + std::to_string(parameter);
         for (std::size_t i = 0; i < argument_types.size(); ++i)
             result += argument_types[i] ? ",t" + std::to_string(*argument_types[i])
                                         : ",v" + elements[i]->canonical();

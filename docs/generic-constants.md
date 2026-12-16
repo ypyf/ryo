@@ -48,25 +48,36 @@ value.
 
 Generic constants use parentheses around their parameter list and application
 arguments. They may declare one final parameter pack. An unconstrained `...T`
-is a type pack and receives one tuple type. A constrained `...N: C` is a value
-pack and receives one tuple constant whose elements satisfy `C`. The pack may
-be empty and then receives `()`. Trailing explicit arguments are collected into
-the pack, while an explicit tuple argument supplies the pack directly:
+is a compile-time sequence of types. A constrained `...N: C` is a compile-time
+sequence of values whose elements satisfy `C`. Either sequence may be empty.
+Use compile-time iteration in the constant body or explicitly expand the pack
+into another generic constant application:
 
 ```ryo
-const count(...T): usize = sizeof(T);
-const second(...N: usize): usize = N[1];
+const count(...T): usize = {
+    var result: usize = 0;
+    ...T |_| { result += 1; }
+    return result;
+};
+const second(...N: usize): usize = {
+    var result: usize = 0;
+    ...N |item| { result = item; }
+    return result;
+};
+const add(A: usize, B: usize): usize = A + B;
+const forward(...N: usize): usize = add(...N);
 const text(N: usize, S: [N]u8): [N]u8 = S;
 
 const a = count(i32, bool);
 const b = second(10, 20);
-const c = text("Alice");
+const c = forward(10, 20);
+const d = text("Alice");
 ```
 
 Pack arguments are checked before the constant body is evaluated. A type pack
 cannot receive values, a value pack cannot receive types, and a value outside
-its bound is rejected. The pack parameter is bound as an ordinary tuple type
-or tuple constant inside the body.
+its bound is rejected. A pack name cannot be used as an ordinary type,
+constant, or value expression.
 
 Declaration identity determines whether `base(...)` is an ordinary call or a
 generic constant application. Generic constant arguments may denote types or

@@ -4,4 +4,4 @@ func main() {
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "compile-time expansion requires a tuple value"
+// STDERR-CONTAINS: "compile-time expansion requires a parameter pack or tuple value"

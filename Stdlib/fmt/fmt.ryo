@@ -1,5 +1,4 @@
 import "std/io";
-import "std/meta";
 import { String } from "std/string";
 
 type Display interface {
@@ -199,8 +198,14 @@ private const checked_parse(N: usize, S: [N]u8, Count: usize): Spec[N] = {
     return spec;
 };
 
-func format[N: usize](const fmt: [N]u8, args: ...Display) uses [io.Writer] {
-    const spec_value = checked_parse(fmt, meta.len(typeof(args)));
+private const count_types(...T): usize = {
+    var count: usize = 0;
+    ...T |_| { count += 1; }
+    return count;
+};
+
+func format[N: usize, T: Display](const fmt: [N]u8, args: ...T) uses [io.Writer] {
+    const spec_value = checked_parse(fmt, count_types(...T));
     var spec = spec_value;
     var slot: usize = 0;
     var position: usize = 0;

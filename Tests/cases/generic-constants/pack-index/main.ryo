@@ -1,0 +1,5 @@
+const invalid(...N: usize): usize = N[0];
+test "a value pack cannot be indexed" { print(invalid(1)); }
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "parameter pack requires expansion"

@@ -1,8 +1,11 @@
 import "std/testing";
-
-const tuple_size(...T): usize = sizeof(T);
-
+const total_size(...T): usize = {
+    var result: usize = 0;
+    ...T |Item| { result += sizeof(Item); }
+    return result;
+};
 test "generic constant type packs" {
-    testing.expect(tuple_size(i32, bool) == sizeof((i32, bool)));
-    testing.expect(tuple_size() == sizeof(()));
+    testing.expect(total_size(i32, bool) == 5);
+    testing.expect(total_size() == 0);
+    testing.expect(total_size((i32, bool)) == sizeof((i32, bool)));
 }

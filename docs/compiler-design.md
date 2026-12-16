@@ -142,12 +142,14 @@ decisions. The value and effect specifications define the observable lifetime
 and resource rules.
 
 Generic analysis creates a separate checked semantic instance for each required
-shape. For generic type packs, checking records the instantiated tuple shape
-and obligations; HIR consumes that checked shape as an ordinary call
-signature. MIR specializes types and storage without reinterpreting pack syntax
-or rechecking the source body. Declaration signatures remain separate from
-instance substitutions so recursive and cross-instance calls cannot reuse a
-caller's facts accidentally.
+shape. Type checking records each parameter-pack element and its obligations as
+an ordered compile-time sequence. HIR lowers each element to an independent
+parameter and call argument. No pack type or runtime tuple is introduced for
+pack storage. MIR specializes types and storage without reinterpreting pack
+syntax or rechecking the source body. Declaration signatures remain separate
+from instance substitutions so recursive and cross-instance calls cannot reuse
+a caller's facts accidentally. Ordinary tuple values keep their own aggregate
+semantics.
 
 Global initialization uses the ordinary initialization path and therefore shares
 the normal control-flow, effect, storage, and reachability machinery. Its

@@ -160,7 +160,7 @@ TypeId HIRTypeTable::intern(HIRType type)
         if (argument.is_type())
             arguments.emplace_back(argument.type_id());
         else
-            arguments.emplace_back(argument.constant().identity());
+            arguments.emplace_back(argument.encode().identity());
     }
     NodeKey key { type.kind, type.symbol, type.effect_declaration, type.parameter,
         type.symbol || type.effect_declaration || type.parameter ? std::string { } : type.name,
@@ -336,7 +336,7 @@ const TypeProperties &TypeAnalysis::inspect(TypeId id)
         if (argument.is_type())
             merge(inspect(argument.type_id()));
         else
-            constant(argument.constant(), constant);
+            constant(argument.encode(), constant);
     }
     if (type.array_length)
         constant(*type.array_length, constant);
@@ -387,7 +387,7 @@ TypeId TypeImport::apply(TypeId source)
     auto record = source_.records.at(source);
     for (auto &argument : record.arguments)
         argument = argument.is_type() ? GenericArgument { apply(argument.type_id()) }
-                                      : GenericArgument { constant(argument.constant()) };
+                                      : GenericArgument::decode(constant(argument.encode()));
     if (record.array_length)
         record.array_length = constant(*record.array_length);
     const auto id = target_.intern(record);
@@ -453,7 +453,7 @@ TypeId TypeSubstitution::apply(TypeId source)
     }
     for (auto &argument : type.arguments)
         argument = argument.is_type() ? GenericArgument { apply(argument.type_id()) }
-                                      : GenericArgument { constant(argument.constant()) };
+                                      : GenericArgument::decode(constant(argument.encode()));
     if (type.array_length)
         type.array_length = constant(*type.array_length);
     const auto result = types_.intern(std::move(type));
@@ -465,6 +465,18 @@ TypeId TypeSubstitution::apply(TypeId source)
 HIRType TypeSubstitution::apply(const HIRType &type)
 {
     return types_.records[apply(types_.intern(type))];
+}
+
+GenericArgument TypeSubstitution::argument(const GenericArgument &source)
+{
+    if (source.is_pack()) {
+        std::vector<GenericArgument> elements;
+        for (const auto &element : source.pack())
+            elements.emplace_back(argument(element));
+        return GenericArgument { std::move(elements) };
+    }
+    return source.is_type() ? GenericArgument { apply(source.type_id()) }
+                            : GenericArgument { constant(source.constant()) };
 }
 
 ConstantExpression TypeSubstitution::constant(const ConstantExpression &expression)
@@ -481,7 +493,8 @@ ConstantExpression TypeSubstitution::constant(const ConstantExpression &expressi
                 types_.equivalent(*result.argument_types[0], *result.argument_types[1]));
         return result;
     }
-    if (expression.kind == ConstantExpression::Kind::Application) {
+    if (expression.kind == ConstantExpression::Kind::Application
+        || expression.kind == ConstantExpression::Kind::Pack) {
         auto result = expression;
         bool concrete = true;
         for (std::size_t i = 0; i < result.argument_types.size(); ++i) {
@@ -496,7 +509,8 @@ ConstantExpression TypeSubstitution::constant(const ConstantExpression &expressi
         }
         if (result.result_type)
             result.result_type = apply(*result.result_type);
-        if (concrete && !defer_constant_applications_ && types_.constant_application) {
+        if (result.kind == ConstantExpression::Kind::Application && concrete
+            && !defer_constant_applications_ && types_.constant_application) {
             auto evaluate_application = types_.constant_application;
             return evaluate_application(types_, result);
         }
@@ -651,7 +665,7 @@ bool HIRTypeTable::equivalent(TypeId left, TypeId right) const
         if (a.arguments[index].is_type() != b.arguments[index].is_type()
             || (a.arguments[index].is_type()
                     ? !equivalent(a.arguments[index].type_id(), b.arguments[index].type_id())
-                    : a.arguments[index].constant() != b.arguments[index].constant()))
+                    : a.arguments[index] != b.arguments[index]))
             return false;
     return true;
 }
@@ -721,9 +735,8 @@ std::string HIRTypeTable::display(TypeId id) const
         for (std::size_t index = 0; index < type.arguments.size(); ++index) {
             if (index != 0)
                 result += ", ";
-            result += type.arguments[index].is_type()
-                ? display(type.arguments[index].type_id())
-                : type.arguments[index].constant().canonical();
+            result += type.arguments[index].is_type() ? display(type.arguments[index].type_id())
+                                                      : type.arguments[index].encode().canonical();
         }
         result += ']';
     }

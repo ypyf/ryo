@@ -1,0 +1,5 @@
+func first(args: ...i32) i32 { return args[0]; }
+test "a parameter pack cannot be indexed as a value" { first(7); }
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "parameter pack requires expansion"

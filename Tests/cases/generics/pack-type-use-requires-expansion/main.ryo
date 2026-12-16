@@ -1,0 +1,8 @@
+type Display interface {}
+instance Display for i32 {}
+instance Display for bool {}
+func invalid[T: Display](args: ...T) usize { return sizeof(T); }
+test "a type pack must be expanded before use" { invalid(i32(1), false); }
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "parameter pack requires expansion"

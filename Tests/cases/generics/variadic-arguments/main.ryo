@@ -20,13 +20,16 @@ func next(state: *i64) i64 {
     return *state;
 }
 func digits(a: i64, values: ...i64) i64 {
-    return a * 100 + values[0] * 10 + values[1];
+    var result = a;
+    ...values |value| { result = result * 10 + value; }
+    return result;
 }
 func overwrite(values: ...i64) i64 {
-    values[0] = 99;
-    return values[0];
+    var result: i64 = 0;
+    ...values |value| { value = 99; result = value; }
+    return result;
 }
-func overwrite_pointer(values: ...*i64) { *values[0] = 42; }
+func overwrite_pointer(values: ...*i64) { ...values |value| { *value = 42; } }
 type Empty struct {}
 type Counter struct {}
 func Counter.count(self: Counter, values: ...i64) usize {
@@ -35,7 +38,7 @@ func Counter.count(self: Counter, values: ...i64) usize {
     return count;
 }
 
-test "generic variadics infer and pack every element" {
+test "generic variadics infer every element" {
     testing.expect_eq(6, sum(1, 2, 3));
     testing.expect_eq(7, sum(7));
     testing.expect_eq(0, sum[i64]());
