@@ -218,3 +218,7 @@ func format[N: usize, T: Display](const fmt: [N]u8, args: ...T) uses [io.Writer]
     }
     io.Writer.write_all(spec.text[position..position + spec.trailing]);
 }
+
+func print[N: usize, T: Display](const template: [N]u8, args: ...T) {
+    format(template, ...args) |> &io.Console{};
+}

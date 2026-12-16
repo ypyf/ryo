@@ -2,9 +2,9 @@
 
 Ryo effects are user-declared operations with lexical handlers. A computation
 has an ordinary result and a required effect row. There is one effect row,
-`uses`. Errors can be represented by ordinary effects, including the standard
-library's `std.effects.Failure[E]`. The compiler does not classify effects by
-name and there is no separate error row or error-handling syntax.
+`uses`. Error declarations also contribute operations to this row. Error
+operations are handled with `catch` and cannot be installed as providers, so
+there is no separate error row.
 
 ## Declarations and calls
 
@@ -19,9 +19,10 @@ func emit(text: []const u8) uses [Writer] {
 ```
 
 Effect identity is nominal. Generic arguments are part of the identity and are
-checked with ordinary generic argument rules. Operation calls are resolved to
-the nearest active handler. An operation without a result returns `()`. A
-`noreturn` operation has result type `Never` and cannot be resumed.
+checked with ordinary generic argument rules. Effect operation calls are
+resolved to the nearest active handler. An effect operation without a result
+returns `()`. A `noreturn` operation has result type `Never` and cannot be
+resumed.
 
 ## Effect rows
 
@@ -36,11 +37,10 @@ to a handler or contributes its effect to the enclosing row. `Result` remains
 an ordinary library type. Effect propagation is implicit in ordinary calls and
 does not require a marker expression.
 
-`std.effects.Failure[E]` is an ordinary generic effect with one operation,
-`raise(err: E) noreturn`. Its type parameter describes the error value. It
-propagates through `uses` and is handled through the same provider rules as any
-other effect. The operation name and the `noreturn` result do not add special
-error semantics.
+`std.effects.Failure[E]` is a generic error type declared with `error` and one
+operation, `raise(err: E)`. Its type parameter describes the error value. The
+operation participates in `uses` and is handled with `catch`; the name
+`Failure` has no special compiler meaning.
 
 ## Error catches
 
@@ -78,18 +78,19 @@ to handle its continuation. Control-body completion and return typing are
 specified in [Effect control results](semantic.md#effect-control-results).
 The continuation is lexical, one-shot, and cannot escape its handler scope.
 
-An error-producing handler can raise a typed failure, then a caller can handle
-it with another ordinary provider and choose the boundary result:
+An effect implementation can raise a typed error, which a caller can handle
+with `catch` and use to select a boundary result:
 
 ```ryo
+import { Failure } from "std/effects";
+
 type BufferError enum { Full, }
 type WriteStatus enum { Complete, Failed(BufferError), }
-type Capture struct {}
+type Buffer struct { data: []u8 }
+type Writer effect { write(bytes: []const u8); }
 
-effect Failure[BufferError] for Capture {
-    control raise(self: Self, err: BufferError) {
-        return WriteStatus.Failed(err);
-    }
+func emit(text: []const u8) uses [Writer] {
+    Writer.write(text);
 }
 
 effect Writer for Buffer {
@@ -108,13 +109,19 @@ func write_message() WriteStatus uses [Writer] {
     return WriteStatus.Complete;
 }
 
-status := write_message() |> buffer |> Capture{};
+func main() {
+    var storage: [2]u8;
+    var buffer = Buffer{data: storage[..]};
+    status := write_message() |> &buffer catch {
+        Failure[BufferError].raise(err) => WriteStatus.Failed(err)
+    };
+}
 ```
 
-On a failure, `Capture` abandons the remaining computation and supplies
-`Failed(err)`. On normal completion, `write_message` supplies `Complete`. The
-caller can inspect the result using ordinary enum matching. This pattern is
-composed from effects, `noreturn`, and control handlers.
+On a failure, the catch clause supplies `Failed(err)` and abandons the
+remaining computation. On normal completion, `write_message` supplies
+`Complete`. The caller can inspect the result using ordinary enum matching.
+This pattern composes effects, error operations, and `catch`.
 
 For `body |> provider`, the provider's effect labels are removed from the
 body's required row. Requirements introduced while evaluating the provider or
@@ -137,7 +144,7 @@ resumption or live cleanup requires it.
 
 ## Diagnostics and boundaries
 
-An unhandled effect at program entry, global initialization, or a C boundary is
-a compile-time diagnostic. Diagnostics identify the operation and the
-enclosing `uses` bound. Libraries may define effects for failure, logging,
-cancellation, or any other control behavior.
+An unhandled effect or error operation at program entry, global initialization,
+or a C boundary is a compile-time diagnostic. Diagnostics identify the
+operation and the enclosing `uses` bound. Libraries may define error types for
+typed failures and effects for logging, cancellation, or other control behavior.

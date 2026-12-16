@@ -1809,7 +1809,6 @@ private:
     std::unordered_map<const TypeDecl *, DeclarationId> type_declarations_;
     std::unordered_map<const FieldDecl *, DeclarationId> field_declarations_;
     std::unordered_map<const VariantDecl *, DeclarationId> variant_declarations_;
-    std::unordered_map<std::string, DeclarationId> functions_by_name_;
     std::unordered_map<std::string, DeclarationId> types_by_name_;
     std::unordered_map<std::string, DeclarationId> values_by_name_;
     std::vector<std::unordered_map<std::string, DeclarationId>> scopes_;
@@ -2064,8 +2063,6 @@ private:
                     function_declarations_.emplace(&function, declaration);
                     function_ids_.emplace(&function, function_id);
                     function_sources_.emplace(function_id, &function);
-                    if (!function.effect_owner && !function.method_owner)
-                        functions_by_name_.emplace(function.name, declaration);
                 }
             }
         }
@@ -3455,10 +3452,8 @@ private:
                 if (children.size() > 1)
                     typed.operand = children[1];
             }
-            if (callee.kind == Expr::Kind::Name && !target_decl.has_value()
-                && (callee.value == "panic" || callee.value == "print")) {
-                const auto intrinsic
-                    = callee.value == "print" ? HIRIntrinsic::Print : HIRIntrinsic::Panic;
+            if (callee_resolution.intrinsic) {
+                const auto intrinsic = *callee_resolution.intrinsic;
                 typed.intrinsic = intrinsic;
                 typed.kind = intrinsic == HIRIntrinsic::Print ? HIRExpressionKind::Print
                                                               : HIRExpressionKind::Panic;
@@ -3759,9 +3754,6 @@ private:
             if (found != scope->end()) {
                 return found->second;
             }
-        }
-        if (const auto found = functions_by_name_.find(name); found != functions_by_name_.end()) {
-            return found->second;
         }
         if (const auto found = values_by_name_.find(name); found != values_by_name_.end()) {
             const auto type = types_by_name_.find(name);

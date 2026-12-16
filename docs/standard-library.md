@@ -29,17 +29,17 @@ respectively, and follow the ordinary generic enum semantics.
 
 ## `std/effects`
 
-This module exports the generic `Failure[E]` effect:
+This module exports the generic `Failure[E]` error type:
 
 ```ryo
-type Failure[E] effect {
-    raise(err: E) noreturn;
+type Failure[E] error {
+    raise(err: E);
 }
 ```
 
-It is an ordinary effect for typed failure propagation. The compiler assigns
-no special meaning to its name. Callers propagate it through `uses` and handle
-it with an ordinary control provider.
+`Failure[E]` declares a typed error operation. Calls participate in the
+ordinary `uses` row and may be handled with `catch`. The compiler assigns no
+special behavior to the `Failure` name.
 
 ## `std/option`
 
@@ -181,6 +181,17 @@ back. The handler must not retain the input slice after the operation completes.
 Writing does not imply flushing or durable storage. Error handling is determined
 by the selected handler, independently of the effect's operation signature.
 
+`Console` is a zero-state `Writer` handler that sends each byte slice to
+standard output through the built-in `print` operation. It adds no newline and
+does not report write failures:
+
+```ryo
+import "std/io";
+
+type Console struct {}
+io.Writer.write_all("ready") |> &io.Console{};
+```
+
 `FixedBuffer` is a non-owning writer into caller-provided byte storage:
 
 ```ryo
@@ -202,9 +213,8 @@ func FixedBuffer.written(self: Self) []const u8;
 bytes only when all of them fit. Insufficient capacity raises
 `effects.Failure[BufferError]` with `BufferError.BufferTooSmall`. This abandons
 the remaining computation and preserves bytes written by earlier successful
-operations. Callers select a handler for that effect when they need to observe
-or recover from the failure. The writer operation and `fmt.format` do not
-return `Result`.
+operations. Callers can observe or recover from the failure with `catch`. The
+writer operation and `fmt.format` do not return `Result`.
 `written` returns a read-only view of the initialized prefix. Mutation of the
 buffer or its storage invalidates the view. The buffer does not own or extend
 the storage lifetime and performs no allocation.
@@ -212,8 +222,8 @@ the storage lifetime and performs no allocation.
 ## `std/fmt`
 
 This module provides compile-time parsed format strings and allocation-free
-formatting through `io.Writer`. Callers install `io.FixedBuffer` or their own
-writer handler with `|>`:
+formatting through `io.Writer`. For `format`, callers install `io.FixedBuffer`
+or their own writer handler with `|>`. `fmt.print` selects console output:
 
 ```ryo
 type Display interface {
@@ -221,23 +231,29 @@ type Display interface {
 }
 
 const parse(N: usize, S: [N]u8): Spec[N];
-func format[N: usize](const fmt: [N]u8, args: ...Display) uses [io.Writer];
+func format[N: usize, T: Display](const fmt: [N]u8, args: ...T) uses [io.Writer];
+func print[N: usize, T: Display](const template: [N]u8, args: ...T);
 ```
 
 ```ryo
+import "std/fmt";
+import "std/io";
+
 var storage: [64]u8;
 var out = io.FixedBuffer.new(storage[..]);
 type FormatStatus enum { Complete, Failed(io.BufferError), }
-type Capture struct {}
-effect effects.Failure[io.BufferError] for Capture {
-    control raise(self: Self, err: io.BufferError) {
-        return FormatStatus.Failed(err);
-    }
-}
 status := {
     fmt.format("name={}, age={}", "Alice", i32(20));
     FormatStatus.Complete;
-} |> &out |> Capture{};
+} |> &out catch {
+    effects.Failure[io.BufferError].raise(err) => FormatStatus.Failed(err)
+};
+```
+
+```ryo
+import "std/fmt";
+
+fmt.print("name={}, age={}", "Alice", i32(20));
 ```
 
 `parse` is a generic constant and returns an opaque `Spec[N]` containing the
@@ -253,17 +269,22 @@ Different format strings specialize the formatting wrapper. Integer conversion
 is independent of both the format string and the concrete writer type.
 
 `format` writes the format's literal bytes and each argument's `Display`
-output, in placeholder order, through the writer. Arguments are supplied as
-`...Display`, so their types are checked at compile time and different
+output, in placeholder order, through the writer. Arguments are supplied as a
+constrained type pack, so their types are checked at compile time and different
 formattable types may be mixed. Malformed format strings and too few or too
 many arguments are compile-time errors reported through `compile_error`.
 Calling `parse` directly also rejects malformed strings at compile time.
 Nested formatting uses the current writer binding; an inner `|>` can select
-another destination. `format` returns `()` on normal completion. A writer can
-raise `Failure[E]`; the selected handler controls the boundary result and may
-leave a prefix written. `format` and the built-in `Display` instances expose
-`io.Writer` and do not allocate. Custom handlers and instances determine their
-own storage requirements.
+another destination. `format` returns `()` on normal completion. A writer may
+raise a typed error such as `Failure[E]`; callers can handle it with `catch`,
+and output written before the error is not rolled back. `format` and the
+built-in `Display` instances expose `io.Writer` and do not allocate. Custom
+handlers and instances determine their own storage requirements.
+
+`fmt.print` formats through `io.Console`, so callers do not need to install a
+writer handler. It writes to standard output without adding a newline. Its
+arguments use `Display`, unlike the language's built-in `print`, which uses
+structural debug formatting.
 
 `Display` instances are provided for `bool`, every built-in integer type,
 `[]const u8`, `[]u8`, `[N]u8`, and `String`. Floating-point types, aggregate
@@ -298,8 +319,8 @@ func Vec.clone(self: Self) result.Result[Self, mem.AllocationError] uses [mem.Al
 func Vec.drop(self: *Self) uses [mem.Alloc];
 ```
 
-`Vec[T]` owns a manually managed allocation described by `ptr`, `len`, and
-`cap`. `new` is empty and allocation-free. `from_slice` and `clone` copy
+`Vec[T]` owns a manually managed allocation described by its private `data`,
+`length`, and `cap` fields. `new` is empty and allocation-free. `from_slice` and `clone` copy
 elements into independent storage using `mem.copy`. `as_slice` and `as_mut_slice` expose only
 the initialized prefix. `reserve(n)` ensures capacity for at least `len + n`
 elements, growing geometrically when needed. `push` adds one value; `append`
@@ -476,7 +497,7 @@ func main() {
     timestamp := time.WallClock.now() with time.SystemTime{};
     seed := u64(timestamp.unix_nanos());
     rng := random.SplitMix64.new(seed);
-    print(random.Random.next_u64() with rng);
+print(random.Random.next_u64() |> rng);
 }
 ```
 

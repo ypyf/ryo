@@ -5656,6 +5656,7 @@ public:
                         = [&](const HIRType &type) { return from_type(type, parameters); };
                     const std::size_t parameter_offset = method.receiver_form ? 1 : 0;
                     std::vector<const Expr *> sources;
+                    sources.reserve(method.actuals.size());
                     for (std::size_t index = 0; index < method.actuals.size(); ++index)
                         sources.emplace_back(call->children[index + 1].get());
                     match_call_parameters(signature.parameters, method.actuals, sources, parameters,
@@ -6672,6 +6673,7 @@ private:
             bind_constant_arguments(function, expression, parameters, found->file_index);
             calls_.emplace(&expression, Call { &function, variables, parameters });
             std::vector<SemanticParameter> signature;
+            signature.reserve(function.parameters.size());
             for (const auto &parameter : function.parameters)
                 signature.push_back(
                     { checker_.signature_type(parameter.type), parameter.variadic });
@@ -9733,6 +9735,8 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
 
     if (callee.kind == Expr::Kind::Name && callee_syntax.generic_arguments.empty()
         && (callee.value == "panic" || callee.value == "print")) {
+        facts_.resolved_expressions[&callee].intrinsic
+            = callee.value == "print" ? HIRIntrinsic::Print : HIRIntrinsic::Panic;
         if (callee.value == "panic") {
             if (!check_argument_count(arguments, 0)) {
                 for (const auto argument : arguments)

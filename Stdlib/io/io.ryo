@@ -32,3 +32,11 @@ effect Writer for FixedBuffer {
         resume();
     }
 }
+
+type Console struct {}
+
+effect Writer for Console {
+    func write_all(self: *Console, bytes: []const u8) {
+        print(bytes);
+    }
+}

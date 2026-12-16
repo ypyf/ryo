@@ -1,0 +1,34 @@
+import "std/fmt";
+import "std/io";
+
+func main() {
+    fmt.print("hello, {} {}", "Ryo", i32(42));
+}
+
+test "format writes a literal to the console" {
+    var storage: [8]u8;
+    var out = io.FixedBuffer.new(storage[..]);
+    fmt.format("!") |> &out catch { _ => () };
+    if out.written() != "!" { panic(); }
+}
+
+test "print writes a literal to the console" {
+    fmt.print("!");
+}
+
+test "print formats mixed Display arguments to the console" {
+    fmt.print("hello, {} {}", "Ryo", i32(42));
+}
+
+test "library print does not shadow the intrinsic" {
+    print("intrinsic output");
+    fmt.print("library output");
+}
+
+// RUN: compile --emit=llvm-ir --opt-level=0
+// ARTIFACT-CONTAINS: "hello,  "
+// RUN: test
+// STDOUT-CONTAINS: "!"
+// STDOUT-CONTAINS: "hello, Ryo 42"
+// STDOUT-CONTAINS: "intrinsic output"
+// STDOUT-CONTAINS: "library output"

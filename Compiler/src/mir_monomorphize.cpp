@@ -97,7 +97,7 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                         display += ", ";
                     self(value.pack()[index], self);
                 }
-                display += "}";
+                display += '}';
             } else if (value.is_type())
                 display += "type#" + std::to_string(value.type_id());
             else
