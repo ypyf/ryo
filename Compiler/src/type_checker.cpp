@@ -449,6 +449,21 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
                 binding && !binding->declaration->generic_parameters.empty())
                 return apply_generic_constant(*binding, expression, file, parameters);
     }
+    if (expression.kind == Expr::Kind::Bracket && !expression.children.empty()) {
+        const auto &base = *expression.children.front();
+        if (!(base.kind == Expr::Kind::Name
+                && (parameters.contains(base.value) || is_local_name(base.value)))) {
+            if (const auto *binding = lookup_variable(base, file); binding
+                && !binding->declaration->generic_parameters.empty()
+                && (!binding->declaration->is_private
+                    || module_key(file) == module_key(binding->file_index))) {
+                auto span = expression.span;
+                span.begin_offset = base.span.end_offset;
+                report(file, "generic constant arguments require `(...)` instead of `[...]`", span);
+                return std::nullopt;
+            }
+        }
+    }
     if (expression.kind == Expr::Kind::Unary || expression.kind == Expr::Kind::Binary)
         return resolve_constant_operator_syntax(expression, file, parameters, type_query);
     return resolve_constant_value_syntax(expression, file, parameters, type_query);
@@ -6131,6 +6146,7 @@ private:
             : expression;
         if (!checker_.check_member_reference(reference, checker_.current_file_))
             return result;
+        const auto checkpoint = checker_.diagnostics_.checkpoint();
         if (const auto constant = checker_.expression_constant(expression)) {
             if (!constant->is_typed()
                 && constant->category() == ConstantExpression::Category::String)
@@ -6144,6 +6160,9 @@ private:
                 equal(from_type(checker_.constant_type(*constant)));
             return result;
         }
+        if (expression.kind == Expr::Kind::Bracket
+            && checker_.diagnostics_.changed_since(checkpoint))
+            return result;
         if (expression.kind == Expr::Kind::Call && !expression.children.empty()) {
             const auto &base = *expression.children.front();
             if (!(base.kind == Expr::Kind::Name && checker_.is_local_name(base.value)))

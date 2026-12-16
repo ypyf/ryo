@@ -3,4 +3,4 @@ test { value := next[3]; }
 
 // RUN: test --emit=llvm-ir
 // EXIT: 1
-// STDERR-CONTAINS: "generic constant requires a complete argument list"
+// STDERR-CONTAINS: "generic constant arguments require `(...)` instead of `[...]`"

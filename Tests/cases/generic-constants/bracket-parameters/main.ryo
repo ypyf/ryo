@@ -1,0 +1,5 @@
+const length[N: usize, S: [N]u8]: usize = N;
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "generic constant parameters require `(...)` instead of `[...]`"

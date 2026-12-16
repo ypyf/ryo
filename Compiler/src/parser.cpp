@@ -1298,6 +1298,10 @@ private:
         auto name = take_name(true);
         if (!name)
             return std::nullopt;
+        if (module_scope && kind == VarDecl::Kind::Const && at("[")) {
+            report("generic constant parameters require `(...)` instead of `[...]`");
+            return std::nullopt;
+        }
         VarDecl declaration;
         declaration.kind = kind;
         declaration.is_private = is_private;
