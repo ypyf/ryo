@@ -9,7 +9,7 @@ effect Total for Handler {
         return result;
     }
 }
-test "effect operations receive variadic tuples" {
+test "effect operations receive variadic arguments" {
     testing.expect_eq(6, Total.sum(1, 2, 3) |> Handler{});
     testing.expect_eq(0, Total.sum() |> Handler{});
 }
@@ -20,7 +20,9 @@ effect Yield for Handler {
 }
 func after_resume(values: ...i64) i64 uses [Yield] {
     offset := Yield.value();
-    return offset + values[0] + values[1];
+    var result = offset;
+    ...values |value| { result += value; }
+    return result;
 }
 test "variadic backing storage survives suspension" {
     testing.expect_eq(10, after_resume(1, 2) |> Handler{});
@@ -29,9 +31,10 @@ test "variadic backing storage survives suspension" {
 type ControlHandler struct {}
 effect Total for ControlHandler {
     control sum(self: ControlHandler, values: ...i64) uses [effects.Failure[()]] {
-        result := resume(values[0] + values[1]);
-        testing.expect(typeof(values) is (i64, i64));
-        testing.expect_eq(1, values[0]);
+        var sum: i64 = 0;
+        ...values |value| { sum += value; }
+        result := resume(sum);
+        ...values |value| { testing.expect(value > 0); }
         return result;
     }
 }
@@ -69,7 +72,7 @@ test "variadic operation arities propagate through function effects" {
 type ForwardHandler struct {}
 effect Total for ForwardHandler {
     control sum(self: ForwardHandler, args: ...i64) uses [Total] {
-        return resume(Total.sum(args[0], args[1]));
+        return resume(Total.sum(...args));
     }
 }
 
@@ -117,7 +120,7 @@ effect Accumulate[T] for Accumulator[T] {
 func accumulate[T](value: T) T uses [Accumulate[T]] {
     return Accumulate[T].sum(value) + Accumulate[T].sum(value, value);
 }
-test "generic effect identities retain each tuple arity" {
+test "generic effect identities retain each pack arity" {
     testing.expect_eq(12, accumulate(i32(4)) |> Accumulator[i32]{});
     testing.expect_eq(15, accumulate(i64(5)) |> Accumulator[i64]{});
 }

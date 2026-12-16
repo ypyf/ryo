@@ -234,7 +234,8 @@ test of that Boolean or from an early return on the opposite path.
 A predicate depending on unresolved generic parameters remains symbolic until
 the required arguments are concrete; an unresolved match is not `false`.
 This applies to either operand of a type identity test, including `typeof`
-queries of tuple expansion bindings in variadic generic functions.
+queries of bindings introduced by ordinary tuple iteration or parameter-pack
+iteration. Pack names themselves are available only to expansion syntax.
 Successful capture bindings retain their dependency on that match. They are
 not inferred independently from uses in its branch.
 
@@ -363,9 +364,7 @@ not declare named return variables.
 
 Initial destructuring supports positional tuple local declarations with nested
 patterns and `_` for discarded components. Evaluate the right-hand side once;
-bindings receive ordinary component-value copies, not implicit references. No
-declaration mixing existing and new names, destructuring assignment, implicit
-argument spreading, or special `return a, b` syntax is needed.
+bindings receive ordinary component-value copies, not implicit references.
 
 Component projections of an addressable mutable tuple are mutable locations.
 Value-only projections are not addressable. Taking a tuple literal's address
@@ -797,61 +796,43 @@ explicit arguments continue to refer only to declared generic parameters.
 This shorthand applies only to the complete parameter annotation, not nested
 types, fields, local variables, or result types, and follows the support boundaries
 of the corresponding explicit generic declaration. A variadic annotation
-`args: ...Drawable` introduces a heterogeneous constrained tuple parameter,
-equivalent to `func f[T: Drawable](args: ...T)`.
+`args: ...Drawable` introduces a fresh constrained parameter pack.
 
-A function may declare one final heterogeneous variadic parameter with
-`args: ...any`. It accepts values, including runtime values, but not types.
-For each call, `args` has a tuple type containing the types of the trailing
-arguments in order; an empty tail infers `()`. Fixed parameters are checked
-normally. In the body, the variadic parameter is an ordinary tuple: indexing,
-mutation, copying, address-taking, and passing or returning it follow the
-ordinary tuple rules.
-Bodies are checked for each called arity before lowering, with independent
-generic element types. A constant index must be within that arity; a call with
-too few elements is rejected at the indexing expression. Runtime indexing is
-not permitted. Uncalled pack bodies are not instantiated.
+Parameter packs are compile-time sequences. A declaration may use a concrete
+element type, an unconstrained homogeneous type parameter, a constrained
+heterogeneous type pack, or `any` to infer a heterogeneous pack. For example,
+`func sum[T](args: ...T)` has one inferred element type shared by every element,
+while `func render[T: Display](args: ...T)` checks each element against
+`Display` independently. `T` in a constrained pack denotes the element under
+that constraint. Pack declarations are supported on functions, methods,
+interface methods, and effect operations. Pack shapes are checked per call,
+including control effect implementations.
 
-With an interface-constrained type parameter, `func print_args[T: Display](args: ...T)`
-also declares a heterogeneous tuple parameter. `T` denotes the tuple type of
-the trailing arguments, including `()` for an empty pack. Each element type
-must independently satisfy `Display`; the tuple itself need not implement it.
-Within the pack's constraint, references to `T` denote the element type being
-checked, so `T: Same[T]` checks `Same[Element]` for every element. In all other
-positions, including result types and fixed parameters, `T` denotes the complete
-tuple type. Explicit generic arguments may supply `T` as one tuple type.
+A pack name is not a type or runtime value. It is valid only in compile-time
+iteration or as an explicit expansion. `...args |item| { ... }` checks and
+lowers the body once per element, in order. `callee(...args)` expands elements
+into ordinary arguments. `callee[...T](...)` expands generic type arguments,
+and `constant(...N)` expands generic constant arguments. Expanded arguments
+participate in ordinary matching, inference, constraints, and implicit
+conversions. An empty pack contributes no arguments. A pack cannot be indexed,
+assigned, returned, passed as one value, queried with `typeof`, or used as a
+single generic argument. A type pack must be expanded before a type-level
+operation such as `sizeof` can inspect each type.
 
-Heterogeneous variadic parameters are currently supported only by top-level
-functions. A variadic parameter with a concrete element type, or an unconstrained
-generic element type, is homogeneous: `func sum[T](args: ...T) T` and
-`func sum(args: ...i32) i32` bind tuples whose components all have the element
-type. Here `T` denotes the element type, not the tuple type. Ordinary argument
-inference and implicit conversions apply to each element. An empty tail binds
-`()`, but supplies no information for inferring `T`; an explicit argument or
-another inference source is required. These tuple rules also apply to homogeneous
-variadic methods, interface methods, and effect operations. Their bodies are
-checked separately for each called arity, including control implementations.
-
-The types of `...any` arguments are inferred from the trailing values. Explicit
-generic arguments correspond only to the function's declared generic parameters.
-
-Fixed arguments and then variadic elements are evaluated once, left to right.
-The callee receives the packed tuple by value, following ordinary copy semantics.
-Packing performs no heap allocation and invokes no `Alloc` effect; zero-sized
-elements retain their tuple positions. Argument temporaries remain live through
-the complete invocation, including effect handling and synchronous suspension
-and resumption. Retaining an element pointer does not extend their lifetime.
-
-Variadic status is part of a callable's signature: `...T` is not equivalent to
-a fixed tuple or slice parameter, including for interface matching. A slice
-argument supplies one value, not an expanded sequence of elements. Source
-variadics do not use the native C varargs convention.
+Ordinary tuple values retain their independent value semantics. `...tuple`
+expands an ordinary tuple expression into separate call arguments. The tuple
+expression is evaluated once, and its components follow ordinary matching and
+conversion rules. Arrays and slices do not implicitly expand. Passing a tuple
+without `...` passes one tuple value. A parameter pack is never materialized as
+such a tuple during execution. Fixed and expanded arguments are evaluated once
+in source order. Source variadics do not use the native C varargs convention.
 
 When equations conflict, the call is rejected. If a type or constant argument
 remains undetermined after signature matching and expected-type information
-have been considered, the call is rejected and may be made explicit. An
-explicit argument list supplies the complete ordered list of declared generic
-parameters.
+have been considered, the call is rejected and may be made explicit. Explicit
+arguments follow declaration order. A variadic generic parameter collects the
+arguments assigned to its sequence position, and `...pack` can splice an
+existing sequence into that list.
 
 Each type parameter must be used in its declaration or body. An occurrence
 in the owner, receiver, parameter or result types, a generic constraint, an
@@ -868,10 +849,10 @@ the body may still require an explicit argument when no call input or expected
 result determines it.
 
 A generic constant may declare one final parameter pack. An unconstrained
-`...T` is a type pack and receives one tuple type containing the trailing type
-arguments. A constrained `...N: C` is a value pack and receives one tuple
-constant containing the trailing values; each element must satisfy `C`. Both packs may
-be empty and then receive `()`.
+`...T` is a type pack, and a constrained `...N: C` is a value pack whose
+elements must satisfy `C`. Both are compile-time sequences and may be empty.
+Use compile-time iteration or explicitly expand the sequence into another
+generic constant application. They are not tuple types or tuple constants.
 Fixed parameters precede the pack, and no parameter may follow it.
 
 ### Rigid type variables

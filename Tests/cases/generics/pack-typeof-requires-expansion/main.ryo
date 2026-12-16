@@ -1,0 +1,5 @@
+func invalid(args: ...i32) usize { return sizeof(typeof(args)); }
+test "typeof cannot observe a parameter pack value" { invalid(1); }
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "parameter pack requires expansion"

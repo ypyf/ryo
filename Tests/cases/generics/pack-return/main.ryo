@@ -1,0 +1,5 @@
+func invalid(args: ...i32) (i32, i32) { return args; }
+test "a pack cannot be returned" { invalid(1, 2); }
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "parameter pack requires expansion"

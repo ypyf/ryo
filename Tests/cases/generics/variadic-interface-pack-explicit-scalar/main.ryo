@@ -1,10 +1,6 @@
 type Display interface {}
 instance Display for i32 {}
 func take[T: Display](args: ...T) {}
-test "an explicit pack type must be a tuple" {
+test "one explicit type supplies one pack element" {
     take[i32](i32(1));
 }
-
-// RUN: test
-// EXIT: 1
-// STDERR-CONTAINS: "variadic generic argument must be a tuple"

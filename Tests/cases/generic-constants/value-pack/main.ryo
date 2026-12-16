@@ -1,18 +1,17 @@
 import "std/testing";
-
-const second(...N: usize): usize = N[1];
-const empty(...N: usize): usize = 7;
-
-test "generic constant value packs" {
-    testing.expect(second(10, 20, 30) == 20);
-    testing.expect(empty() == 7);
-}
-
-const byte_second(...S: [2]u8): [2]u8 = S[1];
-const byte_only(...S: [2]u8): [2]u8 = S[0];
-
-test "byte-array value packs distinguish an array element from a tuple pack" {
-    testing.expect_eq(99, byte_second("ab", "cd")[0]);
-    testing.expect_eq(98, byte_only([2]u8{97, 98})[1]);
-    testing.expect_eq(99, byte_second(("ab", "cd"))[0]);
+const sum(...N: usize): usize = {
+    var result: usize = 0;
+    ...N |item| { result += item; }
+    return result;
+};
+const last(...S: [2]u8): [2]u8 = {
+    var result: [2]u8 = "00";
+    ...S |item| { result = item; }
+    return result;
+};
+test "generic constant value sequences" {
+    testing.expect(sum(10, 20, 30) == 60);
+    testing.expect(sum() == 0);
+    testing.expect_eq(99, last("ab", "cd")[0]);
+    testing.expect_eq(98, last([2]u8{97, 98})[1]);
 }

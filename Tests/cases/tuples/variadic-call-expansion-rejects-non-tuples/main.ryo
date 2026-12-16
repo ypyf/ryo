@@ -1,0 +1,9 @@
+func count(value: i32) usize { return 1; }
+
+func invalid() {
+    count(...1);
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "argument expansion requires a parameter pack or tuple value"

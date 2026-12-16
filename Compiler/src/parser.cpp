@@ -7,6 +7,32 @@ namespace ryo::compiler {
 
 namespace {
 
+template<typename Declaration> void normalize_parameter_pack(Declaration &declaration)
+{
+    declaration.generic_parameter_packs.resize(declaration.generic_parameters.size(), false);
+    if (!declaration.parameters.empty()) {
+        auto &parameter = declaration.parameters.back();
+        auto &type = parameter.type;
+        if (parameter.variadic && type.kind == TypeExpr::Kind::Named && type.name == "any"
+            && !type.qualifier && type.generic_arguments.empty()) {
+            type.name = "$args";
+            declaration.generic_parameters.emplace_back(type.name);
+            declaration.generic_parameter_packs.push_back(true);
+            declaration.parameter_constraints.emplace_back(std::nullopt);
+            declaration.parameter_spans.emplace_back(parameter.span);
+        } else if (parameter.variadic && type.kind == TypeExpr::Kind::Named && !type.qualifier
+            && type.generic_arguments.empty()) {
+            const auto named = std::ranges::find(declaration.generic_parameters, type.name);
+            if (named != declaration.generic_parameters.end()) {
+                const auto index
+                    = static_cast<std::size_t>(named - declaration.generic_parameters.begin());
+                if (declaration.parameter_constraints[index])
+                    declaration.generic_parameter_packs[index] = true;
+            }
+        }
+    }
+}
+
 enum class OperatorContext { Unary, Binary, Assignment };
 
 struct OperatorSyntax {
@@ -532,6 +558,7 @@ private:
             }
             if (!expect(")"))
                 return std::nullopt;
+            normalize_parameter_pack(operation);
             if (!effect.is_error && !at(";") && !at("}")) {
                 const auto result_start = current();
                 if (consume("noreturn")) {
@@ -788,6 +815,7 @@ private:
                     }
                     if (!expect(")"))
                         return std::nullopt;
+                    normalize_parameter_pack(method);
                     if (!at(";") && !at("}") && !at("uses") && !at_end()) {
                         const auto result_start = current();
                         if (consume("noreturn")) {
@@ -864,10 +892,6 @@ private:
                 return std::nullopt;
         }
         declaration.name = std::move(*name);
-        if (declaration.method_owner && !declaration.method_owner->interface && at("[")) {
-            report("methods cannot declare type parameters");
-            return std::nullopt;
-        }
         if (!external && consume("[")) {
             while (!at("]") && !at_end()) {
                 const auto parameter_span
@@ -920,28 +944,7 @@ private:
         if (!expect(")")) {
             return std::nullopt;
         }
-        // Normalize tuple variadics into the existing generic signature.
-        if (!declaration.parameters.empty()) {
-            auto &parameter = declaration.parameters.back();
-            auto &type = parameter.type;
-            if (parameter.variadic && type.kind == TypeExpr::Kind::Named && type.name == "any"
-                && !type.qualifier && type.generic_arguments.empty()) {
-                type.name = "$args";
-                declaration.generic_parameters.emplace_back(type.name);
-                declaration.generic_parameter_packs.push_back(true);
-                declaration.parameter_constraints.emplace_back(std::nullopt);
-                declaration.parameter_spans.emplace_back(parameter.span);
-            } else if (parameter.variadic && type.kind == TypeExpr::Kind::Named && !type.qualifier
-                && type.generic_arguments.empty()) {
-                const auto named = std::ranges::find(declaration.generic_parameters, type.name);
-                if (named != declaration.generic_parameters.end()) {
-                    const auto index
-                        = static_cast<std::size_t>(named - declaration.generic_parameters.begin());
-                    if (declaration.parameter_constraints[index])
-                        declaration.generic_parameter_packs[index] = true;
-                }
-            }
-        }
+        normalize_parameter_pack(declaration);
         if (!at("{") && !at("uses") && !at("as") && !at(";") && !at(TokenKind::Semicolon)) {
             const auto result_start = current();
             if (consume("noreturn")) {
@@ -1238,9 +1241,11 @@ private:
     std::optional<GenericArgumentSyntax> parse_generic_argument(
         std::string_view closing = "]", bool type_pattern = false)
     {
+        const bool expansion = consume("...");
         const auto start = position_;
         const auto errors = diagnostics_.size();
         GenericArgumentSyntax argument;
+        argument.expansion = expansion;
         if (!at("true") && !at("false")) {
             if (auto type = parse_type(false, type_pattern); type && (at(",") || at(closing))) {
                 const auto end = position_;
@@ -2011,7 +2016,19 @@ private:
                 call->children.push_back(std::move(expression));
                 if (!at(")")) {
                     while (true) {
-                        auto argument = parse_generic_argument(")");
+                        const bool expand = consume("...");
+                        auto argument = expand ? std::optional<GenericArgumentSyntax> { }
+                                               : parse_generic_argument(")");
+                        if (expand) {
+                            auto value = parse_expression();
+                            if (!value)
+                                return nullptr;
+                            GenericArgumentSyntax syntax;
+                            syntax.span = value->span;
+                            syntax.expansion = true;
+                            syntax.expression = std::shared_ptr<Expr>(std::move(value));
+                            argument = std::move(syntax);
+                        }
                         if (!argument)
                             return nullptr;
                         if (argument->expression) {
@@ -2024,6 +2041,7 @@ private:
                             call->children.emplace_back(std::move(type_argument));
                         }
                         call->generic_arguments.emplace_back(std::move(*argument));
+                        call->call_argument_expansions.push_back(expand);
                         if (!consume(","))
                             break;
                         if (at(")"))

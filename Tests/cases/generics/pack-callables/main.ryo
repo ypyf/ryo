@@ -1,0 +1,59 @@
+import "std/testing";
+type Show interface { number(self) i32; }
+instance Show for i32 { func number(self: Self) i32 { return self; } }
+instance Show for bool { func number(self: Self) i32 { if self { return 10; } return 0; } }
+type Counter struct {}
+func Counter.total[T: Show](self: Counter, args: ...T) i32 {
+    var result: i32 = 0;
+    ...args |item| { result += item.number(); }
+    return result;
+}
+type Collector interface {
+    count[T: Show](self, args: ...T) usize;
+    select[T: Show, R](self, fallback: R, args: ...T) R;
+}
+instance Collector for Counter {
+    func count[T: Show](self: Self, args: ...T) usize {
+        var result: usize = 0;
+        ...args |_| { result += 1; }
+        return result;
+    }
+    func select[T: Show, R](self: Self, fallback: R, args: ...T) R {
+        ...args |item| { item.number(); }
+        return fallback;
+    }
+}
+func count[C: Collector](counter: C) usize { return counter.count(i32(1), true); }
+func select[C: Collector, R](counter: C, fallback: R) R {
+    return counter.select(fallback, i32(1), true);
+}
+type Count effect { count[T: Show](args: ...T) usize; }
+effect Count for Counter {
+    func count[T: Show](self: Counter, args: ...T) usize {
+        var result: usize = 0;
+        ...args |_| { result += 1; }
+        return result;
+    }
+}
+test "packs in methods interfaces and effects" {
+    testing.expect_eq(13, Counter{}.total(i32(3), true));
+    testing.expect_eq(15, Counter{}.total[i32, bool](i32(5), true));
+    testing.expect_eq(usize(2), count(Counter{}));
+    testing.expect_eq(i64(9), select(Counter{}, i64(9)));
+    testing.expect_eq(usize(2), Count.count(i32(3), true) |> Counter{});
+    testing.expect_eq(usize(0), Count.count() |> Counter{});
+}
+
+type ControlledCount effect { count[T: Show](args: ...T) usize; }
+effect ControlledCount for Counter {
+    control count[T: Show](self: Counter, args: ...T) {
+        var result: usize = 0;
+        ...args |_| { result += 1; }
+        return resume(result);
+    }
+}
+
+test "heterogeneous control operation packs bind each element" {
+    testing.expect_eq(usize(2), ControlledCount.count(i32(3), true) |> Counter{});
+    testing.expect_eq(usize(0), ControlledCount.count() |> Counter{});
+}

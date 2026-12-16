@@ -1,0 +1,5 @@
+const invalid(...N: usize): usize = N;
+test "a constant pack must be expanded before use" { invalid(1, 2); }
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "parameter pack requires expansion"

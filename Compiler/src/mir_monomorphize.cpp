@@ -1,6 +1,7 @@
 #include <ryo/compiler/ir.hpp>
 
 #include <algorithm>
+#include <cassert>
 #include <deque>
 #include <string>
 #include <unordered_map>
@@ -48,39 +49,64 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
         std::string key = std::to_string(target.id);
         for (const auto &argument : arguments) {
             key += ':';
-            if (const auto *type = std::get_if<TypeId>(&argument.value))
-                key += "t" + std::to_string(*type);
-            else {
-                const auto &constant = argument.constant();
-                const auto complete
-                    = [](const ConstantExpression &value, const auto &self) -> bool {
-                    if (value.kind == ConstantExpression::Kind::Invalid)
-                        return true;
-                    if (value.kind != ConstantExpression::Kind::Aggregate)
-                        return evaluate(value).has_value();
-                    return std::ranges::all_of(value.elements,
-                        [&](const auto &element) { return element && self(*element, self); });
-                };
-                if (!complete(constant, complete)) {
-                    diagnostics.push_back({ caller, std::nullopt, call_span,
-                        "generic specialization requires concrete constant arguments" });
-                    return std::nullopt;
+            const auto append_identity
+                = [&](const GenericArgument &value, const auto &self) -> bool {
+                if (value.is_pack()) {
+                    key += "p" + std::to_string(value.pack().size()) + "{";
+                    for (const auto &element : value.pack())
+                        if (!self(element, self))
+                            return false;
+                    key += '}';
+                    return true;
                 }
+                if (value.is_type()) {
+                    key += "t" + std::to_string(value.type_id());
+                    return true;
+                }
+                const auto &constant = value.constant();
+                const auto complete
+                    = [](const ConstantExpression &item, const auto &nested) -> bool {
+                    if (item.kind == ConstantExpression::Kind::Invalid)
+                        return true;
+                    if (item.kind != ConstantExpression::Kind::Aggregate)
+                        return evaluate(item).has_value();
+                    return std::ranges::all_of(item.elements,
+                        [&](const auto &element) { return element && nested(*element, nested); });
+                };
+                if (!complete(constant, complete))
+                    return false;
                 const auto identity = constant.identity();
-                key += std::to_string(identity.size()) + ":" + identity;
+                key += "c" + std::to_string(identity.size()) + ":" + identity;
+                return true;
+            };
+            if (!append_identity(argument, append_identity)) {
+                diagnostics.push_back({ caller, std::nullopt, call_span,
+                    "generic specialization requires concrete constant arguments" });
+                return std::nullopt;
             }
         }
         if (const auto found = instances.find(key); found != instances.end())
             return found->second;
         auto chain = instantiation_chains[caller];
         std::string display = target.name + "[";
+        const auto append_display = [&](const GenericArgument &value, const auto &self) -> void {
+            if (value.is_pack()) {
+                display += "...{";
+                for (std::size_t index = 0; index < value.pack().size(); ++index) {
+                    if (index != 0)
+                        display += ", ";
+                    self(value.pack()[index], self);
+                }
+                display += "}";
+            } else if (value.is_type())
+                display += "type#" + std::to_string(value.type_id());
+            else
+                display += value.constant().canonical();
+        };
         for (std::size_t i = 0; i < arguments.size(); ++i) {
             if (i != 0)
                 display += ", ";
-            if (const auto *type = std::get_if<TypeId>(&arguments[i].value))
-                display += "type#" + std::to_string(*type);
-            else
-                display += arguments[i].constant().canonical();
+            append_display(arguments[i], append_display);
         }
         display += ']';
         chain.push_back(display);
@@ -244,22 +270,14 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                     for (auto &effect : requirement.uses_bounds)
                         effect = substitution.apply(effect);
                     for (auto &argument : requirement.generic_arguments) {
-                        if (argument.is_type())
-                            argument = GenericArgument { substitution.apply(argument.type_id()) };
-                        else
-                            argument
-                                = GenericArgument { substitution.constant(argument.constant()) };
+                        argument = substitution.argument(argument);
                     }
                 }
                 if (instruction.print_type.has_value()) {
                     instruction.print_type = substitution.apply(*instruction.print_type);
                 }
                 for (auto &generic_argument : instruction.generic_arguments) {
-                    if (auto *type_argument = std::get_if<TypeId>(&generic_argument.value))
-                        *type_argument = substitution.apply(*type_argument);
-                    else
-                        generic_argument = GenericArgument { substitution.constant(
-                            generic_argument.constant()) };
+                    generic_argument = substitution.argument(generic_argument);
                 }
                 for (auto &operand : instruction.type_operands)
                     operand = substitution.apply(operand);
@@ -273,9 +291,7 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                     for (auto &operation : handler.operations) {
                         operation.receiver_type = substitution.apply(operation.receiver_type);
                         for (auto &argument : operation.arguments)
-                            argument = argument.is_type()
-                                ? GenericArgument { substitution.apply(argument.type_id()) }
-                                : GenericArgument { substitution.constant(argument.constant()) };
+                            argument = substitution.argument(argument);
                     }
                 }
                 instructions.emplace_back(std::move(instruction));
@@ -297,6 +313,16 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
         std::string name;
         std::vector<GenericArgument> arguments;
     };
+    const auto flatten_packs = [](const std::vector<GenericArgument> &arguments) {
+        std::vector<GenericArgument> flattened;
+        for (const auto &argument : arguments) {
+            if (argument.is_pack())
+                flattened.insert(flattened.end(), argument.pack().begin(), argument.pack().end());
+            else
+                flattened.emplace_back(argument);
+        }
+        return flattened;
+    };
     std::vector<OperationUse> operations;
     struct PendingDispatch {
         FunctionId owner;
@@ -316,8 +342,9 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                         || operation.name != dispatch.operation.name)
                         continue;
                     auto arguments = dispatch.operation.arguments;
+                    const auto operation_arguments = flatten_packs(operation.arguments);
                     arguments.insert(
-                        arguments.end(), operation.arguments.begin(), operation.arguments.end());
+                        arguments.end(), operation_arguments.begin(), operation_arguments.end());
                     const auto *target = by_id.at(dispatch.operation.function);
                     if (arguments.size() != target->generic_parameters.size()) {
                         diagnostics.push_back({ dispatch.owner, std::nullopt, dispatch.span,
@@ -338,7 +365,7 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                                                 resolved.function = *id;
                                                 resolved.arguments.clear();
                                                 resolved.operation_parameter_count = 0;
-                                                resolved.operation_arguments = operation.arguments;
+                                                resolved.operation_arguments = operation_arguments;
                                                 binding.operations.push_back(std::move(resolved));
                                             }
                 }
@@ -375,6 +402,7 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
             for (auto &instruction : block.instructions) {
                 if (instruction.opcode == MirOpcode::Perform && instruction.effect_type
                     && instruction.effect_operation) {
+                    instruction.generic_arguments = flatten_packs(instruction.generic_arguments);
                     OperationUse use { *instruction.effect_type, *instruction.effect_operation,
                         instruction.generic_arguments };
                     if (std::ranges::none_of(operations, [&](const auto &existing) {
@@ -466,9 +494,8 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                         = program.instances.entries[matches.front().instance];
                     if (requirement.method < implementation.variadic_methods.size()
                         && implementation.variadic_methods[requirement.method]) {
-                        const auto tuple
-                            = program.types.resolve_alias(requirement.parameter_types.back());
-                        const auto arity = program.types.records[tuple].arguments.size();
+                        assert(requirement.variadic_arity);
+                        const auto arity = *requirement.variadic_arity;
                         const auto &shapes = *implementation.variadic_methods[requirement.method];
                         const auto shape = shapes.find(arity);
                         if (shape == shapes.end()) {
@@ -481,8 +508,18 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                         instruction.callee = implementation.methods[requirement.method];
                     }
                     instruction.generic_arguments = matches.front().arguments;
-                    instruction.generic_arguments.insert(instruction.generic_arguments.end(),
-                        requirement.generic_arguments.begin(), requirement.generic_arguments.end());
+                    for (std::size_t index = 0; index < requirement.generic_arguments.size();
+                        ++index) {
+                        const auto &argument = requirement.generic_arguments[index];
+                        if (index < requirement.generic_parameters.size()
+                            && requirement.generic_parameters[index].variadic) {
+                            if (argument.is_pack())
+                                instruction.generic_arguments.insert(
+                                    instruction.generic_arguments.end(), argument.pack().begin(),
+                                    argument.pack().end());
+                        } else
+                            instruction.generic_arguments.emplace_back(argument);
+                    }
                     instruction.requirement.reset();
                 }
                 if (!instruction.callee.has_value())

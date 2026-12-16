@@ -34,6 +34,7 @@ struct InterfaceRequirement {
     std::vector<TypeId> uses_bounds;
     std::vector<GenericParameter> generic_parameters;
     std::vector<GenericArgument> generic_arguments;
+    std::optional<std::size_t> variadic_arity = std::nullopt;
 };
 
 struct InstanceMatch {

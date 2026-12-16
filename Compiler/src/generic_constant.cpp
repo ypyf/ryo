@@ -163,11 +163,7 @@ std::optional<ConstantExpression> TypeChecker::apply_generic_constant(const VarR
             report(file, "generic value argument must be a constant expression", syntax_span);
             return std::nullopt;
         }
-        arguments.emplace_back(argument.is_type()
-                ? GenericArgument { TypeSubstitution(type_table_, effect_arguments_)
-                          .apply(argument.type_id()) }
-                : GenericArgument { TypeSubstitution(type_table_, effect_arguments_)
-                          .constant(argument.constant()) });
+        arguments.emplace_back(TypeSubstitution(type_table_, effect_arguments_).argument(argument));
     }
     if (diagnostics_.size() != checkpoint)
         return std::nullopt;
@@ -184,7 +180,7 @@ ConstantExpression TypeChecker::specialize_constant_application(
     for (std::size_t i = 0; i < application.argument_types.size(); ++i)
         arguments.emplace_back(application.argument_types[i]
                 ? GenericArgument { *application.argument_types[i] }
-                : GenericArgument { *application.elements[i] });
+                : GenericArgument::decode(*application.elements[i]));
     auto result
         = evaluate_generic_constant(generic_constant_declarations_.at(application.parameter),
             std::move(arguments), application.application_span);
@@ -374,42 +370,41 @@ std::optional<ConstantExpression> TypeChecker::evaluate_generic_constant(
     for (std::size_t i = 0; i < ids.size(); ++i) {
         auto &argument = arguments[i];
         const auto &parameter = symbols_.generic_parameters.at(ids[i]);
-        if (argument.is_type()) {
-            check_constant_type(type_table_.records[argument.type_id()], span.file_index);
-            if (diagnostics_.size() != checkpoint)
-                return std::nullopt;
-        }
-        if (parameter.constraint && !argument.is_type()) {
-            const auto type = TypeSubstitution(type_table_, bindings).apply(*parameter.constraint);
-            if (parameter.variadic
-                && argument.constant().kind == ConstantExpression::Kind::Aggregate) {
-                for (const auto &element : argument.constant().elements)
-                    if (element)
-                        check_generic_argument(GenericArgument { *element }, parameter.kind,
-                            type_table_.records[type], span);
-            } else
-                check_generic_argument(argument, parameter.kind, type_table_.records[type], span);
-            if (diagnostics_.size() != checkpoint)
-                return std::nullopt;
-            auto value = argument.constant();
-            if (!parameter.variadic)
-                value = contextualize_constant(std::move(value), type_table_.records[type]);
-            if (!parameter.variadic && (constant_integer_type(type_table_.records[type]))) {
-                const auto integer = constant_integer_type(type_table_.records[type]);
-                value = ConstantExpression::unary(ScalarOperator::None, std::move(value));
-                value.kind = ConstantExpression::Kind::Contextual;
-                value.integer_type = integer;
+        const auto prepare = [&](GenericArgument &element, const auto &self) -> void {
+            if (element.is_pack()) {
+                auto elements = element.pack();
+                key.push_back('[');
+                for (auto &entry : elements)
+                    self(entry, self);
+                key.push_back(']');
+                element = GenericArgument { std::move(elements) };
+                return;
             }
-            argument = GenericArgument { TypeSubstitution(type_table_).constant(value) };
-        }
+            if (element.is_type()) {
+                check_constant_type(type_table_.records[element.type_id()], span.file_index);
+                concrete &= !TypeAnalysis(type_table_).inspect(element.type_id()).dependent;
+                key += std::format(";t{}", element.type_id());
+                return;
+            }
+            if (parameter.constraint) {
+                const auto type
+                    = TypeSubstitution(type_table_, bindings).apply(*parameter.constraint);
+                check_generic_argument(element, parameter.kind, type_table_.records[type], span);
+                auto value = contextualize_constant(element.constant(), type_table_.records[type]);
+                if (const auto integer = constant_integer_type(type_table_.records[type])) {
+                    value = ConstantExpression::unary(ScalarOperator::None, std::move(value));
+                    value.kind = ConstantExpression::Kind::Contextual;
+                    value.integer_type = integer;
+                }
+                element = GenericArgument { TypeSubstitution(type_table_).constant(value) };
+            }
+            concrete &= !element.constant().dependent();
+            key += ";v" + element.constant().identity();
+        };
+        prepare(argument, prepare);
+        if (diagnostics_.size() != checkpoint)
+            return std::nullopt;
         bindings.bind(ids[i], argument);
-        if (argument.is_type()) {
-            concrete &= !TypeAnalysis(type_table_).inspect(argument.type_id()).dependent;
-            key += std::format(";t{}", argument.type_id());
-        } else {
-            concrete &= !argument.constant().dependent();
-            key += ";v" + argument.constant().identity();
-        }
     }
     check_generic_arguments(ids, arguments, span);
     if (diagnostics_.size() != checkpoint)
@@ -432,7 +427,7 @@ std::optional<ConstantExpression> TypeChecker::evaluate_generic_constant(
                     ? std::optional<std::uint32_t> { argument.type_id() }
                     : std::nullopt);
             application.elements.emplace_back(std::make_shared<const ConstantExpression>(
-                argument.is_type() ? ConstantExpression { } : argument.constant()));
+                argument.is_type() ? ConstantExpression { } : argument.encode()));
         }
         auto contract = generic_constant_contract(binding);
         if (!contract) {
@@ -877,39 +872,46 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_block(
         }
         case Stmt::Kind::CompileTimeExpansion: {
             const auto &expression = *statement.expression;
-            std::optional<ConstantExpression> iterable;
-            HIRType tuple;
-            iterable = execute_constant_expression(expression);
-            if (!iterable)
-                break;
-            tuple = resolve_alias(constant_type(*iterable));
-            if (tuple.kind != HIRType::Kind::Tuple
-                || iterable->kind != ConstantExpression::Kind::Aggregate
-                || iterable->elements.size() != tuple.arguments.size()) {
-                report(current_file_, "compile-time expansion requires a constant tuple value",
-                    expression.span);
-                break;
+            GenericArgumentSyntax syntax;
+            syntax.expression = statement.expression;
+            auto elements = generic_pack(syntax, current_parameters());
+            if (!elements) {
+                auto iterable = execute_constant_expression(expression);
+                if (!iterable)
+                    break;
+                const auto tuple = resolve_alias(constant_type(*iterable));
+                if (tuple.kind != HIRType::Kind::Tuple
+                    || iterable->kind != ConstantExpression::Kind::Aggregate
+                    || iterable->elements.size() != tuple.arguments.size()) {
+                    report(current_file_, "compile-time expansion requires a constant tuple value",
+                        expression.span);
+                    break;
+                }
+                elements.emplace();
+                for (const auto &element : iterable->elements)
+                    elements->emplace_back(GenericArgument { *element });
             }
-            for (std::size_t index = 0; index < tuple.arguments.size(); ++index) {
+            for (const auto &element : *elements) {
                 if (!charge_constant_work(1, statement.span))
                     break;
                 scopes_.emplace_back();
                 constant_frames_.emplace_back();
-                const auto bind = [&](const std::string &name, TypeId type,
-                                      std::optional<ConstantExpression> value) {
-                    if (name == "_")
-                        return;
-                    if (!scopes_.back()
-                            .emplace(name, LocalBinding { type, std::nullopt, false, nullptr })
-                            .second)
-                        report(current_file_, "duplicate local binding", statement.span);
-                    else
+                type_capture_scopes_.emplace_back();
+                const auto &name = statement.expansion_item;
+                if (name != "_") {
+                    if (element.is_type())
+                        type_capture_scopes_.back().emplace(
+                            name, type_table_.records[element.type_id()]);
+                    else {
+                        const auto type = type_table_.intern(constant_type(element.constant()));
+                        scopes_.back().emplace(
+                            name, LocalBinding { type, std::nullopt, false, nullptr });
                         constant_frames_.back().emplace(
-                            name, ConstantFrameBinding { std::move(value), type });
-                };
-                bind(statement.expansion_item, tuple.arguments[index].type_id(),
-                    *iterable->elements[index]);
+                            name, ConstantFrameBinding { element.constant(), type });
+                    }
+                }
                 auto result = execute_constant_block(statement.body);
+                type_capture_scopes_.pop_back();
                 constant_frames_.pop_back();
                 scopes_.pop_back();
                 if (result.flow == ConstantBlockResult::Flow::Return)

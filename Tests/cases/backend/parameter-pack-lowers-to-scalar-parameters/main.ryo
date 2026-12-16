@@ -1,0 +1,13 @@
+func sum(args: ...i32) i32 {
+    var result: i32 = 0;
+    ...args |item| { result += item; }
+    return result;
+}
+
+func main() {
+    if sum(1, 2, 3) != 6 { panic(); }
+}
+
+// RUN: compile --emit=llvm-ir --opt-level=0
+// ARTIFACT-REGEX: "(?m)^define internal i32 @ryo_fn_[0-9]+\\(i32 %0, i32 %1, i32 %2\\)"
+// ARTIFACT-ABSENT: "{ i32, i32, i32 }"

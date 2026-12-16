@@ -1,0 +1,29 @@
+import "std/testing";
+
+func pair_sum(left: i32, right: i32) i32 { return left + right; }
+func call_with_tuple(values: (i32, i32)) i32 { return pair_sum(...values); }
+func make_pair(calls: *i32) (i32, i32) {
+    *calls += 1;
+    return (3, 4);
+}
+func call_with_tuple_expression(calls: *i32) i32 { return pair_sum(...make_pair(calls)); }
+
+func four_sum(a: i32, b: i32, c: i32, d: i32) i32 { return a + b + c + d; }
+func call_with_two_tuples(left: (i32, i32), right: (i32, i32)) i32 {
+    return four_sum(...left, ...right);
+}
+
+func wide_sum(left: i64, right: i64) i64 { return left + right; }
+func call_with_conversions(values: (i8, i8)) i64 { return wide_sum(...values); }
+func zero() i32 { return 5; }
+func call_with_empty_tuple() i32 { return zero(...()); }
+
+test "tuple values expand into function arguments" {
+    testing.expect_eq(7, call_with_tuple((3, 4)));
+    testing.expect_eq(10, call_with_two_tuples((1, 2), (3, 4)));
+    testing.expect_eq(7, call_with_conversions((3, 4)));
+    testing.expect_eq(5, call_with_empty_tuple());
+    var calls: i32 = 0;
+    testing.expect_eq(7, call_with_tuple_expression(&calls));
+    testing.expect_eq(1, calls);
+}

@@ -182,7 +182,7 @@ anonymous_field_decl ::= identifier ":" type_expr
 c_function_type ::= "extern" '"C"' "func" "(" [ c_type_list ] ")" [ return_type ]
 c_type_list     ::= type_expr { "," type_expr } [ "," [ "..." ] ]
 type_arg_list  ::= generic_argument { "," generic_argument }
-generic_argument ::= type_expr | expression
+generic_argument ::= [ "..." ] ( type_expr | expression )
 ```
 
 `unknown` is accepted only in `type Name unknown;`, not in a type expression.
@@ -415,13 +415,19 @@ argument rules are defined in [Type System Specification](semantic.md) and
 [Interfaces](interfaces.md).
 
 The `...` parameter form is restricted to the final position by the grammar.
-A parameter list may contain one optional trailing comma, including after a
-variadic parameter. Passing separate values to that parameter is semantic
-shorthand for constructing a tuple argument; its typing, evaluation,
-and lifetime rules are defined in
-[Generic Parameters](semantic.md#generic-parameters). There is no
-call-site argument expansion syntax. Method and method-set rules are defined in
-[Interfaces](interfaces.md).
+A parameter list may contain one optional trailing comma. Parameter packs are
+compile-time sequences. They may be iterated with `...args |item| { ... }` or
+expanded into a call as `callee(...args)`. Generic arguments may be expanded as
+`callee[...T](...)` or `constant(...N)`. Pack declarations and their typing
+rules are defined in [Generic Parameters](semantic.md#generic-parameters).
+
+Call arguments may also expand ordinary tuple values with `...tuple`. The tuple
+expression is evaluated once, and its components are supplied in order as
+separate arguments. Arrays and slices are ordinary single arguments. A tuple
+value and a parameter pack remain distinct concepts. Argument matching,
+conversions, and evaluation order are defined in
+[Generic Parameters](semantic.md#generic-parameters). Method and method-set
+rules are defined in [Interfaces](interfaces.md).
 
 A direct parameter annotation may name an interface or constraint alias, as in
 `func render(value: Drawable)`. This is shorthand for an anonymous constrained
@@ -433,13 +439,12 @@ A named function parameter may be prefixed with `const`, as in
 ordinary call argument list; see [Compile-time value parameters](semantic.md#compile-time-value-parameters).
 
 A function may declare a final heterogeneous variadic parameter as
-`args: ...any`, as in `func count(args: ...any) usize`. Inside the body,
-`args` is a tuple; calls infer one component type per trailing argument,
-including the empty tuple when no arguments are supplied. Here `any` is a
-variadic parameter marker, not a runtime element type.
-The form `func print_args[T: Display](args: ...T)` names the tuple type `T`
-and applies the interface constraint to each element type.
-Pack placement, constraints, and explicit generic arguments are defined in
+`args: ...any`, as in `func count(args: ...any) usize`. `args` is a compile-time
+sequence, and calls infer one element type per trailing argument. The form
+`func print_args[T: Display](args: ...T)` checks each pack element against the
+interface constraint. Here `any` is a variadic parameter marker, not a runtime
+element type. A pack name may only appear in expansion or compile-time
+iteration. Pack placement, constraints, and explicit generic arguments are defined in
 [Generic Parameters](semantic.md#generic-parameters).
 Within an interface method specification, `self`, `*self`, or `*const self`
 may appear only as the first parameter. They expand during parsing to
@@ -717,7 +722,8 @@ primary          ::= int_lit
                    | array_literal
                    | resume_expr
                    | "(" expression ")"
-argument_list    ::= expression { "," expression } [ "," ]
+argument_list    ::= call_argument { "," call_argument } [ "," ]
+call_argument    ::= "..." expression | generic_argument
 c_string_literal ::= "c" string  (* no intervening whitespace *)
 struct_literal   ::= named_type "{" [ field_init { "," field_init } [ "," ] ] "}"
 contextual_struct_literal ::= "{" [ field_init { "," field_init } [ "," ] ] "}"

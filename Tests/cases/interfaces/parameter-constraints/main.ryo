@@ -35,7 +35,7 @@ func total_alias(values: ...BoundAgain) i32 {
     return result;
 }
 func mixed(head: Drawable, tail: ...any) i32 { return head.draw(); }
-func homogeneous[T](head: Drawable, tail: ...T) T { return tail[0]; }
+func homogeneous[T](head: Drawable, tail: ...T) T { ...tail |value| { return value; } panic(); }
 func accepts_hash(value: hash.Hash) bool { return true; }
 
 test "interface parameter annotations introduce independent inferred types" {

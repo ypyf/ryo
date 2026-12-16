@@ -71,6 +71,7 @@ struct GenericArgumentSyntax {
     std::shared_ptr<TypeExpr> type;
     std::shared_ptr<Expr> expression;
     SourceSpan span;
+    bool expansion = false;
 };
 
 struct TestDecl {
@@ -152,6 +153,7 @@ struct Expr {
     std::optional<BigFloat> float_value;
     std::vector<std::string> names;
     std::vector<GenericArgumentSyntax> generic_arguments;
+    std::vector<bool> call_argument_expansions;
     std::optional<TypeExpr> type_expression;
     std::optional<TypeExpr> type_pattern;
     std::vector<std::shared_ptr<Expr>> children;
@@ -247,6 +249,7 @@ struct InterfaceMethod {
     bool is_private = false;
     std::string name;
     std::vector<std::string> generic_parameters;
+    std::vector<bool> generic_parameter_packs;
     std::vector<SourceSpan> parameter_spans;
     std::vector<std::optional<TypeExpr>> parameter_constraints;
     std::vector<struct Parameter> parameters;

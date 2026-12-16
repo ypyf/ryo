@@ -67,7 +67,13 @@ private:
     struct SemanticParameter {
         HIRType type;
         bool variadic = false;
-        bool tuple_pack = false;
+        std::optional<std::vector<TypeId>> pack_types = std::nullopt;
+    };
+    struct CallArgumentComponent {
+        const Expr *expression = nullptr;
+        std::optional<std::size_t> tuple_index;
+        std::optional<HIRType> type;
+        const Parameter *pack_parameter = nullptr;
     };
     struct SemanticMethod {
         std::string name;
@@ -89,13 +95,21 @@ private:
     };
     std::vector<SemanticParameter> parameter_types(const std::vector<Parameter> &parameters) const;
     HIRType parameter_value_type(const Parameter &parameter, const FuncDecl *function = nullptr);
-    [[nodiscard]] bool is_tuple_pack_parameter(const Parameter &parameter) const;
+    [[nodiscard]] bool is_type_pack_parameter(const Parameter &parameter) const;
     [[nodiscard]] std::optional<std::vector<GenericArgument>> normalize_fixed_generic_arguments(
         std::span<const SymbolId> parameters, const std::vector<GenericArgument> &arguments,
         std::size_t file_index, SourceSpan span, std::string_view arity_error);
-    GenericArgument pack_generic_types(std::vector<GenericArgument> arguments);
+    std::vector<GenericArgument> expand_generic_arguments(
+        const std::vector<GenericArgumentSyntax> &syntax, std::size_t file,
+        const std::unordered_map<std::string, SymbolId> &parameters);
+    const Parameter *runtime_pack(const Expr &expression);
+    std::optional<std::vector<GenericArgument>> generic_pack(const GenericArgumentSyntax &syntax,
+        const std::unordered_map<std::string, SymbolId> &parameters) const;
     [[nodiscard]] std::optional<std::vector<GenericArgument>> normalize_function_generic_arguments(
         const FuncDecl &function, const std::vector<GenericArgument> &arguments, SourceSpan span);
+    [[nodiscard]] std::optional<std::vector<GenericArgument>> normalize_generic_parameter_arguments(
+        std::span<const SymbolId> parameters, const std::vector<GenericArgument> &arguments,
+        std::size_t file, SourceSpan span, std::string_view arity_error);
     SemanticMethod method_type(const InterfaceMethod &method) const;
     [[nodiscard]] HIRType operation_result_type(const InterfaceMethod &operation) const;
     [[nodiscard]] HIRType function_result_type(const FuncDecl &function) const;
@@ -138,6 +152,7 @@ private:
         bool read_only = false;
         const VarDecl *constant_declaration = nullptr;
         SemanticState state = SemanticState::Valid;
+        const Parameter *pack = nullptr;
     };
 
     struct HandlerScope {
@@ -534,6 +549,8 @@ private:
     void check_call_arguments(const Expr &call, const std::vector<const Expr *> &arguments,
         const std::vector<SemanticParameter> &parameters, bool c_variadic = false,
         std::optional<std::pair<const Expr *, HIRType>> implicit_first = std::nullopt);
+    std::vector<CallArgumentComponent> expand_call_arguments(
+        const Expr &call, const std::vector<const Expr *> &arguments);
     bool check_argument_count(const std::vector<const Expr *> &arguments, std::size_t expected);
     std::optional<HIRType> check_variant_call(const VariantRef &reference,
         const std::vector<GenericArgument> &generic_arguments,

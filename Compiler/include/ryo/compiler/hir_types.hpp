@@ -177,6 +177,7 @@ public:
         const std::vector<GenericArgument> &arguments);
     TypeId apply(TypeId source);
     HIRType apply(const HIRType &type);
+    GenericArgument argument(const GenericArgument &source);
     ConstantExpression constant(const ConstantExpression &expression);
 
 private:

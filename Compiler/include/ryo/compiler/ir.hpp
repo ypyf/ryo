@@ -205,6 +205,7 @@ struct HIRExpression {
     std::optional<NodeId> operand;
     std::optional<NodeId> index;
     std::optional<std::size_t> tuple_index;
+    bool call_argument_expansion = false;
     std::optional<NodeId> left;
     std::optional<NodeId> right;
     std::vector<HIRArgument> arguments;
@@ -633,7 +634,15 @@ struct CheckedHandlerScope {
 
 struct CheckedVariadicCall {
     std::size_t fixed_count = 0;
-    TypeId tuple_type = 0;
+    std::vector<TypeId> element_types;
+};
+
+struct CheckedCallArgument {
+    const Expr *expression = nullptr;
+    std::optional<std::size_t> tuple_index;
+    TypeId type = 0;
+    std::optional<TypeId> conversion;
+    const Parameter *pack_parameter = nullptr;
 };
 
 struct CheckedFunctionInstanceCall {
@@ -676,7 +685,10 @@ struct CheckedExpressions {
     std::unordered_map<const Expr *, EffectOperationCall> effect_calls;
     std::unordered_map<const TypeExpr *, TypeId> checked_type_expressions;
     std::unordered_map<const Parameter *, TypeId> parameter_value_types;
+    std::unordered_map<const Parameter *, std::vector<TypeId>> parameter_packs;
+    std::unordered_map<const Expr *, const Parameter *> pack_references;
     std::unordered_map<const Expr *, CheckedVariadicCall> variadic_calls;
+    std::unordered_map<const Expr *, std::vector<CheckedCallArgument>> call_arguments;
     std::unordered_map<const Expr *, CheckedFunctionInstanceCall> function_instances;
     std::unordered_map<const FuncDecl *, InferredEffectBounds> inferred_function_effect_bounds;
     std::unordered_map<const Expr *, HIRValueCategory> expression_categories;
@@ -727,6 +739,7 @@ struct CheckedEffectDispatch {
     std::size_t file = 0;
     TypeId result = 0;
     std::vector<GenericArgument> arguments;
+    std::vector<GenericArgument> call_arguments;
     std::size_t operation_parameter_count = 0;
     CheckedExpressions body;
     TypeConstraints type_constraints;

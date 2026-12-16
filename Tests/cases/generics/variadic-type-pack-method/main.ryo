@@ -1,7 +1,11 @@
+import "std/testing";
 type Counter struct {}
-func Counter.invalid(self: Counter, args: ...any) {}
-test "heterogeneous variadics remain restricted to top-level functions" {}
-
-// RUN: test
-// EXIT: 1
-// STDERR-CONTAINS: "variadic generic parameters are supported only on top-level functions"
+func Counter.count(self: Counter, args: ...any) usize {
+    var result: usize = 0;
+    ...args |_| { result += 1; }
+    return result;
+}
+test "methods accept heterogeneous packs" {
+    testing.expect_eq(usize(2), Counter{}.count(i32(1), true));
+    testing.expect_eq(usize(0), Counter{}.count());
+}

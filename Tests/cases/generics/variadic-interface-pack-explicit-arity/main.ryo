@@ -3,9 +3,9 @@ instance Display for i32 {}
 instance Display for bool {}
 func take[T: Display](args: ...T) {}
 test "explicit pack types determine variadic arity" {
-    take[(i32, bool)](i32(1));
+    take[i32, bool](i32(1));
 }
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "variadic argument count does not match the tuple generic argument"
+// STDERR-CONTAINS: "variadic argument count does not match the type parameter pack"

@@ -12,27 +12,30 @@ func concrete(args: ...i32) i32 {
     return result;
 }
 
-func check_pair[T](first: T, args: ...T) bool {
-    return typeof(args) is (T, T);
+func count[T](first: T, args: ...T) usize {
+    var count: usize = 0;
+    ...args |item| { count += 1; }
+    return count;
+}
+func nested(args: ...(i32, bool)) i32 {
+    var result: i32 = 0;
+    ...args |item| { result += item[0]; }
+    return result;
+}
+func strings(args: ...[]const u8) u8 {
+    var result: u8 = 0;
+    ...args |item| { result = item[0]; }
+    return result;
 }
 
-func empty[T](args: ...T) bool { return typeof(args) is (); }
-
-func nested(args: ...(i32, bool)) bool {
-    return typeof(args) is ((i32, bool), (i32, bool));
-}
-
-func strings(args: ...[]const u8) u8 { return args[1][0]; }
-
-test "homogeneous variadics bind tuples and preserve element inference" {
+test "homogeneous packs preserve element inference" {
     testing.expect_eq(6, sum(1, 2, 3));
     testing.expect_eq(7, sum(7));
     testing.expect_eq(0, sum[i32]());
     testing.expect_eq(6, concrete(1, 2, 3));
     testing.expect_eq(0, concrete());
-    testing.expect(check_pair(1, 2, 3));
-    testing.expect(empty[i32]());
-    testing.expect(nested((1, true), (2, false)));
+    testing.expect_eq(usize(2), count(1, 2, 3));
+    testing.expect_eq(3, nested((1, true), (2, false)));
     testing.expect_eq('b', strings("a", "b"));
     var small: i32 = 3;
     testing.expect_eq(small, sum(0, small));

@@ -1,5 +1,0 @@
-func first(args: ...any) { print(args[0]); }
-test "empty tuples reject indexing in generic bodies" { first(); }
-// RUN: test
-// EXIT: 1
-// STDERR-CONTAINS: "tuple index must be a nonnegative compile-time integer less than its arity"
