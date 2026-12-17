@@ -1594,34 +1594,41 @@ bool TypeChecker::match_type_pattern(const TypeExpr &pattern, const HIRType &can
     }
 
     if (pattern.kind == TypeExpr::Kind::Array) {
-        if (actual.kind != HIRType::Kind::Array || !actual.array_length || !pattern.array_length
+        if (actual.kind != HIRType::Kind::Array || !actual.array_length
             || actual.arguments.size() != 1 || !pattern.element)
             return false;
-        bool length_matches = false;
-        const auto &length = *pattern.array_length;
-        if (length.kind == Expr::Kind::Name && !parameters.contains(length.value)
-            && !local_binding(length.value) && !lookup_constant_binding(length)) {
-            auto value = *actual.array_length;
-            if (auto converted = convert_constant_value(std::move(value),
-                    builtin_type(
-                        types_.at(SymbolKey { core_module, "usize" }).declaration, "usize"),
-                    length.span))
-                length_matches = match_capture(length.value, GenericArgument { *converted });
-        } else {
-            if (length.kind == Expr::Kind::Name)
-                if (const auto *local = local_binding(length.value); local && !local->constant) {
-                    report(file, "a mutable local cannot determine a type pattern", length.span);
-                    return false;
-                }
-            const auto saved_execution = std::exchange(executing_constant_, false);
-            const auto checkpoint = diagnostics_.size();
-            const auto expected = resolve_constant_syntax(length, file, parameters);
-            executing_constant_ = saved_execution;
-            if (!expected && diagnostics_.size() == checkpoint)
-                report(file, "array length pattern requires a constant expression", length.span);
-            const auto a = expected ? evaluate(*expected) : std::nullopt;
-            const auto b = evaluate(*actual.array_length);
-            length_matches = a && b && *a == *b;
+        bool length_matches = pattern.omitted_array_length;
+        if (!pattern.omitted_array_length) {
+            if (!pattern.array_length)
+                return false;
+            const auto &length = *pattern.array_length;
+            if (length.kind == Expr::Kind::Name && !parameters.contains(length.value)
+                && !local_binding(length.value) && !lookup_constant_binding(length)) {
+                auto value = *actual.array_length;
+                if (auto converted = convert_constant_value(std::move(value),
+                        builtin_type(
+                            types_.at(SymbolKey { core_module, "usize" }).declaration, "usize"),
+                        length.span))
+                    length_matches = match_capture(length.value, GenericArgument { *converted });
+            } else {
+                if (length.kind == Expr::Kind::Name)
+                    if (const auto *local = local_binding(length.value);
+                        local && !local->constant) {
+                        report(
+                            file, "a mutable local cannot determine a type pattern", length.span);
+                        return false;
+                    }
+                const auto saved_execution = std::exchange(executing_constant_, false);
+                const auto checkpoint = diagnostics_.size();
+                const auto expected = resolve_constant_syntax(length, file, parameters);
+                executing_constant_ = saved_execution;
+                if (!expected && diagnostics_.size() == checkpoint)
+                    report(
+                        file, "array length pattern requires a constant expression", length.span);
+                const auto a = expected ? evaluate(*expected) : std::nullopt;
+                const auto b = evaluate(*actual.array_length);
+                length_matches = a && b && *a == *b;
+            }
         }
         return length_matches
             && match_type_pattern(*pattern.element,

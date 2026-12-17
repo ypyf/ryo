@@ -1199,7 +1199,7 @@ private:
                 return type;
             }
             const bool omitted_length = consume("_");
-            if (omitted_length && !allow_omitted_length) {
+            if (omitted_length && !allow_omitted_length && !type_pattern) {
                 report("inferred array length is only allowed in array literals and initialized "
                        "variable declarations");
                 return std::nullopt;

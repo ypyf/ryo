@@ -120,3 +120,23 @@ const selected_type(B: bool): bool = {
 test "discarded generic constant branches do not validate their applications" {
     testing.expect(selected_type(true));
 }
+
+const is_array(T): bool = T is [_]U;
+const same_element(T): bool = T is ([_]U, [_]U);
+const array_element_size(T): usize = {
+    if T is [_]U {
+        return sizeof(U);
+    }
+    return 0;
+};
+
+test "array patterns ignore lengths independently and still match elements" {
+    testing.expect(is_array([0]u8));
+    testing.expect(is_array([42]i32));
+    testing.expect(!is_array([]u8));
+    testing.expect(!is_array(i32));
+    testing.expect(array_element_size([2]u64) == 8);
+    testing.expect(array_element_size(u64) == 0);
+    testing.expect(same_element(([2]u8, [3]u8)));
+    testing.expect(!same_element(([2]u8, [3]u16)));
+}
