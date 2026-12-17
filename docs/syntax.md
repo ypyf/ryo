@@ -200,13 +200,11 @@ array type. `const` is accepted only after a pointer `*` or slice `[]`
 constructor; it is not a standalone value type or a variable declaration
 modifier. For example, `[N]*const T` is an array of read-only pointers.
 
-`[_]T` is an inferred-length array form, not a `type_expr` or a distinct array
-type. It is permitted only in an array literal or in a `var` declaration that
-has an initializer; all other type positions require an explicit length
-expression. In this syntactic position, `_` is the length placeholder; it is
-not resolved as an identifier. A standalone `_` is not a valid array-length
-expression; the parser recognizes it as `inferred_array_type` only in the two
-productions that permit length inference and rejects it in `array_type`.
+`[_]T` is an inferred-length array form, not a distinct array type. It is
+permitted in an array literal and in a `var` declaration with an initializer.
+In a type pattern, `[_]T` instead matches a fixed-size array of any length and
+does not capture that length. In both forms, `_` is syntax rather than an
+identifier. Other type positions require an explicit length expression.
 
 Postfix brackets retain the same written form for indexing and generic
 application. Their interpretation is determined by the resolved base: a value
@@ -694,7 +692,8 @@ equality         ::= comparison { ( "==" | "!=" ) comparison }
 comparison       ::= shift { ( "<" | "<=" | ">" | ">=" ) shift }
                    | type_predicate
 type_predicate   ::= type_expr "is" type_pattern
-type_pattern     ::= type_expr  /* nested types may use tuple_pattern */
+type_pattern     ::= type_expr | array_pattern
+array_pattern    ::= "[" "_" "]" type_pattern
 tuple_pattern    ::= "(" "..." [ "," ] ")"
                   | "(" type_pattern "," { type_pattern "," }
                         "..." [ identifier ] [ "," ] ")"

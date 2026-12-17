@@ -147,7 +147,9 @@ const distinct = DistinctId is u64; // false
 ### Structural patterns and captures
 
 A type pattern matches constructors recursively after alias normalization.
-Array patterns match length and element type; pointer and slice patterns match
+`[N]T` matches or captures an array length and its element type. `[_]T`
+matches a fixed-size array of any length and its element type without binding
+the length. Pointer and slice patterns match
 their qualification and referent type; tuple patterns match ordered elements
 and arity. Other type constructors retain all components of their ordinary
 identity. A nominal generic pattern matches only instances of the same
