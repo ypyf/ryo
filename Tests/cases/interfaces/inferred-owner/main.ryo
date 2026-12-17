@@ -1,0 +1,15 @@
+import "std/testing";
+
+type Add interface { add(self, n: i32) i32; }
+instance Add for i32 {
+    func add(self: i32, n: i32) i32 { return self + n; }
+}
+
+func increment[T: Add](x: T) i32 { return Add.add(x, 1); }
+
+test "interface owner uses the first expanded argument" {
+    pair := (i32(40), i32(2));
+    testing.expect_eq(42, Add.add(...pair));
+    testing.expect_eq(42, increment(i32(41)));
+    testing.expect_eq(42, Add(i32).add(40, 2));
+}

@@ -1232,7 +1232,8 @@ method, while a value-form call infers an owner only when exactly one matching
 Type-owned method or available Interface-instance method exists. The value
 form may supply its base as the first argument and take its address only when
 the method's first parameter and the base permit it. Full method lookup and
-explicit interface-instance rules are defined in [Interfaces](interfaces.md).
+interface instance inference from the first argument are defined in
+[Interfaces](interfaces.md#4-method-lookup-and-calls).
 
 Constant expressions first follow the category and contextual typing rules in
 [Constants](constants.md). Operand selection, explicit `Eq` instances for
