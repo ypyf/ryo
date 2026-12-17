@@ -1,0 +1,8 @@
+type E enum { B, }
+type A E;
+type F enum { B, }
+func invalid(a: A) F { return F(a); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "incompatible explicit conversion"

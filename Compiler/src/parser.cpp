@@ -601,9 +601,11 @@ private:
         declaration.is_private = is_private;
         declaration.name = std::move(*name);
 
-        // `[]T` can begin a newtype's underlying type, so `[]` is not an
-        // empty declaration parameter list.
-        if (at("[") && lookahead(1).lexeme != "]" && consume("[")) {
+        // A slice or fixed array can start the underlying type directly.
+        if (at("[") && lookahead(1).kind == TokenKind::Identifier
+            && (lookahead(2).lexeme == ":" || lookahead(2).lexeme == ","
+                || lookahead(2).lexeme == "]")
+            && consume("[")) {
             while (!at("]") && !at_end()) {
                 auto parameter = take_name(true);
                 if (!parameter.has_value()) {
@@ -725,17 +727,7 @@ private:
                 const auto member_start = current();
                 bool method_declaration = lookahead(1).lexeme == "(";
                 if (lookahead(1).lexeme == "[") {
-                    std::size_t cursor = position_ + 1;
-                    std::size_t depth = 0;
-                    for (; cursor < tokens_.size(); ++cursor) {
-                        if (tokens_[cursor].lexeme == "[")
-                            ++depth;
-                        else if (tokens_[cursor].lexeme == "]" && --depth == 0) {
-                            ++cursor;
-                            break;
-                        }
-                    }
-                    method_declaration = cursor < tokens_.size() && tokens_[cursor].lexeme == "(";
+                    method_declaration = followed_by_call(position_ + 1, "[", "]");
                 }
                 if (method_declaration) {
                     auto member_name = take_name(true);
@@ -2064,6 +2056,19 @@ private:
         return expression;
     }
 
+    [[nodiscard]] bool followed_by_call(
+        std::size_t start, std::string_view open, std::string_view close) const
+    {
+        std::size_t depth = 0;
+        for (auto i = start; i + 1 < tokens_.size(); ++i) {
+            if (tokens_[i].lexeme == open)
+                ++depth;
+            else if (tokens_[i].lexeme == close && --depth == 0)
+                return tokens_[i + 1].lexeme == "(";
+        }
+        return false;
+    }
+
     ExprPtr parse_primary()
     {
         if (at("c") && lookahead(1).kind == TokenKind::String
@@ -2193,6 +2198,20 @@ private:
             ++position_;
             expression->span = span_from(start);
             return expression;
+        }
+        if (at("(") && followed_by_call(position_, "(", ")")) {
+            const auto saved = position_;
+            const auto errors = diagnostics_.size();
+            if (auto type = parse_type(); type && at("(")
+                && (type->kind == TypeExpr::Kind::Tuple || type->kind == TypeExpr::Kind::Pointer)) {
+                auto expression = std::make_shared<Expr>();
+                expression->kind = Expr::Kind::TypeConstructor;
+                expression->span = type->span;
+                expression->type_expression = std::move(*type);
+                return expression;
+            }
+            diagnostics_.rollback(errors);
+            position_ = saved;
         }
         if (consume("(")) {
             const auto start = tokens_[position_ - 1];

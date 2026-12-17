@@ -714,6 +714,7 @@ primary          ::= int_lit
                    | nil_lit
                    | string_lit
                    | slice_conversion
+                   | underlying_conversion
                    | qualified_name [ "[" type_arg_list "]" ]
                    | c_string_literal
                    | struct_literal
@@ -730,10 +731,17 @@ contextual_struct_literal ::= "{" [ field_init { "," field_init } [ "," ] ] "}"
 tuple_literal    ::= "()" | "(" expression "," [ expression { "," expression } [ "," ] ] ")"
 array_literal    ::= ( array_type | inferred_array_type )
                      "{" [ expression { "," expression } [ "," ] ] "}"
+underlying_conversion ::= ( array_type | slice_type | tuple_type | "(" pointer_type ")" ) "(" expression ")"
 slice_conversion ::= "[" "]" [ "const" ] type_expr "(" expression "," expression ")"
 field_init       ::= identifier ":" expression
 resume_expr      ::= "resume" "(" [ expression ] ")"
 ```
+
+Named conversion targets use ordinary call syntax. Parenthesize a pointer
+target as in `(*i32)(value)` to distinguish conversion from dereferencing
+a call result. A single argument to a slice type recovers an underlying
+slice. Two arguments supply a pointer and length.
+
 
 A slice suffix uses `..` as a separator, not a standalone range operator.
 An omitted start is normalized to zero; an omitted end uses the length of the

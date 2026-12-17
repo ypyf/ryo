@@ -1,0 +1,7 @@
+type E enum { B, }
+type A E;
+func invalid(a: A) E { return a; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "type mismatch"

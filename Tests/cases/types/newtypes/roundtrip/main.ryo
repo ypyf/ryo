@@ -1,0 +1,59 @@
+import "std/testing";
+
+type Data struct { n: i32 }
+type Event enum { Empty, Number(i32), }
+type Record Data;
+type Message Event;
+type Bytes [2]u8;
+type View []u8;
+type Ref *i32;
+type Pair (i32, bool);
+type Id i32;
+type Key Id;
+
+func unwrap(m: Message) Event { return Event(m); }
+
+test "enum preserves tag and payload" {
+    switch unwrap(Message(Event.Number(42))) {
+    case Event.Number(n): testing.expect_eq(42, n);
+    case Event.Empty: panic();
+    }
+    switch unwrap(Message(Event.Empty)) {
+    case Event.Empty: testing.expect(true);
+    case Event.Number(_): panic();
+    }
+}
+
+test "aggregate and nested conversions" {
+    r := Record(Data{n: 42});
+    testing.expect_eq(42, Data(r).n);
+    b := Bytes([2]u8{7, 8});
+    a := [2]u8(b);
+    testing.expect_eq(u8(8), a[1]);
+    v := View(a[..]);
+    s := []u8(v);
+    testing.expect(s.ptr == &a[0]);
+    testing.expect_eq(2, s.len);
+    pair := Pair((i32(42), true));
+    p := (i32, bool)(pair);
+    testing.expect(p[1]);
+    n := i32(42);
+    ref := Ref(&n);
+    ptr := (*i32)(ref);
+    testing.expect(ptr == &n);
+    key := Key(Id(n));
+    testing.expect_eq(n, i32(Id(key)));
+}
+
+type Box[T] struct { value: T }
+type Wrapped[T] Box[T];
+type TupleView ([]u8, bool);
+test "generic and composite targets" {
+    w := Wrapped[i32](Box[i32]{value: 7});
+    b := Box[i32](w);
+    testing.expect_eq(7, b.value);
+    a := [2]u8{1,2};
+    t := TupleView((a[..], true));
+    tuple := ([]u8, bool)(t);
+    testing.expect(tuple[1]);
+}

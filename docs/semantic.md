@@ -1204,9 +1204,23 @@ materialization rules for untyped constants. The result has the distinct named
 type `Name`; sharing a representation does not permit implicit assignment
 between `Name` and `Underlying`.
 
-For primitive-backed newtypes, an explicit conversion through the underlying
-primitive type exposes the represented value, as in `i32(user_id)`. This does
-not permit implicit conversion at assignments, arguments, or returns.
+For `type A T;`, `A(t)` wraps a value of type `T` and `T(a)` recovers
+the immediate underlying value of an `A`. Both operations preserve the
+representation and require no runtime wrapping or unwrapping. This applies
+to primitives, structures, enums (including their tag and payload), arrays,
+slices, pointers, tuples and other newtypes. Nested newtypes unwrap one
+layer at a time. Neither direction is implicit in assignments, arguments
+or returns.
+
+```ryo
+type E enum { B, Number(i32), }
+type A E;
+
+func example() E {
+    a := A(E.B);
+    return E(a);
+}
+```
 
 ```ryo
 type ByteView []const u8;
@@ -1214,7 +1228,7 @@ type ByteView []const u8;
 text := ByteView("hello");
 var bytes: []const u8 = "hello";
 other := ByteView(bytes);
-var explicit ByteView = ByteView("hello");
+raw := []const u8(text);
 // var invalid ByteView = "hello"; // no implicit conversion to ByteView
 ```
 

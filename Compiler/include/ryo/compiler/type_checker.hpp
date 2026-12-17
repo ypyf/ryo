@@ -487,7 +487,7 @@ private:
     [[nodiscard]] bool is_location(const Expr &expression) const;
     [[nodiscard]] bool is_read_only(const Expr &expression) const;
     [[nodiscard]] const TypeRef *lookup_conversion_type(
-        const Expr &callee, std::size_t file_index) const;
+        const Expr &call, std::size_t file_index) const;
     [[nodiscard]] const SelectorResolution &resolve_selector(
         const Expr &expression, std::size_t file_index) const;
     [[nodiscard]] const TypeDecl *declaration_for(const HIRType &type) const;
@@ -508,6 +508,7 @@ private:
     std::optional<HIRType> infer_binary(ScalarOperator operation, const Expr &left_expression,
         const Expr &right_expression, SourceSpan span, bool assignment = false);
     std::optional<HIRType> infer_call(const Expr &expression, const HIRType *expected);
+    std::optional<HIRType> check_conversion(const Expr &call, const HIRType &target);
     std::optional<HIRType> infer_type_constructor_call(const Expr &call, const Expr &constructor);
     std::optional<HIRType> check_effect_operation_call(const Expr &expression,
         const EffectRef &effect, std::string_view operation_name,
