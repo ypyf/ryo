@@ -3410,8 +3410,11 @@ private:
         }
         if (source.kind == Expr::Kind::Call && !source.children.empty()
             && source.children.front()->kind == Expr::Kind::TypeConstructor) {
-            typed.kind = HIRExpressionKind::SliceConstruct;
-            if (children.size() == 2) {
+            if (children.size() == 1) {
+                typed.kind = HIRExpressionKind::Convert;
+                typed.operand = children.front();
+            } else if (children.size() == 2) {
+                typed.kind = HIRExpressionKind::SliceConstruct;
                 typed.left = children[0];
                 typed.right = children[1];
             }

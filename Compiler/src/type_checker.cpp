@@ -6706,11 +6706,11 @@ private:
             return;
         }
         if (const auto *conversion
-            = checker_.lookup_conversion_type(callee, checker_.current_file_)) {
-            solver_.equate(result,
-                from_type(
-                    checker_.builtin_type(conversion->declaration, conversion->declaration->name)),
-                origin(expression.span));
+            = checker_.lookup_conversion_type(expression, checker_.current_file_)) {
+            auto target
+                = checker_.builtin_type(conversion->declaration, conversion->declaration->name);
+            target.arguments = checker_.generic_arguments_of(callee_syntax.generic_arguments);
+            solver_.equate(result, from_type(target), origin(expression.span));
             return;
         }
         if (callee.kind == Expr::Kind::Name && callee.value == "panic") {
@@ -8353,13 +8353,19 @@ bool TypeChecker::is_read_only(const Expr &expression) const
 }
 
 [[nodiscard]] const TypeChecker::TypeRef *TypeChecker::lookup_conversion_type(
-    const Expr &callee, std::size_t file) const
+    const Expr &call, std::size_t file) const
 {
+    const auto &callee = call.children.front()->reference();
     const auto *reference = lookup_type(callee, file);
     if (!reference)
         return nullptr;
     const auto kind = reference->declaration->kind;
-    return kind == TypeDecl::Kind::Alias || kind == TypeDecl::Kind::NewType ? reference : nullptr;
+    if (kind == TypeDecl::Kind::Alias || kind == TypeDecl::Kind::NewType)
+        return reference;
+    return call.children.size() == 2
+            && (kind == TypeDecl::Kind::Struct || kind == TypeDecl::Kind::Enum)
+        ? reference
+        : nullptr;
 }
 
 const TypeChecker::SelectorResolution &TypeChecker::resolve_selector(
@@ -9491,6 +9497,42 @@ std::optional<HIRType> TypeChecker::infer_binary(ScalarOperator operation,
     return std::nullopt;
 }
 
+std::optional<HIRType> TypeChecker::check_conversion(const Expr &call, const HIRType &target)
+{
+    const auto newtype_underlying = [&](const HIRType &type) -> std::optional<HIRType> {
+        const auto resolved = resolve_alias(type);
+        const auto *declaration = declaration_for(resolved);
+        if (declaration == nullptr || declaration->kind != TypeDecl::Kind::NewType
+            || !declaration->underlying.has_value())
+            return std::nullopt;
+        const auto underlying = facts_.checked_type_expressions.find(&*declaration->underlying);
+        if (underlying == facts_.checked_type_expressions.end())
+            return std::nullopt;
+        return type_table_.records[TypeSubstitution(
+            type_table_, symbols_.parameters.at(declaration), resolved.arguments)
+                .apply(underlying->second)];
+    };
+    if (call.children.size() != 2) {
+        report(current_file_, "type conversion requires one argument", call.span);
+        return std::nullopt;
+    }
+    const auto underlying = newtype_underlying(target);
+    const auto actual = infer_expression(*call.children[1], underlying ? &*underlying : nullptr);
+    if (!actual || actual->kind == HIRType::Kind::Never || same_type(*actual, target))
+        return target;
+    if ((is_numeric_type(*actual) && is_numeric_type(target))
+        || (is_scalar_value(*actual, bool_type_) && is_integer_type(target)))
+        return target;
+    if (underlying
+        && type_table_.implicitly_convertible(
+            type_table_.intern(*actual), type_table_.intern(*underlying)))
+        return target;
+    if (const auto source = newtype_underlying(*actual); source && same_type(*source, target))
+        return target;
+    report(current_file_, "incompatible explicit conversion", call.span);
+    return std::nullopt;
+}
+
 std::optional<HIRType> TypeChecker::infer_type_constructor_call(
     const Expr &call, const Expr &constructor)
 {
@@ -9499,6 +9541,8 @@ std::optional<HIRType> TypeChecker::infer_type_constructor_call(
         return std::nullopt;
     }
     auto target = type_of(*constructor.type_expression);
+    if (call.children.size() == 2)
+        return check_conversion(call, target);
     if (target.kind != HIRType::Kind::Slice || target.arguments.size() != 1) {
         report(current_file_, "unsupported type constructor", call.span);
         return std::nullopt;
@@ -9802,56 +9846,15 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
         return std::nullopt;
     }
 
-    if (const auto *type_declaration = lookup_conversion_type(callee, current_file_)) {
+    if (const auto *type_declaration = lookup_conversion_type(expression, current_file_)) {
         facts_.resolved_expressions[&callee].type = type_declaration->declaration;
         auto target
             = builtin_type(type_declaration->declaration, type_declaration->declaration->name);
+        target.arguments = generic_arguments_of(callee_syntax.generic_arguments);
         validate_type(target, current_file_,
             current_function_ == nullptr ? std::vector<std::string> { }
                                          : function_type_parameter_names(*current_function_));
-        const auto newtype_underlying = [&](const HIRType &type) -> std::optional<HIRType> {
-            const auto *declaration = declaration_for(resolve_alias(type));
-            if (declaration == nullptr || declaration->kind != TypeDecl::Kind::NewType
-                || !declaration->underlying.has_value())
-                return std::nullopt;
-            const auto underlying = facts_.checked_type_expressions.find(&*declaration->underlying);
-            if (underlying == facts_.checked_type_expressions.end())
-                return std::nullopt;
-            return type_table_.records[TypeSubstitution(
-                type_table_, symbols_.parameters.at(declaration), type.arguments)
-                    .apply(underlying->second)];
-        };
-        const auto target_underlying = newtype_underlying(target);
-        if (arguments.size() != 1) {
-            report(current_file_, "scalar conversion requires one argument");
-        } else {
-            const auto actual = infer_expression(
-                *arguments.front(), target_underlying.has_value() ? &*target_underlying : nullptr);
-            const auto explicit_scalar_conversion
-                = [&](const HIRType &source, const HIRType &destination) {
-                      if (is_numeric_type(source) && is_numeric_type(destination))
-                          return true;
-                      // Booleans have a distinct type domain and never participate in
-                      // implicit numeric conversions. An explicit conversion materializes
-                      // false as zero and true as one.
-                      return is_scalar_value(source, bool_type_) && is_integer_type(destination);
-                  };
-            if (actual.has_value() && actual->kind != HIRType::Kind::Never
-                && !explicit_scalar_conversion(*actual, target)
-                && scalar_family(*actual) != scalar_family(target)
-                && !(target_underlying.has_value()
-                    && type_table_.implicitly_convertible(
-                        type_table_.intern(*actual), type_table_.intern(*target_underlying)))
-                && !([&] {
-                       const auto actual_underlying = newtype_underlying(*actual);
-                       return actual_underlying.has_value()
-                           && type_table_.implicitly_convertible(
-                               type_table_.intern(*actual_underlying), type_table_.intern(target));
-                   })()) {
-                report(current_file_, "scalar conversion requires compatible primitive types");
-            }
-        }
-        return target;
+        return check_conversion(expression, target);
     }
     const auto check_instance_call
         = [&](const HIRType &interface, const HIRType &target) -> std::optional<HIRType> {
