@@ -11,8 +11,8 @@
 
 <p align="center">
   <a href="#features">Features</a> ·
-  <a href="#a-different-way-to-control-computation">Why Ryo</a> ·
-  <a href="#a-taste-of-ryo">Examples</a> ·
+  <a href="#formatting-through-an-effect-handler">Why Ryo</a> ·
+  <a href="#formatting-through-an-effect-handler">Examples</a> ·
   <a href="#get-started">Get Started</a> ·
   <a href="#documentation">Documentation</a>
 </p>
@@ -21,119 +21,86 @@
 
 ## Features
 
-- **Algebraic Effects**
-- **Static Effect Checking**
-- **Explicit Memory Management**
-- **Continuations without Heap Allocation**
-- **Const Generics & Static Interfaces**
-- **Algebraic Data Types & Pattern Matching**
-- **Lexical Scope Cleanup**
-- **Native Compilation**
+- **Algebraic effects** let computations declare what they need while callers
+  choose how those operations are handled, with requirements checked statically.
+- **Typed errors and resumable control** let handlers recover, inspect a
+  suspended computation, or abandon the work that follows a failure.
+- **Explicit memory management** keeps allocation policy visible and cleanup
+  tied to lexical scope with `defer`.
+- **Compile-time generics, static interfaces, and algebraic data types** make
+  reusable abstractions and exhaustive pattern matching available to native code.
+- **Native compilation and C interoperability** bring these abstractions to
+  systems programming.
 
-Ryo is experimental and under active development. See [Implementation Status](docs/implementation-status.md) for what is implemented and what still needs verification.
+## Formatting through an effect handler
 
-## A taste of the language
-
-A small Ryo program:
+Formatting combines a compile-time parsed format string, static interface
+dispatch, and a writer selected at the call site:
 
 ```ryo
-import "std/testing";
+import "std/fmt";
+import "std/io";
 
 type Point struct {
-    x: f64,
-    y: f64,
+    x: i32,
+    y: i32,
 }
 
-func squared_distance(p: Point) f64 {
-    return p.x * p.x + p.y * p.y;
-}
-
-test "distance from origin" {
-    origin := Point{x: 0, y: 0};
-    point := Point{x: 3.0, y: 4.0};
-
-    testing.expect_eq(0, squared_distance(origin));
-    testing.expect_eq(25.0, squared_distance(point));
-}
-```
-
-## A different way to control computation
-
-An account deletion can ask for authorization without knowing how the decision
-is made:
-
-```ryo
-type Authorization effect {
-    allow(action: []const u8) bool;
-}
-
-func delete_account() bool uses [Authorization] {
-    if Authorization.allow("delete account") {
-        print("account deleted");
-        return true;
-    }
-
-    print("request rejected");
-    return false;
-}
-```
-
-A normal `func` handler supplies the decision and automatically resumes the
-computation:
-
-```ryo
-type Admin struct {}
-
-effect Authorization for Admin {
-    func allow(self: Admin, action: []const u8) bool {
-        return true;
+instance fmt.Display for Point {
+    func write(self: Self) {
+        fmt.format("({}, {})", self.x, self.y);
     }
 }
-```
 
-A `control` handler can stop at the authorization point, so the deletion code
-never runs:
-
-```ryo
-type LockedDown struct {}
-
-effect Authorization for LockedDown {
-    control allow(self: LockedDown, action: []const u8) {
-        return false;
-    }
-}
-```
-
-Or it can resume the computation, then inspect the result:
-
-```ryo
-type AuditedAdmin struct {}
-
-effect Authorization for AuditedAdmin {
-    control allow(self: AuditedAdmin, action: []const u8) {
-        result := resume(true);
-        if result {
-            print(action);
-        }
-        return result;
-    }
-}
-```
-
-The same function runs under each policy:
-
-```ryo
 func main() {
-    delete_account() |> Admin{};
-    delete_account() |> LockedDown{};
-    delete_account() |> AuditedAdmin{};
+    var storage: [32]u8;
+    var out = io.FixedBuffer.new(storage[..]);
+    fmt.format("position: {}\n", Point{x: 3, y: 4}) |> &out catch _ => ();
+    print(out.written());
 }
 ```
 
-`func` handlers automatically resume with the operation result. `control`
-handlers decide whether to resume and can run code before or after the
-suspended computation. A handler is an ordinary value applied to a computation
-with `|>`; handler scope follows the pipeline nesting.
+The format string is checked and parsed at compile time. `fmt.format` writes
+through the `io.Writer` effect, so the caller chooses the destination by
+providing a handler. Here the program formats a value into fixed storage and
+prints the resulting slice. See [Formatting](docs/standard-library.md#stdfmt).
+
+## Typed errors can cross effect handlers
+
+The writer does not choose a failure policy. `FixedBuffer` raises a typed
+error when full, and the caller turns that failure into a status while the
+unfinished computation is abandoned:
+
+```ryo
+import "std/effects";
+import "std/io";
+
+type WriteStatus enum {
+    Complete,
+    Failed(io.BufferError),
+}
+
+func write_message() WriteStatus uses [io.Writer] {
+    io.Writer.write_all("hello");
+    io.Writer.write_all("!");
+    return WriteStatus.Complete;
+}
+
+func main() {
+    var storage: [5]u8;
+    var buffer = io.FixedBuffer.new(storage[..]);
+    status := write_message() |> &buffer catch {
+        effects.Failure[io.BufferError].raise(err) => WriteStatus.Failed(err)
+    };
+}
+```
+
+The first write fills the buffer. The second raises `Failure[io.BufferError]`,
+so `catch` produces `Failed(err)` and the function never reaches
+`Complete`. A `control` handler can decide whether to resume and can run code
+before or after the suspended computation. Effect rows have no runtime
+representation, and handled operations lower to direct calls and control flow.
+See [Effect System](docs/effect-system.md).
 
 ## Memory Allocation is an effect, too
 
@@ -192,65 +159,83 @@ Pending calls execute in last-in, first-out order when their scopes exit.
 
 See [Defer](docs/defer.md).
 
-## Generics, enums, and pattern matching
+## Compile-time computation
 
-Ryo's generic system allows compile-time values to participate in types.
+Ryo generics work with types, compile-time values, and argument packs. They can
+describe data shapes, generate scalar calls from a pack, or make decisions by
+inspecting a type.
 
-For example, array length can be part of a generic function's signature:
+An array's length can be part of a function's type and known without counting
+at runtime:
 
 ```ryo
-import "std/testing";
-
-func length[T, N: usize](items: [N]T) usize {
+func element_count[T, N: usize](items: [N]T) usize {
     return N;
 }
-
-test "array lengths are part of their types" {
-    values := [_]i64{10, 20, 30};
-    testing.expect_eq(3, length(values));
-}
 ```
 
-`length` works for any element type and any array length. The length is known from the array's type; no runtime counting is needed.
-
-Generic constants extend this to recursive compile-time computation:
+Compile-time values can also include fixed byte arrays, so a string literal's
+contents and length can participate in a generic constant application:
 
 ```ryo
-const fibonacci[n: i32]: i32 = {
-    if n <= 1 { return n; }
-    return fibonacci[n - 1] + fibonacci[n - 2];
+const byte_length(N: usize, text: [N]u8): usize = N;
+const greeting_size = byte_length("hello"); // 5
+```
+
+Parameter packs let a function process any number of arguments while each
+argument remains an ordinary value:
+
+```ryo
+func sum(args: ...i32) i32 {
+    var result: i32 = 0;
+    ...args |item| { result += item; }
+    return result;
+}
+
+// sum(4, 8, 15) produces 27
+```
+
+A type pack can drive compile-time computation across a set of types:
+
+```ryo
+const total_size(...T): usize = {
+    var result: usize = 0;
+    ...T |Item| { result += sizeof(Item); }
+    return result;
 };
 
-const fib = fibonacci[10]; // 55, evaluated at compile time
+const header_size = total_size(u8, u16, u32); // 7 bytes
 ```
 
-Each application evaluates the body with concrete generic arguments. Results
-are cached for repeated applications, and no runtime function is generated.
-See [Generic Constants](docs/generic-constants.md).
-
-Ryo's enums are algebraic data types. `switch` matches their variants and
-must cover every case:
+Generic constants can also match and decompose types. This one recognizes
+fixed arrays and extracts both their length and element type:
 
 ```ryo
-type Rectangle struct {
-    width: i64,
-    height: i64,
-}
-
-type Shape enum {
-    Circle(i64),
-    Rectangle(Rectangle),
-}
-
-func measure(shape: Shape) i64 {
-    switch shape {
-    case Shape.Circle(radius):
-        return radius * radius;
-    case Shape.Rectangle(rect):
-        return rect.width * rect.height;
+const storage_bytes(T): usize = {
+    if T is [N]U {
+        return N * sizeof(U);
     }
-}
+    return sizeof(T);
+};
+
+const packet_size = storage_bytes([16]u8); // 16 bytes
 ```
+
+Tuple patterns can recursively inspect aggregate shape in the same way:
+
+```ryo
+const tuple_arity(T): usize = {
+    if T is () { return 0; }
+    if T is (Head, ...Tail) { return 1 + tuple_arity(Tail); }
+    compile_error("expected a tuple");
+};
+
+const coordinates = tuple_arity((f32, f32, f32)); // 3
+```
+
+These generic constant applications are evaluated at compile time and produce
+no runtime function. See [Generics](docs/generic-constants.md) and
+[Type Predicates](docs/semantic.md#compile-time-type-predicates).
 
 ## Get started
 
@@ -346,13 +331,9 @@ The language is specified in focused documents:
 
 ## Project status
 
-Ryo is experimental software under active development.
-
-The repository contains a working compiler, standard library, runtime integration, and test suite. However, implementation of a language feature does not automatically mean every aspect of its specification has been fully verified.
-
-Some areas of the design are still being implemented or validated. In particular, see the implementation-status document for the current limitations around effect abandonment, continuation verification, pointer provenance, and unsafe checking.
-
-Please treat the specifications as the design contract and the implementation-status document as the source of truth for current compiler coverage.
+Ryo is experimental and under active development. The specifications describe
+the language design, while [Implementation Status](docs/implementation-status.md)
+tracks compiler coverage and current limitations.
 
 ## Contributing
 
