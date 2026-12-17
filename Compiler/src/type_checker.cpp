@@ -4745,6 +4745,19 @@ void TypeChecker::refresh_expression_syntax(const Expr &expression)
         refresh_expression_syntax(*child);
     if (expression.handler)
         refresh_expression_syntax(*expression.handler);
+    for (const auto &clause : expression.catch_clauses) {
+        if (!clause)
+            continue;
+        if (clause->operation)
+            refresh_expression_syntax(*clause->operation);
+        if (clause->value)
+            refresh_expression_syntax(*clause->value);
+        if (clause->body && block_can_fall_through(*clause->body) && !clause->body->empty()) {
+            const auto &last = *clause->body->back();
+            if (last.kind == Stmt::Kind::Expression && last.expression)
+                refresh_expression_syntax(*last.expression);
+        }
+    }
 }
 
 std::optional<HIRType> TypeChecker::check_variable(const VarDecl &declaration)
