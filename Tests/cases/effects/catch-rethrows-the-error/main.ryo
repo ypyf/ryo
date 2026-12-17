@@ -1,0 +1,18 @@
+import "std/testing";
+import {Failure} from "std/effects";
+
+func fail() uses [Failure[i32]] {
+    Failure[i32].raise(7);
+}
+
+func rethrow() uses [Failure[i32]] {
+    fail() catch {
+        Failure[i32].raise(err) => Failure[i32].raise(err)
+    };
+}
+
+test "a catch clause can rethrow its error" {
+    rethrow() catch {
+        Failure[i32].raise(err) => testing.expect_eq(7, err)
+    };
+}
