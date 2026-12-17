@@ -1,0 +1,17 @@
+import "std/io";
+import { Display, print } from "std/fmt";
+
+type A i32;
+
+instance Display for A {
+    func write(self: A) uses [io.Writer] {
+        Display.write(i32(self));
+    }
+}
+
+test "delegate Display to i32" {
+    print("value={}", A(-42));
+}
+
+// RUN: test
+// STDOUT-CONTAINS: "value=-42"

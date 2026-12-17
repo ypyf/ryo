@@ -1,0 +1,6 @@
+type Show interface { show(self); }
+test { Show.show(); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "interface method requires a first argument"

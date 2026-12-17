@@ -379,6 +379,12 @@ is the same call with an owner inferred from the receiver. The checker gathers
 all matching Type-owned methods and available Interface-instance methods. All
 owners have equal priority.
 
+For an interface `I`, `I.method(args)` infers the instance target `T` from
+the type of the first argument after argument expansion. The call then follows
+the rules for `I(T).method(args)`, including ordinary argument and constraint
+checking. The first argument is passed once. If no argument is supplied or its
+type cannot be inferred, use the explicit instance form.
+
 The implicit owner call has three outcomes:
 
 1. One matching owner selects that method.

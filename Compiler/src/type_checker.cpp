@@ -5670,12 +5670,8 @@ public:
                     const auto instantiate
                         = [&](const HIRType &type) { return from_type(type, parameters); };
                     const std::size_t parameter_offset = method.receiver_form ? 1 : 0;
-                    std::vector<const Expr *> sources;
-                    sources.reserve(method.actuals.size());
-                    for (std::size_t index = 0; index < method.actuals.size(); ++index)
-                        sources.emplace_back(call->children[index + 1].get());
-                    match_call_parameters(signature.parameters, method.actuals, sources, parameters,
-                        parameter_offset);
+                    match_call_parameters(signature.parameters, method.actuals, method.sources,
+                        parameters, parameter_offset);
                     for (std::size_t index = 0; index < signature.generic_parameters.size();
                         ++index)
                         method.arguments[index]
@@ -6738,6 +6734,7 @@ private:
                     MethodCall { .callee = &callee,
                         .call_syntax = &callee_syntax,
                         .actuals = std::move(actuals),
+                        .sources = std::move(actual_sources),
                         .result = result,
                         .explicit_target = owner->second,
                         .explicit_interface = owner->first });
@@ -6803,6 +6800,23 @@ private:
                     collect_variant(expression, resolved, *explicit_arguments, actuals, result);
                     return;
                 }
+                if (found->declaration->kind == TypeDecl::Kind::Interface) {
+                    if (!actuals.empty()) {
+                        auto interface = checker_.builtin_type(
+                            found->declaration, found->declaration->name);
+                        interface.arguments = checker_.generic_arguments_of(*explicit_arguments);
+                        MethodCall method;
+                        method.callee = &callee;
+                        method.call_syntax = &callee_syntax;
+                        method.base = actuals.front();
+                        method.actuals = std::move(actuals);
+                        method.sources = std::move(actual_sources);
+                        method.result = result;
+                        method.explicit_interface = std::move(interface);
+                        methods_.emplace(&expression, std::move(method));
+                    }
+                    return;
+                }
                 const auto method = checker_.methods_.find(
                     { checker_.symbols_.id(found->declaration), callee.value });
                 if (method != checker_.methods_.end()) {
@@ -6813,6 +6827,7 @@ private:
                         MethodCall { .callee = &callee,
                             .call_syntax = &callee_syntax,
                             .actuals = std::move(actuals),
+                            .sources = std::move(actual_sources),
                             .result = result,
                             .explicit_target = std::move(owner_type) });
                     return;
@@ -6826,6 +6841,7 @@ private:
                     .call_syntax = &callee_syntax,
                     .base = collect(base_syntax),
                     .actuals = std::move(actuals),
+                    .sources = std::move(actual_sources),
                     .result = result,
                     .receiver_form = true });
         } else if (callee.kind != Expr::Kind::Name) {
@@ -6982,6 +6998,7 @@ private:
         const Expr *call_syntax = nullptr;
         TypeId base = 0;
         std::vector<TypeId> actuals;
+        std::vector<const Expr *> sources;
         TypeId result = 0;
         bool receiver_form = false;
         std::optional<HIRType> explicit_target;
@@ -9836,17 +9853,21 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
         }
         return target;
     }
+    const auto check_instance_call
+        = [&](const HIRType &interface, const HIRType &target) -> std::optional<HIRType> {
+        const auto candidates = method_candidates(target, callee.value, interface);
+        if (candidates.size() != 1) {
+            report(current_file_,
+                candidates.empty() ? "interface instance method does not exist"
+                                   : "ambiguous method owner",
+                callee.span);
+            return std::nullopt;
+        }
+        return check_method_call(expression, callee, candidates.front(), arguments);
+    };
     if (callee.kind == Expr::Kind::Selector && !callee.children.empty()) {
         if (const auto owner = explicit_instance(*callee.children.front())) {
-            const auto candidates = method_candidates(owner->second, callee.value, owner->first);
-            if (candidates.size() != 1) {
-                report(current_file_,
-                    candidates.empty() ? "interface instance method does not exist"
-                                       : "ambiguous method owner",
-                    callee.span);
-                return std::nullopt;
-            }
-            return check_method_call(expression, callee, candidates.front(), arguments);
+            return check_instance_call(owner->first, owner->second);
         }
     }
     if (callee.kind == Expr::Kind::Selector) {
@@ -9859,11 +9880,10 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
             return check_effect_operation_call(
                 expression, *effect, callee.value, base_syntax.generic_arguments, arguments);
         }
-        const auto enum_arguments = generic_arguments_of(base_syntax.generic_arguments);
         const auto make_owner = [&] {
             const auto *declaration = resolved.owner_type->declaration;
             auto type = builtin_type(declaration, declaration->name);
-            type.arguments = enum_arguments;
+            type.arguments = generic_arguments_of(base_syntax.generic_arguments);
             return type;
         };
         if (resolved.enum_type) {
@@ -9907,6 +9927,29 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
             }
             auto owner_type = make_owner();
             owner_type.span = base.span;
+            if (owner->declaration->kind == TypeDecl::Kind::Interface) {
+                validate_type(owner_type, current_file_, { }, true);
+                const auto components = expand_call_arguments(expression, arguments);
+                if (components.empty()) {
+                    report(current_file_,
+                        "interface method requires a first argument to infer the instance",
+                        callee.span);
+                    return std::nullopt;
+                }
+                const auto &first = components.front();
+                auto target = first.type;
+                if (!target) {
+                    const auto solved = solved_expression_types_.find(first.expression);
+                    if (solved != solved_expression_types_.end())
+                        target = type_table_.records[solved->second];
+                }
+                if (!target) {
+                    report(current_file_, "cannot infer interface instance from first argument",
+                        first.expression->span);
+                    return std::nullopt;
+                }
+                return check_instance_call(owner_type, *target);
+            }
             validate_type(owner_type, current_file_,
                 current_function_ == nullptr ? std::vector<std::string> { }
                                              : function_type_parameter_names(*current_function_));
