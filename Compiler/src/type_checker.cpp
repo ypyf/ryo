@@ -4821,6 +4821,35 @@ std::optional<HIRType> TypeChecker::check_variable(const VarDecl &declaration)
     }
     if (declared.has_value() && bool(current_function_->owner_target()))
         declared = bind_self(*declared, type_of(*current_function_->owner_target()));
+    if (declared && declared->kind == HIRType::Kind::Named
+        && current_function_ != &global_initializer_) {
+        const auto *target = declaration_for(resolve_alias(*declared));
+        if (target && target->kind == TypeDecl::Kind::Interface) {
+            const auto checkpoint = diagnostics_.checkpoint();
+            validate_type(
+                *declared, current_file_, function_type_parameter_names(*current_function_), true);
+            if (!expression) {
+                report(current_file_, "local interface constraint requires an initializer",
+                    declared_type->span);
+                return std::nullopt;
+            }
+            auto inferred = infer_expression(*expression);
+            if (!inferred || diagnostics_.changed_since(checkpoint))
+                return std::nullopt;
+            std::set<std::pair<TypeId, TypeId>> active;
+            if (!has_interface(*inferred, *declared, active)) {
+                report(current_file_,
+                    std::format("type `{}` does not satisfy interface constraint `{}`",
+                        type_table_.display(type_table_.intern(*inferred)),
+                        type_table_.display(type_table_.intern(*declared))),
+                    expression->span);
+                return std::nullopt;
+            }
+            facts_.checked_type_expressions.insert_or_assign(
+                &*declared_type, type_table_.intern(*inferred));
+            return inferred;
+        }
+    }
     if (declared.has_value() && declared_type.has_value()
         && !(declared_type->kind == TypeExpr::Kind::Array && declared_type->omitted_array_length))
         facts_.checked_type_expressions.insert_or_assign(

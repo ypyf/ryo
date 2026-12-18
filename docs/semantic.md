@@ -790,6 +790,13 @@ result type depends on the value. The call must provide `foo[7](&x)`. By
 contrast, `func first[N: usize, T](xs: [N]T) T` can infer both parameters from
 an argument of type `[3]i32`, producing `N = 3` and `T = i32`.
 
+A local `var x: I = expr` whose complete annotation resolves to an interface
+or constraint alias requires an initializer. Infer its type as for `var x = expr`,
+then check that the inferred type satisfies `I` at the declaration. The variable
+retains that type for member access and subsequent assignments. This introduces
+no type parameter, boxing, or dynamic dispatch. This rule excludes globals,
+constants, and nested annotations.
+
 A direct function parameter annotation that resolves to an interface or constraint
 alias introduces a fresh, inferred type parameter with that constraint.
 `func render(value: Drawable)` is equivalent to

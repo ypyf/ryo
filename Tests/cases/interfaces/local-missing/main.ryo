@@ -1,0 +1,7 @@
+import "std/fmt";
+type Missing struct {}
+test "missing instance" { var x: fmt.Display = Missing{}; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "does not satisfy"

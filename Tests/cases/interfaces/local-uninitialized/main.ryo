@@ -1,0 +1,6 @@
+import "std/fmt";
+test "constraint requires an initializer" { var x: fmt.Display; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "requires an initializer"
