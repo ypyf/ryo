@@ -127,12 +127,17 @@ for the implemented boundary and its supported shim paths.
 
 ## Runtime and Output
 
-- The distributed runtime source implements `ryo_alloc`, `ryo_release`,
+- The runtime implements `ryo_alloc`, `ryo_release`,
   `ryo_panic_abort`, `ryo_write_stdout`, wall-clock time, and the floating-point
   print formatters. HeapAlloc calls allocation and release through ordinary
   private external declarations. Print and panic lowering use their specified
   compiler-runtime entry points.
-- For executable builds, the compiler compiles the runtime source with the target Clang driver and links the resulting object with the Ryo object.
+- macOS builds install AArch64 and x86-64 runtime archives with a macOS 15
+  deployment minimum. Pure Ryo executable builds on macOS use Apple's linker
+  through `xcrun`; C sources and custom native configurations use Clang.
+  Other hosts retain source-based runtime builds. See
+  [Toolchain support](toolchain.md) for validation boundaries and
+  [Runtime](runtime.md#build-and-link) for the distribution contract.
 - `ryo compile` writes generated artifacts below `target/<triple>/O<level>/` in the invocation's current directory by default. `--target-dir=<path>` selects a different artifact root, and an explicit output path still controls the requested object or executable path.
 - Executable output uses the package name below the selected target artifact root by default and accepts an explicit `-o` path.
 

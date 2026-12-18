@@ -1,0 +1,75 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            architecture: arm64
+          - runner: macos-15-intel
+            architecture: x86_64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          brew install llvm gmp
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+
+      - name: Configure
+        env:
+          LLVM_DIR: ${{ matrix.architecture == 'arm64' && '/opt/homebrew/opt/llvm/lib/cmake/llvm' || '/usr/local/opt/llvm/lib/cmake/llvm' }}
+        run: >-
+          cmake -S . -B build/Release -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DLLVM_DIR="$LLVM_DIR"
+
+      - name: Build and test
+        run: |
+          cmake --build build/Release --parallel
+          ctest --test-dir build/Release --output-on-failure --parallel 2
+
+      - name: Install package
+        run: |
+          cmake --install build/Release --prefix package/ryo-${GITHUB_REF_NAME}-macos-${{ matrix.architecture }}
+          tar -C package -czf "ryo-${GITHUB_REF_NAME}-macos-${{ matrix.architecture }}.tar.gz" \
+            "ryo-${GITHUB_REF_NAME}-macos-${{ matrix.architecture }}"
+
+      - name: Smoke-test release archive
+        run: python3 Tests/test_macos_toolchain.py "ryo-${GITHUB_REF_NAME}-macos-${{ matrix.architecture }}.tar.gz"
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ryo-${{ github.ref_name }}-macos-${{ matrix.architecture }}
+          path: ryo-${{ github.ref_name }}-macos-${{ matrix.architecture }}.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          generate_release_notes: true
+          files: assets/*.tar.gz

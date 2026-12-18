@@ -1,3 +1,4 @@
+#include <ranges>
 #include <ryo/compiler/core.hpp>
 #include <ryo/compiler/ir.hpp>
 #include <ryo/compiler/mir_control_flow.hpp>
@@ -254,7 +255,8 @@ public:
         mir_.effect_bounds = function_.effect_bounds;
         mir_.file_index = function_.file_index;
         active_span_ = function_.span;
-        mir_.blocks.push_back(MirBlock { .id = 0, .scope_depth = 0, .parameters = { } });
+        mir_.blocks.push_back(
+            MirBlock { .id = 0, .scope_depth = 0, .span = { }, .parameters = { } });
         mir_.blocks.front().span = function_.span;
         current_ = 0;
         enter_scope();
@@ -527,6 +529,7 @@ private:
             .projections = std::move(projections),
             .scope_depth = static_cast<std::uint32_t>(scopes_.empty() ? 0 : scopes_.size() - 1),
             .scope = scope_ids_.back(),
+            .lifetime = std::nullopt,
             .pointer_value = std::nullopt,
             .span = active_span_ });
         if (root_kind == LocationRootKind::Local || root_kind == LocationRootKind::Parameter
@@ -763,7 +766,7 @@ private:
         return result;
     }
 
-    HIRValueCategory category_for_type(TypeId type) const
+    [[nodiscard]] HIRValueCategory category_for_type(TypeId type) const
     {
         if (type >= program_.types.records.size()) {
             return HIRValueCategory::Value;
@@ -1245,15 +1248,14 @@ private:
             mir_.blocks[current_].instructions.back().effect_type = expression.effect_type;
             if (expression.kind == HIRExpressionKind::Perform && expression.effect_type.has_value()
                 && expression.effect_operation.has_value()) {
-                for (auto scope = active_handlers_.rbegin(); scope != active_handlers_.rend();
-                    ++scope) {
+                for (auto &active_handler : std::views::reverse(active_handlers_)) {
                     // static handler resolution is lexical and only applies to the active handle
-                    const auto found = std::find_if(
-                        scope->rbegin(), scope->rend(), [&](const ActiveHandler &handler) {
+                    const auto found = std::find_if(active_handler.rbegin(), active_handler.rend(),
+                        [&](const ActiveHandler &handler) {
                             return handler.effect == *expression.effect_type
                                 && handler.operation == *expression.effect_operation;
                         });
-                    if (found == scope->rend())
+                    if (found == active_handler.rend())
                         continue;
                     auto &instruction = mir_.blocks[current_].instructions.back();
                     instruction.static_handler = found->function;
@@ -1597,8 +1599,8 @@ private:
         const auto id = static_cast<BlockId>(mir_.blocks.size());
         mir_.blocks.push_back(MirBlock { .id = id,
             .scope_depth = static_cast<std::uint32_t>(scopes_.empty() ? 0 : scopes_.size() - 1),
+            .span = active_span_,
             .parameters = { } });
-        mir_.blocks.back().span = active_span_;
         return id;
     }
 
@@ -3952,11 +3954,11 @@ private:
         return static_cast<NodeId>(program_.expressions.size() - 1);
     }
 
-    std::optional<DeclarationId> resolve_name(const std::string &name) const
+    [[nodiscard]] std::optional<DeclarationId> resolve_name(const std::string &name) const
     {
-        for (auto scope = scopes_.rbegin(); scope != scopes_.rend(); ++scope) {
-            const auto found = scope->find(name);
-            if (found != scope->end()) {
+        for (const auto &scope : std::views::reverse(scopes_)) {
+            const auto found = scope.find(name);
+            if (found != scope.end()) {
                 return found->second;
             }
         }
@@ -3973,7 +3975,8 @@ private:
         return std::nullopt;
     }
 
-    std::optional<DeclarationId> resolve_selector(TypeId base_type, const std::string &name) const
+    [[nodiscard]] std::optional<DeclarationId> resolve_selector(
+        TypeId base_type, const std::string &name) const
     {
         std::unordered_set<TypeId> represented_newtypes;
         while (base_type < program_.types.records.size()
@@ -4967,8 +4970,8 @@ MirVerificationResult verify_one_shot_continuations(const MirProgram &program)
                 state = ((state & 1U) ? 2U : 0U) | ((state & 6U) ? 4U : 0U);
                 completion_states |= state;
                 if ((state & 4U) && reported.insert(instruction.id).second)
-                    result.diagnostics.push_back({ function.id, id, instruction.span,
-                        "control may resume a continuation more than once" });
+                    result.diagnostics.emplace_back(function.id, id, instruction.span,
+                        "control may resume a continuation more than once");
             }
             for (const auto target : exits[id]) {
                 const auto merged = incoming[target] | completion_states;
@@ -4996,7 +4999,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
     std::unordered_set<FunctionId> function_ids;
     const auto diagnose
         = [&](FunctionId function, BlockId block, SourceSpan span, std::string message) {
-              result.diagnostics.push_back({ function, block, span, std::move(message) });
+              result.diagnostics.emplace_back(function, block, span, std::move(message));
           };
     const auto block_by_id = [](const MirFunction &function, BlockId id) -> const MirBlock * {
         const auto found = std::find_if(function.blocks.begin(), function.blocks.end(),
@@ -6516,7 +6519,7 @@ MirVerificationResult verify_mir_analysis(
     for (const auto &function : program.functions)
         functions.emplace(function.id, &function);
     const auto diagnose = [&](FunctionId function, std::string message, SourceSpan span = { }) {
-        result.diagnostics.push_back({ function, std::nullopt, span, std::move(message) });
+        result.diagnostics.emplace_back(function, std::nullopt, span, std::move(message));
     };
     for (const auto &function : program.functions) {
         std::unordered_set<BlockId> block_ids;

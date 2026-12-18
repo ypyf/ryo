@@ -239,7 +239,11 @@ no runtime function. See [Generics](docs/generic-constants.md) and
 - A C++23 compiler.
 - LLVM with AArch64 and X86 targets enabled.
 - Python 3.9 or newer when building tests.
-- `clang` on `PATH` for executable builds and runs.
+- On macOS, Xcode or Command Line Tools with a macOS SDK for executable builds.
+  Pure Ryo projects use the bundled AArch64 or x86-64 runtime and Apple's linker.
+  C sources, custom sysroots, and other native link configuration require `clang`
+  on `PATH`.
+- On other hosts, `clang` and a target toolchain for executable builds.
 - Network access during the first CMake configuration to fetch `unordered_dense`.
 
 ### Build
@@ -265,6 +269,21 @@ The compiler executable is:
 ```text
 build/Release/bin/ryo
 ```
+
+### Install
+
+```bash
+cmake --install build/Release --prefix /path/to/ryo
+```
+
+Keep the installed `bin`, `lib`, and `share` directories together when moving
+an installation. macOS installs include both runtime archives targeting macOS
+15 or later. Building the compiler itself still requires the development
+dependencies above. Compiler shared-library dependencies are determined by the
+build and are not bundled by this install command.
+
+See [Toolchain support](docs/toolchain.md) for target coverage and remaining
+platform dependencies.
 
 ### Run a program
 

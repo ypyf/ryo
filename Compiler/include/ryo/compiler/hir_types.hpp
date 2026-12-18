@@ -18,27 +18,27 @@ namespace ryo::compiler {
 
 struct HIRField {
     DeclarationId declaration = 0;
-    std::string name;
+    std::string name = { };
     TypeId type = 0;
     bool is_private = false;
-    SourceSpan span;
+    SourceSpan span = { };
 };
 
 struct HIRVariant {
     DeclarationId declaration = 0;
-    std::string name;
-    std::optional<TypeId> payload;
-    SourceSpan span;
+    std::string name = { };
+    std::optional<TypeId> payload = std::nullopt;
+    SourceSpan span = { };
 };
 
 struct HIRInterfaceMethod {
-    std::string name;
-    std::vector<GenericParameter> generic_parameters;
-    std::vector<TypeId> parameter_types;
-    std::vector<bool> variadic;
-    std::optional<TypeId> return_type;
-    std::vector<TypeId> uses_bounds;
-    SourceSpan span;
+    std::string name = { };
+    std::vector<GenericParameter> generic_parameters = { };
+    std::vector<TypeId> parameter_types = { };
+    std::vector<bool> variadic = { };
+    std::optional<TypeId> return_type = std::nullopt;
+    std::vector<TypeId> uses_bounds = { };
+    SourceSpan span = { };
 };
 
 struct HIRType {
@@ -55,9 +55,9 @@ struct HIRType {
         Void,
         Inference
     } kind = Kind::Named;
-    std::string name;
+    std::string name = { };
     std::vector<GenericArgument> arguments = { };
-    SourceSpan span;
+    SourceSpan span = { };
     SymbolId symbol = 0;
     SymbolId effect_declaration = 0;
     SymbolId parameter = 0;
@@ -73,9 +73,9 @@ struct HIRType {
     std::optional<TypeId> underlying = std::nullopt;
     TypeDecl::Kind declaration_kind = TypeDecl::Kind::Struct;
     bool c_layout = false;
-    std::optional<ConstantExpression> array_length;
+    std::optional<ConstantExpression> array_length = std::nullopt;
     bool read_only = false;
-    std::vector<TypeId> function_effects;
+    std::vector<TypeId> function_effects = { };
     bool c_variadic = false;
 };
 

@@ -233,8 +233,8 @@ LexResult Lexer::lex(std::string_view source)
                 advance(source[position]);
             }
             if (!closed) {
-                result.diagnostics.push_back(
-                    { comment_line, comment_column, "unterminated block comment" });
+                result.diagnostics.emplace_back(
+                    comment_line, comment_column, "unterminated block comment");
             }
             continue;
         }
@@ -273,8 +273,8 @@ LexResult Lexer::lex(std::string_view source)
             while (digit(position))
                 advance(source[position]);
             if (position == first)
-                result.diagnostics.push_back(
-                    { token_line, token_column, "numeric literal requires a digit" });
+                result.diagnostics.emplace_back(
+                    token_line, token_column, "numeric literal requires a digit");
             bool floating = false;
             if (base != 2 && position < source.size() && source[position] == '.'
                 && digit(position + 1)) {
@@ -298,15 +298,15 @@ LexResult Lexer::lex(std::string_view source)
                     && std::isdigit(static_cast<unsigned char>(source[position])))
                     advance(source[position]);
                 if (position == start_exponent)
-                    result.diagnostics.push_back(
-                        { token_line, token_column, "floating-point exponent requires a digit" });
+                    result.diagnostics.emplace_back(
+                        token_line, token_column, "floating-point exponent requires a digit");
             } else if (floating && base == 16) {
-                result.diagnostics.push_back({ token_line, token_column,
-                    "hexadecimal floating-point literal requires a binary exponent" });
+                result.diagnostics.emplace_back(token_line, token_column,
+                    "hexadecimal floating-point literal requires a binary exponent");
             }
             if (position < source.size() && is_identifier_part(source[position])) {
-                result.diagnostics.push_back(
-                    { token_line, token_column, "invalid numeric literal digit or suffix" });
+                result.diagnostics.emplace_back(
+                    token_line, token_column, "invalid numeric literal digit or suffix");
                 while (position < source.size() && is_identifier_part(source[position]))
                     advance(source[position]);
             }
@@ -330,15 +330,15 @@ LexResult Lexer::lex(std::string_view source)
                     advance(source[position]);
             }
             if (position == source.size() || source[position] != '\'') {
-                result.diagnostics.push_back(
-                    { token_line, token_column, "unterminated character literal" });
+                result.diagnostics.emplace_back(
+                    token_line, token_column, "unterminated character literal");
                 continue;
             }
             const auto decoded = decode_character(source.substr(contents, position - contents));
             advance(source[position]);
             if (!decoded.value) {
-                result.diagnostics.push_back(
-                    { token_line, token_column, std::string(decoded.error) });
+                result.diagnostics.emplace_back(
+                    token_line, token_column, std::string(decoded.error));
                 continue;
             }
             emit(TokenKind::Character, start, token_line, token_column);
@@ -371,9 +371,9 @@ LexResult Lexer::lex(std::string_view source)
                     const char escaped = source[position];
                     const auto byte = escape_byte(source.substr(position));
                     if (!byte) {
-                        result.diagnostics.push_back({ line, column,
+                        result.diagnostics.emplace_back(line, column,
                             escaped == 'x' ? "hexadecimal string escape requires two digits"
-                                           : "unsupported string escape" });
+                                           : "unsupported string escape");
                     } else {
                         decoded.push_back(*byte);
                         if (escaped == 'x') {
@@ -388,8 +388,8 @@ LexResult Lexer::lex(std::string_view source)
                 advance(current);
             }
             if (!closed) {
-                result.diagnostics.push_back(
-                    { token_line, token_column, "unterminated string literal" });
+                result.diagnostics.emplace_back(
+                    token_line, token_column, "unterminated string literal");
             } else {
                 emit(TokenKind::String, start, token_line, token_column);
                 result.tokens.back().decoded_string = std::move(decoded);
@@ -454,7 +454,7 @@ LexResult Lexer::lex(std::string_view source)
             continue;
         }
 
-        result.diagnostics.push_back({ token_line, token_column, "invalid character in source" });
+        result.diagnostics.emplace_back(token_line, token_column, "invalid character in source");
         advance(character);
     }
 

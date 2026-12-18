@@ -47,8 +47,10 @@ the command's working directory. Paths in `[native.NAME]` project configuration
 are relative to the project root. C compilation uses the Ryo target, sysroot,
 optimization level and selected Clang driver. The Driver resolves one target
 triple for semantic ABI
-selection, LLVM code generation, C compilation, runtime compilation and linking.
-All Clang invocations share that triple and the explicit `--sysroot`, when set.
+selection, LLVM code generation, C compilation and linking. Runtime archives
+must match that target. All Clang invocations share that triple and the explicit
+`--sysroot`, when set. Bundled runtime selection and the pure Ryo macOS linker
+path are defined in [Runtime](runtime.md#build-and-link).
 Architecture is selected by the triple; separate CPU/architecture override
 options are not currently exposed. The LLVM backend does not consume SDK
 headers or a sysroot. When no sysroot is specified, Clang uses its default SDK

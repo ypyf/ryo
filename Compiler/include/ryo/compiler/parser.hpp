@@ -297,14 +297,14 @@ struct TypeDecl {
     bool is_private = false;
     bool c_layout = false;
     std::string name;
-    std::vector<std::string> parameters;
-    std::vector<std::optional<TypeExpr>> parameter_constraints;
-    std::vector<FieldDecl> fields;
-    std::vector<VariantDecl> variants;
-    std::vector<InterfaceMethod> interface_methods;
-    std::vector<TypeExpr> embedded_interfaces;
-    std::optional<TypeExpr> underlying;
-    SourceSpan span;
+    std::vector<std::string> parameters = { };
+    std::vector<std::optional<TypeExpr>> parameter_constraints = { };
+    std::vector<FieldDecl> fields = { };
+    std::vector<VariantDecl> variants = { };
+    std::vector<InterfaceMethod> interface_methods = { };
+    std::vector<TypeExpr> embedded_interfaces = { };
+    std::optional<TypeExpr> underlying = std::nullopt;
+    SourceSpan span = { };
 };
 
 struct MethodOwnerSyntax {
@@ -334,7 +334,7 @@ struct FuncDecl {
     std::vector<Parameter> parameters;
     std::optional<TypeExpr> return_type;
     std::vector<StmtPtr> body;
-    const TypeExpr *owner_target() const
+    [[nodiscard]] const TypeExpr *owner_target() const
     {
         return effect_owner ? &effect_owner->target
             : method_owner  ? &method_owner->target

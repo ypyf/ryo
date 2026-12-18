@@ -116,6 +116,17 @@ refreshes when test sources change.
 Record unresolved migration defects in
 [Implementation Status](../docs/implementation-status.md).
 
+## Installed macOS Toolchain
+
+`RyoMacOSToolchain` installs and relocates the current build, then uses a PATH
+containing only a failing C compiler substitute. It exercises pure Ryo build,
+run, and test commands, runtime allocation, wall-clock and floating-point paths,
+and executable linking for both bundled architectures. C source inputs exercise
+the external compiler boundary. Object emission remains available when runtime
+archives are unavailable. This test needs Xcode or Command Line Tools and a
+macOS SDK. Foreign-architecture linking does not establish native execution
+coverage for that architecture or the minimum supported OS release.
+
 ## Internal API Tests
 
 `internal_test.cpp` tests BigInt, type solving and normalization, HIR ownership,
@@ -123,3 +134,10 @@ and MIR verification, including deliberately malformed IR. Its source inputs
 live in `fixtures/`; C++ assertions inspect internal API results that the CLI
 does not expose. Ryo assertions and source-comment expectations cover language
 behavior and compiler diagnostics.
+
+Runtime tests link the runtime as a separate translation unit. Floating-point
+checks use its private C ABI, while pure time-conversion helpers allow boundary
+tests without changing the system clock.
+
+With `ENABLE_NO_EXCEPTIONS=ON`, doctest keeps all ordinary assertions enabled
+and aborts the test executable on a fatal assertion failure.

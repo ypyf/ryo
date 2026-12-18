@@ -1,3 +1,4 @@
+#include <ranges>
 #include <ryo/compiler/core.hpp>
 
 #include <algorithm>
@@ -78,8 +79,8 @@ void TypeChecker::resolve_constant_queries(const ConstantExpression &expression)
 
 const TypeChecker::LocalBinding *TypeChecker::local_binding(std::string_view name) const
 {
-    for (auto scope = scopes_.rbegin(); scope != scopes_.rend(); ++scope)
-        if (const auto found = scope->find(std::string(name)); found != scope->end())
+    for (const auto &scope : std::views::reverse(scopes_))
+        if (const auto found = scope.find(std::string(name)); found != scope.end())
             return &found->second;
     return nullptr;
 }
@@ -159,8 +160,8 @@ HIRType TypeChecker::constant_type(const ConstantExpression &constant)
     if (constant.category() == ConstantExpression::Category::String) {
         HIRType type;
         type.kind = HIRType::Kind::Array;
-        type.arguments.emplace_back(type_table_.intern(builtin_type(
-            types_.at(SymbolKey { core_module, "u8" }).declaration, "u8")));
+        type.arguments.emplace_back(type_table_.intern(
+            builtin_type(types_.at(SymbolKey { core_module, "u8" }).declaration, "u8")));
         type.array_length = ConstantExpression::integer_value(
             BigInt(static_cast<std::int64_t>(constant.bytes.size())));
         return type_table_.records[type_table_.intern(std::move(type))];

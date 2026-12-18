@@ -80,8 +80,8 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                 return true;
             };
             if (!append_identity(argument, append_identity)) {
-                diagnostics.push_back({ caller, std::nullopt, call_span,
-                    "generic specialization requires concrete constant arguments" });
+                diagnostics.emplace_back(caller, std::nullopt, call_span,
+                    "generic specialization requires concrete constant arguments");
                 return std::nullopt;
             }
         }
@@ -119,7 +119,7 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                     message += " -> ";
                 message += chain[i];
             }
-            diagnostics.push_back({ caller, std::nullopt, call_span, std::move(message) });
+            diagnostics.emplace_back(caller, std::nullopt, call_span, std::move(message));
             return std::nullopt;
         }
         GenericBindings bindings;
@@ -253,8 +253,8 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                 if (instruction.constant) {
                     const auto constant = substitution.constant(*instruction.constant);
                     if (!materialize(instruction, constant, materialize)) {
-                        diagnostics.push_back({ caller, block.id, instruction.span,
-                            "constant expression could not be evaluated during specialization" });
+                        diagnostics.emplace_back(caller, block.id, instruction.span,
+                            "constant expression could not be evaluated during specialization");
                         return std::nullopt;
                     }
                 }
@@ -347,8 +347,8 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                         arguments.end(), operation_arguments.begin(), operation_arguments.end());
                     const auto *target = by_id.at(dispatch.operation.function);
                     if (arguments.size() != target->generic_parameters.size()) {
-                        diagnostics.push_back({ dispatch.owner, std::nullopt, dispatch.span,
-                            "effect operation dispatch has incomplete generic arguments" });
+                        diagnostics.emplace_back(dispatch.owner, std::nullopt, dispatch.span,
+                            "effect operation dispatch has incomplete generic arguments");
                         break;
                     }
                     const auto id = instantiate(*target, arguments, dispatch.owner, dispatch.span);
@@ -434,8 +434,8 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                             }
                             if (operation.arguments.size()
                                 != target->second->generic_parameters.size()) {
-                                diagnostics.push_back({ source_id, block.id, instruction.span,
-                                    "effect dispatch has incomplete generic arguments" });
+                                diagnostics.emplace_back(source_id, block.id, instruction.span,
+                                    "effect dispatch has incomplete generic arguments");
                                 continue;
                             }
                             if (const auto id = instantiate(*target->second, operation.arguments,
@@ -486,8 +486,8 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                         continue;
                     }
                     if (!requirement.interface_type) {
-                        diagnostics.push_back({ source_id, block.id, instruction.span,
-                            "equality requires an explicit std/ops.Eq instance" });
+                        diagnostics.emplace_back(source_id, block.id, instruction.span,
+                            "equality requires an explicit std/ops.Eq instance");
                         continue;
                     }
                     const auto matches = program.instances.find(
@@ -495,8 +495,8 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                     if (matches.size() != 1
                         || requirement.method
                             >= program.instances.entries[matches.front().instance].methods.size()) {
-                        diagnostics.push_back({ source_id, block.id, instruction.span,
-                            "interface requirement has no unique concrete instance" });
+                        diagnostics.emplace_back(source_id, block.id, instruction.span,
+                            "interface requirement has no unique concrete instance");
                         continue;
                     }
                     const auto &implementation
@@ -544,8 +544,8 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                         target = &*instance;
                 }
                 if (target == nullptr) {
-                    diagnostics.push_back({ source_id, block.id, instruction.span,
-                        "call refers to an unavailable MIR function" });
+                    diagnostics.emplace_back(source_id, block.id, instruction.span,
+                        "call refers to an unavailable MIR function");
                     continue;
                 }
                 if (target->generic_parameters.empty()) {
@@ -553,9 +553,9 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                     continue;
                 }
                 if (instruction.generic_arguments.size() != target->generic_parameters.size()) {
-                    diagnostics.push_back({ source_id, block.id, instruction.span,
+                    diagnostics.emplace_back(source_id, block.id, instruction.span,
                         "generic call to `" + target->name
-                            + "` has no complete HIR generic-argument list" });
+                            + "` has no complete HIR generic-argument list");
                     continue;
                 }
                 const auto instance = instantiate(

@@ -6,10 +6,12 @@ if(UNIX)
         "${CMAKE_CURRENT_SOURCE_DIR}/test_driver_target.py" "$<TARGET_FILE:ryo>")
 endif()
 
-add_executable(RyoInternalTest main.cpp internal_test.cpp runtime_test.cpp)
+add_executable(RyoInternalTest main.cpp internal_test.cpp runtime_test.cpp
+    ../Runtime/ryo_runtime.cpp)
 target_link_libraries(RyoInternalTest PRIVATE project_options compiler::compiler)
 target_compile_definitions(RyoInternalTest PRIVATE
-    RYO_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+    RYO_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+    $<$<BOOL:${ENABLE_NO_EXCEPTIONS}>:DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS>)
 add_test(NAME RyoInternalTest COMMAND RyoInternalTest)
 
 # Python owns Ryo test discovery and execution. Source changes can add or remove
