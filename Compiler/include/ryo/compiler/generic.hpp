@@ -74,7 +74,7 @@ struct GenericArgument {
 struct GenericParameter {
     enum class Kind { Type, Integer, Boolean, String } kind = Kind::Type;
     SymbolId symbol = 0;
-    std::optional<TypeId> constraint;
+    std::optional<TypeId> constraint = std::nullopt;
     bool variadic = false;
     bool implicit = false;
 };

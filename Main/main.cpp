@@ -58,6 +58,7 @@ void print_help(std::ostream &output)
               "  --emit=llvm-ir         Emit LLVM IR with `compile` or `test`; skip execution\n"
               "  --target=<triple>      Select the LLVM target (default host)\n"
               "  --sysroot=<path>       Target system root for compiling and linking\n"
+              "  --runtime-library=<path> Link a target-specific Ryo runtime archive\n"
               "  --c-source=<path>      Compile and link a C source file (repeatable)\n"
               "  --object=<path>        Link a native object or archive (repeatable)\n"
               "  -I <path>              C header search directory (repeatable)\n"
@@ -277,6 +278,24 @@ ParseResult parse_command_line(int argc, char **argv)
             }
             continue;
         }
+        if (argument == "--runtime-library" || argument.starts_with("--runtime-library=")) {
+            std::string_view value;
+            if (argument == "--runtime-library") {
+                if (index + 1 >= argc) {
+                    result.error = "--runtime-library requires a path";
+                    return result;
+                }
+                value = argv[++index];
+            } else {
+                value = argument.substr(18);
+            }
+            if (value.empty()) {
+                result.error = "--runtime-library requires a path";
+                return result;
+            }
+            result.command.compile.runtime_library = value;
+            continue;
+        }
         if (argument == "--sysroot" || argument.starts_with("--sysroot=")) {
             std::string_view value;
             if (argument == "--sysroot") {
@@ -380,7 +399,7 @@ int main(int argc, char **argv)
         return EXIT_SUCCESS;
     }
 
-    const auto result = ryo::compiler::Driver { }.compile(parsed.command.compile);
+    const auto result = ryo::compiler::Driver::compile(parsed.command.compile);
     if (!result.debug_output.empty())
         std::cout << result.debug_output;
     if (!result.error_dump.empty())

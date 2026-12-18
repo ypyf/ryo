@@ -148,34 +148,63 @@ only C ABI functions. C++ types and inline facilities such as
 introduce C++ standard-library linkage, dynamic initialization, implicit heap
 allocation, or exception handling. Native dependencies are supplied by the
 target C runtime, operating-system libraries, and any target compiler support
-libraries required by the numeric implementation. The runtime must link through
-the C compiler driver without libc++ or libstdc++ at every supported
-optimization level.
+libraries required by the numeric implementation. Linking must not require
+libc++ or libstdc++.
 
 ## Build And Link
 
-The compiler compiles the target-specific `ryo_runtime.cpp` with the selected
-target triple and optimization level, then links the resulting object with the
-Ryo object file. `ryo compile` emits the Ryo object or LLVM IR without compiling
-or linking the runtime. Executable builds require a Clang driver and the target
-SDK, headers, libraries, and linker.
+### Bundled macOS runtime
 
-The installed runtime source is located at:
+macOS toolchain builds produce runtime archives for both AArch64 and x86-64,
+with a macOS 15 minimum deployment version. Each runtime is compiled at O2,
+independently of the application's optimization level. The installation prefix contains `bin/ryo` and the following archives.
 
 ```text
-<prefix>/share/runtime/ryo_runtime.cpp
+<prefix>/lib/runtime/aarch64-apple-macos/libryo_runtime.a
+<prefix>/lib/runtime/x86_64-apple-macos/libryo_runtime.a
 ```
 
-The compiler expects this path relative to its installed executable at
-`../share/runtime/ryo_runtime.cpp`. Runtime symbols and behavior are
-target-specific implementation details behind the ABI above.
+Runtime archives must come from the same toolchain build as the compiler.
+The compiler/runtime ABI is private and may change between releases.
+The runtime source remains a development input and is not installed by macOS
+builds. Missing bundled archives are installation errors and do not trigger
+source compilation.
 
-The compiler writes the runtime object, Ryo object, and default executable
-under `target/<triple>/O<level>/` in the current directory. `--sysroot=<path>`
-passes a target system root to Clang for runtime compilation and executable
-linking. Cross-target executable builds require a Clang driver, headers,
-libraries, and linker that support the selected target; a missing target
-toolchain produces a compilation or linker diagnostic.
+The default target on macOS uses the host architecture and macOS 15 deployment
+version. Unversioned macOS triples also use macOS 15. Versioned macOS triples
+select their own deployment version. Bundled-runtime executable builds reject
+versions below 15. Object and LLVM IR
+emission do not require a runtime archive.
+
+On macOS hosts, pure Ryo executable builds use `/usr/bin/xcrun` to locate the
+macOS SDK and invoke Apple's linker directly. The linker resolves system calls
+through `libSystem`. Xcode or Command Line Tools and their SDK remain required.
+No C compiler is invoked on this path. Custom sysroots, runtime archives, or
+native build inputs use the external Clang driver, preserving its C compilation
+and linker-argument conventions. This includes configured native include paths,
+compiler arguments, library paths, libraries, objects, and frameworks.
+
+### External targets
+
+`--runtime-library=<path>` selects an existing target runtime archive instead
+of the bundled archive. Relative paths are resolved from the invocation's
+working directory. The caller must supply a runtime matching the selected
+target and compiler ABI. The driver does not validate foreign archive contents.
+A macOS installation requires this option for executable targets without a
+bundled profile. Such builds also require an external Clang driver and matching
+headers, libraries, and linker. `--sysroot=<path>` is passed to that driver for
+C compilation and linking.
+
+Non-macOS toolchain builds retain the source-based runtime workflow until their
+native runtime and linking support is validated. They install
+`<prefix>/share/runtime/ryo_runtime.cpp`, which is compiled with the target
+Clang driver at the application's optimization level unless an explicit runtime
+archive is supplied.
+
+`ryo compile` emits the Ryo object or LLVM IR without compiling or linking the
+runtime. Generated application objects and default executables are written under
+`target/<triple>/O<level>/` in the current directory. Source-based external builds
+also write their runtime object there.
 
 ## Closure storage
 

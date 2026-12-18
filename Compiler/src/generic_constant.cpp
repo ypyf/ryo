@@ -1,3 +1,4 @@
+#include <ranges>
 #include <ryo/compiler/type_checker.hpp>
 
 #include <algorithm>
@@ -741,10 +742,9 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_block(
                         statement.span);
                     break;
                 }
-                for (auto frame = constant_frames_.rbegin(); frame != constant_frames_.rend();
-                    ++frame) {
-                    const auto found = frame->find(name);
-                    if (found == frame->end())
+                for (auto &constant_frame : std::views::reverse(constant_frames_)) {
+                    const auto found = constant_frame.find(name);
+                    if (found == constant_frame.end())
                         continue;
                     if (!found->second.value
                         || found->second.value->kind != ConstantExpression::Kind::Aggregate) {
@@ -770,10 +770,9 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_block(
                 }
                 break;
             }
-            for (auto frame = constant_frames_.rbegin(); frame != constant_frames_.rend();
-                ++frame) {
-                const auto found = frame->find(name);
-                if (found == frame->end())
+            for (auto &constant_frame : std::views::reverse(constant_frames_)) {
+                const auto found = constant_frame.find(name);
+                if (found == constant_frame.end())
                     continue;
                 const auto type = type_table_.records[found->second.type];
                 if (statement.assignment_operator != SyntaxOperator::Assign) {

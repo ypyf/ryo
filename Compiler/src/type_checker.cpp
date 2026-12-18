@@ -1,5 +1,6 @@
 #include <format>
 #include <limits>
+#include <ranges>
 #include <ryo/compiler/constant_expression.hpp>
 #include <ryo/compiler/core.hpp>
 #include <ryo/compiler/primitives.hpp>
@@ -1505,8 +1506,9 @@ const HIRType *TypeChecker::type_capture(std::string_view name) const
     if (const auto found = pending_type_captures_.find(std::string(name));
         found != pending_type_captures_.end() && found->second.is_type())
         return &type_table_.records[found->second.type_id()];
-    for (auto scope = type_capture_scopes_.rbegin(); scope != type_capture_scopes_.rend(); ++scope)
-        if (const auto found = scope->find(std::string(name)); found != scope->end())
+    for (const auto &type_capture_scope : std::views::reverse(type_capture_scopes_))
+        if (const auto found = type_capture_scope.find(std::string(name));
+            found != type_capture_scope.end())
             return &found->second;
     return nullptr;
 }
@@ -3709,7 +3711,7 @@ void TypeChecker::validate_type_decl(const TypeDecl &type, std::size_t file_inde
     if (type.kind == TypeDecl::Kind::Interface) {
         std::unordered_set<std::string> methods;
         auto interface_parameters = type.parameters;
-        interface_parameters.push_back(self_type_name);
+        interface_parameters.emplace_back(self_type_name);
         for (const auto &method : type.interface_methods) {
             if (!methods.insert(method.name).second)
                 report(file_index, "duplicate interface method `" + method.name + "`", method.span);
@@ -3885,11 +3887,10 @@ void TypeChecker::validate_func_decl(const FuncDecl &function, std::size_t file_
             report(file_index, "external declarations cannot use Ryo variadic parameters",
                 function.span);
     }
-    for (std::size_t index = 0; index < function.parameter_constraints.size(); ++index) {
-        if (function.parameter_constraints[index].has_value()) {
-            validate_type(type_of(*function.parameter_constraints[index]), file_index,
-                generic_parameters, true);
-            validate_interface_constraint(*function.parameter_constraints[index], file_index);
+    for (const auto &parameter_constraint : function.parameter_constraints) {
+        if (parameter_constraint.has_value()) {
+            validate_type(type_of(*parameter_constraint), file_index, generic_parameters, true);
+            validate_interface_constraint(*parameter_constraint, file_index);
         }
     }
     if (function.method_owner) {
@@ -3923,7 +3924,7 @@ void TypeChecker::validate_func_decl(const FuncDecl &function, std::size_t file_
     }
     auto method_parameters = generic_parameters;
     if (bool(function.method_owner))
-        method_parameters.push_back(self_type_name);
+        method_parameters.emplace_back(self_type_name);
     for (const auto &parameter : function.parameters) {
         if (!names.insert(parameter.name).second) {
             report(file_index, "duplicate function parameter `" + parameter.name + "`");
@@ -4323,12 +4324,15 @@ std::vector<GenericArgument> TypeChecker::function_instance_arguments(
 void TypeChecker::check_function_instances(const CheckedExpressions &baseline)
 {
     auto ordinary = std::move(facts_);
-    for (std::size_t i = 0; i < function_instances_.size(); ++i) {
-        // Checking can enqueue more shapes; retain no references into the queue.
-        const auto *function = function_instances_[i].function;
-        const auto file = function_instances_[i].file;
-        effect_arguments_ = function_instances_[i].bindings;
-        active_generic_parameters_ = function_instances_[i].parameters;
+    // Checking can append instances, so index the growing queue and avoid references
+    // into its storage while check_function may reallocate it.
+    std::size_t index = 0;
+    while (index < function_instances_.size()) {
+        const auto instance_index = index++;
+        const auto *function = function_instances_[instance_index].function;
+        const auto file = function_instances_[instance_index].file;
+        effect_arguments_ = function_instances_[instance_index].bindings;
+        active_generic_parameters_ = function_instances_[instance_index].parameters;
         facts_ = baseline;
         TypeSubstitution substitution(type_table_, effect_arguments_);
         for (auto &[syntax, type] : facts_.checked_type_expressions)
@@ -4340,10 +4344,10 @@ void TypeChecker::check_function_instances(const CheckedExpressions &baseline)
         solved_method_arguments_.clear();
         direct_effects_[function].clear();
         direct_variadic_effects_.erase(function);
-        variadic_arity_ = function_instances_[i].arity;
+        variadic_arity_ = function_instances_[instance_index].arity;
         check_function(*function, file);
         variadic_arity_.reset();
-        auto &instance = function_instances_[i];
+        auto &instance = function_instances_[instance_index];
         instance.variadic_effects = direct_variadic_effects_[function];
         direct_variadic_effects_.erase(function);
         instance.type_constraints = std::move(type_constraints_[function]);
@@ -5010,7 +5014,7 @@ void TypeChecker::check_statement(const Stmt &statement)
         const auto outer_expression_depth = std::exchange(expression_depth_, 0);
         std::vector<CheckedCompileTimeExpansionIteration> iterations;
         iterations.reserve(elements.size());
-        for (std::size_t index = 0; index < elements.size(); ++index) {
+        for (unsigned int item_type_id : elements) {
             facts_ = outer_facts;
             solved_expression_types_.clear();
             selector_resolutions_.clear();
@@ -5019,7 +5023,6 @@ void TypeChecker::check_statement(const Stmt &statement)
             checked_generic_arguments_ = outer_generic_arguments;
             expression_depth_ = 0;
             scopes_.emplace_back();
-            const auto item_type_id = elements[index];
             const auto bind = [&](const std::string &name, TypeId type) {
                 if (name == "_")
                     return;
@@ -6055,7 +6058,7 @@ private:
         return checker_.type_table_.intern(std::move(type));
     }
 
-    bool has_inference_variable(const ConstantExpression &value) const
+    [[nodiscard]] bool has_inference_variable(const ConstantExpression &value) const
     {
         return value.kind == ConstantExpression::Kind::Variable
             || (value.type_operand
@@ -6169,7 +6172,7 @@ private:
             .apply(checker_.type_table_.intern(normalized));
     }
 
-    std::optional<HIRType> to_type(TypeId id) const
+    [[nodiscard]] std::optional<HIRType> to_type(TypeId id) const
     {
         if (TypeAnalysis(checker_.type_table_).inspect(id).inference)
             return std::nullopt;
@@ -7072,10 +7075,10 @@ private:
         std::vector<const Expr *> sources;
         TypeId result = 0;
         bool receiver_form = false;
-        std::optional<HIRType> explicit_target;
-        std::optional<HIRType> explicit_interface;
-        std::optional<TypeChecker::MethodSelection> selection;
-        std::vector<GenericArgument> arguments;
+        std::optional<HIRType> explicit_target = std::nullopt;
+        std::optional<HIRType> explicit_interface = std::nullopt;
+        std::optional<TypeChecker::MethodSelection> selection = std::nullopt;
+        std::vector<GenericArgument> arguments = { };
     };
     std::unordered_map<const Expr *, MethodCall> methods_;
 };
@@ -7843,8 +7846,9 @@ std::optional<HIRType> TypeChecker::infer_handle(const Expr &expression, const H
         std::vector<HIRType> candidates;
         bool undetermined = false;
         // Probes may discover forwarding to another binding in the same group.
-        for (std::size_t i = 0; i < handler_checks_.size(); ++i) {
-            const auto selection = handler_checks_[i];
+        std::size_t index = 0;
+        while (index < handler_checks_.size()) {
+            const auto selection = handler_checks_[index++];
             if (selection.owner->checked != scope->checked)
                 continue;
             const auto &members = effect_implementations_[selection.implementation].members;
@@ -8283,8 +8287,9 @@ std::vector<std::optional<std::size_t>> TypeChecker::operation_arities(
 
 void TypeChecker::check_handler_dispatches()
 {
-    for (std::size_t i = 0; i < handler_checks_.size(); ++i) {
-        const auto selection = handler_checks_[i];
+    std::size_t index = 0;
+    while (index < handler_checks_.size()) {
+        const auto selection = handler_checks_[index++];
         if (!selection.owner->result || !selection.owner->entry)
             continue;
         auto saved_environment = std::exchange(handler_scopes_, selection.environment);
@@ -8929,8 +8934,7 @@ void TypeChecker::validate_instance_coherence()
 
 void TypeChecker::validate_instances()
 {
-    for (std::size_t i = 0; i < symbols_.instances.entries.size(); ++i) {
-        const auto &instance = symbols_.instances.entries[i];
+    for (const auto &instance : symbols_.instances.entries) {
         if (instance.tuple_equality)
             continue;
         current_file_ = instance.file_index;
@@ -10332,11 +10336,11 @@ std::optional<TypeChecker::HandlerSelection> TypeChecker::select_handler(
         : nullptr;
     if (declaration == nullptr)
         return std::nullopt;
-    for (auto scope = handler_scopes_.rbegin(); scope != handler_scopes_.rend(); ++scope) {
-        if (!(*scope)->entry)
+    for (auto &handler_scope : std::views::reverse(handler_scopes_)) {
+        if (!handler_scope->entry)
             continue;
-        if ((*scope)->closure) {
-            auto &context = **scope;
+        if (handler_scope->closure) {
+            auto &context = *handler_scope;
             if (declaration->is_error || declaration->operations.size() != 1)
                 continue;
             const auto &op = declaration->operations.front();
@@ -10383,7 +10387,7 @@ std::optional<TypeChecker::HandlerSelection> TypeChecker::select_handler(
             return HandlerSelection { };
         }
         if (std::ranges::any_of(disabled_handlers_, [&](const auto &disabled) {
-                return disabled.first == (*scope)->checked.get()
+                return disabled.first == handler_scope->checked.get()
                     && disabled.second == type_table_.intern(effect);
             }))
             continue;
@@ -10393,7 +10397,7 @@ std::optional<TypeChecker::HandlerSelection> TypeChecker::select_handler(
             if (implementation.syntax->is_private
                 && module_key(implementation.file) != module_key(current_file_))
                 continue;
-            auto target = type_table_.intern(resolve_alias(*(*scope)->entry));
+            auto target = type_table_.intern(resolve_alias(*handler_scope->entry));
             if (type_table_.records[target].kind == HIRType::Kind::Pointer)
                 target = type_table_.records[target].arguments.front().type_id();
             auto arguments
@@ -10404,8 +10408,8 @@ std::optional<TypeChecker::HandlerSelection> TypeChecker::select_handler(
                 report(current_file_, "ambiguous handler for effect `" + effect.name + "`", span);
                 return HandlerSelection { };
             }
-            selected = HandlerSelection { *scope, effect, declaration, impl, std::move(*arguments),
-                handler_scopes_, disabled_handlers_ };
+            selected = HandlerSelection { handler_scope, effect, declaration, impl,
+                std::move(*arguments), handler_scopes_, disabled_handlers_ };
         }
         if (selected.has_value())
             return selected;
@@ -10488,20 +10492,20 @@ void TypeChecker::require_effect(const HIRType &effect, SourceSpan span,
                 ? std::optional<std::string> { operation_name }
                 : variadic ? std::optional<std::string> { variadic->first }
                            : std::nullopt;
-            for (auto scope = handler_scopes_.rbegin(); scope != handler_scopes_.rend(); ++scope) {
-                if (!(*scope)->catches_errors)
+            for (auto &handler_scope : std::views::reverse(handler_scopes_)) {
+                if (!handler_scope->catches_errors)
                     continue;
-                const bool caught = std::ranges::contains((*scope)->caught_errors, effect_id)
-                    || (*scope)->catch_all_errors
+                const bool caught = std::ranges::contains(handler_scope->caught_errors, effect_id)
+                    || handler_scope->catch_all_errors
                     || (operation
-                        && (*scope)->caught_operations.contains({ effect_id, *operation }));
+                        && handler_scope->caught_operations.contains({ effect_id, *operation }));
                 if (!caught)
                     continue;
-                if ((*scope)->catch_all_errors)
+                if (handler_scope->catch_all_errors)
                     for (const auto &operation : declaration->operations)
-                        add_catch_dispatch(**scope, effect, operation);
-                if (!std::ranges::contains((*scope)->encountered_errors, effect_id))
-                    (*scope)->encountered_errors.push_back(effect_id);
+                        add_catch_dispatch(*handler_scope, effect, operation);
+                if (!std::ranges::contains(handler_scope->encountered_errors, effect_id))
+                    handler_scope->encountered_errors.push_back(effect_id);
                 return;
             }
         }

@@ -1,71 +1,38 @@
-#include <cstddef>
-#include <cstdint>
-#include <cstdlib>
+#include "ryo_runtime.hpp"
+#include "time_conversion.hpp"
+
 #include <algorithm>
 #include <bit>
 #include <csignal>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <optional>
 
 #if defined(_WIN32)
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#include <malloc.h>
-#include <io.h>
-#include <fcntl.h>
+#    ifndef NOMINMAX
+#        define NOMINMAX
+#    endif
+#    include <fcntl.h>
+#    include <io.h>
+#    include <malloc.h>
+#    include <windows.h>
 #elif defined(__APPLE__) || defined(__linux__)
-#include <time.h>
-#include <unistd.h>
+#    include <ctime>
+#    include <unistd.h>
 #else
-#error "Unsupported Ryo runtime platform"
+#    error "Unsupported Ryo runtime platform"
 #endif
 
 namespace {
 
-[[noreturn]] void allocation_failure()
-{
-    std::abort();
-}
+[[noreturn]] void allocation_failure() { std::abort(); }
 
 bool valid_alignment(std::uint64_t alignment)
 {
     return alignment != 0 && (alignment & (alignment - 1)) == 0;
-}
-
-std::optional<std::int64_t> unix_nanos(std::int64_t seconds, std::int64_t nanos)
-{
-    constexpr std::int64_t billion = 1000000000;
-    constexpr auto minimum = std::numeric_limits<std::int64_t>::min();
-    constexpr auto maximum = std::numeric_limits<std::int64_t>::max();
-    constexpr auto first_second = minimum / billion - 1;
-    constexpr auto first_nanos = billion + minimum % billion;
-    constexpr auto last_second = maximum / billion;
-    constexpr auto last_nanos = maximum % billion;
-    if (nanos < 0 || nanos >= billion
-        || seconds < first_second || seconds > last_second)
-        return std::nullopt;
-    if (seconds == first_second) {
-        if (nanos < first_nanos) return std::nullopt;
-        // Multiplying this second by a billion would underflow before adding nanos.
-        return minimum + (nanos - first_nanos);
-    }
-    if (seconds == last_second && nanos > last_nanos)
-        return std::nullopt;
-    return seconds * billion + nanos;
-}
-
-[[maybe_unused]] std::optional<std::int64_t> filetime_unix_nanos(std::uint64_t ticks)
-{
-    // FILETIME counts 100 ns units since 1601-01-01. Divide before converting
-    // to signed seconds, so even the full unsigned input range is safe.
-    constexpr std::uint64_t ticks_per_second = 10000000;
-    constexpr std::int64_t epoch_seconds = 11644473600;
-    const auto seconds = static_cast<std::int64_t>(ticks / ticks_per_second) - epoch_seconds;
-    const auto nanos = static_cast<std::int64_t>(ticks % ticks_per_second) * 100;
-    return unix_nanos(seconds, nanos);
 }
 
 using u128 = unsigned __int128;
@@ -77,8 +44,7 @@ constexpr u128 f128_sign = u128 { 1 } << 127;
 // Software binary128 arithmetic chooses one positive canonical quiet NaN,
 // including when an input is signaling. Ryo permits either NaN class when
 // signaling NaN input participates; this is the deterministic qNaN choice.
-constexpr u128 f128_quiet_nan = (u128 { 0x7fff } << f128_fraction_bits)
-    | (u128 { 1 } << 111);
+constexpr u128 f128_quiet_nan = (u128 { 0x7fff } << f128_fraction_bits) | (u128 { 1 } << 111);
 
 enum class FloatKind { Finite, Zero, Infinity, NaN };
 
@@ -92,13 +58,15 @@ struct FloatParts {
 unsigned highest_bit(u128 value)
 {
     const auto high = static_cast<std::uint64_t>(value >> 64);
-    return high != 0 ? 127U - static_cast<unsigned>(std::countl_zero(high))
-                     : 63U - static_cast<unsigned>(std::countl_zero(static_cast<std::uint64_t>(value)));
+    return high != 0
+        ? 127U - static_cast<unsigned>(std::countl_zero(high))
+        : 63U - static_cast<unsigned>(std::countl_zero(static_cast<std::uint64_t>(value)));
 }
 
 u128 shift_right_jam(u128 value, unsigned count)
 {
-    if (count == 0) return value;
+    if (count == 0)
+        return value;
     if (count < 128) {
         const auto lost = (value << (128 - count)) != 0;
         return (value >> count) | static_cast<u128>(lost);
@@ -123,12 +91,11 @@ FloatParts decode_binary(u128 bits, unsigned precision, unsigned exponent_bits, 
     if (exponent_field != 0) {
         const auto significand = ((u128 { 1 } << fraction_bits) | fraction)
             << (f128_precision - precision);
-        return { FloatKind::Finite, negative,
-            static_cast<int>(exponent_field) - bias, significand };
+        return { FloatKind::Finite, negative, static_cast<int>(exponent_field) - bias,
+            significand };
     }
     const auto shift = fraction_bits - highest_bit(fraction);
-    return { FloatKind::Finite, negative,
-        1 - bias - static_cast<int>(shift),
+    return { FloatKind::Finite, negative, 1 - bias - static_cast<int>(shift),
         (fraction << shift) << (f128_precision - precision) };
 }
 
@@ -136,7 +103,8 @@ u128 pack_special(FloatKind kind, bool negative, unsigned precision, unsigned ex
 {
     const auto fraction_bits = precision - 1;
     const auto sign = static_cast<u128>(negative) << (fraction_bits + exponent_bits);
-    if (kind == FloatKind::Zero) return sign;
+    if (kind == FloatKind::Zero)
+        return sign;
     if (kind == FloatKind::Infinity)
         return sign | (((u128 { 1 } << exponent_bits) - 1) << fraction_bits);
     const auto quiet = u128 { 1 } << (fraction_bits - 1);
@@ -176,8 +144,8 @@ u128 pack_extended(bool negative, int exponent, u128 extended, unsigned precisio
     if (exponent > maximum)
         return pack_special(FloatKind::Infinity, negative, precision, exponent_bits);
     const auto fraction_mask = hidden_bit - 1;
-    const auto exponent_field = significand < hidden_bit
-        ? 0U : static_cast<unsigned>(exponent + bias);
+    const auto exponent_field
+        = significand < hidden_bit ? 0U : static_cast<unsigned>(exponent + bias);
     return sign | (static_cast<u128>(exponent_field) << (precision - 1))
         | (significand & fraction_mask);
 }
@@ -190,10 +158,7 @@ u128 round_to_binary(const FloatParts &value, unsigned precision, unsigned expon
     return pack_extended(value.negative, value.exponent, extended, precision, exponent_bits, bias);
 }
 
-FloatParts decode_f128(u128 bits)
-{
-    return decode_binary(bits, f128_precision, 15, f128_bias);
-}
+FloatParts decode_f128(u128 bits) { return decode_binary(bits, f128_precision, 15, f128_bias); }
 
 u128 f128_add(u128 left_bits, u128 right_bits)
 {
@@ -208,27 +173,30 @@ u128 f128_add(u128 left_bits, u128 right_bits)
         return left.kind == FloatKind::Infinity ? left_bits : right_bits;
     }
     if (left.kind == FloatKind::Zero && right.kind == FloatKind::Zero)
-        return pack_special(FloatKind::Zero,
-            left.negative == right.negative && left.negative, f128_precision, 15);
-    if (left.kind == FloatKind::Zero) return right_bits;
-    if (right.kind == FloatKind::Zero) return left_bits;
+        return pack_special(
+            FloatKind::Zero, left.negative == right.negative && left.negative, f128_precision, 15);
+    if (left.kind == FloatKind::Zero)
+        return right_bits;
+    if (right.kind == FloatKind::Zero)
+        return left_bits;
     if (left.exponent < right.exponent
         || (left.exponent == right.exponent && left.significand < right.significand))
         std::swap(left, right);
     const auto exponent = left.exponent;
     auto a = left.significand << 3;
-    auto b = shift_right_jam(right.significand << 3,
-        static_cast<unsigned>(left.exponent - right.exponent));
+    auto b = shift_right_jam(
+        right.significand << 3, static_cast<unsigned>(left.exponent - right.exponent));
     if (left.negative == right.negative)
         return pack_extended(left.negative, exponent, a + b, f128_precision, 15, f128_bias);
-    if (a == b) return 0;
+    if (a == b)
+        return 0;
     return pack_extended(left.negative, exponent, a - b, f128_precision, 15, f128_bias);
 }
 
 u128 f128_subtract(u128 left, u128 right) { return f128_add(left, right ^ f128_sign); }
 
 struct UInt256 {
-    std::uint64_t words[4] {};
+    std::uint64_t words[4] { };
 };
 
 void add_word(UInt256 &value, unsigned index, std::uint64_t word)
@@ -274,7 +242,8 @@ bool bit(const UInt256 &value, unsigned index)
 unsigned highest_bit(const UInt256 &value)
 {
     for (unsigned i = 256; i != 0; --i)
-        if (bit(value, i - 1)) return i - 1;
+        if (bit(value, i - 1))
+            return i - 1;
     return 0;
 }
 
@@ -285,7 +254,8 @@ u128 shifted_with_jam(const UInt256 &value, unsigned shift)
     for (unsigned i = 0; i < shift; ++i)
         lost |= bit(value, i);
     for (unsigned i = 0; i < 128 && shift + i < 256; ++i)
-        if (bit(value, shift + i)) result |= u128 { 1 } << i;
+        if (bit(value, shift + i))
+            result |= u128 { 1 } << i;
     return result | static_cast<u128>(lost);
 }
 
@@ -340,7 +310,8 @@ u128 f128_divide(u128 numerator_bits, u128 denominator_bits)
             quotient |= u128 { 1 } << (bit_index - 1);
         }
     }
-    if (remainder != 0) quotient |= 1;
+    if (remainder != 0)
+        quotient |= 1;
     return pack_extended(negative, exponent, quotient, f128_precision, 15, f128_bias);
 }
 
@@ -348,20 +319,26 @@ int f128_compare(u128 left_bits, u128 right_bits)
 {
     const auto left = decode_f128(left_bits);
     const auto right = decode_f128(right_bits);
-    if (left.kind == FloatKind::NaN || right.kind == FloatKind::NaN) return 2;
-    if (left.kind == FloatKind::Zero && right.kind == FloatKind::Zero) return 0;
-    if (left.kind == FloatKind::Zero) return right.negative ? 1 : -1;
-    if (right.kind == FloatKind::Zero) return left.negative ? -1 : 1;
-    if (left.negative != right.negative) return left.negative ? -1 : 1;
+    if (left.kind == FloatKind::NaN || right.kind == FloatKind::NaN)
+        return 2;
+    if (left.kind == FloatKind::Zero && right.kind == FloatKind::Zero)
+        return 0;
+    if (left.kind == FloatKind::Zero)
+        return right.negative ? 1 : -1;
+    if (right.kind == FloatKind::Zero)
+        return left.negative ? -1 : 1;
+    if (left.negative != right.negative)
+        return left.negative ? -1 : 1;
     if (left.kind == FloatKind::Infinity || right.kind == FloatKind::Infinity) {
-        if (left.kind == right.kind) return 0;
+        if (left.kind == right.kind)
+            return 0;
         const auto magnitude = left.kind == FloatKind::Infinity ? 1 : -1;
         return left.negative ? -magnitude : magnitude;
     }
-    const auto magnitude = left.exponent != right.exponent
-        ? left.exponent < right.exponent ? -1 : 1
-        : left.significand < right.significand ? -1
-        : left.significand > right.significand ? 1 : 0;
+    const auto magnitude = left.exponent != right.exponent ? left.exponent < right.exponent ? -1 : 1
+        : left.significand < right.significand             ? -1
+        : left.significand > right.significand             ? 1
+                                                           : 0;
     return left.negative ? -magnitude : magnitude;
 }
 
@@ -381,7 +358,8 @@ std::optional<std::uint64_t> f128_to_integer(u128 bits, unsigned width, bool is_
         return std::nullopt;
     u128 magnitude = 0;
     if (value.kind == FloatKind::Finite && value.exponent >= 0) {
-        if (value.exponent > static_cast<int>(f128_fraction_bits)) return std::nullopt;
+        if (value.exponent > static_cast<int>(f128_fraction_bits))
+            return std::nullopt;
         magnitude = value.significand >> (f128_fraction_bits - value.exponent);
     }
     const u128 modulus = u128 { 1 } << width;
@@ -410,8 +388,8 @@ u128 float_to_f128(const FloatParts &value)
 {
     if (value.kind != FloatKind::Finite)
         return pack_special(value.kind, value.negative, f128_precision, 15);
-    return pack_extended(value.negative, value.exponent, value.significand << 3,
-        f128_precision, 15, f128_bias);
+    return pack_extended(
+        value.negative, value.exponent, value.significand << 3, f128_precision, 15, f128_bias);
 }
 
 float f128_to_float(u128 value)
@@ -434,7 +412,7 @@ constexpr std::uint32_t decimal_base = 1000000000;
 constexpr unsigned decimal_capacity = 1900;
 
 struct DecimalBig {
-    std::uint32_t words[decimal_capacity] {};
+    std::uint32_t words[decimal_capacity] { };
     unsigned size = 0;
 
     static DecimalBig from_u128(u128 value)
@@ -457,7 +435,8 @@ struct DecimalBig {
 
     void normalize()
     {
-        while (size != 0 && words[size - 1] == 0) --size;
+        while (size != 0 && words[size - 1] == 0)
+            --size;
     }
 
     void multiply_small(std::uint32_t factor)
@@ -473,7 +452,8 @@ struct DecimalBig {
             carry = product / decimal_base;
         }
         while (carry != 0) {
-            if (size == decimal_capacity) std::abort();
+            if (size == decimal_capacity)
+                std::abort();
             words[size++] = static_cast<std::uint32_t>(carry % decimal_base);
             carry /= decimal_base;
         }
@@ -495,7 +475,8 @@ struct DecimalBig {
             carry /= decimal_base;
         }
         if (carry != 0) {
-            if (size == decimal_capacity) std::abort();
+            if (size == decimal_capacity)
+                std::abort();
             words[size++] = static_cast<std::uint32_t>(carry);
         }
     }
@@ -506,7 +487,8 @@ struct DecimalBig {
             multiply_small(1U << 29);
             exponent -= 29;
         }
-        if (exponent != 0) multiply_small(1U << exponent);
+        if (exponent != 0)
+            multiply_small(1U << exponent);
     }
 
     void multiply_power_five(unsigned exponent)
@@ -516,15 +498,18 @@ struct DecimalBig {
             multiply_small(power);
             exponent -= 12;
         }
-        while (exponent-- != 0) multiply_small(5);
+        while (exponent-- != 0)
+            multiply_small(5);
     }
 
     void multiply_power_ten(unsigned exponent)
     {
         const auto whole = exponent / 9;
         if (whole != 0 && size != 0) {
-            if (size + whole > decimal_capacity) std::abort();
-            for (unsigned i = size; i != 0; --i) words[i - 1 + whole] = words[i - 1];
+            if (size + whole > decimal_capacity)
+                std::abort();
+            for (unsigned i = size; i != 0; --i)
+                words[i - 1 + whole] = words[i - 1];
             std::fill_n(words, whole, 0);
             size += whole;
         }
@@ -535,16 +520,20 @@ struct DecimalBig {
 
     void shift_base(unsigned places)
     {
-        if (size == 0 || places == 0) return;
-        if (size + places > decimal_capacity) std::abort();
-        for (unsigned i = size; i != 0; --i) words[i - 1 + places] = words[i - 1];
+        if (size == 0 || places == 0)
+            return;
+        if (size + places > decimal_capacity)
+            std::abort();
+        for (unsigned i = size; i != 0; --i)
+            words[i - 1 + places] = words[i - 1];
         std::fill_n(words, places, 0);
         size += places;
     }
 
-    int compare(const DecimalBig &other) const
+    [[nodiscard]] int compare(const DecimalBig &other) const
     {
-        if (size != other.size) return size < other.size ? -1 : 1;
+        if (size != other.size)
+            return size < other.size ? -1 : 1;
         for (unsigned i = size; i != 0; --i)
             if (words[i - 1] != other.words[i - 1])
                 return words[i - 1] < other.words[i - 1] ? -1 : 1;
@@ -558,7 +547,8 @@ struct DecimalBig {
             auto value = static_cast<std::int64_t>(words[i]) - borrow
                 - (i < other.size ? other.words[i] : 0);
             borrow = value < 0;
-            if (borrow) value += decimal_base;
+            if (borrow)
+                value += decimal_base;
             words[i] = static_cast<std::uint32_t>(value);
         }
         normalize();
@@ -576,9 +566,10 @@ struct DecimalBig {
         return static_cast<std::uint32_t>(remainder);
     }
 
-    unsigned decimal_digits() const
+    [[nodiscard]] unsigned decimal_digits() const
     {
-        if (size == 0) return 1;
+        if (size == 0)
+            return 1;
         auto leading = words[size - 1];
         unsigned digits = (size - 1) * 9;
         do {
@@ -588,9 +579,9 @@ struct DecimalBig {
         return digits;
     }
 
-    bool odd() const { return size != 0 && (words[0] & 1) != 0; }
+    [[nodiscard]] bool odd() const { return size != 0 && (words[0] & 1) != 0; }
 
-    u128 to_u128() const
+    [[nodiscard]] u128 to_u128() const
     {
         u128 result = 0;
         for (unsigned i = size; i != 0; --i)
@@ -613,7 +604,8 @@ struct DecimalBig {
             leading /= 10;
         } while (leading != 0);
         length = 0;
-        while (count != 0) output[length++] = reverse[--count];
+        while (count != 0)
+            output[length++] = reverse[--count];
         for (unsigned i = size - 1; i != 0; --i) {
             auto value = words[i - 1];
             for (unsigned digit = 0; digit < 9; ++digit) {
@@ -625,15 +617,18 @@ struct DecimalBig {
     }
 };
 
-void divide_big(const DecimalBig &numerator, const DecimalBig &denominator,
-    DecimalBig &quotient, DecimalBig &remainder)
+void divide_big(const DecimalBig &numerator, const DecimalBig &denominator, DecimalBig &quotient,
+    DecimalBig &remainder)
 {
     quotient = { };
     remainder = numerator;
-    if (denominator.size == 0) std::abort();
-    if (numerator.compare(denominator) < 0) return;
+    if (denominator.size == 0)
+        std::abort();
+    if (numerator.compare(denominator) < 0)
+        return;
     const auto offset = numerator.size - denominator.size;
-    if (offset >= decimal_capacity) std::abort();
+    if (offset >= decimal_capacity)
+        std::abort();
     quotient.size = offset + 1;
     for (unsigned index = offset + 1; index != 0; --index) {
         const auto place = index - 1;
@@ -650,7 +645,8 @@ void divide_big(const DecimalBig &numerator, const DecimalBig &denominator,
                 best = middle;
                 low = middle + 1;
             } else {
-                if (middle == 0) break;
+                if (middle == 0)
+                    break;
                 high = middle - 1;
             }
         }
@@ -664,7 +660,8 @@ void divide_big(const DecimalBig &numerator, const DecimalBig &denominator,
     quotient.normalize();
 }
 
-int compare_ratio_power_ten(const DecimalBig &numerator, const DecimalBig &denominator, int exponent)
+int compare_ratio_power_ten(
+    const DecimalBig &numerator, const DecimalBig &denominator, int exponent)
 {
     if (exponent >= 0) {
         auto scaled = denominator;
@@ -720,10 +717,11 @@ u128 decimal_to_binary(const DecimalBig &coefficient, int decimal_scale, bool ne
     const auto approximate = static_cast<__int128>(decimal_exponent) * log2_ten_numerator;
     auto exponent = approximate >= 0
         ? static_cast<int>(approximate / log2_ten_denominator)
-        : -static_cast<int>((-approximate + log2_ten_denominator - 1)
-            / log2_ten_denominator);
-    while (compare_ratio_power_two(numerator, denominator, exponent) < 0) --exponent;
-    while (compare_ratio_power_two(numerator, denominator, exponent + 1) >= 0) ++exponent;
+        : -static_cast<int>((-approximate + log2_ten_denominator - 1) / log2_ten_denominator);
+    while (compare_ratio_power_two(numerator, denominator, exponent) < 0)
+        --exponent;
+    while (compare_ratio_power_two(numerator, denominator, exponent + 1) >= 0)
+        ++exponent;
     const auto binary_scale = static_cast<int>(precision + 2) - exponent;
     auto scaled_numerator = numerator;
     auto scaled_denominator = denominator;
@@ -734,7 +732,8 @@ u128 decimal_to_binary(const DecimalBig &coefficient, int decimal_scale, bool ne
     DecimalBig quotient, remainder;
     divide_big(scaled_numerator, scaled_denominator, quotient, remainder);
     auto significand = quotient.to_u128();
-    if (remainder.size != 0) significand |= 1;
+    if (remainder.size != 0)
+        significand |= 1;
     return pack_extended(negative, exponent, significand, precision, exponent_bits, bias);
 }
 
@@ -748,11 +747,13 @@ std::uint64_t format_binary(u128 bits, unsigned precision, unsigned exponent_bit
         std::memcpy(result, "nan", 3);
         length = 3;
     } else if (value.kind == FloatKind::Infinity) {
-        if (value.negative) result[length++] = '-';
+        if (value.negative)
+            result[length++] = '-';
         std::memcpy(result + length, "inf", 3);
         length += 3;
     } else if (value.kind == FloatKind::Zero) {
-        if (value.negative) result[length++] = '-';
+        if (value.negative)
+            result[length++] = '-';
         std::memcpy(result + length, "0.0", 3);
         length += 3;
     } else {
@@ -760,7 +761,8 @@ std::uint64_t format_binary(u128 bits, unsigned precision, unsigned exponent_bit
         exact_decimal(value, numerator, denominator);
         auto exponent = static_cast<int>(numerator.decimal_digits())
             - static_cast<int>(denominator.decimal_digits());
-        if (compare_ratio_power_ten(numerator, denominator, exponent) < 0) --exponent;
+        if (compare_ratio_power_ten(numerator, denominator, exponent) < 0)
+            --exponent;
         DecimalBig coefficient;
         int scale = 0;
         for (unsigned digits = 1; digits <= maximum_digits; ++digits) {
@@ -785,19 +787,18 @@ std::uint64_t format_binary(u128 bits, unsigned precision, unsigned exponent_bit
             // round-trip even when the nearest decimal candidate does not.
             auto nearest = round_up ? upper : lower;
             auto adjacent = round_up ? lower : upper;
-            if (decimal_to_binary(nearest, scale, value.negative, precision,
-                    exponent_bits, bias)
+            if (decimal_to_binary(nearest, scale, value.negative, precision, exponent_bits, bias)
                 == bits) {
                 coefficient = nearest;
                 break;
             }
-            if (decimal_to_binary(adjacent, scale, value.negative, precision,
-                    exponent_bits, bias)
+            if (decimal_to_binary(adjacent, scale, value.negative, precision, exponent_bits, bias)
                 == bits) {
                 coefficient = adjacent;
                 break;
             }
-            if (digits == maximum_digits) std::abort();
+            if (digits == maximum_digits)
+                std::abort();
         }
         while (coefficient.size != 0 && coefficient.words[0] % 10 == 0) {
             coefficient.divide_small(10);
@@ -807,13 +808,15 @@ std::uint64_t format_binary(u128 bits, unsigned precision, unsigned exponent_bit
         unsigned digit_count = 0;
         coefficient.to_digits(digits, digit_count);
         const auto decimal_exponent = static_cast<int>(digit_count) - 1 + scale;
-        if (value.negative) result[length++] = '-';
+        if (value.negative)
+            result[length++] = '-';
         if (decimal_exponent >= -4 && decimal_exponent < static_cast<int>(digit_count)) {
             const auto point = decimal_exponent + 1;
             if (point <= 0) {
                 result[length++] = '0';
                 result[length++] = '.';
-                for (int i = 0; i < -point; ++i) result[length++] = '0';
+                for (int i = 0; i < -point; ++i)
+                    result[length++] = '0';
                 std::memcpy(result + length, digits, digit_count);
                 length += digit_count;
             } else if (point >= static_cast<int>(digit_count)) {
@@ -839,18 +842,20 @@ std::uint64_t format_binary(u128 bits, unsigned precision, unsigned exponent_bit
             }
             result[length++] = 'e';
             result[length++] = decimal_exponent < 0 ? '-' : '+';
-            auto magnitude = static_cast<unsigned>(decimal_exponent < 0
-                    ? -decimal_exponent : decimal_exponent);
+            auto magnitude = static_cast<unsigned>(
+                decimal_exponent < 0 ? -decimal_exponent : decimal_exponent);
             char reverse[16];
             unsigned count = 0;
             do {
                 reverse[count++] = static_cast<char>('0' + magnitude % 10);
                 magnitude /= 10;
             } while (magnitude != 0);
-            while (count != 0) result[length++] = reverse[--count];
+            while (count != 0)
+                result[length++] = reverse[--count];
         }
     }
-    if (length > capacity) return 0;
+    if (length > capacity)
+        return 0;
     std::memcpy(output, result, length);
     return length;
 }
@@ -859,22 +864,27 @@ std::uint64_t format_binary(u128 bits, unsigned precision, unsigned exponent_bit
 
 extern "C" void *ryo_alloc(std::uint64_t size, std::uint64_t alignment)
 {
-    if (!valid_alignment(alignment)) allocation_failure();
-    if (size == 0) allocation_failure();
+    if (!valid_alignment(alignment))
+        allocation_failure();
+    if (size == 0)
+        allocation_failure();
     const auto actual_alignment = std::max<std::uint64_t>(alignment, alignof(void *));
 #if defined(_WIN32)
     if (size > static_cast<std::uint64_t>(static_cast<std::size_t>(-1))) {
         allocation_failure();
     }
-    if (auto *result = _aligned_malloc(static_cast<std::size_t>(size),
-            static_cast<std::size_t>(actual_alignment)); result != nullptr) {
+    if (auto *result = _aligned_malloc(
+            static_cast<std::size_t>(size), static_cast<std::size_t>(actual_alignment));
+        result != nullptr) {
         return result;
     }
     allocation_failure();
 #else
     void *result = nullptr;
-    if (posix_memalign(&result, static_cast<std::size_t>(actual_alignment),
-            static_cast<std::size_t>(size)) != 0 || result == nullptr) {
+    if (posix_memalign(
+            &result, static_cast<std::size_t>(actual_alignment), static_cast<std::size_t>(size))
+            != 0
+        || result == nullptr) {
         allocation_failure();
     }
     return result;
@@ -890,17 +900,14 @@ extern "C" void ryo_release(void *pointer)
 #endif
 }
 
-extern "C" void ryo_memmove_bytes(void *destination, const void *source,
-    std::uint64_t byte_count)
+extern "C" void ryo_memmove_bytes(void *destination, const void *source, std::uint64_t byte_count)
 {
-    if (byte_count == 0) return;
+    if (byte_count == 0)
+        return;
     std::memmove(destination, source, static_cast<std::size_t>(byte_count));
 }
 
-extern "C" [[noreturn]] void ryo_panic_abort()
-{
-    std::abort();
-}
+extern "C" [[noreturn]] void ryo_panic_abort() { std::abort(); }
 
 extern "C" unsigned __int128 ryo_f128_add(unsigned __int128 left, unsigned __int128 right)
 {
@@ -957,7 +964,8 @@ extern "C" std::uint64_t ryo_f128_to_integer(
     unsigned __int128 value, std::uint32_t width, std::uint8_t is_signed)
 {
     const auto result = f128_to_integer(value, width, is_signed != 0);
-    if (!result) ryo_panic_abort();
+    if (!result)
+        ryo_panic_abort();
     return *result;
 }
 
@@ -980,33 +988,37 @@ extern "C" std::uint64_t ryo_format_f128(
 extern "C" std::int64_t ryo_time_unix_nanos()
 {
 #if defined(_WIN32)
-    FILETIME time {};
+    FILETIME time { };
     GetSystemTimeAsFileTime(&time);
-    const auto ticks = (static_cast<std::uint64_t>(time.dwHighDateTime) << 32)
-        | time.dwLowDateTime;
-    const auto value = filetime_unix_nanos(ticks);
+    const auto ticks = (static_cast<std::uint64_t>(time.dwHighDateTime) << 32) | time.dwLowDateTime;
+    const auto value = ryo::runtime::filetime_unix_nanos(ticks);
 #else
-    timespec time {};
-    if (clock_gettime(CLOCK_REALTIME, &time) != 0) std::abort();
-    const auto value = unix_nanos(time.tv_sec, time.tv_nsec);
+    timespec time { };
+    if (clock_gettime(CLOCK_REALTIME, &time) != 0)
+        std::abort();
+    const auto value = ryo::runtime::unix_nanos(time.tv_sec, time.tv_nsec);
 #endif
-    if (!value) std::abort();
+    if (!value)
+        std::abort();
     return *value;
 }
 
 extern "C" bool ryo_write_stdout(const void *bytes, std::uint64_t length)
 {
-    if (length == 0) return true;
+    if (length == 0)
+        return true;
     const auto *data = static_cast<const unsigned char *>(bytes);
 #if defined(_WIN32)
-    if (_setmode(1, _O_BINARY) == -1) return false;
-    const auto count = static_cast<unsigned int>(std::min<std::uint64_t>(length,
-        static_cast<std::uint64_t>(std::numeric_limits<int>::max())));
+    if (_setmode(1, _O_BINARY) == -1)
+        return false;
+    const auto count = static_cast<unsigned int>(std::min<std::uint64_t>(
+        length, static_cast<std::uint64_t>(std::numeric_limits<int>::max())));
     const auto written = _write(1, data, count);
 #else
-    if (std::signal(SIGPIPE, SIG_IGN) == SIG_ERR) return false;
-    const auto count = static_cast<std::size_t>(std::min<std::uint64_t>(length,
-        static_cast<std::uint64_t>(std::numeric_limits<ssize_t>::max())));
+    if (std::signal(SIGPIPE, SIG_IGN) == SIG_ERR)
+        return false;
+    const auto count = static_cast<std::size_t>(std::min<std::uint64_t>(
+        length, static_cast<std::uint64_t>(std::numeric_limits<ssize_t>::max())));
     const auto written = write(1, data, count);
 #endif
     return written >= 0 && static_cast<std::uint64_t>(written) == length;

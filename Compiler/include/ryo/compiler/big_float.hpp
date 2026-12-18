@@ -2,11 +2,11 @@
 
 #include <memory>
 #include <optional>
+#include <ryo/compiler/big_int.hpp>
+#include <ryo/compiler/scalar_operator.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
-#include <ryo/compiler/big_int.hpp>
-#include <ryo/compiler/scalar_operator.hpp>
 
 namespace ryo::compiler {
 
@@ -28,6 +28,7 @@ public:
     [[nodiscard]] std::vector<std::uint64_t> words() const;
     [[nodiscard]] std::string canonical() const;
     bool operator==(const BigFloat &rhs) const;
+
 private:
     struct Impl;
     explicit BigFloat(std::shared_ptr<const Impl> value);

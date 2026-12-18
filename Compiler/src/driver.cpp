@@ -9,9 +9,11 @@
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/Program.h>
 #include <llvm/TargetParser/Host.h>
+#include <llvm/TargetParser/Triple.h>
 
 #include <algorithm>
 #include <cctype>
+#include <format>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -378,8 +380,15 @@ struct ProjectMetadata {
 
 [[nodiscard]] std::string selected_target(const CompileOptions &options)
 {
-    return options.target_triple.empty() ? llvm::sys::getDefaultTargetTriple()
-                                         : options.target_triple;
+    auto triple = options.target_triple.empty() ? llvm::sys::getDefaultTargetTriple()
+                                                : options.target_triple;
+    llvm::Triple target(triple);
+    // Unversioned macOS triples use the bundled runtime's deployment baseline.
+    if (target.isMacOSX() && (options.target_triple.empty() || target.getOSMajorVersion() == 0)) {
+        target.setOSName("macosx15.0.0");
+        triple = target.str();
+    }
+    return triple;
 }
 
 [[nodiscard]] std::string target_directory_name(std::string triple)
@@ -392,6 +401,23 @@ struct ProjectMetadata {
     return triple;
 }
 
+#ifdef __APPLE__
+[[nodiscard]] std::optional<path> bundled_runtime(const llvm::Triple &target)
+{
+    if (!target.isMacOSX()
+        || (target.getArch() != llvm::Triple::aarch64 && target.getArch() != llvm::Triple::x86_64))
+        return std::nullopt;
+    const auto executable
+        = llvm::sys::fs::getMainExecutable("", reinterpret_cast<void *>(&bundled_runtime));
+    if (executable.empty())
+        return std::nullopt;
+    const auto profile
+        = target.getArch() == llvm::Triple::aarch64 ? "aarch64-apple-macos" : "x86_64-apple-macos";
+    return path(executable).parent_path().parent_path() / "lib" / "runtime" / profile
+        / "libryo_runtime.a";
+}
+
+#else
 [[nodiscard]] std::optional<path> runtime_source()
 {
     const auto executable
@@ -400,6 +426,8 @@ struct ProjectMetadata {
         return std::nullopt;
     return path(executable).parent_path().parent_path() / "share" / "runtime" / "ryo_runtime.cpp";
 }
+
+#endif
 
 [[nodiscard]] std::optional<path> standard_library_directory()
 {
@@ -421,24 +449,36 @@ struct ProjectMetadata {
     return target_directory / name;
 }
 
-[[nodiscard]] std::optional<std::string> run_clang(
-    std::vector<std::string> storage, const path &diagnostic_file, std::string_view phase)
+[[nodiscard]] std::optional<std::string> run_tool(std::string_view name,
+    std::vector<std::string> storage, const path &diagnostic_file, std::string_view phase,
+    std::string *output = nullptr)
 {
-    const auto clang = llvm::sys::findProgramByName("clang");
-    if (!clang)
-        return std::string("cannot find `clang` for ") + std::string(phase);
-    storage.insert(storage.begin(), *clang);
+    const auto program = llvm::sys::findProgramByName(name);
+    if (!program)
+        return std::format("cannot find `{}` for {}", name, phase);
+    storage.insert(storage.begin(), *program);
     std::vector<llvm::StringRef> arguments;
     arguments.reserve(storage.size());
     for (const auto &argument : storage)
         arguments.emplace_back(argument);
     const auto diagnostic_path = diagnostic_file.string();
+    const auto output_path = diagnostic_path + ".stdout";
     std::vector<std::optional<llvm::StringRef>> redirects {
         std::nullopt,
-        std::nullopt,
+        output ? std::optional<llvm::StringRef>(output_path) : std::nullopt,
         llvm::StringRef(diagnostic_path),
     };
-    const auto status = llvm::sys::ExecuteAndWait(*clang, arguments, std::nullopt, redirects);
+    const auto status = llvm::sys::ExecuteAndWait(*program, arguments, std::nullopt, redirects);
+    if (output) {
+        std::ifstream input(output_path);
+        std::ostringstream stream;
+        stream << input.rdbuf();
+        *output = stream.str();
+        while (!output->empty() && (output->back() == '\n' || output->back() == '\r'))
+            output->pop_back();
+        std::error_code remove_error;
+        std::filesystem::remove(output_path, remove_error);
+    }
     std::ifstream input(diagnostic_file);
     std::ostringstream message;
     message << input.rdbuf();
@@ -452,6 +492,41 @@ struct ProjectMetadata {
     return std::string(phase) + " failed (exit status " + std::to_string(status) + ")"
         + (detail.empty() ? std::string { } : ": " + detail);
 }
+
+[[nodiscard]] std::optional<std::string> run_clang(
+    std::vector<std::string> storage, const path &diagnostic_file, std::string_view phase)
+{
+    return run_tool("clang", std::move(storage), diagnostic_file, phase);
+}
+
+#ifdef __APPLE__
+[[nodiscard]] std::optional<std::string> link_macos(const llvm::Triple &target, const path &object,
+    const path &runtime, const path &output, const path &directory)
+{
+    const auto diagnostic_file = directory / "link.stderr";
+    std::string sdk;
+    if (const auto diagnostic = run_tool("/usr/bin/xcrun", { "--sdk", "macosx", "--show-sdk-path" },
+            diagnostic_file, "macOS SDK discovery", &sdk))
+        return diagnostic;
+    std::string sdk_version;
+    if (const auto diagnostic
+        = run_tool("/usr/bin/xcrun", { "--sdk", "macosx", "--show-sdk-version" }, diagnostic_file,
+            "macOS SDK version discovery", &sdk_version))
+        return diagnostic;
+    if (sdk.empty() || sdk_version.empty())
+        return "macOS SDK discovery returned an empty SDK path or version";
+    llvm::VersionTuple minimum;
+    target.getMacOSXVersion(minimum);
+    if (minimum < llvm::VersionTuple(15, 0))
+        minimum = llvm::VersionTuple(15, 0);
+    return run_tool("/usr/bin/xcrun",
+        { "--sdk", "macosx", "ld", "-arch",
+            target.getArch() == llvm::Triple::aarch64 ? "arm64" : "x86_64", "-platform_version",
+            "macos", minimum.getAsString(), sdk_version, "-syslibroot", sdk, object.string(),
+            runtime.string(), "-lSystem", "-o", output.string() },
+        diagnostic_file, "macOS linker (requires Xcode or Command Line Tools)");
+}
+#endif
 
 [[nodiscard]] TypeExpr generated_named_type(std::string name, SourceSpan span)
 {
@@ -1114,19 +1189,42 @@ CompileResult Driver::compile(const CompileOptions &options)
     std::optional<path> runtime;
     std::optional<path> runtime_source_path;
     if (options.emit == EmitKind::Executable) {
-        runtime_source_path = runtime_source();
-        if (!runtime_source_path.has_value()) {
+        if (!options.runtime_library.empty()) {
+            runtime = options.runtime_library;
+        } else {
+#ifdef __APPLE__
+            const auto bundled = bundled_runtime(c_target);
+            if (!bundled) {
+                result.diagnostics.push_back(
+                    error(std::format("no bundled runtime for target `{}`. "
+                                      "provide --runtime-library and an external target toolchain",
+                        triple)));
+                return result;
+            }
+            llvm::VersionTuple minimum;
+            c_target.getMacOSXVersion(minimum);
+            if (minimum < llvm::VersionTuple(15, 0)) {
+                result.diagnostics.push_back(error("bundled runtime requires macOS 15 or later"));
+                return result;
+            }
+            runtime = bundled;
+#else
+            runtime_source_path = runtime_source();
+            if (!runtime_source_path.has_value()) {
+                result.diagnostics.push_back(error("cannot locate the ryo runtime source"));
+                return result;
+            }
+            runtime = target_directory / "runtime.o";
+#endif
+        }
+        const auto &required = runtime_source_path ? *runtime_source_path : *runtime;
+        if (!std::filesystem::exists(required, ec) || ec) {
             result.diagnostics.push_back(
-                error("cannot locate the ryo executable for runtime source lookup"));
+                error(runtime_source_path ? "runtime source does not exist: " + required.string()
+                                          : "runtime library does not exist: " + required.string(),
+                    required));
             return result;
         }
-        if (!std::filesystem::exists(*runtime_source_path, ec) || ec) {
-            result.diagnostics.push_back(
-                error("runtime source does not exist: " + runtime_source_path->string(),
-                    *runtime_source_path));
-            return result;
-        }
-        runtime = target_directory / "runtime.o";
     }
     if (const auto diagnostic = backend.emit_object(object_path); diagnostic.has_value()) {
         result.diagnostics.push_back(error(*diagnostic, object_path));
@@ -1140,25 +1238,27 @@ CompileResult Driver::compile(const CompileOptions &options)
     std::vector<std::string> target_arguments { "--target=" + triple };
     if (!options.sysroot.empty())
         target_arguments.push_back("--sysroot=" + options.sysroot.string());
-    auto runtime_command = target_arguments;
-    runtime_command.insert(runtime_command.end(),
-        {
-            "-x",
-            "c++",
-            "-std=c++23",
-            "-O" + std::to_string(static_cast<int>(options.opt_level)),
-            "-fno-exceptions",
-            "-fno-rtti",
-            "-c",
-            runtime_source_path->string(),
-            "-o",
-            runtime->string(),
-        });
-    if (const auto diagnostic = run_clang(
-            std::move(runtime_command), target_directory / "runtime.stderr", "runtime compilation");
-        diagnostic.has_value()) {
-        result.diagnostics.push_back(error(*diagnostic, *runtime));
-        return result;
+    if (runtime_source_path) {
+        auto runtime_command = target_arguments;
+        runtime_command.insert(runtime_command.end(),
+            {
+                "-x",
+                "c++",
+                "-std=c++23",
+                "-O" + std::to_string(static_cast<int>(options.opt_level)),
+                "-fno-exceptions",
+                "-fno-rtti",
+                "-c",
+                runtime_source_path->string(),
+                "-o",
+                runtime->string(),
+            });
+        if (const auto diagnostic = run_clang(std::move(runtime_command),
+                target_directory / "runtime.stderr", "runtime compilation");
+            diagnostic.has_value()) {
+            result.diagnostics.push_back(error(*diagnostic, *runtime));
+            return result;
+        }
     }
     const auto output
         = options.output.empty() ? default_executable_path(root, target_directory) : options.output;
@@ -1172,7 +1272,6 @@ CompileResult Driver::compile(const CompileOptions &options)
     link_command.insert(link_command.end(),
         {
             object_path.string(),
-            runtime->string(),
             "-o",
             output.string(),
         });
@@ -1225,6 +1324,23 @@ CompileResult Driver::compile(const CompileOptions &options)
         configured_libraries.end(), options.libraries.begin(), options.libraries.end());
     configured_frameworks.insert(
         configured_frameworks.end(), options.frameworks.begin(), options.frameworks.end());
+#ifdef __APPLE__
+    if (c_target.isMacOSX() && options.sysroot.empty() && options.runtime_library.empty()
+        && configured_sources.empty() && configured_objects.empty()
+        && configured_library_files.empty() && configured_include_directories.empty()
+        && configured_library_directories.empty() && configured_c_args.empty()
+        && configured_link_args.empty() && configured_libraries.empty()
+        && configured_frameworks.empty()) {
+        if (const auto diagnostic
+            = link_macos(c_target, object_path, *runtime, output, target_directory)) {
+            result.diagnostics.push_back(error(*diagnostic, output));
+            return result;
+        }
+        result.output_path = output;
+        result.success = true;
+        return result;
+    }
+#endif
     for (std::size_t index = 0; index < configured_sources.size(); ++index) {
         const auto &source = configured_sources[index];
         const auto object = target_directory / ("native-" + std::to_string(index) + ".o");
@@ -1254,9 +1370,10 @@ CompileResult Driver::compile(const CompileOptions &options)
     for (const auto &library : configured_libraries)
         link_command.push_back("-l" + library);
     for (const auto &framework : configured_frameworks) {
-        link_command.push_back("-framework");
+        link_command.emplace_back("-framework");
         link_command.push_back(framework);
     }
+    link_command.push_back(runtime->string());
     if (const auto diagnostic
         = run_clang(std::move(link_command), target_directory / "link.stderr", "linker");
         diagnostic.has_value()) {

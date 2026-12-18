@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          brew install llvm gmp
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+
+      - name: Configure
+        env:
+          LLVM_DIR: /opt/homebrew/opt/llvm/lib/cmake/llvm
+        run: >-
+          cmake -S . -B build/Release -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DLLVM_DIR="$LLVM_DIR"
+
+      - name: Check C++ formatting
+        run: |
+          files=$(find Compiler Main Runtime Tests -type f \( -name '*.cpp' -o -name '*.hpp' \))
+          clang-format --dry-run --Werror $files
+
+      - name: Build
+        run: cmake --build build/Release --parallel
+
+      - name: Run lint
+        run: |
+          find Compiler Main Runtime Tests -type f -name '*.cpp' -print0 |
+            xargs -0 clang-tidy -p build/Release
+
+      - name: Run tests
+        run: ctest --test-dir build/Release --output-on-failure --parallel 2

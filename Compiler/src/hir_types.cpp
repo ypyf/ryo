@@ -13,7 +13,7 @@ std::vector<std::string> HIRTypeTable::validate() const
     std::vector<std::string> errors;
     const auto reference = [&](TypeId id) {
         if (id >= records.size())
-            errors.push_back("type table contains an invalid type reference");
+            errors.emplace_back("type table contains an invalid type reference");
     };
     for (std::size_t index = 0; index < records.size(); ++index) {
         const auto &type = records[index];
@@ -56,37 +56,37 @@ std::vector<std::string> HIRTypeTable::validate() const
                     reference(*parameter.constraint);
             for (const auto parameter : method.parameter_types)
                 if (parameter >= records.size())
-                    errors.push_back("type method has an unknown parameter type");
+                    errors.emplace_back("type method has an unknown parameter type");
             if (method.return_type.has_value())
                 reference(*method.return_type);
             for (const auto effect : method.uses_bounds)
                 reference(effect);
             if (method.variadic.size() != method.parameter_types.size())
-                errors.push_back("type method has inconsistent parameter metadata");
+                errors.emplace_back("type method has inconsistent parameter metadata");
         }
         const auto identities
             = (type.symbol != 0) + (type.effect_declaration != 0) + (type.parameter != 0);
         if (identities > 1 || (type.kind != HIRType::Kind::Named && identities != 0))
-            errors.push_back("type has incompatible semantic identities");
+            errors.emplace_back("type has incompatible semantic identities");
         if ((type.kind == HIRType::Kind::Pointer || type.kind == HIRType::Kind::Slice)
             && (!type.name.empty() || type.arguments.size() != 1
                 || !type.arguments.front().is_type()))
-            errors.push_back("pointer and slice types require one child type ID");
+            errors.emplace_back("pointer and slice types require one child type ID");
         if (type.kind == HIRType::Kind::Array
             && (!type.name.empty() || type.arguments.size() != 1
                 || !type.arguments.front().is_type() || !type.array_length.has_value()
                 || (type.array_length->kind == ConstantExpression::Kind::Integer
                     && type.array_length->integer.is_negative())))
-            errors.push_back("array types require one element type and a nonnegative length");
+            errors.emplace_back("array types require one element type and a nonnegative length");
         if (type.kind == HIRType::Kind::Common
             && (type.arguments.size() != 2
                 || std::ranges::any_of(type.arguments,
                     [](const GenericArgument &argument) { return !argument.is_type(); })))
-            errors.push_back("common type requires exactly two type operands");
+            errors.emplace_back("common type requires exactly two type operands");
         if ((type.kind == HIRType::Kind::Never || type.kind == HIRType::Kind::Void
                 || type.parameter != 0)
             && !type.arguments.empty())
-            errors.push_back("type cannot have type arguments");
+            errors.emplace_back("type cannot have type arguments");
     }
     if (!errors.empty())
         return errors;
@@ -97,7 +97,7 @@ std::vector<std::string> HIRTypeTable::validate() const
         if (colors[id] == 2)
             return;
         if (colors[id] == 1) {
-            errors.push_back("type constructor arguments form a cycle");
+            errors.emplace_back("type constructor arguments form a cycle");
             return;
         }
         colors[id] = 1;

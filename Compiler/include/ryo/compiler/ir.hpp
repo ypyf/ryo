@@ -186,41 +186,41 @@ struct ResolvedHandlerSelection {
 };
 
 struct HIRExpression {
-    std::vector<DeclarationId> captures;
+    std::vector<DeclarationId> captures = { };
     NodeId id = 0;
-    SourceSpan span;
+    SourceSpan span = { };
     HIRExpressionKind kind = HIRExpressionKind::Read;
     TypeId type = 0;
     HIRValueCategory category = HIRValueCategory::Value;
     ScalarOperator scalar_operator = ScalarOperator::None;
-    std::string literal;
-    std::optional<BigInt> integer_value;
-    std::optional<std::vector<std::uint64_t>> floating_value;
-    std::optional<ConstantExpression> constant;
-    std::string operation;
-    std::optional<DeclarationId> declaration;
-    std::optional<HIRCallTarget> resolved_call;
-    std::optional<HIRIntrinsic> intrinsic;
-    std::optional<HIRPropertyProjection> property_projection;
-    std::optional<NodeId> receiver;
-    std::optional<NodeId> operand;
-    std::optional<NodeId> index;
-    std::optional<std::size_t> tuple_index;
+    std::string literal = { };
+    std::optional<BigInt> integer_value = std::nullopt;
+    std::optional<std::vector<std::uint64_t>> floating_value = std::nullopt;
+    std::optional<ConstantExpression> constant = std::nullopt;
+    std::string operation = { };
+    std::optional<DeclarationId> declaration = std::nullopt;
+    std::optional<HIRCallTarget> resolved_call = std::nullopt;
+    std::optional<HIRIntrinsic> intrinsic = std::nullopt;
+    std::optional<HIRPropertyProjection> property_projection = std::nullopt;
+    std::optional<NodeId> receiver = std::nullopt;
+    std::optional<NodeId> operand = std::nullopt;
+    std::optional<NodeId> index = std::nullopt;
+    std::optional<std::size_t> tuple_index = std::nullopt;
     bool call_argument_expansion = false;
-    std::optional<NodeId> left;
-    std::optional<NodeId> right;
-    std::vector<HIRArgument> arguments;
-    std::optional<NodeId> handler_entry;
-    std::vector<HandlerBinding> handler_bindings;
-    std::vector<NodeId> body;
-    std::vector<GenericArgument> effect_operation_arguments;
-    std::optional<std::string> effect_operation;
-    std::optional<TypeId> effect_type;
-    std::optional<TypeId> continuation_result_type;
-    std::vector<std::pair<DeclarationId, NodeId>> field_values;
-    std::optional<DeclarationId> variant;
-    std::optional<TypeId> layout_type;
-    std::optional<HIRLocationPath> location;
+    std::optional<NodeId> left = std::nullopt;
+    std::optional<NodeId> right = std::nullopt;
+    std::vector<HIRArgument> arguments = { };
+    std::optional<NodeId> handler_entry = std::nullopt;
+    std::vector<HandlerBinding> handler_bindings = { };
+    std::vector<NodeId> body = { };
+    std::vector<GenericArgument> effect_operation_arguments = { };
+    std::optional<std::string> effect_operation = std::nullopt;
+    std::optional<TypeId> effect_type = std::nullopt;
+    std::optional<TypeId> continuation_result_type = std::nullopt;
+    std::vector<std::pair<DeclarationId, NodeId>> field_values = { };
+    std::optional<DeclarationId> variant = std::nullopt;
+    std::optional<TypeId> layout_type = std::nullopt;
+    std::optional<HIRLocationPath> location = std::nullopt;
 };
 
 struct HIRSwitchCase {
@@ -372,12 +372,12 @@ struct MirSlot {
     LocationRootKind root_kind = LocationRootKind::Local;
     NodeId root_declaration = 0;
     TypeId type = 0;
-    std::vector<LocationProjection> projections;
+    std::vector<LocationProjection> projections = { };
     std::uint32_t scope_depth = 0;
     ScopeId scope = 0;
-    std::optional<LifetimeId> lifetime;
-    std::optional<ValueId> pointer_value;
-    SourceSpan span;
+    std::optional<LifetimeId> lifetime = std::nullopt;
+    std::optional<ValueId> pointer_value = std::nullopt;
+    SourceSpan span = { };
     bool read_only = false;
 };
 
@@ -418,33 +418,33 @@ struct MirInstruction {
     ScopeId scope = 0;
     MirOpcode opcode = MirOpcode::Constant;
     ScalarOperator scalar_operator = ScalarOperator::None;
-    std::optional<ValueId> result;
-    std::optional<SlotId> destination;
+    std::optional<ValueId> result = std::nullopt;
+    std::optional<SlotId> destination = std::nullopt;
     TypeId type = 0;
-    std::vector<ValueId> operands;
-    std::vector<SlotId> slots;
-    std::vector<DeclarationId> members;
-    std::optional<FunctionId> callee;
-    std::optional<InterfaceRequirement> requirement;
-    std::vector<GenericArgument> generic_arguments;
+    std::vector<ValueId> operands = { };
+    std::vector<SlotId> slots = { };
+    std::vector<DeclarationId> members = { };
+    std::optional<FunctionId> callee = std::nullopt;
+    std::optional<InterfaceRequirement> requirement = std::nullopt;
+    std::vector<GenericArgument> generic_arguments = { };
     // Type operands are used by type-level intrinsics such as sizeof/alignof.
-    std::vector<TypeId> type_operands;
-    std::optional<std::string> effect_operation;
-    std::optional<TypeId> effect_type;
-    std::optional<FunctionId> static_handler;
-    std::optional<TypeId> continuation_result_type;
-    std::optional<NodeId> handler_scope;
-    std::vector<HandlerBinding> handler_bindings;
-    std::optional<NodeId> variant;
-    std::optional<TypeId> print_type;
-    std::optional<HIRPropertyProjection> property_projection;
+    std::vector<TypeId> type_operands = { };
+    std::optional<std::string> effect_operation = std::nullopt;
+    std::optional<TypeId> effect_type = std::nullopt;
+    std::optional<FunctionId> static_handler = std::nullopt;
+    std::optional<TypeId> continuation_result_type = std::nullopt;
+    std::optional<NodeId> handler_scope = std::nullopt;
+    std::vector<HandlerBinding> handler_bindings = { };
+    std::optional<NodeId> variant = std::nullopt;
+    std::optional<TypeId> print_type = std::nullopt;
+    std::optional<HIRPropertyProjection> property_projection = std::nullopt;
     bool integer_literal = false;
-    std::optional<BigInt> integer_value;
-    std::optional<std::vector<std::uint64_t>> floating_value;
-    std::optional<ConstantExpression> constant;
-    std::string text;
-    std::string source_location;
-    SourceSpan span;
+    std::optional<BigInt> integer_value = std::nullopt;
+    std::optional<std::vector<std::uint64_t>> floating_value = std::nullopt;
+    std::optional<ConstantExpression> constant = std::nullopt;
+    std::string text = { };
+    std::string source_location = { };
+    SourceSpan span = { };
 };
 
 enum class MirTerminatorKind {
@@ -474,30 +474,30 @@ struct MirEdge {
     EdgeId id = 0;
     BlockId target = 0;
     MirEdgeKind kind = MirEdgeKind::Normal;
-    std::optional<DeclarationId> variant;
-    std::vector<ValueId> arguments;
-    SourceSpan span;
+    std::optional<DeclarationId> variant = std::nullopt;
+    std::vector<ValueId> arguments = { };
+    SourceSpan span = { };
 };
 
 struct MirTerminator {
     MirTerminatorKind kind = MirTerminatorKind::Unreachable;
-    std::vector<ValueId> operands;
-    std::vector<MirEdge> successors;
-    SourceSpan span;
+    std::vector<ValueId> operands = { };
+    std::vector<MirEdge> successors = { };
+    SourceSpan span = { };
 };
 
 struct MirBlock {
     BlockId id = 0;
     std::uint32_t scope_depth = 0;
     bool effect_completion_entry = false;
-    SourceSpan span;
+    SourceSpan span = { };
     struct Parameter {
         ValueId value = 0;
         TypeId type = 0;
     };
-    std::vector<Parameter> parameters;
-    std::vector<MirInstruction> instructions;
-    std::optional<MirTerminator> terminator;
+    std::vector<Parameter> parameters = { };
+    std::vector<MirInstruction> instructions = { };
+    std::optional<MirTerminator> terminator = std::nullopt;
 };
 
 struct MirPointerFact {

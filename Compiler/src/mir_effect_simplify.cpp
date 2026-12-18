@@ -1,3 +1,4 @@
+#include <ranges>
 #include <ryo/compiler/ir.hpp>
 
 #include <algorithm>
@@ -57,7 +58,10 @@ private:
     using Providers = std::vector<std::pair<TypeId, FunctionId>>;
     std::map<std::pair<FunctionId, Providers>, FunctionId> specialized_;
 
-    const MirFunction &get(FunctionId id) const { return program_.functions[positions_.at(id)]; }
+    [[nodiscard]] const MirFunction &get(FunctionId id) const
+    {
+        return program_.functions[positions_.at(id)];
+    }
 
     FunctionId append(MirFunction function)
     {
@@ -110,13 +114,13 @@ private:
         }
     }
 
-    bool ordinary(FunctionId id) const
+    [[nodiscard]] bool ordinary(FunctionId id) const
     {
         const auto found = effects_.find(id);
         return found != effects_.end() && found->second.empty() && !control_.contains(id);
     }
 
-    std::optional<TypeId> unit_type() const
+    [[nodiscard]] std::optional<TypeId> unit_type() const
     {
         for (std::size_t index = 0; index < program_.types.records.size(); ++index)
             if (is_unit_type(program_.types.records[index]))
@@ -206,7 +210,8 @@ private:
         instruction.generic_arguments.clear();
     }
 
-    bool can_specialize(FunctionId root, const std::vector<Provider> &environment) const
+    [[nodiscard]] bool can_specialize(
+        FunctionId root, const std::vector<Provider> &environment) const
     {
         std::unordered_set<FunctionId> visited;
         std::vector<FunctionId> pending { root };
@@ -306,7 +311,7 @@ private:
         return id;
     }
 
-    std::optional<TypeId> operation_result(const MirFunction &handler) const
+    [[nodiscard]] std::optional<TypeId> operation_result(const MirFunction &handler) const
     {
         // Resume's input type is independent of the handling boundary's result.
         std::unordered_map<ValueId, TypeId> values;
@@ -331,8 +336,8 @@ private:
     {
         std::vector<Provider> environment;
         std::unordered_set<TypeId> shadowed;
-        for (auto scope = stack.rbegin(); scope != stack.rend(); ++scope) {
-            const auto &begin = *begins.at(*scope);
+        for (unsigned int scope : std::views::reverse(stack)) {
+            const auto &begin = *begins.at(scope);
             for (const auto &binding : begin.handler_bindings) {
                 if (!shadowed.insert(binding.effect_type).second)
                     continue;

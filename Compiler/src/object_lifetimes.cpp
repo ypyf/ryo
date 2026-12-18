@@ -256,7 +256,7 @@ private:
         return cached != 0;
     }
 
-    References reachable(References roots) const
+    [[nodiscard]] References reachable(References roots) const
     {
         std::vector<Root> pending(roots.begin(), roots.end());
         while (!pending.empty()) {
@@ -270,14 +270,14 @@ private:
         return roots;
     }
 
-    bool outlives(LifetimeId owner, LifetimeId use) const
+    [[nodiscard]] bool outlives(LifetimeId owner, LifetimeId use) const
     {
         while (use != owner && use != 0)
             use = *program_.lifetimes.regions[use].parent;
         return use == owner;
     }
 
-    std::optional<LifetimeId> object_lifetime(Root root) const
+    [[nodiscard]] std::optional<LifetimeId> object_lifetime(Root root) const
     {
         if (root.first == RootKind::Local) {
             const auto found = program_.lifetimes.declarations.find(root.second);

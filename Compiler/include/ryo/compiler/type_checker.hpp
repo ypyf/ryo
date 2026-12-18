@@ -148,7 +148,7 @@ private:
 
     struct LocalBinding {
         std::optional<TypeId> type;
-        std::optional<ConstantExpression> constant;
+        std::optional<ConstantExpression> constant = std::nullopt;
         bool read_only = false;
         const VarDecl *constant_declaration = nullptr;
         SemanticState state = SemanticState::Valid;
@@ -226,7 +226,7 @@ private:
         State state = State::NotModule;
         SymbolTarget target;
 
-        template<typename T> const T *get() const
+        template<typename T> [[nodiscard]] const T *get() const
         {
             const auto *value = std::get_if<const T *>(&target);
             return value ? *value : nullptr;

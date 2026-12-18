@@ -1,3 +1,2 @@
 CompileFlags:
   CompilationDatabase: build/Debug
-  Add: -Wno-missing-field-initializers
