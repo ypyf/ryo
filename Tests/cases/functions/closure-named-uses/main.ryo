@@ -1,0 +1,4 @@
+func main() { var f = (): i32 uses [i32] -> 1; }
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "expected named effect"

@@ -1,0 +1,10 @@
+func identity(f: func () i32) func () i32 { return f; }
+func escape() func () i32 {
+    var value: i32 = 3;
+    return identity(() -> value);
+}
+func main() { var f = escape(); }
+
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "closure cannot escape"

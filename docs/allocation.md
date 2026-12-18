@@ -6,7 +6,8 @@ its exported declarations; this document specifies valid requests, storage
 lifetimes, wrapper behavior, and handler obligations. Slice construction and
 access rules are defined in [Pointers and Slices](pointers-and-slices.md).
 
-Ryo does not insert heap allocation or release implicitly.
+Explicit allocation uses the `Alloc` effect. Non-escaping closures use stack
+storage independently of `Alloc`. See [Closure storage](runtime.md#closure-storage).
 
 ## Alloc Effect
 

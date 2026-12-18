@@ -31,7 +31,8 @@ EqualityKind equality_kind(HIRTypeTable &types, TypeId left, TypeId right)
             || type.kind == HIRType::Kind::Common)
             return EqualityKind::Deferred;
         if (type.kind == HIRType::Kind::Pointer || type.kind == HIRType::Kind::CFunction
-            || is_unit_type(type) || type.kind == HIRType::Kind::Never
+            || type.kind == HIRType::Kind::Function || is_unit_type(type)
+            || type.kind == HIRType::Kind::Never
             || (type.layout
                 && (type.layout->scalar_boolean || type.layout->scalar_bits
                     || type.layout->pointer_sized)))

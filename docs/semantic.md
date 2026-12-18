@@ -89,9 +89,12 @@ a pointer or slice type from context, as defined in
 A function type consists of its parameter types, variadic status, result type,
 and exposed effect bound. A callable can be used where a function type is
 expected only when its parameter and result types agree and its effect bound
-is no wider than the destination bound. Function values do not capture a
-handler. See [External Functions](external-functions.md) for native callback
-and ABI rules.
+is no wider than the destination bound. A reference to a non-generic,
+non-variadic ordinary function can initialize a compatible function value and
+be called indirectly through that value. The function keeps its declared
+calling behavior, including any inferred effect requirements. Function values
+do not capture a handler. See [External Functions](external-functions.md) for
+native callback and ABI rules.
 
 ## Type queries
 
@@ -1374,3 +1377,43 @@ func use_count(const n: usize) usize {
     return valid;
 }
 ```
+
+## Function values and closures
+
+A function literal creates an ordinary function value. Its function type
+specifies parameter types, result type, and effect requirements. Missing
+parameter or result annotations require an expected function type. A fully
+annotated literal needs no expected type. Expression bodies produce their
+expression result. Block bodies must return a value on every reachable path
+unless the result type is `()`.
+
+A literal captures referenced lexical bindings by value at creation, including
+bindings needed by nested literals. Each evaluation creates an independent
+snapshot. Mutating a captured `var` changes that environment, without changing
+the enclosing binding or another literal's snapshot. Captured `const` bindings
+remain read-only. Copying a function value refers to the same closure environment.
+Pointers and slices in captures retain their ordinary aliasing and lifetime rules.
+
+Closures cannot escape their defining lexical scope. They may be stored in local
+aggregates and passed to functions that do not retain them beyond that scope.
+Returning a locally created closure, storing it in longer-lived storage, or
+passing it to a call whose retention cannot be proved safe is an error. These
+checks are mandatory and do not depend on `--check-unsafe`. Returning a reference
+to captured storage does not extend that storage's lifetime.
+
+Effect requirements are inferred from the body. An explicit `uses` list adds
+requirements and need not enumerate every inferred requirement. Creating a
+closure does not perform its body or install its effects. Calling it requires
+its function type's effects at the invocation site. A function value may be
+converted to an otherwise identical function type with additional effect
+requirements. In a handler context, closures, ordinary named functions,
+type-qualified methods, and the built-in `print` can provide a matching
+single-operation function effect. The handler's operation determines the
+expected function signature. The built-in `print` uses that signature to
+select its argument type.
+
+Function types can occur wherever ordinary value types are accepted. Named
+effects are not value types. Function values adapt to named effects only in
+handler contexts, as specified in
+[Function values as handlers](effect-system.md#function-values-as-handlers).
+C function pointers retain their external ABI and cannot carry captures.

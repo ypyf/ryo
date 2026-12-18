@@ -4,7 +4,7 @@ The Ryo runtime is the small platform-dependent support library linked into
 executables produced by the compiler. It provides process termination,
 allocation, release, wall-clock time, floating-point formatting, and
 standard-output primitives. It does not implement source-level type checking,
-value semantics, or automatic cleanup.
+value semantics, or language-level automatic cleanup.
 
 ## ABI
 
@@ -176,3 +176,11 @@ passes a target system root to Clang for runtime compilation and executable
 linking. Cross-target executable builds require a Clang driver, headers,
 libraries, and linker that support the selected target; a missing target
 toolchain produces a compilation or linker diagnostic.
+
+## Closure storage
+
+Ordinary function values carry a code pointer and an environment pointer.
+Environments contain captured value snapshots in stack storage. The compiler
+checks that closure uses cannot outlive the defining lexical scope. Closure
+creation requires no runtime allocation helper or `Alloc` effect. Stack storage
+is released when its containing call returns, including effectful calls.

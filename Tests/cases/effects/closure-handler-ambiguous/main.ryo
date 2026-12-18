@@ -1,0 +1,7 @@
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "ambiguous closure handler"
+type A effect { first() i32; }
+type B effect { second() i32; }
+func both() i32 uses [A, B] { return A.first() + B.second(); }
+func main() { both() |> () -> 1; }

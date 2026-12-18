@@ -1074,6 +1074,42 @@ private:
             report("`unknown` is only allowed in an unknown type declaration");
             return std::nullopt;
         }
+        if (consume("func")) {
+            if (!expect("("))
+                return std::nullopt;
+            TypeExpr type;
+            type.kind = TypeExpr::Kind::Function;
+            while (!at(")") && !at_end()) {
+                auto parameter = parse_type();
+                if (!parameter)
+                    return std::nullopt;
+                GenericArgumentSyntax argument;
+                argument.type = std::make_shared<TypeExpr>(std::move(*parameter));
+                type.generic_arguments.push_back(std::move(argument));
+                if (!consume(","))
+                    break;
+            }
+            if (!expect(")"))
+                return std::nullopt;
+            TypeExpr result;
+            result.kind = TypeExpr::Kind::Tuple;
+            if (!at(";") && !at(",") && !at(")") && !at("}") && !at("=") && !at("{") && !at("]")
+                && !at("uses") && !at("as")) {
+                auto parsed = parse_type();
+                if (!parsed)
+                    return std::nullopt;
+                result = std::move(*parsed);
+            }
+            if (consume("uses")) {
+                auto effects = parse_effect_set();
+                if (!effects)
+                    return std::nullopt;
+                type.function_effects = std::move(*effects);
+            }
+            type.element = std::make_shared<TypeExpr>(std::move(result));
+            type.span = span_from(start);
+            return type;
+        }
         if (consume("extern")) {
             if (!at(TokenKind::String) || current().decoded_string != "C") {
                 report("function pointer types require the C ABI");
@@ -2198,6 +2234,71 @@ private:
             ++position_;
             expression->span = span_from(start);
             return expression;
+        }
+        if (at("(")) {
+            const auto saved = position_;
+            const auto errors = diagnostics_.size();
+            const auto start = current();
+            ++position_;
+            std::vector<FunctionLiteralParameter> parameters;
+            bool valid = true;
+            if (!consume(")")) {
+                while (true) {
+                    auto name = take_name(true);
+                    if (!name) {
+                        valid = false;
+                        break;
+                    }
+                    std::optional<TypeExpr> type;
+                    if (consume(":")) {
+                        type = parse_type();
+                        if (!type) {
+                            valid = false;
+                            break;
+                        }
+                    }
+                    parameters.push_back({ std::move(*name), std::move(type), span_from(start) });
+                    if (consume(")"))
+                        break;
+                    if (!expect(",")) {
+                        valid = false;
+                        break;
+                    }
+                }
+            }
+            std::optional<TypeExpr> return_type;
+            std::optional<std::vector<TypeExpr>> uses;
+            if (valid && consume(":")) {
+                return_type = parse_return_type();
+                valid = return_type.has_value();
+            }
+            if (valid && consume("uses")) {
+                uses = parse_effect_set();
+                valid = uses.has_value();
+            }
+            if (valid && consume("->")) {
+                auto expression = std::make_shared<Expr>();
+                expression->kind = Expr::Kind::FunctionLiteral;
+                expression->function_parameters = std::move(parameters);
+                expression->function_return_type = std::move(return_type);
+                expression->function_uses = std::move(uses);
+                if (at("{")) {
+                    auto body = parse_block();
+                    if (!body)
+                        valid = false;
+                    else
+                        expression->body = std::move(*body);
+                } else {
+                    expression->function_expression_body = parse_expression();
+                    valid = expression->function_expression_body != nullptr;
+                }
+                if (valid) {
+                    expression->span = span_from(start);
+                    return expression;
+                }
+            }
+            diagnostics_.rollback(errors);
+            position_ = saved;
         }
         if (at("(") && followed_by_call(position_, "(", ")")) {
             const auto saved = position_;

@@ -1,0 +1,18 @@
+import "std/testing";
+
+type Compare = func (i32, i32) i32;
+
+type X struct {}
+
+func add(a: i32, b: i32) i32 { return a + b; }
+func X.add(a: i32, b: i32) i32 { return a + b; }
+
+func main() {}
+
+test "named function initializes function type alias" {
+    var f: Compare = add;
+    var method: Compare = X.add;
+    testing.expect_eq(9, f(4, 5));
+    testing.expect_eq(13, method(6, 7));
+    testing.expect_eq(11, add(5, 6));
+}

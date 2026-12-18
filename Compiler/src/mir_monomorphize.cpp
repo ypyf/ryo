@@ -445,8 +445,17 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                             }
                         }
                 }
-                if (instruction.opcode == MirOpcode::FunctionAddress && instruction.callee)
-                    enqueue_root(*instruction.callee);
+                if (instruction.opcode == MirOpcode::FunctionAddress && instruction.callee) {
+                    const auto target = by_id.find(*instruction.callee);
+                    if (target != by_id.end() && !target->second->generic_parameters.empty()) {
+                        if (const auto id = instantiate(*target->second,
+                                instruction.generic_arguments, source_id, instruction.span)) {
+                            instruction.callee = *id;
+                            instruction.generic_arguments.clear();
+                        }
+                    } else
+                        enqueue_root(*instruction.callee);
+                }
                 if (instruction.opcode != MirOpcode::Call)
                     continue;
                 if (instruction.requirement) {

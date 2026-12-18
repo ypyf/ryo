@@ -69,6 +69,8 @@ private:
         const auto &value = program_.expressions[id];
         if (value.location && value.location->root.kind == HIRLocationRoot::Kind::Temporary)
             lifetimes_.temporaries.try_emplace(*value.location->root.initializer, temporary);
+        if (value.kind == HIRExpressionKind::FunctionAddress)
+            lifetimes_.temporaries.try_emplace(value.id, temporary);
         for (const auto operand :
             { value.receiver, value.operand, value.left, value.right, value.index })
             if (operand)
@@ -163,13 +165,15 @@ bool merge(References &into, const References &from)
 struct Summary {
     std::set<std::size_t> captured;
     std::set<std::size_t> returned;
+    bool returns_environment = false;
     bool operator==(const Summary &) const = default;
 };
 
 class LifetimeChecker {
 public:
-    explicit LifetimeChecker(const HIRProgram &program)
+    explicit LifetimeChecker(const HIRProgram &program, bool closures_only = false)
         : program_(program)
+        , closures_only_(closures_only)
         , contains_references_(program.types.records.size(), -1)
     {
         for (const auto &function : program.functions)
@@ -208,6 +212,7 @@ public:
 
 private:
     const HIRProgram &program_;
+    bool closures_only_;
     std::vector<int> contains_references_;
     std::map<FunctionId, const HIRFunction *> functions_;
     std::map<FunctionId, Summary> summaries_;
@@ -230,7 +235,8 @@ private:
             return cached != 0;
         cached = 0;
         const auto &type = program_.types.records[id];
-        if (type.kind == HIRType::Kind::Pointer || type.kind == HIRType::Kind::Slice
+        if (type.kind == HIRType::Kind::Function || type.kind == HIRType::Kind::Pointer
+            || type.kind == HIRType::Kind::Slice
             || TypeAnalysis(program_.types).inspect(id).dependent)
             cached = 1;
         else if (type.kind == HIRType::Kind::Tuple) {
@@ -292,12 +298,18 @@ private:
         if (!diagnosing_)
             return;
         for (const auto root : reachable(references)) {
+            if (closures_only_
+                && (root.first != RootKind::Temporary
+                    || program_.expressions[root.second].kind
+                        != HIRExpressionKind::FunctionAddress))
+                continue;
             const auto lifetime = object_lifetime(root);
             if (!lifetime || *lifetime == 0 || (destination && outlives(*lifetime, *destination)))
                 continue;
             if (diagnosed_.emplace(span.file_index, span.begin_offset).second)
                 diagnostics_.push_back({ span.file_index, span,
-                    "cannot prove referenced object outlives its use or escape",
+                    closures_only_ ? "closure cannot escape its defining scope"
+                                   : "cannot prove referenced object outlives its use or escape",
                     { program_.lifetimes.regions[*lifetime].span } });
             return;
         }
@@ -415,6 +427,14 @@ private:
     References evaluate(NodeId id, bool deferred = false)
     {
         const auto &expression = program_.expressions[id];
+        if (expression.kind == HIRExpressionKind::FunctionAddress
+            && program_.types.records[program_.types.resolve_alias(expression.type)].kind
+                == HIRType::Kind::Function) {
+            References result { { RootKind::Temporary, id } };
+            for (auto capture : expression.captures)
+                merge(result, contents_[{ RootKind::Local, capture }]);
+            return result;
+        }
         if (expression.kind == HIRExpressionKind::AddressOf)
             return location(*expression.operand);
         if ((expression.kind == HIRExpressionKind::Read
@@ -452,9 +472,26 @@ private:
             require_lifetime(result, program_.lifetimes.expressions.at(id), expression.span);
         switch (expression.kind) {
         case HIRExpressionKind::Call:
-        case HIRExpressionKind::IndirectCall:
         case HIRExpressionKind::Perform:
             result = call(expression, arguments);
+            break;
+        case HIRExpressionKind::IndirectCall:
+            result = call(expression, arguments);
+            if (expression.operand) {
+                for (auto root : evaluate(*expression.operand)) {
+                    if (root.first == RootKind::Temporary) {
+                        const auto &origin = program_.expressions[root.second];
+                        if (origin.kind == HIRExpressionKind::FunctionAddress
+                            && origin.resolved_call) {
+                            const auto callee = origin.resolved_call->function;
+                            callers_[callee].insert(function_->id);
+                            if (!summaries_[callee].returns_environment)
+                                continue;
+                        }
+                    }
+                    result.insert(root);
+                }
+            }
             break;
         case HIRExpressionKind::Resume:
             // A resumption can communicate its argument to unknown suspended code.
@@ -463,11 +500,15 @@ private:
             break;
         case HIRExpressionKind::Handle:
             // Handler state is accessible through dynamically dispatched effects.
-            // Until those contracts describe retention, escaping local storage
-            // cannot be certified by this analysis.
             if (expression.handler_entry) {
                 const auto entry = *expression.handler_entry;
-                capture(evaluate(entry), program_.expressions[entry].span);
+                const auto &provider = program_.expressions[entry];
+                if (program_.types.records[program_.types.resolve_alias(provider.type)].kind
+                    == HIRType::Kind::Function)
+                    require_lifetime(
+                        evaluate(entry), program_.lifetimes.expressions.at(id), provider.span);
+                else if (!closures_only_)
+                    capture(evaluate(entry), provider.span);
             }
             if (!expression.body.empty()) {
                 for (std::size_t index = 0; index < expression.body.size(); ++index) {
@@ -557,9 +598,15 @@ private:
         for (const auto root : reachable(captured_))
             if (root.first == RootKind::Parameter)
                 result.captured.insert(root.second);
-        for (const auto root : reachable(returned_))
+        for (const auto root : reachable(returned_)) {
             if (root.first == RootKind::Parameter)
                 result.returned.insert(root.second);
+            if (root.first == RootKind::Local
+                && std::ranges::any_of(function.captures, [&](const HIRParameter &capture) {
+                       return capture.declaration == root.second;
+                   }))
+                result.returns_environment = true;
+        }
         return result;
     }
 };
@@ -568,9 +615,9 @@ private:
 
 void resolve_object_lifetimes(HIRProgram &program) { LifetimeResolver(program).resolve(); }
 
-std::vector<DiagnosticRecord> check_object_lifetimes(const HIRProgram &program)
+std::vector<DiagnosticRecord> check_object_lifetimes(const HIRProgram &program, bool closures_only)
 {
-    return LifetimeChecker(program).check();
+    return LifetimeChecker(program, closures_only).check();
 }
 
 } // namespace ryo::compiler

@@ -284,7 +284,8 @@ handlers and instances determine their own storage requirements.
 `fmt.print` formats through `io.Console`, so callers do not need to install a
 writer handler. It writes to standard output without adding a newline. Its
 arguments use `Display`, unlike the language's built-in `print`, which uses
-structural debug formatting.
+structural debug formatting. The built-in `print` can also be supplied directly
+as the byte-writing handler for `fmt.format`.
 
 `Display` instances are provided for `bool`, every built-in integer type,
 `[]const u8`, `[]u8`, `[N]u8`, and `String`. Floating-point types, aggregate

@@ -53,17 +53,11 @@ instance fmt.Display for Point {
 }
 
 func main() {
-    var storage: [32]u8;
-    var out = io.FixedBuffer.new(storage[..]);
-    fmt.format("position: {}\n", Point{x: 3, y: 4}) |> &out catch _ => ();
-    print(out.written());
+    fmt.format("position: {}\n", Point{x: 3, y: 4}) |> print;
 }
 ```
 
-The format string is checked and parsed at compile time. `fmt.format` writes
-through the `io.Writer` effect, so the caller chooses the destination by
-providing a handler. Here the program formats a value into fixed storage and
-prints the resulting slice. See [Formatting](docs/standard-library.md#stdfmt).
+The format string is parsed and type-checked at compile time. `fmt.format` writes through the `io.Writer` effect, allowing the caller to choose the output destination by providing a handler. Here, the built-in `print` function handles the writer operation and prints the formatted output. See [Formatting](docs/standard-library.md#stdfmt).
 
 ## Typed errors can cross effect handlers
 

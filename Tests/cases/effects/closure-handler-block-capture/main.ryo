@@ -1,0 +1,9 @@
+import "std/testing";
+type Next effect { next() i32; }
+func read_twice() i32 uses [Next] { return Next.next() + Next.next(); }
+func main() {}
+test "closure handler block preserves captured state" {
+    var count: i32 = 40;
+    testing.expect_eq(83, read_twice() |> (): i32 -> { count += 1; return count; });
+    testing.expect_eq(40, count);
+}

@@ -25,7 +25,9 @@
 - Parser normalization handles grammar-local transformations.
 - Name resolution owns declaration and scope binding.
 - Type checking owns inference and constraint validation.
-- HIR lowering makes validated semantics explicit.
+- HIR lowering consumes the results of name resolution and type checking, which must already have validated source semantics, and makes those results explicit in HIR.
+- HIR lowering must not discover or report source-level semantic errors, repeat name resolution or type checking, or repair missing semantic results. When HIR construction relies on an invariant established by an earlier phase, preserve that contract and fix violations in the responsible earlier phase.
+- HIR diagnostics are reserved for malformed HIR or violations of internal HIR invariants detected by HIR verification. They must not be used as a fallback for errors that belong to parsing, name resolution, or type checking.
 - MIR lowering translates semantics into control flow and runtime operations.
 - Later phases consume established semantic results; they must not reinterpret source syntax or repeat semantic analysis.
 - Keep semantic results out of AST nodes. Preserve source syntax and locations when needed.
