@@ -131,9 +131,8 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
         instance.name += "[" + key + "]";
         instance.generic_parameters.clear();
         instance.return_type = substitution.apply(instance.return_type);
-        instance.type_constraints.substitute(program.types, substitution);
+        instance.constraints.substitute(program.types, substitution);
         program.types.complete_instances();
-        instance.constant_constraints.substitute(substitution);
         if (!program.types.constant_diagnostics.empty()) {
             for (auto &diagnostic : program.types.constant_diagnostics)
                 diagnostics.emplace_back(std::move(diagnostic));
@@ -144,10 +143,10 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
             diagnostics.push_back(std::move(note));
             return std::nullopt;
         }
-        for (const auto &constraint : instance.constant_constraints.entries()) {
-            if (constraint.satisfied(program.types) != std::optional<bool> { true }) {
+        for (const auto &constraint : constant_queries(instance.constraints)) {
+            if (!ConstraintEvaluator(program.types).evaluate(constraint).satisfied()) {
                 diagnostics.push_back({ caller, std::nullopt, constraint.origins.front(),
-                    constraint.kind == HIRConstantConstraint::Kind::NotEqual
+                    constraint.is(BinaryConstantConstraint::Kind::NotEqual)
                         ? "duplicate switch case value after generic substitution in `" + display
                             + "`"
                         : "constant obligation is not satisfied in `" + display + "`",
@@ -155,7 +154,6 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                 return std::nullopt;
             }
         }
-        instance.constant_constraints = { };
         for (auto &effect : instance.effect_bounds)
             effect = substitution.apply(effect);
         for (auto &slot : instance.slots)
@@ -258,17 +256,10 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                         return std::nullopt;
                     }
                 }
-                if (instruction.requirement) {
-                    auto &requirement = *instruction.requirement;
-                    if (requirement.interface_type)
-                        requirement.interface_type
-                            = substitution.apply(*requirement.interface_type);
-                    requirement.target_type = substitution.apply(requirement.target_type);
-                    requirement.return_type = substitution.apply(requirement.return_type);
-                    for (auto &parameter : requirement.parameter_types)
-                        parameter = substitution.apply(parameter);
-                    for (auto &effect : requirement.uses_bounds)
-                        effect = substitution.apply(effect);
+                if (instruction.interface_call) {
+                    auto &requirement = *instruction.interface_call;
+                    requirement.map_signature([&](TypeId id) { return substitution.apply(id); });
+                    requirement.constraints.substitute(program.types, substitution);
                     for (auto &argument : requirement.generic_arguments) {
                         argument = substitution.argument(argument);
                     }
@@ -458,12 +449,14 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                 }
                 if (instruction.opcode != MirOpcode::Call)
                     continue;
-                if (instruction.requirement) {
-                    const auto requirement = *instruction.requirement;
-                    if (requirement.equality
-                        && equality_kind(program.types, requirement.parameter_types[0],
-                               requirement.parameter_types[1])
-                            == EqualityKind::Intrinsic) {
+                if (instruction.interface_call) {
+                    const auto requirement = *instruction.interface_call;
+                    const auto *method = std::get_if<InterfaceMethodCall>(&requirement.dispatch);
+                    const auto evidence = method
+                        ? program.instances.resolve(program.types, method->owner)
+                        : program.instances.resolve_equality(program.types,
+                              requirement.parameter_types.at(0), requirement.parameter_types.at(1));
+                    if (std::holds_alternative<IntrinsicEquality>(evidence)) {
                         const auto common = program.types.common_type(
                             requirement.parameter_types[0], requirement.parameter_types[1]);
                         for (std::size_t i = 0; i < 2; ++i) {
@@ -482,30 +475,23 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                         }
                         instruction.opcode = MirOpcode::Binary;
                         instruction.scalar_operator = ScalarOperator::Equal;
-                        instruction.requirement.reset();
+                        instruction.interface_call.reset();
                         continue;
                     }
-                    if (!requirement.interface_type) {
-                        diagnostics.emplace_back(source_id, block.id, instruction.span,
-                            "equality requires an explicit std/ops.Eq instance");
-                        continue;
-                    }
-                    const auto matches = program.instances.find(
-                        program.types, requirement.interface_type, requirement.target_type);
-                    if (matches.size() != 1
-                        || requirement.method
-                            >= program.instances.entries[matches.front().instance].methods.size()) {
+                    const auto *match = std::get_if<InstanceMatch>(&evidence);
+                    const auto slot = method ? method->method : 0;
+                    if (!match
+                        || slot >= program.instances.entries[match->instance].methods.size()) {
                         diagnostics.emplace_back(source_id, block.id, instruction.span,
                             "interface requirement has no unique concrete instance");
                         continue;
                     }
-                    const auto &implementation
-                        = program.instances.entries[matches.front().instance];
-                    if (requirement.method < implementation.variadic_methods.size()
-                        && implementation.variadic_methods[requirement.method]) {
+                    const auto &implementation = program.instances.entries[match->instance];
+                    if (slot < implementation.variadic_methods.size()
+                        && implementation.variadic_methods[slot]) {
                         assert(requirement.variadic_arity);
                         const auto arity = *requirement.variadic_arity;
-                        const auto &shapes = *implementation.variadic_methods[requirement.method];
+                        const auto &shapes = *implementation.variadic_methods[slot];
                         const auto shape = shapes.find(arity);
                         if (shape == shapes.end()) {
                             diagnostics.emplace_back(source_id, block.id, instruction.span,
@@ -514,9 +500,9 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                         }
                         instruction.callee = shape->second;
                     } else {
-                        instruction.callee = implementation.methods[requirement.method];
+                        instruction.callee = implementation.methods[slot];
                     }
-                    instruction.generic_arguments = matches.front().arguments;
+                    instruction.generic_arguments = match->arguments;
                     for (std::size_t index = 0; index < requirement.generic_arguments.size();
                         ++index) {
                         const auto &argument = requirement.generic_arguments[index];
@@ -529,7 +515,7 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                         } else
                             instruction.generic_arguments.emplace_back(argument);
                     }
-                    instruction.requirement.reset();
+                    instruction.interface_call.reset();
                 }
                 if (!instruction.callee.has_value())
                     continue;

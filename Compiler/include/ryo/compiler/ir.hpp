@@ -65,8 +65,8 @@ struct HIRArgument {
 };
 
 struct HIRCallTarget {
-    enum class Kind { Function, Requirement } kind = Kind::Function;
-    std::optional<InterfaceRequirement> requirement;
+    enum class Kind { Function, Interface } kind = Kind::Function;
+    std::optional<HIRInterfaceCall> interface_call;
     FunctionId function = 0;
     std::vector<GenericArgument> arguments;
 };
@@ -264,8 +264,7 @@ struct HIRFunction {
     std::size_t file_index = 0;
     std::string name;
     std::vector<GenericParameter> generic_parameters;
-    TypeConstraints type_constraints;
-    ConstantConstraints constant_constraints;
+    ConstraintSet constraints;
     std::optional<HIRParameter> receiver;
     std::vector<HIRParameter> parameters;
     TypeId return_type = 0;
@@ -425,7 +424,7 @@ struct MirInstruction {
     std::vector<SlotId> slots = { };
     std::vector<DeclarationId> members = { };
     std::optional<FunctionId> callee = std::nullopt;
-    std::optional<InterfaceRequirement> requirement = std::nullopt;
+    std::optional<HIRInterfaceCall> interface_call = std::nullopt;
     std::vector<GenericArgument> generic_arguments = { };
     // Type operands are used by type-level intrinsics such as sizeof/alignof.
     std::vector<TypeId> type_operands = { };
@@ -548,8 +547,7 @@ struct MirFunction {
     bool has_continuation = false;
     bool requires_effect_context = false;
     std::vector<GenericParameter> generic_parameters;
-    TypeConstraints type_constraints;
-    ConstantConstraints constant_constraints;
+    ConstraintSet constraints;
     std::size_t file_index = 0;
     TypeId return_type = 0;
     std::vector<TypeId> effect_bounds;
@@ -610,7 +608,7 @@ struct ResolvedExpression {
     std::optional<HIRIntrinsic> intrinsic;
     const VarDecl *global = nullptr;
     const VarDecl *constant_binding = nullptr;
-    std::optional<InterfaceRequirement> requirement;
+    std::optional<HIRInterfaceCall> interface_call;
     const VariantDecl *variant = nullptr;
     const TypeDecl *type = nullptr;
     std::optional<HIRPropertyProjection> property_projection;
@@ -695,7 +693,7 @@ struct CheckedExpressions {
     std::unordered_map<const EnumPattern *, TypeId> resolved_pattern_payloads;
     std::unordered_map<const SwitchCase *, ConstantExpression> switch_case_values;
     std::unordered_map<const Expr *, EffectOperationCall> effect_calls;
-    std::unordered_map<const TypeExpr *, TypeId> checked_type_expressions;
+    std::unordered_map<std::variant<const TypeExpr *, const ConstraintExpr *>, TypeId> checked_type_expressions;
     std::unordered_map<const Parameter *, TypeId> parameter_value_types;
     std::unordered_map<const Parameter *, std::vector<TypeId>> parameter_packs;
     std::unordered_map<const Expr *, const Parameter *> pack_references;
@@ -717,8 +715,7 @@ struct CheckedCatchDispatch {
     std::vector<std::string> parameter_names;
     std::vector<TypeId> parameter_types;
     std::vector<GenericParameter> generic_parameters;
-    TypeConstraints type_constraints;
-    ConstantConstraints constant_constraints;
+    ConstraintSet constraints;
     TypeId result = 0;
     std::size_t file_index = 0;
     std::optional<TestOrigin> failure_origin;
@@ -738,8 +735,7 @@ struct CheckedCatchScope {
     const CatchClause *wildcard_clause = nullptr;
     std::shared_ptr<CheckedExpressions> wildcard_body;
     std::vector<GenericParameter> generic_parameters;
-    TypeConstraints type_constraints;
-    ConstantConstraints constant_constraints;
+    ConstraintSet constraints;
     TypeId result = 0;
     std::size_t file_index = 0;
     std::optional<TestOrigin> failure_origin;
@@ -755,8 +751,7 @@ struct CheckedEffectDispatch {
     std::vector<GenericArgument> call_arguments;
     std::size_t operation_parameter_count = 0;
     CheckedExpressions body;
-    TypeConstraints type_constraints;
-    ConstantConstraints constant_constraints;
+    ConstraintSet constraints;
     std::vector<GenericParameter> generic_parameters;
 };
 
@@ -768,8 +763,7 @@ struct CheckedFunctionInstance {
     VariadicEffects variadic_effects;
     std::vector<GenericParameter> parameters;
     CheckedExpressions body;
-    TypeConstraints type_constraints;
-    ConstantConstraints constant_constraints;
+    ConstraintSet constraints;
 };
 
 [[nodiscard]] HIRProgram make_hir_program(HIRTypeTable types, const std::vector<SourceFile> &files,
@@ -777,9 +771,7 @@ struct CheckedFunctionInstance {
     const std::vector<CheckedEffectDispatch> &dispatches,
     const std::vector<CheckedCatchDispatch> &catch_dispatches,
     const std::vector<CheckedFunctionInstance> &instances,
-    const std::unordered_map<const FuncDecl *, TypeConstraints> &type_constraints,
-    const std::unordered_map<const FuncDecl *, ConstantConstraints> &constant_constraints,
-    bool test_mode = false);
+    const std::unordered_map<const FuncDecl *, ConstraintSet> &constraints, bool test_mode = false);
 
 [[nodiscard]] MirVerificationResult verify_one_shot_continuations(const MirProgram &program);
 

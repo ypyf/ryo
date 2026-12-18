@@ -81,9 +81,9 @@ std::optional<std::vector<GenericArgument>> TypeChecker::normalize_fixed_generic
         std::optional<ConstantExpression> inferred;
         for (std::size_t index = omitted; index < parameters.size(); ++index) {
             const auto &dependent = symbols_.generic_parameters.at(parameters[index]);
-            if (dependent.kind != GenericParameter::Kind::String || !dependent.constraint)
+            if (dependent.kind != GenericParameter::Kind::String || !dependent.constant_type)
                 continue;
-            const auto array = resolve_alias(type_table_.records[*dependent.constraint]);
+            const auto array = resolve_alias(type_table_.records[*dependent.constant_type]);
             if (array.kind != HIRType::Kind::Array || !array.array_length
                 || array.array_length->kind != ConstantExpression::Kind::Parameter
                 || array.array_length->parameter != id)

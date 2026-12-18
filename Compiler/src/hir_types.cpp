@@ -38,9 +38,13 @@ std::vector<std::string> HIRTypeTable::validate() const
             errors.emplace_back("C function type requires a result and valid parameter types");
         if (type.c_variadic && type.kind != HIRType::Kind::CFunction)
             errors.emplace_back("only C function types carry C variadic metadata");
+        for (auto bound : type.constraints.interfaces()) {
+            reference(bound.subject);
+            reference(bound.interface);
+        }
         for (const auto &parameter : type.parameters)
-            if (parameter.constraint)
-                reference(*parameter.constraint);
+            if (parameter.constant_type)
+                reference(*parameter.constant_type);
         for (const auto &field : type.fields)
             reference(field.type);
         for (const auto &variant : type.variants)
@@ -51,9 +55,13 @@ std::vector<std::string> HIRTypeTable::validate() const
         for (const auto embedded : type.embedded_interfaces)
             reference(embedded);
         for (const auto &method : type.interface_methods) {
+            for (auto bound : method.constraints.interfaces()) {
+                reference(bound.subject);
+                reference(bound.interface);
+            }
             for (const auto &parameter : method.generic_parameters)
-                if (parameter.constraint)
-                    reference(*parameter.constraint);
+                if (parameter.constant_type)
+                    reference(*parameter.constant_type);
             for (const auto parameter : method.parameter_types)
                 if (parameter >= records.size())
                     errors.emplace_back("type method has an unknown parameter type");
@@ -113,6 +121,11 @@ std::vector<std::string> HIRTypeTable::validate() const
 
 TypeId HIRTypeTable::intern(HIRType type)
 {
+    // Remapping between tables can reverse the local IDs of an unordered pair.
+    if (type.kind == HIRType::Kind::Common && type.arguments.size() == 2
+        && type.arguments[0].is_type() && type.arguments[1].is_type()
+        && type.arguments[0].type_id() > type.arguments[1].type_id())
+        std::swap(type.arguments[0], type.arguments[1]);
     std::ranges::sort(type.function_effects);
     const auto effects = std::ranges::unique(type.function_effects);
     type.function_effects.erase(effects.begin(), effects.end());
@@ -120,43 +133,6 @@ TypeId HIRTypeTable::intern(HIRType type)
         type.id = static_cast<TypeId>(records.size());
         records.push_back(std::move(type));
         return records.back().id;
-    }
-    if (type.kind == HIRType::Kind::Common && type.arguments.size() == 2) {
-        auto left = resolve_alias(type.arguments[0].type_id());
-        auto right = resolve_alias(type.arguments[1].type_id());
-        if (left == right || records[right].kind == HIRType::Kind::Never)
-            return left;
-        if (records[left].kind == HIRType::Kind::Never)
-            return right;
-        if (const auto a = float_type(left), b = float_type(right); a && b)
-            return *a >= *b ? left : right;
-        const auto a = integer_type(left);
-        const auto b = integer_type(right);
-        if (a && b)
-            if (const auto common = ConstantIntegerType::common(*a, *b))
-                for (const auto &candidate : records)
-                    if (integer_type(candidate.id) == common)
-                        return resolve_alias(candidate.id);
-        const auto &x = records[left];
-        const auto &y = records[right];
-        if (x.kind == HIRType::Kind::Pointer && y.kind == HIRType::Kind::Pointer
-            && equivalent(x.arguments[0].type_id(), y.arguments[0].type_id()))
-            return pointer_type(x.arguments[0].type_id(), x.read_only || y.read_only);
-        // Absorption preserves both type identity and undefined computations.
-        // Rejoining either original operand cannot change a successful result.
-        const auto absorbs = [&](TypeId computation, TypeId operand) {
-            const auto &node = records[computation];
-            return node.kind == HIRType::Kind::Common
-                && (node.arguments[0].type_id() == operand
-                    || node.arguments[1].type_id() == operand);
-        };
-        if (absorbs(left, right))
-            return left;
-        if (absorbs(right, left))
-            return right;
-        if (left > right)
-            std::swap(left, right);
-        type.arguments = { GenericArgument { left }, GenericArgument { right } };
     }
     std::vector<std::variant<TypeId, std::string>> arguments;
     for (const auto &argument : type.arguments) {
@@ -238,8 +214,7 @@ bool HIRTypeTable::implicitly_convertible(TypeId source, TypeId target) const
     const auto &b = records[resolve_alias(target)];
     if (a.kind == HIRType::Kind::Function && b.kind == HIRType::Kind::Function
         && a.arguments == b.arguments)
-        return std::ranges::all_of(a.function_effects,
-            [&](auto effect) { return std::ranges::contains(b.function_effects, effect); });
+        return compatible_shape(a, b, true);
     if ((a.kind == HIRType::Kind::Pointer || a.kind == HIRType::Kind::Slice) && a.kind == b.kind
         && (!a.read_only || b.read_only)) {
         if (a.kind == HIRType::Kind::Pointer) {
@@ -300,10 +275,58 @@ bool HIRTypeTable::is_byte_array(TypeId id) const
 
 TypeId HIRTypeTable::common_type(TypeId left, TypeId right)
 {
+    return TypeNormalizer(*this).common_type(left, right);
+}
+
+TypeComputationResult TypeNormalizer::common(TypeId left, TypeId right)
+{
+    return TypeAnalysis(types_).inspect(common_type(left, right)).computation;
+}
+
+TypeId TypeNormalizer::rebuild(HIRType type)
+{
+    if (type.kind == HIRType::Kind::Common)
+        return common_type(type.arguments.at(0).type_id(), type.arguments.at(1).type_id());
+    return types_.intern(std::move(type));
+}
+
+TypeId TypeNormalizer::common_type(TypeId left, TypeId right)
+{
+    left = types_.resolve_alias(left);
+    right = types_.resolve_alias(right);
+    if (left == right || types_.records[right].kind == HIRType::Kind::Never)
+        return left;
+    if (types_.records[left].kind == HIRType::Kind::Never)
+        return right;
+    if (const auto a = types_.float_type(left), b = types_.float_type(right); a && b)
+        return *a >= *b ? left : right;
+    const auto a = types_.integer_type(left);
+    const auto b = types_.integer_type(right);
+    if (a && b)
+        if (const auto common = ConstantIntegerType::common(*a, *b))
+            for (const auto &candidate : types_.records)
+                if (types_.integer_type(candidate.id) == common)
+                    return types_.resolve_alias(candidate.id);
+    const auto &x = types_.records[left];
+    const auto &y = types_.records[right];
+    if (x.kind == HIRType::Kind::Pointer && y.kind == HIRType::Kind::Pointer
+        && types_.equivalent(x.arguments[0].type_id(), y.arguments[0].type_id()))
+        return types_.pointer_type(x.arguments[0].type_id(), x.read_only || y.read_only);
+    // Absorption preserves both type identity and undefined computations.
+    // Rejoining either original operand cannot change a successful result.
+    const auto absorbs = [&](TypeId computation, TypeId operand) {
+        const auto &node = types_.records[computation];
+        return node.kind == HIRType::Kind::Common
+            && (node.arguments[0].type_id() == operand || node.arguments[1].type_id() == operand);
+    };
+    if (absorbs(left, right))
+        return left;
+    if (absorbs(right, left))
+        return right;
     HIRType type;
     type.kind = HIRType::Kind::Common;
     type.arguments = { GenericArgument { left }, GenericArgument { right } };
-    return intern(std::move(type));
+    return types_.intern(std::move(type));
 }
 
 const TypeProperties &TypeAnalysis::inspect(TypeId id)
@@ -314,16 +337,25 @@ const TypeProperties &TypeAnalysis::inspect(TypeId id)
         return entry->second;
     auto &result = entry->second;
     const auto &type = types_.records.at(id);
+    result.computation = ResolvedType { id };
     result.inference = type.kind == HIRType::Kind::Inference;
+    result.rigid = type.parameter != 0;
     result.dependent = result.inference || type.parameter != 0;
     const auto merge = [&](const TypeProperties &child) {
+        result.pending_common |= child.pending_common;
+        result.rigid |= child.rigid;
         result.inference |= child.inference;
         result.dependent |= child.dependent;
-        if (!result.failed_common)
-            result.failed_common = child.failed_common;
+        if (std::holds_alternative<FailedType>(result.computation))
+            return;
+        if (const auto *failure = std::get_if<FailedType>(&child.computation))
+            result.computation = *failure;
+        else if (std::holds_alternative<UnresolvedType>(child.computation))
+            result.computation = UnresolvedType { id };
     };
     const auto constant = [&](const ConstantExpression &value, const auto &self) -> void {
         result.inference |= value.kind == ConstantExpression::Kind::Variable;
+        result.rigid |= value.kind == ConstantExpression::Kind::Parameter;
         result.dependent |= value.dependent();
         if (value.type_operand)
             merge(inspect(*value.type_operand));
@@ -350,8 +382,12 @@ const TypeProperties &TypeAnalysis::inspect(TypeId id)
     }
     if (type.array_length)
         constant(*type.array_length, constant);
-    if (type.kind == HIRType::Kind::Common && !result.dependent && !result.failed_common)
-        result.failed_common = id;
+    if (type.kind == HIRType::Kind::Common && result.inference)
+        result.pending_common = true;
+    if (type.kind == HIRType::Kind::Common
+        && !std::holds_alternative<FailedType>(result.computation))
+        result.computation = result.dependent ? TypeComputationResult { UnresolvedType { id } }
+                                              : TypeComputationResult { FailedType { id } };
     return result;
 }
 
@@ -405,13 +441,15 @@ TypeId TypeImport::apply(TypeId source)
     const auto id = target_.intern(record);
     results_.emplace(source, id);
     target_.complete_instance(id);
-    if (target_.records[id].definition_complete || target_.records[id].kind != record.kind)
+    if (target_.records[id].definition_complete || record.kind == HIRType::Kind::Common)
         return id;
     record.id = id;
     const auto parameter = [&](GenericParameter &value) {
-        if (value.constraint)
-            value.constraint = apply(*value.constraint);
+        if (value.constant_type)
+            value.constant_type = apply(*value.constant_type);
     };
+    record.constraints.transform(
+        target_, [&](TypeId t) { return apply(t); }, [&](const auto &v) { return constant(v); });
     for (auto &value : record.parameters)
         parameter(value);
     for (auto &field : record.fields)
@@ -420,6 +458,9 @@ TypeId TypeImport::apply(TypeId source)
         if (variant.payload)
             variant.payload = apply(*variant.payload);
     for (auto &method : record.interface_methods) {
+        method.constraints.transform(
+            target_, [&](TypeId t) { return apply(t); },
+            [&](const auto &v) { return constant(v); });
         for (auto &value : method.generic_parameters)
             parameter(value);
         for (auto &value : method.parameter_types)
@@ -470,7 +511,7 @@ TypeId TypeSubstitution::apply(TypeId source)
                                       : GenericArgument::decode(constant(argument.encode()));
     if (type.array_length)
         type.array_length = constant(*type.array_length);
-    const auto result = types_.intern(std::move(type));
+    const auto result = TypeNormalizer(types_).rebuild(std::move(type));
     types_.complete_instance(result);
     results_.emplace(source, result);
     return result;
@@ -601,18 +642,20 @@ void HIRTypeTable::complete_instance(TypeId id)
     instance.id = id;
     instance.arguments = type.arguments;
     instance.span = type.span;
+    instance.constraints.substitute(*this, substitution);
     for (auto &parameter : instance.parameters)
-        if (parameter.constraint)
-            parameter.constraint = substitution.apply(*parameter.constraint);
+        if (parameter.constant_type)
+            parameter.constant_type = substitution.apply(*parameter.constant_type);
     for (auto &field : instance.fields)
         field.type = substitution.apply(field.type);
     for (auto &variant : instance.variants)
         if (variant.payload.has_value())
             variant.payload = substitution.apply(*variant.payload);
     for (auto &method : instance.interface_methods) {
+        method.constraints.substitute(*this, substitution);
         for (auto &parameter : method.generic_parameters)
-            if (parameter.constraint)
-                parameter.constraint = substitution.apply(*parameter.constraint);
+            if (parameter.constant_type)
+                parameter.constant_type = substitution.apply(*parameter.constant_type);
         for (auto &parameter : method.parameter_types)
             parameter = substitution.apply(parameter);
         if (method.return_type.has_value())
@@ -656,26 +699,19 @@ bool HIRTypeTable::incomplete(TypeId id) const
     return false;
 }
 
-std::vector<TypeId> HIRTypeTable::interface_terms(TypeId id) const
+bool compatible_shape(const HIRType &a, const HIRType &b, bool conversion)
 {
-    std::vector<TypeId> terms;
-    std::unordered_set<TypeId> visited;
-    const auto visit = [&](TypeId current, const auto &self) -> void {
-        current = resolve_alias(current);
-        if (!visited.insert(current).second)
-            return;
-        const auto &type = records[current];
-        if (type.kind == HIRType::Kind::Composition) {
-            for (const auto &argument : type.arguments)
-                self(argument.type_id(), self);
-        } else {
-            terms.push_back(current);
-        }
-    };
-    visit(id, visit);
-    return terms;
+    if (a.kind != b.kind || a.read_only != b.read_only || a.c_variadic != b.c_variadic
+        || a.symbol != b.symbol || a.parameter != b.parameter
+        || a.effect_declaration != b.effect_declaration || a.arguments.size() != b.arguments.size()
+        || a.array_length.has_value() != b.array_length.has_value()
+        || (!a.symbol && !a.parameter && !a.effect_declaration && a.name != b.name))
+        return false;
+    return a.function_effects == b.function_effects
+        || (conversion && a.kind == HIRType::Kind::Function
+            && std::ranges::all_of(a.function_effects,
+                [&](TypeId effect) { return std::ranges::contains(b.function_effects, effect); }));
 }
-
 bool HIRTypeTable::equivalent(TypeId left, TypeId right) const
 {
     left = resolve_alias(left);
@@ -686,25 +722,9 @@ bool HIRTypeTable::equivalent(TypeId left, TypeId right) const
         return true;
     const auto &a = records[left];
     const auto &b = records[right];
-    if (a.kind == HIRType::Kind::Composition || b.kind == HIRType::Kind::Composition) {
-        const auto lhs = interface_terms(left);
-        const auto rhs = interface_terms(right);
-        const auto includes = [&](const auto &first, const auto &second) {
-            return std::ranges::all_of(second, [&](TypeId term) {
-                return std::ranges::any_of(
-                    first, [&](TypeId candidate) { return equivalent(candidate, term); });
-            });
-        };
-        return includes(lhs, rhs) && includes(rhs, lhs);
-    }
     if (a.kind == HIRType::Kind::Inference || b.kind == HIRType::Kind::Inference)
         return false;
-    if (a.kind != b.kind || a.read_only != b.read_only || a.c_variadic != b.c_variadic
-        || a.symbol != b.symbol || a.parameter != b.parameter
-        || a.effect_declaration != b.effect_declaration || a.arguments.size() != b.arguments.size()
-        || a.array_length != b.array_length || a.function_effects != b.function_effects)
-        return false;
-    if (a.symbol == 0 && a.parameter == 0 && a.effect_declaration == 0 && a.name != b.name)
+    if (!compatible_shape(a, b) || a.array_length != b.array_length)
         return false;
     for (std::size_t index = 0; index < a.arguments.size(); ++index)
         if (a.arguments[index].is_type() != b.arguments[index].is_type()
@@ -731,15 +751,6 @@ std::string HIRTypeTable::display(TypeId id) const
             result += display(argument.type_id());
         }
         return result + ")";
-    }
-    case HIRType::Kind::Composition: {
-        std::string result;
-        for (const auto &term : type.arguments) {
-            if (!result.empty())
-                result += " + ";
-            result += display(term.type_id());
-        }
-        return result;
     }
     case HIRType::Kind::Tuple: {
         std::string result = "(";

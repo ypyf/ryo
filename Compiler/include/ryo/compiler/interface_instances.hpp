@@ -14,6 +14,7 @@ struct InterfaceInstance {
     TypeId interface_type = 0;
     TypeId target_type = 0;
     std::vector<GenericParameter> parameters;
+    ConstraintSet constraints = { };
     // Positions correspond to the interface's directly declared methods.
     std::vector<FunctionId> methods;
     // Variadic implementations are checked separately for each called arity.
@@ -22,18 +23,37 @@ struct InterfaceInstance {
     SourceSpan span;
 };
 
-struct InterfaceRequirement {
-    // Equality permits intrinsic scalar/pointer/unit evidence after substitution.
-    // Ordinary interface calls always require an explicit instance.
-    bool equality = false;
-    std::optional<TypeId> interface_type;
-    TypeId target_type = 0;
-    std::size_t method = 0;
-    std::vector<TypeId> parameter_types;
+struct InterfaceMethodCall {
+    Implements owner;
+    std::size_t method;
+};
+
+// Equality uses the two signature operands, and may become intrinsic after substitution.
+struct EqualityCall { };
+struct HIRInterfaceCall {
+    std::variant<InterfaceMethodCall, EqualityCall> dispatch;
+    [[nodiscard]] bool valid_dispatch(const HIRTypeTable &types) const;
+    void map_signature(const auto &type)
+    {
+        if (auto *method = std::get_if<InterfaceMethodCall>(&dispatch)) {
+            method->owner.subject = type(method->owner.subject);
+            method->owner.interface = type(method->owner.interface);
+        }
+        return_type = type(return_type);
+        for (auto &parameter : parameter_types)
+            parameter = type(parameter);
+        for (auto &effect : uses_bounds)
+            effect = type(effect);
+        for (auto &parameter : generic_parameters)
+            if (parameter.constant_type)
+                parameter.constant_type = type(*parameter.constant_type);
+    }
+    std::vector<TypeId> parameter_types = { };
     TypeId return_type = 0;
-    std::vector<TypeId> uses_bounds;
-    std::vector<GenericParameter> generic_parameters;
-    std::vector<GenericArgument> generic_arguments;
+    std::vector<TypeId> uses_bounds = { };
+    std::vector<GenericParameter> generic_parameters = { };
+    ConstraintSet constraints = { };
+    std::vector<GenericArgument> generic_arguments = { };
     std::optional<std::size_t> variadic_arity = std::nullopt;
 };
 
@@ -42,13 +62,26 @@ struct InstanceMatch {
     std::vector<GenericArgument> arguments;
 };
 
+struct InterfaceContext {
+    std::function<bool(Implements)> assumed;
+    std::function<std::vector<Implements>(Implements)> prerequisites;
+};
+struct AssumedEvidence { };
+struct IntrinsicEquality { };
+struct DeferredEvidence { };
+struct MissingEvidence { };
+using InterfaceEvidence = std::variant<InstanceMatch, AssumedEvidence, IntrinsicEquality,
+    DeferredEvidence, MissingEvidence>;
+
 // Canonical instance patterns are shared by checking and concrete preparation.
 class InterfaceInstances {
 public:
     std::vector<InterfaceInstance> entries;
-    std::optional<TypeId> equality_interface;
-    [[nodiscard]] std::optional<bool> equality_comparable(
+    [[nodiscard]] InterfaceEvidence resolve(
+        HIRTypeTable &types, Implements predicate, const InterfaceContext *context = nullptr) const;
+    [[nodiscard]] InterfaceEvidence resolve_equality(
         HIRTypeTable &types, TypeId left, TypeId right) const;
+    std::optional<TypeId> equality_interface;
     [[nodiscard]] std::optional<TypeId> equality_bound(HIRTypeTable &types, TypeId right) const;
     [[nodiscard]] std::vector<InstanceMatch> find(
         HIRTypeTable &types, std::optional<TypeId> interface_type, TypeId target_type) const;

@@ -105,7 +105,6 @@ struct TypeExpr {
         Pointer,
         Slice,
         Array,
-        Composition,
         Tuple,
         TypeOf,
         Never,
@@ -123,6 +122,12 @@ struct TypeExpr {
     bool omitted_array_length = false;
     bool read_only = false;
     bool c_variadic = false;
+};
+
+struct ConstraintExpr {
+    std::vector<TypeExpr> terms;
+    SourceSpan span;
+    [[nodiscard]] bool inferred_length() const { return terms.size()==1 && terms.front().omitted_array_length; }
 };
 
 struct FunctionLiteralParameter {
@@ -215,12 +220,12 @@ struct VarDecl {
     enum class Kind { Var, Const } kind = Kind::Var;
     bool is_private = false;
     std::string name;
-    std::optional<TypeExpr> declared_type;
+    std::optional<ConstraintExpr> declared_type;
     ExprPtr expression;
     std::vector<std::string> generic_parameters;
     std::vector<bool> generic_parameter_packs;
     std::vector<SourceSpan> parameter_spans;
-    std::vector<std::optional<TypeExpr>> parameter_constraints;
+    std::vector<std::optional<ConstraintExpr>> parameter_constraints;
     std::optional<std::vector<StmtPtr>> body;
     SourceSpan span;
 };
@@ -265,7 +270,7 @@ struct InterfaceMethod {
     std::vector<std::string> generic_parameters;
     std::vector<bool> generic_parameter_packs;
     std::vector<SourceSpan> parameter_spans;
-    std::vector<std::optional<TypeExpr>> parameter_constraints;
+    std::vector<std::optional<ConstraintExpr>> parameter_constraints;
     std::vector<struct Parameter> parameters;
     std::optional<TypeExpr> return_type;
     std::optional<std::vector<TypeExpr>> uses;
@@ -280,7 +285,7 @@ struct VariantDecl {
 
 struct Parameter {
     std::string name;
-    TypeExpr type;
+    ConstraintExpr type;
     bool variadic = false;
     SourceSpan span;
     bool is_const = false;
@@ -299,12 +304,12 @@ struct TypeDecl {
     bool c_layout = false;
     std::string name;
     std::vector<std::string> parameters = { };
-    std::vector<std::optional<TypeExpr>> parameter_constraints = { };
+    std::vector<std::optional<ConstraintExpr>> parameter_constraints = { };
     std::vector<FieldDecl> fields = { };
     std::vector<VariantDecl> variants = { };
     std::vector<InterfaceMethod> interface_methods = { };
     std::vector<TypeExpr> embedded_interfaces = { };
-    std::optional<TypeExpr> underlying = std::nullopt;
+    std::optional<ConstraintExpr> underlying = std::nullopt;
     SourceSpan span = { };
 };
 
@@ -312,7 +317,7 @@ struct MethodOwnerSyntax {
     TypeExpr target;
     std::optional<TypeExpr> interface;
     std::vector<std::string> generic_parameters;
-    std::vector<std::optional<TypeExpr>> parameter_constraints;
+    std::vector<std::optional<ConstraintExpr>> parameter_constraints;
     SourceSpan span;
 };
 
@@ -331,7 +336,7 @@ struct FuncDecl {
     std::vector<std::string> generic_parameters;
     std::vector<bool> generic_parameter_packs;
     std::vector<SourceSpan> parameter_spans;
-    std::vector<std::optional<TypeExpr>> parameter_constraints;
+    std::vector<std::optional<ConstraintExpr>> parameter_constraints;
     std::vector<Parameter> parameters;
     std::optional<TypeExpr> return_type;
     std::vector<StmtPtr> body;
@@ -358,7 +363,7 @@ struct EffectDecl {
     bool is_error = false;
     std::string name;
     std::vector<std::string> parameters;
-    std::vector<std::optional<TypeExpr>> parameter_constraints;
+    std::vector<std::optional<ConstraintExpr>> parameter_constraints;
     std::vector<InterfaceMethod> operations;
     SourceSpan span;
 };

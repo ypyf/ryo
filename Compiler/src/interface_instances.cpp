@@ -51,10 +51,11 @@ EqualityKind equality_kind(HIRTypeTable &types, TypeId left, TypeId right)
     if (a == EqualityKind::Invalid || b == EqualityKind::Invalid)
         return EqualityKind::Invalid;
     if (a == EqualityKind::Intrinsic && b == EqualityKind::Intrinsic) {
-        const auto common = types.common_type(left, right);
-        if (types.records[common].kind == HIRType::Kind::Common)
-            return TypeAnalysis(types).inspect(common).dependent ? EqualityKind::Deferred
-                                                                 : EqualityKind::Invalid;
+        const auto common = TypeNormalizer(types).common(left, right);
+        if (std::holds_alternative<FailedType>(common))
+            return EqualityKind::Invalid;
+        if (std::holds_alternative<UnresolvedType>(common))
+            return EqualityKind::Deferred;
         return EqualityKind::Intrinsic;
     }
     return EqualityKind::Instance;
@@ -69,71 +70,92 @@ std::optional<TypeId> InterfaceInstances::equality_bound(HIRTypeTable &types, Ty
     return types.intern(std::move(bound));
 }
 
-std::optional<bool> InterfaceInstances::equality_comparable(
+bool HIRInterfaceCall::valid_dispatch(const HIRTypeTable &types) const
+{
+    if (const auto *method = std::get_if<InterfaceMethodCall>(&dispatch)) {
+        const auto &owner = method->owner;
+        if (owner.subject >= types.records.size() || owner.interface >= types.records.size())
+            return false;
+        const auto &interface = types.records[owner.interface];
+        return interface.declaration_kind == TypeDecl::Kind::Interface
+            && method->method < interface.interface_methods.size();
+    }
+    return parameter_types.size() == 2 && generic_parameters.empty() && generic_arguments.empty()
+        && !variadic_arity && uses_bounds.empty();
+}
+
+InterfaceEvidence InterfaceInstances::resolve_equality(
     HIRTypeTable &types, TypeId left, TypeId right) const
 {
     switch (equality_kind(types, left, right)) {
     case EqualityKind::Intrinsic:
-        return true;
+        return IntrinsicEquality { };
     case EqualityKind::Deferred:
-        return std::nullopt;
-    case EqualityKind::Instance: {
-        if (!equality_interface)
-            return false;
-        std::set<std::pair<TypeId, TypeId>> active;
-        const auto satisfies
-            = [&](TypeId interface, TypeId target, const auto &self) -> std::optional<bool> {
-            if (types.records[types.resolve_alias(interface)].kind == HIRType::Kind::Composition) {
-                bool deferred = false;
-                for (const auto term : types.interface_terms(interface)) {
-                    const auto result = self(term, target, self);
-                    if (result == false)
-                        return false;
-                    deferred |= !result.has_value();
-                }
-                return deferred ? std::nullopt : std::optional { true };
-            }
-            const auto &subject = types.records[types.resolve_alias(target)];
-            if (subject.parameter || subject.kind == HIRType::Kind::Common
-                || subject.kind == HIRType::Kind::Inference)
-                return std::nullopt;
-            const auto matches = find(types, interface, target);
-            if (matches.size() != 1) {
-                TypeAnalysis analysis(types);
-                return analysis.inspect(interface).dependent || analysis.inspect(target).dependent
-                    ? std::nullopt
-                    : std::optional { false };
-            }
-            if (!active.emplace(interface, target).second)
-                return true;
-            const auto &match = matches.front();
-            const auto &entry = entries[match.instance];
-            GenericBindings bindings;
-            for (std::size_t i = 0; i < entry.parameters.size(); ++i)
-                bindings.bind(entry.parameters[i].symbol, match.arguments[i]);
-            TypeSubstitution substitution(types, std::move(bindings));
-            bool pending = false;
-            for (std::size_t i = 0; i < entry.parameters.size(); ++i) {
-                const auto &parameter = entry.parameters[i];
-                if (parameter.kind != GenericParameter::Kind::Type || !parameter.constraint)
-                    continue;
-                const auto valid = self(
-                    substitution.apply(*parameter.constraint), match.arguments[i].type_id(), self);
-                if (valid == false)
-                    return false;
-                pending |= !valid.has_value();
-            }
-            active.erase({ interface, target });
-            return pending ? std::nullopt : std::optional { true };
-        };
-        return satisfies(*equality_bound(types, right), left, satisfies);
-    }
+        return DeferredEvidence { };
+    case EqualityKind::Instance:
+        if (auto bound = equality_bound(types, right))
+            return resolve(types, Implements(left, *bound));
+        return MissingEvidence { };
     case EqualityKind::Invalid:
-        return false;
+        return MissingEvidence { };
     }
-    return false;
+    std::unreachable();
 }
 
+InterfaceEvidence InterfaceInstances::resolve(
+    HIRTypeTable &types, Implements predicate, const InterfaceContext *context) const
+{
+    std::set<std::pair<TypeId, TypeId>> active;
+    const auto satisfies = [&](Implements predicate, const auto &self) -> InterfaceEvidence {
+        const auto [target, interface] = predicate;
+        const auto &subject = types.records[types.resolve_alias(target)];
+        if (subject.parameter && context) {
+            if (context->assumed(predicate))
+                return AssumedEvidence { };
+            return MissingEvidence { };
+        }
+        if (subject.parameter || subject.kind == HIRType::Kind::Common
+            || subject.kind == HIRType::Kind::Inference)
+            return DeferredEvidence { };
+        auto matches = find(types, interface, target);
+        if (matches.size() != 1) {
+            TypeAnalysis analysis(types);
+            if (analysis.inspect(interface).dependent || analysis.inspect(target).dependent)
+                return DeferredEvidence { };
+            return MissingEvidence { };
+        }
+        if (!active.emplace(interface, target).second)
+            return std::move(matches.front());
+        const auto &match = matches.front();
+        const auto &entry = entries[match.instance];
+        GenericBindings bindings;
+        for (std::size_t i = 0; i < entry.parameters.size(); ++i)
+            bindings.bind(entry.parameters[i].symbol, match.arguments[i]);
+        TypeSubstitution substitution(types, std::move(bindings));
+        bool pending = false;
+        if (context) {
+            for (auto prerequisite : context->prerequisites(predicate)) {
+                const auto evidence = self(prerequisite, self);
+                if (std::holds_alternative<MissingEvidence>(evidence))
+                    return MissingEvidence { };
+                pending |= std::holds_alternative<DeferredEvidence>(evidence);
+            }
+        }
+        for (auto bound : entry.constraints.interfaces()) {
+            const auto evidence = self(
+                Implements(substitution.apply(bound.subject), substitution.apply(bound.interface)),
+                self);
+            if (std::holds_alternative<MissingEvidence>(evidence))
+                return MissingEvidence { };
+            pending |= std::holds_alternative<DeferredEvidence>(evidence);
+        }
+        active.erase({ interface, target });
+        if (pending)
+            return DeferredEvidence { };
+        return std::move(matches.front());
+    };
+    return satisfies(predicate, satisfies);
+}
 std::vector<InstanceMatch> InterfaceInstances::find(
     HIRTypeTable &types, std::optional<TypeId> interface_type, TypeId target_type) const
 {

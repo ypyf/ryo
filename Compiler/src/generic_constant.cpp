@@ -217,7 +217,9 @@ std::optional<ConstantExpression> TypeChecker::generic_constant_contract(const V
         return result;
     };
     const auto &scope = symbols_.scopes.at(&declaration);
-    const auto annotated = [&](const TypeExpr &syntax) -> std::optional<ConstantExpression> {
+    const auto annotated = [&](const ConstraintExpr &constraint) -> std::optional<ConstantExpression> {
+        if (constraint.terms.size() != 1) return std::nullopt;
+        const auto &syntax = constraint.terms.front();
         if (syntax.kind != TypeExpr::Kind::Named || !syntax.generic_arguments.empty())
             return std::nullopt;
         if (!syntax.qualifier && scope.contains(syntax.name))
@@ -246,8 +248,8 @@ std::optional<ConstantExpression> TypeChecker::generic_constant_contract(const V
                 return found->second;
             if (const auto found = scope.find(expression.value); found != scope.end()) {
                 const auto &parameter = symbols_.generic_parameters.at(found->second);
-                if (parameter.kind != GenericParameter::Kind::Type && parameter.constraint)
-                    return from_type(type_table_.records[*parameter.constraint]);
+                if (parameter.kind != GenericParameter::Kind::Type && parameter.constant_type)
+                    return from_type(type_table_.records[*parameter.constant_type]);
             }
             break;
         case Expr::Kind::Unary:
@@ -302,7 +304,7 @@ std::optional<ConstantExpression> TypeChecker::generic_constant_contract(const V
                     TypeExpr type;
                     type.kind = TypeExpr::Kind::Named;
                     type.name = callee.value;
-                    if (auto result = annotated(type))
+                    if (auto result = annotated(ConstraintExpr{{type}, type.span}))
                         return result;
                 }
                 if (!(callee.kind == Expr::Kind::Name && locals.contains(callee.value)))
@@ -387,9 +389,9 @@ std::optional<ConstantExpression> TypeChecker::evaluate_generic_constant(
                 key += std::format(";t{}", element.type_id());
                 return;
             }
-            if (parameter.constraint) {
+            if (parameter.constant_type) {
                 const auto type
-                    = TypeSubstitution(type_table_, bindings).apply(*parameter.constraint);
+                    = TypeSubstitution(type_table_, bindings).apply(*parameter.constant_type);
                 check_generic_argument(element, parameter.kind, type_table_.records[type], span);
                 auto value = contextualize_constant(element.constant(), type_table_.records[type]);
                 if (const auto integer = constant_integer_type(type_table_.records[type])) {
@@ -659,12 +661,12 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_block(
             }
             std::optional<HIRType> type;
             if (local.declared_type) {
-                if (local.declared_type->omitted_array_length) {
+                if (local.declared_type->inferred_length()) {
                     type.emplace();
                     type->kind = HIRType::Kind::Array;
                     type->span = local.declared_type->span;
                     type->arguments.emplace_back(type_table_.intern(resolve_type_syntax(
-                        *local.declared_type->element, current_file_, current_parameters())));
+                        *local.declared_type->terms.front().element, current_file_, current_parameters())));
                 } else {
                     type = TypeSubstitution(type_table_, effect_arguments_)
                                .apply(resolve_type_syntax(
@@ -679,7 +681,7 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_block(
                     break;
                 if (!type)
                     type = constant_type(*value);
-                if (local.declared_type && local.declared_type->omitted_array_length
+                if (local.declared_type && local.declared_type->inferred_length()
                     && value->kind == ConstantExpression::Kind::Aggregate) {
                     type->array_length = ConstantExpression::integer_value(
                         BigInt(static_cast<std::int64_t>(value->elements.size())));

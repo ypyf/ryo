@@ -121,7 +121,8 @@ const TypeDecl *TypeChecker::constant_primitive(HIRType type)
             return nullptr;
         if (core_primitive(*declaration))
             return declaration;
-        if (declaration->kind != TypeDecl::Kind::Alias || !declaration->underlying)
+        if (declaration->kind != TypeDecl::Kind::Alias || !declaration->underlying
+            || declaration->underlying->terms.size() != 1)
             return nullptr;
         auto target = resolve_type_syntax(*declaration->underlying, type_decl_file(*declaration),
             symbols_.scopes.at(declaration));
@@ -253,7 +254,7 @@ ConstantExpression TypeChecker::contextualize_constant(
 }
 
 std::optional<ConstantExpression> TypeChecker::check_const_binding(const Expr &initializer,
-    const std::optional<TypeExpr> &annotation, std::size_t file,
+    const std::optional<ConstraintExpr> &annotation, std::size_t file,
     const std::unordered_map<std::string, SymbolId> &parameters)
 {
     const auto saved_execution = std::exchange(executing_constant_, false);
@@ -340,7 +341,7 @@ std::optional<ConstantExpression> TypeChecker::check_const_binding(const Expr &i
         auto span = initializer.span;
         span.file_index = file;
         require_constant(
-            { HIRConstantConstraint::Kind::Defined, *value, std::nullopt, std::nullopt, { span } });
+            { UnaryConstantConstraint(UnaryConstantConstraint::Kind::Defined, *value), { span } });
     }
     return value;
 }

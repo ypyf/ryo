@@ -1,0 +1,9 @@
+type Source effect { get() i32; }
+func read() i32 uses [Source] { return Source.get(); }
+func main() {
+    var f = read;
+    var g: func () i32 = f;
+}
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "local initializer type mismatch"

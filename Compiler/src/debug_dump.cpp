@@ -301,7 +301,18 @@ std::string hir_pseudo_expression(const HIRProgram &program, NodeId id)
         return "variant#" + std::to_string(expression.variant.value_or(0));
     case HIRExpressionKind::Call: {
         std::string target = "<call>";
-        if (expression.resolved_call.has_value()) {
+        if (expression.resolved_call
+            && expression.resolved_call->kind == HIRCallTarget::Kind::Interface) {
+            const auto &requirement = expression.resolved_call->interface_call;
+            if (requirement && requirement->valid_dispatch(program.types)) {
+                if (auto *method = std::get_if<InterfaceMethodCall>(&requirement->dispatch))
+                    target = program.types.records[method->owner.interface]
+                                 .interface_methods[method->method]
+                                 .name;
+                else
+                    target = "eq";
+            }
+        } else if (expression.resolved_call) {
             const auto found = std::find_if(
                 program.functions.begin(), program.functions.end(), [&](const HIRFunction &item) {
                     return item.id == expression.resolved_call->function;

@@ -34,7 +34,7 @@ public:
     {
     }
     std::vector<TypeConstraintError> errors;
-    TypeConstraints constraints;
+    ConstraintSet constraints;
     ConstantSolver constants;
 
     [[nodiscard]] TypeId resolve(TypeId id) const;
@@ -82,10 +82,8 @@ private:
         bool coercion = false;
     };
     struct Requirement {
-        TypeId term;
-        std::size_t origin = 0;
-        HIRTypeConstraint::Kind kind = HIRTypeConstraint::Kind::Integer;
-        std::optional<TypeId> right;
+        Constraint predicate;
+        std::size_t origin;
     };
     HIRTypeTable &types_;
     const InterfaceInstances *instances_;

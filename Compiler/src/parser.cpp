@@ -12,7 +12,7 @@ template<typename Declaration> void normalize_parameter_pack(Declaration &declar
     declaration.generic_parameter_packs.resize(declaration.generic_parameters.size(), false);
     if (!declaration.parameters.empty()) {
         auto &parameter = declaration.parameters.back();
-        auto &type = parameter.type;
+        auto &type = parameter.type.terms.front();
         if (parameter.variadic && type.kind == TypeExpr::Kind::Named && type.name == "any"
             && !type.qualifier && type.generic_arguments.empty()) {
             type.name = "$args";
@@ -376,13 +376,13 @@ private:
                 return false;
             }
             std::vector<std::string> generic_parameters;
-            std::vector<std::optional<TypeExpr>> parameter_constraints;
+            std::vector<std::optional<ConstraintExpr>> parameter_constraints;
             if (consume("[")) {
                 while (!at("]") && !at_end()) {
                     auto name = take_name(true);
                     if (!name)
                         return false;
-                    std::optional<TypeExpr> constraint;
+                    std::optional<ConstraintExpr> constraint;
                     if (consume(":")) {
                         auto parsed = parse_constraint();
                         if (!parsed)
@@ -496,7 +496,7 @@ private:
                 if (!parameter.has_value())
                     return std::nullopt;
                 effect.parameters.push_back(std::move(*parameter));
-                std::optional<TypeExpr> constraint;
+                std::optional<ConstraintExpr> constraint;
                 if (consume(":")) {
                     constraint = parse_constraint();
                     if (!constraint)
@@ -527,7 +527,7 @@ private:
                     auto parameter_name = take_name(true);
                     if (!parameter_name)
                         return std::nullopt;
-                    std::optional<TypeExpr> constraint;
+                    std::optional<ConstraintExpr> constraint;
                     if (consume(":")) {
                         constraint = parse_constraint();
                         if (!constraint)
@@ -611,7 +611,7 @@ private:
                 if (!parameter.has_value()) {
                     return std::nullopt;
                 }
-                std::optional<TypeExpr> constraint;
+                std::optional<ConstraintExpr> constraint;
                 if (consume(":")) {
                     auto parsed_constraint = parse_constraint();
                     if (!parsed_constraint.has_value()) {
@@ -743,7 +743,7 @@ private:
                             auto parameter_name = take_name(true);
                             if (!parameter_name)
                                 return std::nullopt;
-                            std::optional<TypeExpr> constraint;
+                            std::optional<ConstraintExpr> constraint;
                             if (consume(":")) {
                                 constraint = parse_constraint();
                                 if (!constraint)
@@ -783,7 +783,7 @@ private:
                                     type.element = std::move(pointee);
                                     type.span = span_from(parameter_start);
                                 }
-                                parameter = Parameter { "self", std::move(type), false,
+                                parameter = Parameter { "self", ConstraintExpr{{std::move(type)}, span_from(parameter_start)}, false,
                                     span_from(parameter_start) };
                             } else {
                                 parameter = parse_parameter();
@@ -852,7 +852,7 @@ private:
             declaration.kind = TypeDecl::Kind::NewType;
         }
         auto underlying
-            = declaration.kind == TypeDecl::Kind::Alias ? parse_constraint() : parse_type();
+            = parse_constraint(false, declaration.kind == TypeDecl::Kind::Alias);
         if (!underlying.has_value() || !expect(";")) {
             return std::nullopt;
         }
@@ -892,7 +892,7 @@ private:
                 auto parameter_name = take_name(true);
                 if (!parameter_name.has_value())
                     return std::nullopt;
-                std::optional<TypeExpr> constraint;
+                std::optional<ConstraintExpr> constraint;
                 if (consume(":")) {
                     auto parsed_constraint = parse_constraint();
                     if (!parsed_constraint.has_value())
@@ -1055,26 +1055,17 @@ private:
         return type;
     }
 
-    std::optional<TypeExpr> parse_constraint(bool allow_omitted_length = false)
+    std::optional<ConstraintExpr> parse_constraint(bool allow_omitted_length = false, bool allow_composition = true)
     {
         const auto start = current();
-        auto term = parse_type(allow_omitted_length);
-        if (!term || !at("+"))
-            return term;
-        TypeExpr composition;
-        composition.kind = TypeExpr::Kind::Composition;
-        while (term) {
-            GenericArgumentSyntax argument;
-            argument.span = term->span;
-            argument.type = std::make_shared<TypeExpr>(std::move(*term));
-            composition.generic_arguments.emplace_back(std::move(argument));
-            if (!consume("+")) {
-                composition.span = span_from(start);
-                return composition;
-            }
-            term = parse_type();
-        }
-        return std::nullopt;
+        ConstraintExpr result;
+        do {
+            auto term = parse_type(allow_omitted_length && result.terms.empty());
+            if (!term) return std::nullopt;
+            result.terms.emplace_back(std::move(*term));
+        } while (allow_composition && consume("+"));
+        result.span = span_from(start);
+        return result;
     }
 
     std::optional<TypeExpr> parse_type(bool allow_omitted_length = false, bool type_pattern = false)
@@ -1375,7 +1366,7 @@ private:
                     return std::nullopt;
                 declaration.generic_parameters.emplace_back(std::move(*parameter));
                 declaration.generic_parameter_packs.push_back(variadic_parameter);
-                std::optional<TypeExpr> constraint;
+                std::optional<ConstraintExpr> constraint;
                 if (consume(":")) {
                     constraint = parse_constraint();
                     if (!constraint)
@@ -1410,7 +1401,7 @@ private:
                 if (!declaration.expression)
                     return std::nullopt;
             }
-        } else if (declaration.declared_type && declaration.declared_type->omitted_array_length) {
+        } else if (declaration.declared_type && declaration.declared_type->inferred_length()) {
             report("inferred array length requires an initializer");
             return std::nullopt;
         }

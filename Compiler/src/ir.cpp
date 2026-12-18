@@ -66,23 +66,24 @@ void HIRProgram::finalize_types()
             record.array_length = constant(*record.array_length, constant);
         const auto id = checked.intern(record);
         remapped.emplace(source, id);
-        if (record.kind == HIRType::Kind::Common
-            && checked.records[id].kind != HIRType::Kind::Common)
-            return id;
         record.id = id;
         record.arguments = checked.records[id].arguments;
+        record.constraints.transform(
+            checked, type, [&](const auto &c) { return constant(c, constant); });
         for (auto &parameter : record.parameters)
-            if (parameter.constraint)
-                parameter.constraint = type(*parameter.constraint);
+            if (parameter.constant_type)
+                parameter.constant_type = type(*parameter.constant_type);
         for (auto &field : record.fields)
             field.type = type(field.type);
         for (auto &variant : record.variants)
             if (variant.payload)
                 variant.payload = type(*variant.payload);
         for (auto &method : record.interface_methods) {
+            method.constraints.transform(
+                checked, type, [&](const auto &c) { return constant(c, constant); });
             for (auto &parameter : method.generic_parameters)
-                if (parameter.constraint)
-                    parameter.constraint = type(*parameter.constraint);
+                if (parameter.constant_type)
+                    parameter.constant_type = type(*parameter.constant_type);
             for (auto &parameter : method.parameter_types)
                 parameter = type(parameter);
             if (method.return_type)
@@ -110,16 +111,18 @@ void HIRProgram::finalize_types()
     for (auto &instance : instances.entries) {
         instance.interface_type = type(instance.interface_type);
         instance.target_type = type(instance.target_type);
+        instance.constraints.transform(
+            checked, type, [&](const auto &c) { return constant(c, constant); });
         for (auto &parameter : instance.parameters)
-            if (parameter.constraint)
-                parameter.constraint = type(*parameter.constraint);
+            if (parameter.constant_type)
+                parameter.constant_type = type(*parameter.constant_type);
     }
     for (auto &declaration : declarations)
         declaration.type = type(declaration.type);
     for (auto &function : functions) {
         for (auto &parameter : function.generic_parameters)
-            if (parameter.constraint)
-                parameter.constraint = type(*parameter.constraint);
+            if (parameter.constant_type)
+                parameter.constant_type = type(*parameter.constant_type);
         if (function.receiver)
             function.receiver->type = type(function.receiver->type);
         for (auto &capture : function.captures)
@@ -129,38 +132,19 @@ void HIRProgram::finalize_types()
         function.return_type = type(function.return_type);
         for (auto &effect : function.effect_bounds)
             effect = type(effect);
-        TypeConstraints requirements;
-        for (const auto &constraint : function.type_constraints.entries())
-            requirements.add(constraint.kind, type(constraint.left),
-                constraint.right ? std::optional { type(*constraint.right) } : std::nullopt,
-                constraint.origins, checked);
-        function.type_constraints = std::move(requirements);
-        ConstantConstraints constants;
-        for (auto constraint : function.constant_constraints.entries()) {
-            constraint.left = constant(constraint.left, constant);
-            if (constraint.right)
-                constraint.right = constant(*constraint.right, constant);
-            if (constraint.type)
-                constraint.type = type(*constraint.type);
-            constants.add(std::move(constraint));
-        }
-        function.constant_constraints = std::move(constants);
+        function.constraints.transform(
+            checked, type, [&](const auto &c) { return constant(c, constant); });
     }
     for (auto &expression : expressions) {
         expression.type = type(expression.type);
         if (expression.constant)
             expression.constant = constant(*expression.constant, constant);
-        if (expression.resolved_call && expression.resolved_call->requirement) {
-            auto &requirement = *expression.resolved_call->requirement;
-            if (requirement.interface_type)
-                requirement.interface_type = type(*requirement.interface_type);
-            requirement.target_type = type(requirement.target_type);
-            requirement.return_type = type(requirement.return_type);
-            for (auto &parameter : requirement.parameter_types)
-                parameter = type(parameter);
-            for (auto &parameter : requirement.generic_parameters)
-                if (parameter.constraint)
-                    parameter.constraint = type(*parameter.constraint);
+        if (expression.resolved_call && expression.resolved_call->interface_call) {
+            auto &requirement = *expression.resolved_call->interface_call;
+            requirement.map_signature(type);
+            requirement.constraints.transform(
+                checked, type, [&](const auto &c) { return constant(c, constant); });
+
             for (auto &argument : requirement.generic_arguments)
                 argument = argument.is_type()
                     ? GenericArgument { type(argument.type_id()) }
@@ -1231,9 +1215,9 @@ private:
                 mir_.blocks[current_].instructions.back().slots.push_back(
                     slots_by_declaration_.at(declaration));
             if (expression.resolved_call.has_value()) {
-                if (expression.resolved_call->requirement)
-                    mir_.blocks[current_].instructions.back().requirement
-                        = expression.resolved_call->requirement;
+                if (expression.resolved_call->interface_call)
+                    mir_.blocks[current_].instructions.back().interface_call
+                        = expression.resolved_call->interface_call;
                 else
                     mir_.blocks[current_].instructions.back().callee
                         = expression.resolved_call->function;
@@ -1631,9 +1615,7 @@ public:
         const std::vector<CheckedEffectDispatch> &dispatches,
         const std::vector<CheckedCatchDispatch> &catch_dispatches,
         const std::vector<CheckedFunctionInstance> &instances,
-        const std::unordered_map<const FuncDecl *, TypeConstraints> &type_constraints,
-        const std::unordered_map<const FuncDecl *, ConstantConstraints> &constant_constraints,
-        bool test_mode)
+        const std::unordered_map<const FuncDecl *, ConstraintSet> &constraints, bool test_mode)
         : files_(files)
         , facts_(&facts)
         , signature_facts_(facts)
@@ -1641,8 +1623,7 @@ public:
         , dispatches_(dispatches)
         , catch_dispatches_(catch_dispatches)
         , instances_(instances)
-        , type_constraints_(type_constraints)
-        , constant_constraints_(constant_constraints)
+        , constraints_(constraints)
     {
         program_.instances = symbols.instances;
         program_.test_mode = test_mode;
@@ -1719,6 +1700,9 @@ public:
             }
         program_.types.complete_instances();
         finalize_semantic_operands();
+        for (auto &function : program_.functions)
+            symbols_.append_bounds(
+                function.constraints, function.generic_parameters, program_.types);
         program_.finalize_types();
         return std::move(program_);
     }
@@ -1771,10 +1755,12 @@ private:
             method.span = operation.span;
             for (const auto id : symbols_.parameters.at(&operation)) {
                 auto parameter = symbols_.generic_parameters.at(id);
-                if (parameter.constraint)
-                    parameter.constraint = substitution.apply(*parameter.constraint);
+                if (parameter.constant_type)
+                    parameter.constant_type = substitution.apply(*parameter.constant_type);
                 method.generic_parameters.push_back(parameter);
             }
+            symbols_.append_bounds(method.constraints, method.generic_parameters, program_.types);
+            method.constraints.substitute(program_.types, substitution);
             for (const auto &parameter : operation.parameters) {
                 const auto substituted
                     = substitution.apply(signature_facts_.parameter_value_types.at(&parameter));
@@ -1824,8 +1810,7 @@ private:
     const std::vector<CheckedEffectDispatch> &dispatches_;
     const std::vector<CheckedCatchDispatch> &catch_dispatches_;
     const std::vector<CheckedFunctionInstance> &instances_;
-    const std::unordered_map<const FuncDecl *, TypeConstraints> &type_constraints_;
-    const std::unordered_map<const FuncDecl *, ConstantConstraints> &constant_constraints_;
+    const std::unordered_map<const FuncDecl *, ConstraintSet> &constraints_;
     std::unordered_map<SymbolId, const EffectDecl *> effect_declarations_by_name_;
     HIRProgram program_;
     DeclarationId next_declaration_ = 0;
@@ -2073,17 +2058,13 @@ private:
                     definition.variants.clear();
                     definition.interface_methods.clear();
                     definition.embedded_interfaces.clear();
-                    definition.underlying.reset();
                     definition.layout.reset();
                     definition.declaration_kind = type->kind;
                     definition.c_layout = type->c_layout;
                     definition.span = type->span;
                     definition.span.file_index = current_file_;
-                    if (type->underlying.has_value()) {
-                        const auto underlying = register_type(
-                            facts_->checked_type_expressions.at(&*type->underlying));
-                        definition.underlying = underlying;
-                    }
+                    if (definition.underlying)
+                        definition.underlying = register_type(*definition.underlying);
                     for (const auto &field : type->fields) {
                         const auto field_type
                             = register_type(facts_->checked_type_expressions.at(&field.type));
@@ -2115,6 +2096,8 @@ private:
                         for (const auto id : symbols_.parameters.at(&method))
                             lowered_method.generic_parameters.push_back(
                                 symbols_.generic_parameters.at(id));
+                        symbols_.append_bounds(lowered_method.constraints,
+                            lowered_method.generic_parameters, program_.types);
                         for (const auto &parameter : method.parameters) {
                             lowered_method.parameter_types.push_back(register_type(
                                 facts_->checked_type_expressions.at(&parameter.type)));
@@ -2322,16 +2305,13 @@ private:
         typed.name = function.name;
         for (const auto id : symbols_.parameters.at(&function))
             typed.generic_parameters.push_back(symbols_.generic_parameters.at(id));
-        if (const auto found = type_constraints_.find(&function); found != type_constraints_.end())
-            typed.type_constraints = found->second;
-        if (const auto found = constant_constraints_.find(&function);
-            found != constant_constraints_.end())
-            typed.constant_constraints = found->second;
+        if (const auto found = constraints_.find(&function); found != constraints_.end())
+            typed.constraints = found->second;
+
         if (instance) {
             typed.name += "$pack" + std::to_string(instance->arity);
             typed.generic_parameters = instance->parameters;
-            typed.type_constraints = instance->type_constraints;
-            typed.constant_constraints = instance->constant_constraints;
+            typed.constraints = instance->constraints;
         }
         typed.is_private = function.is_private;
         typed.role = function.role;
@@ -2392,8 +2372,7 @@ private:
         function.span = source.span;
         function.span.file_index = dispatch.file;
         function.generic_parameters = dispatch.generic_parameters;
-        function.type_constraints = dispatch.type_constraints;
-        function.constant_constraints = dispatch.constant_constraints;
+        function.constraints = dispatch.constraints;
         function.receiver = add_parameter(source.parameters.front(), HIRDeclarationKind::Parameter);
         for (std::size_t p = 1; p < source.parameters.size(); ++p)
             append_parameters(source.parameters[p], function.parameters);
@@ -2494,8 +2473,7 @@ private:
         function.file_index = current_file_;
         function.return_type = return_type;
         function.generic_parameters = dispatch.generic_parameters;
-        function.type_constraints = dispatch.type_constraints;
-        function.constant_constraints = dispatch.constant_constraints;
+        function.constraints = dispatch.constraints;
         function.role = FunctionRole::Handler;
         function.is_private = true;
         function.failure_origin = dispatch.failure_origin;
@@ -2844,14 +2822,11 @@ private:
                 HIRExpression compare;
                 compare.kind = HIRExpressionKind::Call;
                 compare.type = function.return_type;
-                InterfaceRequirement requirement;
-                requirement.equality = true;
-                requirement.interface_type = instance.parameters[i].constraint;
-                requirement.target_type = type;
+                HIRInterfaceCall requirement { .dispatch = EqualityCall { } };
                 requirement.parameter_types = { type, type };
                 requirement.return_type = function.return_type;
                 compare.resolved_call
-                    = HIRCallTarget { HIRCallTarget::Kind::Requirement, requirement, 0, { } };
+                    = HIRCallTarget { HIRCallTarget::Kind::Interface, requirement, 0, { } };
                 for (const auto &parameter : function.parameters) {
                     HIRExpression read;
                     read.kind = HIRExpressionKind::Read;
@@ -3361,9 +3336,9 @@ private:
                                 auto value = ConstantExpression::parameter_value(parameter.symbol);
                                 if (parameter.kind == GenericParameter::Kind::String)
                                     value.string_type = true;
-                                else if (parameter.constraint)
+                                else if (parameter.constant_type)
                                     value.integer_type
-                                        = program_.types.integer_type(*parameter.constraint);
+                                        = program_.types.integer_type(*parameter.constant_type);
                                 lowered.arguments.emplace_back(std::move(value));
                             }
                         }
@@ -3416,8 +3391,9 @@ private:
                         auto value = ConstantExpression::parameter_value(parameter.symbol);
                         if (parameter.kind == GenericParameter::Kind::String)
                             value.string_type = true;
-                        else if (parameter.constraint)
-                            value.integer_type = program_.types.integer_type(*parameter.constraint);
+                        else if (parameter.constant_type)
+                            value.integer_type
+                                = program_.types.integer_type(*parameter.constant_type);
                         lowered.arguments.emplace_back(std::move(value));
                     }
                 }
@@ -3464,7 +3440,7 @@ private:
                     continue;
             }
             if ((source.kind == Expr::Kind::Selector
-                    && (resolution.function != nullptr || resolution.requirement
+                    && (resolution.function != nullptr || resolution.interface_call
                         || resolution.variant != nullptr)))
                 break;
             if (variant_declaration.has_value())
@@ -3547,14 +3523,14 @@ private:
                     || source.children.front()->kind == Expr::Kind::TupleLiteral))
                 program_.expressions[children.front()].category = HIRValueCategory::Location;
         } else if (source.kind == Expr::Kind::Binary && children.size() == 2) {
-            if (resolution.function || resolution.requirement) {
+            if (resolution.function || resolution.interface_call) {
                 const bool negate = typed.scalar_operator == ScalarOperator::NotEqual;
                 typed.kind = HIRExpressionKind::Call;
                 typed.scalar_operator = ScalarOperator::None;
                 HIRCallTarget target;
-                target.kind = resolution.requirement ? HIRCallTarget::Kind::Requirement
-                                                     : HIRCallTarget::Kind::Function;
-                target.requirement = resolution.requirement;
+                target.kind = resolution.interface_call ? HIRCallTarget::Kind::Interface
+                                                        : HIRCallTarget::Kind::Function;
+                target.interface_call = resolution.interface_call;
                 if (resolution.function)
                     target.function = function_ids_.at(resolution.function);
                 if (const auto arguments = facts_->expression_generic_arguments.find(&source);
@@ -3680,8 +3656,8 @@ private:
                     auto base = build_expression(*callee.children.front());
                     if (callee_resolution.method_base == ResolvedExpression::MethodBase::Address) {
                         TypeId first_type;
-                        if (callee_resolution.requirement) {
-                            first_type = callee_resolution.requirement->parameter_types.front();
+                        if (callee_resolution.interface_call) {
+                            first_type = callee_resolution.interface_call->parameter_types.front();
                         } else {
                             const auto &generic_arguments
                                 = facts_->expression_generic_arguments.at(&source);
@@ -3709,19 +3685,19 @@ private:
                     if (children.size() > 1)
                         typed.operand = children[1];
                 }
-                if (callee_resolution.requirement) {
+                if (callee_resolution.interface_call) {
                     HIRCallTarget target;
-                    target.kind = HIRCallTarget::Kind::Requirement;
-                    target.requirement = callee_resolution.requirement;
+                    target.kind = HIRCallTarget::Kind::Interface;
+                    target.interface_call = callee_resolution.interface_call;
                     typed.resolved_call = std::move(target);
                     const std::size_t inserted
                         = callee_resolution.method_base != ResolvedExpression::MethodBase::None;
                     for (std::size_t i = inserted;
-                        i < callee_resolution.requirement->parameter_types.size()
+                        i < callee_resolution.interface_call->parameter_types.size()
                         && i - inserted + 1 < children.size();
                         ++i)
                         typed.arguments.push_back({ children[i - inserted + 1],
-                            register_type(callee_resolution.requirement->parameter_types[i]) });
+                            register_type(callee_resolution.interface_call->parameter_types[i]) });
                 }
                 if (target_decl.has_value()) {
                     const auto found = std::find_if(
@@ -4030,12 +4006,10 @@ HIRProgram make_hir_program(HIRTypeTable types, const std::vector<SourceFile> &f
     const std::vector<CheckedEffectDispatch> &dispatches,
     const std::vector<CheckedCatchDispatch> &catch_dispatches,
     const std::vector<CheckedFunctionInstance> &instances,
-    const std::unordered_map<const FuncDecl *, TypeConstraints> &type_constraints,
-    const std::unordered_map<const FuncDecl *, ConstantConstraints> &constant_constraints,
-    bool test_mode)
+    const std::unordered_map<const FuncDecl *, ConstraintSet> &constraints, bool test_mode)
 {
     return HIRBuilder(std::move(types), files, facts, symbols, dispatches, catch_dispatches,
-        instances, type_constraints, constant_constraints, test_mode)
+        instances, constraints, test_mode)
         .build();
 }
 
@@ -4304,17 +4278,12 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
             && (expression.kind != HIRExpressionKind::Perform || !expression.effect_type.has_value()
                 || !type_exists(*expression.effect_type)))
             fail("HIR effect operation has no valid effect type");
-        if (expression.resolved_call && expression.resolved_call->requirement) {
-            const auto &requirement = *expression.resolved_call->requirement;
-            if (expression.resolved_call->kind != HIRCallTarget::Kind::Requirement
-                || (requirement.interface_type && !type_exists(*requirement.interface_type))
-                || (!requirement.equality && !requirement.interface_type)
-                || !type_exists(requirement.target_type) || !type_exists(requirement.return_type))
-                fail("HIR interface requirement has an invalid owner or result");
-            else if (requirement.interface_type
-                && program.types.records[*requirement.interface_type].declaration_kind
-                    != TypeDecl::Kind::Interface)
-                fail("HIR interface requirement owner is not an interface");
+        if (expression.resolved_call && expression.resolved_call->interface_call) {
+            const auto &requirement = *expression.resolved_call->interface_call;
+            if (expression.resolved_call->kind != HIRCallTarget::Kind::Interface
+                || !requirement.valid_dispatch(program.types)
+                || !type_exists(requirement.return_type))
+                fail("HIR interface call has an invalid dispatch or result");
             if (expression.arguments.size() != requirement.parameter_types.size())
                 fail("HIR interface call argument count does not match its requirement");
             for (std::size_t i = 0; i < requirement.parameter_types.size(); ++i)
@@ -4347,7 +4316,7 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
                     fail("HIR interface call has an invalid method type argument");
             }
         }
-        if (expression.resolved_call.has_value() && !expression.resolved_call->requirement
+        if (expression.resolved_call.has_value() && !expression.resolved_call->interface_call
             && !function_exists(expression.resolved_call->function)) {
             fail("HIR call has an invalid target");
         }
@@ -4384,7 +4353,7 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
                         != HIRType::Kind::Function)))
             fail("HIR function address requires a native function and pointer type");
         if (expression.kind == HIRExpressionKind::Call && expression.resolved_call.has_value()
-            && !expression.resolved_call->requirement) {
+            && !expression.resolved_call->interface_call) {
             const auto function = std::find_if(
                 program.functions.begin(), program.functions.end(), [&](const HIRFunction &item) {
                     return item.id == expression.resolved_call->function;
@@ -4552,7 +4521,7 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
             fail("HIR function has an invalid declaration or return type");
         }
         for (const auto &parameter : function.generic_parameters)
-            if (parameter.constraint.has_value() && !type_exists(*parameter.constraint))
+            if (parameter.constant_type && !type_exists(*parameter.constant_type))
                 fail("HIR function has an invalid constraint type");
         if (function.external_symbol.has_value() && !function.generic_parameters.empty())
             fail("HIR external declaration must have a concrete signature");
@@ -4573,13 +4542,16 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
                 != parameter.symbol)
                 fail("HIR variadic generic parameter is not the final parameter type");
         }
-        for (const auto &obligation : function.type_constraints.entries()) {
-            if (obligation.origins.empty() || !type_exists(obligation.left)
-                || ((obligation.kind == HIRTypeConstraint::Kind::Equal
-                        || obligation.kind == HIRTypeConstraint::Kind::Convertible
-                        || obligation.kind == HIRTypeConstraint::Kind::EqualityComparable)
-                        ? !obligation.right.has_value() || !type_exists(*obligation.right)
-                        : obligation.right.has_value())) {
+        for (auto bound : function.constraints.interfaces()) {
+            if (!type_exists(bound.subject) || !type_exists(bound.interface)
+                || !generic_parameters.contains(program.types.records[bound.subject].parameter)
+                || program.types.records[bound.interface].declaration_kind
+                    != TypeDecl::Kind::Interface)
+                fail("HIR function has an invalid interface predicate");
+        }
+        for (const auto &obligation : type_queries(function.constraints)) {
+            if (obligation.origins.empty() || !type_exists(obligation.left_type())
+                || (obligation.right_type() && !type_exists(*obligation.right_type()))) {
                 fail("HIR function has an invalid generic type obligation");
                 continue;
             }
@@ -4597,9 +4569,9 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
                 });
             };
             if (function.generic_parameters.empty()
-                || (!mentions_parameter(obligation.left, mentions_parameter)
-                    && (!obligation.right.has_value()
-                        || !mentions_parameter(*obligation.right, mentions_parameter))))
+                || (!mentions_parameter(obligation.left_type(), mentions_parameter)
+                    && (!obligation.right_type().has_value()
+                        || !mentions_parameter(*obligation.right_type(), mentions_parameter))))
                 fail("HIR type obligation is not dependent on a generic parameter");
         }
         for (const auto effect : function.effect_bounds)
@@ -4632,8 +4604,7 @@ MirProgram MirBuilder::lower(const VerifiedHIR &verified)
     for (const auto &function : program.functions) {
         auto lowered = FunctionLowerer(program, function, result).lower();
         lowered.generic_parameters = function.generic_parameters;
-        lowered.type_constraints = function.type_constraints;
-        lowered.constant_constraints = function.constant_constraints;
+        lowered.constraints = function.constraints;
         result.functions.push_back(std::move(lowered));
     }
     return result;
@@ -5012,17 +4983,12 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
         return result;
     for (const auto &function : program.functions) {
         for (const auto &parameter : function.generic_parameters)
-            if (parameter.constraint.has_value()
-                && *parameter.constraint >= program.types.records.size())
+            if (parameter.constant_type && *parameter.constant_type >= program.types.records.size())
                 diagnose(function.id, 0, { }, "MIR function has an invalid constraint type");
-        for (const auto &obligation : function.type_constraints.entries())
-            if (obligation.origins.empty() || obligation.left >= program.types.records.size()
-                || ((obligation.kind == HIRTypeConstraint::Kind::Equal
-                        || obligation.kind == HIRTypeConstraint::Kind::Convertible
-                        || obligation.kind == HIRTypeConstraint::Kind::EqualityComparable)
-                        ? !obligation.right.has_value()
-                            || *obligation.right >= program.types.records.size()
-                        : obligation.right.has_value()))
+        for (const auto &obligation : type_queries(function.constraints))
+            if (obligation.origins.empty() || obligation.left_type() >= program.types.records.size()
+                || (obligation.right_type()
+                    && *obligation.right_type() >= program.types.records.size()))
                 diagnose(function.id, 0,
                     obligation.origins.empty() ? SourceSpan { } : obligation.origins.front(),
                     "MIR function has an invalid type obligation");
@@ -5584,16 +5550,16 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                 && type.declaration_kind == TypeDecl::Kind::NewType && !type.underlying.has_value()
                 && type.layout.has_value() && type.layout->scalar_boolean;
         };
-        TypeAnalysis constraint_types(types);
+        ConstraintEvaluator evaluator(types, &program.instances);
         std::unordered_map<TypeId, std::size_t> failed_computations;
-        for (const auto &obligation : function.type_constraints.entries()) {
-            if (obligation.origins.empty() || obligation.left >= program.types.records.size()
-                || (obligation.right.has_value()
-                    && *obligation.right >= program.types.records.size()))
+        for (const auto &obligation : type_queries(function.constraints)) {
+            if (obligation.origins.empty() || obligation.left_type() >= program.types.records.size()
+                || (obligation.right_type().has_value()
+                    && *obligation.right_type() >= program.types.records.size()))
                 continue;
-            auto failure = constraint_types.inspect(obligation.left).failed_common;
-            if (!failure && obligation.right)
-                failure = constraint_types.inspect(*obligation.right).failed_common;
+            const auto result_state = evaluator.evaluate(obligation);
+            const auto failure
+                = result_state.failure() ? result_state.failure()->failed_common : std::nullopt;
             if (failure) {
                 const auto [entry, inserted]
                     = failed_computations.try_emplace(*failure, result.diagnostics.size());
@@ -5617,11 +5583,10 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                 }
                 continue;
             }
-            const auto satisfied = obligation.satisfied(types, &program.instances);
-            if (satisfied == false) {
+            if (result_state.failure()) {
                 diagnose(function.id, 0, obligation.origins.front(),
                     "generic type requirement is not satisfied for `"
-                        + program.types.display(obligation.left) + "`");
+                        + program.types.display(obligation.left_type()) + "`");
                 result.diagnostics.back().related_origins.assign(
                     obligation.origins.begin() + 1, obligation.origins.end());
             }
@@ -5744,9 +5709,9 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                 if (x.arguments[index].is_type() && y.arguments[index].is_type())
                     self(x.arguments[index].type_id(), y.arguments[index].type_id(), self);
         };
-        for (const auto &constraint : function.type_constraints.entries())
-            if (constraint.kind == HIRTypeConstraint::Kind::Equal && constraint.right)
-                assume_equal(constraint.left, *constraint.right, assume_equal);
+        for (const auto &constraint : type_queries(function.constraints))
+            if (constraint.is(BinaryTypeConstraint::Kind::Equal) && constraint.right_type())
+                assume_equal(constraint.left_type(), *constraint.right_type(), assume_equal);
         const auto equivalent_under_constraints
             = [&](TypeId left, TypeId right, const auto &self) -> bool {
             if (types.equivalent(left, right) || representative(left) == representative(right))
@@ -6431,25 +6396,19 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                     check_slot(slot);
                 if (instruction.destination.has_value())
                     check_slot(*instruction.destination);
-                if (instruction.requirement) {
-                    const auto &requirement = *instruction.requirement;
+                if (instruction.interface_call) {
+                    const auto &requirement = *instruction.interface_call;
                     const auto valid_type
                         = [&](TypeId id) { return id < program.types.records.size(); };
                     if (instruction.opcode != MirOpcode::Call || instruction.callee
-                        || (requirement.interface_type && !valid_type(*requirement.interface_type))
-                        || (!requirement.equality && !requirement.interface_type)
-                        || !valid_type(requirement.target_type)
+                        || !requirement.valid_dispatch(program.types)
                         || !valid_type(requirement.return_type)
                         || instruction.operands.size() != requirement.parameter_types.size())
                         diagnose(function.id, block.id, instruction.span,
                             "MIR interface call has an invalid requirement");
                     else {
-                        if ((requirement.interface_type
-                                && program.types.records[*requirement.interface_type]
-                                        .declaration_kind
-                                    != TypeDecl::Kind::Interface)
-                            || !equivalent_under_constraints(instruction.type,
-                                requirement.return_type, equivalent_under_constraints))
+                        if (!equivalent_under_constraints(instruction.type, requirement.return_type,
+                                equivalent_under_constraints))
                             diagnose(function.id, block.id, instruction.span,
                                 "MIR interface call has an invalid owner or result");
                         for (std::size_t p = 0; p < requirement.parameter_types.size(); ++p) {
@@ -6469,7 +6428,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                     }
                 }
                 if (instruction.opcode == MirOpcode::Call && !instruction.callee.has_value()
-                    && !instruction.requirement)
+                    && !instruction.interface_call)
                     diagnose(
                         function.id, block.id, instruction.span, "MIR call has no resolved target");
                 if (instruction.callee.has_value() && !function_ids.contains(*instruction.callee)) {
@@ -6656,13 +6615,17 @@ MirVerificationResult verify_mir_analysis(
                         diagnose(
                             function.id, "concrete generic argument has the wrong kind", type.span);
                     } else if (!argument.is_type()) {
-                        const HIRConstantConstraint constraint {
-                            parameter.kind == GenericParameter::Kind::Boolean
-                                ? HIRConstantConstraint::Kind::Boolean
-                                : HIRConstantConstraint::Kind::Representable,
-                            argument.constant(), std::nullopt, parameter.constraint, { type.span }
-                        };
-                        if (constraint.satisfied(program.types) != std::optional<bool> { true })
+                        const auto valid = parameter.constant_type
+                            && ConstraintEvaluator::evaluate_constant(program.types,
+                                { parameter.kind == GenericParameter::Kind::Boolean
+                                        ? ConstraintPayload { UnaryConstantConstraint(
+                                              UnaryConstantConstraint::Kind::Boolean,
+                                              argument.constant()) }
+                                        : ConstraintPayload { Representable(
+                                              argument.constant(), *parameter.constant_type) },
+                                    { } })
+                                   .satisfied();
+                        if (!valid)
                             diagnose(function.id,
                                 "concrete generic constant argument does not satisfy its bound",
                                 type.span);
@@ -6697,7 +6660,7 @@ MirVerificationResult verify_mir_analysis(
                     validate(instruction.type, validate);
                     for (const auto operand : instruction.type_operands)
                         validate(operand, validate);
-                    if (instruction.requirement)
+                    if (instruction.interface_call)
                         diagnose(function.id,
                             "concrete MIR contains an unresolved interface requirement",
                             instruction.span);

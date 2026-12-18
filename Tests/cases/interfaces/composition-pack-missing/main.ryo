@@ -1,0 +1,15 @@
+type Read interface {}
+type Twice interface {}
+type Both = Read + Twice;
+instance Read for i32 {}
+instance Twice for i32 {}
+instance Read for bool {}
+func accept[T: Both](values: ...T) {}
+func main() {
+    var n: i32 = 1;
+    accept(n, true);
+}
+
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "does not satisfy"

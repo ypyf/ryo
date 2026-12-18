@@ -17,12 +17,14 @@ TypeId TypeSolution::resolve(TypeId id) const
         auto type = types_->records[types_->resolve_alias(id)];
         if (type.kind == HIRType::Kind::Inference)
             return id;
+        for (auto &effect : type.function_effects)
+            effect = resolve(effect);
         for (auto &argument : type.arguments)
             argument = argument.is_type() ? GenericArgument { resolve(argument.type_id()) }
                                           : GenericArgument { resolve(argument.constant()) };
         if (type.array_length)
             type.array_length = resolve(*type.array_length);
-        result = types_->intern(std::move(type));
+        result = TypeNormalizer(*types_).rebuild(std::move(type));
     }
     resolved_.emplace(id, result);
     return result;
@@ -85,29 +87,37 @@ void TypeSolver::coerce(TypeId source, TypeId target, std::size_t origin)
 
 void TypeSolver::require_numeric(TypeId term, std::size_t origin, bool floating)
 {
-    requirements_.push_back({ term, origin,
-        floating ? HIRTypeConstraint::Kind::Floating : HIRTypeConstraint::Kind::Numeric,
-        std::nullopt });
+    requirements_.push_back({ { UnaryTypeConstraint(floating ? UnaryTypeConstraint::Kind::Floating
+                                                             : UnaryTypeConstraint::Kind::Numeric,
+                                    term),
+                                  { } },
+        origin });
 }
 
 void TypeSolver::require_integer(TypeId term, std::size_t origin)
 {
-    requirements_.push_back({ term, origin, HIRTypeConstraint::Kind::Integer, std::nullopt });
+    requirements_.push_back(
+        { { UnaryTypeConstraint(UnaryTypeConstraint::Kind::Integer, term), { } }, origin });
 }
 
 void TypeSolver::require_pointer(TypeId term, std::size_t origin)
 {
-    requirements_.push_back({ term, origin, HIRTypeConstraint::Kind::Pointer, std::nullopt });
+    requirements_.push_back(
+        { { UnaryTypeConstraint(UnaryTypeConstraint::Kind::Pointer, term), { } }, origin });
 }
 
 void TypeSolver::require_nil_compatible(TypeId term, std::size_t origin)
 {
-    requirements_.push_back({ term, origin, HIRTypeConstraint::Kind::NilCompatible, std::nullopt });
+    requirements_.push_back(
+        { { UnaryTypeConstraint(UnaryTypeConstraint::Kind::NilCompatible, term), { } }, origin });
 }
 
 void TypeSolver::require_equality_comparable(TypeId left, TypeId right, std::size_t origin)
 {
-    requirements_.push_back({ left, origin, HIRTypeConstraint::Kind::EqualityComparable, right });
+    requirements_.push_back(
+        { { BinaryTypeConstraint(BinaryTypeConstraint::Kind::EqualityComparable, left, right),
+              { } },
+            origin });
 }
 
 TypeSolution TypeSolver::unify() const
@@ -123,6 +133,9 @@ TypeSolution TypeSolver::unify() const
                 return true;
             if (!visited.insert(id).second)
                 return false;
+            if (std::ranges::any_of(types_.records[id].function_effects,
+                    [&](TypeId effect) { return self(effect, self); }))
+                return true;
             return std::ranges::any_of(
                 types_.records[id].arguments, [&](const GenericArgument &arg) {
                     return arg.is_type() && self(arg.type_id(), self);
@@ -131,12 +144,13 @@ TypeSolution TypeSolver::unify() const
         return visit(term, visit);
     };
     const auto add_constraint
-        = [&](HIRTypeConstraint::Kind kind, TypeId left, TypeId right, std::size_t origin) {
-              solution.constraints.add(kind, solution.resolve(left), solution.resolve(right),
+        = [&](BinaryTypeConstraint::Kind kind, TypeId left, TypeId right, std::size_t origin) {
+              solution.constraints.add(
+                  BinaryTypeConstraint(kind, solution.resolve(left), solution.resolve(right)),
                   origins.at(origin), types_);
           };
-    const auto unify
-        = [&](TypeId left, TypeId right, std::size_t origin, const auto &self) -> void {
+    const auto unify = [&](TypeId left, TypeId right, std::size_t origin, const auto &self,
+                           bool conversion = false) -> void {
         left = solution.resolve(left);
         right = solution.resolve(right);
         if (left == right || kind(left) == HIRType::Kind::Never
@@ -156,13 +170,10 @@ TypeSolution TypeSolver::unify() const
         const auto &b = types_.records[right];
         if (a.parameter || b.parameter || a.kind == HIRType::Kind::Common
             || b.kind == HIRType::Kind::Common) {
-            add_constraint(HIRTypeConstraint::Kind::Equal, left, right, origin);
+            add_constraint(BinaryTypeConstraint::Kind::Equal, left, right, origin);
             return;
         }
-        if (a.kind != b.kind || a.read_only != b.read_only || a.c_variadic != b.c_variadic
-            || a.symbol != b.symbol || a.effect_declaration != b.effect_declaration
-            || (!a.symbol && !a.effect_declaration && a.name != b.name)
-            || a.arguments.size() != b.arguments.size()) {
+        if (!compatible_shape(a, b, conversion)) {
             solution.errors.push_back(
                 { origins.at(origin), TypeConstraintError::Kind::Conflict, left, right });
             return;
@@ -182,18 +193,19 @@ TypeSolution TypeSolver::unify() const
         }
     };
     // Preserve the complete conversion operands when structural inference fails.
-    const auto unify_conversion = [&](TypeId left, TypeId right, const Equation &equation) {
-        const auto first_error = solution.errors.size();
-        unify(left, right, equation.origin, unify);
-        for (auto i = first_error; i < solution.errors.size(); ++i) {
-            auto &error = solution.errors[i];
-            if (error.kind == TypeConstraintError::Kind::Conflict) {
-                error.kind = TypeConstraintError::Kind::NotConvertible;
-                error.subject = equation.left;
-                error.other = equation.right;
-            }
-        }
-    };
+    const auto unify_conversion
+        = [&](TypeId left, TypeId right, const Equation &equation, bool conversion = false) {
+              const auto first_error = solution.errors.size();
+              unify(left, right, equation.origin, unify, conversion);
+              for (auto i = first_error; i < solution.errors.size(); ++i) {
+                  auto &error = solution.errors[i];
+                  if (error.kind == TypeConstraintError::Kind::Conflict) {
+                      error.kind = TypeConstraintError::Kind::NotConvertible;
+                      error.subject = equation.left;
+                      error.other = equation.right;
+                  }
+              }
+          };
     for (const auto &equation : equations_)
         if (!equation.coercion)
             unify(equation.left, equation.right, equation.origin, unify);
@@ -244,10 +256,10 @@ TypeSolution TypeSolver::unify() const
         if (const auto alternative = conversion_sources.find(equation.left);
             alternative != conversion_sources.end() && kind(target) == HIRType::Kind::Inference) {
             for (const auto &requirement : requirements_) {
-                if (requirement.kind != HIRTypeConstraint::Kind::EqualityComparable)
+                if (!requirement.predicate.is(BinaryTypeConstraint::Kind::EqualityComparable))
                     continue;
-                const auto left = solution.resolve(requirement.term);
-                const auto right = solution.resolve(*requirement.right);
+                const auto left = solution.resolve(requirement.predicate.left_type());
+                const auto right = solution.resolve(*requirement.predicate.right_type());
                 const auto other = left == target ? right : right == target ? left : target;
                 if (types_.implicitly_convertible(alternative->second, other)) {
                     unify(target, other, equation.origin, unify);
@@ -287,9 +299,10 @@ TypeSolution TypeSolver::unify() const
         }
         if (a.kind == b.kind && a.symbol == b.symbol && a.effect_declaration == b.effect_declaration
             && a.parameter == b.parameter && a.name == b.name && a.kind != HIRType::Kind::Common)
-            unify_conversion(source, target, equation);
+            unify_conversion(source, target, equation, true);
         else
-            add_constraint(HIRTypeConstraint::Kind::Convertible, source, target, equation.origin);
+            add_constraint(
+                BinaryTypeConstraint::Kind::Convertible, source, target, equation.origin);
     }
     std::set<std::pair<TypeId, TypeId>> contextualized;
     TypeAnalysis contextual_types(types_);
@@ -315,7 +328,7 @@ TypeSolution TypeSolver::unify() const
         contextualize(equation.right, equation.left, contextualize);
     }
     for (const auto &requirement : requirements_) {
-        if (requirement.kind != HIRTypeConstraint::Kind::EqualityComparable)
+        if (!requirement.predicate.is(BinaryTypeConstraint::Kind::EqualityComparable))
             continue;
         const auto select_conversion = [&](TypeId term, TypeId other) {
             const auto alternative = conversion_sources.find(term);
@@ -323,16 +336,16 @@ TypeSolution TypeSolver::unify() const
                 && types_.implicitly_convertible(alternative->second, solution.resolve(other)))
                 solution.bind(term, alternative->second);
         };
-        select_conversion(requirement.term, *requirement.right);
-        select_conversion(*requirement.right, requirement.term);
+        select_conversion(requirement.predicate.left_type(), *requirement.predicate.right_type());
+        select_conversion(*requirement.predicate.right_type(), requirement.predicate.left_type());
     }
     // Equality relates ordered operands without equating their types. Only
     // primitive contexts constrain unresolved literal/pointer operands here.
     for (const auto &requirement : requirements_) {
-        if (requirement.kind != HIRTypeConstraint::Kind::EqualityComparable)
+        if (!requirement.predicate.is(BinaryTypeConstraint::Kind::EqualityComparable))
             continue;
-        const auto left = solution.resolve(requirement.term);
-        const auto right = solution.resolve(*requirement.right);
+        const auto left = solution.resolve(requirement.predicate.left_type());
+        const auto right = solution.resolve(*requirement.predicate.right_type());
         const auto context = [&](TypeId value, TypeId other) {
             if (types_.integer_type(other) || types_.float_type(other)
                 || types_.records[other].kind == HIRType::Kind::Pointer)
@@ -376,74 +389,39 @@ TypeSolution TypeSolver::solve_constraints(
         return solution;
     if (finalize && default_float)
         for (const auto &requirement : requirements_)
-            if (requirement.kind == HIRTypeConstraint::Kind::Floating
-                && types_.records[solution.resolve(requirement.term)].kind
+            if (requirement.predicate.is(UnaryTypeConstraint::Kind::Floating)
+                && types_.records[solution.resolve(requirement.predicate.left_type())].kind
                     == HIRType::Kind::Inference)
-                solution.bind(solution.resolve(requirement.term), *default_float);
+                solution.bind(solution.resolve(requirement.predicate.left_type()), *default_float);
     if (finalize)
         for (const auto &requirement : requirements_) {
-            const auto resolved = solution.resolve(requirement.term);
+            const auto resolved = solution.resolve(requirement.predicate.left_type());
             if (types_.records[resolved].kind == HIRType::Kind::Inference
-                && (requirement.kind == HIRTypeConstraint::Kind::Integer
-                    || requirement.kind == HIRTypeConstraint::Kind::Numeric))
+                && (requirement.predicate.is(UnaryTypeConstraint::Kind::Integer)
+                    || requirement.predicate.is(UnaryTypeConstraint::Kind::Numeric)))
                 solution.bind(resolved, default_integer);
         }
-    TypeConstraints pending;
-    for (const auto &constraint : solution.constraints.entries())
-        pending.add(constraint.kind, solution.resolve(constraint.left),
-            constraint.right ? std::optional { solution.resolve(*constraint.right) } : std::nullopt,
-            constraint.origins, types_);
+    auto pending = std::move(solution.constraints);
     for (const auto &requirement : requirements_)
-        pending.add(requirement.kind, solution.resolve(requirement.term),
-            requirement.right ? std::optional { solution.resolve(*requirement.right) }
-                              : std::nullopt,
-            origins.at(requirement.origin), types_);
+        pending.add(requirement.predicate.payload, origins.at(requirement.origin), types_);
+    pending.transform(
+        types_, [&](TypeId t) { return solution.resolve(t); },
+        [&](const ConstantExpression &value) { return solution.resolve(value); });
     solution.constraints = { };
-    TypeAnalysis analysis(types_);
-    const auto contains_pending_computation = [&](TypeId type, const auto &self) -> bool {
-        type = types_.resolve_alias(type);
-        if (types_.records[type].kind == HIRType::Kind::Common && analysis.inspect(type).inference)
-            return true;
-        return std::ranges::any_of(
-            types_.records[type].arguments, [&](const GenericArgument &argument) {
-                return argument.is_type() && self(argument.type_id(), self);
-            });
-    };
+    ConstraintEvaluator evaluator(types_, instances_);
     std::unordered_map<TypeId, std::size_t> failures;
-    for (const auto &constraint : pending.entries()) {
+    for (const auto &constraint : type_queries(pending)) {
         // Each semantic requirement is checked once; diagnostics retain all origins.
-        auto failure = analysis.inspect(constraint.left).failed_common;
-        if (!failure && constraint.right)
-            failure = analysis.inspect(*constraint.right).failed_common;
-        if (!failure && constraint.kind == HIRTypeConstraint::Kind::EqualityComparable
-            && equality_kind(types_, constraint.left, constraint.left) == EqualityKind::Intrinsic
-            && equality_kind(types_, *constraint.right, *constraint.right)
-                == EqualityKind::Intrinsic)
-            failure = analysis.inspect(types_.common_type(constraint.left, *constraint.right))
-                          .failed_common;
-        const auto valid
-            = failure ? std::optional<bool> { false } : constraint.satisfied(types_, instances_);
-        if (valid == true)
+        const auto result = evaluator.evaluate(constraint);
+        if (result.satisfied())
             continue;
-        const bool pending_computation
-            = contains_pending_computation(constraint.left, contains_pending_computation)
-            || (constraint.right
-                && contains_pending_computation(*constraint.right, contains_pending_computation));
-        if (!valid && pending_computation) {
-            solution.constraints.add(
-                constraint.kind, constraint.left, constraint.right, constraint.origins, types_);
+        if (const auto *dependencies = result.deferred(); dependencies
+            && (!finalize || !dependencies->inference || dependencies->pending_common
+                || constraint.is(BinaryTypeConstraint::Kind::EqualityComparable))) {
+            solution.constraints.add(constraint.payload, constraint.origins, types_);
             continue;
         }
-        const bool inference = analysis.inspect(constraint.left).inference
-            || (constraint.right && analysis.inspect(*constraint.right).inference);
-        const bool rigid_equality = constraint.kind == HIRTypeConstraint::Kind::EqualityComparable
-            && (analysis.inspect(constraint.left).dependent
-                || (constraint.right && analysis.inspect(*constraint.right).dependent));
-        if (!valid && (!finalize || !inference || rigid_equality)) {
-            solution.constraints.add(
-                constraint.kind, constraint.left, constraint.right, constraint.origins, types_);
-            continue;
-        }
+        const auto failure = result.failure() ? result.failure()->failed_common : std::nullopt;
         if (failure) {
             const auto [found, inserted] = failures.try_emplace(*failure, solution.errors.size());
             if (inserted)
@@ -461,25 +439,26 @@ TypeSolution TypeSolver::solve_constraints(
             }
             continue;
         }
-        const auto kind = constraint.kind == HIRTypeConstraint::Kind::Integer
+        const auto kind = constraint.is(UnaryTypeConstraint::Kind::Integer)
             ? TypeConstraintError::Kind::NonInteger
-            : constraint.kind == HIRTypeConstraint::Kind::Numeric
+            : constraint.is(UnaryTypeConstraint::Kind::Numeric)
             ? TypeConstraintError::Kind::NonNumeric
-            : constraint.kind == HIRTypeConstraint::Kind::Floating
+            : constraint.is(UnaryTypeConstraint::Kind::Floating)
             ? TypeConstraintError::Kind::NonFloating
-            : constraint.kind == HIRTypeConstraint::Kind::Pointer
-            ? (valid ? TypeConstraintError::Kind::NonPointer
-                     : TypeConstraintError::Kind::UndeterminedPointer)
-            : constraint.kind == HIRTypeConstraint::Kind::NilCompatible
-            ? (valid ? TypeConstraintError::Kind::NonNilCompatible
-                     : TypeConstraintError::Kind::UndeterminedNilCompatible)
-            : constraint.kind == HIRTypeConstraint::Kind::EqualityComparable
-            ? (valid ? TypeConstraintError::Kind::NonEqualityComparable
-                     : TypeConstraintError::Kind::UndeterminedEqualityComparable)
-            : constraint.kind == HIRTypeConstraint::Kind::Convertible
+            : constraint.is(UnaryTypeConstraint::Kind::Pointer)
+            ? (result.failure() ? TypeConstraintError::Kind::NonPointer
+                                : TypeConstraintError::Kind::UndeterminedPointer)
+            : constraint.is(UnaryTypeConstraint::Kind::NilCompatible)
+            ? (result.failure() ? TypeConstraintError::Kind::NonNilCompatible
+                                : TypeConstraintError::Kind::UndeterminedNilCompatible)
+            : constraint.is(BinaryTypeConstraint::Kind::EqualityComparable)
+            ? (result.failure() ? TypeConstraintError::Kind::NonEqualityComparable
+                                : TypeConstraintError::Kind::UndeterminedEqualityComparable)
+            : constraint.is(BinaryTypeConstraint::Kind::Convertible)
             ? TypeConstraintError::Kind::NotConvertible
             : TypeConstraintError::Kind::Conflict;
-        solution.errors.push_back({ constraint.origins, kind, constraint.left, constraint.right });
+        solution.errors.push_back(
+            { constraint.origins, kind, constraint.left_type(), constraint.right_type() });
     }
     return solution;
 }
