@@ -287,7 +287,8 @@ private:
     std::vector<TypeId> interface_bounds(
         const HIRType &subject, std::optional<HIRType> root = std::nullopt) const;
     bool has_interface(const HIRType &type, const HIRType &interface,
-        std::set<std::pair<TypeId, TypeId>> &active) const;
+        std::set<std::pair<TypeId, TypeId>> &active,
+        std::optional<TypeId> *missing = nullptr) const;
     struct MethodSelection {
         FunctionRef function;
         std::vector<GenericArgument> arguments;
@@ -442,6 +443,9 @@ private:
     void validate_effect_bound(const std::optional<std::vector<TypeExpr>> &effects,
         std::size_t file_index, const std::vector<std::string> &parameters);
     void validate_interface_constraint(const TypeExpr &constraint, std::size_t file_index);
+    [[nodiscard]] std::optional<HIRType> interface_constraint(const HIRType &type) const;
+    [[nodiscard]] bool satisfies_interface_constraint(const HIRType &type,
+        const HIRType &constraint, std::optional<TypeId> *missing = nullptr) const;
     void validate_type(const HIRType &type, std::size_t file_index,
         const std::vector<std::string> &parameters, bool constraint_position = false);
     [[nodiscard]] const TypeDecl &representation_decl(const TypeDecl &type) const;

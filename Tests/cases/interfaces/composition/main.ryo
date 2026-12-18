@@ -1,0 +1,41 @@
+import "std/testing";
+
+type Read interface { read(self) i32; }
+type Write interface { write(self) i32; }
+type Both = Read + Write;
+type Equal[T] interface { same(self, other: T) bool; }
+type Key[K] = Both + Equal[K];
+type Box[K: Read + Equal[K], V] struct { key: K, value: V }
+type Item struct { n: i32 }
+instance Read for Item { func read(self: Self) i32 { return self.n; } }
+instance Write for Item { func write(self: Self) i32 { return self.n; } }
+instance Equal[Item] for Item { func same(self: Self, other: Item) bool { return self.n == other.n; } }
+func sum(x: Write + Read) i32 { return x.read() + x.write(); }
+func Item.sum_with(self: Self, x: Read + Write) i32 {
+    return self.n + x.read() + x.write();
+}
+type Probe[T: Read + Write] effect {
+    get() T;
+    check[U: Read + Write](value: U) i32;
+}
+type ProbeHandler struct {}
+effect Probe[Item] for ProbeHandler {
+    func get(self: ProbeHandler) Item { return Item{n: 3}; }
+    func check(self: ProbeHandler, value: Read + Write) i32 {
+        return value.read() + value.write();
+    }
+}
+func probe() i32 uses [Probe[Item]] { return Probe[Item].get().read(); }
+func probe_check() i32 uses [Probe[Item]] { return Probe[Item].check(Item{n: 3}); }
+func check[T: Key[T] + Read](x: T) bool {
+    var y: Read + Write = x;
+    return x.same(y) && sum(y) == 6;
+}
+test "composed bounds preserve concrete types and method owners" {
+    var item: Both = Item{n: 3};
+    var box: Box[Item, i32] = Box[Item, i32]{key: item, value: item.n};
+    testing.expect(check(box.key));
+    testing.expect_eq(9, item.sum_with(item));
+    testing.expect_eq(3, probe() |> ProbeHandler{});
+    testing.expect_eq(6, probe_check() |> ProbeHandler{});
+}

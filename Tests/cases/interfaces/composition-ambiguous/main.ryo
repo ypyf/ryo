@@ -1,0 +1,8 @@
+type A interface { read(self) i32; }
+type B interface { read(self) i32; }
+func read[T: A + B](x: T) i32 { return x.read(); }
+test "invalid composition" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "ambiguous method owner"

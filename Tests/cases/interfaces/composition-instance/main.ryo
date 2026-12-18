@@ -1,0 +1,9 @@
+type A interface {}
+type B interface {}
+type X = A + B;
+instance X for i32 {}
+test "invalid composition" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "instance requires an interface"

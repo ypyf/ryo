@@ -1258,6 +1258,9 @@ HIRType TypeChecker::resolve_type_syntax(const TypeExpr &syntax, std::size_t fil
     case TypeExpr::Kind::Slice:
         type.kind = HIRType::Kind::Slice;
         break;
+    case TypeExpr::Kind::Composition:
+        type.kind = HIRType::Kind::Composition;
+        break;
     case TypeExpr::Kind::Tuple:
         tuple_arities_.insert(syntax.generic_arguments.size());
         type.kind = HIRType::Kind::Tuple;
@@ -1481,6 +1484,7 @@ bool TypeChecker::is_typeof_type_operand(const TypeExpr &syntax, std::size_t fil
                 && generic->second.kind == GenericParameter::Kind::Type)
                 return true;
         return lookup_type(syntax, file) != nullptr || type_capture(syntax.name) != nullptr;
+    case TypeExpr::Kind::Composition:
     case TypeExpr::Kind::Tuple:
     case TypeExpr::Kind::Function:
     case TypeExpr::Kind::CFunction:
@@ -2541,7 +2545,7 @@ void TypeChecker::bind_type_syntax()
             if (!function)
                 continue;
             for (const auto &parameter : function->parameters) {
-                const auto constraint = resolve_alias(type_of(parameter.type));
+                const auto declared_type = type_of(parameter.type);
                 if (parameter.is_const) {
                     if (function->effect_owner || function->external_symbol
                         || function->export_symbol
@@ -2553,7 +2557,7 @@ void TypeChecker::bind_type_syntax()
                     }
                     std::unordered_set<SymbolId> active;
                     GenericParameter generic;
-                    generic.kind = classify(constraint, active, classify);
+                    generic.kind = classify(resolve_alias(declared_type), active, classify);
                     if (generic.kind == GenericParameter::Kind::Type) {
                         report(file.file_index,
                             "const parameter requires an integer, bool, or fixed byte-array type",
@@ -2566,7 +2570,7 @@ void TypeChecker::bind_type_syntax()
                         continue;
                     }
                     generic.symbol = symbols_.next++;
-                    generic.constraint = type_table_.intern(constraint);
+                    generic.constraint = type_table_.intern(resolve_alias(declared_type));
                     generic.implicit = true;
                     symbols_.generic_parameters.emplace(generic.symbol, generic);
                     symbols_.parameters.at(function).push_back(generic.symbol);
@@ -2578,14 +2582,14 @@ void TypeChecker::bind_type_syntax()
                             "const parameter conflicts with a generic parameter", parameter.span);
                     continue;
                 }
-                const auto *declaration = declaration_for(constraint);
-                if (!declaration || declaration->kind != TypeDecl::Kind::Interface)
+                const auto constraint = interface_constraint(declared_type);
+                if (!constraint)
                     continue;
-                validate_type(type_of(parameter.type), file.file_index,
-                    function_type_parameter_names(*function), true);
+                validate_type(
+                    declared_type, file.file_index, function_type_parameter_names(*function), true);
                 GenericParameter generic;
                 generic.symbol = symbols_.next++;
-                generic.constraint = type_table_.intern(constraint);
+                generic.constraint = type_table_.intern(*constraint);
                 generic.variadic = parameter.variadic;
                 generic.implicit = true;
                 symbols_.generic_parameters.emplace(generic.symbol, generic);
@@ -3156,9 +3160,12 @@ void TypeChecker::validate_effect_implementations()
                             subject.parameter = required.symbol;
                             const auto implied
                                 = interface_bounds(subject, type_table_.records[contract]);
-                            valid = std::ranges::any_of(implied, [&](TypeId candidate) {
-                                return type_table_.equivalent(bound, candidate);
-                            });
+                            valid = std::ranges::all_of(
+                                type_table_.interface_terms(bound), [&](TypeId term) {
+                                    return std::ranges::any_of(implied, [&](TypeId candidate) {
+                                        return type_table_.equivalent(term, candidate);
+                                    });
+                                });
                         }
                     }
                 }
@@ -3441,8 +3448,10 @@ void TypeChecker::validate_declarations()
 void TypeChecker::validate_effect_decl(const EffectDecl &effect, std::size_t file_index)
 {
     for (const auto &constraint : effect.parameter_constraints)
-        if (constraint)
+        if (constraint) {
+            validate_type(type_of(*constraint), file_index, effect.parameters, true);
             validate_interface_constraint(*constraint, file_index);
+        }
     std::unordered_set<std::string> parameters(effect.parameters.begin(), effect.parameters.end());
     if (parameters.size() != effect.parameters.size())
         report(file_index, "duplicate effect type parameter", effect.span);
@@ -3451,16 +3460,24 @@ void TypeChecker::validate_effect_decl(const EffectDecl &effect, std::size_t fil
         if (!operations.insert(operation.name).second)
             report(
                 file_index, "duplicate effect operation `" + operation.name + "`", operation.span);
+        auto signature_parameters = effect.parameters;
+        signature_parameters.insert(signature_parameters.end(),
+            operation.generic_parameters.begin(), operation.generic_parameters.end());
+        for (const auto &constraint : operation.parameter_constraints)
+            if (constraint) {
+                validate_type(type_of(*constraint), file_index, signature_parameters, true);
+                validate_interface_constraint(*constraint, file_index);
+            }
         std::unordered_set<std::string> names;
         for (const auto &parameter : operation.parameters) {
             if (!names.insert(parameter.name).second)
                 report(file_index, "duplicate effect operation parameter `" + parameter.name + "`",
                     parameter.span);
-            validate_type(type_of(parameter.type), file_index, effect.parameters);
+            validate_type(type_of(parameter.type), file_index, signature_parameters);
         }
         if (operation.return_type.has_value()
             && operation.return_type->kind != TypeExpr::Kind::Never)
-            validate_type(type_of(*operation.return_type), file_index, effect.parameters);
+            validate_type(type_of(*operation.return_type), file_index, signature_parameters);
     }
 }
 
@@ -3945,13 +3962,36 @@ void TypeChecker::validate_func_decl(const FuncDecl &function, std::size_t file_
     }
 }
 
+std::optional<HIRType> TypeChecker::interface_constraint(const HIRType &type) const
+{
+    if (type.kind != HIRType::Kind::Named && type.kind != HIRType::Kind::Composition)
+        return std::nullopt;
+    auto resolved = resolve_alias(type);
+    if (resolved.kind == HIRType::Kind::Composition)
+        return resolved;
+    const auto *declaration = declaration_for(resolved);
+    if (declaration && declaration->kind == TypeDecl::Kind::Interface)
+        return resolved;
+    return std::nullopt;
+}
+
+bool TypeChecker::satisfies_interface_constraint(
+    const HIRType &type, const HIRType &constraint, std::optional<TypeId> *missing) const
+{
+    const auto resolved = interface_constraint(constraint);
+    if (!resolved)
+        return false;
+    std::set<std::pair<TypeId, TypeId>> active;
+    return has_interface(type, *resolved, active, missing);
+}
+
 void TypeChecker::validate_interface_constraint(const TypeExpr &constraint, std::size_t file_index)
 {
-    const auto type = resolve_alias(type_of(constraint));
-    const auto *declaration = declaration_for(type);
-    if ((!declaration || declaration->kind != TypeDecl::Kind::Interface) && !is_integer_type(type)
-        && !is_scalar_value(type, bool_type_)
-        && !type_table_.is_byte_array(type_table_.intern(type)))
+    const auto type = type_of(constraint);
+    const auto resolved = resolve_alias(type);
+    if (!interface_constraint(type) && !is_integer_type(resolved)
+        && !is_scalar_value(resolved, bool_type_)
+        && !type_table_.is_byte_array(type_table_.intern(resolved)))
         report(file_index,
             "generic parameter constraint must name an interface, integer type, bool, or byte "
             "array",
@@ -3961,6 +4001,20 @@ void TypeChecker::validate_interface_constraint(const TypeExpr &constraint, std:
 void TypeChecker::validate_type(const HIRType &type, std::size_t file_index,
     const std::vector<std::string> &parameters, bool constraint_position)
 {
+    if (type.kind == HIRType::Kind::Composition) {
+        if (!constraint_position)
+            report(file_index, "interface composition requires a constraint position", type.span);
+        for (const auto &argument : type.arguments) {
+            const auto term = type_table_.records[argument.type_id()];
+            validate_type(term, file_index, parameters, true);
+            const auto resolved = resolve_alias(term);
+            const auto *definition = declaration_for(resolved);
+            if (resolved.kind != HIRType::Kind::Composition
+                && (!definition || definition->kind != TypeDecl::Kind::Interface))
+                report(file_index, "interface composition requires interface operands", term.span);
+        }
+        return;
+    }
     if (type.kind == HIRType::Kind::CFunction || type.kind == HIRType::Kind::Function) {
         for (std::size_t index = 0; index < type.arguments.size(); ++index) {
             const auto id = type.arguments[index].type_id();
@@ -4044,8 +4098,11 @@ void TypeChecker::validate_type(const HIRType &type, std::size_t file_index,
     const auto declaration = type_references_.find(type.symbol);
     if (declaration == type_references_.end())
         report(file_index, "unknown type `" + type.name + "`", type.span);
-    const auto *normalized_declaration = declaration_for(resolve_alias(type));
-    if (normalized_declaration && normalized_declaration->kind == TypeDecl::Kind::Interface
+    const auto normalized = resolve_alias(type);
+    const auto *normalized_declaration = declaration_for(normalized);
+    if ((normalized.kind == HIRType::Kind::Composition
+            || (normalized_declaration
+                && normalized_declaration->kind == TypeDecl::Kind::Interface))
         && !constraint_position) {
         report(
             file_index, "interface name may only be used in a constraint or embedding", type.span);
@@ -4821,10 +4878,9 @@ std::optional<HIRType> TypeChecker::check_variable(const VarDecl &declaration)
     }
     if (declared.has_value() && bool(current_function_->owner_target()))
         declared = bind_self(*declared, type_of(*current_function_->owner_target()));
-    if (declared && declared->kind == HIRType::Kind::Named
-        && current_function_ != &global_initializer_) {
-        const auto *target = declaration_for(resolve_alias(*declared));
-        if (target && target->kind == TypeDecl::Kind::Interface) {
+    if (declared && current_function_ != &global_initializer_) {
+        const auto constraint = interface_constraint(*declared);
+        if (constraint) {
             const auto checkpoint = diagnostics_.checkpoint();
             validate_type(
                 *declared, current_file_, function_type_parameter_names(*current_function_), true);
@@ -4836,12 +4892,12 @@ std::optional<HIRType> TypeChecker::check_variable(const VarDecl &declaration)
             auto inferred = infer_expression(*expression);
             if (!inferred || diagnostics_.changed_since(checkpoint))
                 return std::nullopt;
-            std::set<std::pair<TypeId, TypeId>> active;
-            if (!has_interface(*inferred, *declared, active)) {
+            std::optional<TypeId> missing;
+            if (!satisfies_interface_constraint(*inferred, *constraint, &missing)) {
                 report(current_file_,
                     std::format("type `{}` does not satisfy interface constraint `{}`",
                         type_table_.display(type_table_.intern(*inferred)),
-                        type_table_.display(type_table_.intern(*declared))),
+                        type_table_.display(missing ? *missing : type_table_.intern(*constraint))),
                     expression->span);
                 return std::nullopt;
             }
@@ -7046,6 +7102,14 @@ private:
         const std::unordered_map<SymbolId, GenericArgument> &outer, std::size_t origin)
     {
         const auto required = checker_.resolve_alias(constraint);
+        if (required.kind == HIRType::Kind::Composition) {
+            bool changed = false;
+            for (auto id :
+                checker_.type_table_.interface_terms(checker_.type_table_.intern(required)))
+                changed |= collect_interface_arguments(
+                    subject, checker_.type_table_.records[id], outer, origin);
+            return changed;
+        }
         std::vector<HIRType> candidates;
         if (subject.parameter) {
             for (const auto bound : checker_.interface_bounds(subject))
@@ -8804,8 +8868,13 @@ std::vector<TypeId> TypeChecker::interface_bounds(
         id = type_table_.resolve_alias(id);
         if (!visited.insert(id).second)
             return;
-        result.push_back(id);
         const auto bound = type_table_.records[id];
+        if (bound.kind == HIRType::Kind::Composition) {
+            for (const auto &argument : bound.arguments)
+                self(argument.type_id(), self);
+            return;
+        }
+        result.push_back(id);
         for (const auto &prerequisite : interface_prerequisites(bound, subject))
             self(type_table_.intern(prerequisite), self);
         const auto *declaration = declaration_for(bound);
@@ -8826,10 +8895,20 @@ std::vector<TypeId> TypeChecker::interface_bounds(
 }
 
 bool TypeChecker::has_interface(const HIRType &type, const HIRType &interface,
-    std::set<std::pair<TypeId, TypeId>> &active) const
+    std::set<std::pair<TypeId, TypeId>> &active, std::optional<TypeId> *missing) const
 {
     const auto subject = resolve_alias(type);
     const auto constraint = resolve_alias(interface);
+    if (constraint.kind == HIRType::Kind::Composition) {
+        const auto terms = type_table_.interface_terms(type_table_.intern(constraint));
+        return !terms.empty() && std::ranges::all_of(terms, [&](TypeId term) {
+            if (has_interface(subject, type_table_.records[term], active, missing))
+                return true;
+            if (missing)
+                *missing = term;
+            return false;
+        });
+    }
     const auto *declaration = declaration_for(constraint);
     if (!declaration || declaration->kind != TypeDecl::Kind::Interface
         || constraint.arguments.size() != declaration->parameters.size())
@@ -11400,10 +11479,16 @@ void TypeChecker::check_generic_argument(const GenericArgument &argument,
     if (!bound)
         return;
     if (argument.is_type()) {
-        std::set<std::pair<TypeId, TypeId>> active;
-        if (!has_interface(type_table_.records[argument.type_id()], *bound, active))
+        std::optional<TypeId> missing;
+        if (!satisfies_interface_constraint(
+                type_table_.records[argument.type_id()], *bound, &missing))
             report(current_file_,
-                "function type argument does not satisfy its interface constraint", span);
+                missing
+                    ? std::format(
+                          "function type argument does not satisfy its interface constraint `{}`",
+                          type_table_.display(*missing))
+                    : "function type argument does not satisfy its interface constraint",
+                span);
     } else {
         const auto category = argument.constant().category();
         const auto resolved_bound = resolve_alias(*bound);

@@ -1,0 +1,7 @@
+type A interface {}
+type X = A + X;
+test "invalid composition" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "recursive type definition"

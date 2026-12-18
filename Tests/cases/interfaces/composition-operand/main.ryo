@@ -1,0 +1,8 @@
+type A interface {}
+type B interface {}
+type Bad = A + i32;
+test "invalid composition" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "requires interface operands"

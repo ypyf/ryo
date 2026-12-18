@@ -244,7 +244,7 @@ type_decl       ::= "type" identifier [ type_params ] "struct" "{" [ field_decl 
                   | "type" identifier [ type_params ] "interface" "{" { interface_spec } "}"
                   | "type" identifier [ type_params ] "effect"
                     "{" effect_operation { effect_operation } "}"
-                  | "type" identifier [ type_params ] "=" type_expr ";"
+                  | "type" identifier [ type_params ] "=" ( type_expr | interface_composition ) ";"
                   | "type" identifier type_expr ";"
                   | c_record_decl | unknown_decl
 c_record_decl   ::= "type" identifier "extern" '"C"' "struct"
@@ -252,7 +252,8 @@ c_record_decl   ::= "type" identifier "extern" '"C"' "struct"
 unknown_decl     ::= "type" identifier "unknown" ";"
 type_params     ::= "[" type_parameter { "," type_parameter } "]"
 type_parameter  ::= identifier [ ":" constraint ]
-constraint      ::= "effects" | qualified_name [ "[" type_arg_list "]" ]
+constraint      ::= "effects" | type_expr | interface_composition
+interface_composition ::= named_type { "+" named_type }
 interface_spec  ::= method_spec | embedded_interface
 method_spec     ::= identifier [ type_params ] "(" [ interface_parameter_list ] ")"
                     [ return_type ] [ "uses" effect_set ]  ";"
@@ -363,7 +364,7 @@ parameter_list  ::= parameter_list_fixed | parameter_list_variadic
 parameter_list_fixed ::= parameter { "," parameter } [ "," ]
 parameter_list_variadic ::= [ parameter { "," parameter } "," ]
                             variadic_parameter [ "," ]
-parameter       ::= [ "const" ] identifier ":" type_expr
+parameter       ::= [ "const" ] identifier ":" ( type_expr | interface_composition )
 variadic_parameter ::= identifier ":" "..." type_expr
 return_type     ::= result_type | "noreturn"
 result_type     ::= named_type | pointer_type | slice_type | array_type | tuple_type | typeof_type
@@ -589,7 +590,7 @@ statement          ::= local_decl ";"
 defer_stmt         ::= "defer" expression ";"
 const_decl         ::= "const" identifier [ ":" type_expr ] "=" expression
 local_decl         ::= identifier ":=" expression
-var_decl           ::= "var" identifier ":" type_expr [ "=" expression ]
+var_decl           ::= "var" identifier ":" ( type_expr | interface_composition ) [ "=" expression ]
                      | "var" identifier "=" expression
                      | "var" identifier ":" inferred_array_type "=" expression
 assignment         ::= expression assign_op expression
