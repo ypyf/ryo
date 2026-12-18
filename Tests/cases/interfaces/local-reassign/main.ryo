@@ -1,0 +1,6 @@
+import "std/fmt";
+test "assignment keeps the inferred type" { var x: fmt.Display = i32(1); x = true; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "assignment type mismatch"

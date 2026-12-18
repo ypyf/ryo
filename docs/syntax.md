@@ -650,7 +650,9 @@ rules. Inside a statement block, `name := expression` is an alternate spelling
 defined to be equivalent to `var name = expression`; its meaning is the meaning
 of that declaration.
 `var name: Type = expression` declares a variable
-with an explicit type and initializer. For the separate form `var name: [_]T =
+with an explicit type and initializer. In a local declaration, the complete
+annotation may instead constrain the inferred type, as in
+`var x: fmt.Display = Point{x: 2, y: 3};`. For the separate form `var name: [_]T =
 expression`, the initializer's fixed-array type supplies the omitted length
 and must have element type `T`. `var name: Type` declares a variable with an
 explicit type and no initializer. Reading an uninitialized local or subobject

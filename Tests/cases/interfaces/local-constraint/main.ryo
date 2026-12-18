@@ -1,0 +1,21 @@
+import "std/fmt";
+import "std/io";
+import "std/testing";
+
+type Point struct { x: i32, y: i32 }
+instance fmt.Display for Point {
+    func write(self: Point) uses [io.Writer] { fmt.Display.write(self.x); }
+}
+type Printable = fmt.Display;
+func keep[T: Printable](value: T) T {
+    var copy: Printable = value;
+    return copy;
+}
+
+test "local constraints preserve the inferred type" {
+    var x: fmt.Display = Point{x: 2, y: 3};
+    x.x = 4;
+    x = keep(x);
+    testing.expect_eq(4, x.x);
+    testing.expect_eq(3, x.y);
+}
