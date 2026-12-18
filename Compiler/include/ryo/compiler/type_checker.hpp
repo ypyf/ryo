@@ -59,7 +59,7 @@ private:
             return module ^ (name + 0x9e3779b9U + (module << 6U) + (module >> 2U));
         }
     };
-    void require_constant(HIRConstantConstraint constraint);
+    void require_constant(Constraint constraint);
     void check_generic_argument(const GenericArgument &argument, GenericParameter::Kind kind,
         const std::optional<HIRType> &bound, SourceSpan span);
     void check_generic_arguments(const std::vector<SymbolId> &parameters,
@@ -81,6 +81,7 @@ private:
         std::vector<SemanticParameter> parameters;
         std::optional<HIRType> return_type;
         std::vector<HIRType> uses_bounds;
+        ConstraintSet constraints = { };
     };
     struct EffectRequirements {
         std::unordered_set<TypeId> uses;
@@ -172,7 +173,7 @@ private:
         std::shared_ptr<CheckedHandlerScope> checked;
         std::optional<HIRType> result;
         std::vector<GenericParameter> parameters;
-        std::unordered_map<const TypeExpr *, TypeId> types;
+        std::unordered_map<std::variant<const TypeExpr *, const ConstraintExpr *>, TypeId> types;
         VariadicEffects variadic_effects;
     };
 
@@ -285,15 +286,22 @@ private:
     std::vector<HIRType> interface_prerequisites(
         const HIRType &interface, const HIRType &target) const;
     std::vector<TypeId> interface_bounds(
-        const HIRType &subject, std::optional<HIRType> root = std::nullopt) const;
-    bool has_interface(const HIRType &type, const HIRType &interface,
-        std::set<std::pair<TypeId, TypeId>> &active,
-        std::optional<TypeId> *missing = nullptr) const;
+        const HIRType &subject, std::optional<std::vector<TypeId>> root = std::nullopt) const;
+    void set_bounds(SymbolId symbol, const std::vector<TypeId> &terms);
+    const ConstraintSet &bounds(SymbolId symbol) const;
+    std::vector<TypeId> resolve_constraint(const ConstraintExpr &syntax, std::size_t file,
+        const std::unordered_map<std::string, SymbolId> &parameters);
+    std::vector<TypeId> checked_constraint(const ConstraintExpr &syntax) const;
+    std::vector<TypeId> expand_constraint(const std::vector<TypeId> &bound) const;
+    void validate_constraint(
+        const ConstraintExpr &syntax, std::size_t file, const std::vector<std::string> &parameters);
+    void check_bound(const GenericArgument &argument, const GenericParameter &parameter,
+        TypeSubstitution substitution, SourceSpan span);
     struct MethodSelection {
         FunctionRef function;
         std::vector<GenericArgument> arguments;
         SemanticMethod signature;
-        std::optional<InterfaceRequirement> requirement;
+        std::optional<HIRInterfaceCall> interface_call;
     };
     std::vector<MethodSelection> method_candidates(const HIRType &input, std::string_view name,
         std::optional<HIRType> interface = std::nullopt) const;
@@ -318,6 +326,7 @@ private:
     unsigned unevaluated_type_query_depth_ = 0;
     std::unordered_set<const TypeExpr *> active_type_queries_;
     void refresh_type_syntax(const TypeExpr &syntax);
+    void refresh_type_syntax(const ConstraintExpr &syntax);
     void refresh_generic_syntax(const GenericArgumentSyntax &syntax);
     void refresh_expression_syntax(const Expr &expression);
     const TypeDecl *constant_primitive(HIRType type);
@@ -344,7 +353,7 @@ private:
     const VarDecl *constant_location_root(const Expr &expression) const;
     std::optional<ConstantExpression> resolve_const_binding(const VarRef &binding);
     std::optional<ConstantExpression> check_const_binding(const Expr &initializer,
-        const std::optional<TypeExpr> &annotation, std::size_t file,
+        const std::optional<ConstraintExpr> &annotation, std::size_t file,
         const std::unordered_map<std::string, SymbolId> &parameters);
     std::optional<ConstantExpression> expression_constant(const Expr &expression);
     std::optional<CompileTimeValue> constant_value(const Expr &expression);
@@ -424,6 +433,8 @@ private:
         std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters);
     HIRType resolve_type_syntax(const TypeExpr &syntax, std::size_t file,
         const std::unordered_map<std::string, SymbolId> &parameters);
+    HIRType resolve_type_syntax(const ConstraintExpr &syntax, std::size_t file,
+        const std::unordered_map<std::string, SymbolId> &parameters);
     HIRType resolve_typeof_expression(const Expr &expression, std::size_t file,
         const std::unordered_map<std::string, SymbolId> &parameters);
     [[nodiscard]] bool is_typeof_type_operand(const TypeExpr &syntax, std::size_t file,
@@ -431,6 +442,7 @@ private:
     GenericArgument resolve_generic_syntax(const GenericArgumentSyntax &syntax, std::size_t file,
         const std::unordered_map<std::string, SymbolId> &parameters);
     HIRType type_of(const TypeExpr &syntax) const;
+    HIRType type_of(const ConstraintExpr &syntax) const;
     std::vector<GenericArgument> generic_arguments_of(
         const std::vector<GenericArgumentSyntax> &syntax) const;
     HIRType builtin_type(const TypeDecl *declaration, std::string name) const;
@@ -442,10 +454,10 @@ private:
     void validate_func_decl(const FuncDecl &function, std::size_t file_index);
     void validate_effect_bound(const std::optional<std::vector<TypeExpr>> &effects,
         std::size_t file_index, const std::vector<std::string> &parameters);
-    void validate_interface_constraint(const TypeExpr &constraint, std::size_t file_index);
-    [[nodiscard]] std::optional<HIRType> interface_constraint(const HIRType &type) const;
-    [[nodiscard]] bool satisfies_interface_constraint(const HIRType &type,
-        const HIRType &constraint, std::optional<TypeId> *missing = nullptr) const;
+    void validate_interface_constraint(const ConstraintExpr &constraint, std::size_t file_index);
+    [[nodiscard]] bool interface_constraint(const HIRType &type) const;
+    [[nodiscard]] bool satisfies_interface_constraint(
+        const HIRType &type, const HIRType &constraint) const;
     void validate_type(const HIRType &type, std::size_t file_index,
         const std::vector<std::string> &parameters, bool constraint_position = false);
     [[nodiscard]] const TypeDecl &representation_decl(const TypeDecl &type) const;
@@ -554,6 +566,7 @@ private:
         const FuncDecl &function, const std::vector<GenericArgument> &arguments) const;
     void check_function_instances(const CheckedExpressions &baseline);
     HIRType signature_type(const TypeExpr &syntax) const;
+    HIRType signature_type(const ConstraintExpr &syntax) const;
     void check_call_arguments(const Expr &call, const std::vector<const Expr *> &arguments,
         const std::vector<SemanticParameter> &parameters, bool c_variadic = false,
         std::optional<std::pair<const Expr *, HIRType>> implicit_first = std::nullopt);
@@ -589,8 +602,7 @@ private:
     [[nodiscard]] bool integer_or_deferred_type(const HIRType &type);
     [[nodiscard]] bool boolean_or_deferred_type(const HIRType &type);
     bool convert_expression(const Expr &expression, const HIRType &source, const HIRType &target);
-    void record_type_constraint(HIRTypeConstraint::Kind kind, const HIRType &left,
-        std::optional<HIRType> right = std::nullopt, SourceSpan span = { });
+    void record_type_constraint(const Constraint &predicate, SourceSpan span);
 
     std::shared_ptr<const std::vector<SourceFile>> source_owner_;
     const std::vector<SourceFile> &files_;
@@ -658,8 +670,7 @@ private:
     const Expr *adapting_closure_ = nullptr;
     std::vector<std::pair<const Expr *, std::size_t>> active_closures_;
     std::vector<CheckedCatchDispatch> catch_dispatches_;
-    std::unordered_map<const FuncDecl *, TypeConstraints> type_constraints_;
-    std::unordered_map<const FuncDecl *, ConstantConstraints> constant_constraints_;
+    std::unordered_map<const FuncDecl *, ConstraintSet> constraints_;
     std::unordered_map<const FuncDecl *, std::vector<GenericCallEdge>> generic_call_edges_;
     std::unordered_set<const Expr *> enum_variant_expressions_;
     std::unordered_set<const Expr *> local_value_expressions_;

@@ -7,10 +7,11 @@
 #include <optional>
 #include <string>
 #include <tuple>
+#include <variant>
 #include <vector>
 
 #include <ryo/compiler/constant_expression.hpp>
-#include <ryo/compiler/generic.hpp>
+#include <ryo/compiler/constraints.hpp>
 #include <ryo/compiler/parser.hpp>
 #include <ryo/compiler/type_layout.hpp>
 
@@ -34,6 +35,7 @@ struct HIRVariant {
 struct HIRInterfaceMethod {
     std::string name = { };
     std::vector<GenericParameter> generic_parameters = { };
+    ConstraintSet constraints = { };
     std::vector<TypeId> parameter_types = { };
     std::vector<bool> variadic = { };
     std::optional<TypeId> return_type = std::nullopt;
@@ -49,7 +51,6 @@ struct HIRType {
         Pointer,
         Slice,
         Array,
-        Composition,
         Tuple,
         Common,
         Never,
@@ -66,6 +67,7 @@ struct HIRType {
     DeclarationId declaration = 0;
     bool definition_complete = false;
     std::vector<GenericParameter> parameters = { };
+    ConstraintSet constraints = { };
     std::optional<TypeLayoutFacts> layout = std::nullopt;
     std::vector<HIRField> fields = { };
     std::vector<HIRVariant> variants = { };
@@ -87,6 +89,7 @@ struct HIRType {
 
 // One type graph is built during checking and carried through HIR and MIR.
 // Child types are IDs in this table; no record owns a recursive type tree.
+[[nodiscard]] bool compatible_shape(const HIRType &a, const HIRType &b, bool conversion = false);
 class HIRTypeTable {
 public:
     std::deque<HIRType> records;
@@ -109,7 +112,6 @@ public:
     [[nodiscard]] bool is_byte_slice(TypeId id) const;
     [[nodiscard]] bool is_byte_array(TypeId id) const;
     [[nodiscard]] std::string common_type_error(TypeId id) const;
-    [[nodiscard]] std::vector<TypeId> interface_terms(TypeId id) const;
     [[nodiscard]] TypeId resolve_alias(TypeId id) const;
     [[nodiscard]] bool incomplete(TypeId id) const;
     [[nodiscard]] bool equivalent(TypeId left, TypeId right) const;
@@ -132,10 +134,38 @@ private:
     std::size_t next_instance_ = 0;
 };
 
+struct ResolvedType {
+    TypeId type;
+};
+struct UnresolvedType {
+    TypeId computation;
+};
+struct FailedType {
+    TypeId cause;
+};
+using TypeComputationResult = std::variant<ResolvedType, UnresolvedType, FailedType>;
+
+class TypeNormalizer {
+public:
+    explicit TypeNormalizer(HIRTypeTable &types)
+        : types_(types)
+    {
+    }
+    [[nodiscard]] TypeComputationResult common(TypeId left, TypeId right);
+    // Rewriting proceeds bottom-up. Keep the symbolic node for later substitutions.
+    TypeId rebuild(HIRType type);
+    TypeId common_type(TypeId left, TypeId right);
+
+private:
+    HIRTypeTable &types_;
+};
+
 struct TypeProperties {
+    bool pending_common = false;
+    bool rigid = false;
     bool dependent = false;
     bool inference = false;
-    std::optional<TypeId> failed_common;
+    TypeComputationResult computation;
 };
 
 // Translate semantic type identities between independently owned type graphs.

@@ -17,6 +17,15 @@ struct SourceBindings {
     std::unordered_map<SymbolId, GenericParameter> generic_parameters;
     std::unordered_map<const Parameter *, SymbolId> constant_parameters;
     std::unordered_map<const FuncDecl *, FunctionId> functions;
+    std::unordered_map<SymbolId, ConstraintSet> bounds;
+    void append_bounds(ConstraintSet &target, const std::vector<GenericParameter> &parameters,
+        const HIRTypeTable &types) const
+    {
+        for (const auto &parameter : parameters)
+            if (const auto it = bounds.find(parameter.symbol); it != bounds.end())
+                for (const auto &predicate : it->second.entries())
+                    target.add(predicate.payload, predicate.origins, types);
+    }
     InterfaceInstances instances;
     SymbolId next = 1;
 

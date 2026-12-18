@@ -1,0 +1,23 @@
+import "std/testing";
+
+type Read interface { read(self) i32; }
+type Twice interface { twice(self) i32; }
+instance Read for i32 { func read(self: Self) i32 { return self; } }
+instance Twice for i32 { func twice(self: Self) i32 { return self * 2; } }
+
+func sum[T: Read + Twice](values: ...T) i32 {
+    var result: i32 = 0;
+    ...values |value| { result += value.read() + value.twice(); }
+    return result;
+}
+
+test "pack expansion preserves every interface constraint" {
+    var n: i32 = 3;
+    testing.expect_eq(18, sum(n, n));
+}
+
+// RUN: test
+// EXIT: 0
+// RUN: test --emit-hir
+// EXIT: 0
+// STDOUT-CONTAINS: "read(value) + twice(value)"
