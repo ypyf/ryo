@@ -85,6 +85,7 @@ private:
         bool external = false;
         bool c_variadic = false;
         bool caller_metadata = false;
+        bool closure = false;
         bool effect_context = false;
     };
 
@@ -104,7 +105,7 @@ private:
     Value *abi_coerce(Value *value, Type *target);
 
     FunctionABI function_abi(const MirFunction &function);
-    FunctionABI c_pointer_abi(TypeId id);
+    FunctionABI indirect_call_abi(TypeId id);
     FunctionType *abi_signature(const FunctionABI &abi);
     void declare_c_export(const MirFunction &function);
 

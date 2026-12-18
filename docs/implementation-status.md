@@ -189,7 +189,8 @@ core registry membership determines primitive identity.
 The implementation still performs continuation helper generation and target ABI
 preparation inside the LLVM backend. Scope annotations and conservative storage
 retention are not a complete lifetime/provenance proof system; in particular,
-`-check-unsafe` currently checks contextual lifetime escapes through local aliases,
+Closure values are checked unconditionally and cannot escape their defining lexical scope.
+`-check-unsafe` additionally checks contextual lifetime escapes through local aliases,
 aggregate references, returns and direct-call summaries, including recursion.
 Unknown/native calls conservatively retain pointer-bearing arguments. Its
 scope and field joins can reject safe programs. Complete pointer provenance,

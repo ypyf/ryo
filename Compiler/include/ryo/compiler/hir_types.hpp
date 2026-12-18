@@ -45,6 +45,7 @@ struct HIRType {
     enum class Kind {
         Named,
         CFunction,
+        Function,
         Pointer,
         Slice,
         Array,
@@ -74,6 +75,7 @@ struct HIRType {
     bool c_layout = false;
     std::optional<ConstantExpression> array_length;
     bool read_only = false;
+    std::vector<TypeId> function_effects;
     bool c_variadic = false;
 };
 
@@ -114,7 +116,8 @@ public:
 
 private:
     using NodeKey = std::tuple<HIRType::Kind, SymbolId, SymbolId, SymbolId, std::string,
-        std::vector<std::variant<TypeId, std::string>>, std::optional<std::string>, bool, bool>;
+        std::vector<std::variant<TypeId, std::string>>, std::optional<std::string>, bool, bool,
+        std::vector<TypeId>>;
     std::map<NodeKey, TypeId> nodes_;
     std::unordered_map<SymbolId, TypeId> definitions_;
     struct InstanceState {

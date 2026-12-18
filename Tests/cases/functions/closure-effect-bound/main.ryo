@@ -1,0 +1,5 @@
+type Source effect { next() i32; }
+func main() { var f: func () i32 = () -> Source.next(); }
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "function literal requires an effect"

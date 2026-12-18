@@ -1,0 +1,4 @@
+func main() { var f: func (i32) i32 = (x: bool): i32 -> 1; }
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "function literal parameter"

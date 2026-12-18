@@ -31,7 +31,7 @@ std::vector<std::string> HIRTypeTable::validate() const
             && std::ranges::any_of(
                 type.arguments, [](const auto &argument) { return !argument.is_type(); }))
             errors.emplace_back("tuple components must be types");
-        if (type.kind == HIRType::Kind::CFunction
+        if ((type.kind == HIRType::Kind::CFunction || type.kind == HIRType::Kind::Function)
             && (type.arguments.empty() || (type.c_variadic && type.arguments.size() < 2)
                 || std::ranges::any_of(
                     type.arguments, [](const auto &argument) { return !argument.is_type(); })))
@@ -113,6 +113,9 @@ std::vector<std::string> HIRTypeTable::validate() const
 
 TypeId HIRTypeTable::intern(HIRType type)
 {
+    std::ranges::sort(type.function_effects);
+    const auto effects = std::ranges::unique(type.function_effects);
+    type.function_effects.erase(effects.begin(), effects.end());
     if (type.kind == HIRType::Kind::Inference) {
         type.id = static_cast<TypeId>(records.size());
         records.push_back(std::move(type));
@@ -166,13 +169,14 @@ TypeId HIRTypeTable::intern(HIRType type)
         type.symbol || type.effect_declaration || type.parameter ? std::string { } : type.name,
         std::move(arguments),
         type.array_length ? std::optional { type.array_length->identity() } : std::nullopt,
-        type.read_only, type.c_variadic };
+        type.read_only, type.c_variadic, type.function_effects };
     if (const auto found = nodes_.find(key); found != nodes_.end())
         return found->second;
     const auto id = static_cast<TypeId>(records.size());
     HIRType record;
     record.kind = type.kind;
     record.c_variadic = type.c_variadic;
+    record.function_effects = std::move(type.function_effects);
     record.read_only = type.read_only;
     record.name = std::move(type.name);
     record.arguments = std::move(type.arguments);
@@ -232,6 +236,10 @@ bool HIRTypeTable::implicitly_convertible(TypeId source, TypeId target) const
         return true;
     const auto &a = records[resolve_alias(source)];
     const auto &b = records[resolve_alias(target)];
+    if (a.kind == HIRType::Kind::Function && b.kind == HIRType::Kind::Function
+        && a.arguments == b.arguments)
+        return std::ranges::all_of(a.function_effects,
+            [&](auto effect) { return std::ranges::contains(b.function_effects, effect); });
     if ((a.kind == HIRType::Kind::Pointer || a.kind == HIRType::Kind::Slice) && a.kind == b.kind
         && (!a.read_only || b.read_only)) {
         if (a.kind == HIRType::Kind::Pointer) {
@@ -332,6 +340,8 @@ const TypeProperties &TypeAnalysis::inspect(TypeId id)
         if (value.right)
             self(*value.right, self);
     };
+    for (auto effect : type.function_effects)
+        merge(inspect(effect));
     for (const auto &argument : type.arguments) {
         if (argument.is_type())
             merge(inspect(argument.type_id()));
@@ -385,6 +395,8 @@ TypeId TypeImport::apply(TypeId source)
     if (const auto found = results_.find(source); found != results_.end())
         return found->second;
     auto record = source_.records.at(source);
+    for (auto &effect : record.function_effects)
+        effect = apply(effect);
     for (auto &argument : record.arguments)
         argument = argument.is_type() ? GenericArgument { apply(argument.type_id()) }
                                       : GenericArgument::decode(constant(argument.encode()));
@@ -451,6 +463,8 @@ TypeId TypeSubstitution::apply(TypeId source)
             return found->second;
         }
     }
+    for (auto &effect : type.function_effects)
+        effect = apply(effect);
     for (auto &argument : type.arguments)
         argument = argument.is_type() ? GenericArgument { apply(argument.type_id()) }
                                       : GenericArgument::decode(constant(argument.encode()));
@@ -657,7 +671,7 @@ bool HIRTypeTable::equivalent(TypeId left, TypeId right) const
     if (a.kind != b.kind || a.read_only != b.read_only || a.c_variadic != b.c_variadic
         || a.symbol != b.symbol || a.parameter != b.parameter
         || a.effect_declaration != b.effect_declaration || a.arguments.size() != b.arguments.size()
-        || a.array_length != b.array_length)
+        || a.array_length != b.array_length || a.function_effects != b.function_effects)
         return false;
     if (a.symbol == 0 && a.parameter == 0 && a.effect_declaration == 0 && a.name != b.name)
         return false;
@@ -704,8 +718,9 @@ std::string HIRTypeTable::display(TypeId id) const
         return type.arguments.size() == 1 ? std::string(type.read_only ? "*const " : "*")
                 + display(type.arguments.front().type_id())
                                           : "*<?>";
-    case HIRType::Kind::CFunction: {
-        std::string text = "extern \"C\" func(";
+    case HIRType::Kind::Function: {
+    case HIRType::Kind::CFunction:
+        std::string text = type.kind == HIRType::Kind::Function ? "func (" : "extern \"C\" func(";
         for (std::size_t index = 1; index < type.arguments.size(); ++index) {
             if (index > 1)
                 text += ", ";
@@ -713,7 +728,17 @@ std::string HIRTypeTable::display(TypeId id) const
         }
         if (type.c_variadic)
             text += ", ...";
-        return text + ") " + display(type.arguments.front().type_id());
+        text += ") " + display(type.arguments.front().type_id());
+        if (!type.function_effects.empty()) {
+            text += " uses [";
+            for (size_t i = 0; i < type.function_effects.size(); ++i) {
+                if (i)
+                    text += ", ";
+                text += display(type.function_effects[i]);
+            }
+            text += ']';
+        }
+        return text;
     }
     case HIRType::Kind::Slice:
         return type.arguments.size() == 1 ? std::string(type.read_only ? "[]const " : "[]")

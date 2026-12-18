@@ -5,7 +5,6 @@
 #include <memory>
 #include <optional>
 #include <set>
-#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -29,7 +28,8 @@ struct TypeCheckResult {
 void resolve_object_lifetimes(HIRProgram &program);
 
 // Final semantic check over resolved, typed expressions, before HIR verification.
-[[nodiscard]] std::vector<DiagnosticRecord> check_object_lifetimes(const HIRProgram &program);
+[[nodiscard]] std::vector<DiagnosticRecord> check_object_lifetimes(
+    const HIRProgram &program, bool closures_only = false);
 
 class TypeChecker {
 public:
@@ -156,6 +156,8 @@ private:
     };
 
     struct HandlerScope {
+        bool closure = false;
+        std::optional<TypeId> matched;
         const Expr *expression = nullptr;
         std::size_t file = 0;
         std::optional<HIRType> entry;
@@ -245,6 +247,7 @@ private:
         const HIRType &expected, const HIRType &actual, SourceSpan span = { });
     bool c_compatible(TypeId id, bool field = false) const;
     HIRType c_function_type(const FuncDecl &function);
+    std::optional<HIRType> function_type(const FuncDecl &function);
     void check_c_vararg(const Expr &expression, const HIRType &actual);
     const FunctionRef *effect_member(std::string_view name) const;
     const FunctionRef *lookup_function(std::string_view name, std::size_t file) const;
@@ -648,6 +651,8 @@ private:
     const CheckedExpressions *signature_facts_ = nullptr;
     std::vector<GenericParameter> active_generic_parameters_;
     std::vector<CheckedEffectDispatch> effect_dispatches_;
+    const Expr *adapting_closure_ = nullptr;
+    std::vector<std::pair<const Expr *, std::size_t>> active_closures_;
     std::vector<CheckedCatchDispatch> catch_dispatches_;
     std::unordered_map<const FuncDecl *, TypeConstraints> type_constraints_;
     std::unordered_map<const FuncDecl *, ConstantConstraints> constant_constraints_;

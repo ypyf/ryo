@@ -29,7 +29,8 @@ resumed.
 Write `Γ ⊢ e : A ! R` for an expression returning `A` and requiring the effects
 in `R`. Rows are sets. Sequential and alternative paths contribute their union,
 and recursive definitions are inferred to a fixed point. An explicit
-`uses [E, ...]` declaration is an upper bound. If omitted, the compiler infers
+`uses [E, ...]` declaration is an upper bound. Every item names an Effect
+definition, optionally with its generic arguments. If omitted, the compiler infers
 the effects required by the body and called computations.
 
 Effect rows have no runtime representation. A call either resolves statically
@@ -54,6 +55,41 @@ complete normally. A statement block's final expression supplies its result;
 otherwise normal completion produces `()`.
 
 ## Implementations and handlers
+
+### Function values as handlers
+
+A function literal is an ordinary function value with a function type. It can
+be stored, passed, or returned under ordinary value, ownership, and lifetime
+rules. Its body may be an expression or a block, and its effect requirements
+follow the same inference rules as other function bodies:
+
+```ryo
+const logged_compare: func (i32, i32) bool uses [Log] =
+    (a: i32, b: i32): bool uses [Log] -> {
+        Log.write("compare");
+        return a < b;
+    };
+```
+
+An effect name is not a value type and is only written in a `uses` list. In a
+handler context, a function value may implement a matching single-operation
+effect when its selected operation is an ordinary function operation. This
+includes closures, ordinary named functions, type-qualified methods, and
+built-in functions whose function type matches the operation. For example,
+the built-in `print` can handle the byte-writing operation required by
+`fmt.format`:
+
+```ryo
+import "std/fmt";
+
+fmt.format("formatted output\n") |> print;
+```
+
+The handler context determines the effect identity. The function signature is
+checked against the operation after generic substitution. Control operations
+cannot be implemented by function values because they require continuation-
+aware control flow. A function value implements one operation, so effects
+with multiple operations are ineligible for this adaptation.
 
 An implementation binds an effect to an ordinary value type.
 

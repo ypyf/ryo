@@ -1,0 +1,55 @@
+import "std/testing";
+type Source effect { next() i32; }
+type Provider struct { value: i32 }
+effect Source for Provider {
+    func next(self: *Provider) i32 { self.value += 1; return self.value; }
+}
+func invoke(f: func () i32 uses [Source]) i32 { return f(); }
+func main() {}
+test "closure effects are supplied at invocation" {
+    var f = (): i32 -> Source.next();
+    var source = Provider{value: 9};
+    testing.expect_eq(10, invoke(f) |> &source);
+    testing.expect_eq(11, f() |> &source);
+}
+
+type Sink effect { put(value: i32) i32; }
+func put(value: i32) i32 uses [Sink] { return Sink.put(value); }
+
+test "handler closures can require another effect" {
+    var source = Provider{value: 20};
+    testing.expect_eq(24, (put(3) |> (value) -> value + Source.next()) |> &source);
+    var handler = (value: i32): i32 -> value + Source.next();
+    testing.expect_eq(25, (put(3) |> handler) |> &source);
+}
+
+test "pure closures widen to effectful function types" {
+    var f = (): i32 -> 7;
+    var source = Provider{value: 0};
+    testing.expect_eq(7, invoke(f) |> &source);
+}
+
+type Other effect { get() i32; }
+effect Other for Provider {
+    func get(self: *Provider) i32 { return self.value; }
+}
+func invoke_both(f: func () i32 uses [Source, Other]) i32 { return f(); }
+
+test "explicit closure uses permits inferred additional requirements" {
+    var f = (): i32 uses [Source] -> Source.next() + Other.get();
+    var source = Provider{value: 4};
+    testing.expect_eq(10, invoke_both(f) |> &source);
+}
+
+type GenericSource[T] effect { get() T; }
+effect GenericSource[i32] for Provider {
+    func get(self: *Provider) i32 { return self.value; }
+}
+func read_generic[T]() T uses [GenericSource[T]] {
+    var read: func () T uses [GenericSource[T]] = () -> GenericSource[T].get();
+    return read();
+}
+test "generic closure function types substitute effect arguments" {
+    var source = Provider{value: 31};
+    testing.expect_eq(31, read_generic[i32]() |> &source);
+}

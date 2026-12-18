@@ -176,3 +176,16 @@ construct that caused them. HIR and MIR verification protect representation
 invariants, and LLVM verification protects target IR. These gates distinguish
 user-facing source errors from internal compiler invariant failures; they do
 not duplicate language-level checking.
+
+## Closure contracts
+
+Parsing preserves function literal syntax. Type checking owns the inferred
+function signature, effect requirements, and lexical capture set. HIR lowering
+uses these checked results to create closure functions with separate ordinary
+parameters and captures. Mandatory HIR lifetime analysis checks that closure
+environments cannot escape their lexical scope, including through aggregates
+and calls. The backend supplies the environment argument and stack-resident
+value snapshots.
+Internal function values and external C function pointers have distinct ABIs.
+Effect optimization must account for indirect function requirements before
+removing a handler scope. Closure storage is documented in [Closure storage](runtime.md#closure-storage).

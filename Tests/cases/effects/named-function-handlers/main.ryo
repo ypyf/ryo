@@ -1,0 +1,73 @@
+import "std/fmt";
+import "std/io";
+
+type Point struct {
+    x: i32,
+    y: i32,
+}
+
+instance fmt.Display for Point {
+    func write(self: Point) uses [io.Writer] {
+        fmt.Display.write("(");
+        fmt.Display.write(self.x);
+        fmt.Display.write(", ");
+        fmt.Display.write(self.y);
+        fmt.Display.write(")");
+    }
+}
+
+type Output effect {
+    write(bytes: []const u8);
+}
+
+type PrintInteger = func (i32);
+
+type Printer struct {}
+
+func emit() uses [Output] {
+    Output.write("ordinary function handler\n");
+}
+
+func emit_to_method() uses [Output] {
+    Output.write("method handler\n");
+}
+
+func emit_to_builtin() uses [Output] {
+    Output.write("builtin handler\n");
+}
+
+func write(bytes: []const u8) {
+    print(bytes);
+}
+
+func Printer.write(bytes: []const u8) {
+    print(bytes);
+}
+
+test "ordinary function names are effect handlers" {
+    emit() |> write;
+}
+
+test "method names are effect handlers" {
+    emit_to_method() |> Printer.write;
+}
+
+test "the built-in print function is an effect handler" {
+    emit_to_builtin() |> print;
+}
+
+test "the built-in print function uses an expected function type" {
+    var print_integer: PrintInteger = print;
+    print_integer(73);
+}
+
+test "built-in print handles formatting output" {
+    fmt.format("position: {}\n", Point{x: 3, y: 4}) |> print;
+}
+
+// RUN: test
+// STDOUT-CONTAINS: "ordinary function handler"
+// STDOUT-CONTAINS: "method handler"
+// STDOUT-CONTAINS: "builtin handler"
+// STDOUT-CONTAINS: "73"
+// STDOUT-CONTAINS: "position: (3, 4)"

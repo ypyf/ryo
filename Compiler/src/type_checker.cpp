@@ -399,8 +399,7 @@ TypeCheckResult TypeChecker::check(bool check_unsafe)
         facts_, symbols_, effect_dispatches_, catch_dispatches_, function_instances_,
         type_constraints_, constant_constraints_, test_mode_);
     resolve_object_lifetimes(typed);
-    if (check_unsafe)
-        diagnostics_ = check_object_lifetimes(typed);
+    diagnostics_ = check_object_lifetimes(typed, !check_unsafe);
     auto diagnostics = diagnostics_.take();
     typed.types.constant_application = { };
     if (!generic_constant_declarations_.empty()) {
@@ -1243,8 +1242,10 @@ HIRType TypeChecker::resolve_type_syntax(const TypeExpr &syntax, std::size_t fil
     type.span = syntax.span;
     type.span.file_index = file;
     switch (syntax.kind) {
+    case TypeExpr::Kind::Function:
     case TypeExpr::Kind::CFunction:
-        type.kind = HIRType::Kind::CFunction;
+        type.kind = syntax.kind == TypeExpr::Kind::Function ? HIRType::Kind::Function
+                                                            : HIRType::Kind::CFunction;
         type.c_variadic = syntax.c_variadic;
         break;
     case TypeExpr::Kind::Named:
@@ -1352,6 +1353,15 @@ HIRType TypeChecker::resolve_type_syntax(const TypeExpr &syntax, std::size_t fil
             }
         }
     }
+    for (const auto &effect : syntax.function_effects) {
+        const auto requirement = resolve_type_syntax(effect, file, parameters);
+        if (!requirement.effect_declaration)
+            report(file, "expected named effect", effect.span);
+        type.function_effects.push_back(type_table_.intern(requirement));
+    }
+    std::ranges::sort(type.function_effects);
+    auto [first_effect, last_effect] = std::ranges::unique(type.function_effects);
+    type.function_effects.erase(first_effect, last_effect);
     if (syntax.element)
         type.arguments.emplace_back(
             type_table_.intern(resolve_type_syntax(*syntax.element, file, parameters)));
@@ -1471,6 +1481,7 @@ bool TypeChecker::is_typeof_type_operand(const TypeExpr &syntax, std::size_t fil
                 return true;
         return lookup_type(syntax, file) != nullptr || type_capture(syntax.name) != nullptr;
     case TypeExpr::Kind::Tuple:
+    case TypeExpr::Kind::Function:
     case TypeExpr::Kind::CFunction:
         return std::ranges::all_of(syntax.generic_arguments, [&](const auto &argument) {
             return argument.type && is_typeof_type_operand(*argument.type, file, parameters);
@@ -3748,6 +3759,24 @@ HIRType TypeChecker::c_function_type(const FuncDecl &function)
     return result;
 }
 
+std::optional<HIRType> TypeChecker::function_type(const FuncDecl &function)
+{
+    if (function.is_control || function.effect_owner || !function.generic_parameters.empty()
+        || function.c_variadic
+        || (!function.parameters.empty() && function.parameters.back().variadic))
+        return std::nullopt;
+    HIRType result;
+    result.kind = HIRType::Kind::Function;
+    result.arguments.emplace_back(type_table_.intern(function_result_type(function)));
+    for (const auto &parameter : function.parameters)
+        result.arguments.emplace_back(type_table_.intern(type_of(parameter.type)));
+    if (const auto bound = facts_.inferred_function_effect_bounds.find(&function);
+        bound != facts_.inferred_function_effect_bounds.end())
+        result.function_effects = bound->second.uses;
+    std::ranges::sort(result.function_effects);
+    return result;
+}
+
 bool TypeChecker::c_compatible(TypeId id, bool field) const
 {
     id = type_table_.resolve_alias(id);
@@ -3931,14 +3960,14 @@ void TypeChecker::validate_interface_constraint(const TypeExpr &constraint, std:
 void TypeChecker::validate_type(const HIRType &type, std::size_t file_index,
     const std::vector<std::string> &parameters, bool constraint_position)
 {
-    if (type.kind == HIRType::Kind::CFunction) {
+    if (type.kind == HIRType::Kind::CFunction || type.kind == HIRType::Kind::Function) {
         for (std::size_t index = 0; index < type.arguments.size(); ++index) {
             const auto id = type.arguments[index].type_id();
             const auto &child = type_table_.records[id];
             if (index == 0 && (is_unit_type(child) || child.kind == HIRType::Kind::Never))
                 continue;
             validate_type(child, file_index, parameters);
-            if (!c_compatible(id))
+            if (type.kind == HIRType::Kind::CFunction && !c_compatible(id))
                 report(
                     file_index, "C function pointer signature has an unsupported type", type.span);
         }
@@ -5636,7 +5665,9 @@ public:
                 if (expanded_pointer_calls.contains(call))
                     continue;
                 const auto signature = to_type(solution.resolve(target));
-                if (!signature || signature->kind != HIRType::Kind::CFunction)
+                if (!signature
+                    || (signature->kind != HIRType::Kind::CFunction
+                        && signature->kind != HIRType::Kind::Function))
                     continue;
                 solver_.equate(
                     nodes_.at(call), signature->arguments.front().type_id(), origin(call->span));
@@ -6249,6 +6280,19 @@ private:
                     equal(from_type(checker_.c_function_type(*function->declaration)));
                     break;
                 }
+                if (function && function->file_index == checker_.current_file_
+                    && function->declaration->generic_parameters.empty()
+                    && !function->declaration->is_control) {
+                    HIRType signature;
+                    signature.kind = HIRType::Kind::Function;
+                    signature.arguments.emplace_back(checker_.type_table_.intern(
+                        checker_.function_result_type(*function->declaration)));
+                    for (const auto &parameter : function->declaration->parameters)
+                        signature.arguments.emplace_back(
+                            checker_.type_table_.intern(checker_.type_of(parameter.type)));
+                    equal(from_type(signature));
+                    break;
+                }
             }
             if (checker_.current_file_ < checker_.imported_symbols_.size()) {
                 const auto found
@@ -6418,6 +6462,8 @@ private:
             for (const auto &child : expression.children)
                 collect(*child);
             break;
+        case Expr::Kind::FunctionLiteral:
+            break;
         case Expr::Kind::StructLiteral: {
             const auto found = checker_.types_.find(
                 *checker_.expression_symbol(expression, checker_.current_file_));
@@ -6476,6 +6522,11 @@ private:
             && (function->declaration->external_c_abi || function->declaration->export_symbol)) {
             solver_.equate(result, from_type(checker_.c_function_type(*function->declaration)),
                 origin(expression.span));
+            return;
+        }
+        if (const auto *function = resolved.module_member.get<FunctionRef>(); function) {
+            if (const auto type = checker_.function_type(*function->declaration))
+                solver_.equate(result, from_type(*type), origin(expression.span));
             return;
         }
         if (resolved.enum_type && resolved.variant) {
@@ -6566,7 +6617,7 @@ private:
                 pointer_calls_.emplace(&expression, collect(callee_syntax));
                 return;
             }
-            if (type.kind == HIRType::Kind::CFunction) {
+            if (type.kind == HIRType::Kind::CFunction || type.kind == HIRType::Kind::Function) {
                 solver_.equate(result,
                     from_type(checker_.type_table_.records[type.arguments[0].type_id()]),
                     origin(expression.span));
@@ -7266,10 +7317,16 @@ std::optional<HIRType> TypeChecker::check_expression(
         break;
     case Expr::Kind::Name:
         result = infer_name(expression.value, expected, expression.generic_arguments);
-        if (result && resolve_alias(*result).kind == HIRType::Kind::CFunction
-            && !is_local_name(expression.value)) {
-            if (const auto *function = lookup_function(expression.value, current_file_))
-                facts_.resolved_expressions[&expression].function = function->declaration;
+        if (result && !is_local_name(expression.value)) {
+            if (const auto *function = lookup_function(expression.value, current_file_)) {
+                if (resolve_alias(*result).kind == HIRType::Kind::Function
+                    || resolve_alias(*result).kind == HIRType::Kind::CFunction)
+                    facts_.resolved_expressions[&expression].function = function->declaration;
+            } else if (expression.value == "print"
+                && resolve_alias(*result).kind == HIRType::Kind::Function
+                && (current_file_ >= imported_symbols_.size()
+                    || !imported_symbols_[current_file_].contains(expression.value)))
+                facts_.resolved_expressions[&expression].intrinsic = HIRIntrinsic::Print;
         }
         if (result.has_value() && current_file_ < imported_symbols_.size()) {
             const auto found = imported_symbols_[current_file_].find(expression.value);
@@ -7364,6 +7421,122 @@ std::optional<HIRType> TypeChecker::check_expression(
     case Expr::Kind::Resume:
         result = infer_resume(expression);
         break;
+    case Expr::Kind::FunctionLiteral: {
+        HIRType signature;
+        if (expected)
+            signature = resolve_alias(*expected);
+        else if (expression.function_return_type
+            && std::ranges::all_of(
+                expression.function_parameters, [](const auto &p) { return p.type.has_value(); })) {
+            signature.kind = HIRType::Kind::Function;
+            auto append = [&](const TypeExpr &type) {
+                signature.arguments.emplace_back(type_table_.intern(resolve_type_syntax(
+                    type, current_file_, symbols_.scopes.at(current_function_))));
+            };
+            append(*expression.function_return_type);
+            for (auto &p : expression.function_parameters)
+                append(*p.type);
+        }
+        if (signature.kind != HIRType::Kind::Function) {
+            report(current_file_, "function literal requires an expected function type",
+                expression.span);
+            break;
+        }
+        if (signature.arguments.size() != expression.function_parameters.size() + 1) {
+            report(current_file_, "function literal parameter count does not match its type",
+                expression.span);
+            break;
+        }
+        const auto result_type = signature.arguments.front().type_id();
+        scopes_.emplace_back();
+        bool valid = true;
+        for (std::size_t index = 0; index < expression.function_parameters.size(); ++index) {
+            const auto &parameter = expression.function_parameters[index];
+            const auto parameter_type = signature.arguments[index + 1].type_id();
+            if (parameter.type) {
+                const auto annotated = resolve_type_syntax(
+                    *parameter.type, current_file_, symbols_.scopes.at(current_function_));
+                if (!type_table_.equivalent(type_table_.intern(annotated), parameter_type)) {
+                    report_type_mismatch(current_file_, "function literal parameter",
+                        type_table_.records[parameter_type], annotated, parameter.span);
+                    valid = false;
+                }
+                facts_.checked_type_expressions.insert_or_assign(
+                    &*parameter.type, type_table_.intern(annotated));
+            }
+            add_local(parameter.name, type_table_.records[parameter_type]);
+        }
+        if (expression.function_return_type) {
+            const auto annotated = resolve_type_syntax(*expression.function_return_type,
+                current_file_, symbols_.scopes.at(current_function_));
+            if (!type_table_.equivalent(type_table_.intern(annotated), result_type)) {
+                report_type_mismatch(current_file_, "function literal result",
+                    type_table_.records[result_type], annotated, expression.span);
+                valid = false;
+            }
+            facts_.checked_type_expressions.insert_or_assign(
+                &*expression.function_return_type, type_table_.intern(annotated));
+        }
+        auto &closure = facts_.closures[&expression];
+        closure.parameters = active_generic_parameters_;
+        active_closures_.emplace_back(&expression, scopes_.size() - 1);
+        auto outer_handlers = std::move(handler_scopes_);
+        handler_scopes_.clear();
+        auto outer_result = std::exchange(handler_result_type_, type_table_.records[result_type]);
+        auto outer_loop = std::exchange(loop_depth_, 0);
+        auto outer_inference = std::exchange(inferring_handler_result_, false);
+        const auto outer_depth = std::exchange(expression_depth_, 0);
+        auto outer_types = std::move(solved_expression_types_);
+        auto outer_calls = std::move(solved_call_arguments_);
+        auto outer_methods = std::move(solved_method_arguments_);
+        if (expression.function_uses)
+            for (auto &use : *expression.function_uses) {
+                auto effect = resolve_type_syntax(
+                    use, current_file_, symbols_.scopes.at(current_function_));
+                if (!effect.effect_declaration)
+                    report(current_file_, "expected named effect", use.span);
+                facts_.checked_type_expressions[&use] = type_table_.intern(effect);
+                closure.effects.push_back(type_table_.intern(effect));
+            }
+        if (expression.function_expression_body) {
+            auto body = infer_expression(
+                *expression.function_expression_body, &type_table_.records[result_type]);
+            if (body && body->kind != HIRType::Kind::Never
+                && !same_or_deferred_type(*body, type_table_.records[result_type]))
+                report_type_mismatch(current_file_, "function literal result",
+                    type_table_.records[result_type], *body, expression.span);
+        } else {
+            check_block(expression.body, false);
+            if (!is_unit_type(type_table_.records[result_type])
+                && block_can_fall_through(expression.body))
+                report(current_file_, "function literal must return a value", expression.span);
+        }
+        expression_depth_ = outer_depth;
+        solved_expression_types_ = std::move(outer_types);
+        solved_call_arguments_ = std::move(outer_calls);
+        solved_method_arguments_ = std::move(outer_methods);
+        inferring_handler_result_ = outer_inference;
+        loop_depth_ = outer_loop;
+        handler_result_type_ = outer_result;
+        active_closures_.pop_back();
+        handler_scopes_ = std::move(outer_handlers);
+        scopes_.pop_back();
+        std::ranges::sort(closure.effects);
+        auto [first, last] = std::ranges::unique(closure.effects);
+        closure.effects.erase(first, last);
+        if (expected && adapting_closure_ != &expression) {
+            for (auto effect : closure.effects)
+                if (!std::ranges::contains(signature.function_effects, effect))
+                    report(current_file_,
+                        "function literal requires an effect absent from its expected function "
+                        "type",
+                        expression.span);
+        } else
+            signature.function_effects = closure.effects;
+        if (valid)
+            result = signature;
+        break;
+    }
     }
     if (result.has_value()) {
         if (current_function_ != nullptr && bool(current_function_->owner_target()))
@@ -7387,7 +7560,8 @@ std::optional<HIRType> TypeChecker::check_expression(
         }
     }
     if (result.has_value()) {
-        if (expected != nullptr && !same_type(*result, *expected)) {
+        if (expected != nullptr && adapting_closure_ != &expression
+            && !same_type(*result, *expected)) {
             if (convert_expression(expression, *result, *expected))
                 result = *expected;
         }
@@ -7600,10 +7774,14 @@ std::optional<HIRType> TypeChecker::infer_handle(const Expr &expression, const H
     auto scope = std::make_shared<HandlerScope>();
     scope->expression = &expression;
     scope->file = current_file_;
-    if (expression.handler) {
+    if (expression.handler && expression.handler->kind == Expr::Kind::FunctionLiteral) {
+        scope->closure = true;
+        scope->entry.emplace().kind = HIRType::Kind::Function;
+    } else if (expression.handler) {
         const auto type = infer_expression(*expression.handler);
         if (type.has_value()) {
             scope->entry = *type;
+            scope->closure = resolve_alias(*type).kind == HIRType::Kind::Function;
             scope->addressable = is_location(*expression.handler);
             scope->read_only = is_read_only(*expression.handler);
         }
@@ -7701,6 +7879,49 @@ std::optional<HIRType> TypeChecker::infer_handle(const Expr &expression, const H
 
     scope->result = result;
     handler_scopes_.pop_back();
+    if (scope->closure) {
+        const auto &handler = *expression.handler;
+        if (!scope->matched || !result) {
+            report(current_file_, "no matching single function operation for closure handler",
+                handler.span);
+            return result;
+        }
+        if (handler.kind == Expr::Kind::FunctionLiteral) {
+            auto *outer = std::exchange(adapting_closure_, &handler);
+            if (auto type = infer_expression(handler, &*scope->entry))
+                scope->entry = *type;
+            adapting_closure_ = outer;
+        }
+        for (auto effect : scope->entry->function_effects)
+            require_effect(type_table_.records[effect], handler.span);
+        const auto &op
+            = symbols_.effect_sources.at(type_table_.records[*scope->matched].effect_declaration)
+                  ->operations.front();
+        CheckedEffectDispatch dispatch;
+        dispatch.adapter = std::make_shared<FuncDecl>();
+        auto &adapter = *dispatch.adapter;
+        adapter.name = op.name;
+        adapter.span = handler.span;
+        adapter.parameters.resize(op.parameters.size() + 1);
+        adapter.return_type.emplace();
+        const auto receiver = type_table_.intern(*scope->entry);
+        for (size_t i = 0; i < adapter.parameters.size(); ++i) {
+            auto &p = adapter.parameters[i];
+            p.name = std::format("$arg{}", i);
+            p.span = handler.span;
+            dispatch.body.parameter_value_types[&p]
+                = i ? scope->entry->arguments[i].type_id() : receiver;
+        }
+        dispatch.body.checked_type_expressions[&*adapter.return_type]
+            = scope->entry->arguments.front().type_id();
+        dispatch.function = &adapter;
+        dispatch.file = current_file_;
+        dispatch.generic_parameters = scope->parameters;
+        dispatch.result = type_table_.intern(*result);
+        scope->checked->bindings.push_back(
+            { *scope->matched, { { op.name, effect_dispatches_.size(), false, receiver } } });
+        effect_dispatches_.push_back(std::move(dispatch));
+    }
     return result;
 }
 
@@ -8294,19 +8515,35 @@ std::optional<HIRType> TypeChecker::infer_name(const std::string &name, const HI
             }
             if (found->second.state == SemanticState::Poisoned)
                 return std::nullopt;
-            if (found->second.type)
+            if (found->second.type) {
+                for (auto [literal, depth] : active_closures_) {
+                    if (static_cast<std::size_t>(scope.base() - scopes_.begin()) > depth)
+                        continue;
+                    auto &captures = facts_.closures[literal].captures;
+                    if (!std::ranges::contains(captures, name))
+                        captures.push_back(name);
+                }
                 return type_table_.records[*found->second.type];
+            }
             return found->second.constant
                 ? std::optional<HIRType> { constant_type(*found->second.constant) }
                 : std::nullopt;
         }
     }
-    if (const auto *function = lookup_function(name, current_file_); function
-        && (function->declaration->external_c_abi || function->declaration->export_symbol)) {
-        if (function->declaration->is_private
-            && module_key(function->file_index) != module_key(current_file_))
+    if (const auto *function = lookup_function(name, current_file_); function) {
+        const auto &declaration = *function->declaration;
+        if (declaration.method_owner || function->file_index != current_file_)
+            return std::nullopt;
+        if (declaration.is_private && module_key(function->file_index) != module_key(current_file_))
             report(current_file_, "private function cannot be referenced from another module");
-        return c_function_type(*function->declaration);
+        if (declaration.external_c_abi || declaration.export_symbol)
+            return c_function_type(declaration);
+        if (!function_type(declaration)) {
+            report(current_file_, "generic or variadic function cannot be used as a value",
+                active_span_);
+            return std::nullopt;
+        }
+        return function_type(declaration);
     }
     if (current_function_ != nullptr) {
         const auto scope = symbols_.scopes.find(current_function_);
@@ -8335,6 +8572,20 @@ std::optional<HIRType> TypeChecker::infer_name(const std::string &name, const HI
             return check_variant_call(
                 reference, generic_arguments_of(generic_syntax), { }, expected);
         }
+    }
+    if (name == "print" && generic_syntax.empty()) {
+        HIRType argument = type_table_.records[byte_slice_type_];
+        if (expected != nullptr) {
+            const auto destination = resolve_alias(*expected);
+            if (destination.kind == HIRType::Kind::Function && destination.arguments.size() == 2
+                && is_unit_type(type_table_.records[destination.arguments.front().type_id()]))
+                argument = type_table_.records[destination.arguments[1].type_id()];
+        }
+        HIRType signature;
+        signature.kind = HIRType::Kind::Function;
+        signature.arguments.emplace_back(type_table_.intern(unit_type()));
+        signature.arguments.emplace_back(type_table_.intern(std::move(argument)));
+        return signature;
     }
     report(current_file_, "unknown value `" + name + "`");
     return std::nullopt;
@@ -9121,6 +9372,20 @@ std::optional<HIRType> TypeChecker::infer_selector(const Expr &expression, const
         facts_.resolved_expressions[&expression].function = function->declaration;
         return c_function_type(*function->declaration);
     }
+    if (const auto *function = resolved.module_member.get<FunctionRef>();
+        function && function->file_index == current_file_) {
+        if (function->declaration->is_private
+            && module_key(function->file_index) != module_key(current_file_))
+            report(current_file_, "private function cannot be referenced from another module");
+        auto type = function_type(*function->declaration);
+        if (!type) {
+            report(current_file_, "generic or variadic function cannot be used as a value",
+                expression.span);
+            return std::nullopt;
+        }
+        facts_.resolved_expressions[&expression].function = function->declaration;
+        return type;
+    }
     if (resolved.enum_type) {
         const auto &reference = *resolved.owner_type;
         if (&base_syntax != &base_syntax.reference())
@@ -9157,6 +9422,25 @@ std::optional<HIRType> TypeChecker::infer_selector(const Expr &expression, const
             "member `" + base_syntax.value + "." + expression.value + "` cannot be used as a value",
             expression.span);
         return std::nullopt;
+    }
+    if (resolved.owner_type) {
+        const auto owner = builtin_type(
+            resolved.owner_type->declaration, resolved.owner_type->declaration->name);
+        const auto found = methods_.find(member_key(owner, expression.value));
+        if (found != methods_.end()) {
+            if (found->second.declaration->is_private
+                && module_key(found->second.file_index) != module_key(current_file_))
+                report(current_file_, "private method cannot be referenced from another module",
+                    expression.span);
+            auto type = function_type(*found->second.declaration);
+            if (!type) {
+                report(current_file_, "generic or variadic method cannot be used as a value",
+                    expression.span);
+                return std::nullopt;
+            }
+            facts_.resolved_expressions[&expression].function = found->second.declaration;
+            return type;
+        }
     }
     return infer_field(expression);
 }
@@ -9762,19 +10046,23 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
 
     const auto solved_callee = solved_expression_types_.find(&callee_syntax);
     const bool pointer_call = solved_callee != solved_expression_types_.end()
-        && resolve_alias(type_table_.records[solved_callee->second]).kind
-            == HIRType::Kind::CFunction;
+        && (resolve_alias(type_table_.records[solved_callee->second]).kind
+                == HIRType::Kind::CFunction
+            || resolve_alias(type_table_.records[solved_callee->second]).kind
+                == HIRType::Kind::Function);
     if (pointer_call || lookup_global(callee)
         || (callee.kind == Expr::Kind::Name && is_local_name(callee.value))) {
         facts_.resolved_expressions[&callee_syntax].applied_reference = nullptr;
         const auto target = infer_expression(callee_syntax);
         const auto type = target ? resolve_alias(*target) : HIRType { };
-        if (type.kind == HIRType::Kind::CFunction) {
+        if (type.kind == HIRType::Kind::CFunction || type.kind == HIRType::Kind::Function) {
             const auto count = type.arguments.size() - 1;
             std::vector<SemanticParameter> parameters;
             parameters.reserve(count);
             for (std::size_t index = 0; index < count; ++index)
                 parameters.push_back({ type_table_.records[type.arguments[index + 1].type_id()] });
+            for (auto effect : type.function_effects)
+                require_effect(type_table_.records[effect], expression.span);
             check_call_arguments(expression, arguments, parameters, type.c_variadic);
             facts_.resolved_expressions[&expression].indirect_call = true;
             return type_table_.records[type.arguments.front().type_id()];
@@ -10047,6 +10335,53 @@ std::optional<TypeChecker::HandlerSelection> TypeChecker::select_handler(
     for (auto scope = handler_scopes_.rbegin(); scope != handler_scopes_.rend(); ++scope) {
         if (!(*scope)->entry)
             continue;
+        if ((*scope)->closure) {
+            auto &context = **scope;
+            if (declaration->is_error || declaration->operations.size() != 1)
+                continue;
+            const auto &op = declaration->operations.front();
+            if (!op.generic_parameters.empty()
+                || (op.return_type && op.return_type->kind == TypeExpr::Kind::Never)
+                || (!op.parameters.empty() && op.parameters.back().variadic))
+                continue;
+            TypeSubstitution sub(
+                type_table_, symbols_.parameters.at(declaration), effect.arguments);
+            HIRType signature;
+            signature.kind = HIRType::Kind::Function;
+            signature.arguments.emplace_back(
+                type_table_.intern(sub.apply(operation_result_type(op))));
+            for (const auto &param : op.parameters)
+                signature.arguments.emplace_back(
+                    type_table_.intern(sub.apply(type_of(param.type))));
+            const auto &handler = *context.expression->handler;
+            if (handler.kind == Expr::Kind::FunctionLiteral) {
+                if (handler.function_parameters.size() != op.parameters.size())
+                    continue;
+                auto matches = [&](const auto &annotation, size_t index) {
+                    return !annotation
+                        || same_type(resolve_type_syntax(*annotation, current_file_,
+                                         symbols_.scopes.at(current_function_)),
+                            type_table_.records[signature.arguments[index].type_id()]);
+                };
+                bool valid = matches(handler.function_return_type, 0);
+                for (size_t i = 0; i < op.parameters.size(); ++i)
+                    valid &= matches(handler.function_parameters[i].type, i + 1);
+                if (!valid)
+                    continue;
+            } else {
+                auto callable = *context.entry;
+                callable.function_effects.clear();
+                if (!same_type(callable, signature))
+                    continue;
+                signature.function_effects = context.entry->function_effects;
+            }
+            auto id = type_table_.intern(effect);
+            if (context.matched && *context.matched != id)
+                report(current_file_, "ambiguous closure handler", handler.span);
+            context.matched = id;
+            context.entry = signature;
+            return HandlerSelection { };
+        }
         if (std::ranges::any_of(disabled_handlers_, [&](const auto &disabled) {
                 return disabled.first == (*scope)->checked.get()
                     && disabled.second == type_table_.intern(effect);
@@ -10092,10 +10427,10 @@ void TypeChecker::add_catch_dispatch(
         return;
 
     const auto *declaration = symbols_.effect_sources.at(effect_type.effect_declaration);
-    const auto &effect_parameters = symbols_.parameters.at(declaration);
+    const auto &function_parameters = symbols_.parameters.at(declaration);
     GenericBindings effect_bindings;
-    for (std::size_t i = 0; i < effect_parameters.size(); ++i)
-        effect_bindings.bind(effect_parameters[i], effect_type.arguments[i]);
+    for (std::size_t i = 0; i < function_parameters.size(); ++i)
+        effect_bindings.bind(function_parameters[i], effect_type.arguments[i]);
     TypeSubstitution substitution(type_table_, std::move(effect_bindings));
 
     CheckedCatchDispatch dispatch;
@@ -10187,6 +10522,10 @@ void TypeChecker::require_effect(const HIRType &effect, SourceSpan span,
                     && std::ranges::is_permutation(existing.masks, selected->masks);
             }))
             handler_checks_.push_back(*selected);
+        return;
+    }
+    if (!active_closures_.empty()) {
+        facts_.closures[active_closures_.back().first].effects.push_back(effect_id);
         return;
     }
     if (current_function_ != nullptr) {

@@ -1,0 +1,6 @@
+type Source effect { next() i32; }
+func consume(value: Source) {}
+func main() {}
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "effect"

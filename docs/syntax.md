@@ -179,6 +179,8 @@ tuple_type     ::= "()" | "(" type_expr "," [ type_expr { "," type_expr } [ "," 
 grouped_type   ::= "(" type_expr ")"
 anonymous_struct_type ::= "struct" "{" [ anonymous_field_decl { "," anonymous_field_decl } [ "," ] ] "}"
 anonymous_field_decl ::= identifier ":" type_expr
+function_type  ::= "func" "(" [ type_list ] ")" [ return_type ]
+                   [ "uses" effect_set ]
 c_function_type ::= "extern" '"C"' "func" "(" [ c_type_list ] ")" [ return_type ]
 c_type_list     ::= type_expr { "," type_expr } [ "," [ "..." ] ]
 type_arg_list  ::= generic_argument { "," generic_argument }
@@ -369,8 +371,6 @@ result_type     ::= named_type | pointer_type | slice_type | array_type | tuple_
 effect_name     ::= named_type
 effect_set      ::= "[" [ effect_item { "," effect_item } ] "]"
 effect_item     ::= effect_name | ".." identifier
-function_type   ::= "func" "(" [ type_list ] ")" [ return_type ]
-                    [ "uses" effect_set ]
 type_list       ::= type_expr { "," type_expr }
 function_type_params ::= "[" function_type_parameter { "," function_type_parameter } [ "," ] "]"
 function_type_parameter ::= type_parameter
@@ -465,8 +465,8 @@ has no written result type. Its body completion and `return` rules are defined
 in [Effect control results](semantic.md#effect-control-results).
 Its effect requirements use the same `uses` bound as other function declarations.
 
-`uses` takes effect names. The contextual
-constraint `effects` declares a row parameter. A bound expands it with
+`uses` lists contain named effect definitions. The contextual constraint
+`effects` declares a row parameter. A bound expands it with
 `..R`. Row arguments are inferred. See [Effect System](effect-system.md)
 for row meaning, omitted-bound inference and handler result inference.
 
@@ -720,6 +720,7 @@ primary          ::= int_lit
                    | contextual_struct_literal
                    | tuple_literal
                    | array_literal
+                   | function_literal
                    | resume_expr
                    | "(" expression ")"
 argument_list    ::= call_argument { "," call_argument } [ "," ]
@@ -730,6 +731,10 @@ contextual_struct_literal ::= "{" [ field_init { "," field_init } [ "," ] ] "}"
 tuple_literal    ::= "()" | "(" expression "," [ expression { "," expression } [ "," ] ] ")"
 array_literal    ::= ( array_type | inferred_array_type )
                      "{" [ expression { "," expression } [ "," ] ] "}"
+function_literal ::= "(" [ literal_parameter_list ] ")" [ ":" return_type ]
+                     [ "uses" effect_set ] "->" ( expression | block )
+literal_parameter_list ::= literal_parameter { "," literal_parameter } [ "," ]
+literal_parameter ::= [ "const" ] identifier [ ":" type_expr ]
 underlying_conversion ::= ( array_type | slice_type | tuple_type | "(" pointer_type ")" ) "(" expression ")"
 slice_conversion ::= "[" "]" [ "const" ] type_expr "(" expression "," expression ")"
 field_init       ::= identifier ":" expression
@@ -753,6 +758,28 @@ provider inward before the body runs. Install additional providers by adding
 pipeline steps. Effects propagate through ordinary calls and pipelines
 according to the enclosing `uses` row. Handler result and continuation rules
 are defined in [Effect control results](semantic.md#effect-control-results).
+
+Function literals are ordinary function values with a function type. Their
+parameter and result types may be inferred from an expected function type, or
+written explicitly. The expression body and block body forms are equivalent:
+
+```ryo
+const ascending: func (i32, i32) bool =
+    (a: i32, b: i32): bool -> a < b;
+
+const ascending: func (i32, i32) bool =
+    (a: i32, b: i32): bool -> {
+        return a < b;
+    };
+```
+
+In a handler position, a closure, ordinary named function, type-qualified
+method, or compatible built-in function such as `print` can implement a
+matching single-operation effect when that operation is an ordinary function operation.
+Control operations cannot be implemented this way. The handler context
+selects the effect and operation, while the function retains its ordinary
+function type everywhere else. Effects can be named in `uses` lists, but an
+effect name is not a value type annotation.
 
 `catch` clauses match error-operation calls or use `_` as a fallback. A single
 clause may omit the outer braces. In a braced catch expression, a comma

@@ -1,0 +1,7 @@
+type Compare[T] effect { less(a: T, b: T) bool; }
+func main() {
+    value := (a, b) -> a < b;
+}
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "function literal requires"

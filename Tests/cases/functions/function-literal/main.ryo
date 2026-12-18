@@ -1,0 +1,111 @@
+import "std/testing";
+
+func main() {}
+
+test "function literals have ordinary function types" {
+    var less: func (i32, i32) bool = (a: i32, b: i32): bool -> a < b;
+    testing.expect_eq(true, less(1, 2));
+    testing.expect_eq(false, less(2, 1));
+}
+
+func apply(f: func (i32) i32, x: i32) i32 { return f(x); }
+test "passing closures preserves private captured state" {
+    var count: i32 = 0;
+    var next = (): i32 -> { count += 1; return count; };
+    testing.expect_eq(1, next());
+    testing.expect_eq(2, next());
+    testing.expect_eq(0, count);
+    testing.expect_eq(5, apply((x) -> x + 1, 4));
+}
+
+test "inline function argument captures a local" {
+    var offset: i32 = 7;
+    testing.expect_eq(10, apply((x) -> x + offset, 3));
+}
+
+func add_with[T](base: T, x: T) T {
+    var add: func (T) T = (value) -> base + value;
+    return add(x);
+}
+
+test "generic and nested closures" {
+    testing.expect_eq(9, add_with[i32](4, 5));
+    var base: i32 = 8;
+    var outer = (x: i32): i32 -> {
+        var inner: func (i32) i32 = (y) -> base + x + y;
+        return inner(3);
+    };
+    testing.expect_eq(13, outer(2));
+}
+
+type Callback struct { invoke: func (i32) i32 }
+
+test "closures are ordinary aggregate members" {
+    var base: i32 = 5;
+    var callback = Callback{invoke: (x) -> base + x};
+    testing.expect_eq(8, callback.invoke(3));
+    var pair = (callback.invoke, (x: i32): i32 -> x * 2);
+    testing.expect_eq(9, pair[0](4));
+    testing.expect_eq(8, pair[1](4));
+}
+
+test "distinct closures capture independent values" {
+    var value: i32 = 1;
+    var read = (): i32 -> value;
+    var update = (): i32 -> { value += 2; return value; };
+    testing.expect_eq(3, update());
+    testing.expect_eq(1, read());
+    value = 9;
+    testing.expect_eq(1, read());
+}
+
+func infer_apply[T](f: func (T) T, value: T) T { return f(value); }
+func infer_result[T](f: func () T) T { return f(); }
+
+test "closure signatures participate in generic inference" {
+    testing.expect_eq(6, infer_apply((x) -> x + 1, i32(5)));
+    testing.expect_eq(8, infer_result((): i32 -> 8));
+}
+
+test "loop evaluations capture the current value" {
+    var index: i32 = 0;
+    while index < 3 {
+        var read = (): i32 -> index;
+        index += 1;
+        testing.expect_eq(index - 1, read());
+    }
+}
+
+test "capture takes a value snapshot" {
+    var value: i32 = 1;
+    var read = (): i32 -> value;
+    value = 9;
+    testing.expect_eq(1, read());
+    var change = (): i32 -> { value += 1; return value; };
+    testing.expect_eq(10, change());
+    testing.expect_eq(9, value);
+    testing.expect_eq(1, read());
+}
+
+test "aggregate captures copy values and preserve explicit pointer aliases" {
+    var values: [2]i32 = [2]i32{2, 3};
+    var pair = (i32(4), i32(5));
+    var total = (): i32 -> values[0] + pair[0];
+    values[0] = 10;
+    pair[0] = 20;
+    testing.expect_eq(6, total());
+    var pointer = &values[0];
+    var read_pointer = (): i32 -> *pointer;
+    values[0] = 11;
+    testing.expect_eq(11, read_pointer());
+}
+
+func invoke_local(f: func () i32) i32 { return infer_result(f); }
+
+test "non retaining helpers accept local closures" {
+    var value: i32 = 12;
+    var f = (): i32 -> value;
+    testing.expect_eq(12, invoke_local(f));
+    var copied = f;
+    testing.expect_eq(12, copied());
+}

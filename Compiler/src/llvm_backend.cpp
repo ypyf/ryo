@@ -606,6 +606,7 @@ LlvmBackend::FunctionABI LlvmBackend::function_abi(const MirFunction &function)
 {
     FunctionABI result;
     result.external = function.external_symbol.has_value();
+    result.closure = function.closure;
     // MIR analysis marks direct and transitive paths that need effect state.
     result.effect_context = !result.external && function.requires_effect_context;
     result.c_variadic = function.c_variadic;
@@ -646,8 +647,8 @@ LlvmBackend::FunctionABI LlvmBackend::function_abi(const MirFunction &function)
     };
     if (const auto attr = extension(result.result))
         result.attributes = result.attributes.addRetAttribute(context_, *attr);
-    unsigned index
-        = (result.has_sret ? 1 : 0) + (result.effect_context ? 5 : 0) + result.caller_metadata;
+    unsigned index = (result.has_sret ? 1 : 0) + (result.effect_context ? 5 : 0)
+        + result.caller_metadata + result.closure;
     unsigned integer_registers = result.has_sret ? 1 : 0;
     unsigned float_registers = 0;
     for (auto &parameter : result.parameters) {
@@ -813,6 +814,10 @@ Type *LlvmBackend::storage_type(TypeId id)
     case HIRType::Kind::Pointer:
     case HIRType::Kind::CFunction:
         result = PointerType::getUnqual(context_);
+        break;
+    case HIRType::Kind::Function:
+        result = StructType::get(
+            context_, { PointerType::getUnqual(context_), PointerType::getUnqual(context_) });
         break;
     case HIRType::Kind::Slice:
         // Slice's source representation is semantic. This backend chooses a
@@ -1169,12 +1174,15 @@ void LlvmBackend::declare_program_entry()
     entry_builder.CreateRet(ConstantInt::get(Type::getInt32Ty(context_), 0));
 }
 
-LlvmBackend::FunctionABI LlvmBackend::c_pointer_abi(TypeId id)
+LlvmBackend::FunctionABI LlvmBackend::indirect_call_abi(TypeId id)
 {
     const auto &type = *semantic_type(id);
     MirFunction signature;
-    signature.external_symbol = "";
-    signature.external_c_abi = true;
+    signature.closure = type.kind == HIRType::Kind::Function;
+    if (!signature.closure)
+        signature.external_symbol = "";
+    signature.external_c_abi = !signature.closure;
+    signature.requires_effect_context = signature.closure;
     signature.c_variadic = type.c_variadic;
     signature.return_type = type.arguments.front().type_id();
     for (std::size_t index = 1; index < type.arguments.size(); ++index) {
@@ -1192,8 +1200,8 @@ FunctionType *LlvmBackend::abi_signature(const FunctionABI &abi)
     std::vector<Type *> parameters;
     if (abi.has_sret)
         parameters.push_back(pointer);
-    parameters.insert(
-        parameters.end(), (abi.effect_context ? 5 : 0) + abi.caller_metadata, pointer);
+    parameters.insert(parameters.end(),
+        (abi.effect_context ? 5 : 0) + abi.caller_metadata + abi.closure, pointer);
     for (const auto &parameter : abi.parameters) {
         if (parameter.kind == ABIKind::Ignore)
             continue;
@@ -1676,6 +1684,16 @@ void LlvmBackend::bind_parameters(const MirFunction &function)
     }
     if (abi.caller_metadata)
         ++argument;
+    if (abi.closure) {
+        auto *environment = &*argument++;
+        std::vector<Type *> fields;
+        fields.reserve(function.captures.size());
+        for (auto capture : function.captures)
+            fields.push_back(slot_value_type(function.slots[capture]));
+        auto *layout = StructType::get(context_, fields);
+        for (size_t i = 0; i < function.captures.size(); ++i)
+            slots_[function.captures[i]] = builder_.CreateStructGEP(layout, environment, i);
+    }
     std::size_t parameter_index = 0;
     for (const auto slot_id : function.parameter_slots) {
         if (slot_id >= function.slots.size())
@@ -2720,23 +2738,52 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         result = builder_.CreateInsertValue(value, ConstantInt::get(usize, length), { 1 });
         break;
     }
-    case MirOpcode::FunctionAddress:
-        result = c_exports_.contains(*instruction.callee) ? c_exports_.at(*instruction.callee)
-                                                          : functions_.at(*instruction.callee);
+    case MirOpcode::FunctionAddress: {
+        if (semantic_type(instruction.type)->kind == HIRType::Kind::Function) {
+            auto *pointer = PointerType::getUnqual(context_);
+            Value *env = ConstantPointerNull::get(pointer);
+            if (!instruction.slots.empty()) {
+                std::vector<Type *> fields;
+                fields.reserve(instruction.slots.size());
+                for (auto capture : instruction.slots)
+                    fields.push_back(slot_value_type(current_mir_->slots[capture]));
+                auto *layout = StructType::get(context_, fields);
+                env = create_alloca(layout, 0, "closure.environment");
+                for (size_t i = 0; i < instruction.slots.size(); ++i) {
+                    auto *snapshot
+                        = builder_.CreateLoad(fields[i], slot_pointer(instruction.slots[i]));
+                    builder_.CreateStore(snapshot, builder_.CreateStructGEP(layout, env, i));
+                }
+            }
+            result = PoisonValue::get(storage_type(instruction.type));
+            result = builder_.CreateInsertValue(result, functions_.at(*instruction.callee), { 0 });
+            result = builder_.CreateInsertValue(result, env, { 1 });
+        } else
+            result = c_exports_.contains(*instruction.callee) ? c_exports_.at(*instruction.callee)
+                                                              : functions_.at(*instruction.callee);
         break;
+    }
     case MirOpcode::IndirectCall:
     case MirOpcode::Call: {
         const bool indirect = instruction.opcode == MirOpcode::IndirectCall;
-        const auto abi = indirect ? c_pointer_abi(value_type_ids_.at(instruction.operands.front()))
-                                  : function_abis_.at(*instruction.callee);
+        const auto abi = indirect
+            ? indirect_call_abi(value_type_ids_.at(instruction.operands.front()))
+            : function_abis_.at(*instruction.callee);
         Value *callee = indirect ? operand(0) : functions_.at(*instruction.callee);
+        Value *environment = nullptr;
+        if (abi.closure && indirect) {
+            environment = builder_.CreateExtractValue(callee, { 1 });
+            callee = builder_.CreateExtractValue(callee, { 0 });
+        }
         const std::size_t first = indirect ? 1 : 0;
         auto *pointer = PointerType::getUnqual(context_);
         std::vector<Value *> arguments;
         if (abi.effect_context) {
             auto *null_pointer = ConstantPointerNull::get(pointer);
-            arguments = { builder_.CreateLoad(pointer, effect_context_slot_), null_pointer,
-                null_pointer, null_pointer, suspension_status_ };
+            arguments = { (effect_context_slot_ ? static_cast<Value *>(builder_.CreateLoad(
+                                                      pointer, effect_context_slot_))
+                                                : null_pointer),
+                null_pointer, null_pointer, null_pointer, suspension_status_ };
             if (const auto point = current_points_.find(instruction.id);
                 point != current_points_.end()) {
                 arguments[2] = continuation_functions_.at(current_mir_->id);
@@ -2745,6 +2792,10 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         }
         if (abi.caller_metadata)
             arguments.push_back(diagnostic_metadata(instruction));
+        if (abi.closure) {
+            auto *pointer_type = PointerType::getUnqual(context_);
+            arguments.push_back(environment ? environment : ConstantPointerNull::get(pointer_type));
+        }
         AllocaInst *sret_slot = nullptr;
         if (abi.has_sret) {
             sret_slot

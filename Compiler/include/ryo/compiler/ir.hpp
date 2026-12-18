@@ -186,6 +186,7 @@ struct ResolvedHandlerSelection {
 };
 
 struct HIRExpression {
+    std::vector<DeclarationId> captures;
     NodeId id = 0;
     SourceSpan span;
     HIRExpressionKind kind = HIRExpressionKind::Read;
@@ -256,6 +257,8 @@ struct HIRStatement {
 };
 
 struct HIRFunction {
+    bool closure = false;
+    std::vector<HIRParameter> captures;
     FunctionId id = 0;
     DeclarationId declaration = 0;
     std::size_t file_index = 0;
@@ -530,6 +533,8 @@ struct MirCleanup {
 };
 
 struct MirFunction {
+    bool closure = false;
+    std::vector<SlotId> captures;
     FunctionId id = 0;
     DeclarationId declaration = 0;
     std::string name;
@@ -667,6 +672,12 @@ struct CheckedCompileTimeExpansionIteration {
 };
 
 struct CheckedExpressions {
+    struct Closure {
+        std::vector<TypeId> effects;
+        std::vector<std::string> captures;
+        std::vector<GenericParameter> parameters;
+    };
+    std::unordered_map<const Expr *, Closure> closures;
     std::unordered_map<const VarDecl *, TypeId> global_types;
     std::vector<const VarDecl *> global_initialization_order;
     std::optional<FunctionId> global_initializer;
@@ -735,6 +746,7 @@ struct CheckedCatchScope {
 };
 
 struct CheckedEffectDispatch {
+    std::shared_ptr<FuncDecl> adapter;
     const FuncDecl *function = nullptr;
     std::optional<std::size_t> function_instance;
     std::size_t file = 0;

@@ -152,11 +152,10 @@ effects, within the guarantees of the corresponding language rules.
 
 ## Scope and current callable features
 
-Ryo currently has no closure capture of local variables: function values do
-not capture lexical storage. Any future feature that captures values must
-specify how captured values and their lifetimes behave under this value model;
-indirect representation alone cannot imply a borrow, shared mutable capture,
-or lifetime extension.
+Function literals capture values and cannot escape their defining scope.
+Function value copies refer to the same closure environment. Capture snapshots,
+mutability, and lifetime restrictions are defined in
+[Function values and closures](semantic.md#function-values-and-closures).
 
 Ryo has no general implicit ownership, borrowing, reference-parameter, or
 copy-customization mechanism. Explicit pointers and slices express access to

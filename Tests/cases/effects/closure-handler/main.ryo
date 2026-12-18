@@ -1,0 +1,24 @@
+import "std/testing";
+
+type Compare[T] effect {
+    less(a: T, b: T) bool;
+}
+
+func less_than(a: i32, b: i32) bool uses [Compare[i32]] {
+    return Compare[i32].less(a, b);
+}
+
+func main() {}
+
+test "closure handler expression and block bodies" {
+    testing.expect_eq(true, less_than(1, 2)
+        |> (a: i32, b: i32): bool -> a < b);
+    testing.expect_eq(true, less_than(2, 1)
+        |> (a: i32, b: i32): bool -> {
+            return a > b;
+        });
+}
+
+test "closure handler infers operation signature from context" {
+    testing.expect_eq(true, less_than(1, 2) |> (a, b) -> a < b);
+}

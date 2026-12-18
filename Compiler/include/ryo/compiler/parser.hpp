@@ -101,6 +101,7 @@ struct TypeExpr {
     enum class Kind {
         Named,
         CFunction,
+        Function,
         Pointer,
         Slice,
         Array,
@@ -117,9 +118,16 @@ struct TypeExpr {
     std::shared_ptr<Expr> array_length;
     std::shared_ptr<Expr> queried_expression;
     std::shared_ptr<TypeExpr> queried_type;
+    std::vector<TypeExpr> function_effects;
     bool omitted_array_length = false;
     bool read_only = false;
     bool c_variadic = false;
+};
+
+struct FunctionLiteralParameter {
+    std::string name;
+    std::optional<TypeExpr> type;
+    SourceSpan span;
 };
 
 struct Expr {
@@ -144,6 +152,7 @@ struct Expr {
         Handle,
         Catch,
         Resume,
+        FunctionLiteral,
     } kind = Kind::Name;
     std::string value; // String expressions contain decoded bytes; their span retains the spelling.
     std::optional<std::string> qualifier; // Qualified structure literal type.
@@ -158,6 +167,10 @@ struct Expr {
     std::optional<TypeExpr> type_pattern;
     std::vector<std::shared_ptr<Expr>> children;
     std::vector<std::shared_ptr<Stmt>> body;
+    std::shared_ptr<Expr> function_expression_body;
+    std::vector<FunctionLiteralParameter> function_parameters;
+    std::optional<TypeExpr> function_return_type;
+    std::optional<std::vector<TypeExpr>> function_uses;
     std::shared_ptr<Expr> handler;
     std::vector<std::shared_ptr<CatchClause>> catch_clauses;
     SourceSpan span;

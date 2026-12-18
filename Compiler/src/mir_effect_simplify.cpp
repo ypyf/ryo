@@ -84,6 +84,7 @@ private:
                     if (instruction.opcode == MirOpcode::HandleBegin)
                         installations_.insert(function.id);
                     if (instruction.opcode == MirOpcode::Resume
+                        || instruction.opcode == MirOpcode::IndirectCall
                         || instruction.opcode == MirOpcode::HandleBegin)
                         control_.insert(function.id);
                     if (instruction.opcode == MirOpcode::Call) {
@@ -140,6 +141,7 @@ private:
         for (auto &block : function.blocks) {
             for (const auto &instruction : block.instructions) {
                 if (instruction.opcode == MirOpcode::Perform
+                    || instruction.opcode == MirOpcode::IndirectCall
                     || instruction.opcode == MirOpcode::HandleBegin
                     || instruction.opcode == MirOpcode::AddressOf
                     || instruction.opcode == MirOpcode::ArrayToSlice
@@ -454,6 +456,7 @@ private:
                     if (found != stack.end())
                         stack.erase(found, stack.end());
                 } else if (instruction.opcode == MirOpcode::Perform
+                    || instruction.opcode == MirOpcode::IndirectCall
                     || instruction.opcode == MirOpcode::Resume
                     || (instruction.opcode == MirOpcode::Call
                         && (!instruction.callee || !ordinary(*instruction.callee)))) {
