@@ -49,6 +49,7 @@ struct HIRType {
         Pointer,
         Slice,
         Array,
+        Composition,
         Tuple,
         Common,
         Never,
@@ -108,6 +109,7 @@ public:
     [[nodiscard]] bool is_byte_slice(TypeId id) const;
     [[nodiscard]] bool is_byte_array(TypeId id) const;
     [[nodiscard]] std::string common_type_error(TypeId id) const;
+    [[nodiscard]] std::vector<TypeId> interface_terms(TypeId id) const;
     [[nodiscard]] TypeId resolve_alias(TypeId id) const;
     [[nodiscard]] bool incomplete(TypeId id) const;
     [[nodiscard]] bool equivalent(TypeId left, TypeId right) const;

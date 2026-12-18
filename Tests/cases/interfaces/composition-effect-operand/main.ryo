@@ -1,0 +1,7 @@
+type A interface {}
+type Bad effect { use[T: A + i32](value: T); }
+test "effect constraints require interfaces" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "interface composition requires interface operands"

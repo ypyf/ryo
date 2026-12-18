@@ -1,0 +1,9 @@
+type A interface {}
+type B interface {}
+type X = A + B;
+type Data struct { field: X }
+test "invalid composition" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "interface name may only"

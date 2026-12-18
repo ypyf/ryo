@@ -105,6 +105,7 @@ struct TypeExpr {
         Pointer,
         Slice,
         Array,
+        Composition,
         Tuple,
         TypeOf,
         Never,

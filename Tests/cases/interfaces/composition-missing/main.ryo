@@ -1,0 +1,9 @@
+type A interface {}
+type B interface {}
+instance A for i32 {}
+func accept[T: A + B](x: T) {}
+test "missing B" { accept(1); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "does not satisfy"

@@ -1,0 +1,11 @@
+type A interface { a(self) i32; }
+type B interface { b(self) i32; }
+type Item struct {}
+instance A for Item { func a(self: Self) i32 { return 1; } }
+test "local composition checks each constituent" {
+    var item: A + B = Item{};
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "does not satisfy interface constraint `B`"

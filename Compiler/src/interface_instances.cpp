@@ -83,6 +83,16 @@ std::optional<bool> InterfaceInstances::equality_comparable(
         std::set<std::pair<TypeId, TypeId>> active;
         const auto satisfies
             = [&](TypeId interface, TypeId target, const auto &self) -> std::optional<bool> {
+            if (types.records[types.resolve_alias(interface)].kind == HIRType::Kind::Composition) {
+                bool deferred = false;
+                for (const auto term : types.interface_terms(interface)) {
+                    const auto result = self(term, target, self);
+                    if (result == false)
+                        return false;
+                    deferred |= !result.has_value();
+                }
+                return deferred ? std::nullopt : std::optional { true };
+            }
             const auto &subject = types.records[types.resolve_alias(target)];
             if (subject.parameter || subject.kind == HIRType::Kind::Common
                 || subject.kind == HIRType::Kind::Inference)

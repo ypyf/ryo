@@ -656,6 +656,26 @@ bool HIRTypeTable::incomplete(TypeId id) const
     return false;
 }
 
+std::vector<TypeId> HIRTypeTable::interface_terms(TypeId id) const
+{
+    std::vector<TypeId> terms;
+    std::unordered_set<TypeId> visited;
+    const auto visit = [&](TypeId current, const auto &self) -> void {
+        current = resolve_alias(current);
+        if (!visited.insert(current).second)
+            return;
+        const auto &type = records[current];
+        if (type.kind == HIRType::Kind::Composition) {
+            for (const auto &argument : type.arguments)
+                self(argument.type_id(), self);
+        } else {
+            terms.push_back(current);
+        }
+    };
+    visit(id, visit);
+    return terms;
+}
+
 bool HIRTypeTable::equivalent(TypeId left, TypeId right) const
 {
     left = resolve_alias(left);
@@ -666,6 +686,17 @@ bool HIRTypeTable::equivalent(TypeId left, TypeId right) const
         return true;
     const auto &a = records[left];
     const auto &b = records[right];
+    if (a.kind == HIRType::Kind::Composition || b.kind == HIRType::Kind::Composition) {
+        const auto lhs = interface_terms(left);
+        const auto rhs = interface_terms(right);
+        const auto includes = [&](const auto &first, const auto &second) {
+            return std::ranges::all_of(second, [&](TypeId term) {
+                return std::ranges::any_of(
+                    first, [&](TypeId candidate) { return equivalent(candidate, term); });
+            });
+        };
+        return includes(lhs, rhs) && includes(rhs, lhs);
+    }
     if (a.kind == HIRType::Kind::Inference || b.kind == HIRType::Kind::Inference)
         return false;
     if (a.kind != b.kind || a.read_only != b.read_only || a.c_variadic != b.c_variadic
@@ -700,6 +731,15 @@ std::string HIRTypeTable::display(TypeId id) const
             result += display(argument.type_id());
         }
         return result + ")";
+    }
+    case HIRType::Kind::Composition: {
+        std::string result;
+        for (const auto &term : type.arguments) {
+            if (!result.empty())
+                result += " + ";
+            result += display(term.type_id());
+        }
+        return result;
     }
     case HIRType::Kind::Tuple: {
         std::string result = "(";

@@ -384,7 +384,7 @@ private:
                         return false;
                     std::optional<TypeExpr> constraint;
                     if (consume(":")) {
-                        auto parsed = parse_type();
+                        auto parsed = parse_constraint();
                         if (!parsed)
                             return false;
                         constraint = std::move(*parsed);
@@ -498,7 +498,7 @@ private:
                 effect.parameters.push_back(std::move(*parameter));
                 std::optional<TypeExpr> constraint;
                 if (consume(":")) {
-                    constraint = parse_type();
+                    constraint = parse_constraint();
                     if (!constraint)
                         return std::nullopt;
                 }
@@ -529,7 +529,7 @@ private:
                         return std::nullopt;
                     std::optional<TypeExpr> constraint;
                     if (consume(":")) {
-                        constraint = parse_type();
+                        constraint = parse_constraint();
                         if (!constraint)
                             return std::nullopt;
                     }
@@ -613,7 +613,7 @@ private:
                 }
                 std::optional<TypeExpr> constraint;
                 if (consume(":")) {
-                    auto parsed_constraint = parse_type();
+                    auto parsed_constraint = parse_constraint();
                     if (!parsed_constraint.has_value()) {
                         return std::nullopt;
                     }
@@ -745,7 +745,7 @@ private:
                                 return std::nullopt;
                             std::optional<TypeExpr> constraint;
                             if (consume(":")) {
-                                constraint = parse_type();
+                                constraint = parse_constraint();
                                 if (!constraint)
                                     return std::nullopt;
                             }
@@ -851,7 +851,8 @@ private:
         } else {
             declaration.kind = TypeDecl::Kind::NewType;
         }
-        auto underlying = parse_type();
+        auto underlying
+            = declaration.kind == TypeDecl::Kind::Alias ? parse_constraint() : parse_type();
         if (!underlying.has_value() || !expect(";")) {
             return std::nullopt;
         }
@@ -893,7 +894,7 @@ private:
                     return std::nullopt;
                 std::optional<TypeExpr> constraint;
                 if (consume(":")) {
-                    auto parsed_constraint = parse_type();
+                    auto parsed_constraint = parse_constraint();
                     if (!parsed_constraint.has_value())
                         return std::nullopt;
                     constraint = std::move(*parsed_constraint);
@@ -1010,7 +1011,7 @@ private:
         if (!expect(":"))
             return std::nullopt;
         const bool variadic = consume("...");
-        auto type = parse_type();
+        auto type = parse_constraint();
         if (!type.has_value()) {
             return std::nullopt;
         }
@@ -1052,6 +1053,28 @@ private:
         }
         type.span = span_from(start);
         return type;
+    }
+
+    std::optional<TypeExpr> parse_constraint(bool allow_omitted_length = false)
+    {
+        const auto start = current();
+        auto term = parse_type(allow_omitted_length);
+        if (!term || !at("+"))
+            return term;
+        TypeExpr composition;
+        composition.kind = TypeExpr::Kind::Composition;
+        while (term) {
+            GenericArgumentSyntax argument;
+            argument.span = term->span;
+            argument.type = std::make_shared<TypeExpr>(std::move(*term));
+            composition.generic_arguments.emplace_back(std::move(argument));
+            if (!consume("+")) {
+                composition.span = span_from(start);
+                return composition;
+            }
+            term = parse_type();
+        }
+        return std::nullopt;
     }
 
     std::optional<TypeExpr> parse_type(bool allow_omitted_length = false, bool type_pattern = false)
@@ -1354,7 +1377,7 @@ private:
                 declaration.generic_parameter_packs.push_back(variadic_parameter);
                 std::optional<TypeExpr> constraint;
                 if (consume(":")) {
-                    constraint = parse_type();
+                    constraint = parse_constraint();
                     if (!constraint)
                         return std::nullopt;
                 }
@@ -1372,7 +1395,7 @@ private:
                 return std::nullopt;
         }
         if (consume(":")) {
-            auto type = parse_type(true);
+            auto type = parse_constraint(true);
             if (!type)
                 return std::nullopt;
             declaration.declared_type = std::move(*type);
