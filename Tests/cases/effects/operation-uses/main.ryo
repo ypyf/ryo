@@ -1,0 +1,9 @@
+type Log effect { log(); }
+type Example effect {
+    write() uses [Log];
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "main.ryo:3:13: effect operation declarations cannot specify `uses`. Declare it on the handler implementation"
+// DIAGNOSTIC-COUNT: 1

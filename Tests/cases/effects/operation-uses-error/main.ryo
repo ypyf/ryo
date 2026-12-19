@@ -1,0 +1,9 @@
+type Log effect { log(); }
+type Example error {
+    raise() uses [Log];
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "main.ryo:3:13: error operation declarations cannot specify `uses`"
+// DIAGNOSTIC-COUNT: 1

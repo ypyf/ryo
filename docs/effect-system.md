@@ -24,6 +24,13 @@ resolved to the nearest active handler. An effect operation without a result
 returns `()`. A `noreturn` operation has result type `Never` and cannot be
 resumed.
 
+An effect operation declares the capability and signature only. It does not
+carry a `uses` bound. Each `func` or `control` implementation supplies its own
+additional requirements, since handlers may fail or perform different effects.
+For example, a buffer writer may add `Failure[BufferError]`, while a console
+writer may add no failure effect. This keeps the effect interface independent
+of handler-specific failure behavior.
+
 ## Effect rows
 
 Write `Γ ⊢ e : A ! R` for an expression returning `A` and requiring the effects

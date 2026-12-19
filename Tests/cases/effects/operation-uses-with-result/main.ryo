@@ -1,0 +1,9 @@
+type Log effect { log(); }
+type Example effect {
+    read() i32 uses [Log];
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "main.ryo:3:16: effect operation declarations cannot specify `uses`. Declare it on the handler implementation"
+// DIAGNOSTIC-COUNT: 1

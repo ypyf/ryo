@@ -559,7 +559,7 @@ private:
             if (!expect(")"))
                 return std::nullopt;
             normalize_parameter_pack(operation);
-            if (!effect.is_error && !at(";") && !at("}")) {
+            if (!effect.is_error && !at(";") && !at("}") && !at("uses")) {
                 const auto result_start = current();
                 if (consume("noreturn")) {
                     TypeExpr result;
@@ -577,6 +577,12 @@ private:
                 never.kind = TypeExpr::Kind::Never;
                 never.span = span_from(member_start);
                 operation.return_type = std::move(never);
+            }
+            if (at("uses")) {
+                report(effect.is_error ? "error operation declarations cannot specify `uses`"
+                                       : "effect operation declarations cannot specify `uses`. "
+                                         "Declare it on the handler implementation");
+                return std::nullopt;
             }
             if (!expect(";"))
                 return std::nullopt;
