@@ -1,0 +1,127 @@
+import "std/ffi";
+import { Failure } from "std/effects";
+
+type FILE unknown;
+
+private extern "C" func fopen(path: *const ffi.c_char, mode: *const ffi.c_char) *FILE;
+private extern "C" func fclose(stream: *FILE) ffi.c_int;
+private extern "C" func ftell(stream: *FILE) ffi.c_long;
+private extern "C" func fseek(stream: *FILE, offset: ffi.c_long, origin: ffi.c_int) ffi.c_int;
+private extern "C" func fread(buffer: *ffi.c_void, size: ffi.c_size_t, count: ffi.c_size_t, stream: *FILE) ffi.c_size_t;
+private extern "C" func fwrite(buffer: *const ffi.c_void, size: ffi.c_size_t, count: ffi.c_size_t, stream: *FILE) ffi.c_size_t;
+private extern "C" func fflush(stream: *FILE) ffi.c_int;
+private extern "C" func feof(stream: *FILE) ffi.c_int;
+private extern "C" func ferror(stream: *FILE) ffi.c_int;
+private extern "C" func clearerr(stream: *FILE);
+private extern "C" func ryo_last_os_error() ffi.c_int;
+
+type IOError enum {
+    OSError(i32),
+    Closed,
+    NotReadable,
+    NotWritable,
+}
+
+type FileMode enum {
+    Read,
+    Write,
+    Append,
+    ReadWrite,
+}
+
+type File struct {
+    handle: *FILE,
+    readable: bool,
+    writable: bool,
+}
+
+func File.open(path: []const u8, mode: FileMode) Self uses [Failure[IOError]] {
+    mode_text := c"rb";
+    readable := true;
+    writable := false;
+    switch mode {
+    case FileMode.Read:
+    case FileMode.Write:
+        mode_text = c"wb";
+        readable = false;
+        writable = true;
+    case FileMode.Append:
+        mode_text = c"ab";
+        readable = false;
+        writable = true;
+    case FileMode.ReadWrite:
+        mode_text = c"w+b";
+        readable = true;
+        writable = true;
+    }
+    handle := fopen(ptr_cast[*const ffi.c_char](path.ptr), mode_text);
+    if handle == nil {
+        Failure[IOError].raise(IOError.OSError(ryo_last_os_error()));
+    }
+    return File{handle: handle, readable: readable, writable: writable};
+}
+
+func File.close(self: *Self) uses [Failure[IOError]] {
+    handle := self.handle;
+    self.handle = nil;
+
+    if handle == nil {
+        return;
+    }
+
+    if fclose(handle) != 0 {
+        Failure[IOError].raise(IOError.OSError(ryo_last_os_error()));
+    }
+    self.readable = false;
+    self.writable = false;
+}
+
+func File.flush(self: *Self) uses [Failure[IOError]] {
+    if self.handle == nil {
+        Failure[IOError].raise(IOError.Closed);
+    }
+    if !self.writable {
+        Failure[IOError].raise(IOError.NotWritable);
+    }
+    if fflush(self.handle) != 0 {
+        Failure[IOError].raise(IOError.OSError(ryo_last_os_error()));
+    }
+}
+
+effect Reader for File {
+    func read(self: Self, buffer: []u8) usize uses [Failure[IOError]] {
+        if self.handle == nil {
+            Failure[IOError].raise(IOError.Closed);
+        }
+        if !self.readable {
+            Failure[IOError].raise(IOError.NotReadable);
+        }
+        n := fread(buffer.ptr, 1, buffer.len, self.handle);
+        if n < buffer.len {
+            if ferror(self.handle) != 0 {
+                Failure[IOError].raise(IOError.OSError(ryo_last_os_error()));
+            }
+        }
+        return n;
+    }
+}
+
+effect Writer for File {
+    func write_all(self: Self, bytes: []const u8) uses [Failure[IOError]] {
+        if self.handle == nil {
+            Failure[IOError].raise(IOError.Closed);
+        }
+        if !self.writable {
+            Failure[IOError].raise(IOError.NotWritable);
+        }
+        var offset: usize = 0;
+        while offset < bytes.len {
+            remaining := bytes[offset..];
+            n := fwrite(remaining.ptr, 1, remaining.len, self.handle);
+            if n == 0 {
+                Failure[IOError].raise(IOError.OSError(ryo_last_os_error()));
+            }
+            offset += n;
+        }
+    }
+}

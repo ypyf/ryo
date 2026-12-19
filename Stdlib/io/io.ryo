@@ -1,6 +1,10 @@
 import "std/mem";
 import { Failure } from "std/effects";
 
+type Reader effect {
+    read(buffer: []u8) usize;
+}
+
 type Writer effect {
     write_all(bytes: []const u8);
 }
