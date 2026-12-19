@@ -1,3 +1,4 @@
+#include <ryo/compiler/limits.hpp>
 #include <ryo/compiler/llvm_backend.hpp>
 
 #include <llvm/ADT/APFloat.h>
@@ -17,7 +18,7 @@ using namespace llvm;
 
 namespace {
 
-constexpr std::uint64_t print_buffer_capacity = 4096;
+constexpr auto print_buffer_capacity = limits::llvm_print_buffer_capacity;
 
 }
 

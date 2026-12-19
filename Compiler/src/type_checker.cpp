@@ -6,6 +6,7 @@
 #include <ryo/compiler/primitives.hpp>
 #include <ryo/compiler/type_checker.hpp>
 
+#include <ryo/compiler/limits.hpp>
 #include <ryo/compiler/type_solver.hpp>
 
 #include <algorithm>
@@ -4564,8 +4565,11 @@ std::size_t TypeChecker::function_instance(const FuncDecl &function, std::size_t
     for (std::size_t i = 0; i < function_instances_.size(); ++i)
         if (function_instances_[i].function == &function && function_instances_[i].arity == arity)
             return i;
-    if (function_instances_.size() >= 4096) {
-        report(current_file_, "generic instance count limit (4096) exceeded", active_span_);
+    if (function_instances_.size() >= limits::maximum_generic_instances) {
+        report(current_file_,
+            std::format(
+                "generic instance count limit ({}) exceeded", limits::maximum_generic_instances),
+            active_span_);
         return 0;
     }
     CheckedFunctionInstance instance;

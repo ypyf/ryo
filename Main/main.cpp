@@ -1,12 +1,11 @@
 #include <ryo/compiler/driver.hpp>
+#include <ryo/compiler/limits.hpp>
 
 #include <llvm/Support/Program.h>
 
-#include <algorithm>
 #include <charconv>
 #include <cstdlib>
 #include <filesystem>
-#include <iomanip>
 #include <iostream>
 #include <optional>
 #include <string>
@@ -66,10 +65,18 @@ void print_help(std::ostream &output)
               "  -l <name>              Link a native library (repeatable)\n"
               "  --framework=<name>     Link a macOS framework (repeatable)\n"
               "  --opt-level=<0|1|2|3> LLVM optimization level (default 3)\n"
-              "  --const-depth=<N>     Compile-time evaluation depth (default 512)\n"
-              "  --const-work=<N>      Compile-time computation budget (default 1000000)\n"
-              "  --const-instances=<N> Compile-time instance limit (default 4096)\n"
-              "  --const-memory=<N>    Compile-time value budget in bytes (default 67108864)\n"
+              "  --const-depth=<N>     Compile-time evaluation depth (default "
+           << ryo::compiler::limits::default_constant_evaluation_depth
+           << ")\n"
+              "  --const-work=<N>      Compile-time computation budget (default "
+           << ryo::compiler::limits::default_constant_evaluation_work
+           << ")\n"
+              "  --const-instances=<N> Compile-time instance limit (default "
+           << ryo::compiler::limits::default_constant_evaluation_instances
+           << ")\n"
+              "  --const-memory=<N>    Compile-time value budget in bytes (default "
+           << ryo::compiler::limits::default_constant_evaluation_memory
+           << ")\n"
               "  -check-unsafe          Prove pointer operations statically\n"
               "  --emit-hir             Dump Typed HIR after type checking\n"
               "  --emit-mir=<STAGE>[,<STAGE>...]\n"

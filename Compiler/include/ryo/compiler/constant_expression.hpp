@@ -8,16 +8,17 @@
 #include <vector>
 
 #include <ryo/compiler/compile_time_value.hpp>
+#include <ryo/compiler/limits.hpp>
 #include <ryo/compiler/scalar_operator.hpp>
 #include <ryo/compiler/source_location.hpp>
 
 namespace ryo::compiler {
 
 struct ConstantEvaluationLimits {
-    std::size_t depth = 512;
-    std::size_t work = 1000000;
-    std::size_t instances = 4096;
-    std::size_t memory = 64 * 1024 * 1024;
+    std::size_t depth = limits::default_constant_evaluation_depth;
+    std::size_t work = limits::default_constant_evaluation_work;
+    std::size_t instances = limits::default_constant_evaluation_instances;
+    std::size_t memory = limits::default_constant_evaluation_memory;
 };
 
 struct ConstantIntegerType {

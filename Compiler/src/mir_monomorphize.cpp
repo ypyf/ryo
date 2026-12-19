@@ -1,4 +1,5 @@
 #include <ryo/compiler/ir.hpp>
+#include <ryo/compiler/limits.hpp>
 
 #include <algorithm>
 #include <cassert>
@@ -18,7 +19,7 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
     std::unordered_map<std::string, FunctionId> instances;
     std::unordered_map<FunctionId, std::vector<std::string>> instantiation_chains;
     constexpr std::size_t maximum_instantiation_depth = 64;
-    constexpr std::size_t maximum_instances = 4096;
+    constexpr auto maximum_instances = limits::maximum_generic_instances;
     FunctionId next_function = 0;
     for (const auto &function : templates) {
         next_function = std::max(next_function, function.id + 1);
@@ -113,7 +114,7 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
         if (chain.size() > maximum_instantiation_depth || instances.size() >= maximum_instances) {
             std::string message = chain.size() > maximum_instantiation_depth
                 ? "generic instantiation depth limit (64) exceeded: "
-                : "generic instance count limit (4096) exceeded: ";
+                : std::format("generic instance count limit ({}) exceeded: ", maximum_instances);
             for (std::size_t i = 0; i < chain.size(); ++i) {
                 if (i != 0)
                     message += " -> ";
