@@ -1,0 +1,17 @@
+import "std/testing";
+
+type Observe[T] effect { put(value: T); }
+type Sink[T] struct {}
+
+effect Observe[T] for Sink[T] {
+    func put(self: Sink[T], value: T) {}
+}
+
+func combine[A, B](left: A, right: B) {
+    Observe.put(left + right);
+}
+
+test "common result types flow through inferred generic effect bounds" {
+    combine(i8(2), i16(3)) |> Sink[i16]{};
+    testing.expect(true);
+}

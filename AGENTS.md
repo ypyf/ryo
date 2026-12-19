@@ -34,6 +34,13 @@
 - Give each semantic result a single authoritative owner and share it across consumers.
 - Do not let later phases repair invalid earlier representations.
 
+### Constraint extensibility
+
+- Adding a constraint kind should normally require only its legal payload, substitution rules, and evaluation semantics. Use one shared constraint representation and make required operands mandatory in each payload.
+- Type checking and generic instantiation must share substitution, normalization, and evaluation. Preserve unresolved dependencies on deferral and the cause of failure on rejection.
+- Keep phase-specific changes local to new behavior, such as generating a constraint from source syntax or using it to infer a binding. HIR lowering carries checked constraints without evaluating them.
+- During review, check whether a new constraint requires parallel case distinctions in the solver, type checker, HIR lowering, or instantiation. Move repeated semantic rules into the shared constraint implementation.
+
 ## LLVM IR
 
 - Follow the project's configured LLVM version and APIs.

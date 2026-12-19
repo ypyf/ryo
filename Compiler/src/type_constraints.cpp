@@ -6,28 +6,37 @@
 namespace ryo::compiler {
 
 namespace {
-enum class Decision { Yes, No, Pending };
-Decision decide(bool value) { return value ? Decision::Yes : Decision::No; }
-Decision check_type(const Constraint &constraint, HIRTypeTable &types)
+
+void collect(Deferred &pending, const TypeProperties &info)
 {
-    const auto &payload = constraint.payload;
-    const auto left = constraint.left_type();
-    const auto open = [&](TypeId id) {
-        const auto &type = types.records[types.resolve_alias(id)];
-        return type.parameter || type.kind == HIRType::Kind::Inference
-            || type.kind == HIRType::Kind::Common;
-    };
-    const auto equal = [&](TypeId x, TypeId y, const auto &self) -> Decision {
+    pending.inference |= info.inference;
+    pending.rigid |= info.rigid;
+    pending.pending_common |= info.pending_common;
+}
+
+bool open_type(const HIRType &type)
+{
+    return type.parameter || type.kind == HIRType::Kind::Inference
+        || type.kind == HIRType::Kind::Common;
+}
+
+ConstraintResult check_binary(const BinaryTypeConstraint &constraint, HIRTypeTable &types)
+{
+    const auto [kind, left, right] = constraint;
+    const auto reason = kind == BinaryTypeConstraint::Kind::Convertible
+        ? ConstraintFailure::NotConvertible
+        : ConstraintFailure::TypeMismatch;
+    const auto equal = [&](TypeId x, TypeId y, const auto &self) -> ConstraintResult {
         x = types.resolve_alias(x);
         y = types.resolve_alias(y);
         const auto &a = types.records[x];
         const auto &b = types.records[y];
         if (x == y || a.kind == HIRType::Kind::Never || b.kind == HIRType::Kind::Never)
-            return Decision::Yes;
-        if (open(x) || open(y))
-            return Decision::Pending;
+            return { Satisfied { } };
+        if (open_type(a) || open_type(b))
+            return { Deferred { } };
         if (!compatible_shape(a, b))
-            return Decision::No;
+            return { Unsatisfied { reason } };
         bool pending = false;
         const auto constant = [&](const ConstantExpression &a, const ConstantExpression &b) {
             if (a == b)
@@ -39,63 +48,60 @@ Decision check_type(const Constraint &constraint, HIRTypeTable &types)
             return false;
         };
         if (a.array_length && b.array_length && !constant(*a.array_length, *b.array_length))
-            return Decision::No;
+            return { Unsatisfied { reason } };
         for (std::size_t i = 0; i < a.arguments.size(); ++i) {
             const auto &aarg = a.arguments[i];
             const auto &barg = b.arguments[i];
             if (aarg.is_type() != barg.is_type())
-                return Decision::No;
+                return { Unsatisfied { reason } };
             if (aarg.is_type()) {
                 const auto result = self(aarg.type_id(), barg.type_id(), self);
-                if (result == Decision::No)
-                    return Decision::No;
-                pending |= result == Decision::Pending;
+                if (result.failure())
+                    return { Unsatisfied { reason } };
+                pending |= result.deferred() != nullptr;
             } else if (!constant(aarg.constant(), barg.constant()))
-                return Decision::No;
+                return { Unsatisfied { reason } };
         }
-        return pending ? Decision::Pending : Decision::Yes;
+        return pending ? ConstraintResult { Deferred { } } : ConstraintResult { Satisfied { } };
     };
-    const auto id = types.resolve_alias(left);
+    if (kind == BinaryTypeConstraint::Kind::Equal)
+        return equal(left, right, equal);
+    const auto &type = types.records[types.resolve_alias(left)];
+    const auto &target = types.records[types.resolve_alias(right)];
+    if (type.kind == HIRType::Kind::Never || types.implicitly_convertible(left, right))
+        return { Satisfied { } };
+    if (open_type(type) || open_type(target))
+        return { Deferred { } };
+    if (target.kind == HIRType::Kind::Never)
+        return { Unsatisfied { reason } };
+    if (type.kind == target.kind
+        && (type.kind == HIRType::Kind::Pointer || type.kind == HIRType::Kind::Slice)
+        && (!type.read_only || target.read_only))
+        return equal(type.arguments.front().type_id(), target.arguments.front().type_id(), equal);
+    if (type.kind == HIRType::Kind::Pointer && target.kind == HIRType::Kind::Slice
+        && (!type.read_only || target.read_only)) {
+        const auto &pointee = types.records[types.resolve_alias(type.arguments.front().type_id())];
+        if (pointee.kind == HIRType::Kind::Array)
+            return equal(
+                pointee.arguments.front().type_id(), target.arguments.front().type_id(), equal);
+    }
+    return equal(left, right, equal);
+}
+
+ConstraintResult check_unary(const UnaryTypeConstraint &constraint, const HIRTypeTable &types)
+{
+    const auto id = types.resolve_alias(constraint.subject);
     const auto &type = types.records[id];
     if (type.kind == HIRType::Kind::Never)
-        return Decision::Yes;
-    if (auto b = std::get_if<BinaryTypeConstraint>(&payload)) {
-        const auto right = b->right;
-        using Kind = BinaryTypeConstraint::Kind;
-        switch (b->kind) {
-        case Kind::EqualityComparable:
-            std::unreachable();
-        case Kind::Equal:
-            return equal(left, right, equal);
-        case Kind::Convertible: {
-            if (types.implicitly_convertible(left, right))
-                return Decision::Yes;
-            if (open(left) || open(right))
-                return Decision::Pending;
-            const auto &target = types.records[types.resolve_alias(right)];
-            if (target.kind == HIRType::Kind::Never)
-                return Decision::No;
-            if (type.kind == target.kind
-                && (type.kind == HIRType::Kind::Pointer || type.kind == HIRType::Kind::Slice)
-                && (!type.read_only || target.read_only))
-                return equal(
-                    type.arguments.front().type_id(), target.arguments.front().type_id(), equal);
-            if (type.kind == HIRType::Kind::Pointer && target.kind == HIRType::Kind::Slice
-                && (!type.read_only || target.read_only)) {
-                const auto &pointee
-                    = types.records[types.resolve_alias(type.arguments.front().type_id())];
-                if (pointee.kind == HIRType::Kind::Array)
-                    return equal(pointee.arguments.front().type_id(),
-                        target.arguments.front().type_id(), equal);
-            }
-            return equal(left, right, equal);
-        }
-        }
-    }
+        return { Satisfied { } };
+    if (open_type(type))
+        return { Deferred { } };
+    const auto decide = [](bool ok) {
+        return ok ? ConstraintResult { Satisfied { } }
+                  : ConstraintResult { Unsatisfied { ConstraintFailure::TypeMismatch } };
+    };
     using Kind = UnaryTypeConstraint::Kind;
-    if (open(id))
-        return Decision::Pending;
-    switch (std::get<UnaryTypeConstraint>(payload).kind) {
+    switch (constraint.kind) {
     case Kind::Numeric:
         return decide(types.integer_type(id).has_value() || types.float_type(id).has_value());
     case Kind::Floating:
@@ -108,10 +114,67 @@ Decision check_type(const Constraint &constraint, HIRTypeTable &types)
         return decide(type.kind == HIRType::Kind::Pointer || type.kind == HIRType::Kind::CFunction
             || type.kind == HIRType::Kind::Function || type.kind == HIRType::Kind::Slice);
     }
-    return Decision::No;
+    std::unreachable();
 }
 
-Decision check_constant(const Constraint &constraint, const HIRTypeTable &types)
+ConstraintResult evidence_result(const InterfaceEvidence &evidence, ConstraintFailure reason)
+{
+    if (std::holds_alternative<DeferredEvidence>(evidence))
+        return { Deferred { } };
+    if (const auto *missing = std::get_if<MissingEvidence>(&evidence)) {
+        if (missing->failed_common)
+            return { Unsatisfied { ConstraintFailure::NoCommonType, missing->failed_common } };
+        return { Unsatisfied { reason } };
+    }
+    return { Satisfied { } };
+}
+}
+
+ConstraintResult ConstraintEvaluator::evaluate(const Constraint &constraint)
+{
+    const auto &payload = constraint.payload;
+    const auto check
+        = [&](std::initializer_list<TypeId> operands, const auto &evaluate) -> ConstraintResult {
+        for (auto id : operands)
+            if (const auto *failure = std::get_if<FailedType>(&analysis_.inspect(id).computation))
+                return { Unsatisfied { ConstraintFailure::NoCommonType, failure->cause } };
+        auto result = evaluate();
+        if (auto *pending = std::get_if<Deferred>(&result.state)) {
+            for (auto id : operands) {
+                const auto &info = analysis_.inspect(id);
+                if (info.dependent && (pending->types.empty() || pending->types.front() != id)) {
+                    pending->types.push_back(id);
+                    collect(*pending, info);
+                }
+            }
+            if (pending->types.empty() && !instances_)
+                pending->types = operands;
+        }
+        return result;
+    };
+    if (const auto *bound = std::get_if<Implements>(&payload))
+        return check({ bound->subject, bound->interface }, [&] {
+            if (!instances_)
+                return ConstraintResult { Deferred { } };
+            return evidence_result(
+                instances_->resolve(types_, *bound, context_), ConstraintFailure::MissingInstance);
+        });
+    if (const auto *unary = std::get_if<UnaryTypeConstraint>(&payload))
+        return check({ unary->subject }, [&] { return check_unary(*unary, types_); });
+    if (const auto *binary = std::get_if<BinaryTypeConstraint>(&payload))
+        return check({ binary->left, binary->right }, [&] {
+            if (binary->kind != BinaryTypeConstraint::Kind::EqualityComparable)
+                return check_binary(*binary, types_);
+            static const InterfaceInstances empty;
+            return evidence_result((instances_ ? *instances_ : empty)
+                                       .resolve_equality(types_, binary->left, binary->right),
+                ConstraintFailure::NotComparable);
+        });
+    return evaluate_constant(types_, constraint);
+}
+
+ConstraintResult ConstraintEvaluator::evaluate_constant(
+    const HIRTypeTable &types, const Constraint &constraint)
 {
     const auto &payload = constraint.payload;
     const auto *binary = std::get_if<BinaryConstantConstraint>(&payload);
@@ -121,43 +184,67 @@ Decision check_constant(const Constraint &constraint, const HIRTypeTable &types)
                               : std::get<Representable>(payload).value;
     const auto *right = binary ? &binary->right : nullptr;
     using Kind = UnaryConstantConstraint::Kind;
+
+    const auto *representable = std::get_if<Representable>(&payload);
+    const auto reason
+        = representable ? ConstraintFailure::NotRepresentable : ConstraintFailure::InvalidConstant;
+    const auto decide = [&](bool ok) {
+        return ok ? ConstraintResult { Satisfied { } }
+                  : ConstraintResult { Unsatisfied { reason } };
+    };
+    const auto defer = [&]() -> ConstraintResult {
+        Deferred pending;
+        TypeAnalysis analysis(types);
+        for (const auto *value : { &left, right })
+            if (value && value->dependent()) {
+                pending.constants.push_back(*value);
+                collect(pending, analysis.inspect(*value));
+            }
+        if (representable && representable->type < types.records.size()) {
+            const auto &info = analysis.inspect(representable->type);
+            if (info.dependent || std::holds_alternative<FailedType>(info.computation)) {
+                pending.types.push_back(representable->type);
+                collect(pending, info);
+            }
+        }
+        return { std::move(pending) };
+    };
     if (left.dependent() || (right && right->dependent()))
-        return Decision::Pending;
-    if (constraint.is(Kind::Defined) && left.kind == ConstantExpression::Kind::Aggregate) {
+        return defer();
+    if (unary && unary->kind == Kind::Defined && left.kind == ConstantExpression::Kind::Aggregate) {
         const auto complete = [](const ConstantExpression &value, const auto &self) -> bool {
             if (value.kind != ConstantExpression::Kind::Aggregate)
-                return evaluate(value).has_value();
+                return ryo::compiler::evaluate(value).has_value();
             return std::ranges::all_of(value.elements,
                 [&](const auto &element) { return element && self(*element, self); });
         };
         return decide(complete(left, complete));
     }
-    const auto value = evaluate(left);
+    const auto value = ryo::compiler::evaluate(left);
     if (!value)
-        return Decision::No;
-    if (constraint.is(Kind::Defined))
-        return Decision::Yes;
-    if (constraint.is(Kind::Boolean))
+        return { Unsatisfied { reason } };
+    if (unary && unary->kind == Kind::Defined)
+        return { Satisfied { } };
+    if (unary && unary->kind == Kind::Boolean)
         return decide(std::holds_alternative<bool>(*value));
     if (binary) {
-        const auto other = evaluate(*right);
+        const auto other = ryo::compiler::evaluate(*right);
         if (!other)
-            return Decision::No;
+            return { Unsatisfied { reason } };
         return decide(binary->kind == BinaryConstantConstraint::Kind::Equal ? value == other
                                                                             : value != other);
     }
     const auto *integer = std::get_if<BigInt>(&*value);
-    const auto type = std::get<Representable>(payload).type;
+    const auto type = representable->type;
     if (type >= types.records.size())
-        return Decision::No;
+        return { Unsatisfied { reason } };
     const auto &target = types.records[types.resolve_alias(type)];
-    if (target.parameter || target.kind == HIRType::Kind::Inference
-        || target.kind == HIRType::Kind::Common)
-        return Decision::Pending;
+    if (open_type(target))
+        return defer();
     if (types.is_byte_array(type) && std::holds_alternative<std::string>(*value)) {
         const auto length = concrete_integer(*target.array_length);
         if (!length && target.array_length->dependent())
-            return Decision::Pending;
+            return defer();
         return decide(length && length->to_uint64() == std::get<std::string>(*value).size());
     }
     if (types.is_byte_slice(type))
@@ -167,128 +254,18 @@ Decision check_constant(const Constraint &constraint, const HIRTypeTable &types)
             return decide(BigFloat::integer_is_exactly_representable(*integer, *bits));
         if (const auto *f = std::get_if<BigFloat>(&*value))
             return decide(!f->rounded(*bits).infinite());
-        return Decision::No;
+        return { Unsatisfied { reason } };
     }
     if (!integer)
-        return Decision::No;
+        return { Unsatisfied { reason } };
     const auto &layout = types.records[types.resolve_alias(type)].layout;
     if (!layout || !layout->scalar_signed)
-        return Decision::No;
+        return { Unsatisfied { reason } };
     const auto bits = layout->pointer_sized ? 64U : layout->scalar_bits.value_or(0);
     return decide(
         *layout->scalar_signed ? integer->fits_signed(bits) : integer->fits_unsigned(bits));
 }
 
-Decision evidence_result(const InterfaceEvidence &evidence)
-{
-    if (std::holds_alternative<DeferredEvidence>(evidence))
-        return Decision::Pending;
-    return std::holds_alternative<MissingEvidence>(evidence) ? Decision::No : Decision::Yes;
-}
-}
-ConstraintResult ConstraintEvaluator::evaluate(const Constraint &constraint)
-{
-    Deferred dependencies;
-    std::optional<TypeId> failed;
-    const auto inspect = [&](TypeId id) {
-        const auto &info = analysis_.inspect(id);
-        if (const auto *failure = std::get_if<FailedType>(&info.computation); failure && !failed)
-            failed = failure->cause;
-        if (info.dependent) {
-            dependencies.types.push_back(id);
-            dependencies.inference |= info.inference;
-            dependencies.rigid |= info.rigid;
-            dependencies.pending_common |= info.pending_common;
-        }
-    };
-    const auto &payload = constraint.payload;
-    const auto *bound = std::get_if<Implements>(&payload);
-    const bool type = std::holds_alternative<UnaryTypeConstraint>(payload)
-        || std::holds_alternative<BinaryTypeConstraint>(payload);
-    if (bound) {
-        inspect(bound->subject);
-        inspect(bound->interface);
-    } else if (type) {
-        inspect(constraint.left_type());
-        if (auto right = constraint.right_type())
-            inspect(*right);
-    }
-    if (failed)
-        return { Unsatisfied { ConstraintFailure::NoCommonType, failed } };
-    auto reason = ConstraintFailure::TypeMismatch;
-    Decision decision;
-    if (bound) {
-        reason = ConstraintFailure::MissingInstance;
-        decision = instances_ ? evidence_result(instances_->resolve(types_, *bound, context_))
-                              : Decision::Pending;
-        if (!instances_ && dependencies.types.empty())
-            dependencies.types = { bound->subject, bound->interface };
-    } else if (constraint.is(BinaryTypeConstraint::Kind::EqualityComparable)) {
-        const auto &comparison = std::get<BinaryTypeConstraint>(payload);
-        const auto left = comparison.left, right = comparison.right;
-        static const InterfaceInstances empty;
-        decision = evidence_result(
-            (instances_ ? *instances_ : empty).resolve_equality(types_, left, right));
-        reason = ConstraintFailure::NotComparable;
-        if (decision == Decision::No && equality_kind(types_, left, left) == EqualityKind::Intrinsic
-            && equality_kind(types_, right, right) == EqualityKind::Intrinsic) {
-            const auto &common = analysis_.inspect(types_.common_type(left, right)).computation;
-            if (const auto *failure = std::get_if<FailedType>(&common))
-                return { Unsatisfied { ConstraintFailure::NoCommonType, failure->cause } };
-        }
-    } else if (type) {
-        decision = check_type(constraint, types_);
-        if (constraint.is(BinaryTypeConstraint::Kind::Convertible))
-            reason = ConstraintFailure::NotConvertible;
-    } else {
-        return evaluate_constant(types_, constraint);
-    }
-    if (decision == Decision::Yes)
-        return { Satisfied { } };
-    if (decision == Decision::Pending)
-        return { std::move(dependencies) };
-    return { Unsatisfied { reason } };
-}
-ConstraintResult ConstraintEvaluator::evaluate_constant(
-    const HIRTypeTable &types, const Constraint &constraint)
-{
-    const auto &payload = constraint.payload;
-    const auto *representable = std::get_if<Representable>(&payload);
-    Deferred dependencies;
-    const auto decision = check_constant(constraint, types);
-    const auto reason
-        = representable ? ConstraintFailure::NotRepresentable : ConstraintFailure::InvalidConstant;
-    if (decision == Decision::Pending) {
-        const auto collect = [&](const ConstantExpression &c) {
-            if (c.dependent()) {
-                dependencies.constants.push_back(c);
-                dependencies.inference |= c.kind == ConstantExpression::Kind::Variable;
-                dependencies.rigid |= c.kind == ConstantExpression::Kind::Parameter;
-            }
-        };
-        if (auto binary = std::get_if<BinaryConstantConstraint>(&payload)) {
-            collect(binary->left);
-            collect(binary->right);
-        } else if (representable) {
-            collect(representable->value);
-            if (representable->type < types.records.size()) {
-                const auto info = TypeAnalysis(types).inspect(representable->type);
-                if (info.dependent || std::holds_alternative<FailedType>(info.computation)) {
-                    dependencies.types.push_back(representable->type);
-                    dependencies.inference |= info.inference;
-                    dependencies.rigid |= info.rigid;
-                    dependencies.pending_common = info.pending_common;
-                }
-            }
-        } else
-            collect(std::get<UnaryConstantConstraint>(payload).value);
-    }
-    if (decision == Decision::Yes)
-        return { Satisfied { } };
-    if (decision == Decision::Pending)
-        return { std::move(dependencies) };
-    return { Unsatisfied { reason } };
-}
 void ConstraintSet::add(
     ConstraintPayload payload, const std::vector<SourceSpan> &origins, const HIRTypeTable &types)
 {

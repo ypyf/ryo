@@ -16,49 +16,7 @@ GenericBindings variables(TypeSolver &solver, const std::vector<GenericParameter
     }
     return result;
 }
-bool unresolved(const ConstantExpression &value)
-{
-    return value.kind == ConstantExpression::Kind::Variable
-        || (value.left && unresolved(*value.left)) || (value.right && unresolved(*value.right));
-}
-}
 
-EqualityKind equality_kind(HIRTypeTable &types, TypeId left, TypeId right)
-{
-    const auto classify = [&](TypeId id) {
-        const auto &type = types.records[types.resolve_alias(id)];
-        if (type.parameter || type.kind == HIRType::Kind::Inference
-            || type.kind == HIRType::Kind::Common)
-            return EqualityKind::Deferred;
-        if (type.kind == HIRType::Kind::Pointer || type.kind == HIRType::Kind::CFunction
-            || type.kind == HIRType::Kind::Function || is_unit_type(type)
-            || type.kind == HIRType::Kind::Never
-            || (type.layout
-                && (type.layout->scalar_boolean || type.layout->scalar_bits
-                    || type.layout->pointer_sized)))
-            return EqualityKind::Intrinsic;
-        if ((type.kind == HIRType::Kind::Named && !type.effect_declaration
-                && type.declaration_kind != TypeDecl::Kind::Interface)
-            || type.kind == HIRType::Kind::Array || type.kind == HIRType::Kind::Slice
-            || type.kind == HIRType::Kind::Tuple)
-            return EqualityKind::Instance;
-        return EqualityKind::Invalid;
-    };
-    const auto a = classify(left);
-    const auto b = classify(right);
-    if (a == EqualityKind::Deferred || b == EqualityKind::Deferred)
-        return EqualityKind::Deferred;
-    if (a == EqualityKind::Invalid || b == EqualityKind::Invalid)
-        return EqualityKind::Invalid;
-    if (a == EqualityKind::Intrinsic && b == EqualityKind::Intrinsic) {
-        const auto common = TypeNormalizer(types).common(left, right);
-        if (std::holds_alternative<FailedType>(common))
-            return EqualityKind::Invalid;
-        if (std::holds_alternative<UnresolvedType>(common))
-            return EqualityKind::Deferred;
-        return EqualityKind::Intrinsic;
-    }
-    return EqualityKind::Instance;
 }
 
 std::optional<TypeId> InterfaceInstances::equality_bound(HIRTypeTable &types, TypeId right) const
@@ -87,19 +45,43 @@ bool HIRInterfaceCall::valid_dispatch(const HIRTypeTable &types) const
 InterfaceEvidence InterfaceInstances::resolve_equality(
     HIRTypeTable &types, TypeId left, TypeId right) const
 {
-    switch (equality_kind(types, left, right)) {
-    case EqualityKind::Intrinsic:
-        return IntrinsicEquality { };
-    case EqualityKind::Deferred:
+    enum class EqualityKind { Intrinsic, Instance, Deferred, Invalid };
+    const auto classify = [&](TypeId id) {
+        const auto &type = types.records[types.resolve_alias(id)];
+        if (type.parameter || type.kind == HIRType::Kind::Inference
+            || type.kind == HIRType::Kind::Common)
+            return EqualityKind::Deferred;
+        if (type.kind == HIRType::Kind::Pointer || type.kind == HIRType::Kind::CFunction
+            || type.kind == HIRType::Kind::Function || is_unit_type(type)
+            || type.kind == HIRType::Kind::Never
+            || (type.layout
+                && (type.layout->scalar_boolean || type.layout->scalar_bits
+                    || type.layout->pointer_sized)))
+            return EqualityKind::Intrinsic;
+        if ((type.kind == HIRType::Kind::Named && !type.effect_declaration
+                && type.declaration_kind != TypeDecl::Kind::Interface)
+            || type.kind == HIRType::Kind::Array || type.kind == HIRType::Kind::Slice
+            || type.kind == HIRType::Kind::Tuple)
+            return EqualityKind::Instance;
+        return EqualityKind::Invalid;
+    };
+    const auto a = classify(left);
+    const auto b = classify(right);
+    if (a == EqualityKind::Deferred || b == EqualityKind::Deferred)
         return DeferredEvidence { };
-    case EqualityKind::Instance:
-        if (auto bound = equality_bound(types, right))
-            return resolve(types, Implements(left, *bound));
+    if (a == EqualityKind::Invalid || b == EqualityKind::Invalid)
         return MissingEvidence { };
-    case EqualityKind::Invalid:
-        return MissingEvidence { };
+    if (a == EqualityKind::Intrinsic && b == EqualityKind::Intrinsic) {
+        const auto common = TypeNormalizer(types).common(left, right);
+        if (const auto *failure = std::get_if<FailedType>(&common))
+            return MissingEvidence { failure->cause };
+        if (const auto *resolved = std::get_if<ResolvedType>(&common))
+            return IntrinsicEquality { resolved->type };
+        return DeferredEvidence { };
     }
-    std::unreachable();
+    if (auto bound = equality_bound(types, right))
+        return resolve(types, Implements(left, *bound));
+    return MissingEvidence { };
 }
 
 InterfaceEvidence InterfaceInstances::resolve(
@@ -182,33 +164,44 @@ std::vector<InstanceMatch> InterfaceInstances::find(
                 continue;
             }
         }
-        TypeSolver solver(types);
+        // Only the graphs reachable from this candidate and query enter the probe.
+        HIRTypeTable local;
+        TypeImport input(types, local);
+        TypeSolver solver(local);
         solver.origins.push_back({ entry.span });
         auto bindings = variables(solver, entry.parameters);
-        TypeSubstitution substitution(types, bindings);
+        TypeSubstitution substitution(local, bindings);
         if (interface_type)
-            solver.equate(substitution.apply(entry.interface_type), *interface_type, 0);
-        solver.equate(substitution.apply(entry.target_type), target_type, 0);
+            solver.equate(substitution.apply(input.apply(entry.interface_type)),
+                input.apply(*interface_type), 0);
+        solver.equate(
+            substitution.apply(input.apply(entry.target_type)), input.apply(target_type), 0);
         const auto solution = solver.unify();
         if (!solution.errors.empty() || !solution.constraints.entries().empty()
             || !solution.constants.conflicts.empty() || !solution.constants.unresolved.empty())
             continue;
         InstanceMatch match { index, { } };
+        TypeAnalysis analysis(local);
         for (const auto &parameter : entry.parameters) {
             if (parameter.kind == GenericParameter::Kind::Type) {
                 const auto type = solution.resolve(bindings.types.at(parameter.symbol));
-                if (TypeAnalysis(types).inspect(type).inference)
+                if (analysis.inspect(type).inference)
                     break;
                 match.arguments.emplace_back(type);
             } else {
                 const auto value = solution.resolve(bindings.constants.at(parameter.symbol));
-                if (unresolved(value))
+                if (analysis.inspect(value).inference)
                     break;
                 match.arguments.emplace_back(value);
             }
         }
-        if (match.arguments.size() == entry.parameters.size())
-            result.push_back(std::move(match));
+        if (match.arguments.size() != entry.parameters.size())
+            continue;
+        auto output = input.reverse(types);
+        for (auto &argument : match.arguments)
+            argument = argument.is_type() ? GenericArgument(output.apply(argument.type_id()))
+                                          : GenericArgument(output.constant(argument.constant()));
+        result.push_back(std::move(match));
     }
     return result;
 }
@@ -229,12 +222,16 @@ bool InterfaceInstances::overlaps(HIRTypeTable &types, std::size_t left, std::si
     if (entries[left].parameters.empty() && entries[right].parameters.empty())
         return types.equivalent(entries[left].interface_type, entries[right].interface_type)
             && types.equivalent(entries[left].target_type, entries[right].target_type);
-    TypeSolver solver(types);
+    HIRTypeTable local;
+    TypeImport input(types, local);
+    TypeSolver solver(local);
     solver.origins.push_back({ entries[left].span, entries[right].span });
-    TypeSubstitution a(types, variables(solver, entries[left].parameters));
-    TypeSubstitution b(types, variables(solver, entries[right].parameters));
-    solver.equate(a.apply(entries[left].interface_type), b.apply(entries[right].interface_type), 0);
-    solver.equate(a.apply(entries[left].target_type), b.apply(entries[right].target_type), 0);
+    TypeSubstitution a(local, variables(solver, entries[left].parameters));
+    TypeSubstitution b(local, variables(solver, entries[right].parameters));
+    solver.equate(a.apply(input.apply(entries[left].interface_type)),
+        b.apply(input.apply(entries[right].interface_type)), 0);
+    solver.equate(a.apply(input.apply(entries[left].target_type)),
+        b.apply(input.apply(entries[right].target_type)), 0);
     const auto solution = solver.unify();
     return solution.errors.empty() && solution.constants.conflicts.empty();
 }

@@ -45,6 +45,11 @@ inference variables, unbound names, and checker recovery state cannot cross the
 checked-HIR boundary. Recovery suppresses cascading diagnostics; it does not
 authorize later phases to reinterpret invalid source.
 
+The checker publishes type identities together with all references in checked
+facts before HIR construction. Instance matching and overlap checks use local
+type graphs. Only fully matched arguments may escape a probe, with their type
+identities translated back to the caller’s graph.
+
 ## Parsing and name resolution boundaries
 
 The parser may normalize only forms whose meaning follows from local grammar.

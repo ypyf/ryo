@@ -39,6 +39,7 @@ public:
     [[nodiscard]] TypeCheckResult check(bool check_unsafe = false);
 
 private:
+    HIRTypeTable checked_types(SourceBindings &symbols);
     class ExpressionConstraints;
     using ModuleId = std::size_t;
     static constexpr ModuleId core_module = 0;

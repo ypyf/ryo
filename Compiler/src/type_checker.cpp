@@ -239,6 +239,169 @@ TypeChecker::TypeChecker(const std::vector<SourceFile> &files, ModuleBindings im
         true);
 }
 
+// Publish only checked identities. All facts handed to lowering must use the
+// same table, including nested expansions and generic call signatures.
+HIRTypeTable TypeChecker::checked_types(SourceBindings &symbols)
+{
+    HIRTypeTable checked;
+    TypeImport import(type_table_, checked);
+    TypeAnalysis analysis(type_table_);
+    for (const auto &record : type_table_.records)
+        if (!analysis.inspect(record.id).inference)
+            import.apply(record.id);
+    const auto type = [&](TypeId id) { return import.apply(id); };
+    const auto constant = [&](const ConstantExpression &c) { return import.constant(c); };
+    const auto constraints = [&](ConstraintSet &set) { set.transform(checked, type, constant); };
+    const auto arguments = [&](auto &args) {
+        for (auto &arg : args)
+            arg = arg.is_type() ? GenericArgument(type(arg.type_id()))
+                                : GenericArgument::decode(constant(arg.encode()));
+    };
+    const auto parameters = [&](auto &&params) {
+        for (auto &param : params)
+            if (param.constant_type)
+                param.constant_type = type(*param.constant_type);
+    };
+    const auto ids = [&](auto &&values) {
+        for (auto &id : values)
+            id = type(id);
+    };
+    using std::views::values;
+    parameters(symbols.generic_parameters | values);
+    for (auto &set : symbols.bounds | values)
+        constraints(set);
+    if (auto &eq = symbols.instances.equality_interface; eq)
+        eq = type(*eq);
+    for (auto &entry : symbols.instances.entries) {
+        entry.interface_type = type(entry.interface_type);
+        entry.target_type = type(entry.target_type);
+        parameters(entry.parameters);
+        constraints(entry.constraints);
+    }
+    for (auto &set : constraints_ | values)
+        constraints(set);
+    std::unordered_set<CheckedExpressions *> visited;
+    std::unordered_set<CheckedHandlerScope *> handlers;
+    std::unordered_set<CheckedCatchScope *> catches;
+    const auto expressions = [&](CheckedExpressions &facts, const auto &self) -> void {
+        if (!visited.insert(&facts).second)
+            return;
+        ids(facts.global_types | values);
+        ids(facts.constant_binding_types | values);
+        ids(facts.expression_types | values);
+        ids(facts.implicit_conversions | values);
+        ids(facts.implicit_conversion_sources | values);
+        ids(facts.resolved_pattern_payloads | values);
+        ids(facts.checked_type_expressions | values);
+        ids(facts.parameter_value_types | values);
+        for (auto &v : facts.constant_binding_values | values)
+            v = constant(v);
+        for (auto &v : facts.constant_expressions | values)
+            if (v)
+                v = constant(*v);
+        for (auto &v : facts.switch_case_values | values)
+            v = constant(v);
+        for (auto &args : facts.expression_generic_arguments | values)
+            arguments(args);
+        for (auto &closure : facts.closures | values) {
+            ids(closure.effects);
+            parameters(closure.parameters);
+        }
+        for (auto &resolved : facts.resolved_expressions | values) {
+            if (resolved.constant)
+                resolved.constant = constant(*resolved.constant);
+            if (auto &call = resolved.interface_call; call) {
+                call->map_signature(type);
+                constraints(call->constraints);
+                arguments(call->generic_arguments);
+            }
+        }
+        for (auto &call : facts.effect_calls | values) {
+            call.effect_type = type(call.effect_type);
+            arguments(call.arguments);
+        }
+        for (auto &pack : facts.parameter_packs | values)
+            ids(pack);
+        for (auto &call : facts.variadic_calls | values)
+            ids(call.element_types);
+        for (auto &args : facts.call_arguments | values)
+            for (auto &arg : args) {
+                arg.type = type(arg.type);
+                if (arg.conversion)
+                    arg.conversion = type(*arg.conversion);
+            }
+        for (auto &call : facts.function_instances | values)
+            arguments(call.arguments);
+        for (auto &bounds : facts.inferred_function_effect_bounds | values)
+            ids(bounds.uses);
+        for (auto &scope : facts.handler_selections | values)
+            if (scope && handlers.insert(scope.get()).second)
+                for (auto &binding : scope->bindings) {
+                    binding.effect = type(binding.effect);
+                    for (auto &op : binding.operations)
+                        op.receiver_type = type(op.receiver_type);
+                }
+        for (auto &scope : facts.catch_scopes | values) {
+            if (!scope || !catches.insert(scope.get()).second)
+                continue;
+            for (auto &binding : scope->bindings) {
+                binding.effect_type = type(binding.effect_type);
+                arguments(binding.operation_arguments);
+            }
+            parameters(scope->generic_parameters);
+            constraints(scope->constraints);
+            scope->result = type(scope->result);
+            if (scope->wildcard_body)
+                self(*scope->wildcard_body, self);
+        }
+        for (auto &iterations : facts.compile_time_expansions | values)
+            for (auto &iteration : iterations) {
+                iteration.item_type = type(iteration.item_type);
+                if (iteration.body)
+                    self(*iteration.body, self);
+            }
+    };
+    expressions(facts_, expressions);
+    for (auto &dispatch : effect_dispatches_) {
+        dispatch.result = type(dispatch.result);
+        arguments(dispatch.arguments);
+        arguments(dispatch.call_arguments);
+        parameters(dispatch.generic_parameters);
+        constraints(dispatch.constraints);
+        expressions(dispatch.body, expressions);
+    }
+    for (auto &dispatch : catch_dispatches_) {
+        dispatch.effect_type = type(dispatch.effect_type);
+        dispatch.result = type(dispatch.result);
+        arguments(dispatch.operation_arguments);
+        ids(dispatch.parameter_types);
+        parameters(dispatch.generic_parameters);
+        constraints(dispatch.constraints);
+        if (dispatch.body)
+            expressions(*dispatch.body, expressions);
+    }
+    for (auto &instance : function_instances_) {
+        ids(instance.bindings.types | values);
+        for (auto &v : instance.bindings.constants | values)
+            v = constant(v);
+        for (auto &pack : instance.bindings.packs | values)
+            arguments(pack);
+        VariadicEffects effects;
+        for (auto effect : instance.variadic_effects) {
+            effect.effect = type(effect.effect);
+            effects.insert(std::move(effect));
+        }
+        instance.variadic_effects = std::move(effects);
+        parameters(instance.parameters);
+        constraints(instance.constraints);
+        expressions(instance.body, expressions);
+    }
+    checked.complete_instances();
+    if (import.imported_inference())
+        report(0, "type cannot be inferred");
+    return checked;
+}
+
 TypeCheckResult TypeChecker::check(bool check_unsafe)
 {
     type_table_.constant_application
@@ -394,10 +557,19 @@ TypeCheckResult TypeChecker::check(bool check_unsafe)
             categorize(*dispatch.body, categorize);
     for (auto &instance : function_instances_)
         categorize(instance.body, categorize);
-    auto typed = make_hir_program(
-        generic_constant_declarations_.empty() ? std::move(type_table_) : type_table_, files_,
-        facts_, symbols_, effect_dispatches_, catch_dispatches_, function_instances_, constraints_,
-        test_mode_);
+    // The constant specialization service retains its original symbol and type IDs.
+    const bool keep_service = !generic_constant_declarations_.empty();
+    auto symbols = keep_service ? symbols_ : std::move(symbols_);
+    decltype(facts_.checked_type_expressions) syntax_types;
+    if (keep_service)
+        syntax_types = facts_.checked_type_expressions;
+    auto checked = checked_types(symbols);
+    if (!diagnostics_.empty())
+        return TypeCheckResult { diagnostics_.take(), { } };
+    auto typed = make_hir_program(std::move(checked), files_, facts_, symbols, effect_dispatches_,
+        catch_dispatches_, function_instances_, constraints_, test_mode_);
+    if (keep_service)
+        facts_.checked_type_expressions = std::move(syntax_types);
     resolve_object_lifetimes(typed);
     diagnostics_ = check_object_lifetimes(typed, !check_unsafe);
     auto diagnostics = diagnostics_.take();
@@ -5987,10 +6159,7 @@ public:
         }
         solution = solver_.solve_constraints(std::move(solution), default_integer);
         for (const auto &obligation : type_queries(solution.constraints)) {
-            const auto left = to_type(obligation.left_type());
-            const auto right
-                = obligation.right_type() ? to_type(*obligation.right_type()) : std::nullopt;
-            if (!left || (obligation.right_type() && !right))
+            if (obligation.any_type_operand([&](TypeId id) { return !to_type(id); }))
                 continue;
             for (const auto &span : obligation.origins)
                 checker_.record_type_constraint(obligation, span);
@@ -6134,8 +6303,6 @@ public:
                 : error.kind == TypeConstraintError::Kind::NonEqualityComparable
                 ? std::format("equality requires an equality-comparable type, got `{}`",
                       display(*error.subject))
-                : error.kind == TypeConstraintError::Kind::UndeterminedEqualityComparable
-                ? "equality operand type cannot be inferred"
                 : error.kind == TypeConstraintError::Kind::NonPointer
                 ? std::format(
                       "expression requires a pointer type, got `{}`", display(*error.subject))
@@ -6556,7 +6723,8 @@ private:
                         solver_.equate(left, right, origin(expression.span));
                     solver_.require_equality_comparable(left, right, origin(expression.span));
                 } else {
-                    const auto common = checker_.type_table_.common_type(left, right);
+                    const auto common
+                        = type_term(TypeNormalizer(checker_.type_table_).common(left, right));
                     solver_.require_numeric(common, origin(expression.span));
                     solver_.equate(solver_.variable(), common, origin(expression.span));
                 }
@@ -6565,7 +6733,7 @@ private:
                 solver_.require_integer(left, origin(expression.span));
                 solver_.require_integer(right, origin(expression.span));
             } else {
-                equal(checker_.type_table_.common_type(left, right));
+                equal(type_term(TypeNormalizer(checker_.type_table_).common(left, right)));
                 const auto operation = resolve_scalar_operator(expression.syntax_operator);
                 if (operation == ScalarOperator::Remainder)
                     solver_.require_integer(result, origin(expression.span));
@@ -7153,27 +7321,8 @@ private:
             constant_requirements_.add(
                 constraint.payload, constraint.origins, checker_.type_table_);
         }
-        for (const auto &constraint : type_queries(instantiated)) {
-            const auto origin = inherited_origin(constraint.origins);
-            const auto left = constraint.left_type();
-            if (constraint.is(BinaryTypeConstraint::Kind::Equal)) {
-                solver_.equate(left, *constraint.right_type(), origin);
-            } else if (constraint.is(BinaryTypeConstraint::Kind::Convertible)) {
-                solver_.coerce(left, *constraint.right_type(), origin);
-            } else if (constraint.is(UnaryTypeConstraint::Kind::Numeric)
-                || constraint.is(UnaryTypeConstraint::Kind::Floating)) {
-                solver_.require_numeric(
-                    left, origin, constraint.is(UnaryTypeConstraint::Kind::Floating));
-            } else if (constraint.is(UnaryTypeConstraint::Kind::Integer)) {
-                solver_.require_integer(left, origin);
-            } else if (constraint.is(UnaryTypeConstraint::Kind::Pointer)) {
-                solver_.require_pointer(left, origin);
-            } else if (constraint.is(UnaryTypeConstraint::Kind::NilCompatible)) {
-                solver_.require_nil_compatible(left, origin);
-            } else {
-                solver_.require_equality_comparable(left, *constraint.right_type(), origin);
-            }
-        }
+        for (const auto &constraint : type_queries(instantiated))
+            solver_.require_type(constraint.payload, inherited_origin(constraint.origins));
     }
 
     bool collect_interface_arguments(const HIRType &subject, const HIRType &constraint,
@@ -9829,8 +9978,12 @@ void TypeChecker::resolve_equality(const Expr &expression)
     if (!left || !right)
         return;
     const auto evidence = symbols_.instances.resolve_equality(type_table_, *left, *right);
-    if (std::holds_alternative<IntrinsicEquality>(evidence))
+    if (const auto *intrinsic = std::get_if<IntrinsicEquality>(&evidence)) {
+        const auto &common = type_table_.records[intrinsic->common];
+        convert_expression(*expression.children[0], type_table_.records[*left], common);
+        convert_expression(*expression.children[1], type_table_.records[*right], common);
         return;
+    }
     if (std::holds_alternative<MissingEvidence>(evidence)) {
         report(current_file_,
             "equality requires an equality-comparable type with built-in support or an "
@@ -9925,16 +10078,8 @@ std::optional<HIRType> TypeChecker::infer_binary(ScalarOperator operation,
                 current_file_, "logical operand", boolean, *right, right_expression.span);
         return boolean;
     }
-    if (kind == ScalarOperatorKind::Equality) {
-        const auto a = type_table_.intern(*left);
-        const auto b = type_table_.intern(*right);
-        if (equality_kind(type_table_, a, b) == EqualityKind::Intrinsic) {
-            const auto common = type_table_.records[type_table_.common_type(a, b)];
-            convert_expression(left_expression, *left, common);
-            convert_expression(right_expression, *right, common);
-        }
+    if (kind == ScalarOperatorKind::Equality)
         return builtin_type(bool_type_, bool_type_->name);
-    }
     const bool shift = kind == ScalarOperatorKind::Shift;
     std::optional<HIRType> common;
     if (!shift) {
@@ -9945,9 +10090,9 @@ std::optional<HIRType> TypeChecker::infer_binary(ScalarOperator operation,
             return std::nullopt;
         }
         if (const auto *pending = std::get_if<UnresolvedType>(&result)) {
-            common = type_table_.records[pending->computation];
+            common = type_table_.records[pending->type];
             if (!contains_current_type_parameter(*common)) {
-                report(current_file_, type_table_.common_type_error(pending->computation), span);
+                report(current_file_, type_table_.common_type_error(pending->type), span);
                 return std::nullopt;
             }
         } else
@@ -11522,11 +11667,11 @@ void TypeChecker::require_constant(Constraint constraint)
         !valid.deferred()) {
         if (valid.failure()) {
             const auto span = constraint.origins.front();
+            const auto *binary = std::get_if<BinaryConstantConstraint>(&constraint.payload);
             report(span.file_index,
-                constraint.is(BinaryConstantConstraint::Kind::Equal)
+                binary && binary->kind == BinaryConstantConstraint::Kind::Equal
                     ? "constant arguments or array lengths do not match"
-                    : constraint.is(BinaryConstantConstraint::Kind::NotEqual)
-                    ? "duplicate switch case value"
+                    : binary ? "duplicate switch case value"
                     : std::holds_alternative<Representable>(constraint.payload)
                     ? "generic constant argument is out of range or has the wrong kind"
                     : "constant expression is invalid",
@@ -11659,9 +11804,8 @@ void TypeChecker::record_type_constraint(const Constraint &predicate, SourceSpan
 {
     if (!current_function_ || symbols_.parameters.at(current_function_).empty())
         return;
-    auto right = predicate.right_type();
-    if (!contains_current_type_parameter(type_table_.records[predicate.left_type()])
-        && (!right || !contains_current_type_parameter(type_table_.records[*right])))
+    if (!predicate.any_type_operand(
+            [&](TypeId id) { return contains_current_type_parameter(type_table_.records[id]); }))
         return;
     if (span.end_offset == 0)
         span = active_span_;

@@ -69,28 +69,11 @@ using ConstraintPayload = std::variant<Implements, UnaryTypeConstraint, BinaryTy
 struct Constraint {
     ConstraintPayload payload;
     std::vector<SourceSpan> origins;
-    [[nodiscard]] bool is(auto kind) const
+    [[nodiscard]] bool any_type_operand(const auto &test) const
     {
-        return std::visit(
-            [&](const auto &p) {
-                if constexpr (requires { p.kind == kind; })
-                    return p.kind == kind;
-                else
-                    return false;
-            },
-            payload);
-    }
-    [[nodiscard]] TypeId left_type() const
-    {
-        if (auto b = std::get_if<BinaryTypeConstraint>(&payload))
-            return b->left;
-        return std::get<UnaryTypeConstraint>(payload).subject;
-    }
-    [[nodiscard]] std::optional<TypeId> right_type() const
-    {
-        if (auto b = std::get_if<BinaryTypeConstraint>(&payload))
-            return b->right;
-        return std::nullopt;
+        if (const auto *binary = std::get_if<BinaryTypeConstraint>(&payload))
+            return test(binary->left) || test(binary->right);
+        return test(std::get<UnaryTypeConstraint>(payload).subject);
     }
     void transform(const auto &type, const auto &constant)
     {
