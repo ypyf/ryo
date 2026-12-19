@@ -30,6 +30,7 @@
 - HIR diagnostics are reserved for malformed HIR or violations of internal HIR invariants detected by HIR verification. They must not be used as a fallback for errors that belong to parsing, name resolution, or type checking.
 - MIR lowering translates semantics into control flow and runtime operations.
 - Later phases consume established semantic results; they must not reinterpret source syntax or repeat semantic analysis.
+- Backend representations must implement front-end guarantees exactly. They must not add hidden terminators, lifetime extensions, validity assumptions, or implicit conversions that are absent from source semantics. Extra storage is permitted only when the source representation promises it, and implementation details must not make invalid source operations appear valid.
 - Keep semantic results out of AST nodes. Preserve source syntax and locations when needed.
 - Give each semantic result a single authoritative owner and share it across consumers.
 - Do not let later phases repair invalid earlier representations.

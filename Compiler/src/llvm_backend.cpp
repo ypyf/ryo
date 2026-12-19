@@ -1430,11 +1430,16 @@ Value *LlvmBackend::constant(TypeId id, std::string_view text,
     }
     if (auto *structure = dyn_cast<StructType>(type);
         structure != nullptr && program_.types.is_byte_slice(id)) {
-        auto *global
-            = builder_.CreateGlobalString(StringRef(text.data(), text.size()), "ryo.bytes");
+        // Ordinary byte slices do not include or guarantee a trailing NUL.
+        // Keep the LLVM object exactly as large as the slice value.
+        auto *data
+            = ConstantDataArray::getString(context_, StringRef(text.data(), text.size()), false);
+        auto *global = new GlobalVariable(
+            module_, data->getType(), true, GlobalValue::PrivateLinkage, data, "ryo.bytes");
+        global->setUnnamedAddr(GlobalValue::UnnamedAddr::Global);
         auto *zero = ConstantInt::get(Type::getInt32Ty(context_), 0);
         const std::vector<Constant *> indices { zero, zero };
-        auto *ptr = ConstantExpr::getInBoundsGetElementPtr(global->getValueType(), global, indices);
+        auto *ptr = ConstantExpr::getInBoundsGetElementPtr(data->getType(), global, indices);
         return ConstantStruct::get(
             structure, ptr, ConstantInt::get(Type::getInt64Ty(context_), text.size()));
     }

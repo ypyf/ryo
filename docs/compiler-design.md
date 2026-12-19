@@ -168,6 +168,13 @@ preparation supplies the backend with target-specific layout, calling
 convention, and ABI decisions; the LLVM backend must not infer source types,
 conversions, pointer validity, or language intent from LLVM types alone.
 
+Every backend representation must implement the guarantees established by the
+front end exactly. It must not add hidden terminators, lifetime extensions,
+validity assumptions, or implicit conversions that are absent from the source
+semantics. Extra storage is allowed only when it is part of the source-level
+contract for that representation. A representation detail must never make an
+invalid source operation appear valid.
+
 The internal Ryo calling convention and native C ABI are separate contracts.
 C layout and ABI classification remain backend responsibilities, while source
 checking and concrete preparation provide the validated signatures and layout
