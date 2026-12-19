@@ -1,0 +1,13 @@
+import "std/testing";
+
+test "function literals can be invoked directly" {
+    testing.expect_eq(1, (() : i32 -> 1)());
+}
+
+test "defer accepts an immediately invoked closure" {
+    var value = 0;
+    defer () -> { value = 1; }();
+    testing.expect_eq(0, value);
+}
+
+// RUN: test

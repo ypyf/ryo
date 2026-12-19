@@ -7757,6 +7757,13 @@ std::optional<HIRType> TypeChecker::check_expression(
             append(*expression.function_return_type);
             for (auto &p : expression.function_parameters)
                 append(*p.type);
+        } else if (!expression.function_return_type
+            && expression.function_parameters.empty() && !expression.body.empty()
+            && block_can_fall_through(expression.body)) {
+            // A zero-argument block literal with no value result has an
+            // unambiguous unit signature and may be invoked directly.
+            signature.kind = HIRType::Kind::Function;
+            signature.arguments.emplace_back(type_table_.intern(unit_type()));
         }
         if (signature.kind != HIRType::Kind::Function) {
             report(current_file_, "function literal requires an expected function type",
@@ -10407,7 +10414,7 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
                 == HIRType::Kind::CFunction
             || resolve_alias(type_table_.records[solved_callee->second]).kind
                 == HIRType::Kind::Function);
-    if (pointer_call || lookup_global(callee)
+    if (pointer_call || callee.kind == Expr::Kind::FunctionLiteral || lookup_global(callee)
         || (callee.kind == Expr::Kind::Name && is_local_name(callee.value))) {
         facts_.resolved_expressions[&callee_syntax].applied_reference = nullptr;
         const auto target = infer_expression(callee_syntax);
