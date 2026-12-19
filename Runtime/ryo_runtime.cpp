@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cerrno>
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
@@ -907,7 +908,9 @@ extern "C" void ryo_memmove_bytes(void *destination, const void *source, std::ui
     std::memmove(destination, source, static_cast<std::size_t>(byte_count));
 }
 
-extern "C" [[noreturn]] void ryo_panic_abort() { std::abort(); }
+extern "C" int ryo_last_os_error(void) { return errno; }
+
+extern "C" [[noreturn]] void ryo_panic_abort(void) { std::abort(); }
 
 extern "C" unsigned __int128 ryo_f128_add(unsigned __int128 left, unsigned __int128 right)
 {
