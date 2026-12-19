@@ -10375,6 +10375,11 @@ std::optional<HIRType> TypeChecker::check_effect_operation_call(const Expr &expr
         inferred = generic_arguments_of(generic_syntax);
     const auto &effect_ids = symbols_.parameters.at(&declaration);
     const auto &operation_ids = symbols_.parameters.at(&*operation);
+    // Preserve argument diagnostics instead of reporting a cascading inference error.
+    for (const auto *argument : arguments) {
+        if (!infer_expression(*argument).has_value())
+            return std::nullopt;
+    }
     if (inferred.size() != effect_ids.size() + operation_ids.size()) {
         report(
             current_file_, "cannot determine effect operation generic arguments", expression.span);

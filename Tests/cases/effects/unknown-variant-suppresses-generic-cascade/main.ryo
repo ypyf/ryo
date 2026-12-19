@@ -1,0 +1,14 @@
+type Failure[E] error { raise(err: E); }
+
+type Error enum { Known }
+
+func trigger() uses [Failure[Error]] {
+    Failure.raise(Error.Unknown);
+}
+
+func main() { trigger() catch _ => (); }
+
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "unknown qualified variant"
+// STDERR-NOT-CONTAINS: "cannot determine effect operation generic arguments"
