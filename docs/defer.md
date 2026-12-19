@@ -111,6 +111,10 @@ exit restores the environment outside any intervening `with` expressions.
 An inner abandonment that leaves the enclosing scope alive retains that
 scope's registrations.
 
+When a block is protected by `catch`, its deferred calls run while the block's
+catch boundary is active. A failure from the block or from one of those cleanup
+calls can therefore be handled by the surrounding catch clauses.
+
 Effects from evaluating the call target, receiver, and arguments are checked
 at registration. The deferred call's exposed effect bound contributes to the
 enclosing body's effect requirements at every reachable control-flow exit on

@@ -2793,6 +2793,7 @@ private:
             : source.kind == Expr::Kind::Bracket ? HIRExpressionKind::Index
             : source.kind == Expr::Kind::Binary  ? HIRExpressionKind::Binary
             : source.kind == Expr::Kind::Handle || source.kind == Expr::Kind::Catch
+                || source.kind == Expr::Kind::Block
             ? HIRExpressionKind::Handle
             : source.kind == Expr::Kind::Resume ? HIRExpressionKind::Resume
                                                 : HIRExpressionKind::Call;
@@ -3220,7 +3221,10 @@ private:
                 lowered_binding.operations.push_back(std::move(lowered));
                 typed.handler_bindings.push_back(std::move(lowered_binding));
             }
-            typed.operand = build_expression(*source.children.front());
+            if (source.children.front()->kind == Expr::Kind::Block)
+                typed.body = build_statements(source.children.front()->body, true);
+            else
+                typed.operand = build_expression(*source.children.front());
             typed.id = static_cast<NodeId>(program_.expressions.size());
             program_.expressions.push_back(std::move(typed));
             return static_cast<NodeId>(program_.expressions.size() - 1);

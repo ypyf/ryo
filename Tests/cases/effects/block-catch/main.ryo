@@ -1,0 +1,32 @@
+import "std/testing";
+import { Failure } from "std/effects";
+
+type FailureType enum { Failed }
+
+func fail() uses [Failure[FailureType]] {
+    Failure[FailureType].raise(FailureType.Failed);
+}
+
+test "a block can be protected by catch" {
+    var reached = false;
+    {
+        fail();
+        reached = true;
+    } catch _ => ();
+    testing.expect(!reached);
+}
+
+func cleanup_failure() uses [Failure[FailureType]] {
+    Failure[FailureType].raise(FailureType.Failed);
+}
+
+test "block catch handles failures from deferred cleanup" {
+    var reached = false;
+    {
+        defer cleanup_failure();
+        reached = true;
+    } catch _ => ();
+    testing.expect(reached);
+}
+
+// RUN: test

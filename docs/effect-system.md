@@ -45,6 +45,10 @@ to a handler or contributes its effect to the enclosing row. `Result` remains
 an ordinary library type. Effect propagation is implicit in ordinary calls and
 does not require a marker expression.
 
+A block may be used as the protected computation in a `catch` expression. This
+provides an effect boundary for a sequence of operations. The block's local
+scope ends before the catch result is returned.
+
 `std.effects.Failure[E]` is a generic error type declared with `error` and one
 operation, `raise(err: E)`. Its type parameter describes the error value. The
 operation participates in `uses` and is handled with `catch`; the name
@@ -99,6 +103,10 @@ aware control flow. A function value implements one operation, so effects
 with multiple operations are ineligible for this adaptation.
 
 An implementation binds an effect to an ordinary value type.
+The first parameter of every implementation member is its receiver. Its type
+must be the implementation target type, or an accepted pointer qualification
+of that type.
+The remaining parameters match the effect operation declaration in order.
 
 ```ryo
 type Buffer struct { data: []u8 }

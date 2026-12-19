@@ -674,7 +674,7 @@ Top-level test declarations are defined in [Testing](testing.md).
 
 ```ebnf
 expression       ::= catch_expr
-catch_expr       ::= pipeline_expr { "catch" ( catch_clause
+catch_expr       ::= ( pipeline_expr | block ) { "catch" ( catch_clause
                                     | "{" [ catch_clause { [ "," ] catch_clause } [ "," ] ] "}" ) }
 catch_clause     ::= catch_pattern "=>" ( block | expression )
 /* An omitted inter-clause comma is valid only after a block-bodied clause. */

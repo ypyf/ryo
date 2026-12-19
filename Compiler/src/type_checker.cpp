@@ -6575,6 +6575,9 @@ private:
         case Expr::Kind::Null:
             solver_.require_nil_compatible(result, origin(expression.span));
             break;
+        case Expr::Kind::Block:
+            equal(from_type(unit_type()));
+            break;
         case Expr::Kind::String:
             if (expression.c_string) {
                 const auto byte_type = checker_.type_table_.intern(checker_.builtin_type(
@@ -7757,9 +7760,8 @@ std::optional<HIRType> TypeChecker::check_expression(
             append(*expression.function_return_type);
             for (auto &p : expression.function_parameters)
                 append(*p.type);
-        } else if (!expression.function_return_type
-            && expression.function_parameters.empty() && !expression.body.empty()
-            && block_can_fall_through(expression.body)) {
+        } else if (!expression.function_return_type && expression.function_parameters.empty()
+            && !expression.body.empty() && block_can_fall_through(expression.body)) {
             // A zero-argument block literal with no value result has an
             // unambiguous unit signature and may be invoked directly.
             signature.kind = HIRType::Kind::Function;
@@ -7865,6 +7867,12 @@ std::optional<HIRType> TypeChecker::check_expression(
             result = signature;
         break;
     }
+    case Expr::Kind::Block:
+        scopes_.emplace_back();
+        check_block(expression.body, true);
+        scopes_.pop_back();
+        result = unit_type();
+        break;
     }
     if (result.has_value()) {
         if (current_function_ != nullptr && bool(current_function_->owner_target()))
