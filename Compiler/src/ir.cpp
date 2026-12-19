@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <cassert>
 #include <cstdlib>
-#include <functional>
 #include <limits>
 #include <ranges>
 #include <set>
