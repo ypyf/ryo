@@ -87,7 +87,7 @@ struct HIRType {
     return type.kind == HIRType::Kind::Tuple && type.arguments.empty();
 }
 
-// One type graph is built during checking and carried through HIR and MIR.
+// The checker publishes a graph free of local inference variables to HIR and MIR.
 // Child types are IDs in this table; no record owns a recursive type tree.
 [[nodiscard]] bool compatible_shape(const HIRType &a, const HIRType &b, bool conversion = false);
 class HIRTypeTable {
@@ -106,7 +106,6 @@ public:
     [[nodiscard]] std::optional<unsigned> float_type(TypeId id) const;
     [[nodiscard]] std::optional<ConstantIntegerType> integer_type(TypeId id) const;
     [[nodiscard]] bool implicitly_convertible(TypeId source, TypeId target) const;
-    TypeId common_type(TypeId left, TypeId right);
     TypeId pointer_type(TypeId element, bool read_only = false);
     TypeId slice_type(TypeId element, bool read_only = false);
     [[nodiscard]] bool is_byte_slice(TypeId id) const;
@@ -138,12 +137,18 @@ struct ResolvedType {
     TypeId type;
 };
 struct UnresolvedType {
-    TypeId computation;
+    TypeId type;
 };
 struct FailedType {
-    TypeId cause;
+    TypeId type, cause;
 };
 using TypeComputationResult = std::variant<ResolvedType, UnresolvedType, FailedType>;
+
+// Inference keeps the entire term, including unresolved or failed subexpressions.
+inline TypeId type_term(const TypeComputationResult &result)
+{
+    return std::visit([](const auto &value) { return value.type; }, result);
+}
 
 class TypeNormalizer {
 public:
@@ -154,9 +159,9 @@ public:
     [[nodiscard]] TypeComputationResult common(TypeId left, TypeId right);
     // Rewriting proceeds bottom-up. Keep the symbolic node for later substitutions.
     TypeId rebuild(HIRType type);
-    TypeId common_type(TypeId left, TypeId right);
 
 private:
+    TypeId common_node(TypeId left, TypeId right);
     HIRTypeTable &types_;
 };
 
@@ -179,8 +184,11 @@ public:
     }
     TypeId apply(TypeId source);
     ConstantExpression constant(ConstantExpression value);
+    [[nodiscard]] bool imported_inference() const { return imported_inference_; }
+    TypeImport reverse(HIRTypeTable &original) const;
 
 private:
+    bool imported_inference_ = false;
     const HIRTypeTable &source_;
     HIRTypeTable &target_;
     std::unordered_map<TypeId, TypeId> results_;
@@ -194,6 +202,7 @@ public:
     {
     }
     const TypeProperties &inspect(TypeId id);
+    TypeProperties inspect(const ConstantExpression &expression);
 
 private:
     const HIRTypeTable &types_;

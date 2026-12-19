@@ -21,7 +21,6 @@ struct TypeConstraintError {
         NonEqualityComparable,
         UndeterminedPointer,
         UndeterminedNilCompatible,
-        UndeterminedEqualityComparable
     } kind = Kind::Conflict;
     std::optional<TypeId> subject = std::nullopt;
     std::optional<TypeId> other = std::nullopt;
@@ -58,6 +57,7 @@ public:
     [[nodiscard]] TypeId variable();
     void equate(TypeId left, TypeId right, std::size_t origin);
     void coerce(TypeId source, TypeId target, std::size_t origin);
+    void require_type(const ConstraintPayload &payload, std::size_t origin);
     void require_numeric(TypeId term, std::size_t origin, bool floating = false);
     std::optional<TypeId> default_float;
     void require_integer(TypeId term, std::size_t origin);
@@ -81,14 +81,11 @@ private:
         std::size_t origin = 0;
         bool coercion = false;
     };
-    struct Requirement {
-        Constraint predicate;
-        std::size_t origin;
-    };
     HIRTypeTable &types_;
     const InterfaceInstances *instances_;
     std::vector<Equation> equations_;
-    std::vector<Requirement> requirements_;
+    std::vector<std::pair<UnaryTypeConstraint, std::size_t>> requirements_;
+    std::vector<Equation> comparisons_;
 };
 
 } // namespace ryo::compiler

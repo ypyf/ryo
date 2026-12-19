@@ -1,0 +1,11 @@
+import "std/testing";
+
+const size(T, N: usize): usize = sizeof(T) + N;
+
+func value[T, N: usize]() usize {
+    return size(T, N);
+}
+
+test "generic constant applications remain valid in checked code" {
+    testing.expect_eq(9, value[u32, 5]());
+}

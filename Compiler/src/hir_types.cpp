@@ -273,24 +273,19 @@ bool HIRTypeTable::is_byte_array(TypeId id) const
     return byte && byte->bits == 8 && !byte->is_signed && !byte->pointer_sized;
 }
 
-TypeId HIRTypeTable::common_type(TypeId left, TypeId right)
-{
-    return TypeNormalizer(*this).common_type(left, right);
-}
-
 TypeComputationResult TypeNormalizer::common(TypeId left, TypeId right)
 {
-    return TypeAnalysis(types_).inspect(common_type(left, right)).computation;
+    return TypeAnalysis(types_).inspect(common_node(left, right)).computation;
 }
 
 TypeId TypeNormalizer::rebuild(HIRType type)
 {
     if (type.kind == HIRType::Kind::Common)
-        return common_type(type.arguments.at(0).type_id(), type.arguments.at(1).type_id());
+        return common_node(type.arguments.at(0).type_id(), type.arguments.at(1).type_id());
     return types_.intern(std::move(type));
 }
 
-TypeId TypeNormalizer::common_type(TypeId left, TypeId right)
+TypeId TypeNormalizer::common_node(TypeId left, TypeId right)
 {
     left = types_.resolve_alias(left);
     right = types_.resolve_alias(right);
@@ -329,33 +324,32 @@ TypeId TypeNormalizer::common_type(TypeId left, TypeId right)
     return types_.intern(std::move(type));
 }
 
-const TypeProperties &TypeAnalysis::inspect(TypeId id)
+namespace {
+void merge_properties(TypeProperties &result, const TypeProperties &child)
 {
-    id = types_.resolve_alias(id);
-    const auto [entry, inserted] = results_.try_emplace(id);
-    if (!inserted)
-        return entry->second;
-    auto &result = entry->second;
-    const auto &type = types_.records.at(id);
-    result.computation = ResolvedType { id };
-    result.inference = type.kind == HIRType::Kind::Inference;
-    result.rigid = type.parameter != 0;
-    result.dependent = result.inference || type.parameter != 0;
-    const auto merge = [&](const TypeProperties &child) {
-        result.pending_common |= child.pending_common;
-        result.rigid |= child.rigid;
-        result.inference |= child.inference;
-        result.dependent |= child.dependent;
-        if (std::holds_alternative<FailedType>(result.computation))
-            return;
-        if (const auto *failure = std::get_if<FailedType>(&child.computation))
-            result.computation = *failure;
-        else if (std::holds_alternative<UnresolvedType>(child.computation))
-            result.computation = UnresolvedType { id };
-    };
+    const auto id = type_term(result.computation);
+    result.pending_common |= child.pending_common;
+    result.rigid |= child.rigid;
+    result.inference |= child.inference;
+    result.dependent |= child.dependent;
+    if (std::holds_alternative<FailedType>(result.computation))
+        return;
+    if (const auto *failure = std::get_if<FailedType>(&child.computation))
+        result.computation = FailedType { id, failure->cause };
+    else if (std::holds_alternative<UnresolvedType>(child.computation))
+        result.computation = UnresolvedType { id };
+}
+}
+
+TypeProperties TypeAnalysis::inspect(const ConstantExpression &expression)
+{
+    TypeProperties result { };
+    const auto merge = [&](const TypeProperties &child) { merge_properties(result, child); };
     const auto constant = [&](const ConstantExpression &value, const auto &self) -> void {
         result.inference |= value.kind == ConstantExpression::Kind::Variable;
         result.rigid |= value.kind == ConstantExpression::Kind::Parameter;
+        if (value.kind == ConstantExpression::Kind::Aggregate)
+            merge(inspect(value.aggregate_type));
         result.dependent |= value.dependent();
         if (value.type_operand)
             merge(inspect(*value.type_operand));
@@ -372,22 +366,39 @@ const TypeProperties &TypeAnalysis::inspect(TypeId id)
         if (value.right)
             self(*value.right, self);
     };
+    constant(expression, constant);
+    return result;
+}
+
+const TypeProperties &TypeAnalysis::inspect(TypeId id)
+{
+    id = types_.resolve_alias(id);
+    const auto [entry, inserted] = results_.try_emplace(id);
+    if (!inserted)
+        return entry->second;
+    auto &result = entry->second;
+    const auto &type = types_.records.at(id);
+    result.computation = ResolvedType { id };
+    result.inference = type.kind == HIRType::Kind::Inference;
+    result.rigid = type.parameter != 0;
+    result.dependent = result.inference || type.parameter != 0;
+    const auto merge = [&](const TypeProperties &child) { merge_properties(result, child); };
     for (auto effect : type.function_effects)
         merge(inspect(effect));
     for (const auto &argument : type.arguments) {
         if (argument.is_type())
             merge(inspect(argument.type_id()));
         else
-            constant(argument.encode(), constant);
+            merge(inspect(argument.encode()));
     }
     if (type.array_length)
-        constant(*type.array_length, constant);
+        merge(inspect(*type.array_length));
     if (type.kind == HIRType::Kind::Common && result.inference)
         result.pending_common = true;
     if (type.kind == HIRType::Kind::Common
         && !std::holds_alternative<FailedType>(result.computation))
         result.computation = result.dependent ? TypeComputationResult { UnresolvedType { id } }
-                                              : TypeComputationResult { FailedType { id } };
+                                              : TypeComputationResult { FailedType { id, id } };
     return result;
 }
 
@@ -402,10 +413,22 @@ std::string HIRTypeTable::common_type_error(TypeId id) const
     return message;
 }
 
+// Preserve the identity of inputs returned by a successful probe, even when
+// their definitions contain references outside the matched type pattern.
+TypeImport TypeImport::reverse(HIRTypeTable &original) const
+{
+    assert(&original == &source_);
+    TypeImport result(target_, original);
+    for (const auto &[source, target] : results_)
+        result.results_.emplace(target, source);
+    return result;
+}
+
 ConstantExpression TypeImport::constant(ConstantExpression value)
 {
     if (&source_ == &target_)
         return value;
+    imported_inference_ |= value.kind == ConstantExpression::Kind::Variable;
     if (value.type_operand)
         value.type_operand = apply(*value.type_operand);
     if (value.result_type)
@@ -431,6 +454,7 @@ TypeId TypeImport::apply(TypeId source)
     if (const auto found = results_.find(source); found != results_.end())
         return found->second;
     auto record = source_.records.at(source);
+    imported_inference_ |= record.kind == HIRType::Kind::Inference;
     for (auto &effect : record.function_effects)
         effect = apply(effect);
     for (auto &argument : record.arguments)

@@ -145,8 +145,9 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
         }
         for (const auto &constraint : constant_queries(instance.constraints)) {
             if (!ConstraintEvaluator(program.types).evaluate(constraint).satisfied()) {
+                const auto *binary = std::get_if<BinaryConstantConstraint>(&constraint.payload);
                 diagnostics.push_back({ caller, std::nullopt, constraint.origins.front(),
-                    constraint.is(BinaryConstantConstraint::Kind::NotEqual)
+                    binary && binary->kind == BinaryConstantConstraint::Kind::NotEqual
                         ? "duplicate switch case value after generic substitution in `" + display
                             + "`"
                         : "constant obligation is not satisfied in `" + display + "`",
@@ -456,9 +457,8 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                         ? program.instances.resolve(program.types, method->owner)
                         : program.instances.resolve_equality(program.types,
                               requirement.parameter_types.at(0), requirement.parameter_types.at(1));
-                    if (std::holds_alternative<IntrinsicEquality>(evidence)) {
-                        const auto common = program.types.common_type(
-                            requirement.parameter_types[0], requirement.parameter_types[1]);
+                    if (const auto *intrinsic = std::get_if<IntrinsicEquality>(&evidence)) {
+                        const auto common = intrinsic->common;
                         for (std::size_t i = 0; i < 2; ++i) {
                             if (program.types.equivalent(requirement.parameter_types[i], common))
                                 continue;

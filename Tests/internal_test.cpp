@@ -663,13 +663,21 @@ TEST_CASE("MIR range slicing validates source and bounds")
     }
 }
 
+namespace {
+ryo::compiler::TypeId common_term(
+    ryo::compiler::HIRTypeTable &types, ryo::compiler::TypeId left, ryo::compiler::TypeId right)
+{
+    return type_term(ryo::compiler::TypeNormalizer(types).common(left, right));
+}
+}
+
 TEST_CASE("failed common computations stop dependent constraint validation")
 {
     using namespace ryo::compiler;
     HIRTypeTable types;
     const auto a = types.intern(HIRType { .name = "a" });
     const auto b = types.intern(HIRType { .name = "b" });
-    const auto common = types.common_type(a, b);
+    const auto common = common_term(types, a, b);
     TypeSolver solver(types);
     solver.origins = { { { .begin_offset = 10 } }, { { .begin_offset = 20 } } };
     solver.require_integer(common, 0);
@@ -690,7 +698,7 @@ TEST_CASE("failed common computations stop dependent constraint validation")
     symbolic.origins = solver.origins;
     HIRType parameter;
     parameter.parameter = 1;
-    const auto pending = types.common_type(types.intern(parameter), b);
+    const auto pending = common_term(types, types.intern(parameter), b);
     symbolic.require_integer(pending, 0);
     const auto deferred = symbolic.solve_constraints(symbolic.unify(), a);
     CHECK(deferred.errors.empty());
@@ -743,24 +751,24 @@ TEST_CASE("common type rewrites preserve every supported integer domain")
     const auto b = types.intern(parameter);
     parameter.parameter = 3;
     const auto c = types.intern(parameter);
-    const auto common = types.common_type(a, b);
-    CHECK(types.common_type(b, a) == common);
-    CHECK(types.common_type(common, a) == common);
-    CHECK(types.common_type(common, b) == common);
-    const auto left = types.common_type(common, c);
-    const auto right = types.common_type(a, types.common_type(b, c));
+    const auto common = common_term(types, a, b);
+    CHECK(common_term(types, b, a) == common);
+    CHECK(common_term(types, common, a) == common);
+    CHECK(common_term(types, common, b) == common);
+    const auto left = common_term(types, common, c);
+    const auto right = common_term(types, a, common_term(types, b, c));
     CHECK(left != right);
     for (const auto x : integers)
         for (const auto y : integers) {
-            const auto xy = types.common_type(x, y);
-            CHECK(types.common_type(xy, x) == xy);
-            CHECK(types.common_type(xy, y) == xy);
+            const auto xy = common_term(types, x, y);
+            CHECK(common_term(types, xy, x) == xy);
+            CHECK(common_term(types, xy, y) == xy);
             for (const auto z : integers) {
                 GenericBindings bindings;
                 bindings.types = { { 1, x }, { 2, y }, { 3, z } };
-                CHECK(TypeSubstitution(types, bindings).apply(left) == types.common_type(xy, z));
+                CHECK(TypeSubstitution(types, bindings).apply(left) == common_term(types, xy, z));
                 CHECK(TypeSubstitution(types, bindings).apply(right)
-                    == types.common_type(x, types.common_type(y, z)));
+                    == common_term(types, x, common_term(types, y, z)));
             }
         }
 }
@@ -812,23 +820,23 @@ TEST_CASE("common type identities retain failure through repeated and never oper
     type = { };
     type.kind = HIRType::Kind::Never;
     const auto never = types.intern(type);
-    const auto failure = types.common_type(first, second);
+    const auto failure = common_term(types, first, second);
     CHECK(std::get<FailedType>(TypeAnalysis(types).inspect(failure).computation).cause == failure);
     CHECK(std::get<FailedType>(
-              TypeAnalysis(types).inspect(types.common_type(failure, first)).computation)
+              TypeAnalysis(types).inspect(common_term(types, failure, first)).computation)
               .cause
         == failure);
     CHECK(std::get<FailedType>(
-              TypeAnalysis(types).inspect(types.common_type(failure, failure)).computation)
+              TypeAnalysis(types).inspect(common_term(types, failure, failure)).computation)
               .cause
         == failure);
     CHECK(std::get<FailedType>(
-              TypeAnalysis(types).inspect(types.common_type(never, failure)).computation)
+              TypeAnalysis(types).inspect(common_term(types, never, failure)).computation)
               .cause
         == failure);
     const auto copy = types;
     auto independent = copy;
-    CHECK(independent.common_type(second, first) == failure);
+    CHECK(common_term(independent, second, first) == failure);
     CHECK(std::get<FailedType>(TypeAnalysis(independent).inspect(failure).computation).cause
         == failure);
 }
@@ -888,7 +896,7 @@ TEST_CASE("local inference resolves shared computations without expanding their 
     auto c = solver.variable();
     const auto x = a, y = b, z = c;
     for (unsigned i = 0; i < 80; ++i) {
-        const auto next = types.common_type(a, b);
+        const auto next = common_term(types, a, b);
         b = c;
         c = a;
         a = next;
@@ -1200,7 +1208,7 @@ TEST_CASE("constraint evaluation distinguishes unresolved inputs from failed com
     HIRTypeTable types;
     const auto a = types.intern(HIRType { .name = "A" });
     const auto b = types.intern(HIRType { .name = "B" });
-    const auto common = types.common_type(a, b);
+    const auto common = common_term(types, a, b);
     const auto parameter = types.intern(HIRType { .parameter = 1 });
     TypeSolver solver(types);
     const auto variable = solver.variable();
@@ -1252,7 +1260,7 @@ TEST_CASE("inference resolves dependent common types in function effects")
     const auto variable = solver.variable();
     const auto item = types.intern(HIRType { .name = "Item" });
     const auto effect = types.intern(
-        HIRType { .arguments = { GenericArgument(types.common_type(variable, item)) },
+        HIRType { .arguments = { GenericArgument(common_term(types, variable, item)) },
             .effect_declaration = 1 });
     const auto function = types.intern(HIRType { .kind = HIRType::Kind::Function,
         .arguments = { GenericArgument(item) },
@@ -1299,7 +1307,7 @@ TEST_CASE("common type normalization preserves the failing subexpression")
     GenericBindings bindings;
     bindings.types.emplace(1, b);
     const auto substituted
-        = TypeSubstitution(types, bindings).apply(std::get<UnresolvedType>(symbolic).computation);
+        = TypeSubstitution(types, bindings).apply(std::get<UnresolvedType>(symbolic).type);
     const auto failed = normalizer.common(a, b);
     CHECK(std::get<FailedType>(failed).cause == substituted);
     CHECK(std::get<FailedType>(normalizer.common(substituted, t)).cause == substituted);
@@ -1314,5 +1322,101 @@ TEST_CASE("common type identity survives import with reversed type indices")
     TypeImport import_types(source, target);
     const auto second = import_types.apply(b);
     const auto first = import_types.apply(a);
-    CHECK(import_types.apply(source.common_type(a, b)) == target.common_type(first, second));
+    CHECK(import_types.apply(common_term(source, a, b)) == common_term(target, first, second));
+}
+
+TEST_CASE("deferred constant constraints retain dependencies inside expressions")
+{
+    using namespace ryo::compiler;
+    HIRTypeTable types;
+    const auto sum = ConstantExpression::binary(ScalarOperator::Add,
+        ConstantExpression::parameter_value(1), ConstantExpression::variable(2));
+    const auto result = ConstraintEvaluator(types).evaluate(
+        { UnaryConstantConstraint(UnaryConstantConstraint::Kind::Defined, sum), { } });
+    REQUIRE(result.deferred());
+    CHECK(result.deferred()->constants.size() == 1);
+    CHECK(result.deferred()->rigid);
+    CHECK(result.deferred()->inference);
+}
+
+TEST_CASE("a concrete mismatch overrides earlier deferred type operands")
+{
+    using namespace ryo::compiler;
+    HIRTypeTable types;
+    const auto a = types.intern(HIRType { .name = "A" });
+    const auto b = types.intern(HIRType { .name = "B" });
+    const auto t = types.intern(HIRType { .parameter = 1 });
+    const auto pair = [&](TypeId x, TypeId y) {
+        return types.intern(HIRType { .kind = HIRType::Kind::Tuple,
+            .arguments = { GenericArgument(x), GenericArgument(y) } });
+    };
+    const auto result = ConstraintEvaluator(types).evaluate(
+        { BinaryTypeConstraint(BinaryTypeConstraint::Kind::Convertible, pair(t, a), pair(a, b)),
+            { } });
+    REQUIRE(result.failure());
+    CHECK(result.failure()->reason == ConstraintFailure::NotConvertible);
+}
+
+TEST_CASE("deferred interface lookup retains the subject dependencies")
+{
+    using namespace ryo::compiler;
+    HIRTypeTable types;
+    const auto subject = types.intern(HIRType { .parameter = 1 });
+    const auto bound = types.intern(HIRType { .name = "Bound" });
+    const auto result = ConstraintEvaluator(types).evaluate({ Implements(subject, bound), { } });
+    REQUIRE(result.deferred());
+    CHECK(result.deferred()->rigid);
+    CHECK(result.deferred()->types == std::vector<TypeId> { subject });
+}
+
+TEST_CASE("generic instance probes keep temporary inference terms local")
+{
+    using namespace ryo::compiler;
+    HIRTypeTable types;
+    const auto bound = types.intern(HIRType { .symbol = 10 });
+    const auto t = types.intern(HIRType { .parameter = 1 });
+    const auto item = types.intern(HIRType { .symbol = 11 });
+    const auto other = types.intern(HIRType { .symbol = 12 });
+    const auto pair = [&](TypeId a, TypeId b) {
+        return types.intern(HIRType { .kind = HIRType::Kind::Tuple,
+            .arguments = { GenericArgument(a), GenericArgument(b) } });
+    };
+    InterfaceInstances instances;
+    InterfaceInstance pattern;
+    pattern.interface_type = bound;
+    pattern.target_type = pair(t, t);
+    pattern.parameters.emplace_back(GenericParameter { .symbol = 1 });
+    instances.entries.push_back(pattern);
+    InterfaceInstance concrete;
+    concrete.interface_type = bound;
+    concrete.target_type = pair(item, item);
+    instances.entries.push_back(concrete);
+    const auto mismatch = pair(item, other);
+    const auto count = types.records.size();
+    SUBCASE("failed lookup") { CHECK(instances.find(types, bound, mismatch).empty()); }
+    SUBCASE("repeated successful lookup")
+    {
+        for (int i = 0; i < 3; ++i) {
+            const auto matches = instances.find(types, bound, concrete.target_type);
+            REQUIRE(matches.size() == 2);
+            REQUIRE(matches.front().arguments.size() == 1);
+            CHECK(matches.front().arguments.front().type_id() == item);
+        }
+    }
+    SUBCASE("overlap") { CHECK(instances.overlaps(types, 0, 1)); }
+    CHECK(types.records.size() == count);
+    CHECK(std::ranges::none_of(
+        types.records, [](const HIRType &type) { return type.kind == HIRType::Kind::Inference; }));
+}
+
+TEST_CASE("inference in aggregate constant types is visible at the checking boundary")
+{
+    using namespace ryo::compiler;
+    HIRTypeTable types;
+    TypeSolver solver(types);
+    const auto variable = solver.variable();
+    auto value = ConstantExpression::aggregate_value(types.pointer_type(variable), { });
+    const auto term
+        = types.intern(HIRType { .arguments = { GenericArgument(value) }, .symbol = 1 });
+    CHECK(TypeAnalysis(types).inspect(term).inference);
 }

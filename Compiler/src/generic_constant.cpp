@@ -217,8 +217,10 @@ std::optional<ConstantExpression> TypeChecker::generic_constant_contract(const V
         return result;
     };
     const auto &scope = symbols_.scopes.at(&declaration);
-    const auto annotated = [&](const ConstraintExpr &constraint) -> std::optional<ConstantExpression> {
-        if (constraint.terms.size() != 1) return std::nullopt;
+    const auto annotated
+        = [&](const ConstraintExpr &constraint) -> std::optional<ConstantExpression> {
+        if (constraint.terms.size() != 1)
+            return std::nullopt;
         const auto &syntax = constraint.terms.front();
         if (syntax.kind != TypeExpr::Kind::Named || !syntax.generic_arguments.empty())
             return std::nullopt;
@@ -304,7 +306,7 @@ std::optional<ConstantExpression> TypeChecker::generic_constant_contract(const V
                     TypeExpr type;
                     type.kind = TypeExpr::Kind::Named;
                     type.name = callee.value;
-                    if (auto result = annotated(ConstraintExpr{{type}, type.span}))
+                    if (auto result = annotated(ConstraintExpr { { type }, type.span }))
                         return result;
                 }
                 if (!(callee.kind == Expr::Kind::Name && locals.contains(callee.value)))
@@ -665,8 +667,9 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_block(
                     type.emplace();
                     type->kind = HIRType::Kind::Array;
                     type->span = local.declared_type->span;
-                    type->arguments.emplace_back(type_table_.intern(resolve_type_syntax(
-                        *local.declared_type->terms.front().element, current_file_, current_parameters())));
+                    type->arguments.emplace_back(type_table_.intern(
+                        resolve_type_syntax(*local.declared_type->terms.front().element,
+                            current_file_, current_parameters())));
                 } else {
                     type = TypeSubstitution(type_table_, effect_arguments_)
                                .apply(resolve_type_syntax(

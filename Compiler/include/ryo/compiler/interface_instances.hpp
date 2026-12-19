@@ -6,9 +6,6 @@ namespace ryo::compiler {
 
 using FunctionId = std::uint32_t;
 
-enum class EqualityKind { Intrinsic, Instance, Deferred, Invalid };
-[[nodiscard]] EqualityKind equality_kind(HIRTypeTable &types, TypeId left, TypeId right);
-
 struct InterfaceInstance {
     bool tuple_equality = false;
     TypeId interface_type = 0;
@@ -67,9 +64,13 @@ struct InterfaceContext {
     std::function<std::vector<Implements>(Implements)> prerequisites;
 };
 struct AssumedEvidence { };
-struct IntrinsicEquality { };
+struct IntrinsicEquality {
+    TypeId common;
+};
 struct DeferredEvidence { };
-struct MissingEvidence { };
+struct MissingEvidence {
+    std::optional<TypeId> failed_common = std::nullopt;
+};
 using InterfaceEvidence = std::variant<InstanceMatch, AssumedEvidence, IntrinsicEquality,
     DeferredEvidence, MissingEvidence>;
 

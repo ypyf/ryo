@@ -127,7 +127,10 @@ struct TypeExpr {
 struct ConstraintExpr {
     std::vector<TypeExpr> terms;
     SourceSpan span;
-    [[nodiscard]] bool inferred_length() const { return terms.size()==1 && terms.front().omitted_array_length; }
+    [[nodiscard]] bool inferred_length() const
+    {
+        return terms.size() == 1 && terms.front().omitted_array_length;
+    }
 };
 
 struct FunctionLiteralParameter {

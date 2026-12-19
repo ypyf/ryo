@@ -783,8 +783,10 @@ private:
                                     type.element = std::move(pointee);
                                     type.span = span_from(parameter_start);
                                 }
-                                parameter = Parameter { "self", ConstraintExpr{{std::move(type)}, span_from(parameter_start)}, false,
-                                    span_from(parameter_start) };
+                                parameter = Parameter { "self",
+                                    ConstraintExpr {
+                                        { std::move(type) }, span_from(parameter_start) },
+                                    false, span_from(parameter_start) };
                             } else {
                                 parameter = parse_parameter();
                             }
@@ -851,8 +853,7 @@ private:
         } else {
             declaration.kind = TypeDecl::Kind::NewType;
         }
-        auto underlying
-            = parse_constraint(false, declaration.kind == TypeDecl::Kind::Alias);
+        auto underlying = parse_constraint(false, declaration.kind == TypeDecl::Kind::Alias);
         if (!underlying.has_value() || !expect(";")) {
             return std::nullopt;
         }
@@ -1055,13 +1056,15 @@ private:
         return type;
     }
 
-    std::optional<ConstraintExpr> parse_constraint(bool allow_omitted_length = false, bool allow_composition = true)
+    std::optional<ConstraintExpr> parse_constraint(
+        bool allow_omitted_length = false, bool allow_composition = true)
     {
         const auto start = current();
         ConstraintExpr result;
         do {
             auto term = parse_type(allow_omitted_length && result.terms.empty());
-            if (!term) return std::nullopt;
+            if (!term)
+                return std::nullopt;
             result.terms.emplace_back(std::move(*term));
         } while (allow_composition && consume("+"));
         result.span = span_from(start);
