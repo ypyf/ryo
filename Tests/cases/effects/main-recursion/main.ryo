@@ -1,0 +1,12 @@
+type Stop error { stop(); }
+var nested = false;
+
+func main() {
+    if nested { Stop.stop(); }
+    nested = true;
+    main() catch _ => ();
+    print(42);
+}
+
+// RUN: run
+// STDOUT-EXACT: "42"

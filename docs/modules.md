@@ -89,10 +89,10 @@ imports, wildcard imports, or re-exports.
 
 For `build`, `compile`, and `run`, the Root Module's files are merged for
 declaration checking. The Root Module must contain exactly one entry function
-with the exact signature `func main()`:
-no receiver, parameters, explicit result type, or `uses` clause. This includes
-an explicit empty clause such as `uses []`. The entry cannot propagate effects;
-effects used by its body must be handled within the entry body. A `main`
+named `main`. It must be a non-generic Ryo function with no receiver or
+parameters and a unit result. The usual spelling is `func main()`. A `uses`
+clause is forbidden, including `uses []`. The [process entry](effect-system.md#diagnostics-and-boundaries)
+handles inferred error effects. A `main`
 function in any other module is an ordinary function and is referenced through
 its module qualifier. If that module is selected as the Root Module, its
 `main` function is the entry function for that invocation.

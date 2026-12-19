@@ -87,6 +87,7 @@ enum class FunctionRole : std::uint8_t {
     Initializer,
     TestBody,
     TestEntry,
+    EntryBody,
 };
 
 struct TestOrigin {
@@ -166,6 +167,9 @@ struct Expr {
     } kind = Kind::Name;
     std::string value; // String expressions contain decoded bytes; their span retains the spelling.
     std::optional<std::string> qualifier; // Qualified structure literal type.
+    // Synthetic calls refer to a declaration in the same file by its syntax
+    // index. This survives copying the file and appending more declarations.
+    std::optional<std::size_t> generated_target;
     bool c_string = false;
     SyntaxOperator syntax_operator = SyntaxOperator::None;
     std::optional<BigInt> integer_value;

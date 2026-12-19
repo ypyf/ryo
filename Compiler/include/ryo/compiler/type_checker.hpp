@@ -252,6 +252,7 @@ private:
     std::optional<HIRType> function_type(const FuncDecl &function);
     void check_c_vararg(const Expr &expression, const HIRType &actual);
     const FunctionRef *effect_member(std::string_view name) const;
+    const FunctionRef *lookup_callee(const Expr &callee, std::size_t file) const;
     const FunctionRef *lookup_function(std::string_view name, std::size_t file) const;
     [[nodiscard]] SymbolKey symbol_key(std::string_view name, std::size_t file_index) const;
     [[nodiscard]] SymbolKey local_symbol_key(std::string_view name, std::size_t file_index) const;
@@ -605,8 +606,7 @@ private:
     bool convert_expression(const Expr &expression, const HIRType &source, const HIRType &target);
     void record_type_constraint(const Constraint &predicate, SourceSpan span);
 
-    std::shared_ptr<const std::vector<SourceFile>> source_owner_;
-    const std::vector<SourceFile> &files_;
+    std::vector<SourceFile> files_;
     std::unordered_map<std::string, ModuleId> module_ids_;
     std::vector<ModuleId> file_modules_;
     std::unordered_map<const ImportDecl *, ModuleId> import_modules_;
@@ -637,8 +637,7 @@ private:
     std::unordered_set<const TypeDecl *> scalar_types_;
     std::vector<std::unordered_map<std::string, ImportedSymbol>> imported_symbols_;
     std::vector<std::unordered_map<std::string, ModuleId>> module_aliases_;
-    std::size_t main_count_ = 0;
-    std::size_t main_file_ = 0;
+    const FuncDecl *main_function_ = nullptr;
     std::size_t current_file_ = 0;
     const FuncDecl *current_function_ = nullptr;
     std::vector<std::unordered_map<std::string, LocalBinding>> scopes_;

@@ -1,0 +1,9 @@
+import "std/testing";
+
+func __ryo_test_body_0() i32 { return 21; }
+func __ryo_test_run_0() i32 { return 20; }
+func __ryo_test_entry_0() i32 { return 1; }
+
+test {
+    testing.expect_eq(42, __ryo_test_body_0() + __ryo_test_run_0() + __ryo_test_entry_0());
+}

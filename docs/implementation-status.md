@@ -41,6 +41,9 @@ Repository test organization and execution are documented in
   A normally completing handler may abandon its continuation and supply the
   `with` result. Coverage limits are recorded under
   [Effect abandonment](#effect-abandonment).
+- [Process](effect-system.md#diagnostics-and-boundaries) and [test](testing.md)
+  entries share generated wrappers. Generated functions have internal identities
+  and do not introduce names into the source module.
 - External symbol declarations and direct native calls, including the
   standard library HeapAlloc handler's private runtime declarations. All
   runtime bindings use the explicit C FFI representation. Compiler-generated

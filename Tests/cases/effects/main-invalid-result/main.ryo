@@ -1,0 +1,5 @@
+func main() i32 { return 42; }
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "entry `main` must have signature"

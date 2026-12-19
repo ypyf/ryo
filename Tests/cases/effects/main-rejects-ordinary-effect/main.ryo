@@ -1,0 +1,18 @@
+type Ask effect {
+    value() i32;
+}
+
+func __ryo_main_body() {}
+
+func read() i32 {
+    return Ask.value();
+}
+
+func main() {
+    read();
+}
+
+// RUN: build
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "entry `main` leaves effect `Ask` unhandled"
