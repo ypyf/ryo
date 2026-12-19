@@ -1,0 +1,19 @@
+import { Failure } from "std/effects";
+
+type StartupError enum { Failed }
+
+func fail_at_startup() {
+    Failure[StartupError].raise(StartupError.Failed);
+}
+
+func panic() {}
+
+func main() {
+    defer print(42);
+    fail_at_startup();
+}
+
+// RUN: build
+// RUN: execute
+// EXIT: 1
+// STDOUT-EXACT: "42"

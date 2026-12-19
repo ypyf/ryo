@@ -1171,8 +1171,9 @@ void LlvmBackend::declare_program_entry()
         auto *null = ConstantPointerNull::get(pointer);
         arguments = { null, null, null, null, status };
     }
-    entry_builder.CreateCall(functions_.at(found->id), arguments);
-    entry_builder.CreateRet(ConstantInt::get(Type::getInt32Ty(context_), 0));
+    auto *success = entry_builder.CreateCall(functions_.at(found->id), arguments);
+    entry_builder.CreateRet(
+        entry_builder.CreateSelect(success, entry_builder.getInt32(0), entry_builder.getInt32(1)));
 }
 
 LlvmBackend::FunctionABI LlvmBackend::indirect_call_abi(TypeId id)

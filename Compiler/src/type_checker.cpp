@@ -174,13 +174,90 @@ std::optional<bool> read_only_location(const Expr &expression, const HIRTypeTabl
     return read_only_location(base, types, lookup, read_only_root);
 }
 
+[[nodiscard]] ExprPtr generated_boolean(bool value, SourceSpan span)
+{
+    auto expression = std::make_shared<Expr>();
+    expression->kind = Expr::Kind::Boolean;
+    expression->value = value ? "true" : "false";
+    expression->span = span;
+    return expression;
+}
+
+[[nodiscard]] ExprPtr generated_call(std::size_t target, SourceSpan span)
+{
+    auto callee = std::make_shared<Expr>();
+    callee->kind = Expr::Kind::Name;
+    callee->generated_target = target;
+    callee->span = span;
+    auto call = std::make_shared<Expr>();
+    call->kind = Expr::Kind::Call;
+    call->span = span;
+    call->children.push_back(std::move(callee));
+    return call;
+}
+
+// Keep the catch outside the source function so that early returns and
+// recursive calls retain their ordinary semantics.
+void append_entry(SourceFile &source, std::size_t body, std::optional<TestOrigin> test)
+{
+    const auto &function = std::get<FuncDecl>(source.declarations[body].value);
+    const auto span = function.span;
+    TypeExpr boolean;
+    boolean.kind = TypeExpr::Kind::TypeOf;
+    boolean.queried_expression = generated_boolean(true, span);
+    boolean.span = span;
+
+    FuncDecl completion;
+    completion.is_private = true;
+    completion.role = test ? FunctionRole::TestBody : FunctionRole::EntryBody;
+    completion.name = test ? "$test.run" : "$main.run";
+    completion.return_type = boolean;
+    completion.uses = function.uses;
+    completion.span = span;
+    auto invoke = std::make_shared<Stmt>();
+    invoke->kind = Stmt::Kind::Expression;
+    invoke->expression = generated_call(body, span);
+    invoke->span = span;
+    completion.body.push_back(std::move(invoke));
+    auto success = std::make_shared<Stmt>();
+    success->kind = Stmt::Kind::Return;
+    success->expression = generated_boolean(true, span);
+    success->span = span;
+    completion.body.push_back(std::move(success));
+    const auto target = source.declarations.size();
+    source.declarations.push_back(TopDecl { std::move(completion) });
+
+    auto caught = std::make_shared<Expr>();
+    caught->kind = Expr::Kind::Catch;
+    caught->span = span;
+    caught->children.push_back(generated_call(target, span));
+    auto failure = std::make_shared<CatchClause>();
+    failure->wildcard = true;
+    failure->value = generated_boolean(false, span);
+    failure->span = span;
+    caught->catch_clauses.push_back(std::move(failure));
+
+    FuncDecl entry;
+    entry.is_private = true;
+    entry.role = test ? FunctionRole::TestEntry : FunctionRole::Entry;
+    entry.name = test ? "$test.entry" : "$main.entry";
+    entry.return_type = std::move(boolean);
+    entry.test_origin = std::move(test);
+    entry.span = span;
+    auto result = std::make_shared<Stmt>();
+    result->kind = Stmt::Kind::Return;
+    result->expression = std::move(caught);
+    result->span = span;
+    entry.body.push_back(std::move(result));
+    source.declarations.push_back(TopDecl { std::move(entry) });
+}
+
 } // namespace
 
 TypeChecker::TypeChecker(const std::vector<SourceFile> &files, ModuleBindings imports,
     bool test_mode, bool c_long_32, bool c_char_unsigned, ConstantEvaluationLimits constant_limits)
     : constant_limits_(constant_limits)
-    , source_owner_(std::make_shared<const std::vector<SourceFile>>(files))
-    , files_(*source_owner_)
+    , files_(files)
     , test_mode_(test_mode)
 {
     const auto intern_module = [&](const std::string &path) {
@@ -532,11 +609,8 @@ TypeCheckResult TypeChecker::check(bool check_unsafe)
             report(reference.file_index, "C exports must handle all effects within the callback",
                 reference.declaration->span);
     }
-    if (!test_mode_ && main_count_ == 0) {
+    if (!test_mode_ && !main_function_)
         report(0, "compilation unit must define exactly one `main` function");
-    } else if (!test_mode_ && main_count_ > 1) {
-        report(main_file_, "compilation unit must define exactly one `main` function");
-    }
     if (!diagnostics_.empty())
         return TypeCheckResult { diagnostics_.take(), { } };
     const auto categorize = [&](CheckedExpressions &facts, const auto &self) -> void {
@@ -1624,8 +1698,7 @@ HIRType TypeChecker::resolve_typeof_expression(const Expr &expression, std::size
         const auto &written_callee = *node.children.front();
         const auto &callee = written_callee.kind == Expr::Kind::Bracket ? written_callee.reference()
                                                                         : written_callee;
-        const FunctionRef *function = callee.kind == Expr::Kind::Name
-            ? lookup_function(callee.value, file)
+        const FunctionRef *function = callee.kind == Expr::Kind::Name ? lookup_callee(callee, file)
             : callee.kind == Expr::Kind::Selector
             ? resolve_selector(callee, file).module_member.get<FunctionRef>()
             : nullptr;
@@ -3039,6 +3112,16 @@ const TypeChecker::FunctionRef *TypeChecker::effect_member(std::string_view name
     return nullptr;
 }
 
+const TypeChecker::FunctionRef *TypeChecker::lookup_callee(
+    const Expr &callee, std::size_t file) const
+{
+    if (!callee.generated_target)
+        return lookup_function(callee.value, file);
+    const auto &target
+        = std::get<FuncDecl>(files_[file].declarations.at(*callee.generated_target).value);
+    return &function_sources_.at(symbols_.functions.at(&target));
+}
+
 const TypeChecker::FunctionRef *TypeChecker::lookup_function(
     std::string_view name, std::size_t file) const
 {
@@ -3424,6 +3507,24 @@ void TypeChecker::validate_effect_implementations()
 
 void TypeChecker::collect_declarations()
 {
+    // Append wrappers before taking pointers into each declaration vector.
+    // Only source declarations participate in module lookup.
+    for (auto &file : files_) {
+        const auto count = file.declarations.size();
+        for (std::size_t i = 0; i < count; ++i) {
+            auto *function = std::get_if<FuncDecl>(&file.declarations[i].value);
+            if (!function)
+                continue;
+            if (function->role == FunctionRole::TestBody) {
+                append_entry(file, i, std::exchange(function->test_origin, std::nullopt));
+            } else if (!test_mode_ && file.is_root_module && function->name == "main"
+                && !function->owner_target()) {
+                append_entry(file, i, std::nullopt);
+                main_function_ = &std::get<FuncDecl>(file.declarations[i].value);
+                break;
+            }
+        }
+    }
     for (std::size_t file_index = 0; file_index < files_.size(); ++file_index) {
         for (const auto &top : files_[file_index].declarations) {
             if (const auto *binding = std::get_if<VarDecl>(&top.value)) {
@@ -3477,7 +3578,7 @@ void TypeChecker::collect_declarations()
             const auto id = static_cast<FunctionId>(symbols_.functions.size());
             symbols_.functions.emplace(function, id);
             function_sources_.emplace(id, FunctionRef { function, file_index });
-            if (!function->effect_owner && !function->method_owner) {
+            if (function->role == FunctionRole::Ordinary && !function->owner_target()) {
                 const auto key = local_symbol_key(function->name, file_index);
                 if (user_function_names_.contains(key) || user_type_names_.contains(key)
                     || user_effect_names_.contains(key) || constant_bindings_.contains(key)
@@ -3487,12 +3588,6 @@ void TypeChecker::collect_declarations()
                 } else {
                     functions_.emplace(key, FunctionRef { function, file_index });
                     user_function_names_.insert(key);
-                }
-                if (function->name == "main" && files_[file_index].is_root_module) {
-                    if (main_count_ == 0) {
-                        main_file_ = file_index;
-                    }
-                    ++main_count_;
                 }
             }
         }
@@ -4190,9 +4285,9 @@ void TypeChecker::validate_func_decl(const FuncDecl &function, std::size_t file_
         validate_type(type_of(*function.return_type), file_index, method_parameters);
     }
     validate_effect_bound(function.uses, file_index, method_parameters);
-    if (function.name == "main" && !function.method_owner && !function.effect_owner
-        && files_[file_index].is_root_module
-        && (!function.parameters.empty()
+    if (&function == main_function_
+        && (!function.parameters.empty() || !function.generic_parameters.empty()
+            || function.external_symbol || function.export_symbol
             || (function.return_type
                 && !is_unit_type(resolve_alias(function_result_type(function))))
             || function.uses.has_value())) {
@@ -4822,17 +4917,21 @@ void TypeChecker::validate_effect_contracts()
                     && is_type_pack_parameter(function->parameters.back())))
                 continue;
             const auto effects = checked_effect_bound(*function, direct_effects_[function], true);
-            if (!function->uses.has_value()) {
+            if (!function->uses) {
                 auto &inferred = facts_.inferred_function_effect_bounds[function];
-                if (!function->uses.has_value())
-                    for (const auto &effect : effects.uses)
-                        inferred.uses.push_back(type_table_.intern(effect));
-            }
-            if (!function->uses.has_value() && function->name == "main"
-                && files_[file_index].is_root_module) {
                 for (const auto &effect : effects.uses)
+                    inferred.uses.push_back(type_table_.intern(effect));
+            }
+            if (function == main_function_) {
+                for (const auto &effect : effects.uses) {
+                    const auto *declaration = effect.effect_declaration != 0
+                        ? symbols_.effect_sources.at(effect.effect_declaration)
+                        : nullptr;
+                    if (declaration != nullptr && declaration->is_error)
+                        continue;
                     report(file_index, "entry `main` leaves effect `" + effect.name + "` unhandled",
                         function->span);
+                }
             }
         }
     }
@@ -7078,7 +7177,7 @@ private:
             return;
         }
         const auto *found = callee.kind == Expr::Kind::Name
-            ? checker_.lookup_function(callee.value, checker_.current_file_)
+            ? checker_.lookup_callee(callee, checker_.current_file_)
             : checker_.resolve_selector(callee, checker_.current_file_)
                   .module_member.get<FunctionRef>();
         if (found) {
@@ -10467,7 +10566,7 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
     // A built-in operation participates only when no source declaration
     // occupies the same name in the source namespace.
     if (callee.kind == Expr::Kind::Name) {
-        if (const auto *function = lookup_function(callee.value, current_file_)) {
+        if (const auto *function = lookup_callee(callee, current_file_)) {
             if (function->declaration->is_control) {
                 report(current_file_,
                     "control implementation is callable only through effect dispatch", callee.span);

@@ -195,7 +195,10 @@ resumption or live cleanup requires it.
 
 ## Diagnostics and boundaries
 
-An unhandled effect or error operation at program entry, global initialization,
-or a C boundary is a compile-time diagnostic. Diagnostics identify the
-operation and the enclosing `uses` bound. Libraries may define error types for
-typed failures and effects for logging, cancellation, or other control behavior.
+The process entry calls the root `main` under a generated wildcard `catch`.
+Normal completion returns exit status 0. An escaping error follows the usual
+[defer cleanup rules](defer.md) and returns status 1. Source calls to `main`,
+including recursive calls, propagate its inferred effects to their caller.
+
+Ordinary effects escaping the root `main` are compile-time errors. Global
+initializers and C exports must handle all effects, including errors.

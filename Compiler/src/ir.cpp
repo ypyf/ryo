@@ -2135,9 +2135,6 @@ private:
         }
         typed.is_private = function.is_private;
         typed.role = function.role;
-        if (typed.role == FunctionRole::Ordinary && function.name == "main"
-            && !function.method_owner && !function.effect_owner && files_[file].is_root_module)
-            typed.role = FunctionRole::Entry;
         typed.test_origin = function.test_origin;
         typed.external_symbol = function.external_symbol;
         typed.export_symbol = function.export_symbol;

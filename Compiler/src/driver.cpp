@@ -594,19 +594,9 @@ struct ProjectMetadata {
     return failure;
 }
 
-[[nodiscard]] ExprPtr generated_boolean(bool value, SourceSpan span)
-{
-    auto expression = std::make_shared<Expr>();
-    expression->kind = Expr::Kind::Boolean;
-    expression->value = value ? "true" : "false";
-    expression->span = span;
-    return expression;
-}
-
 void lower_test_declarations(std::vector<SourceFile> &sources, const std::vector<path> &files,
     const std::vector<std::shared_ptr<const std::string>> &source_texts)
 {
-    std::size_t test_index = 0;
     for (std::size_t file_index = 0; file_index < sources.size(); ++file_index) {
         auto &source = sources[file_index];
         if (source.tests.empty())
@@ -639,74 +629,13 @@ void lower_test_declarations(std::vector<SourceFile> &sources, const std::vector
             FuncDecl body_function;
             body_function.is_private = true;
             body_function.role = FunctionRole::TestBody;
-            body_function.name = "__ryo_test_body_" + std::to_string(test_index);
+            body_function.name = "$test.body";
             body_function.body = std::move(test.body);
             body_function.uses
                 = std::vector<TypeExpr> { generated_test_failure_effect(test.span, effects_alias) };
             body_function.span = test.span;
-            auto body_call = std::make_shared<Expr>();
-            body_call->kind = Expr::Kind::Call;
-            body_call->span = test.span;
-            auto body_name = std::make_shared<Expr>();
-            body_name->kind = Expr::Kind::Name;
-            body_name->value = body_function.name;
-            body_name->span = test.span;
-            body_call->children.push_back(std::move(body_name));
+            body_function.test_origin = TestOrigin { std::move(display_name) };
             source.declarations.push_back(TopDecl { std::move(body_function) });
-
-            FuncDecl completion_function;
-            completion_function.is_private = true;
-            completion_function.role = FunctionRole::TestBody;
-            completion_function.name = "__ryo_test_run_" + std::to_string(test_index);
-            completion_function.return_type = generated_named_type("bool", test.span);
-            completion_function.uses
-                = std::vector<TypeExpr> { generated_test_failure_effect(test.span, effects_alias) };
-            completion_function.span = test.span;
-            auto invoke_body = std::make_shared<Stmt>();
-            invoke_body->kind = Stmt::Kind::Expression;
-            invoke_body->expression = std::move(body_call);
-            invoke_body->span = test.span;
-            completion_function.body.push_back(std::move(invoke_body));
-            auto success = std::make_shared<Stmt>();
-            success->kind = Stmt::Kind::Return;
-            success->expression = generated_boolean(true, test.span);
-            success->span = test.span;
-            completion_function.body.push_back(std::move(success));
-
-            auto completion_call = std::make_shared<Expr>();
-            completion_call->kind = Expr::Kind::Call;
-            completion_call->span = test.span;
-            auto completion_name = std::make_shared<Expr>();
-            completion_name->kind = Expr::Kind::Name;
-            completion_name->value = completion_function.name;
-            completion_name->span = test.span;
-            completion_call->children.push_back(std::move(completion_name));
-            source.declarations.push_back(TopDecl { std::move(completion_function) });
-
-            auto caught = std::make_shared<Expr>();
-            caught->kind = Expr::Kind::Catch;
-            caught->span = test.span;
-            caught->children.push_back(std::move(completion_call));
-            auto failure_clause = std::make_shared<CatchClause>();
-            failure_clause->wildcard = true;
-            failure_clause->value = generated_boolean(false, test.span);
-            failure_clause->span = test.span;
-            caught->catch_clauses.push_back(std::move(failure_clause));
-
-            FuncDecl test_function;
-            test_function.is_private = true;
-            test_function.name = "__ryo_test_entry_" + std::to_string(test_index);
-            test_function.return_type = generated_named_type("bool", test.span);
-            test_function.role = FunctionRole::TestEntry;
-            test_function.test_origin = TestOrigin { std::move(display_name) };
-            test_function.span = test.span;
-            auto test_return = std::make_shared<Stmt>();
-            test_return->kind = Stmt::Kind::Return;
-            test_return->expression = std::move(caught);
-            test_return->span = test.span;
-            test_function.body.push_back(std::move(test_return));
-            source.declarations.push_back(TopDecl { std::move(test_function) });
-            ++test_index;
         }
         source.tests.clear();
     }
