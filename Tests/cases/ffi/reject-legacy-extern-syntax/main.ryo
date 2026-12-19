@@ -1,0 +1,6 @@
+extern func old(value: i32);
+func main() {}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "external declarations require the C ABI as `extern \"C\" func`"

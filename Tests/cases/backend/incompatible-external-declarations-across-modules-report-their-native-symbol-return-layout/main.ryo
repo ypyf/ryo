@@ -1,6 +1,6 @@
 import "other";
-type A struct { x: i64, y: i64, z: i64 }
-extern func native() A;
+type A extern "C" struct { x: i64, y: i64, z: i64 }
+extern "C" func native() A;
 test "main" { native(); other.native(); }
 
 // RUN: test --emit=llvm-ir

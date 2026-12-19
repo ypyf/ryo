@@ -485,10 +485,10 @@ so a one-element tuple requires a trailing comma. Anonymous structure types use
 type. These forms and their ambiguity rules are defined in
 [Product types](semantic.md#product-types).
 
-An `extern func` declaration has no type parameter list or body and ends with
-`;`. Its parameter and result types are concrete. It does not define or expand
-to a Ryo function body. Its native symbol, visibility, effect contract,
-and ABI requirements are defined in
+An `extern "C" func` declaration has no type parameter list or body and ends with
+`;`. Its parameter and result types are concrete C boundary types. It does not
+define or expand to a Ryo function body. Its native symbol, visibility, effect
+contract, and ABI requirements are defined in
 [External Functions](external-functions.md).
 
 ```ryo
