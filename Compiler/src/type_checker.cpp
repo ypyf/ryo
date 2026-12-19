@@ -10530,7 +10530,9 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
         || (callee.kind == Expr::Kind::Name && is_local_name(callee.value))) {
         facts_.resolved_expressions[&callee_syntax].applied_reference = nullptr;
         const auto target = infer_expression(callee_syntax);
-        const auto type = target ? resolve_alias(*target) : HIRType { };
+        if (!target.has_value())
+            return std::nullopt;
+        const auto type = resolve_alias(*target);
         if (type.kind == HIRType::Kind::CFunction || type.kind == HIRType::Kind::Function) {
             const auto count = type.arguments.size() - 1;
             std::vector<SemanticParameter> parameters;
@@ -10543,7 +10545,10 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
             facts_.resolved_expressions[&expression].indirect_call = true;
             return type_table_.records[type.arguments.front().type_id()];
         }
-        report(current_file_, "value `" + callee.value + "` is not callable", callee.span);
+        const auto value_description = callee.kind == Expr::Kind::Name
+            ? "value `" + callee.value + "`"
+            : "expression";
+        report(current_file_, value_description + " is not callable", callee.span);
         for (const auto *argument : arguments)
             infer_expression(*argument);
         return std::nullopt;
