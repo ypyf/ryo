@@ -13,6 +13,7 @@
 
 namespace {
 
+using ryo::compiler::BuildMode;
 using ryo::compiler::CompileOptions;
 using ryo::compiler::EmitKind;
 
@@ -64,7 +65,9 @@ void print_help(std::ostream &output)
               "  -L <path>              Native library search directory (repeatable)\n"
               "  -l <name>              Link a native library (repeatable)\n"
               "  --framework=<name>     Link a macOS framework (repeatable)\n"
-              "  --opt-level=<0|1|2|3> LLVM optimization level (default 3)\n"
+              "  --debug                 Use the debug build mode (default, O0)\n"
+              "  --release               Use the release build mode (O3)\n"
+              "  --opt-level=<0|1|2|3> LLVM optimization level (default follows build mode)\n"
               "  --const-depth=<N>     Compile-time evaluation depth (default "
            << ryo::compiler::limits::default_constant_evaluation_depth
            << ")\n"
@@ -144,6 +147,13 @@ ParseResult parse_command_line(int argc, char **argv)
         }
         if (argument == "-check-unsafe" || argument == "--check-unsafe") {
             result.command.compile.check_unsafe = true;
+            continue;
+        }
+        if (argument == "--debug" || argument == "--release") {
+            result.command.compile.build_mode
+                = argument == "--debug" ? BuildMode::Debug : BuildMode::Release;
+            result.command.compile.opt_level
+                = argument == "--debug" ? ryo::compiler::OptLevel::O0 : ryo::compiler::OptLevel::O3;
             continue;
         }
         if (argument == "--emit-hir") {

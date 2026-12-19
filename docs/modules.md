@@ -49,6 +49,21 @@ The file supplies project metadata and optional [native dependencies](#native-de
 It does not declare modules or alter import resolution. If it is absent, the
 compiler runs in standalone mode with the same project root and import rules.
 
+Build outputs belong to the selected project, rather than to the process
+working directory. Unless `--target-dir` is supplied, the compiler places final
+executables in `target/debug` or `target/release` below the project root. Debug
+builds use O0 by default and release builds use O3. Intermediate files are kept
+below the same mode directory and are further separated by target triple and
+optimization level. The default project-owned build directory records its
+project identity and cannot be reused by a different project. An explicit
+`--target-dir` is treated as a caller-managed shared build root.
+
+The project name from `ryo.toml` is used for the default executable name. In
+standalone mode, the project directory name is used instead. A module imported
+by a project does not create a separate executable or build directory. To build
+a nested directory independently, give it its own project configuration and
+use it as the selected project root.
+
 For example, given this source tree:
 
 ```text

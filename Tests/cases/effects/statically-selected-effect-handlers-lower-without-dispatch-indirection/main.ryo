@@ -11,6 +11,6 @@ test "statically selected effect handlers lower without dispatch indirection" {
     value := Ask.value() |> Answer{number: 7};
 }
 
-// RUN: test --emit=llvm-ir
+// RUN: test --release --emit=llvm-ir
 // ARTIFACT-ABSENT: "effect.dispatch.operation"
 // RUN: test

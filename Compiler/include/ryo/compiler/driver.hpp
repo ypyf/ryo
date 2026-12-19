@@ -23,6 +23,11 @@ enum class OptLevel {
     O3,
 };
 
+enum class BuildMode {
+    Debug,
+    Release,
+};
+
 struct CompileOptions {
     // Project root for source modules and optional ryo.toml configuration.
     std::filesystem::path project_directory = { };
@@ -30,9 +35,10 @@ struct CompileOptions {
     std::filesystem::path target_directory = { };
     std::filesystem::path output = { };
     EmitKind emit = EmitKind::Executable;
+    BuildMode build_mode = BuildMode::Debug;
     bool check_unsafe = false;
     bool test_mode = false;
-    OptLevel opt_level = OptLevel::O3;
+    OptLevel opt_level = OptLevel::O0;
     ConstantEvaluationLimits constant_limits = { };
     std::string target_triple = { };
     std::filesystem::path sysroot = { };
