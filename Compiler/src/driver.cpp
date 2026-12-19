@@ -438,15 +438,59 @@ struct ProjectMetadata {
     return path(executable).parent_path().parent_path() / "share" / "std";
 }
 
-[[nodiscard]] path default_executable_path(
-    const path &project_directory, const path &target_directory)
+[[nodiscard]] std::string executable_name(std::string name, const path &project_directory)
 {
+    for (auto &character : name) {
+        if (!(std::isalnum(static_cast<unsigned char>(character)) || character == '-'
+                || character == '_' || character == '.')) {
+            character = '_';
+        }
+    }
+    if (!name.empty() && name != "." && name != "..")
+        return name;
+
     std::error_code error;
     const auto absolute = std::filesystem::absolute(project_directory, error);
-    const auto name = !error && !absolute.filename().empty() && absolute.filename() != "."
+    const auto fallback = !error && !absolute.filename().empty() && absolute.filename() != "."
         ? absolute.filename()
         : std::filesystem::current_path(error).filename();
-    return target_directory / name;
+    return fallback.string();
+}
+
+[[nodiscard]] path default_executable_path(
+    const path &project_directory, const path &target_directory, std::string project_name)
+{
+    return target_directory / executable_name(std::move(project_name), project_directory);
+}
+
+[[nodiscard]] std::optional<std::string> build_identity(const path &mode_directory)
+{
+    std::ifstream input(mode_directory / ".ryo-build");
+    if (!input)
+        return std::nullopt;
+    std::string root;
+    std::string name;
+    if (!std::getline(input, root) || !std::getline(input, name))
+        return std::nullopt;
+    return root + "\n" + name;
+}
+
+[[nodiscard]] bool reserve_build_identity(const path &mode_directory, const path &project_root,
+    std::string_view project_name, std::string &message)
+{
+    const auto identity = project_root.generic_string() + "\n" + std::string(project_name);
+    if (const auto existing = build_identity(mode_directory); existing && *existing != identity) {
+        message = "build directory belongs to another project: " + mode_directory.string();
+        return false;
+    }
+    std::ofstream output(mode_directory / ".ryo-build", std::ios::trunc);
+    if (!output) {
+        message
+            = "cannot write build directory metadata: " + (mode_directory / ".ryo-build").string();
+        return false;
+    }
+    output << identity;
+    return true;
 }
 
 [[nodiscard]] std::optional<std::string> run_tool(std::string_view name,
@@ -1161,16 +1205,25 @@ CompileResult Driver::compile(const CompileOptions &options)
         return result;
     }
 
-    const auto current_directory = std::filesystem::current_path(ec);
-    if (ec) {
-        result.diagnostics.push_back(error("cannot determine current directory: " + ec.message()));
+    const auto target_root = options.target_directory.empty()
+        ? root / "target"
+        : (options.target_directory.is_absolute() ? options.target_directory
+                                                  : root / options.target_directory);
+    const auto mode_directory
+        = target_root / (options.build_mode == BuildMode::Debug ? "debug" : "release");
+    if (!std::filesystem::create_directories(mode_directory, ec) && ec) {
+        result.diagnostics.push_back(
+            error("cannot create build directory: " + ec.message(), mode_directory));
         return result;
     }
-    const auto target_root = options.target_directory.empty()
-        ? current_directory / "target"
-        : (options.target_directory.is_absolute() ? options.target_directory
-                                                  : current_directory / options.target_directory);
-    const auto target_directory = target_root / target_directory_name(triple)
+    if (options.target_directory.empty()) {
+        std::string build_message;
+        if (!reserve_build_identity(mode_directory, root, project_metadata.name, build_message)) {
+            result.diagnostics.push_back(error(std::move(build_message), mode_directory));
+            return result;
+        }
+    }
+    const auto target_directory = mode_directory / target_directory_name(triple)
         / ("O" + std::to_string(static_cast<int>(options.opt_level)));
     if (!std::filesystem::create_directories(target_directory, ec) && ec) {
         result.diagnostics.push_back(
@@ -1260,8 +1313,9 @@ CompileResult Driver::compile(const CompileOptions &options)
             return result;
         }
     }
-    const auto output
-        = options.output.empty() ? default_executable_path(root, target_directory) : options.output;
+    const auto output = options.output.empty()
+        ? default_executable_path(root, mode_directory, project_metadata.name)
+        : options.output;
     if (!output.parent_path().empty()
         && !std::filesystem::create_directories(output.parent_path(), ec) && ec) {
         result.diagnostics.push_back(
