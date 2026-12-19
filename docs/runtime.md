@@ -31,11 +31,18 @@ ryo_format_f128(bits: u128, output: ptr, capacity: u64) -> u64
 `u64` and `i64` are unsigned and signed 64-bit integers. `ptr` is a target native
 pointer. `Never` indicates a function that does not return. These symbols are compiler-runtime
 interfaces with a version-specific ABI. Source and standard-library code may
-refer to native symbols through matching `extern func` declarations, as defined
+refer to native symbols through matching `extern "C" func` declarations, as defined
 in [External Functions](external-functions.md). The compiler also emits calls
 to these symbols for the corresponding checked language operations. A source
 declaration must match the native signature; it does not change the runtime
 contract or make it stable across compiler versions.
+
+The source-facing representation of every runtime binding is the same C FFI
+representation used for other native declarations. The compiler keeps the
+compiler-generated runtime calls in a separate runtime ABI signature table.
+That table owns the internal symbol names, generated call signatures, and
+target-specific ABI details. Sharing the FFI representation at the source
+boundary does not turn the private runtime ABI into a public or stable API.
 
 The standard library uses a private external declaration for `ryo_memmove_bytes`.
 For a zero byte count it returns without accessing either pointer. For a nonzero

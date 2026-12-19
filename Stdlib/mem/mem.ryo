@@ -1,4 +1,5 @@
 import { Result, Result.Ok, Result.Err } from "std/result";
+import "std/ffi";
 
 type Alloc effect {
     alloc(size: usize, alignment: usize) *u8;
@@ -11,16 +12,17 @@ type AllocationError enum {
 
 type HeapAlloc struct {}
 
-private extern func ryo_alloc(size: usize, alignment: usize) *u8;
-private extern func ryo_release(pointer: *u8);
-private extern func ryo_memmove_bytes(destination: *u8, source: *const u8, byte_count: usize);
+private extern "C" func ryo_alloc(size: ffi.c_size_t, alignment: ffi.c_size_t) *ffi.c_void;
+private extern "C" func ryo_release(pointer: *ffi.c_void);
+private extern "C" func ryo_memmove_bytes(
+    destination: *ffi.c_void, source: *const ffi.c_void, byte_count: ffi.c_size_t);
 
 effect Alloc for HeapAlloc {
     func alloc(self: HeapAlloc, size: usize, alignment: usize) *u8 {
-        return ryo_alloc(size, alignment);
+        return ptr_cast[*u8](ryo_alloc(ffi.c_size_t(size), ffi.c_size_t(alignment)));
     }
     func free(self: HeapAlloc, pointer: *u8) {
-        ryo_release(pointer);
+        ryo_release(ptr_cast[*ffi.c_void](pointer));
     }
 }
 
@@ -78,6 +80,7 @@ func copy[T](destination: []T, source: []const T) usize {
         return count;
     }
     byte_count := count * sizeof(T);
-    ryo_memmove_bytes(ptr_cast[*u8](destination.ptr), ptr_cast[*const u8](source.ptr), byte_count);
+    ryo_memmove_bytes(ptr_cast[*ffi.c_void](destination.ptr), ptr_cast[*const ffi.c_void](source.ptr),
+        ffi.c_size_t(byte_count));
     return count;
 }

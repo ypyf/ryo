@@ -42,7 +42,10 @@ Repository test organization and execution are documented in
   `with` result. Coverage limits are recorded under
   [Effect abandonment](#effect-abandonment).
 - External symbol declarations and direct native calls, including the
-  standard library HeapAlloc handler's private runtime declarations. External
+  standard library HeapAlloc handler's private runtime declarations. All
+  runtime bindings use the explicit C FFI representation. Compiler-generated
+  runtime calls use a separate internal runtime ABI signature table, so the
+  source FFI contract and private compiler ABI remain distinct. External
   declarations have concrete signatures and no generic parameters.
 - Pointer address and dereference lowering, structure and enum values, calls, returns, branches, loops, switch lowering, and LLVM module verification.
 - MIR indirect roots retain evaluated pointer operands. Slice locations snapshot

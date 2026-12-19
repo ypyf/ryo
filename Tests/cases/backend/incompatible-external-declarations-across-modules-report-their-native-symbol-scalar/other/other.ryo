@@ -1,1 +1,1 @@
-extern func native(value: i64);
+extern "C" func native(value: i64);

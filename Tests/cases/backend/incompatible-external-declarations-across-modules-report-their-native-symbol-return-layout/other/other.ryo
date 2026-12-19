@@ -1,2 +1,2 @@
-type B struct { x: i64, y: i64, z: i64, w: i64 }
-extern func native() B;
+type B extern "C" struct { x: i64, y: i64, z: i64, w: i64 }
+extern "C" func native() B;

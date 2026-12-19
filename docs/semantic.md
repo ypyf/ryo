@@ -698,7 +698,7 @@ For a callable declared with `noreturn`, the checked result is `Never`, so a
 call to that callable has type `Never` and terminates its current evaluation
 path. Its body must have no reachable normal completion; a return expression
 that itself has type `Never` is permitted because it does not return normally.
-An `extern func` may declare `noreturn` as a contract for its native
+An `extern "C" func` may declare `noreturn` as a contract for its native
 implementation.
 
 Field access and dereference on a Never-valued operand have type `Never`.

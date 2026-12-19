@@ -2,8 +2,11 @@
 
 This document defines the explicit C boundary and its supported subset. Future
 work and known differences are recorded in [Implementation Status](implementation-status.md).
-Legacy `extern func` is specified separately in
+External function declarations use the C ABI described in
 [External Functions](external-functions.md).
+Runtime declarations use the same source-level FFI representation, while
+compiler-generated runtime calls are governed by the private signature table
+described in [Runtime](runtime.md#abi).
 
 ## Declarations and linking
 

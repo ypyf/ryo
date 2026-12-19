@@ -1,8 +1,9 @@
 # Ryo External Functions
 
-Use [C Interoperability](c-interop.md) for `extern "C"`, native records,
+Use [C Interoperability](c-interop.md) for native records,
 function pointers, variadic calls and `export "C"` wrappers. This document also
-retains the legacy `extern func` contract used by runtime bindings.
+defines the external C function declaration contract used by the runtime and
+standard library.
 
 An `extern` declaration binds a Ryo function name to a native link symbol
 provided outside its source body. Its syntax is defined in
@@ -12,8 +13,11 @@ top-level functions, not methods or handlers. They obey ordinary module
 visibility and name-resolution rules.
 
 ```ryo
-private extern func ryo_alloc(size: usize, alignment: usize) *u8;
-private extern func ryo_release(pointer: *u8);
+import "std/ffi";
+
+private extern "C" func ryo_alloc(size: ffi.c_size_t, alignment: ffi.c_size_t)
+    *ffi.c_void;
+private extern "C" func ryo_release(pointer: *ffi.c_void);
 ```
 
 The default symbol is the function's declared name, without the importing
@@ -25,9 +29,9 @@ selection.
 
 ## Types and Effects
 
-Legacy external declarations have concrete parameter and result types; these may
-include instantiated generic types such as `Box[i32]`. Arguments, results,
-and declared effect bounds are checked at uses by the ordinary call rules.
+External C declarations have concrete parameter and result types drawn from the
+supported C boundary types. Arguments and results are checked at uses by the
+ordinary call rules.
 The compiler cannot check a native body;
 the linked implementation is responsible for satisfying that declaration's
 value, effect, and ABI contract. An empty effect bound does not assert that

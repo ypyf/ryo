@@ -1,6 +1,7 @@
 import "std/testing";
+import "std/ffi";
 
-extern func native_terminate() noreturn;
+extern "C" func native_terminate() noreturn;
 
 func terminate() noreturn {
     panic();

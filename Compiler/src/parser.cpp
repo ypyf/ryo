@@ -318,17 +318,13 @@ private:
             return false;
         }
         bool external_decl = false;
-        bool external_c_abi = false;
         if (consume("extern")) {
             external_decl = true;
-            if (at(TokenKind::String)) {
-                external_c_abi = current().decoded_string == "C";
-                if (!external_c_abi) {
-                    report("unsupported external ABI; expected `\"C\"`");
-                    return false;
-                }
-                ++position_;
+            if (!at(TokenKind::String) || current().decoded_string != "C") {
+                report("external declarations require the C ABI as `extern \"C\" func`");
+                return false;
             }
+            ++position_;
             if (!at("func")) {
                 report("expected `func` after external symbol");
                 return false;
@@ -433,7 +429,7 @@ private:
             if (!function.has_value())
                 return false;
             if (external_decl) {
-                function->external_c_abi = external_c_abi;
+                function->external_c_abi = true;
                 if (!function->external_symbol.has_value())
                     function->external_symbol = function->name;
             }
