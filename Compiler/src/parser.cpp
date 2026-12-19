@@ -1463,9 +1463,21 @@ private:
         }
         if (at("{")) {
             const auto start = current();
+            const auto block_start = position_;
             auto body = parse_block();
             if (!body)
                 return std::nullopt;
+            if (at("catch")) {
+                position_ = block_start;
+                auto expression = parse_expression();
+                if (!expression || !expect(";"))
+                    return std::nullopt;
+                auto statement = std::make_shared<Stmt>();
+                statement->kind = Stmt::Kind::Expression;
+                statement->expression = std::move(expression);
+                statement->span = span_from(start);
+                return statement;
+            }
             auto statement = std::make_shared<Stmt>();
             if (consume("|>")) {
                 statement->expression = std::make_shared<Expr>();
@@ -2144,8 +2156,20 @@ private:
         if (at("{")) {
             const auto start = current();
             auto body = parse_block();
-            if (!body.has_value() || !expect("|>"))
+            if (!body.has_value())
                 return nullptr;
+            if (!at("|>")) {
+                if (!at("catch")) {
+                    report("a standalone block must be followed by `|>` or `catch`");
+                    return nullptr;
+                }
+                auto expression = std::make_shared<Expr>();
+                expression->kind = Expr::Kind::Block;
+                expression->body = std::move(*body);
+                expression->span = span_from(start);
+                return expression;
+            }
+            consume("|>");
             auto expression = std::make_shared<Expr>();
             expression->kind = Expr::Kind::Handle;
             expression->body = std::move(*body);

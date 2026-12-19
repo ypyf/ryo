@@ -162,6 +162,7 @@ struct Expr {
         Catch,
         Resume,
         FunctionLiteral,
+        Block,
     } kind = Kind::Name;
     std::string value; // String expressions contain decoded bytes; their span retains the spelling.
     std::optional<std::string> qualifier; // Qualified structure literal type.
