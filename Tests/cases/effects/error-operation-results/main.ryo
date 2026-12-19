@@ -1,0 +1,42 @@
+import "std/effects";
+import "std/testing";
+
+type SourceError enum { Invalid }
+type TargetError enum { Invalid }
+type Value struct { number: i32 }
+type Allocate effect { allocate() i32; }
+type Handler struct {}
+
+effect Allocate for Handler {
+    func allocate(self: Handler) i32 { return 1; }
+}
+
+func make_value(fail: bool) Value uses [Allocate, effects.Failure[SourceError]] {
+    _ := Allocate.allocate();
+    if fail {
+        effects.Failure[SourceError].raise(SourceError.Invalid);
+    }
+    return Value{number: 42};
+}
+
+func convert_error(fail: bool) Value uses [effects.Failure[TargetError]] {
+    return make_value(fail) |> Handler{} catch {
+        effects.Failure[SourceError].raise(err) => {
+            effects.Failure[TargetError].raise(TargetError.Invalid);
+        }
+    };
+}
+
+test "error operations propagate through catch without a unit result" {
+    value := convert_error(false) catch {
+        effects.Failure[TargetError].raise(_) => Value{number: 0}
+    };
+    testing.expect_eq(42, value.number);
+
+    propagated := convert_error(true) catch {
+        effects.Failure[TargetError].raise(_) => Value{number: -1}
+    };
+    testing.expect_eq(-1, propagated.number);
+}
+
+// RUN: test

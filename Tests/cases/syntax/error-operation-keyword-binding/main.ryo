@@ -1,0 +1,11 @@
+type Failure error { raise(value: i32); }
+
+func fail() uses [Failure] { Failure.raise(1); }
+
+func main() {
+    fail() catch Failure.raise(error) => ();
+}
+
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "expected identifier, got keyword `error`"

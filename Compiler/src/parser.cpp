@@ -123,6 +123,15 @@ private:
 
     [[nodiscard]] bool at(TokenKind kind) const { return current().kind == kind; }
 
+    [[nodiscard]] static std::string token_description(const Token &token)
+    {
+        if (token.kind == TokenKind::EndOfFile)
+            return "end of file";
+        if (token.kind == TokenKind::Keyword)
+            return "keyword `" + token.lexeme + "`";
+        return "`" + token.lexeme + "`";
+    }
+
     [[nodiscard]] bool at_end() const { return at(TokenKind::EndOfFile); }
 
     [[nodiscard]] SourceSpan span_from(const Token &start) const
@@ -1904,7 +1913,7 @@ private:
                 if (consume("_")) {
                     clause->wildcard = true;
                 } else {
-                    clause->operation = parse_expression();
+                    clause->operation = parse_postfix(CallKind::CatchPattern);
                     if (!clause->operation)
                         return { };
                 }
@@ -1981,7 +1990,9 @@ private:
         return parse_postfix();
     }
 
-    ExprPtr parse_postfix()
+    enum class CallKind { Expression, CatchPattern };
+
+    ExprPtr parse_postfix(CallKind kind = CallKind::Expression)
     {
         auto expression = parse_primary();
         if (!expression) {
@@ -2077,7 +2088,21 @@ private:
                 auto call = std::make_shared<Expr>();
                 call->kind = Expr::Kind::Call;
                 call->children.push_back(std::move(expression));
-                if (!at(")")) {
+                if (kind == CallKind::CatchPattern) {
+                    while (!at(")")) {
+                        if (!is_value_name_token(current())) {
+                            report("expected identifier, got " + token_description(current()));
+                            return nullptr;
+                        }
+                        auto &binding = call->children.emplace_back(std::make_shared<Expr>());
+                        binding->kind = Expr::Kind::Name;
+                        binding->value = current().lexeme;
+                        binding->span = { 0, current().begin_offset, current().end_offset };
+                        ++position_;
+                        if (!consume(","))
+                            break;
+                    }
+                } else if (!at(")")) {
                     while (true) {
                         const bool expand = consume("...");
                         auto argument = expand ? std::optional<GenericArgumentSyntax> { }
@@ -2115,6 +2140,8 @@ private:
                     return nullptr;
                 }
                 call->span = { 0, begin, tokens_[position_ - 1].end_offset };
+                if (kind == CallKind::CatchPattern)
+                    return call;
                 expression = std::move(call);
                 continue;
             }
@@ -2423,7 +2450,7 @@ private:
             expression->span = span_from(start);
             return expression;
         }
-        report("expected expression");
+        report("expected expression, got " + token_description(current()));
         return nullptr;
     }
 

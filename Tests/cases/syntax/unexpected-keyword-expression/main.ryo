@@ -1,0 +1,7 @@
+func main() {
+    var value = switch;
+}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "expected expression, got keyword `switch`"

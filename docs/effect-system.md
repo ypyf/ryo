@@ -22,7 +22,9 @@ Effect identity is nominal. Generic arguments are part of the identity and are
 checked with ordinary generic argument rules. Effect operation calls are
 resolved to the nearest active handler. An effect operation without a result
 returns `()`. A `noreturn` operation has result type `Never` and cannot be
-resumed.
+resumed. An operation declared by an `error` effect transfers control to the
+nearest matching `catch` boundary. Its result is represented by the enclosing
+computation's error path.
 
 An effect operation declares the capability and signature only. It does not
 carry a `uses` bound. Each `func` or `control` implementation supplies its own
@@ -51,8 +53,8 @@ scope ends before the catch result is returned.
 
 `std.effects.Failure[E]` is a generic error type declared with `error` and one
 operation, `raise(err: E)`. Its type parameter describes the error value. The
-operation participates in `uses` and is handled with `catch`; the name
-`Failure` has no special compiler meaning.
+operation participates in `uses` and transfers its error payload to `catch`.
+The name `Failure` has no special compiler meaning.
 
 ## Error catches
 
@@ -62,8 +64,9 @@ its arguments. `_` handles any operation not named by an earlier clause. When
 the protected expression has a normal result, that is the catch expression's
 result type. If it cannot complete normally, the catching clauses determine
 the result type. Clause bodies must produce compatible results when they
-complete normally. A statement block's final expression supplies its result;
-otherwise normal completion produces `()`.
+complete normally. A clause that raises another error contributes an error
+path to this calculation. A statement block's final expression supplies its
+result; otherwise normal completion produces `()`.
 
 ## Implementations and handlers
 

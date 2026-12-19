@@ -1,0 +1,17 @@
+type Failure[E] error {
+    raise(value: E);
+}
+
+func make(value: i32) i32 {
+    return value;
+}
+
+func trigger() uses [Failure[i32]] {
+    Failure.raise(1);
+}
+
+func main() {
+    trigger() catch Failure[typeof(make(1))].raise(err) => ();
+}
+
+// RUN: build
