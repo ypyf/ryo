@@ -1,0 +1,53 @@
+import "std/hashmap";
+import "std/mem";
+import "std/option";
+import "std/result";
+import "std/testing";
+import { Option.Some, Option.None } from "std/option";
+import { Result.Ok, Result.Err } from "std/result";
+
+test "hashmap insert get replace and remove" {
+    {
+        var map = hashmap.HashMap[u64, u64].new();
+        var success = true;
+
+        switch map.insert(10, 100) {
+        case Err(_): success = false;
+        case Ok(_): {}
+        }
+        switch map.insert(20, 200) {
+        case Err(_): success = false;
+        case Ok(_): {}
+        }
+
+        if map.len() != usize(2) || !map.contains_key(10) {
+            success = false;
+        }
+
+        switch map.get(20) {
+        case Some(value): if value != u64(200) { success = false; }
+        case None: success = false;
+        }
+
+        switch map.insert(10, 111) {
+        case Err(_): success = false;
+        case Ok(old):
+            switch old {
+            case Some(value): if value != u64(100) { success = false; }
+            case None: success = false;
+            }
+        }
+
+        switch map.remove(10) {
+        case Some(value): if value != u64(111) { success = false; }
+        case None: success = false;
+        }
+
+        if map.contains_key(10) || map.len() != usize(1) {
+            success = false;
+        }
+        map.drop();
+        testing.expect(success);
+    }
+    |> mem.HeapAlloc{};
+}
