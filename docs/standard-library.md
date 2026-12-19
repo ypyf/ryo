@@ -9,8 +9,7 @@ modules use the ordinary type, function, enum, effect, and visibility rules.
 Provides C scalar aliases with collision-resistant names such as
 `ffi.c_char`, `ffi.c_int`, `ffi.c_bool`, `ffi.c_size_t`, and `ffi.c_void`.
 The complete alias list, target mappings, and boundary rules are in
-[C Interoperability](c-interop.md#c-scalar-types). `std/ffi/scalars` is an
-implementation helper.
+[C Interoperability](c-interop.md#c-scalar-types).
 
 ## `std/result`
 
