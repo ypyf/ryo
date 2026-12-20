@@ -1,107 +1,139 @@
-
 # Engineering Principles
 
-## General
+## 1. General Principles
 
-- Understand existing architecture before making changes.
-- Prefer simple, direct solutions over unnecessary abstractions.
-- Keep changes focused and minimize unrelated modifications.
-- Follow established conventions; avoid unnecessary dependencies.
-- Base decisions on verified facts, not assumptions.
-- Preserve existing behavior unless a change is intentional.
+- Understand the existing architecture, conventions, dependencies, and invariants before changing code.
+- Prefer simple, direct solutions. Avoid speculative abstractions, unnecessary indirection, redundant validation, and unrelated refactoring.
+- Base decisions on source code, specifications, tests, and observed behavior rather than assumptions.
+- Fix root causes instead of hiding symptoms with workarounds or fallback logic.
+- Preserve existing behavior unless a change is intentional and justified.
+- Keep changes focused while allowing necessary architectural corrections.
+- Treat the working tree as user-owned. Never overwrite or discard unrelated changes.
+- Never claim that code, tests, builds, or tools succeeded without actual verification.
 
-## C++ Design
+## 2. C++ Design
 
-- Use modern, idiomatic C++ with concise, meaningful names.
-- Make ownership and lifetime explicit; prefer RAII and value semantics.
-- Prefer `emplace_back` over `push_back` when appending elements to containers, especially when constructing elements in place.
-- Use `push_back` when an existing object is being appended and `emplace_back` provides no meaningful benefit.
-- Prefer `std::format` (`<format>`) over manual string concatenation (`operator+`) for string formatting.
-- Use string concatenation (`operator+`) when it is simpler and more readable, such as joining a small number of strings.
+- Use modern, idiomatic C++ consistent with the project's configured standard and conventions.
+- Make ownership, lifetime, and mutation explicit. Prefer RAII and value semantics.
+- Use standard library facilities appropriately; avoid unnecessary dependencies, allocations, copies, dynamic dispatch, and abstraction layers.
+- Prefer `emplace_back` for direct construction and `push_back` for existing objects.
+- Use `std::format` when it improves formatting clarity; otherwise prefer simpler string operations.
+- Favor type safety and compile-time guarantees without overcomplicating interfaces.
+- Handle exceptions, resource cleanup, and error propagation consistently.
+- Avoid premature optimization while preventing obviously inefficient designs.
 
-## Compiler Architecture
+## 3. Compiler Architecture
 
-- Keep each phase responsible for its own transformations and invariants.
-- Parser normalization handles grammar-local transformations.
-- Name resolution owns declaration and scope binding.
-- Type checking owns inference and constraint validation.
-- HIR lowering consumes the results of name resolution and type checking, which must already have validated source semantics, and makes those results explicit in HIR.
-- HIR lowering must not discover or report source-level semantic errors, repeat name resolution or type checking, or repair missing semantic results. When HIR construction relies on an invariant established by an earlier phase, preserve that contract and fix violations in the responsible earlier phase.
-- HIR diagnostics are reserved for malformed HIR or violations of internal HIR invariants detected by HIR verification. They must not be used as a fallback for errors that belong to parsing, name resolution, or type checking.
-- MIR lowering translates semantics into control flow and runtime operations.
-- Later phases consume established semantic results; they must not reinterpret source syntax or repeat semantic analysis.
-- Backend representations must implement front-end guarantees exactly. They must not add hidden terminators, lifetime extensions, validity assumptions, or implicit conversions that are absent from source semantics. Extra storage is permitted only when the source representation promises it, and implementation details must not make invalid source operations appear valid.
-- Keep semantic results out of AST nodes. Preserve source syntax and locations when needed.
-- Give each semantic result a single authoritative owner and share it across consumers.
-- Do not let later phases repair invalid earlier representations.
+**Strict phase ownership is a fundamental architectural invariant.** Each compiler phase owns its transformations, semantic responsibilities, invariants, and diagnostics.
 
-### Constraint extensibility
+### 3.1 Phase Responsibilities
 
-- Adding a constraint kind should normally require only its legal payload, substitution rules, and evaluation semantics. Use one shared constraint representation and make required operands mandatory in each payload.
-- Type checking and generic instantiation must share substitution, normalization, and evaluation. Preserve unresolved dependencies on deferral and the cause of failure on rejection.
-- Keep phase-specific changes local to new behavior, such as generating a constraint from source syntax or using it to infer a binding. HIR lowering carries checked constraints without evaluating them.
-- During review, check whether a new constraint requires parallel case distinctions in the solver, type checker, HIR lowering, or instantiation. Move repeated semantic rules into the shared constraint implementation.
+- **Parser:** Grammar recognition, syntax normalization, and grammar-local transformations.
+- **Name Resolution:** Declaration lookup, scope binding, symbol identity, and name-related diagnostics.
+- **Type Checking:** Type inference, constraint generation/evaluation, compatibility checking, and source-level semantic validation.
+- **HIR Lowering:** Converts established semantic results into explicit, validated HIR.
+- **HIR Verification:** Detects malformed HIR and internal invariant violations.
+- **MIR Lowering:** Translates established semantics into control flow, data flow, and runtime operations.
+- **Backend:** Implements the semantics and guarantees established by earlier phases.
 
-## LLVM IR
+### 3.2 Cross-Phase Invariants
 
-- Follow the project's configured LLVM version and APIs.
-- Keep LLVM-specific details within the backend.
-- Maintain clear ownership and lifetime of LLVM objects.
-- Generate structurally and semantically valid IR, including control flow and PHI nodes.
-- Preserve target and data layout requirements.
-- Verify IR after changes to generation or transformation logic.
-- Understand optimization pass correctness and pipeline implications before introducing passes.
+- Later phases consume established semantic results; they must not repeat earlier semantic analysis or reinterpret source syntax.
+- HIR lowering must never perform name resolution, type checking, discover source-level semantic errors, or repair missing semantic results.
+- HIR diagnostics are exclusively for malformed HIR and internal invariant violations, not fallback reporting of frontend errors.
+- Keep semantic results outside AST nodes. AST preserves source syntax and source locations.
+- Every semantic result must have one authoritative owner and be shared by consumers.
+- Fix invariant violations in the phase responsible for establishing them, never in downstream phases.
+- Keep transformations local to their owning phase and make cross-phase contracts explicit.
 
-## Performance
+### 3.3 Backend Semantic Fidelity
 
-- Avoid redundant traversals, allocations, copying, and intermediate representations.
-- Prefer efficient data structures and preserve optimization opportunities across phases.
-- Keep compilation fast and generated code efficient.
-- Optimize based on evidence, not assumptions.
+- Backend representations must faithfully implement frontend semantics.
+- Never introduce implicit conversions, hidden terminators, lifetime extensions, validity assumptions, or behavior not guaranteed by the source language.
+- Extra storage and implementation guarantees are permitted only when justified by source semantics.
+- Preserve observable behavior across lowering and optimization.
+- Treat ABI, calling conventions, memory layout, ownership, and lifetime as explicit contracts.
+- Never let implementation details make invalid source operations appear valid.
 
-## Diagnostics
+## 4. Constraint System Architecture
 
-- Handle errors explicitly.
-- Report errors in the phase responsible for detecting them.
-- Use structured diagnostics with source locations and relevant context.
+- Use one shared constraint representation with explicit, mandatory operands in each constraint payload.
+- Adding a constraint kind should normally require only its payload, substitution rules, and evaluation semantics.
+- Type checking and generic instantiation must share constraint substitution, normalization, and evaluation.
+- Preserve unresolved dependencies during deferred evaluation and retain failure causes and context when rejected.
+- HIR lowering carries checked constraints without evaluating them.
+- Keep phase-specific integration local: source constraint generation, binding inference, and other phase-specific behavior belong to their respective phases.
+- Avoid duplicated constraint semantics across compiler phases; shared rules belong in the common constraint implementation.
+- Ensure new constraints compose correctly with existing constraints and generic instantiation.
+
+## 5. LLVM Backend
+
+- Follow the project's configured LLVM version, APIs, target configuration, and conventions.
+- Keep LLVM-specific representations and implementation details within the backend.
+- Maintain correct ownership and lifetime of LLVM objects and resources.
+- Generate valid LLVM IR, preserving structural invariants such as basic blocks, terminators, control flow, and PHI nodes.
+- Preserve target-specific requirements, including target triple, data layout, ABI, and alignment.
+- Ensure generated IR faithfully implements source-language semantics. Never rely on undefined behavior, poison values, or optimizer assumptions unless justified by explicit source-language guarantees.
+- Understand optimization correctness, analysis preservation, and pipeline implications before introducing or modifying passes.
+- Verify generated IR after relevant changes and inspect it when necessary to diagnose correctness or code generation issues.
+
+## 6. Performance
+
+- Avoid redundant traversals, allocations, copies, and intermediate representations.
+- Consider both compile-time and runtime costs, including template instantiation and binary size.
+- Preserve optimization opportunities across compiler phases and let LLVM optimize where appropriate.
+- Identify actual bottlenecks and use measurements and workload characteristics to guide optimization.
+- Prefer efficient data structures without sacrificing architectural clarity or correctness.
+
+## 7. Diagnostics and Testing
+
+### Diagnostics
+- Report errors at the earliest phase that has sufficient information to determine them reliably.
+- Suppress cascading diagnostics caused by an earlier error, avoiding redundant or misleading reports.
+- Use structured, precise diagnostics with accurate source locations and relevant context.
 - Distinguish user errors from internal invariant violations.
+- Preserve meaningful error causes through transformations and deferred evaluation.
 
-## Testing
+### Testing
+- Test observable behavior and semantic contracts rather than implementation details.
+- Add focused regression tests for bug fixes, semantic changes, and relevant boundary cases.
+- Prefer project-supported `test` blocks and `std/testing` assertions.
+- Test relevant interactions across compiler phases, including generic instantiation, nested scopes, and control flow when affected.
+- Keep negative tests focused on explicitly required rejection behavior.
+- Avoid brittle tests and tests that merely assert obsolete implementation details or diagnostic wording.
+- Ensure every test verifies a meaningful requirement.
 
-- Prefer `test` blocks with `std/testing` assertions.
-- Test intended behavior and observable contracts, not implementation details.
-- Add focused regression tests for bug fixes and meaningful boundary cases.
-- Keep compile-failure tests minimal and test only the intended rejection.
-- Do not write tests whose sole purpose is to assert that old implementations, deprecated diagnostics, legacy messages, or obsolete code paths no longer exist.
-- Prefer verifying the correctness of new behavior over asserting the absence of old behavior.
-- Negative tests are appropriate when rejection or failure is explicitly required by the language specification.
-- Ensure every test has a clear purpose and verifies a meaningful requirement.
-
-## Specifications and Documentation
+## 8. Specifications and Documentation
 
 - Update `docs/syntax.md` for syntax and desugaring changes.
 - Update `docs/semantic.md` for language semantics and validity rules.
 - Keep specifications, examples, and tests consistent.
-- Write concise, normative documentation with one authoritative definition for each concept.
-- Document why, not how. Focus on design rationale, architectural decisions, and trade-offs rather than implementation details.
-- Document boundaries and contracts. Explain module responsibilities, dependencies, cross-phase contracts, and architectural invariants.
-- Document non-obvious constraints. Preserve important rules, edge cases, and limitations that are difficult to discover from code alone.
-- Avoid duplication. Do not repeat information readily available in source code, tests, comments, or dedicated specifications.
-- Be concise. Every section should provide architectural insight. Link to implementation or tests when further details are needed.
+- Document architectural rationale, module responsibilities, dependencies, phase boundaries, invariants, and non-obvious limitations.
+- Prefer concise normative definitions with one authoritative source per concept.
+- Document why and important contracts rather than duplicating implementation details.
+- Update documentation when externally observable behavior or architectural contracts change.
 
-Goal: Preserve essential architectural knowledge without turning design documentation into a duplicate of the source code.
+## 9. Development Workflow
 
-## Development Workflow
+Follow an adaptive, evidence-driven workflow proportional to the complexity and risk of each change.
 
-For non-trivial changes:
+- **Investigate:** Inspect relevant code, dependencies, tests, specifications, and working-tree changes. Trace affected execution paths and establish the actual root cause before modifying code.
+- **Plan:** For nontrivial changes, identify affected components, architectural invariants, behavioral contracts, and verification requirements. Avoid unnecessary planning for simple changes.
+- **Implement:** Make the smallest coherent change that addresses the root cause. Respect established conventions and architectural boundaries. Avoid unrelated refactoring, speculative abstractions, and workarounds.
+- **Verify:** Use the project's actual build and test infrastructure. Run relevant tests, inspect diagnostics and generated IR when appropriate, and apply configured formatting and lint tools when practical. Reverify after corrective changes.
+- **Review:** Inspect the final diff for correctness, semantic fidelity, architectural consistency, regressions, unnecessary complexity, and missing tests or documentation.
 
-1. Investigate: Trace the relevant implementation, callers, dependencies, and existing tests. Identify affected components and their invariants.
-2. Understand: Review relevant specifications, design constraints, and expected behavior.
-3. Test First: Add or update tests before implementation. Verify that new tests fail for the expected reason.
-4. Implement: Follow the Red-Green-Refactor cycle. Make the smallest coherent change that satisfies the requirements.
-5. Verify: Build with CMake and run relevant tests through CTest. Inspect affected intermediate representations when applicable.
-6. Format and Lint: Format modified C++ files with clang-format, then run configured lint tools (e.g. clang-tidy). Resolve all introduced issues.
-7. Re-verify: Rebuild and rerun relevant tests after formatting and linting.
-8. Review: Review the final diff for correctness, regressions, unnecessary changes, and scope.
+Investigate failures rather than blindly retrying. Distinguish implementation problems from environmental limitations. Never claim unexecuted checks passed, and explicitly report anything that remains unverified.
 
-For small changes, use appropriate judgment and avoid unnecessary investigation or process. Never skip relevant tests, linting, or formatting.
+## 10. Autonomous Execution and Completion
+
+- Work autonomously within the requested scope. Use available repository and development tools when they materially help.
+- Preserve unrelated user changes and established architecture. Do not silently expand scope or replace existing designs without justification.
+- Ask for clarification only when an important design or compatibility decision genuinely requires user input.
+- Resolve architectural conflicts at the responsible boundary rather than introducing downstream workarounds.
+
+A change is complete when the requested behavior is implemented, its root cause is addressed, architectural invariants are preserved, relevant verification is performed, and documentation is consistent.
+
+Final reports should briefly summarize changes, important design decisions, verification results, and remaining limitations.
+
+**Prioritize correctness, architectural integrity, maintainability, and verified results over code volume or task count.**
