@@ -3,4 +3,4 @@ test "an enum variant is a value rather than an assignment location" { Choice.Em
 
 // RUN: test
 // EXIT: 1
-// STDERR-REGEX: "^[^\\n]*: assignment\\ target\\ is\\ not\\ a\\ location$"
+// STDERR-CONTAINS: "cannot assign to \"Choice.Empty\": it is not an assignable location"

@@ -5,4 +5,4 @@ test "driver rejects non location assignment targets" {
 // RUN: test
 // EXIT: 1
 // DIAGNOSTIC-COUNT: 1
-// STDERR-REGEX: "^[^\\n]*: assignment\\ target\\ is\\ not\\ a\\ location$"
+// STDERR-CONTAINS: "cannot assign to \"1\": it is not an assignable location"

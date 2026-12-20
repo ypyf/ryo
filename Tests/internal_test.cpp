@@ -1100,12 +1100,12 @@ TEST_CASE("structured assignment diagnostics are rendered centrally")
     const auto not_location = attach_source(
         DiagnosticRecord { 0, SourceSpan { 0, 0, 9 }, DiagnosticCode::AssignmentTargetNotLocation },
         "input.ryo", source);
-    CHECK(not_location.message
-        == "cannot assign to \"values[0]\": it is not an assignable location");
+    CHECK(
+        not_location.message == "cannot assign to \"values[0]\": it is not an assignable location");
 
-    const auto declared_const = attach_source(DiagnosticRecord { 0, SourceSpan { 0, 0, 6 },
-                                                     DiagnosticCode::AssignmentTargetDeclaredConst,
-                                                     DiagnosticArguments { .binding_name = "values" } },
+    const auto declared_const = attach_source(
+        DiagnosticRecord { 0, SourceSpan { 0, 0, 6 }, DiagnosticCode::AssignmentTargetDeclaredConst,
+            DiagnosticArguments { .binding_name = "values" } },
         "input.ryo", source);
     CHECK(declared_const.message == "cannot assign to \"values\": it is declared const");
 

@@ -224,8 +224,8 @@ void DiagnosticEngine::emit(std::size_t file_index, SourceSpan span, std::string
     diagnostics_.emplace_back(file_index, span, std::move(message));
 }
 
-void DiagnosticEngine::emit(std::size_t file_index, SourceSpan span, DiagnosticCode code,
-    DiagnosticArguments arguments)
+void DiagnosticEngine::emit(
+    std::size_t file_index, SourceSpan span, DiagnosticCode code, DiagnosticArguments arguments)
 {
     diagnostics_.emplace_back(file_index, span, code, std::move(arguments));
 }

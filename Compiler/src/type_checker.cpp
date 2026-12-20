@@ -2966,8 +2966,8 @@ void TypeChecker::report(std::size_t file_index, std::string message, SourceSpan
     diagnostics_.emit(file_index, span, std::move(message));
 }
 
-void TypeChecker::report(std::size_t file_index, DiagnosticCode code, SourceSpan span,
-    DiagnosticArguments arguments)
+void TypeChecker::report(
+    std::size_t file_index, DiagnosticCode code, SourceSpan span, DiagnosticArguments arguments)
 {
     if (span.end_offset <= span.begin_offset)
         span = active_span_;
