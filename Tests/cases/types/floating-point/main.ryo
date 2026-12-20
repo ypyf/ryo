@@ -8,8 +8,16 @@ func divide_f32(left: f32, right: f32) f32 {
     return left / right;
 }
 
+func remainder_f32(left: f32, right: f32) f32 {
+    return left % right;
+}
+
 func divide_f64(left: f64, right: f64) f64 {
     return left / right;
+}
+
+func remainder_f64(left: f64, right: f64) f64 {
+    return left % right;
 }
 
 func multiply_f128(left: f128, right: f128) f128 {
@@ -18,6 +26,10 @@ func multiply_f128(left: f128, right: f128) f128 {
 
 func divide_f128(left: f128, right: f128) f128 {
     return left / right;
+}
+
+func remainder_f128(left: f128, right: f128) f128 {
+    return left % right;
 }
 
 func f32_from_bits(bits: u32) f32 {
@@ -232,4 +244,20 @@ test "explicit integer casts and implicit floating constants allow rounding" {
     testing.expect_eq(16777216, rounded);
     var single: f32 = 16777217.0;
     testing.expect_eq(16777216, single);
+}
+
+test "floating-point remainder follows fmod semantics" {
+    testing.expect_eq(f32(1.5), remainder_f32(f32(5.5), f32(2)));
+    testing.expect_eq(f32(-1.5), remainder_f32(f32(-5.5), f32(2)));
+    testing.expect_eq(f32(1.5), f32(5.5) % 2);
+    testing.expect_eq(f64(1.5), remainder_f64(f64(5.5), f64(2)));
+    testing.expect_eq(f64(1.5), 5.5 % 2);
+    testing.expect_eq(f64(1.5), 5 % f64(3.5));
+    testing.expect_eq(f128(1.5), remainder_f128(f128(5.5), f128(2)));
+    testing.expect_eq(f128(1.5), f128(5.5) % 2);
+
+    var value: f64 = 7.5;
+    value %= 2.0;
+    testing.expect_eq(f64(1.5), value);
+    testing.expect_eq(f64(1.5), 5.5 % f64(2));
 }

@@ -940,9 +940,9 @@ substituting the rigid parameters. The current inferred constraint forms are:
 | --- | --- | --- |
 | `Equal(A, B)` | A typing rule requires two types to agree and at least one is a rigid type parameter. This includes structural type matching and relations requiring exact type identity. | After alias normalization and substitution, `A` and `B` are equivalent; `Never` may satisfy a required expression type because it has no normal value. |
 | `Convertible(A, B)` | A value boundary or operand conversion requires an implicit conversion involving symbolic types. | After substitution, `A` and `B` are equivalent or the specified implicit conversion from `A` to `B` is valid. |
-| `Numeric(T)` | Arithmetic `+`, `-`, `*`, `/`, ordering, unary `-`, or an untyped integer's numeric context requires a numeric type that is still represented by a rigid parameter. | `T` resolves to a supported integer or floating-point scalar type. |
+| `Numeric(T)` | Arithmetic `+`, `-`, `*`, `/`, `%`, ordering, unary `-`, or an untyped integer's numeric context requires a numeric type that is still represented by a rigid parameter. | `T` resolves to a supported integer or floating-point scalar type. |
 | `Floating(T)` | An untyped floating-point constant requires a floating-point context that is still represented by a rigid parameter. | `T` resolves to `f32`, `f64`, or `f128`. |
-| `Integer(T)` | Remainder, bitwise operations, shifts, unary `~`, or another integer-only rule requires an integer type that is still represented by a rigid parameter. | `T` resolves to a supported integer scalar type. `bool` does not satisfy it. |
+| `Integer(T)` | Bitwise operations, shifts, unary `~`, or another integer-only rule requires an integer type that is still represented by a rigid parameter. | `T` resolves to a supported integer scalar type. `bool` does not satisfy it. |
 | `Pointer(T)` | A pointer-only operation requires a pointer type that is still represented by a rigid parameter. | `T` resolves to a pointer type. |
 | `NilCompatible(T)` | A `nil` literal has an expected type that is still represented by a rigid parameter. | `T` resolves to a pointer or slice type after alias normalization. |
 | `EqualityComparable(L, R)` | `==` or `!=` has an ordered operand pair whose support depends on rigid parameters. | The [Equality Protocol](equality.md) accepts the ordered operand pair. A non-intrinsic pair requires standard `Eq[R] for L` instance evidence, including the homogeneous array and slice instances. |
@@ -984,9 +984,9 @@ its common type to `[]const u8` and then fails the numeric-operand requirement.
 Both programs are invalid for distinct reasons.
 
 String constant concatenation follows [Constants](constants.md) and is resolved
-during constant evaluation. For typed operands, `+`, `-`, `*`, and `/` generate
-`Numeric(Common(A, B))`; remainder and bitwise operations require an integer
-common type. Equality preserves the ordered operand types and generates
+during constant evaluation. For typed operands, `+`, `-`, `*`, `/`, and `%`
+generate `Numeric(Common(A, B))`; bitwise operations require an integer common
+type. Equality preserves the ordered operand types and generates
 `EqualityComparable(A, B)` when evidence is deferred. Built-in numeric and
 pointer cases retain their ordinary common-type rules; an interface-backed
 comparison selects `Eq[B] for A`.
@@ -1269,8 +1269,8 @@ are defined by the [Equality Protocol](equality.md). Structures, enums, and
 distinct named types have no automatic structural equality.
 
 Ordering operators require a common numeric operand type. Arithmetic
-`+`, `-`, `*`, `/` produces that common numeric type. Remainder and
-bitwise operators require and produce a common integer type. Shift operands
+`+`, `-`, `*`, `/`, `%` produces that common numeric type. Bitwise operators
+require and produce a common integer type. Shift operands
 must both be integers; the result has the left operand's type. Logical
 operators require `bool` operands and produce `bool`. Unary `-` accepts a
 numeric operand; unary `~` requires an integer; unary `!` requires `bool`. Detailed integer-domain,

@@ -2406,11 +2406,12 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             && integer->layout->scalar_signed.value_or(false);
         if (floating && left->getType()->isFP128Ty()
             && instruction.scalar_operator >= ScalarOperator::Add
-            && instruction.scalar_operator <= ScalarOperator::Divide) {
+            && instruction.scalar_operator <= ScalarOperator::Remainder) {
             const auto name = instruction.scalar_operator == ScalarOperator::Add ? "ryo_f128_add"
                 : instruction.scalar_operator == ScalarOperator::Subtract ? "ryo_f128_subtract"
                 : instruction.scalar_operator == ScalarOperator::Multiply ? "ryo_f128_multiply"
-                                                                          : "ryo_f128_divide";
+                : instruction.scalar_operator == ScalarOperator::Divide   ? "ryo_f128_divide"
+                                                                          : "ryo_f128_remainder";
             auto *bits = IntegerType::get(context_, 128);
             auto callee
                 = module_.getOrInsertFunction(name, FunctionType::get(bits, { bits, bits }, false));
@@ -2463,6 +2464,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             }
         } else if (floating && instruction.scalar_operator == ScalarOperator::Divide) {
             result = builder_.CreateFDiv(left, right);
+        } else if (floating && instruction.scalar_operator == ScalarOperator::Remainder) {
+            result = builder_.CreateFRem(left, right);
         } else if (!floating
             && (instruction.scalar_operator == ScalarOperator::Divide
                 || instruction.scalar_operator == ScalarOperator::Remainder)) {

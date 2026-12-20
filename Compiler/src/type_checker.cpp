@@ -1184,7 +1184,7 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_operator_syntax(
         };
         if (!numeric(a) || !numeric(b)
             || (!comparison
-                && (operation < ScalarOperator::Add || operation > ScalarOperator::Divide)))
+                && (operation < ScalarOperator::Add || operation > ScalarOperator::Remainder)))
             return std::nullopt;
         const auto bits = std::max(a.float_type.value_or(0), b.float_type.value_or(0));
         if (bits) {
@@ -6895,11 +6895,7 @@ private:
                 solver_.require_integer(right, origin(expression.span));
             } else {
                 equal(type_term(TypeNormalizer(checker_.type_table_).common(left, right)));
-                const auto operation = resolve_scalar_operator(expression.syntax_operator);
-                if (operation == ScalarOperator::Remainder)
-                    solver_.require_integer(result, origin(expression.span));
-                else
-                    solver_.require_numeric(result, origin(expression.span));
+                solver_.require_numeric(result, origin(expression.span));
             }
             break;
         }
@@ -10327,7 +10323,7 @@ std::optional<HIRType> TypeChecker::infer_binary(ScalarOperator operation,
         convert_expression(right_expression, *right, *common);
     }
     if (kind == ScalarOperatorKind::Arithmetic) {
-        const bool floating_arithmetic = operation <= ScalarOperator::Divide;
+        const bool floating_arithmetic = operation <= ScalarOperator::Remainder;
         if (!(floating_arithmetic ? numeric_or_deferred_type(*common)
                                   : integer_or_deferred_type(*common)))
             report(current_file_,

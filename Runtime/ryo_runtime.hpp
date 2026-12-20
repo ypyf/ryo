@@ -15,6 +15,7 @@ unsigned __int128 ryo_f128_add(unsigned __int128 left, unsigned __int128 right);
 unsigned __int128 ryo_f128_subtract(unsigned __int128 left, unsigned __int128 right);
 unsigned __int128 ryo_f128_multiply(unsigned __int128 left, unsigned __int128 right);
 unsigned __int128 ryo_f128_divide(unsigned __int128 left, unsigned __int128 right);
+unsigned __int128 ryo_f128_remainder(unsigned __int128 left, unsigned __int128 right);
 int ryo_f128_compare(unsigned __int128 left, unsigned __int128 right);
 unsigned __int128 ryo_f128_from_i64(std::int64_t value);
 unsigned __int128 ryo_f128_from_u64(std::uint64_t value);

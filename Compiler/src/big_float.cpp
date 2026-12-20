@@ -154,7 +154,7 @@ BigFloat BigFloat::negated() const
 
 std::optional<BigFloat> BigFloat::arithmetic(ScalarOperator op, const BigFloat &rhs) const
 {
-    if (op < ScalarOperator::Add || op > ScalarOperator::Divide)
+    if (op < ScalarOperator::Add || op > ScalarOperator::Remainder)
         return std::nullopt;
     if (format() || rhs.format()) {
         const auto bits = std::max(format(), rhs.format());
@@ -168,6 +168,8 @@ std::optional<BigFloat> BigFloat::arithmetic(ScalarOperator op, const BigFloat &
             result->ieee.multiply(b.value_->ieee, rounding);
         if (op == ScalarOperator::Divide)
             result->ieee.divide(b.value_->ieee, rounding);
+        if (op == ScalarOperator::Remainder)
+            result->ieee.mod(b.value_->ieee);
         return BigFloat(std::move(result));
     }
     const auto &a = value_->exact, &b = rhs.value_->exact;
@@ -182,11 +184,22 @@ std::optional<BigFloat> BigFloat::arithmetic(ScalarOperator op, const BigFloat &
         result->exact = a * b;
     if (op == ScalarOperator::Divide)
         result->exact = a / b;
+    if (op == ScalarOperator::Remainder) {
+        if (b == 0)
+            return std::nullopt;
+        mpz_class quotient;
+        const mpz_class numerator = a.get_num() * b.get_den();
+        const mpz_class denominator = a.get_den() * b.get_num();
+        mpz_tdiv_q(quotient.get_mpz_t(), numerator.get_mpz_t(), denominator.get_mpz_t());
+        result->exact = a - mpq_class(quotient) * b;
+    }
     if (result->exact == 0) {
         const bool sign_a = a < 0 || (a == 0 && value_->negative_zero);
         const bool sign_b = b < 0 || (b == 0 && rhs.value_->negative_zero);
         result->negative_zero = op == ScalarOperator::Multiply || op == ScalarOperator::Divide
             ? sign_a != sign_b
+            : op == ScalarOperator::Remainder
+            ? sign_a
             : a == 0 && b == 0 && sign_a && (op == ScalarOperator::Add ? sign_b : !sign_b);
     }
     return BigFloat(std::move(result));

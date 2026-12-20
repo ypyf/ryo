@@ -39,11 +39,14 @@ Targets without native binary128 arithmetic may use software support.
 
 ## Arithmetic and comparisons
 
-Floating-point operands support unary `-`, binary `+`, `-`, `*`, `/`, and
+Floating-point operands support unary `-`, binary `+`, `-`, `*`, `/`, `%`, and
 the comparisons `==`, `!=`, `<`, `<=`, `>`, `>=`. Compound assignments
-`+=`, `-=`, `*=`, and `/=` use the ordinary assignment rules. Remainder `%`,
-bitwise operations, shifts, and Boolean operators do not accept floating-point
-operands. Conditions still require `bool`.
+`+=`, `-=`, `*=`, `/=`, and `%=` use the ordinary assignment rules. Remainder
+`%` follows the C `fmod` operation. A zero divisor, an infinite dividend, or a
+NaN operand produces a NaN. A zero dividend preserves its sign, and a finite
+dividend with an infinite divisor is returned unchanged. Bitwise operations,
+shifts, and Boolean operators do not accept floating-point operands. Conditions
+still require `bool`.
 
 For two typed floating-point operands, the wider format is the common type:
 `f32 < f64 < f128`. Both operands convert to that type before the operation.

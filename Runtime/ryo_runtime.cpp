@@ -316,6 +316,41 @@ u128 f128_divide(u128 numerator_bits, u128 denominator_bits)
     return pack_extended(negative, exponent, quotient, f128_precision, 15, f128_bias);
 }
 
+u128 f128_remainder(u128 numerator_bits, u128 denominator_bits)
+{
+    const auto numerator = decode_f128(numerator_bits);
+    const auto denominator = decode_f128(denominator_bits);
+    if (numerator.kind == FloatKind::NaN || denominator.kind == FloatKind::NaN
+        || numerator.kind == FloatKind::Infinity || denominator.kind == FloatKind::Zero)
+        return f128_quiet_nan;
+    if (numerator.kind == FloatKind::Zero || denominator.kind == FloatKind::Infinity)
+        return numerator_bits;
+
+    const auto exponent_delta = numerator.exponent - denominator.exponent;
+    if (exponent_delta < 0)
+        return numerator_bits;
+
+    // The significands are integers with a common binary scale. Compute
+    // (numerator.significand * 2^exponent_delta) modulo the denominator
+    // significand, then restore that scale to obtain the remainder.
+    u128 remainder = 0;
+    for (unsigned bit_index = f128_precision; bit_index != 0; --bit_index) {
+        remainder = (remainder << 1) | ((numerator.significand >> (bit_index - 1)) & 1);
+        remainder %= denominator.significand;
+    }
+    for (int shift = 0; shift < exponent_delta; ++shift)
+        remainder = (remainder << 1) % denominator.significand;
+    if (remainder == 0)
+        return pack_special(FloatKind::Zero, numerator.negative, f128_precision, 15);
+
+    const auto high_bit = highest_bit(remainder);
+    const auto exponent
+        = denominator.exponent - static_cast<int>(f128_fraction_bits) + static_cast<int>(high_bit);
+    const auto significand = remainder << (f128_fraction_bits - high_bit);
+    return pack_extended(
+        numerator.negative, exponent, significand << 3, f128_precision, 15, f128_bias);
+}
+
 int f128_compare(u128 left_bits, u128 right_bits)
 {
     const auto left = decode_f128(left_bits);
@@ -930,6 +965,11 @@ extern "C" unsigned __int128 ryo_f128_multiply(unsigned __int128 left, unsigned 
 extern "C" unsigned __int128 ryo_f128_divide(unsigned __int128 left, unsigned __int128 right)
 {
     return f128_divide(left, right);
+}
+
+extern "C" unsigned __int128 ryo_f128_remainder(unsigned __int128 left, unsigned __int128 right)
+{
+    return f128_remainder(left, right);
 }
 
 extern "C" int ryo_f128_compare(unsigned __int128 left, unsigned __int128 right)

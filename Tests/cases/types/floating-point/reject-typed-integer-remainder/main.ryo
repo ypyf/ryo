@@ -1,0 +1,10 @@
+import "std/testing";
+
+test "typed integer and floating operands have no common remainder type" {
+    testing.expect_eq(f64(1.5), f64(5.5) % i32(2));
+}
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "operands have no common type:"

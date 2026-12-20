@@ -352,7 +352,7 @@ defined in [Fixed-Size Arrays](fixed-arrays.md).
 | --- | --- | --- |
 | Integer | Unary `-`, `~`; binary `+`, `-`, `*`, `/`, `%`, `&`, `\|`, `^`, `<<`, `>>` | Integer |
 | Integer | `==`, `!=`, `<`, `<=`, `>`, `>=` | Boolean |
-| Floating-point, or mixed integer/floating-point | Unary `-`; binary `+`, `-`, `*`, `/` | Floating-point |
+| Floating-point, or mixed integer/floating-point | Unary `-`; binary `+`, `-`, `*`, `/`, `%` | Floating-point |
 | Floating-point, or mixed integer/floating-point | `==`, `!=`, `<`, `<=`, `>`, `>=` | Boolean |
 | Boolean | `!`, `&&`, `\|\|`, `==`, `!=` | Boolean |
 | String | `+` | String |
@@ -428,8 +428,8 @@ lexing or at an untyped `const` declaration. Untyped values are finite and
 retain the sign of zero; they do not include NaN or infinity.
 
 For all-untyped numeric operands, the presence of a floating-point operand
-selects exact rational arithmetic for `+`, `-`, `*`, and `/`. Division by zero
-is a compile-time error. Two untyped integers still use integer division:
+selects exact rational arithmetic for `+`, `-`, `*`, `/`, and `%`. Division or
+remainder by zero is a compile-time error. Two untyped integers still use integer division:
 `1 / 2` is integer zero, whereas `1.0 / 2` is the exact floating-point constant
 one-half. Comparisons compare exact values and produce untyped Booleans.
 Unary negation flips the zero sign; other zero signs follow the nearest-even
