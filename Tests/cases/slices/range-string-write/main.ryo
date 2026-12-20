@@ -2,4 +2,4 @@ test { "abc"[..][0] = 1; }
 
 // RUN: test --emit=llvm-ir
 // EXIT: 1
-// STDERR-CONTAINS: "assignment target is not a location"
+// STDERR-CONTAINS: "cannot assign to \"\\\"abc\\\"[..][0]\": it is not an assignable location"

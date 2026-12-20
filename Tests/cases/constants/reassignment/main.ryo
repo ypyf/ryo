@@ -2,4 +2,4 @@ test { const x = 1; x = 2; }
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "assignment target is not a location"
+// STDERR-CONTAINS: "cannot assign to \"x\": it is declared const"

@@ -1,4 +1,4 @@
 // RUN: compile
 // EXIT: 1
-// STDERR-CONTAINS: "assignment target is not a location"
+// STDERR-CONTAINS: "cannot assign to \"1\": it is not an assignable location"
 func main() { 1 += 2; }

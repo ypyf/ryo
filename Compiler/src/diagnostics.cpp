@@ -2,9 +2,61 @@
 
 #include <algorithm>
 #include <cassert>
+#include <format>
 #include <iomanip>
+#include <string_view>
 
 namespace ryo::compiler {
+
+namespace {
+
+std::string quoted_target(
+    const DiagnosticRecord &record, const std::shared_ptr<const std::string> &source)
+{
+    std::string target;
+    if (source) {
+        const auto begin = std::min(record.span.begin_offset, source->size());
+        const auto end = std::min(std::max(record.span.end_offset, begin), source->size());
+        bool pending_space = false;
+        for (const auto character : std::string_view(*source).substr(begin, end - begin)) {
+            if (character == ' ' || character == '\t' || character == '\r' || character == '\n') {
+                pending_space = !target.empty();
+            } else {
+                if (pending_space)
+                    target.push_back(' ');
+                target.push_back(character);
+                pending_space = false;
+            }
+        }
+    }
+    if (target.empty())
+        target = "this expression";
+    std::string escaped;
+    for (const auto character : target) {
+        if (character == '\\' || character == '"')
+            escaped.push_back('\\');
+        escaped.push_back(character);
+    }
+    return std::format("\"{}\"", escaped);
+}
+
+std::string render_diagnostic_message(
+    const DiagnosticRecord &record, const std::shared_ptr<const std::string> &source)
+{
+    switch (*record.code) {
+    case DiagnosticCode::AssignmentTargetNotLocation:
+        return std::format(
+            "cannot assign to {}: it is not an assignable location", quoted_target(record, source));
+    case DiagnosticCode::AssignmentTargetDeclaredConst:
+        return std::format("cannot assign to \"{}\": it is declared const",
+            record.arguments.binding_name.value_or("this binding"));
+    case DiagnosticCode::AssignmentTargetReadOnly:
+        return std::format("cannot assign to {}: it is read-only", quoted_target(record, source));
+    }
+    return { };
+}
+
+} // namespace
 
 void set_source_location(Diagnostic &diagnostic)
 {
@@ -68,6 +120,15 @@ DiagnosticRecord::DiagnosticRecord(
     span.file_index = file;
 }
 
+DiagnosticRecord::DiagnosticRecord(std::size_t file, SourceSpan location,
+    DiagnosticCode source_code, DiagnosticArguments source_arguments)
+    : span(location)
+    , code(source_code)
+    , arguments(std::move(source_arguments))
+{
+    span.file_index = file;
+}
+
 DiagnosticRecord::DiagnosticRecord(std::uint32_t function_id, std::optional<std::uint32_t> block_id,
     SourceSpan location, std::string text, std::vector<SourceSpan> related)
     : span(location)
@@ -126,7 +187,7 @@ Diagnostic attach_source(const DiagnosticRecord &record, std::filesystem::path f
 {
     Diagnostic result;
     result.file = std::move(file);
-    result.message = record.message;
+    result.message = record.code ? render_diagnostic_message(record, source) : record.message;
     result.phase = record.phase;
     result.severity = record.severity;
     result.source = std::move(source);
@@ -161,6 +222,12 @@ void DiagnosticEngine::rollback(size_type checkpoint)
 void DiagnosticEngine::emit(std::size_t file_index, SourceSpan span, std::string message)
 {
     diagnostics_.emplace_back(file_index, span, std::move(message));
+}
+
+void DiagnosticEngine::emit(std::size_t file_index, SourceSpan span, DiagnosticCode code,
+    DiagnosticArguments arguments)
+{
+    diagnostics_.emplace_back(file_index, span, code, std::move(arguments));
 }
 
 } // namespace ryo::compiler

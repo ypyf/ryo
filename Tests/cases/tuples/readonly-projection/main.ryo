@@ -5,4 +5,4 @@ test "readonly tuple projections cannot be assigned" {
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "read-only"
+// STDERR-CONTAINS: "cannot assign to \"value\": it is declared const"

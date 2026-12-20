@@ -1093,6 +1093,28 @@ TEST_CASE("diagnostics map source offsets and render notes to the requested stre
            "  |\n2 | second\n  | ^^^^^^\nnote: declared here\n");
 }
 
+TEST_CASE("structured assignment diagnostics are rendered centrally")
+{
+    using namespace ryo::compiler;
+    const auto source = std::make_shared<const std::string>("values[0] = 1;");
+    const auto not_location = attach_source(
+        DiagnosticRecord { 0, SourceSpan { 0, 0, 9 }, DiagnosticCode::AssignmentTargetNotLocation },
+        "input.ryo", source);
+    CHECK(not_location.message
+        == "cannot assign to \"values[0]\": it is not an assignable location");
+
+    const auto declared_const = attach_source(DiagnosticRecord { 0, SourceSpan { 0, 0, 6 },
+                                                     DiagnosticCode::AssignmentTargetDeclaredConst,
+                                                     DiagnosticArguments { .binding_name = "values" } },
+        "input.ryo", source);
+    CHECK(declared_const.message == "cannot assign to \"values\": it is declared const");
+
+    const auto read_only = attach_source(
+        DiagnosticRecord { 0, SourceSpan { 0, 0, 9 }, DiagnosticCode::AssignmentTargetReadOnly },
+        "input.ryo", source);
+    CHECK(read_only.message == "cannot assign to \"values[0]\": it is read-only");
+}
+
 TEST_CASE("diagnostics render an empty first source line")
 {
     using namespace ryo::compiler;

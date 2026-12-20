@@ -255,6 +255,8 @@ private:
     };
 
     void report(std::size_t file_index, std::string message, SourceSpan span = { });
+    void report(std::size_t file_index, DiagnosticCode code, SourceSpan span = { },
+        DiagnosticArguments arguments = { });
     void report_type_mismatch(std::size_t file_index, std::string_view context,
         const HIRType &expected, const HIRType &actual, SourceSpan span = { });
     bool c_compatible(TypeId id, bool field = false) const;
@@ -661,6 +663,7 @@ private:
     std::vector<HIRType> handler_result_candidates_;
     std::size_t loop_depth_ = 0;
     std::size_t expression_depth_ = 0;
+    bool inferring_assignment_target_ = false;
     std::unordered_map<const Expr *, TypeId> solved_expression_types_;
     mutable std::unordered_map<const Expr *, SelectorResolution> selector_resolutions_;
     std::unordered_map<const Expr *, std::vector<GenericArgument>> solved_call_arguments_;

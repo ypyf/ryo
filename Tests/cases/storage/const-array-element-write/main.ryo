@@ -1,0 +1,14 @@
+const make(N: usize): [N]u8 = {
+    var result: [N]u8;
+    return result;
+};
+
+test {
+    const values = make(3);
+    values[0] = 1;
+    values[1] += 1;
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "cannot assign to \"values\": it is declared const"

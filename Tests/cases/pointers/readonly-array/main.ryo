@@ -2,4 +2,4 @@ test "readonly array" { a := [1]i32{1}; var p: *const [1]i32 = &a; (*p)[0] = 2; 
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "assignment target is read-only"
+// STDERR-CONTAINS: "cannot assign to \"(*p)[0]\": it is read-only"

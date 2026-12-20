@@ -2,4 +2,4 @@ test { data := [2]i32{1, 2}; var p: *const [2]i32 = &data; p[..][0] = 3; }
 
 // RUN: test --emit=llvm-ir
 // EXIT: 1
-// STDERR-CONTAINS: "read-only"
+// STDERR-CONTAINS: "cannot assign to \"p[..][0]\": it is read-only"

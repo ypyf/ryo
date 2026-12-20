@@ -3,4 +3,4 @@
 func mutate(const n: i32) { n = 2; }
 func main() { mutate(1); }
 // EXIT: 1
-// STDERR-CONTAINS: "assignment target is not a location"
+// STDERR-CONTAINS: "cannot assign to \"n\": it is declared const"

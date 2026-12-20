@@ -1,4 +1,4 @@
 func main() { const x: i32 = 1; var f = (): i32 -> { x += 1; return x; }; }
 // RUN: build
 // EXIT: 1
-// STDERR-CONTAINS: "read-only"
+// STDERR-CONTAINS: "cannot assign to \"x\": it is declared const"

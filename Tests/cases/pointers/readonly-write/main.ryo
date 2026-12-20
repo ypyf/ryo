@@ -2,4 +2,4 @@ test "readonly write" { n := 1; var p: *const i32 = &n; *p = 2; }
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "assignment target is read-only"
+// STDERR-CONTAINS: "cannot assign to \"*p\": it is read-only"

@@ -1339,6 +1339,8 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_projection_synta
                         offset && *offset < base->elements.size()) {
                         const auto &element = *base->elements[static_cast<std::size_t>(*offset)];
                         if (element.kind == ConstantExpression::Kind::Invalid) {
+                            if (inferring_assignment_target_)
+                                return std::nullopt;
                             report(file, "read of uninitialized compile-time variable",
                                 expression.span);
                             return std::nullopt;
@@ -2962,6 +2964,14 @@ void TypeChecker::report(std::size_t file_index, std::string message, SourceSpan
     if (span.end_offset <= span.begin_offset)
         span = active_span_;
     diagnostics_.emit(file_index, span, std::move(message));
+}
+
+void TypeChecker::report(std::size_t file_index, DiagnosticCode code, SourceSpan span,
+    DiagnosticArguments arguments)
+{
+    if (span.end_offset <= span.begin_offset)
+        span = active_span_;
+    diagnostics_.emit(file_index, span, code, std::move(arguments));
 }
 
 void TypeChecker::report_type_mismatch(std::size_t file_index, std::string_view context,
@@ -5360,20 +5370,48 @@ void TypeChecker::check_statement(const Stmt &statement)
             const auto operation = resolve_scalar_operator(statement.assignment_operator);
             const auto type = infer_binary(operation, *statement.expression,
                 *statement.second_expression, statement.span, true);
-            if (type && !is_location(*statement.expression))
-                report(current_file_, "assignment target is not a location",
-                    statement.expression->span);
-            if (type && is_read_only(*statement.expression))
-                report(current_file_, "assignment target is read-only", statement.expression->span);
+            if (type) {
+                const auto &target = *statement.expression;
+                if (target.kind == Expr::Kind::Name && is_local_name(target.value)
+                    && local_binding(target.value)->read_only) {
+                    report(current_file_, DiagnosticCode::AssignmentTargetDeclaredConst,
+                        target.span, { target.value });
+                } else if (const auto *constant = lookup_constant_binding(target)) {
+                    report(current_file_, DiagnosticCode::AssignmentTargetDeclaredConst,
+                        target.span, { constant->name });
+                } else if (const auto *constant = constant_location_root(target)) {
+                    report(current_file_, DiagnosticCode::AssignmentTargetDeclaredConst,
+                        target.span, { constant->name });
+                } else if (!is_location(target)) {
+                    report(current_file_, DiagnosticCode::AssignmentTargetNotLocation, target.span);
+                } else if (is_read_only(target)) {
+                    report(current_file_, DiagnosticCode::AssignmentTargetReadOnly, target.span);
+                }
+            }
             facts_.assignment_operators.insert_or_assign(&statement, operation);
             break;
         }
+        const auto saved_assignment_target = std::exchange(inferring_assignment_target_, true);
         const auto left = infer_expression(*statement.expression);
-        if (left && !is_location(*statement.expression)) {
-            report(current_file_, "assignment target is not a location");
+        inferring_assignment_target_ = saved_assignment_target;
+        if (left) {
+            const auto &target = *statement.expression;
+            if (target.kind == Expr::Kind::Name && is_local_name(target.value)
+                && local_binding(target.value)->read_only) {
+                report(current_file_, DiagnosticCode::AssignmentTargetDeclaredConst, target.span,
+                    { target.value });
+            } else if (const auto *constant = lookup_constant_binding(target)) {
+                report(current_file_, DiagnosticCode::AssignmentTargetDeclaredConst, target.span,
+                    { constant->name });
+            } else if (const auto *constant = constant_location_root(target)) {
+                report(current_file_, DiagnosticCode::AssignmentTargetDeclaredConst, target.span,
+                    { constant->name });
+            } else if (!is_location(target)) {
+                report(current_file_, DiagnosticCode::AssignmentTargetNotLocation, target.span);
+            } else if (is_read_only(target)) {
+                report(current_file_, DiagnosticCode::AssignmentTargetReadOnly, target.span);
+            }
         }
-        if (left && is_read_only(*statement.expression))
-            report(current_file_, "assignment target is read-only", statement.expression->span);
         const auto *expected = left && left->kind != HIRType::Kind::Never ? &*left : nullptr;
         const auto right = infer_expression(
             *statement.second_expression, expected, ExpectedTypeDiagnosticOwner::Caller);
@@ -10220,12 +10258,19 @@ std::optional<HIRType> TypeChecker::infer_binary(ScalarOperator operation,
     const bool right_constant = untyped_numeric(right_expression).has_value();
     std::optional<HIRType> left;
     std::optional<HIRType> right;
+    const auto infer_left = [&] {
+        if (!assignment)
+            return infer_expression(left_expression);
+        const auto saved_assignment_target = std::exchange(inferring_assignment_target_, true);
+        auto result = infer_expression(left_expression);
+        inferring_assignment_target_ = saved_assignment_target;
+        return result;
+    };
     if (left_constant && !right_constant) {
         right = infer_expression(right_expression);
-        left = infer_expression(
-            left_expression, right.has_value() && numeric_context(*right) ? &*right : nullptr);
+        left = infer_left();
     } else {
-        left = infer_expression(left_expression);
+        left = infer_left();
         right = infer_expression(right_expression,
             left.has_value() && right_constant && numeric_context(*left)
                     && kind != ScalarOperatorKind::Shift

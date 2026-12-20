@@ -2,4 +2,4 @@ test "slice length assignment" { var s: []i32 = nil; s.len = 1; }
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "assignment target is not a location"
+// STDERR-CONTAINS: "cannot assign to \"s.len\": it is not an assignable location"

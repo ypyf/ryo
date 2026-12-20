@@ -5,4 +5,4 @@ test {
 }
 // RUN: test --emit=llvm-ir
 // EXIT: 1
-// STDERR-CONTAINS: "read-only"
+// STDERR-CONTAINS: "cannot assign to \"(*pointer)[0]\": it is read-only"

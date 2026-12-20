@@ -17,6 +17,15 @@ namespace ryo::compiler {
 
 enum class DiagnosticPhase { Driver, Lexer, Parser, Semantic, HIR, MIR, Backend };
 enum class DiagnosticSeverity { Error, Note };
+enum class DiagnosticCode {
+    AssignmentTargetNotLocation,
+    AssignmentTargetDeclaredConst,
+    AssignmentTargetReadOnly,
+};
+
+struct DiagnosticArguments {
+    std::optional<std::string> binding_name;
+};
 
 struct Diagnostic {
     std::filesystem::path file;
@@ -38,6 +47,8 @@ void print_diagnostic(std::ostream &stream, const Diagnostic &diagnostic);
 struct DiagnosticRecord {
     SourceSpan span;
     std::string message;
+    std::optional<DiagnosticCode> code;
+    DiagnosticArguments arguments;
     std::vector<SourceSpan> related_origins;
     DiagnosticPhase phase = DiagnosticPhase::Semantic;
     DiagnosticSeverity severity = DiagnosticSeverity::Error;
@@ -48,6 +59,8 @@ struct DiagnosticRecord {
 
     DiagnosticRecord(std::size_t file, SourceSpan location, std::string text,
         std::vector<SourceSpan> related = { });
+    DiagnosticRecord(std::size_t file, SourceSpan location, DiagnosticCode code,
+        DiagnosticArguments arguments = { });
     DiagnosticRecord(std::uint32_t function_id, std::optional<std::uint32_t> block_id,
         SourceSpan location, std::string text, std::vector<SourceSpan> related = { });
     DiagnosticRecord(std::size_t source_line, std::size_t source_column, std::string text,
@@ -77,6 +90,8 @@ public:
     }
 
     void emit(std::size_t file_index, SourceSpan span, std::string message);
+    void emit(std::size_t file_index, SourceSpan span, DiagnosticCode code,
+        DiagnosticArguments arguments = { });
     void push_back(DiagnosticRecord diagnostic) { diagnostics_.push_back(std::move(diagnostic)); }
     [[nodiscard]] DiagnosticRecord &back() { return diagnostics_.back(); }
     void rollback(size_type checkpoint);

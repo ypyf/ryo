@@ -6,4 +6,4 @@ test "ptr_cast const target is read-only" {
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "assignment target is read-only"
+// STDERR-CONTAINS: "cannot assign to \"*readonly\": it is read-only"

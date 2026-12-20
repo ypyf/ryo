@@ -3,4 +3,4 @@ test "readonly zero size" { var s: []const Empty = &[_]Empty{Empty{}}; s[0] = Em
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "assignment target is read-only"
+// STDERR-CONTAINS: "cannot assign to \"s[0]\": it is read-only"
