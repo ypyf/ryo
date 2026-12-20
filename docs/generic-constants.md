@@ -266,6 +266,11 @@ Array locals use the same element initialization state. `r[i] = value`
 initializes only that element; reading an element before such a write is
 undefined behavior and the compile-time evaluator rejects the evaluation.
 
+A partially initialized aggregate may be returned, assigned as a whole, or
+passed as an aggregate argument. These operations preserve the initialization
+state and do not read the aggregate's fields or elements. A later field or
+element projection still requires that component to be initialized.
+
 Local `const` follows the same constant-expression rules as every ordinary
 `const`. It may depend on generic value parameters and other constants, and
 may participate in type construction subject to the type position's usual

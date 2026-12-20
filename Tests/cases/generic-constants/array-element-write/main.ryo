@@ -13,24 +13,32 @@ const rest(N: usize, S: [N]u8): [N - 1]u8 = {
     return [0]u8{};
 };
 
-const reads_uninitialized(N: usize): u8 = {
-    var r: [1]u8;
-    return r[0];
-};
 const partial(N: usize): [2]u8 = {
-    var r: [2]u8;
-    r[0] = 7;
-    return r;
+    var result: [2]u8;
+    result[0] = u8(N);
+    return result;
+};
+
+const copied(value: [2]u8): [2]u8 = value;
+const length(value: [2]u8): usize = value.len;
+const assigned(N: usize): [2]u8 = {
+    var source: [2]u8;
+    source[0] = u8(N);
+    var destination: [2]u8;
+    destination = source;
+    return destination;
 };
 
 test "compile-time array element writes" {
     const value = rest("abc");
     testing.expect(value[0] == 'b');
     testing.expect(value[1] == 'c');
-    testing.expect(partial(0).len == 2);
-    testing.expect(reads_uninitialized(0) == 0);
-}
 
-// RUN: test
-// EXIT: 1
-// STDERR-CONTAINS: "read of uninitialized compile-time variable"
+    const incomplete = partial(7);
+    const copied_value = copied(incomplete);
+    const assigned_value = assigned(9);
+    testing.expect_eq(usize(2), incomplete.len);
+    testing.expect_eq(usize(2), copied_value.len);
+    testing.expect_eq(usize(2), assigned_value.len);
+    testing.expect_eq(usize(2), length(copied_value));
+}

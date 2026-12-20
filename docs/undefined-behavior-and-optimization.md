@@ -80,6 +80,9 @@ Reading an uninitialized local or subobject is undefined behavior. This
 includes using its value in an expression, returning an element, or passing an
 uninitialized element as an argument. Copying a partially initialized aggregate
 preserves its initialization state; it does not read the uninitialized elements.
+Returning, assigning, or passing a partially initialized aggregate as a whole
+also preserves that state. A later field or element access remains subject to
+the initialization requirement.
 Merely forming
 an assignable location, such as the destination `x.name`, does not read the
 old value of that location. An operation that reads the old value, such as
@@ -172,7 +175,10 @@ and native allocation-failure behavior in [Runtime: Allocation](runtime.md#alloc
 
 Reading a local or aggregate subobject before it has been initialized is
 undefined behavior. This includes reads reached after control-flow merges
-where initialization occurred on only some incoming paths. Pointer-based
+where initialization occurred on only some incoming paths. Whole-object
+assignment, argument passing, and return copy an aggregate with its
+initialization state and do not read its fields or elements. A later field or
+element access still requires that component to be initialized. Pointer-based
 reads are also subject to the object initialization requirements in
 [Pointers and Slices](pointers-and-slices.md).
 

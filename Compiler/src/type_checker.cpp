@@ -32,11 +32,13 @@ const P *argument_parameter(const std::vector<P> &parameters, std::size_t index)
     return !parameters.empty() && parameters.back().variadic ? &parameters.back() : nullptr;
 }
 
-bool concrete_constant(const ConstantExpression &value)
+bool concrete_constant(const ConstantExpression &value, bool aggregate_component = false)
 {
+    if (value.kind == ConstantExpression::Kind::Invalid)
+        return aggregate_component;
     if (value.kind == ConstantExpression::Kind::Aggregate)
         return std::ranges::all_of(value.elements,
-            [](const auto &element) { return element && concrete_constant(*element); });
+            [](const auto &element) { return element && concrete_constant(*element, true); });
     return evaluate(value).has_value();
 }
 

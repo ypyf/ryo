@@ -440,6 +440,7 @@ struct MirInstruction {
     std::optional<BigInt> integer_value = std::nullopt;
     std::optional<std::vector<std::uint64_t>> floating_value = std::nullopt;
     std::optional<ConstantExpression> constant = std::nullopt;
+    bool uninitialized = false;
     std::string text = { };
     std::string source_location = { };
     SourceSpan span = { };

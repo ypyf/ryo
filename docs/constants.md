@@ -98,7 +98,10 @@ const greeting = "hello" + " world";
 The initializer is required and must be a constant expression defined by this
 specification. `const` does not enable execution of ordinary function calls or
 reads of runtime variables during compilation. Bindings contain scalar or
-aggregate constants whose components satisfy these rules.
+aggregate constants. An aggregate binding may retain uninitialized fields or
+elements. Copying, returning, or passing the aggregate does not read those
+components, while projecting a field or element requires that component to be
+initialized.
 
 Without a type annotation, the binding preserves the initializer's constant
 category and typed or untyped status. Declaring or referencing the binding does

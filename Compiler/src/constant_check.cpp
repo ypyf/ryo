@@ -8,11 +8,13 @@ namespace ryo::compiler {
 
 namespace {
 
-bool complete_constant(const ConstantExpression &value)
+bool complete_constant(const ConstantExpression &value, bool aggregate_component = false)
 {
+    if (value.kind == ConstantExpression::Kind::Invalid)
+        return aggregate_component;
     if (value.kind == ConstantExpression::Kind::Aggregate)
         return std::all_of(value.elements.begin(), value.elements.end(),
-            [](const auto &element) { return element && complete_constant(*element); });
+            [](const auto &element) { return element && complete_constant(*element, true); });
     return value.dependent() || evaluate(value).has_value();
 }
 

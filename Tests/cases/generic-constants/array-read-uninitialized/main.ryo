@@ -1,0 +1,12 @@
+const read_uninitialized(N: usize): u8 = {
+    var values: [1]u8;
+    return values[0];
+};
+
+test {
+    const value = read_uninitialized(0);
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "read of uninitialized compile-time variable"

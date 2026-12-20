@@ -1033,7 +1033,12 @@ private:
                 = expression.kind == HIRExpressionKind::Integer;
             mir_.blocks[current_].instructions.back().integer_value = expression.integer_value;
             mir_.blocks[current_].instructions.back().floating_value = expression.floating_value;
-            mir_.blocks[current_].instructions.back().constant = expression.constant;
+            auto &instruction = mir_.blocks[current_].instructions.back();
+            if (expression.constant
+                && expression.constant->kind == ConstantExpression::Kind::Invalid)
+                instruction.uninitialized = true;
+            else
+                instruction.constant = expression.constant;
             for (auto declaration : expression.captures)
                 mir_.blocks[current_].instructions.back().slots.push_back(
                     slots_by_declaration_.at(declaration));

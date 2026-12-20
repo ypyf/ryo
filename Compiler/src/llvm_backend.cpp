@@ -2327,8 +2327,14 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         break;
     }
     case MirOpcode::Constant:
-        result = constant(instruction.type, instruction.text, instruction.integer_value,
-            instruction.floating_value);
+        if (instruction.uninitialized) {
+            auto *type = value_type(instruction.type);
+            result = type->isVoidTy() ? Constant::getNullValue(argument_type(instruction.type))
+                                      : UndefValue::get(type);
+        } else {
+            result = constant(instruction.type, instruction.text, instruction.integer_value,
+                instruction.floating_value);
+        }
         break;
     case MirOpcode::Null:
         result = Constant::getNullValue(value_type(instruction.type));

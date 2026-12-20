@@ -213,6 +213,8 @@ ConstraintResult ConstraintEvaluator::evaluate_constant(
         return defer();
     if (unary && unary->kind == Kind::Defined && left.kind == ConstantExpression::Kind::Aggregate) {
         const auto complete = [](const ConstantExpression &value, const auto &self) -> bool {
+            if (value.kind == ConstantExpression::Kind::Invalid)
+                return true;
             if (value.kind != ConstantExpression::Kind::Aggregate)
                 return ryo::compiler::evaluate(value).has_value();
             return std::ranges::all_of(value.elements,
