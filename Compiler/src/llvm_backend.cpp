@@ -2327,7 +2327,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         break;
     }
     case MirOpcode::Constant:
-        if (instruction.uninitialized) {
+        if (instruction.constant
+            && std::holds_alternative<MirUninitializedConstant>(*instruction.constant)) {
             auto *type = value_type(instruction.type);
             result = type->isVoidTy() ? Constant::getNullValue(argument_type(instruction.type))
                                       : UndefValue::get(type);

@@ -190,7 +190,6 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                             instruction.floating_value = BigFloat(*integer).rounded(*bits).words();
                         else {
                             instruction.integer_value = *integer;
-                            instruction.integer_literal = true;
                         }
                     } else if (const auto *boolean = std::get_if<bool>(&*value))
                         instruction.text = *boolean ? "true" : "false";
@@ -251,7 +250,11 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
             for (auto &instruction : block.instructions) {
                 instruction.type = substitution.apply(instruction.type);
                 if (instruction.constant) {
-                    const auto constant = substitution.constant(*instruction.constant);
+                    const auto *constant_value
+                        = std::get_if<ConstantExpression>(&*instruction.constant);
+                    if (!constant_value)
+                        continue;
+                    const auto constant = substitution.constant(*constant_value);
                     if (!materialize(instruction, constant, materialize)) {
                         diagnostics.emplace_back(caller, block.id, instruction.span,
                             "constant expression could not be evaluated during specialization");

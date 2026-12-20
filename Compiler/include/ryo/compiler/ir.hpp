@@ -12,6 +12,7 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <ryo/compiler/big_int.hpp>
@@ -411,6 +412,9 @@ enum class MirOpcode {
     PropertyProjection,
 };
 
+struct MirUninitializedConstant { };
+using MirConstant = std::variant<ConstantExpression, MirUninitializedConstant>;
+
 struct MirInstruction {
     NodeId id = 0;
     ScopeId scope = 0;
@@ -436,11 +440,9 @@ struct MirInstruction {
     std::optional<NodeId> variant = std::nullopt;
     std::optional<TypeId> print_type = std::nullopt;
     std::optional<HIRPropertyProjection> property_projection = std::nullopt;
-    bool integer_literal = false;
     std::optional<BigInt> integer_value = std::nullopt;
     std::optional<std::vector<std::uint64_t>> floating_value = std::nullopt;
-    std::optional<ConstantExpression> constant = std::nullopt;
-    bool uninitialized = false;
+    std::optional<MirConstant> constant = std::nullopt;
     std::string text = { };
     std::string source_location = { };
     SourceSpan span = { };

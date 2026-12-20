@@ -738,11 +738,11 @@ private:
                 if (!result.has_value())
                     return std::nullopt;
                 auto &instruction = mir_.blocks[current_].instructions.back();
-                instruction.constant = expression.constant;
+                if (expression.constant)
+                    instruction.constant = MirConstant { *expression.constant };
                 if (expression.constant)
                     if (const auto evaluated = evaluate(*expression.constant))
                         if (const auto *integer = std::get_if<BigInt>(&*evaluated)) {
-                            instruction.integer_literal = true;
                             instruction.integer_value = *integer;
                             instruction.constant.reset();
                         }
@@ -1029,16 +1029,14 @@ private:
         if (result.has_value()) {
             mir_.blocks[current_].instructions.back().span = expression.span;
             mir_.blocks[current_].instructions.back().scalar_operator = expression.scalar_operator;
-            mir_.blocks[current_].instructions.back().integer_literal
-                = expression.kind == HIRExpressionKind::Integer;
             mir_.blocks[current_].instructions.back().integer_value = expression.integer_value;
             mir_.blocks[current_].instructions.back().floating_value = expression.floating_value;
             auto &instruction = mir_.blocks[current_].instructions.back();
             if (expression.constant
                 && expression.constant->kind == ConstantExpression::Kind::Invalid)
-                instruction.uninitialized = true;
-            else
-                instruction.constant = expression.constant;
+                instruction.constant = MirUninitializedConstant { };
+            else if (expression.constant)
+                instruction.constant = MirConstant { *expression.constant };
             for (auto declaration : expression.captures)
                 mir_.blocks[current_].instructions.back().slots.push_back(
                     slots_by_declaration_.at(declaration));
@@ -4976,12 +4974,15 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                         && instruction.scalar_operator != ScalarOperator::None))
                     diagnose(function.id, block.id, instruction.span,
                         "MIR instruction has an invalid scalar operation");
-                if (instruction.integer_literal && instruction.opcode != MirOpcode::Constant)
+                if (instruction.integer_value && instruction.opcode != MirOpcode::Constant)
                     diagnose(function.id, block.id, instruction.span,
-                        "MIR integer literal marker is attached to a non-constant instruction");
-                if (instruction.integer_literal != instruction.integer_value.has_value())
+                        "MIR integer literal value is attached to a non-constant instruction");
+                if (instruction.constant
+                    && std::holds_alternative<MirUninitializedConstant>(*instruction.constant)
+                    && instruction.opcode != MirOpcode::Constant)
                     diagnose(function.id, block.id, instruction.span,
-                        "MIR integer constant value does not match its literal marker");
+                        "MIR uninitialized constant state is attached to a non-constant "
+                        "instruction");
                 if (instruction.property_projection.has_value()
                         != (instruction.opcode == MirOpcode::PropertyProjection)
                     || (instruction.opcode == MirOpcode::PropertyProjection
@@ -5638,7 +5639,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
               };
         for (const auto &block : function.blocks) {
             for (const auto &instruction : block.instructions) {
-                if (instruction.integer_literal && !has_open_type(instruction.type)) {
+                if (instruction.integer_value && !has_open_type(instruction.type)) {
                     if (!is_integer(instruction.type)) {
                         diagnose(function.id, block.id, instruction.span,
                             "integer literal requires an integer type");
@@ -6546,7 +6547,8 @@ MirVerificationResult verify_mir_analysis(
                         diagnose(function.id,
                             "concrete MIR contains an unresolved interface requirement",
                             instruction.span);
-                    if (instruction.constant)
+                    if (instruction.constant
+                        && std::holds_alternative<ConstantExpression>(*instruction.constant))
                         diagnose(
                             function.id, "concrete MIR contains an unresolved compile-time value");
                 }
