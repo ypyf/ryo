@@ -1,50 +1,56 @@
 import "std/mem";
 import "std/testing";
-import { Result.Ok, Result.Err } from "std/result";
-import "std/effects";
+import { Failure } from "std/effects";
 
-func exercise_allocation() uses [mem.Alloc, effects.Failure[()]] {
-    allocated := mem.alloc[i32](2);
-    switch allocated {
-    case Ok(items):
+type Marker struct {}
+
+test "allocation returns usable slices" {
+    {
+        items := mem.alloc[i32](2);
+        defer mem.free(items);
         items[0] = 11;
         items[1] = 31;
         testing.expect_eq(2, items.len);
         testing.expect_eq(42, items[0] + items[1]);
-        mem.free(items);
-    case Err(_):
-        testing.expect(false);
-    }
+
+        wide := mem.alloc[u8](256);
+        defer mem.free(wide);
+        wide[200] = 42;
+        testing.expect_eq(u8(42), wide[200]);
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
 }
 
-test "allocation returns usable slices" {
-    exercise_allocation() |> mem.HeapAlloc{};
-}
-
-test "allocation handles empty and overflow requests" {
+test "empty and zero-sized allocations preserve logical length" {
     {
         empty := mem.alloc[u32](0);
-        switch empty {
-        case Ok(items):
-            testing.expect_eq(0, items.len);
-        case Err(_):
-            testing.expect(false);
-        }
-        overflow := mem.alloc[u64](~usize(0));
-        switch overflow {
-        case Ok(_):
-            testing.expect(false);
-        case Err(_):
-            testing.expect(true);
-        }
-        wide := mem.alloc[u8](256);
-        switch wide {
-        case Ok(items):
-            items[200] = 42;
-            testing.expect_eq(u8(42), items[200]);
-            mem.free(items);
-        case Err(_):
-            testing.expect(false);
-        }
-    } |> mem.HeapAlloc{};
+        testing.expect_eq(0, empty.len);
+        mem.free(empty);
+
+        markers := mem.alloc[Marker](3);
+        testing.expect_eq(3, markers.len);
+        mem.free(markers);
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
+}
+
+test "allocation raises Overflow when the byte count exceeds usize" {
+    {
+        _ := mem.alloc[u64](~usize(0));
+        testing.expect(false);
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(err) => {
+        if err case mem.AllocationError.Overflow {} else { testing.expect(false); }
+    };
+}
+
+
+func try_buffer(count: usize) bool {
+    return {
+        buffer := mem.alloc[u64](count);
+        mem.free(buffer);
+        true;
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => false;
+}
+
+test "allocation failure can be handled around an allocator pipeline" {
+    testing.expect(try_buffer(2));
+    testing.expect(!try_buffer(~usize(0)));
 }

@@ -1,53 +1,100 @@
 import "std/hashmap";
 import "std/mem";
-import "std/option";
-import "std/result";
 import "std/testing";
+import { Failure } from "std/effects";
 import { Option.Some, Option.None } from "std/option";
-import { Result.Ok, Result.Err } from "std/result";
 
-test "hashmap insert get replace and remove" {
+test "hashmap insert returns the previous value only for existing keys" {
     {
         var map = hashmap.HashMap[u64, u64].new();
-        var success = true;
-
-        switch map.insert(10, 100) {
-        case Err(_): success = false;
-        case Ok(_): {}
-        }
-        switch map.insert(20, 200) {
-        case Err(_): success = false;
-        case Ok(_): {}
-        }
-
-        if map.len() != usize(2) || !map.contains_key(10) {
-            success = false;
-        }
+        defer map.drop();
+        if map.insert(10, 100) case None {} else { testing.expect(false); }
+        if map.insert(20, 200) case None {} else { testing.expect(false); }
+        testing.expect_eq(2, map.len());
+        testing.expect(map.contains_key(10));
 
         switch map.get(20) {
-        case Some(value): if value != u64(200) { success = false; }
-        case None: success = false;
+        case Some(value): testing.expect_eq(200, value);
+        case None: testing.expect(false);
         }
-
         switch map.insert(10, 111) {
-        case Err(_): success = false;
-        case Ok(old):
-            switch old {
-            case Some(value): if value != u64(100) { success = false; }
-            case None: success = false;
-            }
+        case Some(old): testing.expect_eq(100, old);
+        case None: testing.expect(false);
         }
-
+        testing.expect_eq(2, map.len());
         switch map.remove(10) {
-        case Some(value): if value != u64(111) { success = false; }
-        case None: success = false;
+        case Some(value): testing.expect_eq(111, value);
+        case None: testing.expect(false);
         }
+        testing.expect(!map.contains_key(10));
+        testing.expect_eq(1, map.len());
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
+}
 
-        if map.contains_key(10) || map.len() != usize(1) {
-            success = false;
+func expect_overflow(map: *hashmap.HashMap[u64, u64], additional: usize) uses [mem.Alloc, Failure[()]] {
+    {
+        map.reserve(additional);
+        testing.expect(false);
+    } catch Failure[mem.AllocationError].raise(err) => {
+        if err case mem.AllocationError.Overflow {} else { testing.expect(false); }
+    };
+}
+
+test "hashmap reserve raises Overflow and preserves existing entries" {
+    {
+        var map = hashmap.HashMap[u64, u64].new();
+        defer map.drop();
+        _ := map.insert(1, 42);
+        map.reserve(32);
+        testing.expect(map.capacity() >= 33);
+        capacity := map.capacity();
+
+        expect_overflow(&map, ~usize(0));
+        expect_overflow(&map, ~usize(0) / sizeof(u64));
+        testing.expect_eq(capacity, map.capacity());
+        testing.expect_eq(1, map.len());
+        switch map.get(1) {
+        case Some(value): testing.expect_eq(42, value);
+        case None: testing.expect(false);
         }
-        map.drop();
-        testing.expect(success);
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
+}
+
+type CountingAllocator struct { live: usize }
+
+effect mem.Alloc for CountingAllocator {
+    func alloc(self: *Self, size: usize, alignment: usize) *u8 {
+        pointer := mem.Alloc.alloc(size, alignment) |> mem.HeapAlloc{};
+        self.live += 1;
+        return pointer;
     }
-    |> mem.HeapAlloc{};
+
+    func free(self: *Self, pointer: *u8) {
+        mem.Alloc.free(pointer) |> mem.HeapAlloc{};
+        self.live -= 1;
+    }
+}
+
+test "hashmap releases its allocations after repeated growth" {
+    var allocator = CountingAllocator{live: 0};
+    {
+        var map = hashmap.HashMap[u64, u64].new();
+        defer map.drop();
+        var key: u64 = 0;
+        while key < 40 {
+            _ := map.insert(key, key + 1);
+            key += 1;
+        }
+        testing.expect_eq(40, map.len());
+        key = 0;
+        while key < 40 {
+            switch map.get(key) {
+            case Some(value): testing.expect_eq(key + 1, value);
+            case None: testing.expect(false);
+            }
+            key += 1;
+        }
+        expect_overflow(&map, ~usize(0) / sizeof(u64));
+    } |> &allocator catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
+    testing.expect_eq(0, allocator.live);
 }

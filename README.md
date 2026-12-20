@@ -111,7 +111,9 @@ type Alloc effect {
 
 A handler implements the allocation contract. The standard library's `HeapAlloc` provides access to the process-wide heap allocator, but it is installed explicitly like any other handler. User-defined handlers can provide other allocation policies.
 
-The typed `std/mem` API is built on top of these operations:
+The typed `std/mem` API is built on top of these operations. It returns a
+slice directly and raises `effects.Failure[mem.AllocationError]` if the typed
+byte count overflows. A caller handles that failure with a `catch` boundary.
 
 ```text
 std/mem.alloc[T](count)

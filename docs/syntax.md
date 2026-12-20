@@ -762,6 +762,10 @@ pipeline steps. Effects propagate through ordinary calls and pipelines
 according to the enclosing `uses` row. Handler result and continuation rules
 are defined in [Effect control results](semantic.md#effect-control-results).
 
+A trailing `catch` applies to the entire pipeline, including when the first
+operand is a block. As a statement, `{ work(); } |> provider catch _ => ();`
+ends with a single semicolon after the catch clause.
+
 Function literals are ordinary function values with a function type. Their
 parameter and result types may be inferred from an expected function type, or
 written explicitly. The expression body and block body forms are equivalent:

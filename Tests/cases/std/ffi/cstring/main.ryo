@@ -1,0 +1,60 @@
+import "std/ffi";
+import "std/ffi/cstring";
+import "std/mem";
+import "std/testing";
+import { Failure } from "std/effects";
+
+test "CString copies bytes and exposes a terminated C pointer" {
+    {
+        source := [_]u8{'r', 'y', 'o'};
+        text := cstring.CString.from_slice(&source);
+        defer text.drop();
+        copy := text.clone();
+        defer copy.drop();
+
+        source[0] = 'R';
+        testing.expect(text.as_ptr() != copy.as_ptr());
+        testing.expect_eq("ryo", text.as_bytes());
+        testing.expect_eq("ryo", copy.as_bytes());
+        testing.expect_eq(3, text.len());
+        testing.expect(!text.is_empty());
+        pointer := ptr_cast[*const u8](text.as_ptr());
+        terminated := []const u8(pointer, text.len() + 1);
+        testing.expect_eq(u8(0), terminated[text.len()]);
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
+}
+
+test "CString terminates empty input" {
+    {
+        text := cstring.CString.from_slice(nil);
+        defer text.drop();
+        testing.expect_eq(0, text.len());
+        testing.expect(text.is_empty());
+        terminated := []const u8(ptr_cast[*const u8](text.as_ptr()), 1);
+        testing.expect_eq(u8(0), terminated[0]);
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
+}
+
+test "CString preserves embedded NUL bytes in its byte view" {
+    {
+        source := [3]u8{'a', 0, 'b'};
+        text := cstring.CString.from_slice(&source);
+        defer text.drop();
+        bytes := text.as_bytes();
+        terminated := []const u8(ptr_cast[*const u8](text.as_ptr()), text.len() + 1);
+        testing.expect_eq(3, text.len());
+        testing.expect_eq(u8('a'), bytes[0]);
+        testing.expect_eq(u8(0), bytes[1]);
+        testing.expect_eq(u8('b'), bytes[2]);
+        testing.expect_eq(u8(0), terminated[3]);
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
+}
+
+test "CString rejects a length that cannot include its terminator" {
+    {
+        _ := cstring.CString.from_slice([]const u8(nil, ~usize(0)));
+        testing.expect(false);
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(err) => {
+        if err case mem.AllocationError.Overflow {} else { testing.expect(false); }
+    };
+}

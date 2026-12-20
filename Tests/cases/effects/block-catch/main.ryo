@@ -29,4 +29,14 @@ test "block catch handles failures from deferred cleanup" {
     testing.expect(reached);
 }
 
-// RUN: test
+func identity[T](value: T) T { return value; }
+
+test "a protected block resolves explicit generic arguments in its statements" {
+    var value: i32 = 0;
+    {
+        value = identity[i32](42);
+        fail();
+        value = 0;
+    } catch Failure[FailureType].raise(_) => ();
+    testing.expect_eq(42, value);
+}

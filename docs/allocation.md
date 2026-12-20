@@ -3,7 +3,7 @@
 This document defines the allocation and release contracts of
 [`std/mem`](standard-library.md#stdmem). The standard library document lists
 its exported declarations; this document specifies valid requests, storage
-lifetimes, wrapper behavior, and handler obligations. Slice construction and
+lifetimes, API behavior, and handler obligations. Slice construction and
 access rules are defined in [Pointers and Slices](pointers-and-slices.md).
 
 Explicit allocation uses the `Alloc` effect. Non-escaping closures use stack
@@ -40,45 +40,52 @@ A pointer may be copied or returned; copying it does not copy the region or
 create another valid release operation. Leaking a region is permitted. Ryo
 does not insert a release when a pointer leaves a function or handler.
 
-The effect does not define zero-allocation pointers, element counts, type
-layouts, or overflow handling. Those are properties of the standard library
-wrappers.
+The effect contract applies to byte-level operations. Zero-count requests,
+zero-sized element types, type layouts, and size overflow are defined by the
+standard library allocation API.
 
 ## Standard Library Allocation API
 
 The [`std/mem.alloc` and `std/mem.free`](standard-library.md#stdmem) functions
-provide type-aware allocation and release. They are ordinary generic library
-functions implemented through slice and `Alloc` operations; the compiler does
-not special-case either function name.
+provide type-aware allocation and release through the `Alloc` effect.
 
-`AllocationError` contains `Overflow`, which indicates that the requested
-`sizeof(T) * count` cannot be represented by `usize`. `alloc` reports this
-case as `result.Result.Err(AllocationError.Overflow)` and does not perform an
-allocation. The caller chooses whether to propagate, recover, or panic from
-the error.
+`alloc[T](count)` returns a slice directly. Its two effects have different
+roles. `Alloc` supplies storage, while `Failure[AllocationError]` lets the
+caller handle or propagate a size overflow. Installing `HeapAlloc` handles
+only `Alloc`. Heap exhaustion follows the [runtime contract](runtime.md#allocation).
 
-The wrapper has three cases:
+1. If `count == 0`, the result is an empty slice and no allocation occurs.
+2. If `sizeof(T) == 0`, the slice has logical length `count` and needs no
+   storage. Its pointer may be null.
+3. Otherwise, if `sizeof(T) * count` exceeds `usize`, the function raises
+   `Failure[AllocationError].raise(AllocationError.Overflow)` before invoking
+   the allocator. On success it calls `Alloc.alloc(size, alignof(T))` and
+   returns a slice of length `count` over the new region.
 
-1. If `count == 0`, it returns an empty `[]T` value with logical length zero
-   and does not invoke `Alloc`.
-2. If `sizeof(T) == 0` and `count > 0`, it returns `result.Result.Ok` containing a
-   `[]T` value of logical length `count`. It does not invoke `Alloc`; its
-   pointer may be null and is never dereferenced.
-3. Otherwise it checks whether `sizeof(T) * count` is representable by
-   `usize`. If not, it returns `result.Result.Err(AllocationError.Overflow)` without
-   invoking `Alloc`. On success it invokes `Alloc.alloc(size, alignof(T))`
-   and returns a `[]T` view over the resulting region with logical length
-   `count`.
+A caller can handle overflow at the allocation boundary and use the returned
+slice directly on success.
+
+```ryo
+import "std/mem";
+import { Failure } from "std/effects";
+
+func try_buffer(count: usize) bool {
+    return {
+        buffer := mem.alloc[u64](count);
+        mem.free(buffer);
+        true;
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => false;
+}
+```
 
 The returned view uses the slice-construction conversion defined in
 [Pointers and Slices](pointers-and-slices.md). `free` returns immediately
 when `items.len == 0` or `sizeof(T) == 0`; otherwise it passes the slice
 pointer to `Alloc.free`.
 The caller must select the same underlying `Alloc` handler instance that
-provided the allocation. A slice carries no allocator identity, so the wrapper
-cannot verify this match. The pointer must be the original allocation base;
-the slice length is not an allocation-size token and is not passed to
-`Alloc.free`.
+provided the allocation. A slice does not record allocator identity or the
+original allocation size, so it cannot verify this match. The pointer passed
+to `free` must be the original allocation base.
 
 ## Handlers
 
@@ -102,10 +109,9 @@ effect Alloc for Forward {
 }
 ```
 
-`HeapAlloc` is the standard library handler type for the process-wide default
-heap allocator. It obeys the same `Alloc` contract as a user handler. For a valid
-request it calls the runtime allocator with the requested byte count and
-alignment. The native ABI is defined in [Runtime: ABI](runtime.md#abi).
-Its allocation-failure and termination guarantees are defined in
+`HeapAlloc` is the standard library handler for the process-wide default heap
+allocator. It obeys the same `Alloc` contract as a user handler. Its native ABI
+is defined in [Runtime: ABI](runtime.md#abi). Allocation-failure and
+termination guarantees are defined in
 [Runtime: Allocation](runtime.md#allocation) and
 [Runtime: Termination](runtime.md#termination).

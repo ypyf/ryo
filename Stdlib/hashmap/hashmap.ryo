@@ -1,7 +1,7 @@
+import { Failure } from "std/effects";
 import "std/hash";
 import "std/mem";
 import { Option, Option.Some, Option.None } from "std/option";
-import { Result, Result.Ok, Result.Err } from "std/result";
 
 // Open-addressed hash map using linear probing.
 // State: 0 = empty, 1 = occupied, 2 = deleted (tombstone).
@@ -87,139 +87,114 @@ private func HashMap.find_slot(self: Self, key: K) (usize, bool) {
     return (self.cap, false);
 }
 
-private func HashMap.allocate_arrays(capacity: usize) Result[(*K, *V, *u8), mem.AllocationError] uses [mem.Alloc] {
-    keys_result := mem.alloc[K](capacity);
-    switch keys_result {
-    case Err(err):
-        return Err(err);
-    case Ok(keys):
-        values_result := mem.alloc[V](capacity);
-        switch values_result {
-        case Err(err):
-            mem.free(keys);
-            return Err(err);
-        case Ok(values):
-            states_result := mem.alloc[u8](capacity);
-            switch states_result {
-            case Err(err):
-                mem.free(keys);
-                mem.free(values);
-                return Err(err);
-            case Ok(states):
-                var i: usize = 0;
-                while i < capacity {
-                    states[i] = 0;
-                    i += 1;
-                }
-                return Ok((keys.ptr, values.ptr, states.ptr));
-            }
-        }
+private func HashMap.allocate_arrays(capacity: usize) (*K, *V, *u8) uses [mem.Alloc, Failure[mem.AllocationError]] {
+    keys := mem.alloc[K](capacity);
+    values := mem.alloc[V](capacity) catch Failure[mem.AllocationError].raise(err) => {
+        mem.free(keys);
+        Failure.raise(err);
+    };
+    states := mem.alloc[u8](capacity) catch Failure[mem.AllocationError].raise(err) => {
+        mem.free(values);
+        mem.free(keys);
+        Failure.raise(err);
+    };
+    var i: usize = 0;
+    while i < capacity {
+        states[i] = 0;
+        i += 1;
     }
-    return Err(mem.AllocationError.Overflow);
+    return (keys.ptr, values.ptr, states.ptr);
 }
 
-private func HashMap.rehash(self: *Self, new_capacity: usize) Result[(), mem.AllocationError] uses [mem.Alloc] {
-    switch HashMap[K, V].allocate_arrays(new_capacity) {
-    case Err(err):
-        return Err(err);
-    case Ok(arrays):
-        new_keys := arrays[0];
-        new_values := arrays[1];
-        new_states := arrays[2];
+private func HashMap.rehash(self: *Self, new_capacity: usize) uses [mem.Alloc, Failure[mem.AllocationError]] {
+    arrays := HashMap[K, V].allocate_arrays(new_capacity);
+    new_keys := arrays[0];
+    new_values := arrays[1];
+    new_states := arrays[2];
 
-        old_keys := []K(self.keys, self.cap);
-        old_values := []V(self.values, self.cap);
-        old_states := []u8(self.states, self.cap);
-        new_keys_view := []K(new_keys, new_capacity);
-        new_values_view := []V(new_values, new_capacity);
-        new_states_view := []u8(new_states, new_capacity);
-        var i: usize = 0;
-        while i < self.cap {
-            if old_states[i] == 1 {
-                var hasher = hash.DefaultHasher.new();
-                old_keys[i].hash(&hasher);
-                index := usize(hasher.finish()) & (new_capacity - 1);
+    old_keys := []K(self.keys, self.cap);
+    old_values := []V(self.values, self.cap);
+    old_states := []u8(self.states, self.cap);
+    new_keys_view := []K(new_keys, new_capacity);
+    new_values_view := []V(new_values, new_capacity);
+    new_states_view := []u8(new_states, new_capacity);
+    var i: usize = 0;
+    while i < self.cap {
+        if old_states[i] == 1 {
+            var hasher = hash.DefaultHasher.new();
+            old_keys[i].hash(&hasher);
+            index := usize(hasher.finish()) & (new_capacity - 1);
 
-                while new_states_view[index] == 1 {
-                    index = (index + 1) & (new_capacity - 1);
-                }
-
-                new_keys_view[index] = old_keys[i];
-                new_values_view[index] = old_values[i];
-                new_states_view[index] = 1;
+            while new_states_view[index] == 1 {
+                index = (index + 1) & (new_capacity - 1);
             }
-            i += 1;
-        }
 
-        if self.cap > 0 {
-            mem.free([]K(self.keys, self.cap));
-            mem.free([]V(self.values, self.cap));
-            mem.free([]u8(self.states, self.cap));
+            new_keys_view[index] = old_keys[i];
+            new_values_view[index] = old_values[i];
+            new_states_view[index] = 1;
         }
-
-        self.keys = new_keys;
-        self.values = new_values;
-        self.states = new_states;
-        self.cap = new_capacity;
-        return Ok(());
+        i += 1;
     }
+
+    if self.cap > 0 {
+        mem.free([]K(self.keys, self.cap));
+        mem.free([]V(self.values, self.cap));
+        mem.free([]u8(self.states, self.cap));
+    }
+
+    self.keys = new_keys;
+    self.values = new_values;
+    self.states = new_states;
+    self.cap = new_capacity;
 }
 
-func HashMap.reserve(self: *Self, additional: usize) Result[(), mem.AllocationError] uses [mem.Alloc] {
+func HashMap.reserve(self: *Self, additional: usize) uses [mem.Alloc, Failure[mem.AllocationError]] {
     if additional > ~usize(0) - self.length {
-        return Err(mem.AllocationError.Overflow);
+        Failure.raise(mem.AllocationError.Overflow);
     }
 
     required := self.length + additional;
     // Keep load factor at or below 75%.
-    if self.cap > 0 && required <= (self.cap * 3) / 4 {
-        return Ok(());
+    if self.cap > 0 && required <= self.cap - self.cap / 4 {
+        return;
     }
 
     var new_capacity: usize = 8;
     if self.cap > 0 {
         new_capacity = self.cap;
     }
-    while required > (new_capacity * 3) / 4 {
+    while required > new_capacity - new_capacity / 4 {
         if new_capacity > ~usize(0) / 2 {
-            return Err(mem.AllocationError.Overflow);
+            Failure.raise(mem.AllocationError.Overflow);
         }
         new_capacity *= 2;
     }
 
-    return HashMap[K, V].rehash(self, new_capacity);
+    HashMap[K, V].rehash(self, new_capacity);
 }
 
-func HashMap.insert(self: *Self, key: K, value: V) Result[Option[V], mem.AllocationError] uses [mem.Alloc] {
+func HashMap.insert(self: *Self, key: K, value: V) Option[V] uses [mem.Alloc, Failure[mem.AllocationError]] {
     // If the key already exists, replace its value without growing.
     if self.cap > 0 {
         existing := HashMap[K, V].find_slot(*self, key);
         if existing[1] {
             old := ([]V(self.values, self.cap))[existing[0]];
             ([]V(self.values, self.cap))[existing[0]] = value;
-            return Ok(Some(old));
+            return Some(old);
         }
     }
 
-    // Grow before inserting to preserve the load-factor invariant.
-    if self.cap == 0 || self.length + 1 > (self.cap * 3) / 4 {
-        switch HashMap[K, V].reserve(self, 1) {
-        case Err(err):
-            return Err(err);
-        case Ok(_):
-        }
-    }
-
+    HashMap[K, V].reserve(self, 1);
     slot := HashMap[K, V].find_slot(*self, key);
     if slot[0] == self.cap {
-        return Err(mem.AllocationError.Overflow);
+        Failure.raise(mem.AllocationError.Overflow);
     }
 
     ([]K(self.keys, self.cap))[slot[0]] = key;
     ([]V(self.values, self.cap))[slot[0]] = value;
     ([]u8(self.states, self.cap))[slot[0]] = 1;
     self.length += 1;
-    return Ok(None);
+    return None;
 }
 
 func HashMap.get(self: Self, key: K) Option[V] {

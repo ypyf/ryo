@@ -4,18 +4,7 @@ import "std/ops";
 import "std/option";
 import "std/string";
 import "std/testing";
-import { Result, Result.Ok, Result.Err } from "std/result";
-
-func unwrap[T](value: Result[T, string.StringError]) T {
-    switch value {
-    case Ok(item): return item;
-    case Err(_): panic();
-    }
-}
-
-func make(bytes: []const u8) string.String uses [mem.Alloc] {
-    return unwrap(string.String.from_slice(bytes));
-}
+import { Failure } from "std/effects";
 
 func same[T: ops.Eq[T]](left: T, right: T) bool {
     return left == right;
@@ -34,10 +23,12 @@ func expect_index(value: option.Option[usize], expected: usize) {
     }
 }
 
-func expect_error[T](value: Result[T, string.StringError], expected: string.StringError) {
-    switch value {
-    case Ok(_): testing.expect(false);
-    case Err(err):
+func expect_error(operation: func () string.String uses [mem.Alloc, Failure[string.StringError]],
+    expected: string.StringError) {
+    {
+        _ := operation();
+        testing.expect(false);
+    } catch Failure[string.StringError].raise(err) => {
         switch expected {
         case string.StringError.InvalidUtf8:
             if err case string.StringError.InvalidUtf8 { return; }
@@ -45,62 +36,67 @@ func expect_error[T](value: Result[T, string.StringError], expected: string.Stri
             if err case string.StringError.InvalidRange { return; }
         case string.StringError.NotFound:
             if err case string.StringError.NotFound { return; }
-        case string.StringError.AllocationOverflow:
-            if err case string.StringError.AllocationOverflow { return; }
+        case string.StringError.AllocationError:
+            if err case string.StringError.AllocationError { return; }
         }
         testing.expect(false);
-    }
+    };
 }
 
 test "String owns a copy and clone creates independent storage" {
     {
         source := [_]u8{'r', 'y', 'o'};
-        text := make(&source);
+        text := string.String.from_slice(&source);
         defer text.drop();
         source[0] = 'R';
         testing.expect_eq("ryo", text.as_bytes());
         testing.expect_eq(3, text.len());
         testing.expect(!text.is_empty());
 
-        copy := unwrap(text.clone());
+        copy := text.clone();
         defer copy.drop();
         testing.expect(copy.as_bytes().ptr != text.as_bytes().ptr);
         text.drop();
         testing.expect_eq("ryo", copy.as_bytes());
         testing.expect(text.is_empty());
-    } |> mem.HeapAlloc{};
+    } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);
 }
 
 test "String growth supports self append and reuses capacity" {
     {
-        text := make("abc");
+        text := string.String.from_slice("abc");
         defer text.drop();
-        unwrap(text.append(text.as_bytes()));
+        text.append(text.as_bytes());
         testing.expect_eq("abcabc", text.as_bytes());
-        unwrap(text.append("d"));
+        text.append("d");
         pointer := text.as_bytes().ptr;
-        unwrap(text.append("e"));
+        text.append("e");
         testing.expect_eq("abcabcde", text.as_bytes());
         testing.expect(text.as_bytes().ptr == pointer);
         text.clear();
         testing.expect(text.is_empty());
-        unwrap(text.append("x"));
-        unwrap(text.append(text.as_bytes()));
+        text.append("x");
+        text.append(text.as_bytes());
         testing.expect_eq("xx", text.as_bytes());
         testing.expect(text.as_bytes().ptr == pointer);
-        unwrap(text.append(""));
+        text.append("");
         testing.expect_eq("xx", text.as_bytes());
-        expect_error(text.append("\xff"), string.StringError.InvalidUtf8);
+        {
+            text.append("\xff");
+            testing.expect(false);
+        } catch Failure[string.StringError].raise(err) => {
+            if err case string.StringError.InvalidUtf8 {} else { testing.expect(false); }
+        };
         testing.expect_eq("xx", text.as_bytes());
-    } |> mem.HeapAlloc{};
+    } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);
 }
 
 test "String byte operations handle empty and absent matches" {
     {
-        text := make("one two one");
-        one := make("one");
-        two := make("two");
-        missing := make("not found and longer");
+        text := string.String.from_slice("one two one");
+        one := string.String.from_slice("one");
+        two := string.String.from_slice("two");
+        missing := string.String.from_slice("not found and longer");
         empty := string.String.empty();
         defer text.drop();
         defer one.drop();
@@ -127,24 +123,24 @@ test "String byte operations handle empty and absent matches" {
         if text.byte_at(11) case option.Option.None {} else { testing.expect(false); }
         if empty.byte_at(0) case option.Option.None {} else { testing.expect(false); }
         if text.byte_at(~usize(0)) case option.Option.None {} else { testing.expect(false); }
-    } |> mem.HeapAlloc{};
+    } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);
 }
 
 test "String substrings and stripped results own independent copies" {
     {
-        text := make("abcabc");
-        prefix := make("abc");
-        missing := make("z");
+        text := string.String.from_slice("abcabc");
+        prefix := string.String.from_slice("abc");
+        missing := string.String.from_slice("z");
         empty := string.String.empty();
         defer text.drop();
         defer prefix.drop();
         defer missing.drop();
-        part := unwrap(text.substring(1, 4));
-        front := unwrap(text.strip_prefix(prefix));
-        back := unwrap(text.strip_suffix(prefix));
-        whole := unwrap(text.strip_prefix(empty));
-        end := unwrap(text.substring(6, 6));
-        removed := unwrap(prefix.strip_suffix(prefix));
+        part := text.substring(1, 4);
+        front := text.strip_prefix(prefix);
+        back := text.strip_suffix(prefix);
+        whole := text.strip_prefix(empty);
+        end := text.substring(6, 6);
+        removed := prefix.strip_suffix(prefix);
         defer part.drop();
         defer front.drop();
         defer back.drop();
@@ -157,27 +153,27 @@ test "String substrings and stripped results own independent copies" {
         testing.expect(same(text, whole));
         testing.expect(end.is_empty());
         testing.expect(removed.is_empty());
-        expect_error(text.substring(4, 1), string.StringError.InvalidRange);
-        expect_error(text.substring(0, 7), string.StringError.InvalidRange);
-        expect_error(text.substring(~usize(0), ~usize(0)), string.StringError.InvalidRange);
-        expect_error(text.strip_prefix(missing), string.StringError.NotFound);
-        expect_error(text.strip_suffix(missing), string.StringError.NotFound);
-        unicode := make("é");
+        expect_error(() -> text.substring(4, 1), string.StringError.InvalidRange);
+        expect_error(() -> text.substring(0, 7), string.StringError.InvalidRange);
+        expect_error(() -> text.substring(~usize(0), ~usize(0)), string.StringError.InvalidRange);
+        expect_error(() -> text.strip_prefix(missing), string.StringError.NotFound);
+        expect_error(() -> text.strip_suffix(missing), string.StringError.NotFound);
+        unicode := string.String.from_slice("é");
         defer unicode.drop();
-        expect_error(unicode.substring(0, 1), string.StringError.InvalidUtf8);
-        expect_error(unicode.substring(1, 1), string.StringError.InvalidUtf8);
+        expect_error(() -> unicode.substring(0, 1), string.StringError.InvalidUtf8);
+        expect_error(() -> unicode.substring(1, 1), string.StringError.InvalidUtf8);
         text.drop();
         testing.expect_eq("bca", part.as_bytes());
         testing.expect_eq("abcabc", whole.as_bytes());
-    } |> mem.HeapAlloc{};
+    } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);
 }
 
 test "String Eq Hash and compare use byte contents" {
     {
-        first := make("a\0é");
-        equal := make("a\0é");
-        other := make("a\0ê");
-        short := make("a");
+        first := string.String.from_slice("a\0é");
+        equal := string.String.from_slice("a\0é");
+        other := string.String.from_slice("a\0ê");
+        short := string.String.from_slice("a");
         defer first.drop();
         defer equal.drop();
         defer other.drop();
@@ -195,16 +191,16 @@ test "String Eq Hash and compare use byte contents" {
         testing.expect(short.is_ascii());
         testing.expect(!first.is_ascii());
         testing.expect(string.String.empty().is_ascii());
-        expect_error(string.String.from_slice("\xff"), string.StringError.InvalidUtf8);
-    } |> mem.HeapAlloc{};
+        expect_error(() -> string.String.from_slice("\xff"), string.StringError.InvalidUtf8);
+    } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);
 }
 
 test "String chars decodes scalar values into an independent allocation" {
     {
-        text := make("A\0é我😀é");
+        text := string.String.from_slice("A\0é我😀é");
         defer text.drop();
         testing.expect_eq(14, text.len());
-        characters := unwrap(text.chars());
+        characters := text.chars();
         defer mem.free(characters);
         expected := [_]u32{'A', 0, 'é', '我', '😀', 'e', 0x301};
         testing.expect_eq(expected.len, characters.len);
@@ -215,17 +211,17 @@ test "String chars decodes scalar values into an independent allocation" {
         }
         text.drop();
         testing.expect_eq(u32('我'), characters[3]);
-        empty := unwrap(string.String.empty().chars());
+        empty := string.String.empty().chars();
         testing.expect_eq(0, empty.len);
         mem.free(empty);
-    } |> mem.HeapAlloc{};
+    } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);
 }
 
 test "UTF-8 decoder accepts scalar boundaries and rejects malformed encodings" {
     {
-        boundary := make("\x7f\xc2\x80\xdf\xbf\xe0\xa0\x80\xed\x9f\xbf\xee\x80\x80\xef\xbf\xbf\xf0\x90\x80\x80\xf4\x8f\xbf\xbf");
+        boundary := string.String.from_slice("\x7f\xc2\x80\xdf\xbf\xe0\xa0\x80\xed\x9f\xbf\xee\x80\x80\xef\xbf\xbf\xf0\x90\x80\x80\xf4\x8f\xbf\xbf");
         defer boundary.drop();
-        characters := unwrap(boundary.chars());
+        characters := boundary.chars();
         defer mem.free(characters);
         expected := [_]u32{0x7f, 0x80, 0x7ff, 0x800, 0xd7ff, 0xe000, 0xffff, 0x10000, 0x10ffff};
         var index: usize = 0;
@@ -242,8 +238,8 @@ test "UTF-8 decoder accepts scalar boundaries and rejects malformed encodings" {
         };
         index = 0;
         while index < malformed.len {
-            expect_error(string.String.from_slice(malformed[index]), string.StringError.InvalidUtf8);
+            expect_error(() -> string.String.from_slice(malformed[index]), string.StringError.InvalidUtf8);
             index += 1;
         }
-    } |> mem.HeapAlloc{};
+    } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);
 }

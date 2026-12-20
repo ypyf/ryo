@@ -4,7 +4,6 @@ import "std/io";
 import "std/mem";
 import "std/string";
 import "std/testing";
-import { Result.Ok, Result.Err } from "std/result";
 
 const greeting = "hello, {}!";
 
@@ -112,19 +111,6 @@ test "FixedBuffer propagates its typed error without making fmt return Result" {
     testing.expect(out.written() == "x");
 }
 
-func render_string() uses [mem.Alloc, effects.Failure[()]] {
-    var storage: [32]u8;
-    var out = io.FixedBuffer.new(storage[..]);
-    switch string.String.from_slice("ryo") {
-    case Ok(text):
-        defer text.drop();
-        fmt.format("<{}>", text) |> &out catch { _ => () };
-        testing.expect(out.written() == "<ryo>");
-    case Err(_):
-        testing.expect(false);
-    }
-}
-
 test "format writes placeholders, literals, and escaped braces" {
     var storage: [64]u8;
 
@@ -173,7 +159,14 @@ test "format accepts a named compile-time string" {
 }
 
 test "String implements Display" {
-    render_string() |> mem.HeapAlloc{};
+    {
+        var storage: [32]u8;
+        var out = io.FixedBuffer.new(storage[..]);
+        text := string.String.from_slice("ryo");
+        defer text.drop();
+        fmt.format("<{}>", text) |> &out catch effects.Failure[io.BufferError].raise(_) => testing.expect(false);
+        testing.expect_eq("<ryo>", out.written());
+    } |> mem.HeapAlloc{} catch effects.Failure[string.StringError].raise(_) => testing.expect(false);
 }
 
 test "FixedBuffer raises BufferTooSmall when output exceeds its capacity" {

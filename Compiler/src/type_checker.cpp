@@ -7983,7 +7983,7 @@ std::optional<HIRType> TypeChecker::check_expression(
     }
     case Expr::Kind::Block:
         scopes_.emplace_back();
-        check_block(expression.body, true);
+        check_handler_body(expression.body, nullptr);
         scopes_.pop_back();
         result = unit_type();
         break;

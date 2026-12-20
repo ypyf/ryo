@@ -1,5 +1,6 @@
-import { Result, Result.Ok, Result.Err } from "std/result";
 import "std/ffi";
+import { Failure } from "std/effects";
+import { Result, Result.Ok, Result.Err } from "std/result";
 
 type Alloc effect {
     alloc(size: usize, alignment: usize) *u8;
@@ -36,21 +37,21 @@ private func checked_mul(a: usize, b: usize) Result[usize, ()] {
     return Ok(a * b);
 }
 
-func alloc[T](count: usize) Result[[]T, AllocationError] uses [Alloc] {
+func alloc[T](count: usize) []T uses [Alloc, Failure[AllocationError]] {
     if count == 0 {
-        return Ok(nil);
+        return nil;
     }
     element_size := sizeof(T);
     if element_size == 0 {
-        return Ok([]T(nil, count));
+        return []T(nil, count);
     }
     product := checked_mul(element_size, count);
     switch product {
     case Ok(byte_count):
         pointer := Alloc.alloc(byte_count, alignof(T));
-        return Ok([]T(ptr_cast[*T](pointer), count));
+        return []T(ptr_cast[*T](pointer), count);
     case Err(_):
-        return Err(AllocationError.Overflow);
+        Failure.raise(AllocationError.Overflow);
     }
 }
 

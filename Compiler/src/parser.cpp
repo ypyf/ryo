@@ -1468,45 +1468,17 @@ private:
         }
         if (at("{")) {
             const auto start = current();
-            const auto block_start = position_;
             auto body = parse_block();
             if (!body)
                 return std::nullopt;
-            if (at("catch")) {
-                position_ = block_start;
-                auto expression = parse_expression();
-                if (!expression || !expect(";"))
-                    return std::nullopt;
-                auto statement = std::make_shared<Stmt>();
-                statement->kind = Stmt::Kind::Expression;
-                statement->expression = std::move(expression);
-                statement->span = span_from(start);
-                return statement;
-            }
             auto statement = std::make_shared<Stmt>();
-            if (consume("|>")) {
-                statement->expression = std::make_shared<Expr>();
-                auto &handle = *statement->expression;
-                handle.kind = Expr::Kind::Handle;
-                handle.body = std::move(*body);
-                auto provider = parse_expression(1);
-                if (!provider)
+            if (at("|>") || at("catch")) {
+                statement->kind = Stmt::Kind::Expression;
+                auto expression = parse_block_expression(start, std::move(*body));
+                if (!expression)
                     return std::nullopt;
-                handle.handler = std::move(provider);
-                handle.span = span_from(start);
-                while (consume("|>")) {
-                    auto outer = std::make_shared<Expr>();
-                    outer->kind = Expr::Kind::Handle;
-                    outer->span.begin_offset = start.begin_offset;
-                    outer->children.push_back(std::move(statement->expression));
-                    auto outer_provider = parse_expression(1);
-                    if (!outer_provider)
-                        return std::nullopt;
-                    outer->handler = std::move(outer_provider);
-                    outer->span.end_offset = position_ == 0 ? 0 : tokens_[position_ - 1].end_offset;
-                    statement->expression = std::move(outer);
-                }
-                if (!expect(";"))
+                statement->expression = parse_effect_suffix(std::move(expression));
+                if (!statement->expression || !expect(";"))
                     return std::nullopt;
             } else {
                 statement->kind = Stmt::Kind::Block;
@@ -1890,7 +1862,30 @@ private:
             expression->children.push_back(std::move(right));
             left = std::move(expression);
         }
-        while (minimum_precedence == 0 && consume("|>")) {
+        if (minimum_precedence != 0)
+            return left;
+        return parse_effect_suffix(std::move(left));
+    }
+
+    ExprPtr parse_block_expression(const Token &start, std::vector<StmtPtr> body)
+    {
+        auto expression = std::make_shared<Expr>();
+        expression->body = std::move(body);
+        if (consume("|>")) {
+            expression->kind = Expr::Kind::Handle;
+            expression->handler = parse_expression(1);
+            if (!expression->handler)
+                return nullptr;
+        } else {
+            expression->kind = Expr::Kind::Block;
+        }
+        expression->span = span_from(start);
+        return expression;
+    }
+
+    ExprPtr parse_effect_suffix(ExprPtr left)
+    {
+        while (consume("|>")) {
             auto handled = std::make_shared<Expr>();
             handled->kind = Expr::Kind::Handle;
             handled->span.begin_offset = left->span.begin_offset;
@@ -1902,7 +1897,7 @@ private:
             handled->span.end_offset = position_ == 0 ? 0 : tokens_[position_ - 1].end_offset;
             left = std::move(handled);
         }
-        while (minimum_precedence == 0 && consume("catch")) {
+        while (consume("catch")) {
             const auto start = left->span.begin_offset;
             auto caught = std::make_shared<Expr>();
             caught->kind = Expr::Kind::Catch;
@@ -2181,27 +2176,11 @@ private:
             auto body = parse_block();
             if (!body.has_value())
                 return nullptr;
-            if (!at("|>")) {
-                if (!at("catch")) {
-                    report("a standalone block must be followed by `|>` or `catch`");
-                    return nullptr;
-                }
-                auto expression = std::make_shared<Expr>();
-                expression->kind = Expr::Kind::Block;
-                expression->body = std::move(*body);
-                expression->span = span_from(start);
-                return expression;
-            }
-            consume("|>");
-            auto expression = std::make_shared<Expr>();
-            expression->kind = Expr::Kind::Handle;
-            expression->body = std::move(*body);
-            auto provider = parse_expression(1);
-            if (!provider)
+            if (!at("|>") && !at("catch")) {
+                report("a standalone block must be followed by `|>` or `catch`");
                 return nullptr;
-            expression->handler = std::move(provider);
-            expression->span = span_from(start);
-            return expression;
+            }
+            return parse_block_expression(start, std::move(*body));
         }
         if (at("resume")) {
             const auto start = current();

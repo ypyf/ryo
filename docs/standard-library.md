@@ -11,6 +11,28 @@ Provides C scalar aliases with collision-resistant names such as
 The complete alias list, target mappings, and boundary rules are in
 [C Interoperability](c-interop.md#c-scalar-types).
 
+## `std/ffi/cstring`
+
+This module exports an owning, NUL-terminated byte string for C interoperation.
+
+```ryo
+func CString.from_slice(bytes: []const u8) Self uses [mem.Alloc, effects.Failure[mem.AllocationError]];
+func CString.as_ptr(self: Self) *const ffi.c_char;
+func CString.as_bytes(self: Self) []const u8;
+func CString.len(self: Self) usize;
+func CString.is_empty(self: Self) bool;
+func CString.clone(self: Self) Self uses [mem.Alloc, effects.Failure[mem.AllocationError]];
+func CString.drop(self: *Self) uses [mem.Alloc];
+```
+
+`from_slice` copies the input and appends one NUL byte. `as_bytes` and `len`
+exclude that final terminator. Embedded NUL bytes are retained, so C functions
+that accept a NUL-terminated string observe only the prefix before the first
+embedded NUL. `as_ptr` is borrowed from the value and remains valid until its
+storage is freed. `clone` creates an independent copy. `drop` releases the
+allocation. As with other owning library values, callers must use the same
+allocator for allocation and release and must not use the value after `drop`.
+
 ## `std/result`
 
 This module exports `Result[T, E]`, an ordinary generic enum representing a
@@ -58,64 +80,62 @@ separate type with another name, but that type is not the standard `Option`.
 
 ## `std/string`
 
-This module exports `String`, a byte string with explicitly allocated storage:
+This module exports `String`, an owning UTF-8 byte string:
 
 ```ryo
-type String struct { private storage: vec.Vec[u8] }
-
 type StringError enum {
-    AllocationOverflow,
+    AllocationError,
     InvalidRange,
     InvalidUtf8,
     NotFound,
 }
 
 func String.empty() Self;
-func String.from_slice(bytes: []const u8) result.Result[Self, StringError] uses [mem.Alloc];
-func String.clone(self: Self) result.Result[Self, StringError] uses [mem.Alloc];
+func String.from_slice(bytes: []const u8) Self uses [mem.Alloc, effects.Failure[StringError]];
+func String.clone(self: Self) Self uses [mem.Alloc, effects.Failure[StringError]];
 func String.drop(self: *Self) uses [mem.Alloc];
 func String.as_bytes(self: Self) []const u8;
 func String.len(self: Self) usize;
 func String.is_empty(self: Self) bool;
 func String.byte_at(self: Self, index: usize) option.Option[u8];
-func String.append(self: *Self, suffix: []const u8) result.Result[(), StringError] uses [mem.Alloc];
+func String.append(self: *Self, suffix: []const u8) uses [mem.Alloc, effects.Failure[StringError]];
 func String.clear(self: *Self);
 func String.starts_with(self: Self, prefix: Self) bool;
 func String.ends_with(self: Self, suffix: Self) bool;
 func String.index_of(self: Self, needle: Self) option.Option[usize];
 func String.contains(self: Self, needle: Self) bool;
-func String.substring(self: Self, start: usize, end: usize) result.Result[Self, StringError] uses [mem.Alloc];
-func String.strip_prefix(self: Self, prefix: Self) result.Result[Self, StringError] uses [mem.Alloc];
-func String.strip_suffix(self: Self, suffix: Self) result.Result[Self, StringError] uses [mem.Alloc];
+func String.substring(self: Self, start: usize, end: usize) Self uses [mem.Alloc, effects.Failure[StringError]];
+func String.strip_prefix(self: Self, prefix: Self) Self uses [mem.Alloc, effects.Failure[StringError]];
+func String.strip_suffix(self: Self, suffix: Self) Self uses [mem.Alloc, effects.Failure[StringError]];
 func String.compare(self: Self, other: Self) i32;
 func String.is_ascii(self: Self) bool;
-func String.chars(self: Self) result.Result[[]u32, StringError] uses [mem.Alloc];
+func String.chars(self: Self) []u32 uses [mem.Alloc, effects.Failure[StringError]];
 ```
 
 `String.empty()` creates an empty string without allocating. `from_slice`
 validates UTF-8 and copies the bytes into independent storage; `clone` makes
-another independent copy. Both allocate exactly the byte length when nonempty.
-NUL is permitted and no NUL terminator is added. `from_slice` returns
-`InvalidUtf8` for malformed UTF-8. `len()` returns the byte length.
+another independent copy. NUL is permitted and no NUL terminator is added.
+`len()` returns the byte length.
 
-`append` validates and copies a UTF-8 suffix after the existing bytes, reusing
-capacity when possible and growing geometrically otherwise. An empty suffix is
-a no-op.
-Appending the string's own byte view, or a subview of its initialized bytes,
-is supported, including when growth reallocates storage. A size overflow
-returns `InvalidUtf8` or `AllocationOverflow` without modifying the string.
-`clear` sets the length to zero while retaining capacity. `drop` releases the allocation and
-resets that particular descriptor to the empty state; calling it again on that
-reset descriptor is a no-op. Allocation and release follow
+Fallible operations return their successful values directly and raise
+`effects.Failure[StringError]` on error. `from_slice` and `append` raise
+`StringError.InvalidUtf8` for malformed UTF-8. String operations translate
+`mem.AllocationError` into `StringError.AllocationError`.
+
+`append` validates and copies a UTF-8 suffix after the existing bytes. An empty
+suffix is a no-op. Appending the string's own byte view, or a subview of its
+initialized bytes, is supported. A failed append leaves the string unchanged.
+`clear` sets the length to zero. `drop` releases the allocation and resets that
+value to the empty state; calling it again on that reset value is a
+no-op. Allocation and release follow
 [Allocation](allocation.md), including allocator identity and failure behavior.
 
 Owning storage is a library contract, not a new language ownership rule.
-Ordinary assignment and parameter passing shallow-copy the descriptor; they
-neither duplicate bytes nor transfer or invalidate the source. Callers must
-release each allocation exactly once and use `clone` for an independent owner.
-A descriptor copy must not be used after the allocation is freed or replaced by
-growth. Mutation through one descriptor does not update another descriptor's
-length or capacity. Reassigning a live owning descriptor does not free its
+Copying a `String` value does not duplicate its bytes or transfer storage.
+Callers must release each allocation exactly once and use `clone` for an
+independent owner. A copied value must not be used after the allocation is
+freed or invalidated by mutation. Length changes made through one value are not
+reflected by another copy. Replacing a live owning value does not release its
 previous allocation. All allocation and release operations must use the same
 underlying allocator; the string stores no allocator identity. There is no
 implicit destructor, reference count, or release on scope exit; callers can
@@ -133,12 +153,11 @@ proper prefixes ordered first. `is_ascii` returns true exactly when every byte
 is at most `0x7f`, including for the empty string.
 
 `substring(start, end)` copies the half-open byte range into a new owning
-string; it returns `InvalidRange` unless `start <= end <= len()`, and
-`InvalidUtf8` if either endpoint splits an encoded scalar. Empty ranges
-allocate nothing. `strip_prefix` and `strip_suffix` remove one matching prefix
-or suffix and return an independent copy of the remainder, or `NotFound` on a
-mismatch. These operations use byte boundaries, which need not be UTF-8 scalar
-boundaries.
+string. It raises `InvalidRange` unless `start <= end <= len()`, and
+`InvalidUtf8` if either endpoint splits an encoded scalar. A valid empty
+range allocates nothing. `strip_prefix` and `strip_suffix` remove one matching
+prefix or suffix and return an independent copy of the remainder. They raise
+`NotFound` on a mismatch.
 
 `String` maintains valid UTF-8 through its constructors and mutation methods.
 `chars()` decodes it into a newly allocated slice of Unicode scalar values
@@ -146,8 +165,7 @@ boundaries.
 normalization. The decoder rejects stray continuation bytes, truncated
 sequences, overlong encodings, surrogate values, and values above U+10FFFF;
 malformed storage is not constructible through the safe API. Valid input is
-counted before allocating exactly the required number of `u32` elements; size overflow returns
-`AllocationOverflow`. Empty input returns an empty slice without allocation.
+converted to a slice of `u32` elements. Empty input returns an empty slice.
 The result is independent of the string; the caller releases it with
 `mem.free` using the allocator that produced it. It is not a view or cast of the
 UTF-8 bytes.
@@ -180,9 +198,8 @@ back. The handler must not retain the input slice after the operation completes.
 Writing does not imply flushing or durable storage. Error handling is determined
 by the selected handler, independently of the effect's operation signature.
 
-`Console` is a zero-state `Writer` handler that sends each byte slice to
-standard output through the built-in `print` operation. It adds no newline and
-does not report write failures:
+`Console` implements `Writer` and sends each byte slice to standard output.
+It adds no newline and does not report write failures:
 
 ```ryo
 import "std/io";
@@ -198,18 +215,12 @@ type BufferError enum {
     BufferTooSmall,
 }
 
-type FixedBuffer struct {
-    private data: []u8,
-    private used: usize,
-}
-
 func FixedBuffer.new(data: []u8) Self;
 func FixedBuffer.written(self: Self) []const u8;
-// FixedBuffer provides a Writer handler with a mutable pointer receiver.
 ```
 
-`FixedBuffer.new` records caller storage. Its `write_all` implementation copies
-bytes only when all of them fit. Insufficient capacity raises
+`FixedBuffer.new` uses caller-provided storage. A write succeeds only when all
+bytes fit. Insufficient capacity raises
 `effects.Failure[BufferError]` with `BufferError.BufferTooSmall`. This abandons
 the remaining computation and preserves bytes written by earlier successful
 operations. Callers can observe or recover from the failure with `catch`. The
@@ -217,6 +228,40 @@ writer operation and `fmt.format` do not return `Result`.
 `written` returns a read-only view of the initialized prefix. Mutation of the
 buffer or its storage invalidates the view. The buffer does not own or extend
 the storage lifetime and performs no allocation.
+
+`Reader` provides input through the current handler, and `File` implements both
+`Reader` and `Writer` for file input and output.
+
+```ryo
+type IOError enum {
+    OSError(i32),
+    Closed,
+    NotReadable,
+    NotWritable,
+    AllocationFailed,
+}
+
+type Reader effect {
+    read(buffer: []u8) usize;
+}
+
+type FileMode enum { Read, Write, Append, ReadWrite, ReadAppend }
+func File.open(path: []const u8, mode: FileMode) Self uses [effects.Failure[IOError]];
+func File.close(self: *Self) uses [effects.Failure[IOError]];
+func File.flush(self: *Self) uses [effects.Failure[IOError]];
+```
+
+`Read` opens an existing file for reading. `Write` creates or truncates a file,
+and `Append` creates a file if needed and appends writes. `ReadWrite` creates or
+truncates a file for both operations. `ReadAppend` creates a file if needed,
+allows reads, and appends writes. A failed open or stream operation raises
+`Failure[IOError]`. Opening can raise `AllocationFailed` if the path cannot be
+prepared. `Reader.read` returns up to the requested
+number of bytes, including a short read at end-of-file. `Writer.write_all`
+continues until all bytes are written or raises an error. `close` is a no-op
+for an already closed file. A file does not close automatically when its value
+leaves scope, so callers should use `defer file.close()` where
+appropriate and handle the declared failure effect.
 
 ## `std/fmt`
 
@@ -255,17 +300,14 @@ import "std/fmt";
 fmt.print("name={}, age={}", "Alice", i32(20));
 ```
 
-`parse` is a generic constant and returns an opaque `Spec[N]` containing the
-parsed representation of its compile-time byte-array argument. A literal or
-another compile-time `[N]u8` value supplies the format string; a runtime slice
-does not. The grammar accepts `{}` placeholders and the escapes `{{` and `}}`.
+`parse` validates a compile-time byte-array format string. A literal or another
+compile-time `[N]u8` value supplies the format string; a runtime slice does
+not. The grammar accepts `{}` placeholders and the escapes `{{` and `}}`.
 Any other brace form, including a format specifier such as `{:x}`, is invalid.
 The number of placeholders is bounded only by the format string's length.
 
 `format` calls `parse` at compile time. Callers pass the format string directly,
 for example `fmt.format("name={}, age={}", "Alice", i32(20))`.
-Different format strings specialize the formatting wrapper. Integer conversion
-is independent of both the format string and the concrete writer type.
 
 `format` writes the format's literal bytes and each argument's `Display`
 output, in placeholder order, through the writer. Arguments are supplied as a
@@ -296,54 +338,45 @@ provided; user types may implement `Display`.
 This module exports `Vec[T]`:
 
 ```ryo
-type Vec[T] struct {
-    private data: *T,
-    private length: usize,
-    private cap: usize,
-}
-
 func Vec.new() Self;
-func Vec.from_slice(items: []const T) result.Result[Self, mem.AllocationError] uses [mem.Alloc];
+func Vec.from_slice(items: []const T) Self uses [mem.Alloc, effects.Failure[mem.AllocationError]];
 func Vec.len(self: Self) usize;
 func Vec.capacity(self: Self) usize;
 func Vec.is_empty(self: Self) bool;
 func Vec.as_slice(self: Self) []const T;
 func Vec.as_mut_slice(self: *Self) []T;
-func Vec.reserve(self: *Self, additional: usize) result.Result[(), mem.AllocationError] uses [mem.Alloc];
-func Vec.append(self: *Self, items: []const T) result.Result[(), mem.AllocationError] uses [mem.Alloc];
-func Vec.push(self: *Self, value: T) result.Result[(), mem.AllocationError] uses [mem.Alloc];
+func Vec.reserve(self: *Self, additional: usize) uses [mem.Alloc, effects.Failure[mem.AllocationError]];
+func Vec.append(self: *Self, items: []const T) uses [mem.Alloc, effects.Failure[mem.AllocationError]];
+func Vec.push(self: *Self, value: T) uses [mem.Alloc, effects.Failure[mem.AllocationError]];
 func Vec.pop(self: *Self) option.Option[T];
 func Vec.truncate(self: *Self, new_len: usize);
 func Vec.clear(self: *Self);
-func Vec.clone(self: Self) result.Result[Self, mem.AllocationError] uses [mem.Alloc];
+func Vec.clone(self: Self) Self uses [mem.Alloc, effects.Failure[mem.AllocationError]];
 func Vec.drop(self: *Self) uses [mem.Alloc];
 ```
 
-`Vec[T]` owns a manually managed allocation described by its private `data`,
-`length`, and `cap` fields. `new` is empty and allocation-free. `from_slice` and `clone` copy
-elements into independent storage using `mem.copy`. `as_slice` and `as_mut_slice` expose only
-the initialized prefix. `reserve(n)` ensures capacity for at least `len + n`
-elements, growing geometrically when needed. `push` adds one value; `append`
-copies all supplied values; `pop` removes and returns the last value, or
+`Vec[T]` owns its storage. `new` is empty and allocation-free. `from_slice`
+and `clone` copy elements into independent storage. `as_slice` and
+`as_mut_slice` expose the initialized elements. `reserve(n)` ensures room for
+at least `len + n` elements. `push` adds one value; `append` copies all supplied
+values; `pop` removes and returns the last value, or
 `Option.None` when empty. `truncate` lowers the length when requested, and
 `clear` sets the length to zero while retaining capacity. These operations do
 not run destructors for truncated elements.
 
 `append` supports a source slice that aliases the vector, including when growth
-reallocates: it copies the old elements and appended elements before releasing
-the old allocation. `reserve`, `push`, `append`, `from_slice`, and `clone`
-return `mem.AllocationError.Overflow` when size arithmetic or the typed
-allocation count cannot be represented.
-Zero-sized element vectors track logical length and capacity without allocating
-storage. `drop` releases nonzero-sized backing storage and resets that
-descriptor to the empty state.
+occurs. `reserve`, `push`, `append`, `from_slice`, and `clone` raise
+`effects.Failure[mem.AllocationError]` when size arithmetic overflows. A failed
+operation leaves the vector unchanged. Zero-sized element vectors can have a
+nonzero length without requiring storage. `drop` releases the owned storage
+and resets the value to the empty state.
 
 As with `String`, this is a library resource contract, not compiler-enforced
-ownership. Copying a `Vec` copies its descriptor and aliases its allocation;
-use `clone` for independent storage. The caller must release each allocation
-exactly once, must not use descriptor copies after storage is released or
-reallocated, and must use the same underlying `Alloc` instance for growth and
-release. No automatic destructor or implicit allocation is provided.
+ownership. Copying a `Vec` does not duplicate its elements; use `clone` for
+independent storage. The caller must release each allocation exactly once and
+must not use a copied value after storage is released or invalidated by
+mutation. Growth and release must use the same underlying `Alloc` instance.
+No automatic destructor or implicit allocation is provided.
 
 ## `std/ops`
 
@@ -365,7 +398,7 @@ user-defined types.
 ## `std/hash`
 
 This module exports the `Hash` and `Hasher` interfaces and the concrete
-`DefaultHasher` implementation:
+`DefaultHasher` type:
 
 ```ryo
 type Hasher interface {
@@ -377,35 +410,61 @@ type Hash interface {
     hash[H: Hasher](self, state: *H);
 }
 
-type DefaultHasher struct { private state: u64 }
 func DefaultHasher.new() Self;
 ```
 
-`DefaultHasher.new()` initializes a 64-bit FNV-1a state. `write` processes
-bytes in order, XORing each byte into the state and multiplying by the FNV
-prime modulo 2^64. `finish` returns the current state without modifying it;
-writing additional bytes continues from that state. The empty input therefore
-produces the FNV offset basis `14695981039346656037`.
+`DefaultHasher` provides a deterministic 64-bit hash. `write` incorporates the
+supplied bytes in order. `finish` returns the current hash without modifying
+the hasher; additional writes continue from the current state.
 
 `Hash` instances are provided for `bool`, `i8`, `i16`, `i32`, `i64`, `u8`,
 `u16`, `u32`, `u64`, `isize`, and `usize`, as well as arrays and slices whose
-element type implements `Hash`. A Boolean writes one byte with
-value `0` or `1`. Integer values write their fixed-width two's-complement or
-unsigned representation in little-endian byte order. `isize` and `usize` write
-the target-width representation in little-endian byte order.
+element type implements `Hash`.
 
-`[N]T`, `[]T`, and `[]const T` implement `Hash` when `T: Hash`. Each writes
-its length using the `usize` instance, followed by each element's `Hash` in
-index order. Empty sequences write only their zero length. This rule applies
-recursively to nested sequences, preserving sequence boundaries; it does not
-hash addresses or object padding. Arrays and slices with the same element
-type and contents produce the same byte sequence, regardless of slice
-mutability. For byte slices, `hash` includes the length prefix, whereas
-`Hasher.write` writes only the supplied bytes.
+`[N]T`, `[]T`, and `[]const T` implement `Hash` when `T: Hash`. Hashes depend
+on sequence contents and boundaries rather than addresses. Arrays and slices
+with equal contents and element types produce equal hash values.
 
-FNV-1a is a non-cryptographic hash. It is intended for ordinary hash-table
-work, not collision-resistant security. Hash output reflects the byte sequence
-provided to the hasher.
+`DefaultHasher` is intended for ordinary hash-table use. It is not
+collision-resistant and is unsuitable for security-sensitive hashing.
+
+## `std/hashmap`
+
+`HashMap[K, V]` stores one value per key. Keys must implement
+[`hash.Hash`](#stdhash) and support equality with other keys of the same type.
+Equal keys must hash identically. Keys must retain their equality and hash
+behavior while stored in the map.
+
+```ryo
+func HashMap.new() Self;
+func HashMap.len(self: Self) usize;
+func HashMap.capacity(self: Self) usize;
+func HashMap.is_empty(self: Self) bool;
+func HashMap.reserve(self: *Self, additional: usize) uses [mem.Alloc, effects.Failure[mem.AllocationError]];
+func HashMap.insert(self: *Self, key: K, value: V) option.Option[V] uses [mem.Alloc, effects.Failure[mem.AllocationError]];
+func HashMap.get(self: Self, key: K) option.Option[V];
+func HashMap.contains_key(self: Self, key: K) bool;
+func HashMap.remove(self: *Self, key: K) option.Option[V];
+func HashMap.clear(self: *Self);
+func HashMap.drop(self: *Self) uses [mem.Alloc];
+```
+
+`new` creates an empty map without allocating. `insert` returns `None` for a
+new key and `Some(previous)` when replacing a value. Replacement preserves the
+length and capacity. `get` and `remove` return `Some(value)` for a present key
+and `None` for an absent key. Only `remove` deletes the entry.
+
+`capacity()` reports the current capacity measured in map slots. `reserve(n)`
+ensures room for at least `len() + n` entries. If the required capacity or
+allocation size cannot be represented, `reserve` and `insert` raise
+`effects.Failure[mem.AllocationError]` with
+`mem.AllocationError.Overflow`. A failed operation leaves the map unchanged.
+
+`clear` removes all entries and retains capacity. `drop` releases owned storage
+and resets the map. Use the same allocator for growth and release. Copying a map
+does not duplicate its entries' storage, so the copies must not be used
+independently after either copy is mutated or dropped. Callers remain
+responsible for any resources owned by keys or values.
 
 ## `std/random`
 
@@ -425,27 +484,22 @@ func random_bounded(upper_bound: u64) u64 uses [Random];
 ```
 
 `SplitMix64.new(seed)` initializes `state` to the supplied seed. Every `u64`
-seed, including zero, is valid. The `Random` implementation for `SplitMix64`
-uses a pointer receiver and advances that generator's state on each operation.
-It adds `0x9E3779B97F4A7C15`, then mixes the new state with XOR-right-shifts
-of 30, 27, and 31 bits, multiplying after the first two shifts by
-`0xBF58476D1CE4E5B9` and `0x94D049BB133111EB`, respectively. Arithmetic wraps
-modulo 2^64. The first output from seed zero is `0xe220a8397b1dcdaf`.
+seed, including zero, is valid. `SplitMix64` advances its state on each
+`Random.next_u64` operation.
 
 Equal seeds and equal draw sequences produce equal outputs across targets.
 Copying a generator copies its current state into an independent stream.
 Saving and restoring `state` reproduces subsequent outputs; assigning a new
 seed to `state` restarts the sequence from that seed. Seed selection is explicit.
-The implementation uses no heap allocation or external entropy source.
+The generator does not require external entropy.
 
-`random_bool` uses the low bit of one word; `random_u32` returns the low 32
-bits of one word. `random_bounded(n)` returns a value in `[0, n)`. It rejects
-words below `2^64 mod n`, then returns the accepted word modulo `n`, avoiding
-modulo bias for uniformly distributed input words. A zero bound invokes
-`panic()` before drawing a word. Every successful bounded call consumes at
-least one word, including when `n` is one; rejection may consume additional
-words. A custom handler that never produces an acceptable word causes the
-call to continue sampling indefinitely.
+`random_bool` and `random_u32` derive their result from one `u64` draw.
+`random_bounded(n)` returns a value in `[0, n)` and avoids modulo bias when the
+handler supplies uniformly distributed words. A zero bound invokes `panic()`
+before drawing a word. Every successful bounded call consumes at least one
+word, including when `n` is one; it may consume additional words. A custom
+handler that never supplies a usable word causes the call to continue sampling
+indefinitely.
 
 These APIs are intended for simulation, randomized algorithms, and reproducible
 tests. Cryptographic randomness requires a separate secure random source.
@@ -455,8 +509,6 @@ tests. Cryptographic randomness requires a separate secure random source.
 This module provides wall-clock Unix timestamps:
 
 ```ryo
-type Timestamp struct { private nanos: i64 }
-
 func Timestamp.from_unix_nanos(nanos: i64) Self uses [];
 func Timestamp.unix_nanos(self: Self) i64 uses [];
 
@@ -482,10 +534,10 @@ resolution. Successive readings may be equal or decrease when
 the system clock is adjusted; this clock is unsuitable for measuring elapsed
 time reliably.
 
-The system implementation requires explicit installation, performs no heap
-allocation, and terminates the process as with `panic()` if reading the clock
-fails or its timestamp cannot be represented in `i64`. Custom implementations
-use the ordinary effect implementation and handler rules.
+`SystemTime` must be installed explicitly. It requires no `Alloc` handler. If
+reading the clock fails or its timestamp cannot be represented in `i64`, the
+process terminates as with `panic()`. Custom `WallClock` handlers follow the
+ordinary effect and handler rules.
 
 A timestamp can initialize a pseudorandom generator:
 
@@ -521,23 +573,20 @@ type AllocationError enum {
     Overflow,
 }
 
-func alloc[T](count: usize) result.Result[[]T, AllocationError] uses [Alloc];
+func alloc[T](count: usize) []T uses [Alloc, effects.Failure[AllocationError]];
 func free[T](items: []T) uses [Alloc];
 func copy[T](destination: []T, source: []const T) usize;
 ```
 
 `copy` transfers the common prefix of the source and destination slices and
-returns the number of elements copied. It supports overlapping regions, copies
-the ordinary value representation of each element, and does not allocate or
-require an `Alloc` handler. A zero-sized element type and an empty common prefix
-perform no memory access. The source elements and writable destination range
-must be valid, and the byte size of the copied prefix must be representable;
-the ordinary slice validity rules apply. The operation uses the Runtime's
-target-provided bulk move implementation, which can be optimized for the
-selected architecture. It makes no fixed throughput guarantee.
+returns the number of elements copied. It supports overlapping regions and
+does not allocate or require an `Alloc` handler. A zero-sized element type and
+an empty common prefix perform no memory access. The source elements and
+writable destination range must be valid, and the byte size of the copied
+prefix must be representable; the ordinary slice validity rules apply.
 
 `HeapAlloc` values provide the process-wide default heap allocator through
-the explicit `Alloc` implementation for that type. Allocation sizes, alignment,
+the `Alloc` handler. Allocation sizes, alignment,
 zero-sized element handling, overflow reporting, and release requirements are
 specified in [Allocation](allocation.md). The native ABI and runtime failure
 behavior are specified in [Runtime](runtime.md#allocation). Slice construction
@@ -559,5 +608,4 @@ reporting are specified in [Testing](testing.md).
 ## Module Availability
 
 An unavailable `std/...` module is a compile-time error. Standard library
-modules may use compiler or runtime facilities internally, but their public
-declarations obey the same module and visibility rules as user modules.
+public declarations follow the same module and visibility rules as user modules.
