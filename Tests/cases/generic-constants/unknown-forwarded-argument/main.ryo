@@ -6,4 +6,4 @@ test "symbolic applications validate every argument component" {
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "unknown type `Missing`"
+// STDERR-CONTAINS: "unresolved type `Missing`"

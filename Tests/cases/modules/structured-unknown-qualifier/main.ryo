@@ -5,4 +5,4 @@ func main() {
 // RUN: build
 // EXIT: 1
 // DIAGNOSTIC-COUNT: 1
-// STDERR-CONTAINS: "unknown type `missing.i32`"
+// STDERR-CONTAINS: "unresolved module `missing`"

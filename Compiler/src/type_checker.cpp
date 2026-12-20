@@ -1605,6 +1605,10 @@ HIRType TypeChecker::resolve_type_syntax(const TypeExpr &syntax, std::size_t fil
             const auto key = syntax_symbol(syntax, file);
             if (syntax.qualifier) {
                 const auto member = resolve_module_member(key, file);
+                if (member.state == ModuleMemberResolution::State::NotModule) {
+                    report(file, "unresolved module `" + *syntax.qualifier + "`", syntax.span);
+                    return unit_type();
+                }
                 if (!check_module_member(member, *syntax.qualifier, syntax.name, file, syntax.span))
                     return unit_type();
                 if (const auto *found = member.get<TypeRef>()) {
@@ -1972,6 +1976,15 @@ bool TypeChecker::match_type_pattern(const TypeExpr &pattern, const HIRType &can
 GenericArgument TypeChecker::resolve_generic_syntax(const GenericArgumentSyntax &syntax,
     std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters)
 {
+    const auto is_local_value = [&](const Expr &expression, const auto &self) -> bool {
+        if (expression.kind == Expr::Kind::Name)
+            return is_local_name(expression.value) || lookup_variable(expression, file) != nullptr;
+        if (expression.kind == Expr::Kind::Selector && expression.children.size() == 1)
+            return self(*expression.children.front(), self);
+        return false;
+    };
+    const auto invalid_type_argument
+        = [&] { return GenericArgument { type_table_.intern(unit_type()) }; };
     if (syntax.expansion) {
         if (const auto pack = generic_pack(syntax, parameters))
             return GenericArgument { *pack };
@@ -1979,9 +1992,14 @@ GenericArgument TypeChecker::resolve_generic_syntax(const GenericArgumentSyntax 
     if (syntax.type && syntax.type->kind == TypeExpr::Kind::Tuple)
         return GenericArgument { type_table_.intern(
             resolve_type_syntax(*syntax.type, file, parameters)) };
+    const auto expression_checkpoint = diagnostics_.checkpoint();
     if (syntax.expression)
         if (auto value = resolve_constant_syntax(*syntax.expression, file, parameters))
             return GenericArgument { substitute_constant(*value, { }) };
+    if (diagnostics_.changed_since(expression_checkpoint))
+        return invalid_type_argument();
+    if (syntax.expression && is_local_value(*syntax.expression, is_local_value))
+        return invalid_type_argument();
     if (syntax.type)
         return GenericArgument { type_table_.intern(
             resolve_type_syntax(*syntax.type, file, parameters)) };
@@ -2492,8 +2510,9 @@ void TypeChecker::bind_type_syntax()
             const auto &scope = symbols_.scopes.at(instance.get());
             const auto target = resolve_type_syntax(instance->target, file, scope);
             facts_.checked_type_expressions[&instance->target] = type_table_.intern(target);
-            facts_.checked_type_expressions[&*instance->interface] = type_table_.intern(
-                bind_self(resolve_type_syntax(*instance->interface, file, scope), target));
+            if (!facts_.checked_type_expressions.contains(&*instance->interface))
+                facts_.checked_type_expressions[&*instance->interface] = type_table_.intern(
+                    bind_self(resolve_type_syntax(*instance->interface, file, scope), target));
         }
         for (const auto &implementation : files_[file].effect_implementations) {
             for (const auto *syntax : { &implementation->target, &implementation->effect })
@@ -2596,6 +2615,8 @@ void TypeChecker::bind_type_syntax()
                         if (syntax.element)
                             self(*syntax.element, self);
                         if (body_syntax || syntax.omitted_array_length)
+                            return;
+                        if (facts_.checked_type_expressions.contains(&syntax))
                             return;
                         auto type = resolve_type_syntax(syntax, file, parameters);
                         if (owner)
@@ -4455,7 +4476,7 @@ void TypeChecker::validate_type(const HIRType &type, std::size_t file_index,
     }
     const auto declaration = type_references_.find(type.symbol);
     if (declaration == type_references_.end())
-        report(file_index, "unknown type `" + type.name + "`", type.span);
+        report(file_index, "unresolved type `" + type.name + "`", type.span);
     const auto normalized = resolve_alias(type);
 
     if (interface_constraint(normalized) && !constraint_position) {
@@ -9102,7 +9123,7 @@ std::optional<HIRType> TypeChecker::infer_name(const std::string &name, const HI
         signature.arguments.emplace_back(type_table_.intern(std::move(argument)));
         return signature;
     }
-    report(current_file_, "unknown value `" + name + "`");
+    report(current_file_, "unresolved name `" + name + "`");
     return std::nullopt;
 }
 
@@ -10742,7 +10763,7 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
         const auto candidates = method_candidates(target, callee.value, interface);
         if (candidates.size() != 1) {
             report(current_file_,
-                candidates.empty() ? "interface instance method does not exist"
+                candidates.empty() ? "no method named `" + callee.value + "`"
                                    : "ambiguous method owner",
                 callee.span);
             return std::nullopt;
@@ -10880,6 +10901,7 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
                 callee.span);
             return std::nullopt;
         }
+        const auto receiver_checkpoint = diagnostics_.checkpoint();
         const auto receiver = infer_expression(*callee.children.front());
         if (receiver) {
             auto candidates = method_candidates(*receiver, callee.value);
@@ -10891,9 +10913,24 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
             if (candidates.size() == 1)
                 return check_method_call(
                     expression, callee, candidates.front(), arguments, &*receiver);
+            report(current_file_, "no method named `" + callee.value + "`", callee.span);
+            return std::nullopt;
         }
+        if (diagnostics_.changed_since(receiver_checkpoint))
+            return std::nullopt;
     }
-    report(current_file_, "unknown function, method, or variant constructor");
+    const auto display = [](const Expr &node, const auto &self) -> std::string {
+        if (node.kind == Expr::Kind::Name)
+            return node.value;
+        if (node.kind == Expr::Kind::Selector && node.children.size() == 1)
+            return self(*node.children.front(), self) + "." + node.value;
+        return "this expression";
+    };
+    if (callee.kind == Expr::Kind::Name)
+        report(current_file_, "unresolved name `" + callee.value + "`");
+    else
+        report(current_file_,
+            "unknown function, method, or variant constructor `" + display(callee, display) + "`");
     return std::nullopt;
 }
 

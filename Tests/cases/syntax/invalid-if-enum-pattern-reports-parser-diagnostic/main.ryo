@@ -1,0 +1,10 @@
+type Choice enum { Empty }
+
+test "an invalid if enum pattern reports a parser diagnostic" {
+    if Choice.Empty case .Empty { return; }
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "expected identifier"
+// STDERR-ABSENT: "expected `{`"

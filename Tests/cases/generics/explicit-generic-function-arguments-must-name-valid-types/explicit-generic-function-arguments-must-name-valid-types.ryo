@@ -4,4 +4,4 @@ test "explicit generic function arguments must name valid types" { value := iden
 
 // RUN: test
 // EXIT: 1
-// STDERR-REGEX: "^[^\\n]*: unknown\\ type\\ `Missing`$"
+// STDERR-REGEX: "^[^\\n]*: unresolved\\ type\\ `Missing`$"

@@ -6,4 +6,4 @@ test "heterogeneous variadic function arguments must be values" {
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "unknown value `i32`"
+// STDERR-CONTAINS: "unresolved name `i32`"

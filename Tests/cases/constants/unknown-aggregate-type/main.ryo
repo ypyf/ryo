@@ -4,5 +4,5 @@ test "unknown aggregate type is diagnosed during constant checking" {
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "unknown type `Missing`"
+// STDERR-CONTAINS: "unresolved type `Missing`"
 // STDERR-ABSENT: "const initializer must be a constant expression"

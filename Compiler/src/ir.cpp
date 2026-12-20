@@ -135,6 +135,14 @@ public:
             cleanup_scopes(0);
             mir_.blocks[current_].terminator = std::move(terminator);
         }
+        for (auto &block : mir_.blocks) {
+            if (block.terminator.has_value())
+                continue;
+            MirTerminator terminator;
+            terminator.kind = MirTerminatorKind::Unreachable;
+            terminator.span = block.span;
+            block.terminator = std::move(terminator);
+        }
         build_cleanup_unwind();
         return std::move(mir_);
     }
@@ -1417,6 +1425,24 @@ private:
     void branch_to(BlockId target, MirEdgeKind kind = MirEdgeKind::Normal,
         std::vector<ValueId> arguments = { })
     {
+        if (current_ != 0 && !mir_.blocks[current_].effect_completion_entry
+            && (mir_.blocks[current_].instructions.empty()
+                || mir_.blocks[current_].instructions.back().opcode != MirOpcode::HandleEnd)) {
+            bool reachable = false;
+            for (const auto &block : mir_.blocks) {
+                if (!block.terminator.has_value())
+                    continue;
+                for (const auto &successor : block.terminator->successors)
+                    if (successor.target == current_) {
+                        reachable = true;
+                        break;
+                    }
+                if (reachable)
+                    break;
+            }
+            if (!reachable)
+                return;
+        }
         if (mir_.blocks[current_].terminator.has_value()) {
             return;
         }

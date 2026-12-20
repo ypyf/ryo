@@ -9,4 +9,4 @@ test "pointer arguments require a declared pointee" {
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "unknown type `T`"
+// STDERR-CONTAINS: "unresolved type `T`"

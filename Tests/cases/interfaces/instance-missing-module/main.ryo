@@ -1,0 +1,13 @@
+type Stone enum { Empty }
+
+instance ops.Eq[Self] for Stone {
+    func eq(self: Self, other: Self) bool { return true; }
+}
+
+test "an instance reports a missing module at its header" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "unresolved module `ops`"
+// STDERR-ABSENT: "method `eq` is not declared by the interface"
+// DIAGNOSTIC-COUNT: 1

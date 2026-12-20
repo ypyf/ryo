@@ -3,4 +3,4 @@ const result = yes(*Missing);
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "unknown type `Missing`"
+// STDERR-CONTAINS: "unresolved type `Missing`"

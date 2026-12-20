@@ -13,5 +13,5 @@ test "failed declarations retain their scope and uniqueness" {
 // RUN: test
 // EXIT: 1
 // DIAGNOSTIC-COUNT: 2
-// STDERR-CONTAINS: "unknown value `missing`"
+// STDERR-CONTAINS: "unresolved name `missing`"
 // STDERR-CONTAINS: "duplicate local name `value`"

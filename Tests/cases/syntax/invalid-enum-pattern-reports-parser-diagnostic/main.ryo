@@ -1,0 +1,12 @@
+type Choice enum { Empty }
+
+test "an invalid enum pattern reports a parser diagnostic" {
+    switch Choice.Empty {
+        case .Empty: return;
+    }
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "expected an enum pattern or constant value"
+// STDERR-ABSENT: "unresolved type `Choice`"

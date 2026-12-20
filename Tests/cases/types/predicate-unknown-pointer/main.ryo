@@ -4,4 +4,4 @@ test "type predicates validate the pointee before capture" {
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "unknown type `Missing`"
+// STDERR-CONTAINS: "unresolved type `Missing`"

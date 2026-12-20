@@ -9,4 +9,4 @@ test "a mismatching constructor still requires valid arguments" {
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "unknown type `Missing`"
+// STDERR-CONTAINS: "unresolved type `Missing`"

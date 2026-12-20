@@ -5,4 +5,4 @@ const invalid(T): usize = {
 const result = invalid(i32);
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "unknown type `Tail`"
+// STDERR-CONTAINS: "unresolved type `Tail`"

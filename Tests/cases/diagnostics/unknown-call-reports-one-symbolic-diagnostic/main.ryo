@@ -1,0 +1,9 @@
+func main() {
+    board.undo(0);
+}
+
+// RUN: build
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "unresolved name `board`"
+// STDERR-ABSENT: "unknown function, method, or variant constructor"

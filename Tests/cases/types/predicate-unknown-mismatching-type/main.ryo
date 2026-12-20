@@ -4,4 +4,4 @@ test "type predicates validate operands even when constructors differ" {
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "unknown type `Missing`"
+// STDERR-CONTAINS: "unresolved type `Missing`"

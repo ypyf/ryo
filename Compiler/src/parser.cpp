@@ -1708,8 +1708,10 @@ private:
                 };
                 const auto enum_end = parse_enum();
                 const auto value_end = parse_value();
-                if (enum_end == pattern_start && value_end == pattern_start)
+                if (enum_end == pattern_start && value_end == pattern_start) {
+                    report("expected an enum pattern or constant value");
                     return std::nullopt;
+                }
                 position_ = std::max(enum_end, value_end);
             }
             if (!expect(":")) {

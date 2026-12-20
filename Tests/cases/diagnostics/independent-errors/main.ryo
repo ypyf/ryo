@@ -11,7 +11,7 @@ test "recovery preserves independent errors" {
 // RUN: test
 // EXIT: 1
 // DIAGNOSTIC-COUNT: 4
-// STDERR-CONTAINS: "unknown value `missing`"
-// STDERR-CONTAINS: "unknown value `other_missing`"
-// STDERR-CONTAINS: "unknown value `unknown_argument`"
-// STDERR-CONTAINS: "unknown value `another_missing`"
+// STDERR-CONTAINS: "unresolved name `missing`"
+// STDERR-CONTAINS: "unresolved name `other_missing`"
+// STDERR-CONTAINS: "unresolved name `unknown_argument`"
+// STDERR-CONTAINS: "unresolved name `another_missing`"

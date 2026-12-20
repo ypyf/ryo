@@ -3,4 +3,4 @@ test "no builtin string" {}
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "unknown type"
+// STDERR-CONTAINS: "unresolved type `string`"

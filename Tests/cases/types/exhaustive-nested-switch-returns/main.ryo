@@ -1,0 +1,42 @@
+import "std/testing";
+
+type Stone enum {
+    Empty,
+    Black,
+    White,
+}
+
+func equal(self: Stone, other: Stone) bool {
+    switch self {
+        case Stone.Empty:
+            switch other {
+                case Stone.Empty: return true;
+                case Stone.Black: return false;
+                case Stone.White: return false;
+            }
+        case Stone.Black:
+            switch other {
+                case Stone.Empty: return false;
+                case Stone.Black: return true;
+                case Stone.White: return false;
+            }
+        case Stone.White:
+            switch other {
+                case Stone.Empty: return false;
+                case Stone.Black: return false;
+                case Stone.White: return true;
+            }
+    }
+}
+
+test "nested exhaustive switches return their values" {
+    testing.expect(equal(Stone.Empty, Stone.Empty));
+    testing.expect(!equal(Stone.Empty, Stone.Black));
+    testing.expect(!equal(Stone.Empty, Stone.White));
+    testing.expect(!equal(Stone.Black, Stone.Empty));
+    testing.expect(equal(Stone.Black, Stone.Black));
+    testing.expect(!equal(Stone.Black, Stone.White));
+    testing.expect(!equal(Stone.White, Stone.Empty));
+    testing.expect(!equal(Stone.White, Stone.Black));
+    testing.expect(equal(Stone.White, Stone.White));
+}
