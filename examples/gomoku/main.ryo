@@ -1,0 +1,21 @@
+import "raylib" as rl;
+
+func main() {
+    rl.InitWindow(800, 620, c"Ryo Gomoku");
+    defer rl.CloseWindow();
+
+    rl.SetTargetFPS(60);
+
+    var b: Board;
+    reset(&b);
+
+    while !rl.WindowShouldClose() {
+        update(&b);
+
+        rl.BeginDrawing();
+
+        draw_board(&b);
+
+        rl.EndDrawing();
+    }
+}

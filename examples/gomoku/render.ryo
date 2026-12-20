@@ -1,0 +1,127 @@
+import "std/ffi";
+import "raylib" as rl;
+
+func screen_x(x: i32) ffi.c_int {
+    return ffi.c_int(BOARD_X + x * CELL_SIZE);
+}
+
+func screen_y(y: i32) ffi.c_int {
+    return ffi.c_int(BOARD_Y + y * CELL_SIZE);
+}
+
+func draw_board(b: *Board) {
+    rl.ClearBackground(
+        rl.Color{r: 30, g: 35, b: 48, a: 255}
+    );
+
+    // Board background.
+    rl.DrawRectangle(
+        35, 35, 540, 540,
+        rl.Color{r: 205, g: 163, b: 105, a: 255}
+    );
+
+    // Grid.
+    var i: i32 = 0;
+
+    while i < 15 {
+        rl.DrawLine(
+            screen_x(0),
+            screen_y(i),
+            screen_x(14),
+            screen_y(i),
+            rl.Color{r: 65, g: 48, b: 34, a: 255}
+        );
+
+        rl.DrawLine(
+            screen_x(i),
+            screen_y(0),
+            screen_x(i),
+            screen_y(14),
+            rl.Color{r: 65, g: 48, b: 34, a: 255}
+        );
+
+        i += 1;
+    }
+
+    // Tengen: (7, 7)
+    rl.DrawCircle(
+        ffi.c_int(BOARD_X + 7 * CELL_SIZE),
+        ffi.c_int(BOARD_Y + 7 * CELL_SIZE),
+        4.0,
+        rl.BLACK,
+    );
+
+    // Stones.
+    var y: i32 = 0;
+
+    while y < 15 {
+        var x: i32 = 0;
+
+        while x < 15 {
+            stone := at(b, x, y);
+
+            if stone == Stone.Black {
+                rl.DrawCircle(
+                    screen_x(x),
+                    screen_y(y),
+                    14.0,
+                    rl.Color{r: 20, g: 22, b: 28, a: 255}
+                );
+            }
+
+            if stone == Stone.White {
+                rl.DrawCircle(
+                    screen_x(x),
+                    screen_y(y),
+                    14.0,
+                    rl.Color{r: 245, g: 245, b: 240, a: 255}
+                );
+            }
+
+            x += 1;
+        }
+
+        y += 1;
+    }
+
+    // Sidebar.
+    rl.DrawRectangle(
+        610, 35, 165, 540,
+        rl.Color{r: 40, g: 47, b: 62, a: 255}
+    );
+
+    rl.DrawText(c"RYO GOMOKU", 630, 65, 22, rl.GOLD);
+
+    rl.DrawText(
+        c"YOU: BLACK",
+        630, 125, 18, rl.WHITE
+    );
+
+    rl.DrawText(
+        c"AI: WHITE",
+        630, 155, 18, rl.LIGHTGRAY
+    );
+
+    rl.DrawText(
+        rl.TextFormat(
+            c"MOVES: %d",
+            ffi.c_int(b.move_count)
+        ),
+        630, 210, 18, rl.YELLOW
+    );
+
+    if b.winner == Stone.Black {
+        rl.DrawText(c"YOU WIN!", 630, 280, 22, rl.GREEN);
+    } else if b.winner == Stone.White {
+        rl.DrawText(c"AI WINS!", 630, 280, 22, rl.RED);
+    } else if b.draw {
+        rl.DrawText(c"DRAW!", 630, 280, 22, rl.YELLOW);
+    } else if b.turn == Stone.Black {
+        rl.DrawText(c"YOUR TURN", 630, 280, 18, rl.SKYBLUE);
+    } else {
+        rl.DrawText(c"AI THINKING", 630, 280, 18, rl.ORANGE);
+    }
+
+    rl.DrawText(c"U: UNDO", 630, 420, 16, rl.LIGHTGRAY);
+    rl.DrawText(c"R: RESTART", 630, 450, 16, rl.LIGHTGRAY);
+}

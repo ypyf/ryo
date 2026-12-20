@@ -1,0 +1,193 @@
+import "std/ops";
+
+const SIZE = 15;
+const CELL_COUNT = 225;
+
+type Stone enum {
+    Empty,
+    Black,
+    White,
+}
+
+instance ops.Eq[Self] for Stone {
+    func eq(self: Self, other: Self) bool {
+        switch self {
+            case Stone.Empty:
+                switch other {
+                    case Stone.Empty: return true;
+                    case Stone.Black: return false;
+                    case Stone.White: return false;
+                }
+            case Stone.Black:
+                switch other {
+                    case Stone.Empty: return false;
+                    case Stone.Black: return true;
+                    case Stone.White: return false;
+                }
+            case Stone.White:
+                switch other {
+                    case Stone.Empty: return false;
+                    case Stone.Black: return false;
+                    case Stone.White: return true;
+                }
+        }
+    }
+}
+
+type Move struct {
+    x: i32,
+    y: i32,
+    stone: Stone,
+}
+
+type Board struct {
+    cells: [225]Stone,
+    history: [225]Move,
+    move_count: usize,
+    turn: Stone,
+    winner: Stone,
+    draw: bool,
+}
+
+func index(x: i32, y: i32) usize {
+    return usize(y * SIZE + x);
+}
+
+func reset(board: *Board) {
+    var i: usize = 0;
+
+    while i < CELL_COUNT {
+        board.cells[i] = Stone.Empty;
+        i += 1;
+    }
+
+    board.move_count = 0;
+    board.turn = Stone.Black;
+    board.winner = Stone.Empty;
+    board.draw = false;
+}
+
+func inside(x: i32, y: i32) bool {
+    return x >= 0 && x < SIZE &&
+           y >= 0 && y < SIZE;
+}
+
+func at(board: *Board, x: i32, y: i32) Stone {
+    if !inside(x, y) {
+        return Stone.Empty;
+    }
+
+    return board.cells[index(x, y)];
+}
+
+func count_direction(
+    board: *Board,
+    x: i32,
+    y: i32,
+    dx: i32,
+    dy: i32,
+    stone: Stone
+) i32 {
+    var count: i32 = 0;
+    var cx = x + dx;
+    var cy = y + dy;
+
+    while inside(cx, cy) && at(board, cx, cy) == stone {
+        count += 1;
+        cx += dx;
+        cy += dy;
+    }
+
+    return count;
+}
+
+func has_five(
+    board: *Board,
+    x: i32,
+    y: i32,
+    stone: Stone
+) bool {
+    if count_direction(board, x, y, 1, 0, stone) +
+       count_direction(board, x, y, -1, 0, stone) + 1 >= 5 {
+        return true;
+    }
+
+    if count_direction(board, x, y, 0, 1, stone) +
+       count_direction(board, x, y, 0, -1, stone) + 1 >= 5 {
+        return true;
+    }
+
+    if count_direction(board, x, y, 1, 1, stone) +
+       count_direction(board, x, y, -1, -1, stone) + 1 >= 5 {
+        return true;
+    }
+
+    if count_direction(board, x, y, 1, -1, stone) +
+       count_direction(board, x, y, -1, 1, stone) + 1 >= 5 {
+        return true;
+    }
+
+    return false;
+}
+
+func place(board: *Board, x: i32, y: i32) bool {
+    if !inside(x, y) {
+        return false;
+    }
+
+    if board.winner != Stone.Empty || board.draw {
+        return false;
+    }
+
+    if at(board, x, y) != Stone.Empty {
+        return false;
+    }
+
+    board.cells[index(x, y)] = board.turn;
+
+    board.history[board.move_count] = Move {
+        x: x,
+        y: y,
+        stone: board.turn,
+    };
+
+    board.move_count += 1;
+
+    if has_five(board, x, y, board.turn) {
+        board.winner = board.turn;
+        return true;
+    }
+
+    if board.move_count == CELL_COUNT {
+        board.draw = true;
+        return true;
+    }
+
+    if board.turn == Stone.Black {
+        board.turn = Stone.White;
+    } else {
+        board.turn = Stone.Black;
+    }
+
+    return true;
+}
+
+func undo(board: *Board) bool {
+    if board.move_count == 0 {
+        return false;
+    }
+
+    board.move_count -= 1;
+
+    last := board.history[board.move_count];
+
+    board.cells[index(last.x, last.y)] = Stone.Empty;
+
+    board.winner = Stone.Empty;
+    board.draw = false;
+
+    // Restore the side that made the removed move.
+    board.turn = last.stone;
+
+    return true;
+}

@@ -1,0 +1,7 @@
+name = "gomoku"
+version = "0.1.0"
+
+[native.raylib]
+include_dirs = ["/opt/homebrew/include"]
+library_dirs = ["/opt/homebrew/lib"]
+libraries = ["raylib"]

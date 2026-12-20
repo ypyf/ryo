@@ -1,0 +1,74 @@
+import "std/testing";
+
+test "AI opens in the center without changing the board" {
+    var b: Board;
+    reset(&b);
+    var move = choose(&b);
+    testing.expect_eq(move.x, 7);
+    testing.expect_eq(move.y, 7);
+    testing.expect_eq(b.move_count, usize(0));
+    testing.expect(at(&b, 7, 7) == Stone.Empty);
+}
+
+test "AI wins before defending" {
+    var b: Board;
+    reset(&b);
+    var x: i32 = 3;
+    while x < 7 {
+        b.cells[index(x, 4)] = Stone.White;
+        b.cells[index(x, 9)] = Stone.Black;
+        x += 1;
+    }
+    var move = choose(&b);
+    testing.expect_eq(move.y, 4);
+    testing.expect(move.x == 2 || move.x == 7);
+    testing.expect(at(&b, move.x, move.y) == Stone.Empty);
+}
+
+test "AI blocks a broken four at the edge" {
+    var b: Board;
+    reset(&b);
+    b.cells[index(0, 0)] = Stone.Black;
+    b.cells[index(1, 0)] = Stone.Black;
+    b.cells[index(3, 0)] = Stone.Black;
+    b.cells[index(4, 0)] = Stone.Black;
+    var move = choose(&b);
+    testing.expect_eq(move.x, 2);
+    testing.expect_eq(move.y, 0);
+}
+
+test "AI recognizes broken and blocked threats" {
+    var b: Board;
+    reset(&b);
+    b.cells[index(3, 7)] = Stone.White;
+    b.cells[index(4, 7)] = Stone.White;
+    b.cells[index(7, 7)] = Stone.White;
+    testing.expect(score_position(&b, 6, 7, Stone.White) >= 12000);
+    b.cells[index(2, 7)] = Stone.Black;
+    b.cells[index(8, 7)] = Stone.Black;
+    testing.expect(score_position(&b, 6, 7, Stone.White) >= 12000);
+    b.cells[index(5, 7)] = Stone.Black;
+    testing.expect(score_position(&b, 6, 7, Stone.White) < 12000);
+}
+
+test "AI creates a double three and preserves the board" {
+    var b: Board;
+    reset(&b);
+    b.cells[index(6, 7)] = Stone.White;
+    b.cells[index(8, 7)] = Stone.White;
+    b.cells[index(7, 6)] = Stone.White;
+    b.cells[index(7, 8)] = Stone.White;
+    var before = b;
+    var move = choose(&b);
+    testing.expect_eq(move.x, 7);
+    testing.expect_eq(move.y, 7);
+    var i: usize = 0;
+    while i < CELL_COUNT {
+        testing.expect(b.cells[i] == before.cells[i]);
+        i += 1;
+    }
+    testing.expect(b.turn == before.turn);
+    testing.expect(b.winner == before.winner);
+    testing.expect_eq(b.move_count, before.move_count);
+    testing.expect_eq(b.draw, before.draw);
+}

@@ -1,0 +1,68 @@
+import "std/ffi";
+import "raylib" as rl;
+
+const BOARD_X = 65;
+const BOARD_Y = 65;
+const CELL_SIZE = 36;
+
+var ai_pending = false;
+
+func update(b: *Board) {
+    if ai_pending {
+        ai_pending = false;
+
+        if b.turn == Stone.White &&
+           b.winner == Stone.Empty &&
+           !b.draw {
+            move := choose(b);
+            place(b, move.x, move.y);
+        }
+
+        return;
+    }
+
+    if rl.IsKeyPressed(82) {
+        reset(b);
+        ai_pending = false;
+        return;
+    }
+
+    if rl.IsKeyPressed(85) {
+        if b.move_count >= 2 &&
+           b.winner == Stone.Empty &&
+           !b.draw {
+            undo(b);
+            undo(b);
+        }
+
+        ai_pending = false;
+        return;
+    }
+
+    if b.winner != Stone.Empty || b.draw {
+        if rl.IsKeyPressed(32) {
+            reset(b);
+        }
+
+        return;
+    }
+
+    // Player move.
+    if b.turn == Stone.Black &&
+       rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT) {
+        mouse := rl.GetMousePosition();
+
+        gx := i32((mouse.x - f32(BOARD_X) + 18.0) / f32(CELL_SIZE));
+        gy := i32((mouse.y - f32(BOARD_Y) + 18.0) / f32(CELL_SIZE));
+
+        if inside(gx, gy) {
+            place(b, gx, gy);
+
+            if b.turn == Stone.White &&
+               b.winner == Stone.Empty &&
+               !b.draw {
+                ai_pending = true;
+            }
+        }
+    }
+}
