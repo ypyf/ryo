@@ -1,0 +1,45 @@
+import "std/effects";
+import "std/testing";
+
+type Read effect {
+    read() i32;
+}
+
+type Handler struct {}
+
+type Error enum {
+    Failed,
+}
+
+effect Read for Handler {
+    func read(self: Handler) i32 {
+        return 42;
+    }
+}
+
+func read_and_fail() i32 uses [Read, effects.Failure[Error]] {
+    value := Read.read();
+    if value == 42 {
+        effects.Failure[Error].raise(Error.Failed);
+    }
+    return value;
+}
+
+func recover() i32 uses [effects.Failure[Error]] {
+    value := read_and_fail() |> Handler{} catch {
+        effects.Failure[Error].raise(err) => {
+            switch err {
+            case Error.Failed:
+                effects.Failure[Error].raise(err);
+            }
+        }
+    };
+    return value;
+}
+
+test "a never completing catch body preserves the protected result type" {
+    value := recover() catch {
+        effects.Failure[Error].raise(_) => 99,
+    };
+    testing.expect_eq(99, value);
+}

@@ -157,6 +157,16 @@ private:
         const Parameter *pack = nullptr;
     };
 
+    struct CatchCaptureScope {
+        std::size_t depth = 0;
+        struct Capture {
+            std::string name;
+            TypeId type = 0;
+            bool read_only = false;
+        };
+        std::vector<Capture> captures;
+    };
+
     struct HandlerScope {
         bool closure = false;
         std::optional<TypeId> matched;
@@ -641,6 +651,7 @@ private:
     std::size_t current_file_ = 0;
     const FuncDecl *current_function_ = nullptr;
     std::vector<std::unordered_map<std::string, LocalBinding>> scopes_;
+    std::vector<CatchCaptureScope> active_catch_captures_;
     std::vector<std::shared_ptr<HandlerScope>> handler_scopes_;
     std::vector<std::pair<const CheckedHandlerScope *, TypeId>> disabled_handlers_;
     std::optional<HIRType> handler_result_type_;

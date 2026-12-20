@@ -1,0 +1,49 @@
+import "std/effects";
+
+type CStringError enum {
+    AllocationOverflow,
+}
+
+type IOError enum {
+    Closed,
+}
+
+type Read effect {
+    read() i32;
+}
+
+type Handler struct {}
+
+effect Read for Handler {
+    func read(self: Handler) i32 {
+        return 42;
+    }
+}
+
+func from_slice() i32 uses [Read, effects.Failure[CStringError]] {
+    value := Read.read();
+    if value == 42 {
+        effects.Failure[CStringError].raise(CStringError.AllocationOverflow);
+    }
+    return value;
+}
+
+func open() i32 uses [effects.Failure[IOError]] {
+    cs := from_slice() |> Handler{} catch effects.Failure[CStringError].raise(err) => {
+        switch err {
+        case CStringError.ContainsNull:
+            effects.Failure[IOError].raise(IOError.Closed);
+        case CStringError.AllocationOverflow:
+            effects.Failure[IOError].raise(IOError.Missing);
+        }
+    };
+    return cs;
+}
+
+test "invalid catch bodies report their own diagnostics" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "unknown switch case variant `ContainsNull`"
+// STDERR-CONTAINS: "unknown qualified variant"
+// STDERR-ABSENT: "catch clause result type mismatch"

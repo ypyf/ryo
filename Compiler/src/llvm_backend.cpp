@@ -286,6 +286,8 @@ Function *LlvmBackend::handler_wrapper(FunctionId handler)
         if (source->failure_origin)
             builder.CreateCall(test_report_function(*source), { metadata });
     }
+    if (abi.closure)
+        call_arguments.push_back(receiver_pointer);
     AllocaInst *sret = nullptr;
     if (abi.has_sret) {
         sret = builder.CreateAlloca(sret_storage_type(abi.result), nullptr, "handler.sret");

@@ -2267,33 +2267,46 @@ private:
 
     void build_catch_dispatch(const CheckedCatchDispatch &dispatch, FunctionId id)
     {
-        if (!dispatch.body || !dispatch.clause)
+        if (!dispatch.context || !dispatch.body || !dispatch.clause)
             return;
+        const auto &context = *dispatch.context;
         const auto &clause = *dispatch.clause;
         const auto span = clause.span;
-        current_file_ = dispatch.file_index;
+        current_file_ = context.file_index;
         scopes_.clear();
         parameter_packs_.clear();
         scopes_.emplace_back();
         HIRType unit;
         unit.kind = HIRType::Kind::Tuple;
         const auto unit_type = register_type(program_.types.intern(std::move(unit)));
-        const auto return_type = register_type(dispatch.result);
+        TypeId receiver_type = unit_type;
+        if (!context.capture_types.empty()) {
+            HIRType environment;
+            environment.kind = HIRType::Kind::Tuple;
+            for (const auto type : context.capture_types)
+                environment.arguments.emplace_back(register_type(type));
+            receiver_type = register_type(program_.types.intern(std::move(environment)));
+        }
+        const auto return_type = register_type(context.result);
         const auto declaration = add_declaration(HIRDeclarationKind::Function,
             "catch$" + dispatch.operation, return_type, std::nullopt, span);
         current_function_declaration_ = declaration;
 
         HIRFunction function;
         function.id = id;
+        function.closure = !context.captures.empty();
         function.declaration = declaration;
         function.name = "catch$" + dispatch.operation;
         function.file_index = current_file_;
         function.return_type = return_type;
-        function.generic_parameters = dispatch.generic_parameters;
-        function.constraints = dispatch.constraints;
+        function.generic_parameters = context.generic_parameters;
+        function.generic_parameters.insert(function.generic_parameters.end(),
+            dispatch.operation_generic_parameters.begin(),
+            dispatch.operation_generic_parameters.end());
+        function.constraints = context.constraints;
         function.role = FunctionRole::Handler;
         function.is_private = true;
-        function.failure_origin = dispatch.failure_origin;
+        function.failure_origin = context.failure_origin;
         function.span = span;
         function.span.file_index = current_file_;
 
@@ -2305,7 +2318,16 @@ private:
             scopes_.back().insert_or_assign(parameter.name, parameter_declaration);
             return parameter;
         };
-        function.receiver = add_parameter("self", unit_type);
+        function.receiver = add_parameter("self", receiver_type);
+        for (std::size_t index = 0; index < context.captures.size(); ++index) {
+            const auto capture_type = register_type(context.capture_types[index]);
+            const auto capture_declaration = add_declaration(HIRDeclarationKind::Parameter,
+                context.captures[index], capture_type, declaration, span,
+                index < context.capture_read_only.size() && context.capture_read_only[index]);
+            function.captures.push_back(
+                { capture_declaration, context.captures[index], capture_type, span });
+            scopes_.back().emplace(context.captures[index], capture_declaration);
+        }
         for (std::size_t index = 0; index < dispatch.parameter_types.size(); ++index) {
             function.parameters.push_back(
                 add_parameter(dispatch.parameter_names[index], dispatch.parameter_types[index]));
@@ -2314,7 +2336,7 @@ private:
             HIRStatement completion;
             completion.id = static_cast<NodeId>(program_.statements.size());
             completion.kind = HIRStatementKind::Return;
-            completion.expression = build_expression(*clause.value, dispatch.result);
+            completion.expression = build_expression(*clause.value, context.result);
             completion.span = function.span;
             function.body.push_back(completion.id);
             program_.statements.push_back(std::move(completion));
@@ -2333,7 +2355,8 @@ private:
                 && !block_body.empty()) {
                 // The last expression in a catch block supplies the catch result.
                 program_.statements[block_body.back()].kind = HIRStatementKind::Return;
-            } else {
+            } else if (is_unit_type(
+                           program_.types.records[program_.types.resolve_alias(return_type)])) {
                 HIRStatement completion;
                 completion.id = static_cast<NodeId>(program_.statements.size());
                 completion.kind = HIRStatementKind::Return;
@@ -3188,6 +3211,29 @@ private:
             entry.type = unit_type;
             entry.category = HIRValueCategory::Value;
             typed.handler_entry = entry.id;
+            if (found->second->context && !found->second->context->captures.empty()) {
+                const auto &context = *found->second->context;
+                HIRType environment;
+                environment.kind = HIRType::Kind::Tuple;
+                for (const auto type : context.capture_types)
+                    environment.arguments.emplace_back(register_type(type));
+                entry.type = register_type(program_.types.intern(std::move(environment)));
+                for (std::size_t index = 0; index < context.captures.size(); ++index) {
+                    const auto declaration = resolve_name(context.captures[index]);
+                    assert(declaration.has_value());
+                    HIRExpression capture;
+                    capture.id = static_cast<NodeId>(program_.expressions.size());
+                    capture.span = source.span;
+                    capture.kind = HIRExpressionKind::Read;
+                    capture.type = register_type(context.capture_types[index]);
+                    capture.category = HIRValueCategory::Location;
+                    capture.declaration = *declaration;
+                    program_.expressions.push_back(std::move(capture));
+                    entry.arguments.push_back(
+                        { static_cast<NodeId>(program_.expressions.size() - 1),
+                            register_type(context.capture_types[index]) });
+                }
+            }
             program_.expressions.push_back(std::move(entry));
 
             for (const auto &binding : found->second->bindings) {
@@ -3197,10 +3243,16 @@ private:
                 lowered.name = binding.operation;
                 lowered.function = static_cast<FunctionId>(
                     symbols_.functions.size() + dispatches_.size() + binding.dispatch);
-                lowered.receiver_type = unit_type;
+                lowered.receiver_type = program_.expressions[*typed.handler_entry].type;
                 lowered.operation_arguments = binding.operation_arguments;
                 const auto &dispatch = catch_dispatches_.at(binding.dispatch);
-                for (const auto &parameter : dispatch.generic_parameters) {
+                if (!dispatch.context)
+                    continue;
+                auto generic_parameters = dispatch.context->generic_parameters;
+                generic_parameters.insert(generic_parameters.end(),
+                    dispatch.operation_generic_parameters.begin(),
+                    dispatch.operation_generic_parameters.end());
+                for (const auto &parameter : generic_parameters) {
                     if (parameter.kind == GenericParameter::Kind::Type) {
                         HIRType type;
                         type.parameter = parameter.symbol;

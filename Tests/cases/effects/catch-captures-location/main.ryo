@@ -1,0 +1,26 @@
+import "std/effects";
+import "std/testing";
+
+type Error enum { Failed }
+
+func maybe_fail(fail: bool) i32 uses [effects.Failure[Error]] {
+    if fail {
+        effects.Failure[Error].raise(Error.Failed);
+    }
+    return 1;
+}
+
+func recover(fail: bool) i32 {
+    var value: i32 = 40;
+    return maybe_fail(fail) catch {
+        effects.Failure[Error].raise(_) => {
+            value += 2;
+            return value;
+        }
+    };
+}
+
+test "catch dispatch captures an outer location" {
+    testing.expect_eq(1, recover(false));
+    testing.expect_eq(42, recover(true));
+}

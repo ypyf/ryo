@@ -38,5 +38,3 @@ test "error operations propagate through catch without a unit result" {
     };
     testing.expect_eq(-1, propagated.number);
 }
-
-// RUN: test

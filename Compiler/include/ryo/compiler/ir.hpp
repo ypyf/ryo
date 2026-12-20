@@ -708,17 +708,25 @@ struct CheckedExpressions {
         compile_time_expansions;
 };
 
-struct CheckedCatchDispatch {
-    TypeId effect_type = 0;
-    std::string operation;
-    std::vector<GenericArgument> operation_arguments;
-    std::vector<std::string> parameter_names;
-    std::vector<TypeId> parameter_types;
+struct CheckedCatchContext {
     std::vector<GenericParameter> generic_parameters;
     ConstraintSet constraints;
     TypeId result = 0;
     std::size_t file_index = 0;
     std::optional<TestOrigin> failure_origin;
+    std::vector<std::string> captures;
+    std::vector<TypeId> capture_types;
+    std::vector<bool> capture_read_only;
+};
+
+struct CheckedCatchDispatch {
+    std::shared_ptr<CheckedCatchContext> context;
+    TypeId effect_type = 0;
+    std::string operation;
+    std::vector<GenericArgument> operation_arguments;
+    std::vector<std::string> parameter_names;
+    std::vector<TypeId> parameter_types;
+    std::vector<GenericParameter> operation_generic_parameters;
     const CatchClause *clause = nullptr;
     std::shared_ptr<CheckedExpressions> body;
 };
@@ -731,14 +739,10 @@ struct CheckedCatchBinding {
 };
 
 struct CheckedCatchScope {
+    std::shared_ptr<CheckedCatchContext> context;
     std::vector<CheckedCatchBinding> bindings;
     const CatchClause *wildcard_clause = nullptr;
     std::shared_ptr<CheckedExpressions> wildcard_body;
-    std::vector<GenericParameter> generic_parameters;
-    ConstraintSet constraints;
-    TypeId result = 0;
-    std::size_t file_index = 0;
-    std::optional<TestOrigin> failure_origin;
 };
 
 struct CheckedEffectDispatch {
