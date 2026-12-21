@@ -131,3 +131,54 @@ test "hashmap releases its allocations after repeated growth" {
     } |> &allocator catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
     testing.expect_eq(0, allocator.live);
 }
+
+test "hashmap lookup handles fingerprint collisions and tombstones" {
+    {
+        var map = hashmap.HashMap[u64, u64].new();
+        defer map.drop();
+        map.reserve(256);
+
+        var key: u64 = 0;
+        while key < 256 {
+            _ := map.insert(key, key + 1000);
+            key += 1;
+        }
+
+        key = 0;
+        while key < 256 {
+            switch map.get(key) {
+            case Some(value): testing.expect_eq(key + 1000, value);
+            case None: testing.expect(false);
+            }
+            key += 1;
+        }
+
+        key = 0;
+        while key < 128 {
+            _ := map.remove(key);
+            key += 1;
+        }
+        key = 128;
+        while key < 256 {
+            switch map.get(key) {
+            case Some(value): testing.expect_eq(key + 1000, value);
+            case None: testing.expect(false);
+            }
+            key += 1;
+        }
+
+        key = 256;
+        while key < 384 {
+            _ := map.insert(key, key + 1000);
+            key += 1;
+        }
+        key = 128;
+        while key < 384 {
+            switch map.get(key) {
+            case Some(value): testing.expect_eq(key + 1000, value);
+            case None: testing.expect(false);
+            }
+            key += 1;
+        }
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
+}

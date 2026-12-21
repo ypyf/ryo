@@ -42,4 +42,4 @@ jobs:
             xargs -0 clang-tidy -p build/Release
 
       - name: Run tests
-        run: ctest --test-dir build/Release --output-on-failure --parallel 2
+        run: ctest --test-dir build/Release --output-on-failure --parallel 4

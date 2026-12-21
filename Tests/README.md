@@ -6,7 +6,7 @@ Internal runtime tests cover Unix and Windows time conversion boundaries.
 
 ```sh
 cmake --build build --parallel
-ctest --test-dir build --output-on-failure --parallel 6
+ctest --test-dir build --output-on-failure --parallel 8
 ctest --test-dir build -L ryo --output-on-failure
 ctest --test-dir build -R failure-metadata --output-on-failure
 ```

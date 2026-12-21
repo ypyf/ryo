@@ -1378,14 +1378,37 @@ Function *LlvmBackend::declare_continuation(const MirFunction &function)
     auto *callback = Function::Create(signature, GlobalValue::InternalLinkage,
         "ryo_continue_" + std::to_string(function.id), module_);
     continuation_functions_.emplace(function.id, callback);
-    std::vector<ValueId> live_values;
-    for (const auto &block : function.blocks) {
-        for (const auto &parameter : block.parameters)
-            live_values.push_back(parameter.value);
-        for (const auto &instruction : block.instructions)
-            if (instruction.result.has_value())
-                live_values.push_back(*instruction.result);
+    std::unordered_set<SlotId> live_slot_set;
+    for (const auto &point : function.continuation_points)
+        live_slot_set.insert(point.live_slots.begin(), point.live_slots.end());
+    const auto add_cleanup_slot = [&](const std::optional<SlotId> &slot) {
+        if (!slot || *slot >= function.slots.size())
+            return;
+        const auto &candidate = function.slots[*slot];
+        const auto root
+            = std::find_if(function.slots.begin(), function.slots.end(), [&](const MirSlot &item) {
+                  return item.root_kind == candidate.root_kind
+                      && item.root_declaration == candidate.root_declaration
+                      && item.projections.empty();
+              });
+        if (root != function.slots.end() && root->root_kind != LocationRootKind::Global
+            && root->root_kind != LocationRootKind::Indirect)
+            live_slot_set.insert(root->id);
+    };
+    for (const auto &cleanup : function.cleanups) {
+        add_cleanup_slot(cleanup.pending);
+        for (const auto slot : cleanup.arguments)
+            add_cleanup_slot(slot);
     }
+    add_cleanup_slot(function.unwind_target);
+    add_cleanup_slot(function.unwind_result);
+    add_cleanup_slot(function.unwind_result_size);
+    std::vector<SlotId> live_slots(live_slot_set.begin(), live_slot_set.end());
+    std::sort(live_slots.begin(), live_slots.end());
+    continuation_frame_slots_.emplace(function.id, live_slots);
+    std::vector<ValueId> live_values;
+    for (const auto &point : function.continuation_points)
+        live_values.insert(live_values.end(), point.live_values.begin(), point.live_values.end());
     std::sort(live_values.begin(), live_values.end());
     live_values.erase(std::unique(live_values.begin(), live_values.end()), live_values.end());
     continuation_frame_values_.emplace(function.id, live_values);
@@ -1393,8 +1416,8 @@ Function *LlvmBackend::declare_continuation(const MirFunction &function)
     for (const auto &block : function.blocks)
         for (const auto &instruction : block.instructions)
             handles += instruction.opcode == MirOpcode::HandleBegin;
-    const auto count = 5 + function.slots.size() + live_values.size() + 4 * handles
-        + (program_.test_mode ? 1 : 0);
+    const auto count
+        = 5 + live_slots.size() + live_values.size() + 4 * handles + (program_.test_mode ? 1 : 0);
     continuation_frame_types_.emplace(
         function.id, ArrayType::get(pointer, static_cast<unsigned>(count)));
     return callback;
@@ -1592,8 +1615,10 @@ Value *LlvmBackend::slot_address(SlotId id)
                 in_bounds = builder_.CreateAnd(nonnegative, in_bounds, "slice.index.valid");
             }
             if (check_unsafe_) {
-                auto *access = BasicBlock::Create(context_, "slice.index.access", current_function_);
-                auto *failure = BasicBlock::Create(context_, "slice.index.panic", current_function_);
+                auto *access
+                    = BasicBlock::Create(context_, "slice.index.access", current_function_);
+                auto *failure
+                    = BasicBlock::Create(context_, "slice.index.panic", current_function_);
                 builder_.CreateCondBr(in_bounds, access, failure);
                 builder_.SetInsertPoint(failure);
                 builder_.CreateCall(module_.getFunction("ryo_panic_abort"));
@@ -3769,6 +3794,10 @@ void LlvmBackend::lower_function(const MirFunction &function)
                 handle_results_.emplace(scope, handle_result);
                 handle_context_slots_.emplace(scope, context_slot);
             }
+    // Bind parameters and closure captures before publishing addresses in the
+    // continuation frame. Captured roots may replace their local slot with an
+    // environment field, and the frame must retain that final address.
+    bind_parameters(function);
     if (function.has_continuation) {
         auto *pointer = PointerType::getUnqual(context_);
         auto *frame_type = continuation_frame_types_.at(function.id);
@@ -3788,9 +3817,12 @@ void LlvmBackend::lower_function(const MirFunction &function)
         save_pointer(2, current_function_->getArg(3 + hidden_offset));
         save_pointer(3, suspension_status_);
         save_pointer(4, current_function_->getArg(1 + hidden_offset));
-        for (const auto &slot : function.slots)
-            save_pointer(5 + slot.id,
-                slots_.contains(slot.id) ? slots_.at(slot.id) : ConstantPointerNull::get(pointer));
+        const auto &frame_slots = continuation_frame_slots_.at(function.id);
+        for (std::size_t index = 0; index < frame_slots.size(); ++index) {
+            const auto slot = frame_slots[index];
+            save_pointer(5 + index,
+                slots_.contains(slot) ? slots_.at(slot) : ConstantPointerNull::get(pointer));
+        }
         std::unordered_map<ValueId, TypeId> result_types;
         for (const auto &block : function.blocks) {
             for (const auto &parameter : block.parameters) {
@@ -3803,19 +3835,20 @@ void LlvmBackend::lower_function(const MirFunction &function)
         }
         const auto &live_values = continuation_frame_values_.at(function.id);
         for (const auto &[id, type] : result_types) {
+            value_type_ids_.emplace(id, type);
             auto *value_type = argument_type(type);
             auto *slot = create_alloca(value_type,
                 module_.getDataLayout().getABITypeAlign(value_type).value(),
                 "continuation.value." + std::to_string(id));
             value_slots_.emplace(id, slot);
-            value_type_ids_.emplace(id, type);
             const auto found = std::lower_bound(live_values.begin(), live_values.end(), id);
-            if (found != live_values.end() && *found == id)
-                save_pointer(5 + function.slots.size()
-                        + static_cast<std::size_t>(found - live_values.begin()),
-                    slot);
+            if (found == live_values.end() || *found != id)
+                continue;
+            save_pointer(
+                5 + frame_slots.size() + static_cast<std::size_t>(found - live_values.begin()),
+                slot);
         }
-        const auto handle_base = 5 + function.slots.size() + live_values.size();
+        const auto handle_base = 5 + frame_slots.size() + live_values.size();
         for (const auto &[scope, index] : handle_frame_indices_) {
             save_pointer(handle_base + 4 * index, active_effect_contexts_.at(scope));
             save_pointer(handle_base + 4 * index + 1, saved_effect_contexts_.at(scope));
@@ -3825,7 +3858,6 @@ void LlvmBackend::lower_function(const MirFunction &function)
     } else {
         continuation_frame_ = nullptr;
     }
-    bind_parameters(function);
     for (const auto &block : function.blocks) {
         builder_.SetInsertPoint(blocks_.at(block.id));
         for (const auto &parameter : block.parameters) {
@@ -3886,6 +3918,11 @@ void LlvmBackend::lower_continuation(const MirFunction &function)
         current_points_.emplace(point.instruction, &point);
     auto *entry = BasicBlock::Create(context_, "entry", callback);
     builder_.SetInsertPoint(entry);
+    // Materialize non-live roots locally so all lowered blocks have a valid
+    // address. Roots that cross a suspension are replaced with their frame
+    // pointers below, while globals continue to use the module global.
+    create_slots(function);
+    builder_.SetInsertPoint(entry);
     auto *pointer = PointerType::getUnqual(context_);
     auto *site_type = ArrayType::get(pointer, 2);
     auto *frame_field = builder_.CreateInBoundsGEP(
@@ -3902,8 +3939,9 @@ void LlvmBackend::lower_continuation(const MirFunction &function)
         : nullptr;
     effect_context_slot_ = load_frame(0);
     suspension_status_ = load_frame(3);
-    for (const auto &slot : function.slots)
-        slots_.emplace(slot.id, load_frame(5 + slot.id));
+    const auto &frame_slots = continuation_frame_slots_.at(function.id);
+    for (std::size_t index = 0; index < frame_slots.size(); ++index)
+        slots_[frame_slots[index]] = load_frame(5 + index);
     for (const auto &block : function.blocks) {
         for (const auto &parameter : block.parameters) {
             value_type_ids_.emplace(parameter.value, parameter.type);
@@ -3918,7 +3956,7 @@ void LlvmBackend::lower_continuation(const MirFunction &function)
         const auto found = std::lower_bound(live_values.begin(), live_values.end(), id);
         if (found != live_values.end() && *found == id) {
             value_slots_.emplace(id,
-                load_frame(5 + function.slots.size()
+                load_frame(5 + frame_slots.size()
                     + static_cast<std::size_t>(found - live_values.begin())));
         } else {
             auto *value_type = argument_type(type);
@@ -3928,7 +3966,7 @@ void LlvmBackend::lower_continuation(const MirFunction &function)
                     "continuation.local." + std::to_string(id)));
         }
     }
-    const auto handle_base = 5 + function.slots.size() + live_values.size();
+    const auto handle_base = 5 + frame_slots.size() + live_values.size();
     for (const auto &[scope, index] : handle_frame_indices_) {
         active_effect_contexts_.emplace(scope, load_frame(handle_base + 4 * index));
         saved_effect_contexts_.emplace(scope, load_frame(handle_base + 4 * index + 1));

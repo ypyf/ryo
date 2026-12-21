@@ -4682,6 +4682,76 @@ void analyze_mir_continuations(MirProgram &program)
             }
         }
         const MirControlFlow flow(function);
+        const auto invalid_slot = std::numeric_limits<SlotId>::max();
+        std::vector<SlotId> slot_roots(function.slots.size(), invalid_slot);
+        for (const auto &slot : function.slots) {
+            const auto root = std::find_if(
+                function.slots.begin(), function.slots.end(), [&](const MirSlot &candidate) {
+                    return candidate.root_kind == slot.root_kind
+                        && candidate.root_declaration == slot.root_declaration
+                        && candidate.projections.empty();
+                });
+            if (root != function.slots.end())
+                slot_roots[slot.id] = root->id;
+        }
+        const auto continuable_root = [&](SlotId slot) -> std::optional<SlotId> {
+            if (slot >= slot_roots.size() || slot_roots[slot] == invalid_slot)
+                return std::nullopt;
+            const auto root = slot_roots[slot];
+            const auto kind = function.slots[root].root_kind;
+            if (kind == LocationRootKind::Indirect || kind == LocationRootKind::Global)
+                return std::nullopt;
+            return root;
+        };
+        std::unordered_map<BlockId, std::unordered_set<SlotId>> slot_uses;
+        std::unordered_map<BlockId, std::unordered_set<SlotId>> slot_definitions;
+        std::unordered_map<BlockId, std::unordered_set<SlotId>> live_slots_in;
+        std::unordered_map<BlockId, std::unordered_set<SlotId>> live_slots_out;
+        for (const auto &block : function.blocks) {
+            auto &uses = slot_uses[block.id];
+            auto &definitions_for_block = slot_definitions[block.id];
+            for (const auto &instruction : block.instructions) {
+                for (const auto slot : instruction.slots)
+                    if (const auto root = continuable_root(slot);
+                        root && !definitions_for_block.contains(*root))
+                        uses.insert(*root);
+                if (!instruction.destination.has_value())
+                    continue;
+                const auto destination = *instruction.destination;
+                const auto root = continuable_root(destination);
+                if (!root)
+                    continue;
+                if (destination == *root)
+                    definitions_for_block.insert(*root);
+                else if (!definitions_for_block.contains(*root))
+                    uses.insert(*root);
+            }
+            live_slots_in.emplace(block.id, std::unordered_set<SlotId> { });
+            live_slots_out.emplace(block.id, std::unordered_set<SlotId> { });
+        }
+        bool slot_liveness_changed = true;
+        while (slot_liveness_changed) {
+            slot_liveness_changed = false;
+            for (auto &block : std::views::reverse(function.blocks)) {
+                if (!flow.reachable.contains(block.id))
+                    continue;
+                auto live_out = std::unordered_set<SlotId> { };
+                for (const auto successor : flow.successors.at(block.id)) {
+                    const auto &successor_live = live_slots_in.at(successor);
+                    live_out.insert(successor_live.begin(), successor_live.end());
+                }
+                auto live_in = slot_uses.at(block.id);
+                for (const auto slot : live_out)
+                    if (!slot_definitions.at(block.id).contains(slot))
+                        live_in.insert(slot);
+                if (live_out != live_slots_out.at(block.id)
+                    || live_in != live_slots_in.at(block.id)) {
+                    live_slots_out[block.id] = std::move(live_out);
+                    live_slots_in[block.id] = std::move(live_in);
+                    slot_liveness_changed = true;
+                }
+            }
+        }
         for (const auto &block : function.blocks) {
             for (std::size_t index = 0; index < block.instructions.size(); ++index) {
                 const auto &suspension = block.instructions[index];
@@ -4760,9 +4830,9 @@ void analyze_mir_continuations(MirProgram &program)
                 point.frame_types.clear();
                 for (const auto value : point.live_values)
                     point.frame_types.push_back(types.at(value));
-                for (const auto slot : slots_after)
-                    if (slot < function.slots.size())
-                        point.live_slots.push_back(slot);
+                const auto &live_at_resume = live_slots_in.at(point.resume_block);
+                point.live_slots.insert(
+                    point.live_slots.end(), live_at_resume.begin(), live_at_resume.end());
                 std::sort(point.live_slots.begin(), point.live_slots.end());
                 for (const auto slot : point.live_slots)
                     point.slot_types.push_back(function.slots[slot].type);

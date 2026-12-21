@@ -39,7 +39,7 @@ jobs:
       - name: Build and test
         run: |
           cmake --build build/Release --parallel
-          ctest --test-dir build/Release --output-on-failure --parallel 2
+          ctest --test-dir build/Release --output-on-failure --parallel 4
 
       - name: Install package
         run: |

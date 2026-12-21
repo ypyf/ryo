@@ -580,7 +580,7 @@ struct MirProgram {
 // Specializes proved tail-resuming providers before continuation construction.
 void simplify_mir_effects(MirProgram &program);
 
-// Computes the stack-bounded values that must survive each potentially
+// Computes the SSA values and storage roots that must survive each potentially
 // suspending effect operation or effectful call.
 void analyze_mir_continuations(MirProgram &program);
 

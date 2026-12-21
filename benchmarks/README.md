@@ -6,7 +6,7 @@ in its own file under `benchmarks/cases/`.
 
 The script reports compiler time and executable runtime separately. Runtime
 measurements discard warm-up launches and report the median, minimum, and
-maximum from 25 measured launches by default. Every case must produce identical
+maximum from 100 measured launches after 5 warm-up launches by default. Every case must produce identical
 standard output in all available languages. Array cases separately cover
 allocation, sequential writes, and reading plus summation for 1,000,000
 elements. Hash-map cases separately cover insertion, lookup, insertion followed
@@ -30,8 +30,8 @@ respectively, then from `PATH`. Missing optional compilers are skipped. Useful
 options include:
 
 ```sh
-python3 benchmarks/bench_vs_rust.py --case 'fibonacci(25)' --runs 25 --warmups 2
-python3 benchmarks/bench_vs_rust.py --case 'array-read-sum(1000000)' --runs 25
+python3 benchmarks/bench_vs_rust.py --case 'fibonacci(25)' --runs 100 --warmups 5
+python3 benchmarks/bench_vs_rust.py --case 'array-read-sum(1000000)' --runs 100
 python3 benchmarks/bench_vs_rust.py --skip-go
 ```
 

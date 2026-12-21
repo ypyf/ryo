@@ -1,0 +1,15 @@
+type Ask effect { value() i64; }
+
+func read() i64 uses [Ask] {
+    var dead: i64 = 7;
+    return Ask.value();
+}
+
+func main() {
+    print(read() |> () -> 41);
+}
+
+// RUN: compile --emit=llvm-ir --opt-level=0
+// ARTIFACT-REGEX: "(?s)define internal i64 @ryo_fn_[0-9]+\\(ptr %0, ptr %1, ptr %2, ptr %3, ptr %4\\) \\{.*?%continuation.frame = alloca \\[5 x ptr\\]"
+// RUN: test
+// EXIT: 0

@@ -180,6 +180,53 @@ C layout and ABI classification remain backend responsibilities, while source
 checking and concrete preparation provide the validated signatures and layout
 inputs.
 
+## Performance-preserving lowering
+
+Ryo does not promise a fixed execution time. Compiler changes must still
+preserve optimization opportunities and avoid adding recurring runtime work to
+hot paths without a semantic or measured reason. These are compiler
+architecture requirements, not source-level timing guarantees.
+
+- **Analyzable loops:** MIR and LLVM lowering must keep induction values,
+  invariant bounds, exits, and back edges visible to ordinary control-flow and
+  loop analyses. Effect, cleanup, and scope lowering must not obscure a loop
+  unless source lifetime, address identity, cleanup, or suspension requirements
+  require that form.
+- **Accurate continuation state:** continuation frames must retain the values
+  and storage that are live across the corresponding suspension. Values used
+  only within a non-suspending region should remain eligible for SSA promotion,
+  register allocation, and loop-invariant code motion. Hidden effect state and
+  continuation setup must not be replicated in a loop unless an operation or
+  reachable call can perform or resume an effect, or per-iteration cleanup
+  requires that state.
+- **Direct memory access:** indexing lowering should expose the base, index,
+  and element operation directly. It must not introduce repeated aggregate
+  copies, pointer materialization, or reloads when the value is not observable
+  and alias analysis proves the operation redundant. Bounds assumptions and
+  checks must follow the source semantics in
+  [Undefined Behavior and Optimization](undefined-behavior-and-optimization.md).
+- **Calls and ABI values:** call lowering must preserve the source effect and
+  ABI contracts without adding avoidable context dispatch or aggregate copies
+  to ordinary calls. Inlining is an optimization choice, so a retained call in
+  a hot loop must be evaluated with optimized IR, target code, and measurements
+  rather than treated as harmless by default.
+- **Evidence for representation changes:** changes to MIR storage, effects,
+  continuations, calls, indexing, or LLVM lowering must be reviewed in
+  optimized IR and target assembly for representative workloads. Inspect
+  optimization remarks when loops do not vectorize or invariant loads remain
+  in the loop. Compare operation-focused benchmarks on the same machine and
+  toolchain, including allocation, writes, reads, lookups, and insertion with
+  and without reserved capacity. Correctness tests remain authoritative for
+  semantics. Timing measurements are evidence for performance and must record
+  the target, toolchain, warm-up policy, and repeated-run distribution. Do not
+  use machine-dependent absolute timings as semantic test assertions.
+
+Vectorization and inlining are not mandatory when they would change observable
+behavior, violate an ABI or effect contract, or cost more than they save. A
+lowering change that prevents an optimization must identify the blocking
+representation or proof obligation and include measured evidence when the
+change is intentional.
+
 ## Diagnostics and verification
 
 The phase that detects a source error owns its diagnostic. Lowering preserves

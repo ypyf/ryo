@@ -209,12 +209,13 @@ scope and field joins can reject safe programs. Complete pointer provenance,
 alignment, initialization, allocation/free and external contract proofs remain
 unimplemented; passing the current check is not a complete memory-safety proof.
 The verifier does not yet prove every enum payload guard or independently
-establish complete continuation liveness. Continuation preparation currently
-retains all function Slots and all MIR value definitions in generated frame
-storage rather than only the values proven live at each suspension point.
-These frames and captured values lower to LLVM stack `alloca` storage, not calls
-to the runtime heap allocator. Conservative capture therefore increases stack
-storage; it does not currently heap-allocate ordinary locals.
+establish complete continuation liveness. Continuation preparation now computes
+slot use/definition liveness on the MIR control-flow graph and retains only the
+union of live roots and live values in each function's continuation frame.
+Continuation lowering still creates local spill storage for all MIR values so
+callback blocks have addressable state, even when a value is not copied into a
+frame. These frames and captured values lower to LLVM stack `alloca` storage,
+not calls to the runtime heap allocator.
 
 The internal ABI currently adds five hidden pointer parameters to every
 non-external Ryo function (six in test builds, where one carries diagnostic
@@ -278,16 +279,43 @@ open effect sets.
 
 ### Pending effect optimizations
 
-The following optimization candidates remain unimplemented.
+An arm64 release-build inspection of the
+[array-read-sum](../benchmarks/cases/array-read-sum-1000000/main.ryo) and
+[hashmap-insert](../benchmarks/cases/hashmap-insert-100000/main.ryo) benchmarks
+found two current performance limitations. Before continuation liveness was
+made precise, array indexing in the effect-bearing benchmark retained all
+function storage in the continuation frame and its loops remained scalar.
+The frame now retains only live storage. The optimized IR for the same
+array-read-sum workload contains a vectorized loop, while default-mode indexing
+continues to use an assumption rather than a per-access panic branch.
+
+The hashmap-insert loop retains a call to the effectful insertion function.
+LLVM's inlining remark reports the call as too costly at its threshold, and
+the generated callee has an 8,224-byte stack frame for effect and continuation
+state. The frame size alone does not measure bytes written per call, and the
+benchmark includes process startup. These observations identify compiler
+investigation targets without attributing the entire runtime gap to one cause.
+
+Changes to continuation preparation, effect-call lowering, MIR storage, or
+LLVM optimization should be checked against the performance-preserving
+lowering requirements in [Compiler Design](compiler-design.md#performance-preserving-lowering).
+For relevant workloads, retain optimized IR, target assembly, and optimization
+remarks when they establish why a loop, call, or memory operation did not
+optimize as expected.
+
+The continuation-frame liveness optimization is covered by
+`Tests/cases/backend/continuation-frame-liveness`. The following optimization
+candidates remain unimplemented.
 
 - **Effect-free ABI and calls:** omit hidden effect-context and completion-state
   parameters and associated call plumbing for functions proven effect-free.
 - **Suspension-free calls:** avoid continuation callbacks, frames, and
   suspension-only completion routing when concrete analysis proves calls
   cannot suspend.
-- **Continuation liveness:** retain only values and storage proven live across
-  suspension points, while preserving referent lifetimes and observable address
-  identity.
+- **Continuation spill elimination:** avoid creating local spill allocas for
+  callback-only values that are neither live in a frame nor required by the
+  callback lowering representation, while preserving referent lifetimes and
+  observable address identity.
 - **Cleanup-aware simplification:** optimize bodies with pending deferred calls
   while preserving execution order, execution-time handler environments, and
   cleanup interrupted by abandonment.

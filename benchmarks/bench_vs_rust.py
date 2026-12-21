@@ -131,8 +131,8 @@ def compile_case(
 
 def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--runs", type=int, default=25, help="measured launches per program")
-    parser.add_argument("--warmups", type=int, default=1, help="unmeasured launches per program")
+    parser.add_argument("--runs", type=int, default=100, help="measured launches per program")
+    parser.add_argument("--warmups", type=int, default=5, help="unmeasured launches per program")
     parser.add_argument(
         "--case", action="append", choices=[case.name for case in CASES],
         help="run only this case, repeat the option to select several cases",

@@ -4,7 +4,7 @@ import "std/mem";
 import { Option, Option.Some, Option.None } from "std/option";
 
 // Open-addressed hash map using linear probing.
-// State: 0 = empty, 1 = occupied, 2 = deleted (tombstone).
+// State: 0 = empty, 1 = deleted (tombstone), 2..129 = occupied hash fingerprint.
 //
 // Key and Value are stored in separately allocated arrays so that unused
 // slots do not require default constructors.
@@ -44,20 +44,26 @@ private func HashMap.hash_key(key: K) usize {
     return usize(hasher.finish());
 }
 
+private func HashMap.fingerprint(hash_value: usize) u8 {
+    return u8((hash_value >> (sizeof(usize) * 8 - 7)) + 2);
+}
+
 private func HashMap.load_limit(capacity: usize) usize {
     return capacity - capacity / 4;
 }
 
 // Find an existing key, or the first available slot. `found` distinguishes
 // an occupied matching slot from an empty/tombstone insertion slot.
-private func HashMap.find_slot(self: Self, key: K) (usize, bool) {
+private func HashMap.find_slot(self: Self, key: K) (usize, bool, u8) {
     if self.cap == 0 {
-        return (0, false);
+        return (0, false, 0);
     }
 
     keys := []K(self.keys, self.cap);
     states := []u8(self.states, self.cap);
-    var index = HashMap[K, V].hash_key(key) & (self.cap - 1);
+    hash_value := HashMap[K, V].hash_key(key);
+    fingerprint := HashMap[K, V].fingerprint(hash_value);
+    var index = hash_value & (self.cap - 1);
     var first_deleted = self.cap;
     var probes: usize = 0;
 
@@ -66,18 +72,18 @@ private func HashMap.find_slot(self: Self, key: K) (usize, bool) {
 
         if state == 0 {
             if first_deleted != self.cap {
-                return (first_deleted, false);
+                return (first_deleted, false, fingerprint);
             }
-            return (index, false);
+            return (index, false, fingerprint);
         }
 
-        if state == 2 {
+        if state == 1 {
             if first_deleted == self.cap {
                 first_deleted = index;
             }
-        } else if state == 1 {
+        } else if state == fingerprint {
             if keys[index] == key {
-                return (index, true);
+                return (index, true, fingerprint);
             }
         }
 
@@ -86,9 +92,9 @@ private func HashMap.find_slot(self: Self, key: K) (usize, bool) {
     }
 
     if first_deleted != self.cap {
-        return (first_deleted, false);
+        return (first_deleted, false, fingerprint);
     }
-    return (self.cap, false);
+    return (self.cap, false, fingerprint);
 }
 
 private func HashMap.allocate_arrays(capacity: usize) (*K, *V, *u8) uses [mem.Alloc, Failure[mem.AllocationError]] {
@@ -120,18 +126,19 @@ private func HashMap.rehash(self: *Self, new_capacity: usize) uses [mem.Alloc, F
     new_states_view := []u8(new_states, new_capacity);
     var i: usize = 0;
     while i < self.cap {
-        if old_states[i] == 1 {
+        if old_states[i] > 1 {
             var hasher = hash.DefaultHasher.new();
             old_keys[i].hash(&hasher);
-            index := usize(hasher.finish()) & (new_capacity - 1);
+            hash_value := usize(hasher.finish());
+            index := hash_value & (new_capacity - 1);
 
-            while new_states_view[index] == 1 {
+            while new_states_view[index] > 1 {
                 index = (index + 1) & (new_capacity - 1);
             }
 
             new_keys_view[index] = old_keys[i];
             new_values_view[index] = old_values[i];
-            new_states_view[index] = 1;
+            new_states_view[index] = HashMap[K, V].fingerprint(hash_value);
         }
         i += 1;
     }
@@ -175,6 +182,7 @@ func HashMap.reserve(self: *Self, additional: usize) uses [mem.Alloc, Failure[me
 
 func HashMap.insert(self: *Self, key: K, value: V) Option[V] uses [mem.Alloc, Failure[mem.AllocationError]] {
     var insertion_slot: usize = self.cap;
+    var insertion_fingerprint: u8 = 0;
     if self.cap > 0 {
         slot := HashMap[K, V].find_slot(*self, key);
         if slot[1] {
@@ -185,6 +193,7 @@ func HashMap.insert(self: *Self, key: K, value: V) Option[V] uses [mem.Alloc, Fa
 
         if slot[0] < self.cap && self.length < HashMap[K, V].load_limit(self.cap) {
             insertion_slot = slot[0];
+            insertion_fingerprint = slot[2];
         }
     }
 
@@ -192,6 +201,7 @@ func HashMap.insert(self: *Self, key: K, value: V) Option[V] uses [mem.Alloc, Fa
         HashMap[K, V].reserve(self, 1);
         slot := HashMap[K, V].find_slot(*self, key);
         insertion_slot = slot[0];
+        insertion_fingerprint = slot[2];
         if insertion_slot == self.cap {
             Failure.raise(mem.AllocationError.Overflow);
         }
@@ -199,7 +209,7 @@ func HashMap.insert(self: *Self, key: K, value: V) Option[V] uses [mem.Alloc, Fa
 
     ([]K(self.keys, self.cap))[insertion_slot] = key;
     ([]V(self.values, self.cap))[insertion_slot] = value;
-    ([]u8(self.states, self.cap))[insertion_slot] = 1;
+    ([]u8(self.states, self.cap))[insertion_slot] = insertion_fingerprint;
     self.length += 1;
     return None;
 }
@@ -233,7 +243,7 @@ func HashMap.remove(self: *Self, key: K) Option[V] {
     }
 
     value := ([]V(self.values, self.cap))[slot[0]];
-    ([]u8(self.states, self.cap))[slot[0]] = 2;
+    ([]u8(self.states, self.cap))[slot[0]] = 1;
     self.length -= 1;
     return Some(value);
 }

@@ -308,6 +308,7 @@ private:
     std::unordered_map<FunctionId, Function *> continuation_functions_;
 
     std::unordered_map<FunctionId, ArrayType *> continuation_frame_types_;
+    std::unordered_map<FunctionId, std::vector<SlotId>> continuation_frame_slots_;
     std::unordered_map<FunctionId, std::vector<ValueId>> continuation_frame_values_;
 
     std::unordered_map<NodeId, const MirContinuationPoint *> current_points_;

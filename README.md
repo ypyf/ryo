@@ -255,7 +255,7 @@ From the repository root:
 ```bash
 cmake -S . -B build/Release -DCMAKE_BUILD_TYPE=Release
 cmake --build build/Release --parallel
-ctest --test-dir build/Release --output-on-failure
+ctest --test-dir build/Release -j 8 --output-on-failure
 ```
 
 If CMake cannot locate LLVM, specify its installation:
