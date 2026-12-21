@@ -232,6 +232,10 @@ architecture requirements, not source-level timing guarantees.
   to ordinary calls. Inlining is an optimization choice, so a retained call in
   a hot loop must be evaluated with optimized IR, target code, and measurements
   rather than treated as harmless by default.
+  Provider-specialized functions must also process local handler installations
+  using the incoming provider environment. Local bindings retain precedence
+  and masking rules. A handler requirement supplied by the incoming environment
+  must remain eligible for direct dispatch inside the specialized function.
 - **Error edges:** non-resumable error operations should lower to direct
   control-flow transfers when their operation is known. Error alternatives
   from calls should remain explicit tagged results with cold failure edges.

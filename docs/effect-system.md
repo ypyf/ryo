@@ -196,6 +196,26 @@ explicit control flow. Pure calls and handlers that immediately resume carry
 no implicit effect context. A continuation is materialized only when non-tail
 resumption or live cleanup requires it.
 
+Provider specialization recomputes remaining effect requirements across the
+specialized call graph. Requirements introduced by a selected handler are
+included in that computation and are resolved against available outer
+providers. Requirements without a static provider remain on the specialized
+function boundary and propagate through callers. Generic MIR is concretized
+before provider specialization, so provider selection and requirement
+calculation use concrete effect identities.
+
+The computation reaches a fixed point across direct calls and handler
+dependencies, including recursive call graphs. Indirect calls and external
+functions retain their checked signature requirements when their operation
+sets cannot be determined. Recalculation changes implementation requirements
+without weakening source-level `uses` bounds or function-value signatures.
+
+Remaining requirements are operation-sensitive. A catch removes only the
+operations it covers, and requirements introduced by a catch clause are
+evaluated outside that catch. Provider dispatch masks the selected effect
+installation while preserving access to other active providers. Specialization
+must preserve these rules even when a handler introduces additional effects.
+
 Error operations are non-resumable. A concrete operation transfers its typed
 payload directly to the nearest matching catch or outward through an enclosing
 ordinary effect boundary. Calls that can propagate an error carry an explicit

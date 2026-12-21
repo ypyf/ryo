@@ -1,0 +1,68 @@
+import "std/testing";
+
+type Record effect { add(amount: u64); }
+type Recorder struct { total: u64 }
+type Transform effect { apply(value: u64) u64; }
+type Transformer struct {}
+
+effect Record for Recorder {
+    func add(self: *Self, amount: u64) { self.total += amount; }
+}
+
+effect Transform for Transformer {
+    control apply(self: Self, value: u64) uses [Record] {
+        Record.add(value);
+        return resume(value + 1);
+    }
+}
+
+func transformed(value: u64) u64 uses [Transform] {
+    return Transform.apply(value);
+}
+
+func through_transform(value: u64) u64 uses [Record] {
+    return transformed(value) |> Transformer{};
+}
+
+func forwarded(value: u64) u64 uses [Record] {
+    return through_transform(value);
+}
+
+test "unhandled provider requirements propagate through callers" {
+    var recorder = Recorder{total: 0};
+    value := forwarded(40) |> recorder;
+    testing.expect_eq(41, value);
+    testing.expect_eq(40, recorder.total);
+}
+
+type FirstFault error { raise(value: u64); }
+type SecondFault error { raise(value: u64); }
+type FallibleTransformer struct {}
+
+effect Transform for FallibleTransformer {
+    func apply(self: Self, value: u64) u64 {
+        if value == 1 { FirstFault.raise(11); }
+        if value == 2 { SecondFault.raise(22); }
+        return value + 1;
+    }
+}
+
+func fallible(value: u64) u64 {
+    return transformed(value) |> FallibleTransformer{};
+}
+
+func caught(value: u64) u64 {
+    return fallible(value) catch {
+        FirstFault.raise(code) => code,
+        SecondFault.raise(code) => code,
+    };
+}
+
+test "multiple error requirements introduced by a provider survive specialization" {
+    testing.expect_eq(11, caught(1));
+    testing.expect_eq(22, caught(2));
+    testing.expect_eq(4, caught(3));
+}
+
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3

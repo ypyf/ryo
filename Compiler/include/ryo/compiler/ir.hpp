@@ -161,6 +161,9 @@ struct HIRParameter {
 };
 
 struct HandlerBinding {
+    // Checked coverage distinguishes complete handling from a partial catch,
+    // including when an indirect call exposes only an effect-level bound.
+    enum class Coverage { Effect, Operation };
     struct Operation {
         std::string name;
         FunctionId function = 0;
@@ -173,6 +176,7 @@ struct HandlerBinding {
     };
     TypeId effect_type = 0;
     std::vector<Operation> operations;
+    Coverage coverage = Coverage::Effect;
 };
 
 struct ResolvedHandlerSelection {
@@ -768,6 +772,7 @@ struct CheckedCatchBinding {
     std::string operation;
     std::size_t dispatch = 0;
     std::vector<GenericArgument> operation_arguments;
+    HandlerBinding::Coverage coverage = HandlerBinding::Coverage::Operation;
 };
 
 struct CheckedCatchScope {

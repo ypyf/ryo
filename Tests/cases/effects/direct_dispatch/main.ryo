@@ -117,16 +117,51 @@ test "handler cleanup runs after the resumed body" {
     testing.expect(done);
 }
 
+type Record effect { add(amount: u64); }
+type Recorder struct { total: u64 }
+type Transform effect { apply(value: u64) u64; }
+type Transformer struct {}
+
+effect Record for Recorder {
+    func add(self: *Self, amount: u64) { self.total += amount; }
+}
+
+effect Transform for Transformer {
+    control apply(self: Self, value: u64) uses [Record] {
+        Record.add(value);
+        return resume(value + 1);
+    }
+}
+
+func transformed(value: u64) u64 uses [Transform] {
+    return Transform.apply(value);
+}
+
+func transform_chain(value: u64) u64 uses [Transform, Record] {
+    return transformed(value);
+}
+
+test "provider requirements specialize through handler calls" {
+    var recorder = Recorder{total: 0};
+    value := transform_chain(40) |> Transformer{} |> recorder;
+    testing.expect_eq(41, value);
+    testing.expect_eq(40, recorder.total);
+}
+
 // The ordinary entry is only for inspecting code generation without the test
 // runner's Failure handler. Behavioral coverage uses the test blocks above.
 func main() {
     if exercise() != 352 { panic(); }
+    var recorder = Recorder{total: 0};
+    if (transform_chain(40) |> Transformer{} |> recorder) != 41 { panic(); }
+    if recorder.total != 40 { panic(); }
 }
 
 // RUN: test --opt-level=0
 // RUN: test --opt-level=3
 // RUN: compile --emit=llvm-ir --opt-level=0
 // ARTIFACT-ABSENT: "effect.context.masked"
+// ARTIFACT-ABSENT: "effect.context"
 // ARTIFACT-ABSENT: "effect.arguments"
 // ARTIFACT-ABSENT: "effect.invocation"
 // ARTIFACT-ABSENT: "effect.boundary"

@@ -1,0 +1,78 @@
+type Read[T] effect { read() T; }
+type Observe[T] effect { observe(value: T); }
+type Fault[E] error { raise(value: E); }
+type Source[T] struct { value: T }
+type Sink[T] struct {}
+type FallibleSource struct { value: i32 }
+
+effect Read[T] for Source[T] {
+    func read(self: Self) T uses [Observe[T]] {
+        Observe[T].observe(self.value);
+        return self.value;
+    }
+}
+effect Observe[T] for Sink[T] {
+    func observe(self: Self, value: T) {}
+}
+effect Read[i32] for FallibleSource {
+    func read(self: Self) i32 {
+        if self.value < 0 { Fault[i32].raise(self.value); }
+        return self.value;
+    }
+}
+
+func read[T]() T uses [Read[T]] { return Read[T].read(); }
+func observed[T](value: T) T {
+    Observe[T].observe(value);
+    return read[T]() |> Source[T]{value: value};
+}
+func forwarded[T](value: T, count: u32) T {
+    if count == 0 { return observed(value); }
+    return forwarded(value, count - 1);
+}
+func complete() i32 { return forwarded(i32(42), 3) |> Sink[i32]{}; }
+
+func actual() i32 uses [Observe[i32]] { return 1; }
+func indirect(action: func () i32 uses [Observe[i32]]) i32 { return action(); }
+func opaque() i32 { return indirect(actual) |> Sink[i32]{}; }
+
+func fail() i32 { Fault[i32].raise(9); }
+func translated() i32 {
+    return fail() catch Fault[i32].raise(value) => Fault[i64].raise(i64(value));
+}
+func caught() i32 {
+    return translated() catch Fault[i64].raise(value) => i32(value);
+}
+func fallible_read() i32 { return read[i32]() |> FallibleSource{value: -1}; }
+
+type ChoiceFault error { first(); second(); }
+func second() i32 { ChoiceFault.second(); }
+func partial() i32 { return second() catch ChoiceFault.first() => 1; }
+func indirect_partial(action: func () i32 uses [ChoiceFault]) i32 {
+    return action() catch ChoiceFault.first() => 1;
+}
+func indirect_complete(action: func () i32 uses [ChoiceFault]) i32 {
+    return action() catch {
+        ChoiceFault.first() => 1,
+        ChoiceFault.second() => 2,
+    };
+}
+func sibling_catches() i32 {
+    return fail() catch {
+        Fault[i32].raise(value) => Fault[i64].raise(i64(value)),
+        Fault[i64].raise(_) => 0,
+    };
+}
+
+func main() {
+    complete();
+    read[i32]() |> Source[i32]{value: 42} |> Sink[i32]{};
+    forwarded(i64(7), 2) |> Sink[i64]{};
+    opaque();
+    caught();
+    fallible_read() catch Fault[i32].raise(value) => value;
+    partial() catch ChoiceFault.second() => 2;
+    indirect_partial(second) catch _ => 2;
+    indirect_complete(second);
+    sibling_catches() catch Fault[i64].raise(value) => i32(value);
+}

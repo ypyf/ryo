@@ -1,7 +1,7 @@
 #include <ranges>
+#include <ryo/compiler/control_flow.hpp>
 #include <ryo/compiler/core.hpp>
 #include <ryo/compiler/ir.hpp>
-#include <ryo/compiler/control_flow.hpp>
 #include <ryo/compiler/primitives.hpp>
 #include <ryo/compiler/storage_layout.hpp>
 
@@ -3278,6 +3278,7 @@ private:
             for (const auto &binding : found->second->bindings) {
                 HandlerBinding lowered_binding;
                 lowered_binding.effect_type = register_type(binding.effect_type);
+                lowered_binding.coverage = binding.coverage;
                 HandlerBinding::Operation lowered;
                 lowered.name = binding.operation;
                 lowered.function = static_cast<FunctionId>(

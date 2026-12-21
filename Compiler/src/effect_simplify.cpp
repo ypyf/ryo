@@ -2,8 +2,10 @@
 #include <ryo/compiler/ir.hpp>
 
 #include <algorithm>
+#include <iterator>
 #include <map>
 #include <set>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -44,6 +46,7 @@ public:
             simplify(function);
             program_.functions[i] = std::move(function);
         }
+        update_requirements();
         prune();
     }
 
@@ -144,13 +147,10 @@ private:
         bool resumed = false;
         for (auto &block : function.blocks) {
             for (const auto &instruction : block.instructions) {
-                if (instruction.opcode == MirOpcode::Perform
-                    || instruction.opcode == MirOpcode::IndirectCall
+                if (instruction.opcode == MirOpcode::IndirectCall
                     || instruction.opcode == MirOpcode::HandleBegin
                     || instruction.opcode == MirOpcode::AddressOf
-                    || instruction.opcode == MirOpcode::ArrayToSlice
-                    || (instruction.opcode == MirOpcode::Call
-                        && (!instruction.callee || !ordinary(*instruction.callee))))
+                    || instruction.opcode == MirOpcode::ArrayToSlice)
                     return std::nullopt;
                 if (instruction.opcode == MirOpcode::Resume
                     && &instruction != &block.instructions.back())
@@ -181,9 +181,10 @@ private:
         function.name += "$direct";
         function.role = FunctionRole::Ordinary;
         function.return_type = *result;
-        function.effect_bounds.clear();
+        const auto requirements = effects_.at(handler);
+        function.effect_bounds.assign(requirements.begin(), requirements.end());
         const auto id = append(std::move(function));
-        effects_[id] = { };
+        effects_[id] = requirements;
         direct_[handler] = id;
         return id;
     }
@@ -215,53 +216,75 @@ private:
         Effects remaining;
     };
 
-    [[nodiscard]] Specialization plan(
+    [[nodiscard]] std::optional<Specialization> plan(
         FunctionId root, const std::vector<Provider> &environment) const
     {
         Specialization result;
-        if (environment.empty() || ordinary(root))
+        if (ordinary(root))
             return result;
 
-        // A nested installation can shadow an incoming provider. Keep that
-        // effect dynamic throughout this clone, including recursive calls.
+        // An operation handler runs with its own effect masked. Include the
+        // handler's requirements in the plan, then continue specializing them
+        // with the remaining outer providers.
         Effects shadowed;
-        std::vector<const MirInstruction *> operations;
-        std::unordered_set<FunctionId> visited;
-        std::vector<FunctionId> pending { root };
+        std::unordered_set<FunctionId> scanned;
+        std::vector<FunctionId> functions { root };
+        while (!functions.empty()) {
+            const auto id = functions.back();
+            functions.pop_back();
+            if (!scanned.insert(id).second)
+                continue;
+            for (const auto &block : get(id).blocks)
+                for (const auto &instruction : block.instructions) {
+                    if (instruction.opcode == MirOpcode::HandleBegin)
+                        for (const auto &binding : instruction.handler_bindings)
+                            shadowed.insert(binding.effect_type);
+                    if (instruction.opcode == MirOpcode::Call && instruction.callee)
+                        functions.push_back(*instruction.callee);
+                }
+        }
+        using State = std::pair<FunctionId, Effects>;
+        std::set<State> visited;
+        std::vector<State> pending { { root, { } } };
+        std::unordered_set<const Provider *> used;
         while (!pending.empty()) {
-            const auto id = pending.back();
+            auto [id, masked_effects] = pending.back();
             pending.pop_back();
-            if (!visited.insert(id).second || ordinary(id))
+            if (!visited.emplace(id, masked_effects).second || ordinary(id))
                 continue;
             const auto &function = get(id);
-            if (function.role == FunctionRole::Handler || function.external_symbol
-                || !function.cleanups.empty() || function.unwind_entry)
-                return { };
+            if (function.role == FunctionRole::Handler || !function.cleanups.empty()
+                || function.unwind_entry)
+                return std::nullopt;
+            if (function.external_symbol) {
+                result.remaining.insert(
+                    function.effect_bounds.begin(), function.effect_bounds.end());
+                continue;
+            }
             for (const auto &block : function.blocks) {
                 for (const auto &instruction : block.instructions) {
                     if (instruction.opcode == MirOpcode::Resume
                         || instruction.opcode == MirOpcode::IndirectCall)
-                        return { };
-                    if (instruction.opcode == MirOpcode::HandleBegin)
-                        for (const auto &binding : instruction.handler_bindings)
-                            shadowed.insert(binding.effect_type);
-                    if (instruction.opcode == MirOpcode::Perform)
-                        operations.push_back(&instruction);
+                        return std::nullopt;
+                    if (instruction.opcode == MirOpcode::Perform && instruction.effect_type) {
+                        const auto *entry = provider(environment, instruction);
+                        if (entry && !masked_effects.contains(entry->effect)
+                            && !shadowed.contains(entry->effect)) {
+                            used.insert(entry);
+                            auto masks = masked_effects;
+                            masks.insert(entry->effect);
+                            pending.emplace_back(entry->function, std::move(masks));
+                        } else {
+                            result.remaining.insert(*instruction.effect_type);
+                        }
+                    }
                     if (instruction.opcode == MirOpcode::Call) {
                         if (!instruction.callee)
-                            return { };
-                        pending.push_back(*instruction.callee);
+                            return std::nullopt;
+                        pending.emplace_back(*instruction.callee, masked_effects);
                     }
                 }
             }
-        }
-        std::unordered_set<const Provider *> used;
-        for (const auto *operation : operations) {
-            const auto *entry = provider(environment, *operation);
-            if (entry && !shadowed.contains(entry->effect))
-                used.insert(entry);
-            else if (operation->effect_type)
-                result.remaining.insert(*operation->effect_type);
         }
         for (const auto &entry : environment)
             if (used.contains(&entry))
@@ -272,11 +295,25 @@ private:
     void specialize_call(MirInstruction &call, const std::vector<Provider> &environment)
     {
         auto selection = plan(*call.callee, environment);
-        if (selection.entries.empty())
+        if (!selection || selection->entries.empty())
             return;
-        for (const auto &entry : selection.entries)
+        for (const auto &entry : selection->entries)
             call.operands.push_back(entry.receiver);
-        call.callee = specialize(*call.callee, std::move(selection));
+        call.callee = specialize(*call.callee, std::move(*selection));
+    }
+
+    void specialize_operation(MirInstruction &instruction, const std::vector<Provider> &environment)
+    {
+        const auto *entry = provider(environment, instruction);
+        if (!entry)
+            return;
+        const auto handled_effect = entry->effect;
+        replace_perform(instruction, *entry);
+        std::vector<Provider> outer;
+        std::ranges::copy_if(environment, std::back_inserter(outer),
+            [&](const Provider &candidate) { return candidate.effect != handled_effect; });
+        if (!ordinary(*instruction.callee))
+            specialize_call(instruction, outer);
     }
 
     FunctionId specialize(FunctionId source, Specialization selection)
@@ -295,15 +332,12 @@ private:
         function.failure_origin.reset();
         const auto id = append(MirFunction { });
         specialized_[key] = id;
+        effects_[id] = std::move(selection.remaining);
         if (control_.contains(source)) {
-            // Local handlers can translate effects. Preserve the public bound
-            // and completion boundaries when the call graph contains them.
             control_.insert(id);
-            effects_[id] = effects_.at(source);
-        } else {
-            effects_[id] = std::move(selection.remaining);
-            function.effect_bounds.assign(effects_[id].begin(), effects_[id].end());
+            effects_[id].insert(effects_.at(source).begin(), effects_.at(source).end());
         }
+        function.effect_bounds.assign(effects_[id].begin(), effects_[id].end());
         // Publish the identity before visiting calls, including recursive calls.
         function.id = id;
         ValueId next_value = 0;
@@ -342,19 +376,9 @@ private:
             load.slots = { slot };
             loads.push_back(std::move(load));
         }
-        for (auto &block : function.blocks) {
-            for (auto &instruction : block.instructions) {
-                if (instruction.opcode == MirOpcode::Perform) {
-                    if (const auto *entry = provider(entries, instruction))
-                        replace_perform(instruction, *entry);
-                } else if (instruction.opcode == MirOpcode::Call && instruction.callee
-                    && !ordinary(*instruction.callee)) {
-                    specialize_call(instruction, entries);
-                }
-            }
-        }
         auto &entry = function.blocks.front().instructions;
         entry.insert(entry.begin(), loads.begin(), loads.end());
+        simplify(function, entries);
         program_.functions[positions_.at(id)] = std::move(function);
         return id;
     }
@@ -380,7 +404,8 @@ private:
     }
 
     std::vector<Provider> providers(const std::vector<NodeId> &stack,
-        const std::unordered_map<NodeId, const MirInstruction *> &begins)
+        const std::unordered_map<NodeId, const MirInstruction *> &begins,
+        const std::vector<Provider> &incoming)
     {
         std::vector<Provider> environment;
         std::unordered_set<TypeId> shadowed;
@@ -397,10 +422,35 @@ private:
                 }
             }
         }
+        for (const auto &entry : incoming)
+            if (!shadowed.contains(entry.effect))
+                environment.push_back(entry);
+        // A direct call has no dynamic masking frame. Leave a provider dynamic
+        // if an unresolved ordinary requirement could reenter its installation.
+        // Error transfers cannot resume the handler computation.
+        bool changed = true;
+        while (changed) {
+            std::set<FunctionId> dynamic;
+            for (const auto &entry : environment) {
+                std::vector<Provider> outer;
+                std::ranges::copy_if(environment, std::back_inserter(outer),
+                    [&](const Provider &candidate) { return candidate.effect != entry.effect; });
+                const auto selection = plan(entry.function, outer);
+                if (!selection || std::ranges::any_of(selection->remaining, [&](TypeId effect) {
+                        return program_.types.records[program_.types.resolve_alias(effect)]
+                                   .effect_kind
+                            == HIRType::EffectKind::Ordinary;
+                    }))
+                    dynamic.insert(entry.function);
+            }
+            changed = std::erase_if(environment, [&](const Provider &entry) {
+                return dynamic.contains(entry.function);
+            }) != 0;
+        }
         return environment;
     }
 
-    void simplify(MirFunction &function)
+    void simplify(MirFunction &function, const std::vector<Provider> &incoming = { })
     {
         std::unordered_map<NodeId, const MirInstruction *> begins;
         std::unordered_map<BlockId, std::vector<NodeId>> stacks;
@@ -463,11 +513,10 @@ private:
                     continue;
                 const auto [found, inserted] = environments.try_emplace(stack);
                 if (inserted)
-                    found->second = providers(stack, begins);
+                    found->second = providers(stack, begins, incoming);
                 const auto &environment = found->second;
                 if (instruction.opcode == MirOpcode::Perform) {
-                    if (const auto *entry = provider(environment, instruction))
-                        replace_perform(instruction, *entry);
+                    specialize_operation(instruction, environment);
                 } else if (instruction.callee && !ordinary(*instruction.callee)) {
                     specialize_call(instruction, environment);
                 }
@@ -558,6 +607,137 @@ private:
             for (auto &edge : block.terminator->successors)
                 for (auto &value : edge.arguments)
                     replace(value);
+        }
+    }
+
+    void update_requirements()
+    {
+        // These are implementation requirements after specialization. Source
+        // uses bounds and function-value signatures remain checked contracts.
+        using Arguments = std::vector<std::variant<TypeId, std::string>>;
+        using Requirement = std::tuple<TypeId, std::optional<std::string>, Arguments>;
+        using Requirements = std::set<Requirement>;
+        const auto arguments = [](const std::vector<GenericArgument> &values) {
+            Arguments result;
+            for (const auto &argument : values) {
+                if (argument.is_type())
+                    result.emplace_back(argument.type_id());
+                else
+                    result.emplace_back(argument.encode().identity());
+            }
+            return result;
+        };
+        std::unordered_map<FunctionId, Requirements> requirements;
+        std::unordered_map<FunctionId, std::vector<FunctionId>> callers;
+        for (const auto &function : program_.functions) {
+            auto &row = requirements[function.id];
+            if (function.external_symbol)
+                for (const auto effect : function.effect_bounds)
+                    row.emplace(effect, std::nullopt, Arguments { });
+            for (const auto &block : function.blocks)
+                for (const auto &instruction : block.instructions) {
+                    if (instruction.callee)
+                        callers[*instruction.callee].push_back(function.id);
+                    for (const auto &binding : instruction.handler_bindings)
+                        for (const auto &operation : binding.operations)
+                            callers[operation.function].push_back(function.id);
+                }
+        }
+        std::vector<FunctionId> pending;
+        std::unordered_set<FunctionId> queued;
+        for (const auto &function : program_.functions) {
+            pending.push_back(function.id);
+            queued.insert(function.id);
+        }
+        while (!pending.empty()) {
+            const auto id = pending.back();
+            pending.pop_back();
+            queued.erase(id);
+            const auto &function = get(id);
+            if (function.external_symbol)
+                continue;
+            std::unordered_map<NodeId, const MirInstruction *> begins;
+            std::unordered_map<ValueId, TypeId> values;
+            for (const auto &block : function.blocks) {
+                for (const auto &parameter : block.parameters)
+                    values.emplace(parameter.value, parameter.type);
+                for (const auto &instruction : block.instructions) {
+                    if (instruction.result)
+                        values.emplace(*instruction.result, instruction.type);
+                    if (instruction.opcode == MirOpcode::HandleBegin)
+                        begins.emplace(*instruction.handler_scope, &instruction);
+                }
+            }
+            Requirements row;
+            using Masks = std::set<std::pair<NodeId, TypeId>>;
+            const auto require
+                = [&](const Requirement &requirement, const std::vector<NodeId> &scopes,
+                      const Masks &masks, const auto &self) -> void {
+                const auto &[effect, operation, operation_arguments] = requirement;
+                for (auto index = scopes.size(); index > 0; --index) {
+                    const auto scope = scopes[index - 1];
+                    const auto begin = begins.find(scope);
+                    if (begin == begins.end() || masks.contains({ scope, effect }))
+                        continue;
+                    bool handled = false;
+                    for (const auto &binding : begin->second->handler_bindings) {
+                        if (binding.effect_type != effect)
+                            continue;
+                        auto handler_scopes = scopes;
+                        const bool error
+                            = program_.types.records[program_.types.resolve_alias(effect)]
+                                  .effect_kind
+                            == HIRType::EffectKind::Error;
+                        if (error)
+                            handler_scopes.resize(index - 1);
+                        auto handler_masks = masks;
+                        handler_masks.emplace(scope, effect);
+                        for (const auto &handler : binding.operations) {
+                            if (operation
+                                && (handler.name != *operation
+                                    || arguments(handler.operation_arguments)
+                                        != operation_arguments))
+                                continue;
+                            handled |= operation.has_value()
+                                || binding.coverage == HandlerBinding::Coverage::Effect;
+                            for (const auto &introduced : requirements.at(handler.function))
+                                self(introduced, handler_scopes, handler_masks, self);
+                        }
+                    }
+                    if (handled)
+                        return;
+                }
+                row.insert(requirement);
+            };
+            for (const auto &block : function.blocks)
+                for (const auto &instruction : block.instructions) {
+                    if (instruction.opcode == MirOpcode::Perform && instruction.effect_type)
+                        require({ *instruction.effect_type, instruction.effect_operation,
+                                    arguments(instruction.generic_arguments) },
+                            instruction.handler_scopes, { }, require);
+                    else if (instruction.opcode == MirOpcode::Call && instruction.callee)
+                        for (const auto &requirement : requirements.at(*instruction.callee))
+                            require(requirement, instruction.handler_scopes, { }, require);
+                    else if (instruction.opcode == MirOpcode::IndirectCall) {
+                        const auto type
+                            = program_.types.resolve_alias(values.at(instruction.operands.front()));
+                        for (const auto effect : program_.types.records[type].function_effects)
+                            require({ effect, std::nullopt, { } }, instruction.handler_scopes, { },
+                                require);
+                    }
+                }
+            if (row == requirements.at(id))
+                continue;
+            requirements[id] = std::move(row);
+            for (const auto caller : callers[id])
+                if (queued.insert(caller).second)
+                    pending.push_back(caller);
+        }
+        for (auto &function : program_.functions) {
+            Effects row;
+            for (const auto &requirement : requirements.at(function.id))
+                row.insert(std::get<0>(requirement));
+            function.effect_bounds.assign(row.begin(), row.end());
         }
     }
 

@@ -8786,7 +8786,11 @@ std::optional<HIRType> TypeChecker::infer_catch(const Expr &expression, const HI
         const auto dispatch_id = catch_dispatches_.size();
         catch_dispatches_.push_back(std::move(dispatch));
         checked_scope->bindings.push_back({ type_table_.intern(entry.effect), entry.operation->name,
-            dispatch_id, entry.operation_arguments });
+            dispatch_id, entry.operation_arguments,
+            scope->catch_all_errors
+                    || std::ranges::contains(scope->caught_errors, type_table_.intern(entry.effect))
+                ? HandlerBinding::Coverage::Effect
+                : HandlerBinding::Coverage::Operation });
     }
 
     if (!result && !pending.empty())
@@ -11084,8 +11088,8 @@ void TypeChecker::add_catch_dispatch(
 
     const auto dispatch_id = catch_dispatches_.size();
     catch_dispatches_.push_back(std::move(dispatch));
-    checked->bindings.push_back(
-        { effect_id, operation.name, dispatch_id, catch_dispatches_.back().operation_arguments });
+    checked->bindings.push_back({ effect_id, operation.name, dispatch_id,
+        catch_dispatches_.back().operation_arguments, HandlerBinding::Coverage::Effect });
     scope.caught_operations.insert(key);
 }
 

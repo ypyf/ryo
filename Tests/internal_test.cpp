@@ -107,6 +107,70 @@ TEST_CASE("import bindings belong to each checking context and HIR outlives sour
     CHECK(ryo::compiler::MirVerifier { }.verify(mir).valid());
 }
 
+TEST_CASE("provider specialization computes remaining requirements across the call graph")
+{
+    using namespace ryo::compiler;
+    const auto lexed = Lexer::lex(read_fixture("provider_requirements.ryo"));
+    REQUIRE(lexed.diagnostics.empty());
+    auto parsed = parse(lexed.tokens);
+    REQUIRE(parsed.source.has_value());
+    std::vector<SourceFile> files;
+    files.push_back(std::move(*parsed.source));
+    const auto checked = TypeChecker { files }.check();
+    for (const auto &diagnostic : checked.diagnostics)
+        MESSAGE(diagnostic.message);
+    REQUIRE(checked.diagnostics.empty());
+    const auto verified = verify_hir(checked.hir_program);
+    REQUIRE(verified.valid());
+    auto mir = MirBuilder::lower(*verified.verified);
+    REQUIRE(collect_monomorphized_mir(mir).empty());
+    simplify_mir_effects(mir);
+    REQUIRE(MirVerifier::verify(mir).valid());
+    const auto requirements = [&](std::string_view name) {
+        const auto function = std::ranges::find(mir.functions, name, &MirFunction::name);
+        REQUIRE(function != mir.functions.end());
+        std::vector<std::string> row;
+        for (const auto effect : function->effect_bounds)
+            row.push_back(mir.types.display(effect));
+        return row;
+    };
+    CHECK(requirements("complete").empty());
+    CHECK(requirements("actual").empty());
+    CHECK(requirements("indirect") == std::vector<std::string> { "Observe[i32]" });
+    CHECK(requirements("opaque").empty());
+    CHECK(requirements("translated") == std::vector<std::string> { "Fault[i64]" });
+    CHECK(requirements("caught").empty());
+    CHECK(requirements("fallible_read") == std::vector<std::string> { "Fault[i32]" });
+    CHECK(requirements("partial") == std::vector<std::string> { "ChoiceFault" });
+    CHECK(requirements("indirect_partial") == std::vector<std::string> { "ChoiceFault" });
+    CHECK(requirements("indirect_complete").empty());
+    CHECK(requirements("sibling_catches") == std::vector<std::string> { "Fault[i64]" });
+    CHECK(requirements("main").empty());
+    bool specialized = false;
+    for (const auto &function : mir.functions) {
+        if (function.name.starts_with("read[") && function.name.ends_with("$providers")) {
+            specialized = true;
+            if (!function.effect_bounds.empty()) {
+                REQUIRE(function.effect_bounds.size() == 1);
+                CHECK(mir.types.display(function.effect_bounds.front()) == "Fault[i32]");
+            }
+        }
+    }
+    CHECK(specialized);
+    bool nested_specialized = false;
+    for (const auto &function : mir.functions) {
+        if (!function.name.starts_with("observed[") || !function.name.ends_with("$providers"))
+            continue;
+        nested_specialized = true;
+        for (const auto &block : function.blocks)
+            for (const auto &instruction : block.instructions) {
+                CHECK(instruction.opcode != MirOpcode::Perform);
+                CHECK(instruction.opcode != MirOpcode::HandleBegin);
+            }
+    }
+    CHECK(nested_specialized);
+}
+
 TEST_CASE("effect contracts and lexical handler selection reach MIR")
 {
     const auto lexed = Lexer::lex(read_fixture("effects.ryo"));
