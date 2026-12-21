@@ -1,0 +1,39 @@
+import "std/fmt";
+
+func main() {
+    var a: [16384]i64;
+    var b: [16384]i64;
+    var c: [16384]i64;
+    var row: usize = 0;
+    while row < 128 {
+        var column: usize = 0;
+        while column < 128 {
+            a[row * 128 + column] = i64(row + column + 1);
+            b[row * 128 + column] = i64(row + column + 1);
+            column += 1;
+        }
+        row += 1;
+    }
+    row = 0;
+    while row < 128 {
+        var column: usize = 0;
+        while column < 128 {
+            var value: i64 = 0;
+            var inner: usize = 0;
+            while inner < 128 {
+                value += a[row * 128 + inner] * b[inner * 128 + column];
+                inner += 1;
+            }
+            c[row * 128 + column] = value;
+            column += 1;
+        }
+        row += 1;
+    }
+    var total: i64 = 0;
+    var index: usize = 0;
+    while index < 16384 {
+        total += c[index];
+        index += 1;
+    }
+    fmt.print("{}\n", total);
+}

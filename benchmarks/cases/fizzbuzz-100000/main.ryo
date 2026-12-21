@@ -1,0 +1,19 @@
+import "std/fmt";
+
+func main() {
+    var total: i64 = 0;
+    var n: i64 = 1;
+    while n <= 100000 {
+        if n % 15 == 0 {
+            total += 3;
+        } else if n % 3 == 0 {
+            total += 1;
+        } else if n % 5 == 0 {
+            total += 2;
+        } else {
+            total += n;
+        }
+        n += 1;
+    }
+    fmt.print("{}\n", total);
+}

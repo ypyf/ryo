@@ -1,0 +1,24 @@
+import { Failure } from "std/effects";
+import "std/fmt";
+import "std/mem";
+
+func main() {
+    {
+        values := mem.alloc[i64](1000000);
+        defer mem.free(values);
+        var i: usize = 0;
+        while i < 1000000 {
+            values[i] = i64(i);
+            i += 1;
+        }
+        var total: i64 = 0;
+        i = 0;
+        while i < 1000000 {
+            total += values[i];
+            i += 1;
+        }
+        fmt.print("{}\n", total);
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => {
+        fmt.print("allocation failure\n");
+    };
+}

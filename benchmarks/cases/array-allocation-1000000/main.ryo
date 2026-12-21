@@ -1,0 +1,13 @@
+import { Failure } from "std/effects";
+import "std/fmt";
+import "std/mem";
+
+func main() {
+    {
+        values := mem.alloc[i64](1000000);
+        defer mem.free(values);
+        fmt.print("{}\n", values.len);
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => {
+        fmt.print("allocation failure\n");
+    };
+}
