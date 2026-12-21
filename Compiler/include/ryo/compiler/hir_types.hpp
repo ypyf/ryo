@@ -44,6 +44,10 @@ struct HIRInterfaceMethod {
 };
 
 struct HIRType {
+    enum class EffectKind {
+        Ordinary,
+        Error,
+    };
     enum class Kind {
         Named,
         CFunction,
@@ -62,6 +66,7 @@ struct HIRType {
     SourceSpan span = { };
     SymbolId symbol = 0;
     SymbolId effect_declaration = 0;
+    EffectKind effect_kind = EffectKind::Ordinary;
     SymbolId parameter = 0;
     TypeId id = 0;
     DeclarationId declaration = 0;
@@ -118,9 +123,9 @@ public:
     [[nodiscard]] std::vector<std::string> validate() const;
 
 private:
-    using NodeKey = std::tuple<HIRType::Kind, SymbolId, SymbolId, SymbolId, std::string,
-        std::vector<std::variant<TypeId, std::string>>, std::optional<std::string>, bool, bool,
-        std::vector<TypeId>>;
+    using NodeKey = std::tuple<HIRType::Kind, SymbolId, SymbolId, SymbolId, HIRType::EffectKind,
+        std::string, std::vector<std::variant<TypeId, std::string>>, std::optional<std::string>,
+        bool, bool, std::vector<TypeId>>;
     std::map<NodeKey, TypeId> nodes_;
     std::unordered_map<SymbolId, TypeId> definitions_;
     struct InstanceState {

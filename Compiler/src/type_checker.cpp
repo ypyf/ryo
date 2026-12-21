@@ -1616,6 +1616,9 @@ HIRType TypeChecker::resolve_type_syntax(const TypeExpr &syntax, std::size_t fil
                     type.name = found->declaration->name;
                 } else if (const auto *effect = member.get<EffectRef>()) {
                     type.effect_declaration = symbols_.id(effect->declaration);
+                    type.effect_kind = effect->declaration->is_error
+                        ? HIRType::EffectKind::Error
+                        : HIRType::EffectKind::Ordinary;
                     type.name = effect->declaration->name;
                 } else if (member.state == ModuleMemberResolution::State::Found) {
                     report(file,
@@ -1629,6 +1632,9 @@ HIRType TypeChecker::resolve_type_syntax(const TypeExpr &syntax, std::size_t fil
                 type.name = found->declaration->name;
             } else if (const auto effect = effects_.find(key); effect != effects_.end()) {
                 type.effect_declaration = symbols_.id(effect->second.declaration);
+                type.effect_kind = effect->second.declaration->is_error
+                    ? HIRType::EffectKind::Error
+                    : HIRType::EffectKind::Ordinary;
                 type.name = effect->second.declaration->name;
             }
         }
@@ -8600,6 +8606,7 @@ std::optional<HIRType> TypeChecker::infer_catch(const Expr &expression, const HI
             continue;
         auto effect_type = named_type(effect->declaration->name);
         effect_type.effect_declaration = symbols_.id(effect->declaration);
+        effect_type.effect_kind = HIRType::EffectKind::Error;
         effect_type.arguments = effect_arguments;
 
         const auto &operation_ids = symbols_.parameters.at(operation);
@@ -10516,6 +10523,8 @@ std::optional<HIRType> TypeChecker::check_effect_operation_call(const Expr &expr
     auto instantiated = named_type(declaration.name);
     instantiated.arguments = effect_arguments;
     instantiated.effect_declaration = symbols_.id(&declaration);
+    instantiated.effect_kind
+        = declaration.is_error ? HIRType::EffectKind::Error : HIRType::EffectKind::Ordinary;
     facts_.effect_calls[&expression] = EffectOperationCall { type_table_.intern(instantiated),
         operation->name, operation_arguments };
     GenericBindings bindings;

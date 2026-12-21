@@ -1,0 +1,35 @@
+import "std/testing";
+
+type Fault error { bad(code: i32); }
+type Small extern "C" struct { x: i32, y: i32 }
+type Large extern "C" struct { values: [8]i64 }
+func number(fail: bool) i32 uses [Fault] {
+    if fail { Fault.bad(42); }
+    return 7;
+}
+export "C" func scalar(fail: bool) i32 {
+    return number(fail) catch Fault.bad(code) => code;
+}
+export "C" func small(fail: bool) Small {
+    value := number(fail) catch Fault.bad(code) => code;
+    return Small{x: value, y: value + 1};
+}
+export "C" func large(fail: bool) Large {
+    value := number(fail) catch Fault.bad(code) => code;
+    return Large{values: [8]i64{i64(value), 2, 3, 4, 5, 6, 7, 8}};
+}
+export "C" func unit(fail: bool, value: *i32) {
+    *value = number(fail) catch Fault.bad(code) => code;
+}
+extern "C" func verify_exports() bool;
+test "C exports preserve logical scalar aggregate and unit results" {
+    testing.expect(verify_exports());
+    testing.expect_eq(42, scalar(true));
+    testing.expect_eq(7, large(false).values[0]);
+}
+
+// RUN: test --c-source=native.c --opt-level=0
+// RUN: test --c-source=native.c --opt-level=3
+// RUN: test --emit=llvm-ir --opt-level=0 --target=x86_64-unknown-linux-gnu
+// RUN: test --emit=llvm-ir --opt-level=0 --target=x86_64-pc-windows-msvc
+// RUN: test --emit=llvm-ir --opt-level=0 --target=aarch64-apple-macosx

@@ -210,9 +210,22 @@ private:
         instruction.generic_arguments.clear();
     }
 
-    [[nodiscard]] bool can_specialize(
+    struct Specialization {
+        std::vector<Provider> entries;
+        Effects remaining;
+    };
+
+    [[nodiscard]] Specialization plan(
         FunctionId root, const std::vector<Provider> &environment) const
     {
+        Specialization result;
+        if (environment.empty() || ordinary(root))
+            return result;
+
+        // A nested installation can shadow an incoming provider. Keep that
+        // effect dynamic throughout this clone, including recursive calls.
+        Effects shadowed;
+        std::vector<const MirInstruction *> operations;
         std::unordered_set<FunctionId> visited;
         std::vector<FunctionId> pending { root };
         while (!pending.empty()) {
@@ -222,25 +235,55 @@ private:
                 continue;
             const auto &function = get(id);
             if (function.role == FunctionRole::Handler || function.external_symbol
-                || control_.contains(id))
-                return false;
+                || !function.cleanups.empty() || function.unwind_entry)
+                return { };
             for (const auto &block : function.blocks) {
                 for (const auto &instruction : block.instructions) {
-                    if (instruction.opcode == MirOpcode::Perform
-                        && !provider(environment, instruction))
-                        return false;
-                    if (instruction.opcode == MirOpcode::Call && instruction.callee)
+                    if (instruction.opcode == MirOpcode::Resume
+                        || instruction.opcode == MirOpcode::IndirectCall)
+                        return { };
+                    if (instruction.opcode == MirOpcode::HandleBegin)
+                        for (const auto &binding : instruction.handler_bindings)
+                            shadowed.insert(binding.effect_type);
+                    if (instruction.opcode == MirOpcode::Perform)
+                        operations.push_back(&instruction);
+                    if (instruction.opcode == MirOpcode::Call) {
+                        if (!instruction.callee)
+                            return { };
                         pending.push_back(*instruction.callee);
+                    }
                 }
             }
         }
-        return true;
+        std::unordered_set<const Provider *> used;
+        for (const auto *operation : operations) {
+            const auto *entry = provider(environment, *operation);
+            if (entry && !shadowed.contains(entry->effect))
+                used.insert(entry);
+            else if (operation->effect_type)
+                result.remaining.insert(*operation->effect_type);
+        }
+        for (const auto &entry : environment)
+            if (used.contains(&entry))
+                result.entries.push_back(entry);
+        return result;
     }
 
-    FunctionId specialize(FunctionId source, const std::vector<Provider> &environment)
+    void specialize_call(MirInstruction &call, const std::vector<Provider> &environment)
     {
+        auto selection = plan(*call.callee, environment);
+        if (selection.entries.empty())
+            return;
+        for (const auto &entry : selection.entries)
+            call.operands.push_back(entry.receiver);
+        call.callee = specialize(*call.callee, std::move(selection));
+    }
+
+    FunctionId specialize(FunctionId source, Specialization selection)
+    {
+        auto &entries = selection.entries;
         Providers providers;
-        for (const auto &entry : environment)
+        for (const auto &entry : entries)
             providers.emplace_back(entry.effect, entry.function);
         const auto key = std::pair { source, providers };
         if (const auto found = specialized_.find(key); found != specialized_.end())
@@ -250,13 +293,19 @@ private:
         function.role = FunctionRole::Ordinary;
         function.test_origin.reset();
         function.failure_origin.reset();
-        function.effect_bounds.clear();
         const auto id = append(MirFunction { });
         specialized_[key] = id;
-        effects_[id] = { };
+        if (control_.contains(source)) {
+            // Local handlers can translate effects. Preserve the public bound
+            // and completion boundaries when the call graph contains them.
+            control_.insert(id);
+            effects_[id] = effects_.at(source);
+        } else {
+            effects_[id] = std::move(selection.remaining);
+            function.effect_bounds.assign(effects_[id].begin(), effects_[id].end());
+        }
         // Publish the identity before visiting calls, including recursive calls.
         function.id = id;
-        auto entries = environment;
         ValueId next_value = 0;
         NodeId next_instruction = 0;
         for (const auto &block : function.blocks) {
@@ -296,12 +345,11 @@ private:
         for (auto &block : function.blocks) {
             for (auto &instruction : block.instructions) {
                 if (instruction.opcode == MirOpcode::Perform) {
-                    replace_perform(instruction, *provider(entries, instruction));
+                    if (const auto *entry = provider(entries, instruction))
+                        replace_perform(instruction, *entry);
                 } else if (instruction.opcode == MirOpcode::Call && instruction.callee
                     && !ordinary(*instruction.callee)) {
-                    instruction.callee = specialize(*instruction.callee, environment);
-                    for (const auto &entry : entries)
-                        instruction.operands.push_back(entry.receiver);
+                    specialize_call(instruction, entries);
                 }
             }
         }
@@ -421,15 +469,7 @@ private:
                     if (const auto *entry = provider(environment, instruction))
                         replace_perform(instruction, *entry);
                 } else if (instruction.callee && !ordinary(*instruction.callee)) {
-                    std::vector<Provider> needed;
-                    for (const auto &entry : environment)
-                        if (effects_.at(*instruction.callee).contains(entry.effect))
-                            needed.push_back(entry);
-                    if (needed.empty() || !can_specialize(*instruction.callee, needed))
-                        continue;
-                    instruction.callee = specialize(*instruction.callee, needed);
-                    for (const auto &entry : needed)
-                        instruction.operands.push_back(entry.receiver);
+                    specialize_call(instruction, environment);
                 }
             }
         }

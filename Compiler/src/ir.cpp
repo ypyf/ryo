@@ -221,7 +221,7 @@ private:
         if (cleanup.panic) {
             terminate_panic();
         } else {
-            auto call = cleanup.call;
+            auto call = cleanup_prototypes_.at(index);
             call.id = next_instruction_++;
             call.scope = scope_ids_.back();
             call.operands.clear();
@@ -230,6 +230,9 @@ private:
             call.result.reset();
             // Exit-time dispatch must respect the current dynamic masks.
             call.static_handler.reset();
+            call.handler_scopes = cleanup.handler_scopes;
+            if (!mir_.cleanups[index].action)
+                mir_.cleanups[index].action = call.id;
             mir_.blocks[current_].instructions.push_back(std::move(call));
             branch_to(next);
         }
@@ -256,22 +259,25 @@ private:
             const auto result = lower_expression(expression, false, true);
             if (!result)
                 return;
-            cleanup.call = std::move(mir_.blocks[current_].instructions.back());
+            auto call = std::move(mir_.blocks[current_].instructions.back());
             mir_.blocks[current_].instructions.pop_back();
-            if (cleanup.call.opcode == MirOpcode::Print && !cleanup.call.slots.empty()) {
-                const auto value = load_slot(cleanup.call.slots.front(), false);
-                cleanup.call.operands = { value->id };
-                cleanup.call.slots.clear();
+            if (call.opcode == MirOpcode::Print && !call.slots.empty()) {
+                const auto value = load_slot(call.slots.front(), false);
+                call.operands = { value->id };
+                call.slots.clear();
             }
-            for (const auto operand : cleanup.call.operands) {
+            for (const auto operand : call.operands) {
                 const auto type = value_types_.at(operand);
                 const auto slot = cleanup_slot(type);
                 emit(MirOpcode::Initialize, type, { }, { operand }, { }, slot, false);
                 cleanup.arguments.push_back(slot);
             }
-            cleanup.call.operands.clear();
-            cleanup.call.result.reset();
-            cleanup.call.slots.clear();
+            call.operands.clear();
+            call.result.reset();
+            call.slots.clear();
+            cleanup_prototypes_.push_back(std::move(call));
+        } else {
+            cleanup_prototypes_.emplace_back();
         }
         const auto pending = cleanup_slot(builtin_type("bool"));
         cleanup.pending = pending;
@@ -324,6 +330,9 @@ private:
     std::vector<LoopTargets> loops_;
     std::vector<TypeId> handle_result_types_;
     std::vector<std::vector<ActiveHandler>> active_handlers_;
+    // Registration-time call recipes stay in the lowerer. MIR records only a
+    // concrete action instruction and the slots containing its saved operands.
+    std::vector<MirInstruction> cleanup_prototypes_;
     SourceSpan active_span_;
 
     [[nodiscard]] const HIRDeclaration *declaration(DeclarationId id) const
@@ -567,6 +576,7 @@ private:
         instruction.slots = std::move(slots);
         instruction.destination = destination;
         instruction.span = active_span_;
+        instruction.handler_scopes = handler_ids_;
         if (!has_result) {
             mir_.blocks[current_].instructions.push_back(std::move(instruction));
             return std::nullopt;
@@ -3234,12 +3244,10 @@ private:
             unit.kind = HIRType::Kind::Tuple;
             const auto unit_type = register_type(program_.types.intern(std::move(unit)));
             HIRExpression entry;
-            entry.id = static_cast<NodeId>(program_.expressions.size());
             entry.span = source.span;
             entry.kind = HIRExpressionKind::ConstructTuple;
             entry.type = unit_type;
             entry.category = HIRValueCategory::Value;
-            typed.handler_entry = entry.id;
             if (found->second->context && !found->second->context->captures.empty()) {
                 const auto &context = *found->second->context;
                 HIRType environment;
@@ -3263,6 +3271,8 @@ private:
                             register_type(context.capture_types[index]) });
                 }
             }
+            entry.id = static_cast<NodeId>(program_.expressions.size());
+            typed.handler_entry = entry.id;
             program_.expressions.push_back(std::move(entry));
 
             for (const auto &binding : found->second->bindings) {
@@ -4511,6 +4521,17 @@ MirProgram MirBuilder::lower(const VerifiedHIR &verified)
     return result;
 }
 
+static std::vector<TypeId> suspending_effects(const HIRTypeTable &types, const HIRType &signature)
+{
+    std::vector<TypeId> effects;
+    if (signature.kind == HIRType::Kind::Function)
+        for (const auto effect : signature.function_effects)
+            if (types.records[types.resolve_alias(effect)].effect_kind
+                == HIRType::EffectKind::Ordinary)
+                effects.push_back(effect);
+    return effects;
+}
+
 void analyze_mir_continuations(MirProgram &program)
 {
     std::unordered_map<FunctionId, std::unordered_map<NodeId, std::vector<TypeId>>>
@@ -4530,9 +4551,8 @@ void analyze_mir_continuations(MirProgram &program)
                     && !instruction.operands.empty()) {
                     const auto &type = program.types.records[program.types.resolve_alias(
                         values.at(instruction.operands.front()))];
-                    if (type.kind == HIRType::Kind::Function && !type.function_effects.empty())
-                        indirect_effects[function.id].emplace(
-                            instruction.id, type.function_effects);
+                    if (auto effects = suspending_effects(program.types, type); !effects.empty())
+                        indirect_effects[function.id].emplace(instruction.id, std::move(effects));
                 }
     }
     std::unordered_set<FunctionId> suspending_functions;
@@ -4562,12 +4582,24 @@ void analyze_mir_continuations(MirProgram &program)
         function.has_continuation = suspending_functions.contains(function.id);
         // Synchronous cleanups cannot enter this suspension-only dispatcher.
         if (!function.has_continuation && function.unwind_entry) {
+            std::unordered_set<BlockId> normal_blocks;
+            std::vector<BlockId> normal_pending { 0 };
+            while (!normal_pending.empty()) {
+                const auto id = normal_pending.back();
+                normal_pending.pop_back();
+                if (!normal_blocks.insert(id).second)
+                    continue;
+                const auto block = std::ranges::find(function.blocks, id, &MirBlock::id);
+                if (block != function.blocks.end() && block->terminator)
+                    for (const auto &successor : block->terminator->successors)
+                        normal_pending.push_back(successor.target);
+            }
             std::unordered_set<BlockId> unwind_blocks;
             std::vector<BlockId> pending { *function.unwind_entry };
             while (!pending.empty()) {
                 const auto id = pending.back();
                 pending.pop_back();
-                if (!unwind_blocks.insert(id).second)
+                if (normal_blocks.contains(id) || !unwind_blocks.insert(id).second)
                     continue;
                 const auto block = std::ranges::find(function.blocks, id, &MirBlock::id);
                 if (block == function.blocks.end() || !block->terminator)
@@ -4583,11 +4615,9 @@ void analyze_mir_continuations(MirProgram &program)
             function.unwind_result_size.reset();
         }
         function.requires_effect_context = function.has_continuation
-            || function.role == FunctionRole::Handler || function.closure;
-        for (const auto &block : function.blocks)
-            for (const auto &instruction : block.instructions)
-                if (instruction.opcode == MirOpcode::IndirectCall)
-                    function.requires_effect_context = true;
+            || function.role == FunctionRole::Handler
+            || (indirect_effects.contains(function.id)
+                && !indirect_effects.at(function.id).empty());
         function.continuation_points.clear();
         const auto may_suspend = [&](const MirInstruction &instruction) {
             if (indirect_effects[function.id].contains(instruction.id)
@@ -4952,6 +4982,39 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
         diagnose(0, 0, { }, std::move(error));
     if (!result.diagnostics.empty())
         return result;
+    if (program.error_results.size() != program.error_result_types.size())
+        diagnose(0, 0, { }, "MIR error result ABI indexes disagree");
+    for (const auto &[result_type, layout] : program.error_results) {
+        if (result_type >= program.types.records.size()
+            || layout.value >= program.types.records.size()) {
+            diagnose(0, 0, { }, "MIR error result ABI refers to an unknown type");
+            continue;
+        }
+        const auto &result = program.types.records[program.types.resolve_alias(result_type)];
+        if (result.kind != HIRType::Kind::Named
+            || result.declaration_kind != TypeDecl::Kind::Enum) {
+            diagnose(0, 0, { }, "MIR error result ABI requires an enum representation");
+            continue;
+        }
+        const auto success
+            = std::ranges::find(result.variants, layout.success, &HIRVariant::declaration);
+        const auto error
+            = std::ranges::find(result.variants, layout.error, &HIRVariant::declaration);
+        const auto &logical = program.types.records[program.types.resolve_alias(layout.value)];
+        const auto reverse = program.error_result_types.find(layout.value);
+        const bool has_success_payload = logical.kind != HIRType::Kind::Never;
+        if (success == result.variants.end() || error == result.variants.end()
+            || success->payload.has_value() != has_success_payload
+            || (success->payload && !program.types.equivalent(*success->payload, layout.value))
+            || !error->payload || *error->payload >= program.types.records.size()
+            || reverse == program.error_result_types.end() || reverse->second != result_type)
+            diagnose(0, 0, { }, "MIR error result ABI has invalid success or error variants");
+    }
+    for (const auto &[value, result_type] : program.error_result_types) {
+        const auto result = program.error_results.find(result_type);
+        if (result == program.error_results.end() || result->second.value != value)
+            diagnose(0, 0, { }, "MIR error result ABI index has no matching layout");
+    }
     for (const auto &function : program.functions) {
         for (const auto &parameter : function.generic_parameters)
             if (parameter.constant_type && *parameter.constant_type >= program.types.records.size())
@@ -4965,9 +5028,22 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                     "MIR function has an invalid type obligation");
         if (function.return_type >= program.types.records.size())
             diagnose(function.id, 0, { }, "MIR function has an unknown return type");
+        if (function.logical_return_type) {
+            if (*function.logical_return_type >= program.types.records.size()) {
+                diagnose(function.id, 0, { }, "MIR function has an unknown logical return type");
+            } else if (const auto result = program.error_results.find(function.return_type);
+                result == program.error_results.end()
+                || result->second.value != *function.logical_return_type) {
+                diagnose(function.id, 0, { }, "MIR function has an invalid error result ABI");
+            }
+        }
         for (const auto effect : function.effect_bounds)
             if (effect >= program.types.records.size())
                 diagnose(function.id, 0, { }, "MIR function has an unknown effect bound");
+            else if (!program.error_results.empty()
+                && program.types.records[program.types.resolve_alias(effect)].effect_kind
+                    == HIRType::EffectKind::Error)
+                diagnose(function.id, 0, { }, "MIR error effect bound escaped error lowering");
         if (function.external_symbol.has_value()) {
             if (!function.generic_parameters.empty())
                 diagnose(
@@ -5034,15 +5110,24 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                 if (slot >= function.slots.size())
                     diagnose(function.id, 0, { }, "MIR cleanup argument refers to an unknown Slot");
             if (!cleanup.panic) {
-                const auto opcode = cleanup.call.opcode;
-                if (opcode != MirOpcode::Call && opcode != MirOpcode::IndirectCall
-                    && opcode != MirOpcode::Perform && opcode != MirOpcode::Print)
-                    diagnose(function.id, 0, cleanup.call.span,
-                        "MIR cleanup has an invalid deferred operation");
-                if (!cleanup.call.operands.empty() || !cleanup.call.slots.empty()
-                    || cleanup.call.result.has_value())
-                    diagnose(function.id, 0, cleanup.call.span,
-                        "MIR cleanup retains registration-time SSA state");
+                if (function.logical_return_type && cleanup.action)
+                    diagnose(function.id, 0, { }, "MIR error lowering retains a cleanup recipe");
+                if (!function.logical_return_type && cleanup.action) {
+                    const auto action
+                        = std::ranges::find_if(function.blocks, [&](const auto &block) {
+                              return std::ranges::any_of(
+                                  block.instructions, [&](const auto &instruction) {
+                                      return instruction.id == *cleanup.action
+                                          && (instruction.opcode == MirOpcode::Call
+                                              || instruction.opcode == MirOpcode::IndirectCall
+                                              || instruction.opcode == MirOpcode::Perform
+                                              || instruction.opcode == MirOpcode::Print);
+                                  });
+                          });
+                    if (action == function.blocks.end())
+                        diagnose(
+                            function.id, 0, { }, "MIR cleanup action is not an executable call");
+                }
             }
         }
         std::unordered_set<SlotId> parameters;
@@ -5133,6 +5218,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                     break;
                 }
                 case MirOpcode::Constant:
+                case MirOpcode::CallerLocation:
                 case MirOpcode::AddressOf:
                 case MirOpcode::TypeSize:
                 case MirOpcode::TypeAlignment:
@@ -5459,6 +5545,28 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
         };
         for (const auto &block : function.blocks) {
             for (const auto &instruction : block.instructions) {
+                if (!program.error_results.empty()) {
+                    if (instruction.opcode == MirOpcode::Perform && instruction.effect_type
+                        && *instruction.effect_type < program.types.records.size()
+                        && program.types
+                                .records[program.types.resolve_alias(*instruction.effect_type)]
+                                .effect_kind
+                            == HIRType::EffectKind::Error)
+                        diagnose(function.id, block.id, instruction.span,
+                            "MIR error operation escaped error lowering");
+                    if (instruction.opcode == MirOpcode::HandleBegin
+                        && std::ranges::any_of(
+                            instruction.handler_bindings, [&](const auto &binding) {
+                                return binding.effect_type < program.types.records.size()
+                                    && program.types
+                                           .records[program.types.resolve_alias(
+                                               binding.effect_type)]
+                                           .effect_kind
+                                    == HIRType::EffectKind::Error;
+                            }))
+                        diagnose(function.id, block.id, instruction.span,
+                            "MIR error catch escaped error lowering");
+                }
                 if (instruction.opcode != MirOpcode::PropertyProjection)
                     continue;
                 if (!instruction.result.has_value() || instruction.operands.size() != 1)
@@ -5681,6 +5789,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
             const auto &x = types.records[a];
             const auto &y = types.records[b];
             if (x.kind != y.kind || x.read_only != y.read_only || x.symbol != y.symbol
+                || x.effect_declaration != y.effect_declaration || x.effect_kind != y.effect_kind
                 || x.arguments.size() != y.arguments.size())
                 return;
             for (std::size_t index = 0; index < x.arguments.size(); ++index)
@@ -5699,7 +5808,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
             const auto &b = types.records[types.resolve_alias(right)];
             if (a.kind != b.kind || a.c_variadic != b.c_variadic || a.read_only != b.read_only
                 || a.symbol != b.symbol || a.parameter != b.parameter
-                || a.effect_declaration != b.effect_declaration
+                || a.effect_declaration != b.effect_declaration || a.effect_kind != b.effect_kind
                 || a.arguments.size() != b.arguments.size() || a.array_length != b.array_length)
                 return false;
             for (std::size_t index = 0; index < a.arguments.size(); ++index) {
@@ -5985,8 +6094,8 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                     } else {
                         if (signature.c_variadic != callee->c_variadic
                             || signature.arguments.size() != callee->parameter_slots.size() + 1
-                            || !types.equivalent(
-                                signature.arguments.front().type_id(), callee->return_type))
+                            || !types.equivalent(signature.arguments.front().type_id(),
+                                callee->logical_return_type.value_or(callee->return_type)))
                             diagnose(function.id, block.id, instruction.span,
                                 "MIR function address signature mismatch");
                         for (std::size_t index = 0; index < callee->parameter_slots.size()
@@ -6012,11 +6121,14 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                             "MIR indirect call requires a C function pointer");
                     } else {
                         const auto &signature = types.records[types.resolve_alias(*target)];
+                        auto expected_return = signature.arguments.front().type_id();
+                        if (signature.kind == HIRType::Kind::Function)
+                            if (const auto result = program.error_result_for(expected_return))
+                                expected_return = *result;
                         if (instruction.operands.size() < signature.arguments.size()
                             || (!signature.c_variadic
                                 && instruction.operands.size() != signature.arguments.size())
-                            || !types.equivalent(
-                                instruction.type, signature.arguments.front().type_id()))
+                            || !types.equivalent(instruction.type, expected_return))
                             diagnose(function.id, block.id, instruction.span,
                                 "MIR indirect call signature mismatch");
                         for (std::size_t index = 1; index < signature.arguments.size()
@@ -6492,8 +6604,9 @@ MirVerificationResult verify_mir_analysis(
                         && !instruction.operands.empty()) {
                         const auto &type = program.types.records[program.types.resolve_alias(
                             values.at(instruction.operands.front()))];
-                        if (type.kind == HIRType::Kind::Function && !type.function_effects.empty())
-                            expected_suspensions.emplace(instruction.id, type.function_effects);
+                        if (auto effects = suspending_effects(program.types, type);
+                            !effects.empty())
+                            expected_suspensions.emplace(instruction.id, std::move(effects));
                     } else if (instruction.opcode == MirOpcode::Perform) {
                         auto &effects = expected_suspensions[instruction.id];
                         if (instruction.effect_type.has_value())

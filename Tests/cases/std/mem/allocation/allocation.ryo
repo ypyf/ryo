@@ -58,6 +58,24 @@ test "allocation raises Overflow when the byte count exceeds usize" {
     };
 }
 
+func repeated_allocations(count: usize) u64 uses [mem.Alloc, Failure[mem.AllocationError]] {
+    var iteration: usize = 0;
+    var checksum: u64 = 0;
+    while iteration < count {
+        bytes := mem.alloc[u8](10);
+        bytes[0] = u8(iteration);
+        checksum += u64(bytes[0]);
+        mem.free(bytes);
+        iteration += 1;
+    }
+    return checksum;
+}
+
+test "repeated allocation and release does not accumulate continuation stack" {
+    checksum := repeated_allocations(10000) |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => 0;
+    testing.expect_eq(1273080, checksum);
+}
+
 
 func try_buffer(count: usize) bool {
     return {

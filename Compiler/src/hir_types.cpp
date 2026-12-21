@@ -141,7 +141,7 @@ TypeId HIRTypeTable::intern(HIRType type)
         else
             arguments.emplace_back(argument.encode().identity());
     }
-    NodeKey key { type.kind, type.symbol, type.effect_declaration, type.parameter,
+    NodeKey key { type.kind, type.symbol, type.effect_declaration, type.parameter, type.effect_kind,
         type.symbol || type.effect_declaration || type.parameter ? std::string { } : type.name,
         std::move(arguments),
         type.array_length ? std::optional { type.array_length->identity() } : std::nullopt,
@@ -159,6 +159,7 @@ TypeId HIRTypeTable::intern(HIRType type)
     record.span = type.span;
     record.symbol = type.symbol;
     record.effect_declaration = type.effect_declaration;
+    record.effect_kind = type.effect_kind;
     record.parameter = type.parameter;
     record.array_length = std::move(type.array_length);
     record.id = id;
@@ -727,7 +728,8 @@ bool compatible_shape(const HIRType &a, const HIRType &b, bool conversion)
 {
     if (a.kind != b.kind || a.read_only != b.read_only || a.c_variadic != b.c_variadic
         || a.symbol != b.symbol || a.parameter != b.parameter
-        || a.effect_declaration != b.effect_declaration || a.arguments.size() != b.arguments.size()
+        || a.effect_declaration != b.effect_declaration || a.effect_kind != b.effect_kind
+        || a.arguments.size() != b.arguments.size()
         || a.array_length.has_value() != b.array_length.has_value()
         || (!a.symbol && !a.parameter && !a.effect_declaration && a.name != b.name))
         return false;

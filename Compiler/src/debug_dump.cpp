@@ -52,6 +52,8 @@ const char *edge_text(MirEdgeKind kind)
 const char *opcode_text(MirOpcode opcode)
 {
     switch (opcode) {
+    case MirOpcode::CallerLocation:
+        return "caller-location";
     case MirOpcode::CleanupEnter:
         return "CleanupEnter";
     case MirOpcode::CleanupTest:
@@ -605,6 +607,14 @@ std::string dump_mir(const MirProgram &program, MirDumpStage stage,
                 << " type=" << program.types.display(slot.type) << " scope=#" << slot.scope
                 << (slot.lifetime ? " lifetime=#" + std::to_string(*slot.lifetime) : "")
                 << " span=" << span_text(slot.span) << "\n";
+        }
+        for (const auto &cleanup : function.cleanups) {
+            out << "  cleanup slot=#" << cleanup.pending << " scope=#" << cleanup.scope;
+            if (cleanup.action)
+                out << " action=#" << *cleanup.action;
+            if (cleanup.panic)
+                out << " panic";
+            out << '\n';
         }
         for (const auto &block : function.blocks) {
             out << "  block#" << block.id << " preds=";

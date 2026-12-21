@@ -1,0 +1,157 @@
+import "std/testing";
+
+type Fault error { code(value: i32); }
+type TextFault error {
+    message(text: []const u8, value: i64);
+}
+type Generic[E] error { raise(value: E); }
+type Large struct { values: [8]i64 }
+type WideFault error { failed(values: [8]i64); }
+type LeftFault error { left(code: i32); }
+type RightFault error { right(text: []const u8); }
+
+func leaf(fail: bool) Large uses [TextFault] {
+    if fail { TextFault.message("payload", 42); }
+    return Large{values: [8]i64{1, 2, 3, 4, 5, 6, 7, 8}};
+}
+func forward(fail: bool) Large uses [TextFault] { return leaf(fail); }
+func fail() i32 uses [Fault] { Fault.code(7); }
+func generic[T](value: T) T uses [Generic[T]] { Generic[T].raise(value); }
+func fail_wide() i32 uses [WideFault] {
+    WideFault.failed([8]i64{1, 2, 3, 4, 5, 6, 7, 8});
+}
+func fail_either(left: bool, right: bool) i32 uses [LeftFault, RightFault] {
+    if left { LeftFault.left(17); }
+    if right { RightFault.right("right"); }
+    return 23;
+}
+func catch_either(left: bool, right: bool) i32 {
+    return fail_either(left, right) catch {
+        LeftFault.left(code) => code,
+        RightFault.right(text) => i32(text.len),
+    };
+}
+func record(trace: *i32) { *trace = *trace * 10 + 1; }
+func deferred(trace: *i32) uses [Fault] {
+    defer record(trace);
+    fail();
+}
+
+test "explicit error results preserve aggregates and multiple arguments" {
+    value := forward(false) catch _ => Large{values: [8]i64{0, 0, 0, 0, 0, 0, 0, 0}};
+    testing.expect_eq(8, value.values[7]);
+    number := forward(true) catch {
+        TextFault.message(text, code) => {
+            testing.expect_eq(7, text.len);
+            Large{values: [8]i64{code, 0, 0, 0, 0, 0, 0, 0}};
+        }
+        _ => Large{values: [8]i64{0, 0, 0, 0, 0, 0, 0, 0}},
+    };
+    testing.expect_eq(42, number.values[0]);
+}
+
+test "catch captures preserve the complete tuple" {
+    var first: i32 = 10;
+    var second: i32 = 20;
+    const label: []const u8 = "abc";
+    actual := fail() catch Fault.code(code) => {
+        first += code;
+        second += i32(label.len);
+        first + second;
+    };
+    testing.expect_eq(40, actual);
+}
+
+test "error unwinding runs inner cleanup before catch" {
+    var trace: i32 = 0;
+    ptr := &trace;
+    deferred(&trace) catch Fault.code(code) => {
+        testing.expect_eq(1, *ptr);
+        testing.expect_eq(7, code);
+    };
+    testing.expect_eq(1, trace);
+}
+
+test "generic errors retain their distinct payload types" {
+    actual := generic[i64](42) catch Generic[i64].raise(value) => value;
+    testing.expect_eq(42, actual);
+    text := generic[[]const u8]("abc")
+        catch Generic[[]const u8].raise(value) => value;
+    testing.expect_eq(3, text.len);
+}
+
+test "large error payloads cross the explicit result ABI" {
+    last := fail_wide() catch WideFault.failed(values) => i32(values[7]);
+    testing.expect_eq(8, last);
+}
+
+test "one call propagates multiple error effects through its result ABI" {
+    testing.expect_eq(17, catch_either(true, false));
+    testing.expect_eq(5, catch_either(false, true));
+    testing.expect_eq(23, catch_either(false, false));
+}
+
+test "repeated nonresumable errors release each invocation" {
+    var i: i32 = 0;
+    var total: i32 = 0;
+    while i < 10000 {
+        total += fail() catch Fault.code(code) => code;
+        i += 1;
+    }
+    testing.expect_eq(70000, total);
+}
+
+func invoke(action: func () i32 uses [Fault]) i32 uses [Fault] { return action(); }
+
+func invoke_caught(action: func () i32 uses [Fault]) i32 {
+    return invoke(action) catch Fault.code(code) => code;
+}
+test "indirect calls propagate explicit errors through captured closures" {
+    const value: i32 = 23;
+    var action = (): i32 -> { Fault.code(value); };
+    actual := invoke_caught(action);
+    testing.expect_eq(23, actual);
+    var pure = (): i32 -> value + 1;
+    testing.expect_eq(24, invoke_caught(pure));
+}
+
+func cleanup_error(trace: *i32) uses [Fault] {
+    defer record(trace);
+    Fault.code(9);
+}
+func observe_cleanup(trace: *i32, code: i32) i32 {
+    testing.expect_eq(11, *trace);
+    return code;
+}
+func replaced_error(trace: *i32) i32 uses [Fault] {
+    defer record(trace);
+    defer cleanup_error(trace);
+    return fail();
+}
+
+test "an error in cleanup replaces the error and runs pending actions once" {
+    var trace: i32 = 0;
+    ptr := &trace;
+    actual := replaced_error(&trace) catch Fault.code(code) => observe_cleanup(ptr, code);
+    testing.expect_eq(9, actual);
+    testing.expect_eq(11, trace);
+}
+
+func translated() i64 uses [TextFault] {
+    return fail() catch Fault.code(code) => TextFault.message("translated", i64(code));
+}
+test "errors raised by catch propagate to the enclosing catch" {
+    actual := translated() catch TextFault.message(_, code) => code;
+    testing.expect_eq(7, actual);
+}
+
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3
+// RUN: test --emit=llvm-ir --opt-level=0
+// ARTIFACT-CONTAINS: "branch_weights"
+// ARTIFACT-ABSENT: "ryo_continue_"
+// ARTIFACT-ABSENT: "effect.invocation"
+// ARTIFACT-ABSENT: "effect.context.masked"
+// ARTIFACT-ABSENT: "effect.context"
+// ARTIFACT-ABSENT: "effect.dispatch.operation"
+// ARTIFACT-ABSENT: "@ryo_alloc"

@@ -106,6 +106,8 @@ private:
 
     FunctionABI function_abi(const MirFunction &function);
     FunctionABI indirect_call_abi(TypeId id);
+    Value *entry_call(
+        IRBuilder<> &builder, const MirFunction &function, std::vector<Value *> arguments);
     FunctionType *abi_signature(const FunctionABI &abi);
     void declare_c_export(const MirFunction &function);
 
@@ -210,6 +212,7 @@ private:
     Function *print_function(TypeId type, bool nested);
 
     StructType *diagnostic_metadata_type();
+    Constant *source_metadata(const std::string &source);
     Value *diagnostic_metadata(const MirInstruction &instruction);
     Function *test_report_function(const MirFunction &handler);
     void begin_diagnostic_output();

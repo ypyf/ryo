@@ -308,7 +308,8 @@ TypeSolution TypeSolver::unify() const
             continue;
         }
         if (a.kind == b.kind && a.symbol == b.symbol && a.effect_declaration == b.effect_declaration
-            && a.parameter == b.parameter && a.name == b.name && a.kind != HIRType::Kind::Common)
+            && a.effect_kind == b.effect_kind && a.parameter == b.parameter && a.name == b.name
+            && a.kind != HIRType::Kind::Common)
             unify_conversion(source, target, equation, true);
         else
             add_constraint(

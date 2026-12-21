@@ -196,6 +196,14 @@ explicit control flow. Pure calls and handlers that immediately resume carry
 no implicit effect context. A continuation is materialized only when non-tail
 resumption or live cleanup requires it.
 
+Error operations are non-resumable. A concrete operation transfers its typed
+payload directly to the nearest matching catch or outward through an enclosing
+ordinary effect boundary. Calls that can propagate an error carry an explicit
+success-or-error result in the internal calling convention. This result does
+not change the source function type or the rules for `uses` and `catch`.
+Ordinary effect resumption retains its continuation semantics, including when
+the resumed computation later raises an error.
+
 ## Diagnostics and boundaries
 
 The process entry calls the root `main` under a generated wildcard `catch`.

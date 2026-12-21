@@ -2,6 +2,7 @@
 #include <ryo/compiler/llvm_backend.hpp>
 
 #include <llvm/ADT/APFloat.h>
+#include <llvm/IR/MDBuilder.h>
 #include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Transforms/Utils/Mem2Reg.h>
@@ -1086,10 +1087,53 @@ void LlvmBackend::declare_global_initializer()
         arguments = { null, null, null, null, status };
     }
     if (function_abis_.at(found->id).caller_metadata)
-        arguments.push_back(null);
-    builder.CreateCall(functions_.at(found->id), arguments);
+        arguments.push_back(source_metadata(found->name));
+    auto *success = entry_call(builder, *found, std::move(arguments));
+    if (found->logical_return_type) {
+        auto *done = BasicBlock::Create(context_, "initialized", wrapper);
+        auto *failed = BasicBlock::Create(context_, "initialization.failed", wrapper);
+        builder.CreateCondBr(
+            success, done, failed, MDBuilder(context_).createBranchWeights(2000, 1));
+        builder.SetInsertPoint(failed);
+        builder.CreateCall(module_.getFunction("ryo_panic_abort"));
+        builder.CreateUnreachable();
+        builder.SetInsertPoint(done);
+    }
     builder.CreateRetVoid();
     appendToGlobalCtors(module_, wrapper, 65535);
+}
+
+Value *LlvmBackend::entry_call(
+    IRBuilder<> &builder, const MirFunction &function, std::vector<Value *> arguments)
+{
+    const auto &abi = function_abis_.at(function.id);
+    Value *storage = nullptr;
+    if (abi.has_sret) {
+        storage = builder.CreateAlloca(sret_storage_type(abi.result), nullptr, "entry.result");
+        arguments.insert(arguments.begin(), storage);
+    }
+    auto *call = builder.CreateCall(functions_.at(function.id), arguments);
+    call->setAttributes(abi.attributes);
+    if (!function.logical_return_type)
+        return call;
+    const auto saved = builder_.saveIP();
+    builder_.SetInsertPoint(builder.GetInsertBlock());
+    Value *result = storage
+        ? static_cast<Value *>(builder_.CreateLoad(sret_storage_type(abi.result), storage))
+        : call;
+    if (abi.result.kind == ABIKind::Coerce)
+        result = abi_coerce(result, argument_type(function.return_type));
+    const auto &layout = program_.error_results.at(function.return_type);
+    Value *success = builder_.CreateICmpEQ(enum_tag(function.return_type, result),
+        builder_.getInt32(*variant_index(function.return_type, layout.success)));
+    if (!is_unit_type(*semantic_type(*function.logical_return_type))) {
+        auto *address = enum_payload_address(
+            function.return_type, enum_address(function.return_type, result));
+        auto *value = builder_.CreateLoad(argument_type(*function.logical_return_type), address);
+        success = builder_.CreateSelect(success, value, builder_.getFalse());
+    }
+    builder_.restoreIP(saved);
+    return success;
 }
 
 void LlvmBackend::declare_program_entry()
@@ -1124,8 +1168,7 @@ void LlvmBackend::declare_program_entry()
                 test_arguments.clear();
             if (function_abis_.at(test.id).caller_metadata)
                 test_arguments.push_back(ConstantPointerNull::get(pointer));
-            auto *test_result
-                = entry_builder.CreateCall(found->second, test_arguments, "test.result");
+            auto *test_result = entry_call(entry_builder, test, std::move(test_arguments));
             auto *passed_block = BasicBlock::Create(context_, "test.passed", entry);
             auto *failed_block = BasicBlock::Create(context_, "test.failed", entry);
             auto *next_block = BasicBlock::Create(context_, "test.next", entry);
@@ -1173,7 +1216,7 @@ void LlvmBackend::declare_program_entry()
         auto *null = ConstantPointerNull::get(pointer);
         arguments = { null, null, null, null, status };
     }
-    auto *success = entry_builder.CreateCall(functions_.at(found->id), arguments);
+    auto *success = entry_call(entry_builder, *found, std::move(arguments));
     entry_builder.CreateRet(
         entry_builder.CreateSelect(success, entry_builder.getInt32(0), entry_builder.getInt32(1)));
 }
@@ -1186,9 +1229,16 @@ LlvmBackend::FunctionABI LlvmBackend::indirect_call_abi(TypeId id)
     if (!signature.closure)
         signature.external_symbol = "";
     signature.external_c_abi = !signature.closure;
-    signature.requires_effect_context = signature.closure;
+    signature.requires_effect_context
+        = signature.closure && std::ranges::any_of(type.function_effects, [&](TypeId effect) {
+              return program_.types.records[program_.types.resolve_alias(effect)].effect_kind
+                  == HIRType::EffectKind::Ordinary;
+          });
     signature.c_variadic = type.c_variadic;
     signature.return_type = type.arguments.front().type_id();
+    if (signature.closure)
+        if (const auto result = program_.error_result_for(signature.return_type))
+            signature.return_type = *result;
     for (std::size_t index = 1; index < type.arguments.size(); ++index) {
         signature.parameter_slots.push_back(signature.slots.size());
         MirSlot slot;
@@ -1259,6 +1309,8 @@ void LlvmBackend::declare_c_export(const MirFunction &function)
     auto native = function;
     native.external_symbol = function.export_symbol;
     native.external_c_abi = true;
+    native.return_type = function.logical_return_type.value_or(function.return_type);
+    native.logical_return_type.reset();
     const auto abi = function_abi(native);
     const auto &internal = function_abis_.at(function.id);
     auto *wrapper = module_.getFunction(*function.export_symbol);
@@ -1303,7 +1355,7 @@ void LlvmBackend::declare_c_export(const MirFunction &function)
         arguments.insert(arguments.end(), { null, null, null, null, status });
     }
     if (internal.caller_metadata)
-        arguments.push_back(null);
+        arguments.push_back(source_metadata(*function.export_symbol));
     unsigned physical = abi.has_sret ? 1 : 0;
     for (std::size_t index = 0; index < abi.parameters.size(); ++index) {
         const auto &parameter = abi.parameters[index];
@@ -1349,7 +1401,7 @@ void LlvmBackend::declare_c_export(const MirFunction &function)
         builder_.CreateUnreachable();
         builder_.SetInsertPoint(done);
     }
-    if (semantic_type(function.return_type)->kind == HIRType::Kind::Never) {
+    if (semantic_type(native.return_type)->kind == HIRType::Kind::Never) {
         wrapper->addFnAttr(Attribute::NoReturn);
         builder_.CreateUnreachable();
         return;
@@ -1357,9 +1409,28 @@ void LlvmBackend::declare_c_export(const MirFunction &function)
     Value *returned = internal.has_sret
         ? builder_.CreateLoad(sret_storage_type(internal.result), result_slot)
         : static_cast<Value *>(call);
+    if (function.logical_return_type) {
+        if (internal.result.kind == ABIKind::Coerce)
+            returned = abi_coerce(returned, argument_type(function.return_type));
+        const auto &layout = program_.error_results.at(function.return_type);
+        auto *success = builder_.CreateICmpEQ(enum_tag(function.return_type, returned),
+            builder_.getInt32(*variant_index(function.return_type, layout.success)));
+        auto *done = BasicBlock::Create(context_, "callback.success", wrapper);
+        auto *failed = BasicBlock::Create(context_, "callback.unhandled-error", wrapper);
+        builder_.CreateCondBr(
+            success, done, failed, MDBuilder(context_).createBranchWeights(2000, 1));
+        builder_.SetInsertPoint(failed);
+        builder_.CreateCall(module_.getFunction("ryo_panic_abort"));
+        builder_.CreateUnreachable();
+        builder_.SetInsertPoint(done);
+        if (!is_unit_type(*semantic_type(native.return_type)))
+            returned = builder_.CreateLoad(argument_type(native.return_type),
+                enum_payload_address(
+                    function.return_type, enum_address(function.return_type, returned)));
+    }
     if (abi.has_sret) {
         builder_.CreateStore(
-            coerce(returned, storage_type(function.return_type)), wrapper->getArg(0));
+            coerce(returned, storage_type(native.return_type)), wrapper->getArg(0));
         builder_.CreateRetVoid();
     } else if (abi.result.llvm_type->isVoidTy()) {
         builder_.CreateRetVoid();
@@ -2218,18 +2289,24 @@ StructType *LlvmBackend::diagnostic_metadata_type()
 
 Value *LlvmBackend::diagnostic_metadata(const MirInstruction &instruction)
 {
+    if (instruction.opcode == MirOpcode::Call && instruction.slots.size() == 1)
+        return slot_pointer(instruction.slots.front());
     if (caller_metadata_ != nullptr)
         return caller_metadata_;
-    auto found = source_metadata_.find(instruction.source_location);
+    return source_metadata(instruction.source_location);
+}
+
+Constant *LlvmBackend::source_metadata(const std::string &source)
+{
+    auto found = source_metadata_.find(source);
     if (found == source_metadata_.end()) {
-        auto *text
-            = builder_.CreateGlobalString(instruction.source_location, "effect.location.text");
+        auto *text = builder_.CreateGlobalString(source, "effect.location.text", 0, &module_);
         auto *location = new GlobalVariable(module_, diagnostic_metadata_type(), true,
             GlobalValue::PrivateLinkage,
-            ConstantStruct::get(diagnostic_metadata_type(),
-                { text, builder_.getInt64(instruction.source_location.size()) }),
+            ConstantStruct::get(
+                diagnostic_metadata_type(), { text, builder_.getInt64(source.size()) }),
             "effect.location");
-        found = source_metadata_.emplace(instruction.source_location, location).first;
+        found = source_metadata_.emplace(source, location).first;
     }
     return found->second;
 }
@@ -2300,6 +2377,9 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         return value(id, value_type_ids_.at(id));
     };
     switch (instruction.opcode) {
+    case MirOpcode::CallerLocation:
+        result = builder_.CreateLoad(diagnostic_metadata_type(), diagnostic_metadata(instruction));
+        break;
     case MirOpcode::CleanupEnter: {
         const auto &cleanup
             = *std::find_if(current_mir_->cleanups.begin(), current_mir_->cleanups.end(),
@@ -2883,6 +2963,11 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                 arguments.push_back(argument);
             }
         }
+        if (!indirect && program_.test_mode)
+            if (const auto *source = mir_function(*instruction.callee);
+                source && source->failure_origin)
+                builder_.CreateCall(
+                    test_report_function(*source), { diagnostic_metadata(instruction) });
         auto *call = builder_.CreateCall(abi_signature(abi), callee, arguments);
         call->setAttributes(abi.attributes);
         if (!abi.external && current_points_.contains(instruction.id)) {
@@ -3706,6 +3791,15 @@ void LlvmBackend::lower_terminator(const MirTerminator &terminator)
                 const auto index = variant_index(enum_type, *edge.variant).value();
                 auto *target = continuation_edge(edge);
                 switch_inst->addCase(ConstantInt::get(Type::getInt32Ty(context_), index), target);
+            }
+            if (std::ranges::any_of(terminator.successors, [](const auto &edge) {
+                    return edge.likelihood != MirEdge::Likelihood::Unspecified;
+                })) {
+                SmallVector<uint32_t> weights { 1 };
+                for (const auto &edge : terminator.successors)
+                    weights.push_back(edge.likelihood == MirEdge::Likelihood::Likely ? 2000 : 1);
+                switch_inst->setMetadata(
+                    LLVMContext::MD_prof, MDBuilder(context_).createBranchWeights(weights));
             }
         }
         break;

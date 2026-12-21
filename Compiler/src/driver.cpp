@@ -1090,6 +1090,15 @@ CompileResult Driver::compile(const CompileOptions &options)
         return result;
     }
 
+    lower_mir_errors(mir);
+    const auto errors_lowered = MirVerifier::verify(mir);
+    for (const auto &diagnostic : errors_lowered.diagnostics)
+        result.diagnostics.push_back(located_diagnostic(diagnostic));
+    if (!result.diagnostics.empty()) {
+        error_stage("error-lowering");
+        return result;
+    }
+
     analyze_mir_continuations(mir);
 
     const auto prepared_analysis = verify_mir_analysis(mir, true, true);

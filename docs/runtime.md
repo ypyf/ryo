@@ -38,6 +38,14 @@ to these symbols for the corresponding checked language operations. A source
 declaration must match the native signature; it does not change the runtime
 contract or make it stable across compiler versions.
 
+Internal Ryo functions that can propagate an error may use a private tagged
+result ABI. The tag distinguishes normal completion from an error payload.
+This representation is part of the compiler's internal calling convention,
+not a runtime allocation or a source-visible function type. Native C exports
+keep their declared C return ABI and must handle source errors before they
+cross the boundary. If an error reaches a C wrapper without a native error
+channel, the wrapper follows the runtime abort path.
+
 The source-facing representation of every runtime binding is the same C FFI
 representation used for other native declarations. The compiler keeps the
 compiler-generated runtime calls in a separate runtime ABI signature table.

@@ -180,6 +180,28 @@ C layout and ABI classification remain backend responsibilities, while source
 checking and concrete preparation provide the validated signatures and layout
 inputs.
 
+### Error result ABI
+
+Error effects are non-resumable transfers. MIR lowers a concrete error
+operation to an explicit payload and a control-flow edge. A matching catch
+dispatches directly to its checked handler. An error returned by a call uses a
+tagged result value whose success arm carries the source result and whose error
+arm carries the error payload. The internal function signature records both
+the physical result type and the logical source return type.
+
+An ordinary effect remains continuation-based. Its result boundary transports
+the tagged result so an error raised after resumption can leave the ordinary
+effect computation and reach the enclosing catch. Error values do not enter the
+continuation dispatcher. Deferred actions run before the transfer reaches its
+selected catch or function boundary, and a new error from a deferred action
+replaces the pending transfer while preserving at-most-once cleanup execution.
+
+The LLVM backend implements the internal tagged-result convention. Native C
+exports retain their declared C ABI and unwrap successful internal results at
+the wrapper boundary. An escaping error cannot be represented by a native C
+return signature and reaches the runtime abort path. This internal convention
+is private and may change independently of source signatures.
+
 ## Performance-preserving lowering
 
 Ryo does not promise a fixed execution time. Compiler changes must still
@@ -210,6 +232,12 @@ architecture requirements, not source-level timing guarantees.
   to ordinary calls. Inlining is an optimization choice, so a retained call in
   a hot loop must be evaluated with optimized IR, target code, and measurements
   rather than treated as harmless by default.
+- **Error edges:** non-resumable error operations should lower to direct
+  control-flow transfers when their operation is known. Error alternatives
+  from calls should remain explicit tagged results with cold failure edges.
+  These paths must not allocate an error object or route through the ordinary
+  effect continuation dispatcher. Inspect optimized IR to verify that error
+  handling machinery is absent from call paths that cannot propagate errors.
 - **Evidence for representation changes:** changes to MIR storage, effects,
   continuations, calls, indexing, or LLVM lowering must be reviewed in
   optimized IR and target assembly for representative workloads. Inspect

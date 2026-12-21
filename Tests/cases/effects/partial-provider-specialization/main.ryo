@@ -1,0 +1,45 @@
+import "std/testing";
+
+type Tick effect { tick(); }
+type Read effect { read() u64; }
+type Counter struct { ticks: u64 }
+
+effect Tick for Counter {
+    func tick(self: *Self) { self.ticks += 1; }
+}
+
+effect Read for Counter {
+    control read(self: Self) { return resume(40) + 2; }
+}
+
+func work(count: u64) u64 uses [Tick, Read] {
+    var iteration: u64 = 0;
+    while iteration < count {
+        Tick.tick();
+        iteration += 1;
+    }
+    return Read.read();
+}
+
+test "provider specialization preserves an unresolved effect" {
+    var counter = Counter{ticks: 0};
+    result := work(10000) |> counter;
+    testing.expect_eq(42, result);
+    testing.expect_eq(10000, counter.ticks);
+}
+
+func nested(count: u64) u64 uses [Tick] {
+    return work(count) |> Reader{};
+}
+
+type Reader struct {}
+effect Read for Reader {
+    control read(self: Self) { return resume(30) + 3; }
+}
+
+test "an inner handler keeps its effect while the outer provider handles the loop" {
+    counter := Counter{ticks: 0};
+    result := nested(100000) |> counter;
+    testing.expect_eq(33, result);
+    testing.expect_eq(100000, counter.ticks);
+}

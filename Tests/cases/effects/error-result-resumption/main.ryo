@@ -1,0 +1,56 @@
+import "std/testing";
+
+type Fault error { bad(code: i32); }
+type Step effect { next() i32; }
+type Around struct {}
+effect Step for Around {
+    control next(self: Self) {
+        return resume(5) + 1;
+    }
+}
+func resumed(fail: bool) i32 uses [Step, Fault] {
+    value := Step.next();
+    if fail { Fault.bad(42); }
+    return value * 2;
+}
+func record(value: *i32) { *value += 1; }
+
+test "errors after resume cross the ordinary effect boundary" {
+    good := resumed(false) |> Around{} catch Fault.bad(code) => code;
+    testing.expect_eq(11, good);
+    bad := resumed(true) |> Around{} catch Fault.bad(code) => code;
+    testing.expect_eq(42, bad);
+}
+
+func with_cleanup(cleaned: *i32) i32 uses [Fault] {
+    defer record(cleaned);
+    return resumed(true) |> Around{};
+}
+
+test "resumed errors preserve cleanup and outer catch selection" {
+    var cleaned: i32 = 0;
+    ptr := &cleaned;
+    actual := with_cleanup(&cleaned) catch Fault.bad(code) => code + *ptr;
+    testing.expect_eq(43, actual);
+    testing.expect_eq(1, cleaned);
+}
+
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3
+
+type RaiseAround struct { trace: *i32 }
+effect Step for RaiseAround {
+    control next(self: Self) uses [Fault] {
+        defer record(self.trace);
+        Fault.bad(73);
+    }
+}
+func raised_by_handler(trace: *i32) i32 uses [Step, Fault] { return Step.next(); }
+
+test "errors raised by ordinary effect handlers cross the provider boundary" {
+    var trace: i32 = 0;
+    ptr := &trace;
+    actual := raised_by_handler(ptr) |> RaiseAround{trace: ptr} catch Fault.bad(code) => code;
+    testing.expect_eq(73, actual);
+    testing.expect_eq(1, trace);
+}

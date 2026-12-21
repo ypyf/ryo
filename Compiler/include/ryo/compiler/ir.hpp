@@ -381,6 +381,7 @@ struct MirSlot {
 };
 
 enum class MirOpcode {
+    CallerLocation,
     CleanupTest,
     CleanupEnter,
     Constant,
@@ -437,6 +438,8 @@ struct MirInstruction {
     std::optional<TypeId> continuation_result_type = std::nullopt;
     std::optional<NodeId> handler_scope = std::nullopt;
     std::vector<HandlerBinding> handler_bindings = { };
+    // Lexical delimiters active at this operation, including deferred calls.
+    std::vector<NodeId> handler_scopes = { };
     std::optional<NodeId> variant = std::nullopt;
     std::optional<TypeId> print_type = std::nullopt;
     std::optional<HIRPropertyProjection> property_projection = std::nullopt;
@@ -472,12 +475,18 @@ enum class MirEdgeKind {
 };
 
 struct MirEdge {
+    enum class Likelihood {
+        Unspecified,
+        Likely,
+        Unlikely,
+    };
     EdgeId id = 0;
     BlockId target = 0;
     MirEdgeKind kind = MirEdgeKind::Normal;
     std::optional<DeclarationId> variant = std::nullopt;
     std::vector<ValueId> arguments = { };
     SourceSpan span = { };
+    Likelihood likelihood = Likelihood::Unspecified;
 };
 
 struct MirTerminator {
@@ -529,7 +538,8 @@ struct MirCleanup {
     ScopeId scope = 0;
     std::vector<NodeId> handler_scopes;
     bool panic = false;
-    MirInstruction call;
+    // The concrete call instruction used as the action's lowering recipe.
+    std::optional<NodeId> action;
     std::vector<SlotId> arguments;
 };
 
@@ -552,6 +562,8 @@ struct MirFunction {
     ConstraintSet constraints;
     std::size_t file_index = 0;
     TypeId return_type = 0;
+    // Present after error lowering when the ABI returns an explicit result.
+    std::optional<TypeId> logical_return_type;
     std::vector<TypeId> effect_bounds;
     std::vector<SlotId> parameter_slots;
     std::vector<MirScope> scopes;
@@ -573,12 +585,29 @@ struct MirProgram {
     std::vector<MirFunction> functions;
     std::vector<ObjectLifetime> lifetimes;
     bool test_mode = false;
+    struct ErrorResult {
+        TypeId value;
+        DeclarationId success;
+        DeclarationId error;
+    };
+    std::map<TypeId, ErrorResult> error_results;
+    // Indexed by the logical type for internal function-value ABI lookup.
+    std::map<TypeId, TypeId> error_result_types;
+
+    [[nodiscard]] std::optional<TypeId> error_result_for(TypeId value) const
+    {
+        const auto found = error_result_types.find(value);
+        return found == error_result_types.end() ? std::nullopt : std::optional { found->second };
+    }
 };
 
 [[nodiscard]] std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program);
 
 // Specializes proved tail-resuming providers before continuation construction.
 void simplify_mir_effects(MirProgram &program);
+
+// Converts nonresumable errors and catches to explicit values and control flow.
+void lower_mir_errors(MirProgram &program);
 
 // Computes the SSA values and storage roots that must survive each potentially
 // suspending effect operation or effectful call.
