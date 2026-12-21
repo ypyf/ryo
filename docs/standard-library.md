@@ -62,6 +62,31 @@ type Failure[E] error {
 ordinary `uses` row and may be handled with `catch`. The compiler assigns no
 special behavior to the `Failure` name.
 
+## `std/iter`
+
+This module defines the common traversal protocol:
+
+```ryo
+type Yield[T] effect {
+    emit(value: T);
+}
+
+type Entry[K, V] struct {
+    key: K,
+    value: V,
+}
+
+type Iterable[T] interface {
+    iterate(self) uses [Yield[T]];
+}
+```
+
+An `Iterable[T]` implementation produces values by calling `Yield[T].emit`.
+`Entry[K, V]` is the element type yielded by hash-map traversal. The protocol,
+effect behavior, static dispatch rules, and lifetime contract are specified in
+[Iteration](iteration.md). Instances are provided for mutable and read-only
+slices, fixed arrays, `String`, `Vec[T]`, and `HashMap[K, V]`.
+
 ## `std/option`
 
 This module exports `Option[T]`, an enum representing a value that may be
@@ -90,13 +115,15 @@ type StringError enum {
     NotFound,
 }
 
-func String.empty() Self;
+func String.new() Self;
 func String.from_slice(bytes: []const u8) Self uses [mem.Alloc, effects.Failure[StringError]];
+func String.from_validated_slice(bytes: []const u8) Self uses [mem.Alloc, effects.Failure[StringError]];
 func String.clone(self: Self) Self uses [mem.Alloc, effects.Failure[StringError]];
 func String.drop(self: *Self) uses [mem.Alloc];
 func String.as_bytes(self: Self) []const u8;
 func String.len(self: Self) usize;
 func String.is_empty(self: Self) bool;
+func String.reserve(self: *Self, additional: usize) uses [mem.Alloc, effects.Failure[StringError]];
 func String.byte_at(self: Self, index: usize) option.Option[u8];
 func String.append(self: *Self, suffix: []const u8) uses [mem.Alloc, effects.Failure[StringError]];
 func String.clear(self: *Self);
@@ -110,10 +137,13 @@ func String.strip_suffix(self: Self, suffix: Self) Self uses [mem.Alloc, effects
 func String.compare(self: Self, other: Self) i32;
 func String.is_ascii(self: Self) bool;
 func String.chars(self: Self) []u32 uses [mem.Alloc, effects.Failure[StringError]];
+func String.iterate(self: Self) uses [iter.Yield[u32]];
 ```
 
-`String.empty()` creates an empty string without allocating. `from_slice`
-validates UTF-8 and copies the bytes into independent storage; `clone` makes
+`String.new()` creates an empty string without allocating. `from_slice`
+validates UTF-8 and copies the bytes into independent storage.
+`from_validated_slice` copies bytes without validating them and is only valid
+for input already known to be valid UTF-8. `clone` makes
 another independent copy. NUL is permitted and no NUL terminator is added.
 `len()` returns the byte length.
 
@@ -122,6 +152,7 @@ Fallible operations return their successful values directly and raise
 `StringError.InvalidUtf8` for malformed UTF-8. String operations translate
 `mem.AllocationError` into `StringError.AllocationError`.
 
+`reserve` ensures capacity for additional bytes without changing the length.
 `append` validates and copies a UTF-8 suffix after the existing bytes. An empty
 suffix is a no-op. Appending the string's own byte view, or a subview of its
 initialized bytes, is supported. A failed append leaves the string unchanged.
@@ -160,6 +191,9 @@ prefix or suffix and return an independent copy of the remainder. They raise
 `NotFound` on a mismatch.
 
 `String` maintains valid UTF-8 through its constructors and mutation methods.
+It implements `iter.Iterable[u32]`. `iterate` emits Unicode scalar values in
+byte order and does not allocate a code-point array. `chars` remains the
+materializing API for callers that explicitly require an independent `[]u32`.
 `chars()` decodes it into a newly allocated slice of Unicode scalar values
 (`[]u32`). Its elements are code points, not grapheme clusters. It performs no
 normalization. The decoder rejects stray continuation bytes, truncated
@@ -353,6 +387,7 @@ func Vec.truncate(self: *Self, new_len: usize);
 func Vec.clear(self: *Self);
 func Vec.clone(self: Self) Self uses [mem.Alloc, effects.Failure[mem.AllocationError]];
 func Vec.drop(self: *Self) uses [mem.Alloc];
+func Vec.iterate(self: Self) uses [iter.Yield[T]];
 ```
 
 `Vec[T]` owns its storage. `new` is empty and allocation-free. `from_slice`
@@ -370,6 +405,9 @@ occurs. `reserve`, `push`, `append`, `from_slice`, and `clone` raise
 operation leaves the vector unchanged. Zero-sized element vectors can have a
 nonzero length without requiring storage. `drop` releases the owned storage
 and resets the value to the empty state.
+
+`Vec[T]` implements `iter.Iterable[T]` and emits its initialized elements in
+index order. The traversal borrows the vector for the duration of `iterate`.
 
 As with `String`, this is a library resource contract, not compiler-enforced
 ownership. Copying a `Vec` does not duplicate its elements; use `clone` for
@@ -447,6 +485,7 @@ func HashMap.contains_key(self: Self, key: K) bool;
 func HashMap.remove(self: *Self, key: K) option.Option[V];
 func HashMap.clear(self: *Self);
 func HashMap.drop(self: *Self) uses [mem.Alloc];
+func HashMap.iterate(self: Self) uses [iter.Yield[iter.Entry[K, V]]];
 ```
 
 `new` creates an empty map without allocating. `insert` returns `None` for a
@@ -465,6 +504,10 @@ and resets the map. Use the same allocator for growth and release. Copying a map
 does not duplicate its entries' storage, so the copies must not be used
 independently after either copy is mutated or dropped. Callers remain
 responsible for any resources owned by keys or values.
+
+`HashMap[K, V]` implements `iter.Iterable[iter.Entry[K, V]]`. Traversal emits
+each live entry once. Entry order follows the map's current storage layout and
+is not part of the map contract.
 
 ## `std/random`
 

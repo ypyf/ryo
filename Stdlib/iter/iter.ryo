@@ -1,0 +1,42 @@
+type Yield[T] effect {
+    emit(value: T);
+}
+
+type Entry[K, V] struct {
+    key: K,
+    value: V,
+}
+
+type Iterable[T] interface {
+    iterate(self) uses [Yield[T]];
+}
+
+instance[T] Iterable[T] for []T {
+    func iterate(self: []T) uses [Yield[T]] {
+        var index: usize = 0;
+        while index < self.len {
+            Yield.emit(self[index]);
+            index += 1;
+        }
+    }
+}
+
+instance[T] Iterable[T] for []const T {
+    func iterate(self: []const T) uses [Yield[T]] {
+        var index: usize = 0;
+        while index < self.len {
+            Yield.emit(self[index]);
+            index += 1;
+        }
+    }
+}
+
+instance[T, N: usize] Iterable[T] for [N]T {
+    func iterate(self: [N]T) uses [Yield[T]] {
+        var index: usize = 0;
+        while index < N {
+            Yield.emit(self[index]);
+            index += 1;
+        }
+    }
+}

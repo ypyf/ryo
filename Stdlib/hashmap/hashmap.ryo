@@ -1,5 +1,6 @@
 import { Failure } from "std/effects";
 import "std/hash";
+import "std/iter";
 import "std/mem";
 import { Option, Option.Some, Option.None } from "std/option";
 
@@ -270,4 +271,20 @@ func HashMap.drop(self: *Self) uses [mem.Alloc] {
     self.states = nil;
     self.length = 0;
     self.cap = 0;
+}
+
+instance[K: hash.Hash, V] iter.Iterable[iter.Entry[K, V]] for HashMap[K, V] {
+    func iterate(self: Self) uses [iter.Yield[iter.Entry[K, V]]] {
+        keys := []K(self.keys, self.cap);
+        values := []V(self.values, self.cap);
+        states := []u8(self.states, self.cap);
+        var index: usize = 0;
+        while index < self.cap {
+            if states[index] > 1 {
+                iter.Yield[iter.Entry[K, V]].emit(
+                    iter.Entry[K, V]{key: keys[index], value: values[index]});
+            }
+            index += 1;
+        }
+    }
 }

@@ -1,0 +1,93 @@
+import "std/iter";
+import "std/hashmap";
+import "std/mem";
+import "std/string";
+import "std/testing";
+import "std/vec";
+import { Failure } from "std/effects";
+
+type Sum struct {
+    total: u64,
+}
+
+effect iter.Yield[u32] for Sum {
+    func emit(self: *Self, value: u32) {
+        self.total += u64(value);
+    }
+}
+
+effect iter.Yield[u64] for Sum {
+    func emit(self: *Self, value: u64) {
+        self.total += value;
+    }
+}
+
+type EntrySum struct {
+    total: u64,
+}
+
+effect iter.Yield[iter.Entry[u64, u64]] for EntrySum {
+    func emit(self: *Self, value: iter.Entry[u64, u64]) {
+        self.total += value.key + value.value;
+    }
+}
+
+func sum_values[T: iter.Iterable[u64]](values: T) u64 {
+    var sum = Sum{total: 0};
+    {
+        values.iterate();
+    } |> sum;
+    return sum.total;
+}
+
+test "String iteration uses the generic Iterable effect" {
+    {
+        text := string.String.from_slice("A\0é我😀é");
+        defer text.drop();
+        var sum = Sum{total: 0};
+        {
+            text.iterate();
+        } |> sum;
+        testing.expect_eq(0x41 + 0 + 0xe9 + 0x6211 + 0x1f600 + 0x65 + 0x301, sum.total);
+    } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);
+}
+
+test "arrays and Vec use the same Iterable effect" {
+    {
+        var sum = Sum{total: 0};
+        values := [3]u64{1, 2, 3};
+        {
+            values.iterate();
+        } |> sum;
+        testing.expect_eq(6, sum_values(values));
+        var readonly: []const u64 = &values;
+        {
+            readonly.iterate();
+        } |> sum;
+        testing.expect_eq(12, sum.total);
+
+        var vector = vec.Vec[u64].new();
+        defer vector.drop();
+        vector.push(4);
+        vector.push(5);
+        {
+            vector.iterate();
+        } |> sum;
+        testing.expect_eq(9, sum_values(vector));
+        testing.expect_eq(21, sum.total);
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
+}
+
+test "HashMap uses the same Iterable effect" {
+    {
+        var map = hashmap.HashMap[u64, u64].new();
+        defer map.drop();
+        first := map.insert(1, 10);
+        second := map.insert(2, 20);
+        var sum = EntrySum{total: 0};
+        {
+            map.iterate();
+        } |> sum;
+        testing.expect_eq(33, sum.total);
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
+}

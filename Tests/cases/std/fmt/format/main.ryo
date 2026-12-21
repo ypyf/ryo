@@ -144,6 +144,63 @@ test "integer Display covers zero and signed/unsigned limits" {
         out.written() == "18446744073709551615 -9223372036854775808 0");
 }
 
+func expect_decimal(value: u64) {
+    var expected: [20]u8;
+    var start: usize = expected.len;
+    var remaining = value;
+    while remaining >= 10 {
+        start -= 1;
+        expected[start] = u8(remaining % 10) + '0';
+        remaining /= 10;
+    }
+    start -= 1;
+    expected[start] = u8(remaining) + '0';
+
+    var storage: [20]u8;
+    var out = io.FixedBuffer.new(storage[..]);
+    fmt.format("{}", value) |> &out catch _ => testing.expect(false);
+    actual := out.written();
+    testing.expect(actual.len == 20 - start);
+    var index: usize = 0;
+    while index < actual.len {
+        testing.expect(actual[index] == expected[start + index]);
+        index += 1;
+    }
+}
+
+test "decimal Display preserves leading pairs and decimal boundaries" {
+    var value: u64 = 0;
+    while value <= 10000 {
+        expect_decimal(value);
+        value += 1;
+    }
+    var power: u64 = 100000;
+    while power <= 10000000000000000000 {
+        expect_decimal(power - 1);
+        expect_decimal(power);
+        expect_decimal(power + 1);
+        if power == 10000000000000000000 { break; }
+        power *= 10;
+    }
+    expect_decimal(10001000100010001);
+    expect_decimal(18446744073709551615);
+}
+
+test "String writer supports nested Display and reserved output reuse" {
+    {
+        text := string.String.new();
+        defer text.drop();
+        text.reserve(64);
+        fmt.format("prefix:{}:{}:{}", Pair{left: -2, right: 7}, u64(10001), true) |> &text;
+        testing.expect_eq("prefix:(-2, 7):10001:true", text.as_bytes());
+        pointer := text.as_bytes().ptr;
+        text.clear();
+        fmt.format("{}:{}", u64(0), i64(-9223372036854775807 - 1)) |> &text;
+        testing.expect_eq("0:-9223372036854775808", text.as_bytes());
+        testing.expect(text.as_bytes().ptr == pointer);
+    } |> mem.HeapAlloc{} catch effects.Failure[string.StringError].raise(_) => testing.expect(false);
+}
+
 test "user-defined Display nests format" {
     var storage: [64]u8;
     var out = io.FixedBuffer.new(storage[..]);
@@ -192,3 +249,6 @@ test "placeholder capacity follows the format string" {
         |> &out catch { _ => () };
     testing.expect(out.written() == "12345678901234567");
 }
+
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3

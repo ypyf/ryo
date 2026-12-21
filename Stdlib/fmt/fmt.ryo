@@ -205,8 +205,7 @@ private const count_types(...T): usize = {
 };
 
 func format[N: usize, T: Display](const fmt: [N]u8, args: ...T) uses [io.Writer] {
-    const spec_value = checked_parse(fmt, count_types(...T));
-    var spec = spec_value;
+    const spec = checked_parse(fmt, count_types(...T));
     var slot: usize = 0;
     var position: usize = 0;
     ...args |arg| {

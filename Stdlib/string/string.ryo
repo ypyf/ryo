@@ -1,4 +1,6 @@
 import "std/hash";
+import "std/io";
+import "std/iter";
 import "std/mem";
 import "std/ops";
 import "std/vec";
@@ -70,7 +72,39 @@ private func decode_utf8(bytes: []const u8, index: usize) Utf8Step uses [Failure
     return Failure.raise(StringError.InvalidUtf8);
 }
 
-private func count_utf8(bytes: []const u8) usize uses [Failure[StringError]] {
+private func decode_utf8_valid(bytes: []const u8, index: usize) Utf8Step {
+    first := bytes[index];
+    if first <= 0x7f {
+        return Utf8Step{value: u32(first), width: 1};
+    }
+    if first <= 0xdf {
+        second := bytes[index + 1];
+        return Utf8Step{
+            value: (u32(first & 0x1f) << 6) | u32(second & 0x3f),
+            width: 2,
+        };
+    }
+    if first <= 0xef {
+        second := bytes[index + 1];
+        third := bytes[index + 2];
+        return Utf8Step{
+            value: (u32(first & 0x0f) << 12)
+                | (u32(second & 0x3f) << 6) | u32(third & 0x3f),
+            width: 3,
+        };
+    }
+    second := bytes[index + 1];
+    third := bytes[index + 2];
+    fourth := bytes[index + 3];
+    return Utf8Step{
+        value: (u32(first & 0x07) << 18)
+            | (u32(second & 0x3f) << 12)
+            | (u32(third & 0x3f) << 6) | u32(fourth & 0x3f),
+        width: 4,
+    };
+}
+
+private func validate_utf8(bytes: []const u8) usize uses [Failure[StringError]] {
     var byte_index: usize = 0;
     var count: usize = 0;
     while byte_index < bytes.len {
@@ -81,12 +115,17 @@ private func count_utf8(bytes: []const u8) usize uses [Failure[StringError]] {
     return count;
 }
 
-func String.empty() Self {
+func String.new() Self {
     return Self{storage: vec.Vec[u8].new()};
 }
 
 func String.from_slice(bytes: []const u8) Self uses [mem.Alloc, Failure[StringError]] {
-    _ := count_utf8(bytes);
+    _ := validate_utf8(bytes);
+    v := vec.Vec[u8].from_slice(bytes) catch Failure[mem.AllocationError].raise(_) => Failure.raise(StringError.AllocationError);
+    return Self{storage: v};
+}
+
+func String.from_validated_slice(bytes: []const u8) Self uses [mem.Alloc, Failure[StringError]] {
     v := vec.Vec[u8].from_slice(bytes) catch Failure[mem.AllocationError].raise(_) => Failure.raise(StringError.AllocationError);
     return Self{storage: v};
 }
@@ -101,6 +140,12 @@ func String.len(self: Self) usize {
 
 func String.is_empty(self: Self) bool {
     return self.storage.is_empty();
+}
+
+func String.reserve(self: *Self, additional: usize) uses [mem.Alloc, Failure[StringError]] {
+    self.storage.reserve(additional)
+        catch Failure[mem.AllocationError].raise(_) =>
+            Failure.raise(StringError.AllocationError);
 }
 
 func String.byte_at(self: Self, index: usize) Option[u8] {
@@ -174,7 +219,7 @@ func String.substring(self: Self, start: usize, end: usize) Self uses [mem.Alloc
         return String.from_slice(nil);
     }
     view := []const u8(&bytes[start], end - start);
-    _ := count_utf8(view);
+    _ := validate_utf8(view);
     return String.from_slice(view);
 }
 
@@ -218,8 +263,7 @@ func String.is_ascii(self: Self) bool {
 
 func String.chars(self: Self) []u32 uses [mem.Alloc, Failure[StringError]] {
     bytes := self.as_bytes();
-    count := count_utf8(bytes);
-    buffer := mem.alloc[u32](count) catch Failure[mem.AllocationError].raise(_) => Failure.raise(StringError.AllocationError);
+    buffer := mem.alloc[u32](bytes.len) catch Failure[mem.AllocationError].raise(_) => Failure.raise(StringError.AllocationError);
     var byte_index: usize = 0;
     var char_index: usize = 0;
     while byte_index < bytes.len {
@@ -231,7 +275,19 @@ func String.chars(self: Self) []u32 uses [mem.Alloc, Failure[StringError]] {
         byte_index += step.width;
         char_index += 1;
     }
-    return buffer;
+    return []u32(buffer.ptr, char_index);
+}
+
+instance iter.Iterable[u32] for String {
+    func iterate(self: Self) uses [iter.Yield[u32]] {
+        bytes := self.as_bytes();
+        var byte_index: usize = 0;
+        while byte_index < bytes.len {
+            step := decode_utf8_valid(bytes, byte_index);
+            iter.Yield.emit(step.value);
+            byte_index += step.width;
+        }
+    }
 }
 
 func String.clone(self: Self) Self uses [mem.Alloc, Failure[StringError]] {
@@ -240,8 +296,14 @@ func String.clone(self: Self) Self uses [mem.Alloc, Failure[StringError]] {
 
 func String.append(self: *Self, suffix: []const u8) uses [mem.Alloc, Failure[StringError]] {
     if suffix.len == 0 { return; }
-    _ := count_utf8(suffix);
-    self.storage.append(suffix) catch Failure[mem.AllocationError].raise(_) =>  Failure.raise(StringError.AllocationError);
+    _ := validate_utf8(suffix);
+    self.append_validated(suffix);
+}
+
+private func String.append_validated(self: *Self, suffix: []const u8) uses [mem.Alloc, Failure[StringError]] {
+    self.storage.append(suffix) catch Failure[mem.AllocationError].raise(_) => {
+            Failure.raise(StringError.AllocationError);
+    };
 }
 
 func String.clear(self: *Self) {
@@ -250,6 +312,13 @@ func String.clear(self: *Self) {
 
 func String.drop(self: *Self) uses [mem.Alloc] {
     vec.Vec[u8].drop(&self.storage);
+}
+
+effect io.Writer for String {
+    func write_all(self: *Self, bytes: []const u8)
+        uses [mem.Alloc, Failure[StringError]] {
+        self.append_validated(bytes);
+    }
 }
 
 instance ops.Eq[Self] for String {

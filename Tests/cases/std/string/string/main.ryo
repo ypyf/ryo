@@ -62,6 +62,16 @@ test "String owns a copy and clone creates independent storage" {
     } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);
 }
 
+test "String from validated slice owns the input" {
+    {
+        source := [_]u8{'r', 'y', 'o'};
+        text := string.String.from_validated_slice(&source);
+        defer text.drop();
+        source[0] = 'R';
+        testing.expect_eq("ryo", text.as_bytes());
+    } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);
+}
+
 test "String growth supports self append and reuses capacity" {
     {
         text := string.String.from_slice("abc");
@@ -91,13 +101,28 @@ test "String growth supports self append and reuses capacity" {
     } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);
 }
 
+test "String reserve supports reuse after clear" {
+    {
+        text := string.String.new();
+        text.reserve(64);
+        text.append("first");
+        testing.expect_eq("first", text.as_bytes());
+        pointer := text.as_bytes().ptr;
+        text.clear();
+        text.append("second");
+        testing.expect_eq("second", text.as_bytes());
+        testing.expect(text.as_bytes().ptr == pointer);
+        text.drop();
+    } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);
+}
+
 test "String byte operations handle empty and absent matches" {
     {
         text := string.String.from_slice("one two one");
         one := string.String.from_slice("one");
         two := string.String.from_slice("two");
         missing := string.String.from_slice("not found and longer");
-        empty := string.String.empty();
+        empty := string.String.new();
         defer text.drop();
         defer one.drop();
         defer two.drop();
@@ -131,7 +156,7 @@ test "String substrings and stripped results own independent copies" {
         text := string.String.from_slice("abcabc");
         prefix := string.String.from_slice("abc");
         missing := string.String.from_slice("z");
-        empty := string.String.empty();
+        empty := string.String.new();
         defer text.drop();
         defer prefix.drop();
         defer missing.drop();
@@ -190,7 +215,7 @@ test "String Eq Hash and compare use byte contents" {
         testing.expect_eq(-1, short.compare(first));
         testing.expect(short.is_ascii());
         testing.expect(!first.is_ascii());
-        testing.expect(string.String.empty().is_ascii());
+        testing.expect(string.String.new().is_ascii());
         expect_error(() -> string.String.from_slice("\xff"), string.StringError.InvalidUtf8);
     } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);
 }
@@ -211,7 +236,7 @@ test "String chars decodes scalar values into an independent allocation" {
         }
         text.drop();
         testing.expect_eq(u32('我'), characters[3]);
-        empty := string.String.empty().chars();
+        empty := string.String.new().chars();
         testing.expect_eq(0, empty.len);
         mem.free(empty);
     } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);

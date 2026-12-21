@@ -1,0 +1,43 @@
+# Iteration
+
+Ryo uses one traversal protocol for strings, arrays, slices, vectors, maps, and
+user-defined collections. The protocol is provided by `std/iter`.
+
+```ryo
+type Yield[T] effect {
+    emit(value: T);
+}
+
+type Iterable[T] interface {
+    iterate(self) uses [Yield[T]];
+}
+```
+
+An `Iterable[T]` instance produces zero or more values of type `T` by calling
+`Yield[T].emit`. The producer owns its traversal state in local variables, so a
+source value remains reusable and independent traversals do not share a
+cursor. The producer must emit values in its documented order and must not emit
+after its `iterate` call completes.
+
+`Iterable[T]` is a compile-time interface constraint. It is not a runtime
+object and does not prescribe a representation for traversal state. The
+`Yield[T]` effect is the common element-delivery mechanism. A consumer installs
+a handler for `Yield[T]`, and the handler decides what to do with each value.
+
+An implementation may require additional effects only when those effects are
+included in the interface method's bound. Traversal of a type that maintains a
+valid representation should keep ordinary success-path requirements empty
+apart from `Yield[T]`. Errors from a checked source are raised before or during
+`iterate` through its declared error effect and follow ordinary error
+propagation rules.
+
+When the concrete iterable and `Yield[T]` handler are statically known, the
+compiler specializes the interface call and the effect handler together. The
+optimized form is a direct loop with the handler body at the emission site. It
+does not require an interface object, effect context, continuation, or element
+buffer. Dynamic calls retain the general effect dispatch semantics.
+
+The source remains valid while `iterate` executes. An implementation must not
+retain borrowed source storage after the call returns. A handler may stop
+consuming values through ordinary structured control flow, which also runs
+the producer's deferred cleanup according to the normal effect rules.
