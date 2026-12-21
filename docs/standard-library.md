@@ -560,8 +560,8 @@ provide neither unique seeds nor cryptographic entropy.
 ## `std/mem`
 
 This module exports the byte-level `Alloc` effect, the `HeapAlloc` handler
-type, the `AllocationError` enum, and the generic `alloc`, `free`, and `copy`
-functions:
+type, the `AllocationError` enum, and the generic `alloc`, `free`, `zero_bytes`,
+and `copy` functions:
 
 ```ryo
 type Alloc effect {
@@ -575,8 +575,12 @@ type AllocationError enum {
 
 func alloc[T](count: usize) []T uses [Alloc, effects.Failure[AllocationError]];
 func free[T](items: []T) uses [Alloc];
+func zero_bytes(bytes: []u8);
 func copy[T](destination: []T, source: []const T) usize;
 ```
+
+`zero_bytes` sets every byte in its slice to zero. An empty slice performs no
+memory access.
 
 `copy` transfers the common prefix of the source and destination slices and
 returns the number of elements copied. It supports overlapping regions and

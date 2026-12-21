@@ -2,9 +2,9 @@
 
 The Ryo runtime is the small platform-dependent support library linked into
 executables produced by the compiler. It provides process termination,
-allocation, release, wall-clock time, floating-point formatting, and
-standard-output primitives. It does not implement source-level type checking,
-value semantics, or language-level automatic cleanup.
+allocation, release, byte-memory operations, wall-clock time, floating-point
+formatting, and standard-output primitives. It does not implement source-level
+type checking, value semantics, or language-level automatic cleanup.
 
 ## ABI
 
@@ -20,6 +20,7 @@ The runtime exports the following C ABI symbols:
 ryo_alloc(byte_count: u64, alignment: u64) -> ptr
 ryo_release(pointer: ptr) -> ()
 ryo_memmove_bytes(destination: ptr, source: ptr, byte_count: u64) -> ()
+ryo_memset_zero_bytes(destination: ptr, byte_count: u64) -> ()
 ryo_panic_abort() -> Never
 ryo_write_stdout(bytes: ptr, length: u64) -> bool
 ryo_time_unix_nanos() -> i64
@@ -52,6 +53,11 @@ size. The ranges may overlap; the runtime delegates to the target C runtime's
 operation relies on its documented slice and size preconditions and supplies
 the byte count. This helper does not validate either range, allocate, inspect
 element types, or retain either pointer.
+
+The standard library uses a private external declaration for
+`ryo_memset_zero_bytes`. For a zero byte count it returns without accessing the
+destination. For a nonzero count, the destination must designate a valid byte
+range of that size. The operation sets each byte in the range to zero.
 
 The standard library HeapAlloc handler uses private external declarations for
 allocation and release. Its `usize` operands have the runtime's 64-bit width

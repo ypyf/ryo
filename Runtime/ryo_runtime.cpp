@@ -943,6 +943,13 @@ extern "C" void ryo_memmove_bytes(void *destination, const void *source, std::ui
     std::memmove(destination, source, static_cast<std::size_t>(byte_count));
 }
 
+extern "C" void ryo_memset_zero_bytes(void *destination, std::uint64_t byte_count)
+{
+    if (byte_count == 0)
+        return;
+    std::memset(destination, 0, static_cast<std::size_t>(byte_count));
+}
+
 extern "C" int ryo_last_os_error(void) { return errno; }
 
 extern "C" [[noreturn]] void ryo_panic_abort(void) { std::abort(); }

@@ -17,6 +17,7 @@ private extern "C" func ryo_alloc(size: ffi.c_size_t, alignment: ffi.c_size_t) *
 private extern "C" func ryo_release(pointer: *ffi.c_void);
 private extern "C" func ryo_memmove_bytes(
     destination: *ffi.c_void, source: *const ffi.c_void, byte_count: ffi.c_size_t);
+private extern "C" func ryo_memset_zero_bytes(destination: *ffi.c_void, byte_count: ffi.c_size_t);
 
 effect Alloc for HeapAlloc {
     func alloc(self: HeapAlloc, size: usize, alignment: usize) *u8 {
@@ -63,6 +64,13 @@ func free[T](items: []T) uses [Alloc] {
         return;
     }
     Alloc.free(ptr_cast[*u8](items.ptr));
+}
+
+func zero_bytes(bytes: []u8) {
+    if bytes.len == 0 {
+        return;
+    }
+    ryo_memset_zero_bytes(ptr_cast[*ffi.c_void](bytes.ptr), ffi.c_size_t(bytes.len));
 }
 
 // Copies min(destination.len, source.len) elements from `source` to
