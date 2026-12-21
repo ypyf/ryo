@@ -44,6 +44,10 @@ private func HashMap.hash_key(key: K) usize {
     return usize(hasher.finish());
 }
 
+private func HashMap.load_limit(capacity: usize) usize {
+    return capacity - capacity / 4;
+}
+
 // Find an existing key, or the first available slot. `found` distinguishes
 // an occupied matching slot from an empty/tombstone insertion slot.
 private func HashMap.find_slot(self: Self, key: K) (usize, bool) {
@@ -98,11 +102,7 @@ private func HashMap.allocate_arrays(capacity: usize) (*K, *V, *u8) uses [mem.Al
         mem.free(keys);
         Failure.raise(err);
     };
-    var i: usize = 0;
-    while i < capacity {
-        states[i] = 0;
-        i += 1;
-    }
+    mem.zero_bytes(states);
     return (keys.ptr, values.ptr, states.ptr);
 }
 
@@ -154,8 +154,8 @@ func HashMap.reserve(self: *Self, additional: usize) uses [mem.Alloc, Failure[me
     }
 
     required := self.length + additional;
-    // Keep load factor at or below 75%.
-    if self.cap > 0 && required <= self.cap - self.cap / 4 {
+    // Keep the load factor at or below 75% while avoiding excessive spare capacity.
+    if self.cap > 0 && required <= HashMap[K, V].load_limit(self.cap) {
         return;
     }
 
@@ -163,7 +163,7 @@ func HashMap.reserve(self: *Self, additional: usize) uses [mem.Alloc, Failure[me
     if self.cap > 0 {
         new_capacity = self.cap;
     }
-    while required > new_capacity - new_capacity / 4 {
+    while required > HashMap[K, V].load_limit(new_capacity) {
         if new_capacity > ~usize(0) / 2 {
             Failure.raise(mem.AllocationError.Overflow);
         }
@@ -174,25 +174,32 @@ func HashMap.reserve(self: *Self, additional: usize) uses [mem.Alloc, Failure[me
 }
 
 func HashMap.insert(self: *Self, key: K, value: V) Option[V] uses [mem.Alloc, Failure[mem.AllocationError]] {
-    // If the key already exists, replace its value without growing.
+    var insertion_slot: usize = self.cap;
     if self.cap > 0 {
-        existing := HashMap[K, V].find_slot(*self, key);
-        if existing[1] {
-            old := ([]V(self.values, self.cap))[existing[0]];
-            ([]V(self.values, self.cap))[existing[0]] = value;
+        slot := HashMap[K, V].find_slot(*self, key);
+        if slot[1] {
+            old := ([]V(self.values, self.cap))[slot[0]];
+            ([]V(self.values, self.cap))[slot[0]] = value;
             return Some(old);
+        }
+
+        if slot[0] < self.cap && self.length < HashMap[K, V].load_limit(self.cap) {
+            insertion_slot = slot[0];
         }
     }
 
-    HashMap[K, V].reserve(self, 1);
-    slot := HashMap[K, V].find_slot(*self, key);
-    if slot[0] == self.cap {
-        Failure.raise(mem.AllocationError.Overflow);
+    if insertion_slot == self.cap {
+        HashMap[K, V].reserve(self, 1);
+        slot := HashMap[K, V].find_slot(*self, key);
+        insertion_slot = slot[0];
+        if insertion_slot == self.cap {
+            Failure.raise(mem.AllocationError.Overflow);
+        }
     }
 
-    ([]K(self.keys, self.cap))[slot[0]] = key;
-    ([]V(self.values, self.cap))[slot[0]] = value;
-    ([]u8(self.states, self.cap))[slot[0]] = 1;
+    ([]K(self.keys, self.cap))[insertion_slot] = key;
+    ([]V(self.values, self.cap))[insertion_slot] = value;
+    ([]u8(self.states, self.cap))[insertion_slot] = 1;
     self.length += 1;
     return None;
 }

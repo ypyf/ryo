@@ -31,6 +31,39 @@ test "hashmap insert returns the previous value only for existing keys" {
     } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
 }
 
+test "hashmap replacement and removed-key insertion preserve capacity" {
+    {
+        var map = hashmap.HashMap[u64, u64].new();
+        defer map.drop();
+        map.reserve(6);
+        var key: u64 = 0;
+        while key < 6 {
+            _ := map.insert(key, key + 10);
+            key += 1;
+        }
+
+        var capacity = map.capacity();
+        switch map.insert(2, 99) {
+        case Some(old): testing.expect_eq(12, old);
+        case None: testing.expect(false);
+        }
+        testing.expect_eq(capacity, map.capacity());
+        testing.expect_eq(6, map.len());
+
+        if map.insert(6, 17) case None {} else { testing.expect(false); }
+        testing.expect(map.capacity() > capacity);
+        capacity = map.capacity();
+        _ := map.remove(0);
+        if map.insert(0, 18) case None {} else { testing.expect(false); }
+        testing.expect_eq(capacity, map.capacity());
+        testing.expect_eq(7, map.len());
+        switch map.get(0) {
+        case Some(value): testing.expect_eq(18, value);
+        case None: testing.expect(false);
+        }
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
+}
+
 func expect_overflow(map: *hashmap.HashMap[u64, u64], additional: usize) uses [mem.Alloc, Failure[()]] {
     {
         map.reserve(additional);
