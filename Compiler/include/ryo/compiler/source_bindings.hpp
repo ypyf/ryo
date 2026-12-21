@@ -1,6 +1,6 @@
 #pragma once
 
-#include <ryo/compiler/hir_types.hpp>
+#include <ryo/compiler/hir.hpp>
 #include <ryo/compiler/interface_instances.hpp>
 
 namespace ryo::compiler {

@@ -22,17 +22,17 @@ add_library(compiler
         src/core.cpp
         src/diagnostics.cpp
         src/storage_layout.cpp
-        src/hir_types.cpp
+        src/hir.cpp
         src/type_checker.cpp
         src/object_lifetimes.cpp
         src/interface_instances.cpp
         src/type_solver.cpp
         src/type_constraints.cpp
-        src/mir_effect_simplify.cpp
-        src/mir_errors.cpp
-        src/mir_control_flow.cpp
+        src/effect_simplify.cpp
+        src/errors.cpp
+        src/control_flow.cpp
         src/ir.cpp
-        src/mir_monomorphize.cpp
+        src/monomorphize.cpp
         src/debug_dump.cpp
         src/driver.cpp
         src/llvm_backend.cpp

@@ -16,7 +16,7 @@
 #include <vector>
 
 #include <ryo/compiler/big_int.hpp>
-#include <ryo/compiler/hir_types.hpp>
+#include <ryo/compiler/hir.hpp>
 #include <ryo/compiler/parser.hpp>
 #include <ryo/compiler/scalar_operator.hpp>
 #include <ryo/compiler/source_bindings.hpp>

@@ -1,7 +1,7 @@
 #include <ranges>
 #include <ryo/compiler/core.hpp>
 #include <ryo/compiler/ir.hpp>
-#include <ryo/compiler/mir_control_flow.hpp>
+#include <ryo/compiler/control_flow.hpp>
 #include <ryo/compiler/primitives.hpp>
 #include <ryo/compiler/storage_layout.hpp>
 

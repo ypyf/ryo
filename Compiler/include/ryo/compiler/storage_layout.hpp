@@ -2,7 +2,7 @@
 
 #include <cstdint>
 #include <optional>
-#include <ryo/compiler/hir_types.hpp>
+#include <ryo/compiler/hir.hpp>
 
 namespace ryo::compiler {
 

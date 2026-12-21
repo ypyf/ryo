@@ -1,4 +1,4 @@
-#include <ryo/compiler/mir_control_flow.hpp>
+#include <ryo/compiler/control_flow.hpp>
 
 #include <algorithm>
 

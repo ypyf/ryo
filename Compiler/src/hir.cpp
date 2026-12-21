@@ -1,4 +1,4 @@
-#include <ryo/compiler/hir_types.hpp>
+#include <ryo/compiler/hir.hpp>
 #include <ryo/compiler/storage_layout.hpp>
 
 #include <algorithm>
