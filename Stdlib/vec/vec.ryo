@@ -15,8 +15,49 @@ func Vec.new() Self {
 
 func Vec.from_slice(items: []const T) Self uses [mem.Alloc, Failure[mem.AllocationError]] {
     buffer := mem.alloc[T](items.len);
-    mem.copy(buffer, items);
+    mem.copy_nonoverlap(buffer, items);
     return Self{data: buffer.ptr, length: items.len, cap: items.len};
+}
+
+func Vec.from_slices(parts: ...[]const T) Self uses [mem.Alloc, Failure[mem.AllocationError]] {
+    var total: usize = 0;
+    ...parts |part| {
+        if part.len > ~usize(0) - total {
+            Failure.raise(mem.AllocationError.Overflow);
+        }
+        total += part.len;
+    }
+
+    buffer := mem.alloc[T](total);
+    var offset: usize = 0;
+    ...parts |part| {
+        if part.len > 0 {
+            mem.copy_nonoverlap([]T(&buffer[offset], part.len), part);
+            offset += part.len;
+        }
+    }
+    return Self{data: buffer.ptr, length: total, cap: total};
+}
+
+func Vec.repeat(items: []const T, count: usize) Self
+    uses [mem.Alloc, Failure[mem.AllocationError]] {
+    if items.len == 0 || count == 0 {
+        return Self{data: nil, length: 0, cap: 0};
+    }
+    if count > ~usize(0) / items.len {
+        Failure.raise(mem.AllocationError.Overflow);
+    }
+
+    total := items.len * count;
+    buffer := mem.alloc[T](total);
+    var offset: usize = 0;
+    var repetition: usize = 0;
+    while repetition < count {
+        mem.copy_nonoverlap([]T(&buffer[offset], items.len), items);
+        offset += items.len;
+        repetition += 1;
+    }
+    return Self{data: buffer.ptr, length: total, cap: total};
 }
 
 func Vec.len(self: Self) usize {
@@ -61,9 +102,9 @@ private func Vec.ensure_capacity_and_append(self: *Self, required: usize, append
 
     buffer := mem.alloc[T](new_capacity);
     old := []const T(self.data, self.length);
-    mem.copy([]T(buffer.ptr, self.length), old);
+    mem.copy_nonoverlap([]T(buffer.ptr, self.length), old);
     if appended.len > 0 {
-        mem.copy([]T(&buffer[self.length], appended.len), appended);
+        mem.copy_nonoverlap([]T(&buffer[self.length], appended.len), appended);
     }
     if self.cap > 0 && sizeof(T) > 0 {
         mem.Alloc.free(ptr_cast[*u8](self.data));

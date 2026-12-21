@@ -118,6 +118,9 @@ type StringError enum {
 func String.new() Self;
 func String.from_slice(bytes: []const u8) Self uses [mem.Alloc, effects.Failure[StringError]];
 func String.from_validated_slice(bytes: []const u8) Self uses [mem.Alloc, effects.Failure[StringError]];
+func String.from_slices(parts: ...[]const u8) Self uses [mem.Alloc, effects.Failure[StringError]];
+func String.from_validated_slices(parts: ...[]const u8) Self uses [mem.Alloc, effects.Failure[StringError]];
+func String.repeat(bytes: []const u8, count: usize) Self uses [mem.Alloc, effects.Failure[StringError]];
 func String.clone(self: Self) Self uses [mem.Alloc, effects.Failure[StringError]];
 func String.drop(self: *Self) uses [mem.Alloc];
 func String.as_bytes(self: Self) []const u8;
@@ -143,9 +146,15 @@ func String.iterate(self: Self) uses [iter.Yield[u32]];
 `String.new()` creates an empty string without allocating. `from_slice`
 validates UTF-8 and copies the bytes into independent storage.
 `from_validated_slice` copies bytes without validating them and is only valid
-for input already known to be valid UTF-8. `clone` makes
+for input already known to be valid UTF-8. `from_slices` validates each input
+slice and copies all slices into one independent allocation.
+`from_validated_slices` skips validation and is only valid when every input
+slice is already known to contain valid UTF-8. Both multi-slice constructors
+preserve argument order and perform one result allocation. `clone` makes
 another independent copy. NUL is permitted and no NUL terminator is added.
 `len()` returns the byte length.
+`repeat` validates one input and creates one owned string containing that input
+repeated `count` times. Empty input or a zero count produces an empty string.
 
 Fallible operations return their successful values directly and raise
 `effects.Failure[StringError]` on error. `from_slice` and `append` raise
@@ -374,6 +383,8 @@ This module exports `Vec[T]`:
 ```ryo
 func Vec.new() Self;
 func Vec.from_slice(items: []const T) Self uses [mem.Alloc, effects.Failure[mem.AllocationError]];
+func Vec.from_slices(parts: ...[]const T) Self uses [mem.Alloc, effects.Failure[mem.AllocationError]];
+func Vec.repeat(items: []const T, count: usize) Self uses [mem.Alloc, effects.Failure[mem.AllocationError]];
 func Vec.len(self: Self) usize;
 func Vec.capacity(self: Self) usize;
 func Vec.is_empty(self: Self) bool;
@@ -391,13 +402,18 @@ func Vec.iterate(self: Self) uses [iter.Yield[T]];
 ```
 
 `Vec[T]` owns its storage. `new` is empty and allocation-free. `from_slice`
-and `clone` copy elements into independent storage. `as_slice` and
+and `from_slices` copy elements into independent storage. `from_slices`
+concatenates all input slices in argument order with one allocation. `as_slice` and
 `as_mut_slice` expose the initialized elements. `reserve(n)` ensures room for
 at least `len + n` elements. `push` adds one value; `append` copies all supplied
 values; `pop` removes and returns the last value, or
 `Option.None` when empty. `truncate` lowers the length when requested, and
 `clear` sets the length to zero while retaining capacity. These operations do
 not run destructors for truncated elements.
+`repeat` creates one vector containing `count` copies of `items`. Empty input or
+a zero count produces an empty vector. If the repeated size does not fit in
+`usize`, it raises `effects.Failure[mem.AllocationError]` with
+`AllocationError.Overflow`.
 
 `append` supports a source slice that aliases the vector, including when growth
 occurs. `reserve`, `push`, `append`, `from_slice`, and `clone` raise

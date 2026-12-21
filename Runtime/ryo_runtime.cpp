@@ -943,6 +943,13 @@ extern "C" void ryo_memmove_bytes(void *destination, const void *source, std::ui
     std::memmove(destination, source, static_cast<std::size_t>(byte_count));
 }
 
+extern "C" void ryo_memcpy_bytes(void *destination, const void *source, std::uint64_t byte_count)
+{
+    if (byte_count == 0)
+        return;
+    std::memcpy(destination, source, static_cast<std::size_t>(byte_count));
+}
+
 extern "C" void ryo_memset_zero_bytes(void *destination, std::uint64_t byte_count)
 {
     if (byte_count == 0)

@@ -148,3 +148,36 @@ test "Vec construction from a slice copies its elements" {
         testing.expect_eq(3, values.capacity());
     } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
 }
+
+test "Vec construction from slices allocates once and preserves order" {
+    {
+        first := [3]u8{1, 2, 3};
+        second := [2]u8{4, 5};
+        values := vec.Vec[u8].from_slices(&first, &second, nil);
+        defer values.drop();
+        testing.expect_eq(5, values.len());
+        testing.expect_eq(5, values.capacity());
+        expected := [5]u8{1, 2, 3, 4, 5};
+        var index: usize = 0;
+        while index < expected.len {
+            testing.expect_eq(expected[index], values.as_slice()[index]);
+            index += 1;
+        }
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
+}
+
+test "Vec repeat preserves order" {
+    {
+        source := [2]u8{1, 2};
+        values := vec.Vec[u8].repeat(&source, 3);
+        defer values.drop();
+        testing.expect_eq(6, values.len());
+        testing.expect_eq(6, values.capacity());
+        expected := [6]u8{1, 2, 1, 2, 1, 2};
+        var index: usize = 0;
+        while index < expected.len {
+            testing.expect_eq(expected[index], values.as_slice()[index]);
+            index += 1;
+        }
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
+}

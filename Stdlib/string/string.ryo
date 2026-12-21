@@ -130,6 +130,26 @@ func String.from_validated_slice(bytes: []const u8) Self uses [mem.Alloc, Failur
     return Self{storage: v};
 }
 
+func String.from_slices(parts: ...[]const u8) Self uses [mem.Alloc, Failure[StringError]] {
+    ...parts |part| {
+        _ := validate_utf8(part);
+    }
+    return String.from_validated_slices(...parts);
+}
+
+func String.from_validated_slices(parts: ...[]const u8) Self uses [mem.Alloc, Failure[StringError]] {
+    v := vec.Vec[u8].from_slices(...parts)
+        catch Failure[mem.AllocationError].raise(_) => Failure.raise(StringError.AllocationError);
+    return Self{storage: v};
+}
+
+func String.repeat(bytes: []const u8, count: usize) Self uses [mem.Alloc, Failure[StringError]] {
+    _ := validate_utf8(bytes);
+    v := vec.Vec[u8].repeat(bytes, count)
+        catch Failure[mem.AllocationError].raise(_) => Failure.raise(StringError.AllocationError);
+    return Self{storage: v};
+}
+
 func String.as_bytes(self: Self) []const u8 {
     return self.storage.as_slice();
 }

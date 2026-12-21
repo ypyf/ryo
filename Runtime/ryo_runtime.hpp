@@ -7,6 +7,7 @@ extern "C" {
 void *ryo_alloc(std::uint64_t size, std::uint64_t alignment);
 void ryo_release(void *pointer);
 void ryo_memmove_bytes(void *destination, const void *source, std::uint64_t byte_count);
+void ryo_memcpy_bytes(void *destination, const void *source, std::uint64_t byte_count);
 void ryo_memset_zero_bytes(void *destination, std::uint64_t byte_count);
 std::int64_t ryo_time_unix_nanos();
 bool ryo_write_stdout(const void *bytes, std::uint64_t length);

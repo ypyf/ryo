@@ -128,6 +128,7 @@ LlvmBackendResult LlvmBackend::lower()
             lower_continuation(function);
     declare_global_initializer();
     declare_program_entry();
+    annotate_runtime_attributes();
 
     std::string verification;
     raw_string_ostream diagnostics(verification);
@@ -884,6 +885,37 @@ Type *LlvmBackend::storage_type(TypeId id)
         } else if (record->declaration_kind == TypeDecl::Kind::Enum) {
             auto *enum_type = StructType::create(context_, "ryo.storage." + std::to_string(id));
             storage_types_.emplace(id, enum_type);
+            const bool typed_payload = program_.error_results.contains(id);
+            if (typed_payload) {
+                std::vector<Type *> payload_fields;
+                payload_fields.reserve(record->variants.size());
+                std::vector<unsigned> variant_fields;
+                variant_fields.reserve(record->variants.size());
+                for (unsigned index = 0; index < record->variants.size(); ++index) {
+                    const auto &variant = record->variants[index];
+                    variant_fields.push_back(index);
+                    payload_fields.push_back(
+                        variant.payload.has_value() && !is_zero_sized(*variant.payload)
+                            ? argument_type(*variant.payload)
+                            : Type::getInt8Ty(context_));
+                }
+                auto *payload_storage
+                    = StructType::create(context_, "ryo.error.payload." + std::to_string(id));
+                payload_storage->setBody(payload_fields, false);
+                enum_type->setBody({ Type::getInt32Ty(context_), payload_storage }, false);
+                EnumLayout layout;
+                layout.storage = enum_type;
+                layout.payload_storage = payload_storage;
+                layout.typed_payload = true;
+                layout.variant_fields = std::move(variant_fields);
+                layout.payload_index = 1;
+                const auto *struct_layout = module_.getDataLayout().getStructLayout(enum_type);
+                layout.payload_offset = struct_layout->getElementOffset(layout.payload_index);
+                layout.payload_alignment
+                    = module_.getDataLayout().getABITypeAlign(payload_storage).value();
+                enum_layouts_.insert_or_assign(id, std::move(layout));
+                return enum_type;
+            }
             std::uint64_t payload_size = 1;
             std::uint64_t payload_align = 1;
             Type *alignment_type = Type::getInt8Ty(context_);
@@ -1067,6 +1099,18 @@ void LlvmBackend::declare_runtime()
     dyn_cast<Function>(write.getCallee())->addFnAttr(Attribute::NoUnwind);
 }
 
+void LlvmBackend::annotate_runtime_attributes()
+{
+    if (auto *function = module_.getFunction("ryo_alloc")) {
+        function->addFnAttr(Attribute::NoUnwind);
+        function->addRetAttr(Attribute::NoAlias);
+        function->addFnAttr(Attribute::getWithAllocSizeArgs(context_, 0, std::nullopt));
+        function->addParamAttr(1, Attribute::AllocAlign);
+        function->addFnAttr(Attribute::getWithAllocKind(
+            context_, AllocFnKind::Alloc | AllocFnKind::Uninitialized | AllocFnKind::Aligned));
+    }
+}
+
 void LlvmBackend::declare_global_initializer()
 {
     const auto found = std::ranges::find_if(program_.functions,
@@ -1128,7 +1172,7 @@ Value *LlvmBackend::entry_call(
         builder_.getInt32(*variant_index(function.return_type, layout.success)));
     if (!is_unit_type(*semantic_type(*function.logical_return_type))) {
         auto *address = enum_payload_address(
-            function.return_type, enum_address(function.return_type, result));
+            function.return_type, enum_address(function.return_type, result), layout.success);
         auto *value = builder_.CreateLoad(argument_type(*function.logical_return_type), address);
         success = builder_.CreateSelect(success, value, builder_.getFalse());
     }
@@ -1425,8 +1469,8 @@ void LlvmBackend::declare_c_export(const MirFunction &function)
         builder_.SetInsertPoint(done);
         if (!is_unit_type(*semantic_type(native.return_type)))
             returned = builder_.CreateLoad(argument_type(native.return_type),
-                enum_payload_address(
-                    function.return_type, enum_address(function.return_type, returned)));
+                enum_payload_address(function.return_type,
+                    enum_address(function.return_type, returned), layout.success));
     }
     if (abi.has_sret) {
         builder_.CreateStore(
@@ -1724,23 +1768,13 @@ Value *LlvmBackend::slot_address(SlotId id)
         } else if (projection.kind == LocationProjection::Kind::EnumPayload) {
             if (record == nullptr || record->declaration_kind != TypeDecl::Kind::Enum)
                 return nullptr;
-            auto *enum_storage = storage_type(current_type);
             const auto *layout = enum_layout(current_type);
             if (layout == nullptr)
                 return nullptr;
-            const auto payload_index = layout->payload_index;
-            auto *payload_array
-                = builder_.CreateStructGEP(enum_storage, address, payload_index, "enum.payload");
-            payload_array = builder_.CreateStructGEP(layout->payload_storage, payload_array,
-                layout->payload_bytes_index, "enum.payload.bytes");
-            address = builder_.CreateInBoundsGEP(
-                cast<ArrayType>(
-                    layout->payload_storage->getElementType(layout->payload_bytes_index)),
-                payload_array, { builder_.getInt32(0), builder_.getInt32(0) },
-                "enum.payload.address");
             const auto *variant = variant_record(current_type, projection.declaration);
             if (variant == nullptr || !variant->payload.has_value())
                 return nullptr;
+            address = enum_payload_address(current_type, address, projection.declaration);
             current_type = *variant->payload;
         }
     }
@@ -1846,18 +1880,118 @@ void LlvmBackend::save_result(const MirInstruction &instruction, Value *result)
         builder_.CreateStore(coerce(result, argument_type(instruction.type)), slot->second);
     values_[*instruction.result] = result;
     value_type_ids_[*instruction.result] = instruction.type;
+    propagate_length_fact(instruction);
 }
 
-Value *LlvmBackend::enum_payload_address(TypeId type, Value *object)
+void LlvmBackend::propagate_length_fact(const MirInstruction &instruction)
+{
+    if (!instruction.result.has_value())
+        return;
+    const auto result = *instruction.result;
+    const auto known = [&](ValueId value) -> std::optional<std::uint64_t> {
+        const auto found = known_lengths_.find(value);
+        return found == known_lengths_.end() ? std::nullopt
+                                             : std::optional<std::uint64_t> { found->second };
+    };
+    const auto integer = [&](ValueId value) -> std::optional<std::uint64_t> {
+        const auto found = values_.find(value);
+        if (found == values_.end())
+            return std::nullopt;
+        const auto *constant = dyn_cast<ConstantInt>(found->second);
+        if (constant == nullptr || constant->getValue().getActiveBits() > 64)
+            return std::nullopt;
+        return constant->getZExtValue();
+    };
+    std::optional<std::uint64_t> length;
+    if (instruction.opcode == MirOpcode::Constant && semantic_type(instruction.type) != nullptr
+        && semantic_type(instruction.type)->kind == HIRType::Kind::Slice) {
+        if (const auto found = values_.find(result); found != values_.end()) {
+            if (auto *aggregate = dyn_cast<Constant>(found->second)) {
+                if (auto *element = aggregate->getAggregateElement(1U))
+                    if (auto *constant = dyn_cast<ConstantInt>(element))
+                        length = constant->getZExtValue();
+            }
+        }
+    } else if (instruction.opcode == MirOpcode::Read && instruction.variant.has_value()
+        && !instruction.slots.empty()) {
+        auto found = known_slot_lengths_.find(instruction.slots.front());
+        if (found == known_slot_lengths_.end()) {
+            const auto &source = current_mir_->slots[instruction.slots.front()];
+            found = std::ranges::find_if(known_slot_lengths_, [&](const auto &entry) {
+                const auto &root = current_mir_->slots[entry.first];
+                return root.root_kind == source.root_kind
+                    && root.root_declaration == source.root_declaration && root.projections.empty();
+            });
+        }
+        if (found != known_slot_lengths_.end())
+            length = found->second;
+    } else if (instruction.opcode == MirOpcode::Read && !instruction.slots.empty()) {
+        auto found = known_slot_lengths_.find(instruction.slots.front());
+        if (found == known_slot_lengths_.end()) {
+            const auto &source = current_mir_->slots[instruction.slots.front()];
+            found = std::ranges::find_if(known_slot_lengths_, [&](const auto &entry) {
+                const auto &root = current_mir_->slots[entry.first];
+                return root.root_kind == source.root_kind
+                    && root.root_declaration == source.root_declaration && root.projections.empty();
+            });
+        }
+        if (found != known_slot_lengths_.end())
+            length = found->second;
+    } else if (instruction.opcode == MirOpcode::ArrayToSlice) {
+        if (!instruction.operands.empty()) {
+            const auto *source = semantic_type(value_type_ids_.at(instruction.operands.front()));
+            if (source != nullptr && source->kind == HIRType::Kind::Pointer
+                && !source->arguments.empty()) {
+                const auto *array = semantic_type(source->arguments.front().type_id());
+                if (array != nullptr && array->array_length.has_value())
+                    if (const auto value = concrete_integer(*array->array_length);
+                        value.has_value())
+                        if (const auto count = value->to_uint64(); count.has_value())
+                            length = *count;
+            }
+        }
+    } else if (instruction.opcode == MirOpcode::SliceConstruct && instruction.operands.size() > 1) {
+        length = integer(instruction.operands[1]);
+    } else if (instruction.opcode == MirOpcode::SliceRange && !instruction.operands.empty()) {
+        const auto source = known(instruction.operands.front());
+        const auto start = instruction.operands.size() > 1 ? integer(instruction.operands[1])
+                                                           : std::optional<std::uint64_t> { 0 };
+        const auto end
+            = instruction.operands.size() > 2 ? integer(instruction.operands[2]) : source;
+        if (start && end && *end >= *start)
+            length = *end - *start;
+    }
+    if (length)
+        known_lengths_[result] = *length;
+    else
+        known_lengths_.erase(result);
+}
+
+Value *LlvmBackend::enum_payload_address(
+    TypeId type, Value *object, std::optional<DeclarationId> variant)
 {
     auto *enum_storage = storage_type(type);
     const auto *layout = enum_layout(type);
     if (layout == nullptr)
         return nullptr;
-    auto *payload_array
+    auto *payload
         = builder_.CreateStructGEP(enum_storage, object, layout->payload_index, "enum.payload");
-    payload_array = builder_.CreateStructGEP(
-        layout->payload_storage, payload_array, layout->payload_bytes_index, "enum.payload.bytes");
+    if (layout->typed_payload) {
+        if (!variant.has_value())
+            return nullptr;
+        const auto *record = semantic_type(type);
+        if (record == nullptr)
+            return nullptr;
+        const auto found = std::ranges::find_if(record->variants,
+            [&](const auto &candidate) { return candidate.declaration == *variant; });
+        if (found == record->variants.end())
+            return nullptr;
+        const auto index = static_cast<unsigned>(std::distance(record->variants.begin(), found));
+        return builder_.CreateStructGEP(layout->payload_storage, payload,
+            layout->variant_fields.at(index), "enum.typed.payload");
+    }
+    auto *payload_array = builder_.CreateStructGEP(
+        layout->payload_storage, payload, layout->payload_bytes_index, "enum.payload.bytes");
     return builder_.CreateInBoundsGEP(
         cast<ArrayType>(layout->payload_storage->getElementType(layout->payload_bytes_index)),
         payload_array, { builder_.getInt32(0), builder_.getInt32(0) }, "enum.payload.address");
@@ -2265,7 +2399,7 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested)
             emit_print_text(expression.name + "." + variant.name);
             if (variant.payload.has_value()) {
                 emit_print_text("(");
-                auto *address = enum_payload_address(type, object);
+                auto *address = enum_payload_address(type, object, variant.declaration);
                 auto *payload = is_zero_sized(*variant.payload)
                     ? Constant::getNullValue(argument_type(*variant.payload))
                     : coerce(builder_.CreateLoad(storage_type(*variant.payload), address),
@@ -2458,7 +2592,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             const auto enum_type = current_mir_->slots[instruction.slots.front()].type;
             auto *source = slot_value(instruction.slots.front(), enum_type);
             auto *object = enum_address(enum_type, source);
-            auto *payload = enum_payload_address(enum_type, object);
+            auto *payload = enum_payload_address(enum_type, object, instruction.variant);
             result = is_zero_sized(instruction.type)
                 ? Constant::getNullValue(argument_type(instruction.type))
                 : coerce(builder_.CreateLoad(storage_type(instruction.type), payload),
@@ -2479,6 +2613,15 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             result_.diagnostics.emplace_back(
                 DiagnosticPhase::Backend, "unsupported MIR property projection");
             break;
+        }
+        if (property == HIRPropertyProjection::SliceLength) {
+            const auto found = known_lengths_.find(instruction.operands.front());
+            if (found != known_lengths_.end()) {
+                result = ConstantInt::get(
+                    IntegerType::get(context_, module_.getDataLayout().getPointerSizeInBits()),
+                    found->second);
+                break;
+            }
         }
         result = builder_.CreateExtractValue(operand(0),
             property == HIRPropertyProjection::SlicePointer ? 0 : 1,
@@ -3523,7 +3666,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             const auto &variant = *variant_record(instruction.type, *instruction.variant);
             if (!is_zero_sized(*variant.payload)) {
                 auto *stored = coerce(operand(0), storage_type(*variant.payload));
-                builder_.CreateStore(stored, enum_payload_address(instruction.type, object));
+                builder_.CreateStore(
+                    stored, enum_payload_address(instruction.type, object, *instruction.variant));
             }
         }
         result = builder_.CreateLoad(storage_type(instruction.type), object, "enum.value");
@@ -3532,6 +3676,11 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
     case MirOpcode::Initialize:
     case MirOpcode::Assign:
         if (instruction.destination.has_value() && !instruction.operands.empty()) {
+            if (const auto found = known_lengths_.find(instruction.operands.back());
+                found != known_lengths_.end())
+                known_slot_lengths_[*instruction.destination] = found->second;
+            else
+                known_slot_lengths_.erase(*instruction.destination);
             const auto &destination_slot = current_mir_->slots[instruction.destination.value()];
             if (is_zero_sized(destination_slot.type))
                 break;
@@ -3598,6 +3747,11 @@ BasicBlock *LlvmBackend::continuation_edge(const MirEdge &edge)
             else {
                 values_[parameter.value] = incoming;
                 value_type_ids_[parameter.value] = parameter.type;
+                if (const auto found = known_lengths_.find(edge.arguments[i]);
+                    found != known_lengths_.end())
+                    known_lengths_[parameter.value] = found->second;
+                else
+                    known_lengths_.erase(parameter.value);
             }
         }
     }
@@ -3832,6 +3986,8 @@ void LlvmBackend::lower_function(const MirFunction &function)
     values_.clear();
     value_slots_.clear();
     value_type_ids_.clear();
+    known_lengths_.clear();
+    known_slot_lengths_.clear();
     slots_.clear();
     blocks_.clear();
     current_points_.clear();

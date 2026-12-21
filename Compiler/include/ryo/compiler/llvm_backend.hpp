@@ -62,6 +62,8 @@ private:
     struct EnumLayout {
         StructType *storage = nullptr;
         StructType *payload_storage = nullptr;
+        bool typed_payload = false;
+        std::vector<unsigned> variant_fields;
         unsigned tag_index = 0;
         unsigned payload_index = 0;
         unsigned payload_bytes_index = 1;
@@ -154,6 +156,7 @@ private:
     Type *sret_storage_type(const ABIArg &result);
 
     void declare_runtime();
+    void annotate_runtime_attributes();
 
     void declare_program_entry();
     void declare_global_initializer();
@@ -190,8 +193,10 @@ private:
     void bind_parameters(const MirFunction &function);
 
     void save_result(const MirInstruction &instruction, Value *result);
+    void propagate_length_fact(const MirInstruction &instruction);
 
-    Value *enum_payload_address(TypeId type, Value *object);
+    Value *enum_payload_address(
+        TypeId type, Value *object, std::optional<DeclarationId> variant = std::nullopt);
 
     const EnumLayout *enum_layout(TypeId type);
 
@@ -285,6 +290,10 @@ private:
     std::unordered_map<ValueId, Value *> value_slots_;
 
     std::unordered_map<ValueId, TypeId> value_type_ids_;
+
+    std::unordered_map<ValueId, std::uint64_t> known_lengths_;
+
+    std::unordered_map<SlotId, std::uint64_t> known_slot_lengths_;
 
     std::unordered_map<SlotId, Value *> slots_;
 

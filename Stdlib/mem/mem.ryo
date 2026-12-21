@@ -15,8 +15,8 @@ type HeapAlloc struct {}
 
 private extern "C" func ryo_alloc(size: ffi.c_size_t, alignment: ffi.c_size_t) *ffi.c_void;
 private extern "C" func ryo_release(pointer: *ffi.c_void);
-private extern "C" func ryo_memmove_bytes(
-    destination: *ffi.c_void, source: *const ffi.c_void, byte_count: ffi.c_size_t);
+private extern "C" func ryo_memmove_bytes(destination: *ffi.c_void, source: *const ffi.c_void, byte_count: ffi.c_size_t);
+private extern "C" func ryo_memcpy_bytes(destination: *ffi.c_void, source: *const ffi.c_void, byte_count: ffi.c_size_t);
 private extern "C" func ryo_memset_zero_bytes(destination: *ffi.c_void, byte_count: ffi.c_size_t);
 
 effect Alloc for HeapAlloc {
@@ -90,6 +90,27 @@ func copy[T](destination: []T, source: []const T) usize {
     }
     byte_count := count * sizeof(T);
     ryo_memmove_bytes(ptr_cast[*ffi.c_void](destination.ptr), ptr_cast[*const ffi.c_void](source.ptr),
+        ffi.c_size_t(byte_count));
+    return count;
+}
+
+// Copies min(destination.len, source.len) elements from `source` to
+// `destination` and returns that count. The ranges must not overlap. A zero
+// count or zero-sized T performs no memory access. This is a representation
+// copy and does not allocate or call element-specific operations. Both
+// arguments must be valid slices; the copied source prefix must be initialized
+// and readable, the destination prefix writable, and its byte size representable
+// as `usize`.
+func copy_nonoverlap[T](destination: []T, source: []const T) usize {
+    var count = destination.len;
+    if source.len < count {
+        count = source.len;
+    }
+    if count == 0 || sizeof(T) == 0 {
+        return count;
+    }
+    byte_count := count * sizeof(T);
+    ryo_memcpy_bytes(ptr_cast[*ffi.c_void](destination.ptr), ptr_cast[*const ffi.c_void](source.ptr),
         ffi.c_size_t(byte_count));
     return count;
 }

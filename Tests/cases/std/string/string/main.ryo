@@ -72,6 +72,49 @@ test "String from validated slice owns the input" {
     } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);
 }
 
+test "String construction from slices preserves order and validates input" {
+    {
+        left := string.String.from_slice("left");
+        right := string.String.from_slice("-right");
+        defer left.drop();
+        defer right.drop();
+        joined := string.String.from_slices(left.as_bytes(), right.as_bytes());
+        defer joined.drop();
+        testing.expect_eq("left-right", joined.as_bytes());
+
+        invalid := [_]u8{0xff};
+        expect_error(
+            () -> string.String.from_slices(&invalid),
+            string.StringError.InvalidUtf8);
+    } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);
+}
+
+test "String construction from validated slices copies once" {
+    {
+        source := [_]u8{'r', 'y', 'o'};
+        suffix := [_]u8{'-', 'x'};
+        joined := string.String.from_validated_slices(&source, &suffix);
+        defer joined.drop();
+        source[0] = 'R';
+        suffix[0] = '+';
+        testing.expect_eq("ryo-x", joined.as_bytes());
+    } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);
+}
+
+test "String repeat validates once and preserves UTF-8 bytes" {
+    {
+        text := string.String.repeat("ryo", 3);
+        defer text.drop();
+        testing.expect_eq("ryoryoryo", text.as_bytes());
+        testing.expect_eq(9, text.len());
+
+        invalid := [_]u8{0xff};
+        expect_error(
+            () -> string.String.repeat(&invalid, 4),
+            string.StringError.InvalidUtf8);
+    } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);
+}
+
 test "String growth supports self append and reuses capacity" {
     {
         text := string.String.from_slice("abc");
