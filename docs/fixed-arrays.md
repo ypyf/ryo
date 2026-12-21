@@ -105,9 +105,11 @@ is a value expression, its array value is evaluated and discarded.
 
 Indexing an array evaluates the array and index once, in that order. The index
 must have an integer type and satisfy `0 <= index < N`; the comparison does not
-truncate the index. A negative or out-of-range index has the checked runtime
-failure behavior defined for indexed access. An in-bounds read or write accesses
-the corresponding element and follows its initialization and type rules.
+truncate the index. A negative or out-of-range index is undefined behavior in
+the default mode. In `-check-unsafe` mode, the compiler must prove the index is
+in bounds or insert a runtime check. A failed runtime check terminates with
+`panic()`. An in-bounds read or write accesses the corresponding element and
+follows its initialization and type rules.
 
 Taking the address of an in-bounds element produces `*T` from a writable
 location and `*const T` from a read-only location, and follows ordinary pointer

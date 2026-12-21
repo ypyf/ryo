@@ -11,7 +11,7 @@ The following checked failures invoke the same `panic()` behavior:
 
 - integer division or remainder by zero;
 - a negative runtime shift count;
-- an out-of-bounds indexed access when the operation provides bounds checking;
+- an out-of-bounds indexed access detected by a runtime check in `-check-unsafe` mode;
 - an explicit `panic()` call; and
 - serious runtime corruption when the runtime can detect and take ownership of
   the failure.

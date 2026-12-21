@@ -5,6 +5,9 @@ func rhs() i32 {
 test "indexed bounds fail before an assignment right hand side is evaluated slice empty" {
 var item: i32 = 0; items := []i32(&item, 0); items[0] = rhs();}
 
-// RUN: test
+// RUN: test --check-unsafe --opt-level=0
+// EXIT: failure
+// STDOUT-EXACT: ""
+// RUN: test --check-unsafe --opt-level=3
 // EXIT: failure
 // STDOUT-EXACT: ""

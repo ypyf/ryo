@@ -112,7 +112,7 @@ occur only when the source-level APIs are explicitly invoked.
 Optimization preserves this behavior.
 
 Integer division and remainder by zero, negative runtime shift counts,
-checked bounds failures, explicit
+out-of-bounds element indexing detected in `-check-unsafe` mode, explicit
 `panic()`, and serious runtime corruption detected by the runtime use this
 panic behavior. Stack exhaustion and invalid memory access follow the
 detection boundary defined in [Panic and Diagnostics](panic-and-diagnostics.md).
@@ -131,10 +131,14 @@ The language has only the following undefined behavior. Any source operation not
 
 Pointer access, slice construction, or range slicing that violates the validity, layout,
 alignment, initialization, provenance, region-size, or lifetime requirements
-in [Pointers and Slices](pointers-and-slices.md) is undefined behavior. Checked
-element-index bounds failures have the defined panic behavior instead. Invalid
-[range bounds](pointers-and-slices.md#range-slicing) are undefined behavior. This includes
-using a slice after the lifetime of its backing region has ended.
+in [Pointers and Slices](pointers-and-slices.md) is undefined behavior. An
+array or slice element index outside its bounds is also undefined behavior in
+the default mode. In `-check-unsafe` mode, the compiler must prove the index is
+valid or insert a runtime bounds check whose failure invokes `panic()`. Invalid
+range bounds are undefined behavior in the default mode. In `-check-unsafe`
+mode, the compiler must prove the range is valid or insert a runtime check
+whose failure invokes `panic()`. This includes using a slice after the
+lifetime of its backing region has ended.
 
 ### 3.2 Corrupt Runtime Representation
 
@@ -230,6 +234,11 @@ the compiler must update the affected initialization facts when justified or
 invalidate them conservatively. A later read then needs proof or a runtime
 check. Runtime checks may use flags, shadow state, or another mechanism; no
 per-variable flag is required where static analysis proves safety.
+
+For array and slice element indexing, `-check-unsafe` requires the index to be
+proven in bounds or guarded by a runtime bounds check. A failed bounds check
+terminates with `panic()`. Default mode does not guarantee detection of an
+out-of-bounds index.
 
 Taking the address of an uninitialized local does not itself read its value.
 A later pointer read is subject to the same initialization requirement and

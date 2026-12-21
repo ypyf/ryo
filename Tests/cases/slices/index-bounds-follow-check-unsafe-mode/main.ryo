@@ -1,0 +1,20 @@
+func slice_at(items: []i32, index: usize) i32 {
+    return items[index];
+}
+
+func array_at(items: *[2]i32, index: usize) i32 {
+    return (*items)[index];
+}
+
+test "index bounds use checked or assumed lowering by mode" {
+    values := [2]i32{10, 20};
+    var empty: []i32 = nil;
+    slice_result := slice_at(empty, 0);
+    array_result := array_at(&values, 0);
+}
+
+// RUN: test --emit=llvm-ir --opt-level=0
+// ARTIFACT-CONTAINS: "llvm.assume"
+// RUN: test --emit=llvm-ir --check-unsafe --opt-level=0
+// ARTIFACT-CONTAINS: "slice.index.panic"
+// ARTIFACT-CONTAINS: "array.index.panic"

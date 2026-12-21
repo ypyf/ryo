@@ -1546,15 +1546,19 @@ Value *LlvmBackend::slot_address(SlotId id)
                             ConstantInt::get(index_integer->getType(), 0),
                             "array.index.nonnegative"),
                         "array.index.valid");
-                auto *access
-                    = BasicBlock::Create(context_, "array.index.access", current_function_);
-                auto *failure
-                    = BasicBlock::Create(context_, "array.index.panic", current_function_);
-                builder_.CreateCondBr(in_bounds, access, failure);
-                builder_.SetInsertPoint(failure);
-                builder_.CreateCall(module_.getFunction("ryo_panic_abort"));
-                builder_.CreateUnreachable();
-                builder_.SetInsertPoint(access);
+                if (check_unsafe_) {
+                    auto *access
+                        = BasicBlock::Create(context_, "array.index.access", current_function_);
+                    auto *failure
+                        = BasicBlock::Create(context_, "array.index.panic", current_function_);
+                    builder_.CreateCondBr(in_bounds, access, failure);
+                    builder_.SetInsertPoint(failure);
+                    builder_.CreateCall(module_.getFunction("ryo_panic_abort"));
+                    builder_.CreateUnreachable();
+                    builder_.SetInsertPoint(access);
+                } else {
+                    builder_.CreateAssumption(in_bounds);
+                }
                 auto *index_value = builder_.CreateZExtOrTrunc(
                     index_integer, length->getType(), "array.index.offset");
                 if (!is_zero_sized(*element))
@@ -1587,13 +1591,17 @@ Value *LlvmBackend::slot_address(SlotId id)
                     ConstantInt::get(index_integer->getType(), 0), "slice.index.nonnegative");
                 in_bounds = builder_.CreateAnd(nonnegative, in_bounds, "slice.index.valid");
             }
-            auto *access = BasicBlock::Create(context_, "slice.index.access", current_function_);
-            auto *failure = BasicBlock::Create(context_, "slice.index.panic", current_function_);
-            builder_.CreateCondBr(in_bounds, access, failure);
-            builder_.SetInsertPoint(failure);
-            builder_.CreateCall(module_.getFunction("ryo_panic_abort"));
-            builder_.CreateUnreachable();
-            builder_.SetInsertPoint(access);
+            if (check_unsafe_) {
+                auto *access = BasicBlock::Create(context_, "slice.index.access", current_function_);
+                auto *failure = BasicBlock::Create(context_, "slice.index.panic", current_function_);
+                builder_.CreateCondBr(in_bounds, access, failure);
+                builder_.SetInsertPoint(failure);
+                builder_.CreateCall(module_.getFunction("ryo_panic_abort"));
+                builder_.CreateUnreachable();
+                builder_.SetInsertPoint(access);
+            } else {
+                builder_.CreateAssumption(in_bounds);
+            }
             auto *data
                 = builder_.CreateLoad(PointerType::getUnqual(context_), data_address, "slice.data");
             auto *index_value = builder_.CreateZExtOrTrunc(

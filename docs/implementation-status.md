@@ -52,7 +52,8 @@ Repository test organization and execution are documented in
   declarations have concrete signatures and no generic parameters.
 - Pointer address and dereference lowering, structure and enum values, calls, returns, branches, loops, switch lowering, and LLVM module verification.
 - MIR indirect roots retain evaluated pointer operands. Slice locations snapshot
-  their base and check bounds before evaluating an assignment's right-hand side;
+  their base and apply mode-dependent bounds semantics before evaluating an
+  assignment's right-hand side;
   switch scrutinees are evaluated once. Narrow unsigned indices are widened
   without sign extension before address calculation.
 - Address-taken literals use expression-context lifetimes, extended by their

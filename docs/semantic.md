@@ -1326,7 +1326,9 @@ Compile-time byte-sequence slicing is defined in [Constant Expressions](constant
 Range slice expressions produce borrowed views of array storage or existing
 slices. Their source permissions, evaluation order, and bounds validity are
 specified in [Range slicing](pointers-and-slices.md#range-slicing). Invalid
-range bounds are undefined behavior, unlike checked element indexing.
+range bounds and out-of-bounds element indexing are undefined behavior in the
+default mode. `-check-unsafe` checks range bounds and requires element-index
+bounds to be proven or checked at runtime.
 
 ### Type errors
 

@@ -398,12 +398,13 @@ without invoking `Alloc.free`.
 
 An index has an integer type and follows the ordinary integer literal typing
 rules. Indexing evaluates the slice and index once in that order and requires
-`0 <= index < items.len`, compared without truncating the index. A negative
-index fails the bounds check. An in-bounds access to
-a nonzero-sized slice accesses the corresponding initialized `T` object. For
-`[]const T`, indexing produces a read-only location, so assignment through
-the indexed expression is a compile-time error. An out-of-bounds access is a
-checked runtime failure.
+`0 <= index < items.len`, compared without truncating the index. A negative or
+out-of-bounds index is undefined behavior in the default mode. In
+`-check-unsafe` mode, the compiler must prove the index is in bounds or insert
+a runtime check. A failed runtime check terminates with `panic()`. An in-bounds
+access to a nonzero-sized slice accesses the corresponding initialized `T`
+object. For `[]const T`, indexing produces a read-only location, so assignment
+through the indexed expression is a compile-time error.
 
 Taking the address of an in-bounds element is separate from accessing it. For
 a nonzero-sized element type, `&items[index]` produces a pointer to the
@@ -441,9 +442,10 @@ This operation does not introduce an implicit array-value-to-slice conversion.
 The base, explicit start, and explicit end are evaluated once, in that order.
 Omitted bounds use the already evaluated base. Bounds must be integers; their
 mathematical values must satisfy `0 <= start <= end <= length`. Violating this
-condition is undefined behavior. `--check-unsafe` checks range bounds before
-narrowing them to pointer-sized offsets. Ordinary element indexing retains its
-separate checked-failure behavior.
+condition is undefined behavior in the default mode. In `-check-unsafe` mode,
+the compiler must prove the range valid or check it before narrowing bounds to
+pointer-sized offsets. A failed runtime check terminates with `panic()`.
+Element-index bounds follow the separate rules in [Access](#access).
 
 Empty ranges, including `value[length..]`, are valid. A nil slice may be sliced
 with `[..]`, and zero-sized elements follow the existing slice validity rules.
