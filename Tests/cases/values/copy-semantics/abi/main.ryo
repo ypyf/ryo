@@ -11,7 +11,7 @@ instance Transform for Transformer {
         return result;
     }
 }
-func invoke(value: Large) Large uses [Transform] { return Transform.apply(value); }
+func invoke(value: Large) Large uses {Transform} { return Transform.apply(value); }
 
 test "handler dispatch preserves large-value ABI lowering" {
     var scalar: i64 = 0;

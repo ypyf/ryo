@@ -1,5 +1,5 @@
 type Ask effect { value() i64; }
-func read() i64 uses [] { return Ask.value(); }
+func read() i64 uses {} { return Ask.value(); }
 
 test "an explicit empty uses clause rejects an unhandled effect" {}
 

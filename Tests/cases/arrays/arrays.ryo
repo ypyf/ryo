@@ -97,7 +97,7 @@ type ArrayView struct { values: []i32 }
 type ArrayViewChoice enum { Some([]i32) }
 func nominal_length[N: usize, T](box: ArrayBox[N, T]) usize { return N; }
 type ArrayRead[N: usize] effect { read(values: [N]i32) i32; }
-func forward_array_read[N: usize](values: [N]i32) i32 uses [ArrayRead[N]] {
+func forward_array_read[N: usize](values: [N]i32) i32 uses {ArrayRead[N]} {
     return ArrayRead.read(values);
 }
 type ArrayReader struct {}

@@ -3,12 +3,12 @@ type F effect { f(); }
 type A struct {}
 type B struct {}
 instance E for A {
-    func e(self: A) uses [F] { F.f(); }
+    func e(self: A) uses {F} { F.f(); }
 }
 instance F for B {
-    func f(self: B) uses [E] { E.e(); }
+    func f(self: B) uses {E} { E.e(); }
 }
-func run() uses [] { E.e() |> A{} |> B{}; }
+func run() uses {} { E.e() |> A{} |> B{}; }
 func main() { run(); }
 // RUN: build
 // EXIT: 1

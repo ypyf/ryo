@@ -2,7 +2,7 @@ type E effect { a(); }
 type F effect { a(); }
 type T struct {}
 instance E for T { func a(self: T) {} }
-func missing() uses [] { F.a() |> T{}; }
+func missing() uses {} { F.a() |> T{}; }
 func main() {}
 
 // RUN: build

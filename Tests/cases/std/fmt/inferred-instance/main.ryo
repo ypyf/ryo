@@ -4,7 +4,7 @@ import { Display, print } from "std/fmt";
 type A i32;
 
 instance Display for A {
-    func write(self: A) uses [io.Writer] {
+    func write(self: A) uses {io.Writer} {
         Display.write(i32(self));
     }
 }

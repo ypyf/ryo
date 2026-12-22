@@ -1,6 +1,6 @@
 type Failure error { raise(value: i32); }
 
-func fail() uses [Failure] { Failure.raise(1); }
+func fail() uses {Failure} { Failure.raise(1); }
 
 func main() {
     fail() catch Failure.raise(error) => ();

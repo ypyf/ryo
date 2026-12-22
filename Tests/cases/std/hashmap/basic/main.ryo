@@ -64,7 +64,7 @@ test "hashmap replacement and removed-key insertion preserve capacity" {
     } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
 }
 
-func expect_overflow(map: *hashmap.HashMap[u64, u64], additional: usize) uses [mem.Alloc, Failure[()]] {
+func expect_overflow(map: *hashmap.HashMap[u64, u64], additional: usize) uses {mem.Alloc, Failure[()]} {
     {
         map.reserve(additional);
         testing.expect(false);

@@ -3,7 +3,7 @@ import "std/testing";
 type Fault error { bad(code: i32); }
 type Small extern "C" struct { x: i32, y: i32 }
 type Large extern "C" struct { values: [8]i64 }
-func number(fail: bool) i32 uses [Fault] {
+func number(fail: bool) i32 uses {Fault} {
     if fail { Fault.bad(42); }
     return 7;
 }

@@ -91,7 +91,7 @@ For `build`, `compile`, and `run`, the Root Module's files are merged for
 declaration checking. The Root Module must contain exactly one entry function
 named `main`. It must be a non-generic Ryo function with no receiver or
 parameters and a unit result. The usual spelling is `func main()`. A `uses`
-clause is forbidden, including `uses []`. The [process entry](effect-system.md#diagnostics-and-boundaries)
+clause is forbidden, including `uses {}`. The [process entry](effect-system.md#diagnostics-and-boundaries)
 handles inferred error effects. A `main`
 function in any other module is an ordinary function and is referenced through
 its module qualifier. If that module is selected as the Root Module, its

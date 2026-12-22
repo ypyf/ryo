@@ -1,7 +1,7 @@
 import "std/io";
 import "std/testing";
 
-func write_two_and_return_success() bool uses [io.Writer] {
+func write_two_and_return_success() bool uses {io.Writer} {
     io.Writer.write_all("a");
     io.Writer.write_all("b");
     return true;

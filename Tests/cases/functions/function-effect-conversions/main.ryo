@@ -11,10 +11,10 @@ instance Other for Provider {
 }
 
 func pure() i32 { return 7; }
-func read() i32 uses [Source] { return Source.get(); }
+func read() i32 uses {Source} { return Source.get(); }
 func inferred_read() i32 { return Source.get(); }
-func invoke[T](f: func () T uses [Source]) T uses [Source] { return f(); }
-func invoke_both[T](f: func () T uses [Source, Other]) T uses [Source, Other] { return f(); }
+func invoke[T](f: func () T uses {Source}) T uses {Source} { return f(); }
+func invoke_both[T](f: func () T uses {Source, Other}) T uses {Source, Other} { return f(); }
 
 test "named function conversions preserve effects and infer result types" {
     var provider = Provider{value: 31};
@@ -22,6 +22,6 @@ test "named function conversions preserve effects and infer result types" {
     testing.expect_eq(31, invoke(read) |> &provider);
     testing.expect_eq(31, invoke(inferred_read) |> &provider);
     testing.expect_eq(31, invoke_both(read) |> &provider);
-    var widened: func () i32 uses [Source, Other] = read;
+    var widened: func () i32 uses {Source, Other} = read;
     testing.expect_eq(31, widened() |> &provider);
 }

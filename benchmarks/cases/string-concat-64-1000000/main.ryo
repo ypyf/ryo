@@ -3,7 +3,7 @@ import "std/fmt";
 import "std/mem";
 import "std/string";
 
-func run() u64 uses [mem.Alloc, Failure[string.StringError]] {
+func run() u64 uses {mem.Alloc, Failure[string.StringError]} {
     var left = string.String.repeat("LEFT----", 4);
     var right = string.String.repeat("RIGHT---", 4);
 

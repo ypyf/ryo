@@ -8,7 +8,7 @@ type Provider struct {}
 instance Stop for Provider { control stop(self: Provider) { return 7; } }
 type Logger struct {}
 instance Log for Logger { func write(self: Logger, value: i64) { print(value); } }
-func work() i64 uses [Stop, Log] {
+func work() i64 uses {Stop, Log} {
     defer Log.write(20);
     defer Log.write(10);
     Stop.stop();

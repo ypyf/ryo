@@ -3,13 +3,13 @@ type Log effect { write(); }
 type Answer struct {}
 
 instance Ask for Answer {
-    func value(self: Answer) i64 uses [] {
+    func value(self: Answer) i64 uses {} {
         Log.write();
         return 42;
     }
 }
 
-func ask() i64 uses [Ask] { return Ask.value(); }
+func ask() i64 uses {Ask} { return Ask.value(); }
 
 test "an effect func must satisfy its explicit effect bound" {
     ask() |> Answer{};

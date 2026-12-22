@@ -7,12 +7,12 @@ type Recover struct {}
 instance Stop for Recover {
     control stop(self: Recover) { return 7; }
 }
-func leaf() uses [Stop] {
+func leaf() uses {Stop} {
     defer print(3);
     Stop.stop();
     print(100);
 }
-func middle() uses [Stop] {
+func middle() uses {Stop} {
     defer print(2);
     leaf();
 }

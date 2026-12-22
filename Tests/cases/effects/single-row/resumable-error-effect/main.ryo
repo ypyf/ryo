@@ -7,12 +7,12 @@ instance Failure for Recovery {
     control fail(self: Self) { return self.value; }
 }
 
-func fail() u32 uses [Failure] {
+func fail() u32 uses {Failure} {
     Failure.fail();
     return 100;
 }
 
-func forward() u32 uses [Failure] {
+func forward() u32 uses {Failure} {
     return fail();
 }
 

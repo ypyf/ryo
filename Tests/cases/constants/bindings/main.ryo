@@ -114,7 +114,7 @@ test "const bindings in handler dispatch bodies" {
     testing.expect_eq(102, ((Read.number() |> Adjust{}) |> Adjust{}) |> Base{});
 }
 
-func expect_bytes(expected: []const u8, actual: []const u8) uses [effects.Failure[()]] {
+func expect_bytes(expected: []const u8, actual: []const u8) uses {effects.Failure[()]} {
     testing.expect_eq(expected.len, actual.len);
     var index: usize = 0;
     while index < expected.len {

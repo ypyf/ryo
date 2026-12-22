@@ -2,7 +2,7 @@ type Ask effect {
     value() i32;
 }
 
-func main() uses [Ask] {}
+func main() uses {Ask} {}
 
 // RUN: build
 // EXIT: 1

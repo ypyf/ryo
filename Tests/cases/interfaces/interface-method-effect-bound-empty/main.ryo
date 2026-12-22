@@ -6,7 +6,7 @@ type Readable interface {
 
 type Target struct {}
 instance Readable for Target {
-    func read(self: Self) i32 uses [Log] { return 0; }
+    func read(self: Self) i32 uses {Log} { return 0; }
 }
 
 test "an omitted interface method effect bound is empty" {}

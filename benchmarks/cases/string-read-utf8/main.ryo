@@ -14,7 +14,7 @@ instance iter.Yield[u32] for Checksum {
     }
 }
 
-func run() u64 uses [mem.Alloc, Failure[string.StringError]] {
+func run() u64 uses {mem.Alloc, Failure[string.StringError]} {
     var text = string.String.new();
     var repeat: usize = 0;
     while repeat < 256 {

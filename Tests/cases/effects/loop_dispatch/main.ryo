@@ -23,7 +23,7 @@ test "repeated installations reuse dispatch storage after completion" {
 
 type Adjust struct {}
 instance Step for Adjust {
-    control next(self: Self) uses [Step] {
+    control next(self: Self) uses {Step} {
         value := Step.next();
         return resume(value) + 1;
     }

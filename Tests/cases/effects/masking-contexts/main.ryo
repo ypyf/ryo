@@ -7,11 +7,11 @@ type Forward struct {}
 type Relay struct {}
 type Value struct { value: i64 }
 instance E for Forward {
-    control get(self: Forward) uses [F] { return resume(F.get() + 1); }
+    control get(self: Forward) uses {F} { return resume(F.get() + 1); }
     func other(self: Forward) i64 { return 1000; }
 }
 instance F for Relay {
-    control get(self: Relay) uses [E] { return resume(E.other() + 10); }
+    control get(self: Relay) uses {E} { return resume(E.other() + 10); }
 }
 instance E for Value {
     func get(self: Value) i64 { return self.value; }
@@ -23,7 +23,7 @@ test "sibling dispatch preserves masks and forwards the whole effect" {
     testing.expect_eq(31, actual);
 }
 
-func forwarded() i64 uses [E] {
+func forwarded() i64 uses {E} {
     return E.get() |> Forward{} |> Relay{};
 }
 test "unhandled dependencies propagate through uses" {
@@ -32,7 +32,7 @@ test "unhandled dependencies propagate through uses" {
 
 type Same struct { offset: i64 }
 instance E for Same {
-    control get(self: Same) uses [E] { return resume(E.get() + self.offset); }
+    control get(self: Same) uses {E} { return resume(E.get() + self.offset); }
     func other(self: Same) i64 { return self.offset; }
 }
 test "masks identify installations even for the same provider type" {
@@ -45,11 +45,11 @@ type ViaOuter struct {}
 type ViaInner struct {}
 type Local struct {}
 instance E for ViaOuter {
-    control get(self: ViaOuter) uses [F] { return resume(F.get() + 1); }
+    control get(self: ViaOuter) uses {F} { return resume(F.get() + 1); }
     func other(self: ViaOuter) i64 { return 0; }
 }
 instance F for ViaInner {
-    control get(self: ViaInner) uses [G] { return resume(G.get() + 10); }
+    control get(self: ViaInner) uses {G} { return resume(G.get() + 10); }
 }
 instance G for Local {
     func get(self: Local) i64 { return 30; }
@@ -66,7 +66,7 @@ instance F for LocallyHandled {
         return resume(value);
     }
 }
-func two_contexts() i64 uses [E, F] {
+func two_contexts() i64 uses {E, F} {
     return F.get() + E.get();
 }
 test "one control body is checked under each reachable mask environment" {
@@ -77,7 +77,7 @@ test "one control body is checked under each reachable mask environment" {
 type Read[T] effect { get() T; }
 type Dual struct {}
 instance Read[i64] for Dual {
-    control get(self: Dual) uses [Read[[]const u8]] { Read[[]const u8].get(); return resume(42); }
+    control get(self: Dual) uses {Read[[]const u8]} { Read[[]const u8].get(); return resume(42); }
 }
 instance Read[[]const u8] for Dual {
     func get(self: Dual) []const u8 { return "active"; }
@@ -127,7 +127,7 @@ test "outward completion abandons an inner waiting resume with a different resul
     testing.expect_eq(0, resumed);
 }
 
-func expect_bytes(expected: []const u8, actual: []const u8) uses [effects.Failure[()]] {
+func expect_bytes(expected: []const u8, actual: []const u8) uses {effects.Failure[()]} {
     testing.expect_eq(expected.len, actual.len);
     var index: usize = 0;
     while index < expected.len {

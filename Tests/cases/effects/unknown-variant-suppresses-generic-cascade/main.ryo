@@ -2,7 +2,7 @@ type Failure[E] error { raise(err: E); }
 
 type Error enum { Known }
 
-func trigger() uses [Failure[Error]] {
+func trigger() uses {Failure[Error]} {
     Failure.raise(Error.Unknown);
 }
 

@@ -6,12 +6,12 @@ type Counter struct { value: u64 }
 type Auditor struct {}
 
 // This public bound is deliberately wider than the function body's effects.
-func advance(value: u64) u64 uses [Audit] { return value + 1; }
+func advance(value: u64) u64 uses {Audit} { return value + 1; }
 instance Audit for Auditor {
     control record(self: Self) { panic(); }
 }
 instance Step for Counter {
-    func next(self: *Self) u64 uses [Audit] {
+    func next(self: *Self) u64 uses {Audit} {
         self.value = advance(self.value);
         return self.value;
     }
@@ -25,8 +25,8 @@ instance Step for Choice {
     }
 }
 
-func read() u64 uses [Step, Audit] { return Step.next(); }
-func total(count: u64) u64 uses [Step, Audit] {
+func read() u64 uses {Step, Audit} { return Step.next(); }
+func total(count: u64) u64 uses {Step, Audit} {
     var result: u64 = 0;
     while count > 0 {
         result += read();
@@ -34,7 +34,7 @@ func total(count: u64) u64 uses [Step, Audit] {
     }
     return result;
 }
-func recursive(count: u64) u64 uses [Step, Audit] {
+func recursive(count: u64) u64 uses {Step, Audit} {
     if count == 0 { return 0; }
     return read() + recursive(count - 1);
 }
@@ -71,7 +71,7 @@ test "lexical scopes keep nearest providers through loops" {
 
 type Adjust struct {}
 instance Step for Adjust {
-    control next(self: Self) uses [Step, Audit] {
+    control next(self: Self) uses {Step, Audit} {
         return resume(Step.next()) + 100;
     }
 }
@@ -91,7 +91,7 @@ instance Borrow for Local {
         return resume(&value);
     }
 }
-func borrowed() u64 uses [Borrow] { return *Borrow.value(); }
+func borrowed() u64 uses {Borrow} { return *Borrow.value(); }
 
 test "tail resumption preserves handler locals referenced by the continuation" {
     testing.expect_eq(77, borrowed() |> Local{});
@@ -127,17 +127,17 @@ instance Record for Recorder {
 }
 
 instance Transform for Transformer {
-    control apply(self: Self, value: u64) uses [Record] {
+    control apply(self: Self, value: u64) uses {Record} {
         Record.add(value);
         return resume(value + 1);
     }
 }
 
-func transformed(value: u64) u64 uses [Transform] {
+func transformed(value: u64) u64 uses {Transform} {
     return Transform.apply(value);
 }
 
-func transform_chain(value: u64) u64 uses [Transform, Record] {
+func transform_chain(value: u64) u64 uses {Transform, Record} {
     return transformed(value);
 }
 

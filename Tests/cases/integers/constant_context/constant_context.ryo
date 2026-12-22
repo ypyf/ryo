@@ -11,6 +11,6 @@ test "integer constants use context and default to i32" {
     take_i16(d);
 }
 
-func take_u8(value: u8) uses [effects.Failure[()]] { testing.expect_eq(255, value); }
+func take_u8(value: u8) uses {effects.Failure[()]} { testing.expect_eq(255, value); }
 func take_i32(value: i32) i32 { return value; }
-func take_i16(value: i16) uses [effects.Failure[()]] { testing.expect_eq(30, value); }
+func take_i16(value: i16) uses {effects.Failure[()]} { testing.expect_eq(30, value); }

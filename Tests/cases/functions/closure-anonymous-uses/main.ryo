@@ -1,4 +1,4 @@
-func main() uses [(a: i32) i32] {}
+func main() uses {(a: i32) i32} {}
 // RUN: build
 // EXIT: 1
 // STDERR-CONTAINS: "expected"

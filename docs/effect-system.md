@@ -13,7 +13,7 @@ type Writer effect {
     write(bytes: []const u8);
 }
 
-func emit(text: []const u8) uses [Writer] {
+func emit(text: []const u8) uses {Writer} {
     Writer.write(text);
 }
 ```
@@ -38,7 +38,7 @@ of handler-specific failure behavior.
 Write `Γ ⊢ e : A ! R` for an expression returning `A` and requiring the effects
 in `R`. Rows are sets. Sequential and alternative paths contribute their union,
 and recursive definitions are inferred to a fixed point. An explicit
-`uses [E, ...]` declaration is an upper bound. Every item names an Effect
+`uses {E, ...}` declaration is an upper bound. Every item names an Effect
 definition, optionally with its generic arguments. If omitted, the compiler infers
 the effects required by the body and called computations.
 
@@ -79,8 +79,8 @@ rules. Its body may be an expression or a block, and its effect requirements
 follow the same inference rules as other function bodies:
 
 ```ryo
-const logged_compare: func (i32, i32) bool uses [Log] =
-    (a: i32, b: i32): bool uses [Log] -> {
+const logged_compare: func (i32, i32) bool uses {Log} =
+    (a: i32, b: i32): bool uses {Log} -> {
         Log.write("compare");
         return a < b;
     };
@@ -164,13 +164,13 @@ type WriteStatus enum { Complete, Failed(BufferError), }
 type Buffer struct { data: []u8 }
 type Writer effect { write(bytes: []const u8); }
 
-func emit(text: []const u8) uses [Writer] {
+func emit(text: []const u8) uses {Writer} {
     Writer.write(text);
 }
 
 instance Writer for Buffer {
     control write(self: *Buffer, bytes: []const u8)
-        uses [Failure[BufferError]]
+        uses {Failure[BufferError]}
     {
         if bytes.len > self.data.len {
             Failure[BufferError].raise(BufferError.Full);
@@ -179,7 +179,7 @@ instance Writer for Buffer {
     }
 }
 
-func write_message() WriteStatus uses [Writer] {
+func write_message() WriteStatus uses {Writer} {
     emit("hello");
     return WriteStatus.Complete;
 }

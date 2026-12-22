@@ -6,7 +6,7 @@ type Clock struct {}
 instance Tick for Clock {
     control step(self: Clock) { return resume(); }
 }
-func exercise() uses [Tick, effects.Failure[()]] {
+func exercise() uses {Tick, effects.Failure[()]} {
     var i: i64 = 0;
     while i < 3 {
         p := &Cell{value: i};

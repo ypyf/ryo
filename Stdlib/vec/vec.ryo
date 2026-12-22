@@ -13,13 +13,13 @@ func Vec.new() Self {
     return Self{data: nil, length: 0, cap: 0};
 }
 
-func Vec.from_slice(items: []const T) Self uses [mem.Alloc, Failure[mem.AllocationError]] {
+func Vec.from_slice(items: []const T) Self uses {mem.Alloc, Failure[mem.AllocationError]} {
     buffer := mem.alloc[T](items.len);
     mem.copy_nonoverlap(buffer, items);
     return Self{data: buffer.ptr, length: items.len, cap: items.len};
 }
 
-func Vec.from_slices(parts: ...[]const T) Self uses [mem.Alloc, Failure[mem.AllocationError]] {
+func Vec.from_slices(parts: ...[]const T) Self uses {mem.Alloc, Failure[mem.AllocationError]} {
     var total: usize = 0;
     ...parts |part| {
         if part.len > ~usize(0) - total {
@@ -40,7 +40,7 @@ func Vec.from_slices(parts: ...[]const T) Self uses [mem.Alloc, Failure[mem.Allo
 }
 
 func Vec.repeat(items: []const T, count: usize) Self
-    uses [mem.Alloc, Failure[mem.AllocationError]] {
+    uses {mem.Alloc, Failure[mem.AllocationError]} {
     if items.len == 0 || count == 0 {
         return Self{data: nil, length: 0, cap: 0};
     }
@@ -80,7 +80,7 @@ func Vec.as_mut_slice(self: *Self) []T {
     return []T(self.data, self.length);
 }
 
-private func Vec.ensure_capacity_and_append(self: *Self, required: usize, appended: []const T) uses [mem.Alloc, Failure[mem.AllocationError]] {
+private func Vec.ensure_capacity_and_append(self: *Self, required: usize, appended: []const T) uses {mem.Alloc, Failure[mem.AllocationError]} {
     if required <= self.cap {
         if appended.len > 0 {
             storage := []T(self.data, self.cap);
@@ -114,21 +114,21 @@ private func Vec.ensure_capacity_and_append(self: *Self, required: usize, append
     self.cap = new_capacity;
 }
 
-func Vec.reserve(self: *Self, additional: usize) uses [mem.Alloc, Failure[mem.AllocationError]] {
+func Vec.reserve(self: *Self, additional: usize) uses {mem.Alloc, Failure[mem.AllocationError]} {
     if additional > ~usize(0) - self.length {
         Failure.raise(mem.AllocationError.Overflow);
     }
     Vec[T].ensure_capacity_and_append(self, self.length + additional, nil);
 }
 
-func Vec.append(self: *Self, items: []const T) uses [mem.Alloc, Failure[mem.AllocationError]] {
+func Vec.append(self: *Self, items: []const T) uses {mem.Alloc, Failure[mem.AllocationError]} {
     if items.len > ~usize(0) - self.length {
         Failure.raise(mem.AllocationError.Overflow);
     }
     Vec[T].ensure_capacity_and_append(self, self.length + items.len, items);
 }
 
-func Vec.push(self: *Self, value: T) uses [mem.Alloc, Failure[mem.AllocationError]] {
+func Vec.push(self: *Self, value: T) uses {mem.Alloc, Failure[mem.AllocationError]} {
     Vec[T].reserve(self, 1);
     var storage = []T(self.data, self.cap);
     storage[self.length] = value;
@@ -154,11 +154,11 @@ func Vec.clear(self: *Self) {
     self.length = 0;
 }
 
-func Vec.clone(self: Self) Self uses [mem.Alloc, Failure[mem.AllocationError]] {
+func Vec.clone(self: Self) Self uses {mem.Alloc, Failure[mem.AllocationError]} {
     return Vec[T].from_slice(self.as_slice());
 }
 
-func Vec.drop(self: *Self) uses [mem.Alloc] {
+func Vec.drop(self: *Self) uses {mem.Alloc} {
     if self.cap > 0 && sizeof(T) > 0 {
         mem.Alloc.free(ptr_cast[*u8](self.data));
     }
@@ -168,7 +168,7 @@ func Vec.drop(self: *Self) uses [mem.Alloc] {
 }
 
 instance[T] iter.Iterable[T] for Vec[T] {
-    func iterate(self: Self) uses [iter.Yield[T]] {
+    func iterate(self: Self) uses {iter.Yield[T]} {
         items := self.as_slice();
         var index: usize = 0;
         while index < items.len {

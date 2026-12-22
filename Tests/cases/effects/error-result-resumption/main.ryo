@@ -8,7 +8,7 @@ instance Step for Around {
         return resume(5) + 1;
     }
 }
-func resumed(fail: bool) i32 uses [Step, Fault] {
+func resumed(fail: bool) i32 uses {Step, Fault} {
     value := Step.next();
     if fail { Fault.bad(42); }
     return value * 2;
@@ -22,7 +22,7 @@ test "errors after resume cross the ordinary effect boundary" {
     testing.expect_eq(42, bad);
 }
 
-func with_cleanup(cleaned: *i32) i32 uses [Fault] {
+func with_cleanup(cleaned: *i32) i32 uses {Fault} {
     defer record(cleaned);
     return resumed(true) |> Around{};
 }
@@ -40,12 +40,12 @@ test "resumed errors preserve cleanup and outer catch selection" {
 
 type RaiseAround struct { trace: *i32 }
 instance Step for RaiseAround {
-    control next(self: Self) uses [Fault] {
+    control next(self: Self) uses {Fault} {
         defer record(self.trace);
         Fault.bad(73);
     }
 }
-func raised_by_handler(trace: *i32) i32 uses [Step, Fault] { return Step.next(); }
+func raised_by_handler(trace: *i32) i32 uses {Step, Fault} { return Step.next(); }
 
 test "errors raised by ordinary effect handlers cross the provider boundary" {
     var trace: i32 = 0;

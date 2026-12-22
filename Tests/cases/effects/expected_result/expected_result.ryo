@@ -4,7 +4,7 @@ type Recover struct {}
 instance Failure for Recover {
     control stop(self: Recover) { return 9; }
 }
-func fail() i64 uses [Failure] {
+func fail() i64 uses {Failure} {
     Failure.stop();
     panic();
 }

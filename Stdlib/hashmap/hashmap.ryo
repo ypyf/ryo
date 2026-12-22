@@ -106,7 +106,7 @@ private func HashMap.find_slot(self: Self, key: K) (usize, bool, u8) {
     return HashMap[K, V].find_slot_hashed(self, key, HashMap[K, V].hash_key(key));
 }
 
-private func HashMap.allocate_arrays(capacity: usize) (*K, *V, *u8) uses [mem.Alloc, Failure[mem.AllocationError]] {
+private func HashMap.allocate_arrays(capacity: usize) (*K, *V, *u8) uses {mem.Alloc, Failure[mem.AllocationError]} {
     keys := mem.alloc[K](capacity);
     values := mem.alloc[V](capacity) catch Failure[mem.AllocationError].raise(err) => {
         mem.free(keys);
@@ -121,7 +121,7 @@ private func HashMap.allocate_arrays(capacity: usize) (*K, *V, *u8) uses [mem.Al
     return (keys.ptr, values.ptr, states.ptr);
 }
 
-private func HashMap.rehash(self: *Self, new_capacity: usize) uses [mem.Alloc, Failure[mem.AllocationError]] {
+private func HashMap.rehash(self: *Self, new_capacity: usize) uses {mem.Alloc, Failure[mem.AllocationError]} {
     arrays := HashMap[K, V].allocate_arrays(new_capacity);
     new_keys := arrays[0];
     new_values := arrays[1];
@@ -164,7 +164,7 @@ private func HashMap.rehash(self: *Self, new_capacity: usize) uses [mem.Alloc, F
     self.cap = new_capacity;
 }
 
-func HashMap.reserve(self: *Self, additional: usize) uses [mem.Alloc, Failure[mem.AllocationError]] {
+func HashMap.reserve(self: *Self, additional: usize) uses {mem.Alloc, Failure[mem.AllocationError]} {
     if additional > ~usize(0) - self.length {
         Failure.raise(mem.AllocationError.Overflow);
     }
@@ -189,7 +189,7 @@ func HashMap.reserve(self: *Self, additional: usize) uses [mem.Alloc, Failure[me
     HashMap[K, V].rehash(self, new_capacity);
 }
 
-func HashMap.insert(self: *Self, key: K, value: V) Option[V] uses [mem.Alloc, Failure[mem.AllocationError]] {
+func HashMap.insert(self: *Self, key: K, value: V) Option[V] uses {mem.Alloc, Failure[mem.AllocationError]} {
     var insertion_slot: usize = self.cap;
     var insertion_fingerprint: u8 = 0;
     hash_value := HashMap[K, V].hash_key(key);
@@ -268,7 +268,7 @@ func HashMap.clear(self: *Self) {
     self.length = 0;
 }
 
-func HashMap.drop(self: *Self) uses [mem.Alloc] {
+func HashMap.drop(self: *Self) uses {mem.Alloc} {
     if self.cap > 0 {
         mem.free([]K(self.keys, self.cap));
         mem.free([]V(self.values, self.cap));
@@ -283,7 +283,7 @@ func HashMap.drop(self: *Self) uses [mem.Alloc] {
 }
 
 instance[K: hash.Hash, V] iter.Iterable[Entry[K, V]] for HashMap[K, V] {
-    func iterate(self: Self) uses [iter.Yield[Entry[K, V]]] {
+    func iterate(self: Self) uses {iter.Yield[Entry[K, V]]} {
         keys := []K(self.keys, self.cap);
         values := []V(self.values, self.cap);
         states := []u8(self.states, self.cap);

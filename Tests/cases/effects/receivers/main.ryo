@@ -116,7 +116,7 @@ test "nested handler providers evaluate from outer to inner before the body" {
 
 type Forward struct { calls: i64 }
 instance Count for Forward {
-    control next(self: *Forward) uses [Count] {
+    control next(self: *Forward) uses {Count} {
         self.calls += 1;
         return resume(Count.next() + 10);
     }
@@ -146,7 +146,7 @@ test "abandonment preserves mutations through pointer receivers" {
     testing.expect_eq(1, counter.calls);
 }
 
-func expect_bytes(expected: []const u8, actual: []const u8) uses [effects.Failure[()]] {
+func expect_bytes(expected: []const u8, actual: []const u8) uses {effects.Failure[()]} {
     testing.expect_eq(expected.len, actual.len);
     var index: usize = 0;
     while index < expected.len {

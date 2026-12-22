@@ -367,7 +367,7 @@ return_type     ::= result_type | "noreturn"
 result_type     ::= named_type | pointer_type | slice_type | array_type | tuple_type | typeof_type
                   | anonymous_struct_type | function_type | self_type
 effect_name     ::= named_type
-effect_set      ::= "[" [ effect_item { "," effect_item } ] "]"
+effect_set      ::= "{" [ effect_item { "," effect_item } ] "}"
 effect_item     ::= effect_name | ".." identifier
 type_list       ::= type_expr { "," type_expr }
 function_type_params ::= "[" function_type_parameter { "," function_type_parameter } [ "," ] "]"

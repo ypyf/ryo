@@ -7,7 +7,7 @@ instance Ask for Answer {
     return resume(h.number);
     }
 }
-func read() i64 uses [Ask] { return Ask.value() ;}
+func read() i64 uses {Ask} { return Ask.value() ;}
 test "resume uses the operation result type and is one shot" { print(read() |> Answer{number: 41}); }
 
 // RUN: test

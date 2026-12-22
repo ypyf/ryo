@@ -38,7 +38,7 @@ private func checked_mul(a: usize, b: usize) Result[usize, ()] {
     return Ok(a * b);
 }
 
-func alloc[T](count: usize) []T uses [Alloc, Failure[AllocationError]] {
+func alloc[T](count: usize) []T uses {Alloc, Failure[AllocationError]} {
     if count == 0 {
         return nil;
     }
@@ -56,7 +56,7 @@ func alloc[T](count: usize) []T uses [Alloc, Failure[AllocationError]] {
     }
 }
 
-func free[T](items: []T) uses [Alloc] {
+func free[T](items: []T) uses {Alloc} {
     if items.len == 0 {
         return;
     }

@@ -27,7 +27,7 @@ func FixedBuffer.written(self: Self) []const u8 {
 }
 
 instance Writer for FixedBuffer {
-    control write_all(self: *Self, bytes: []const u8) uses [Failure[BufferError]] {
+    control write_all(self: *Self, bytes: []const u8) uses {Failure[BufferError]} {
         if bytes.len > self.data.len - self.used {
             Failure[BufferError].raise(BufferError.BufferTooSmall);
         }

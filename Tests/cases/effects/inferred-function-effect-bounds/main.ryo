@@ -26,7 +26,7 @@ instance Ask for ControlAnswer {
 
 func read() i64 { return Ask.value(); }
 func increment() i64 { return read() + 1; }
-func control_read() i64 uses [Ask] { return Ask.value(); }
+func control_read() i64 uses {Ask} { return Ask.value(); }
 
 test "omitted uses clauses infer and propagate function and control effects" {
     testing.expect_eq(42, increment() |> Answer{} |> Logger{});

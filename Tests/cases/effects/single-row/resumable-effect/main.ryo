@@ -5,7 +5,7 @@ instance Log for Logger {
     func write(self: Self) {}
 }
 
-func recoverable() uses [Log] { Log.write(); }
+func recoverable() uses {Log} { Log.write(); }
 func main() { recoverable() |> Logger{}; }
 
 // RUN: compile

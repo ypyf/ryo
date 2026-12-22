@@ -42,7 +42,7 @@ instance Pause for Handler {
     control wait(self: Handler) { return resume(); }
 }
 
-func suspended(args: ...i64) i64 uses [Pause] {
+func suspended(args: ...i64) i64 uses {Pause} {
     Pause.wait();
     return sum(...args);
 }

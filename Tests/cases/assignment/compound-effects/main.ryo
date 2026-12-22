@@ -8,7 +8,7 @@ instance Ask for Provider {
         resume(5);
     }
 }
-func work(value: *i64) uses [Ask] { *value += Ask.value(); }
+func work(value: *i64) uses {Ask} { *value += Ask.value(); }
 test "compound assignment preserves its old value across resumption and skips abandoned writes" {
     var value: i64 = 10;
     work(&value) |> Provider{target: &value, stop: false};

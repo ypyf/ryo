@@ -10,21 +10,21 @@ instance Record for Recorder {
 }
 
 instance Transform for Transformer {
-    control apply(self: Self, value: u64) uses [Record] {
+    control apply(self: Self, value: u64) uses {Record} {
         Record.add(value);
         return resume(value + 1);
     }
 }
 
-func transformed(value: u64) u64 uses [Transform] {
+func transformed(value: u64) u64 uses {Transform} {
     return Transform.apply(value);
 }
 
-func through_transform(value: u64) u64 uses [Record] {
+func through_transform(value: u64) u64 uses {Record} {
     return transformed(value) |> Transformer{};
 }
 
-func forwarded(value: u64) u64 uses [Record] {
+func forwarded(value: u64) u64 uses {Record} {
     return through_transform(value);
 }
 

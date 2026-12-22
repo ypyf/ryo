@@ -3,7 +3,7 @@ import "std/testing";
 
 type Error enum { Failed }
 
-func maybe_fail(fail: bool) i32 uses [effects.Failure[Error]] {
+func maybe_fail(fail: bool) i32 uses {effects.Failure[Error]} {
     if fail {
         effects.Failure[Error].raise(Error.Failed);
     }

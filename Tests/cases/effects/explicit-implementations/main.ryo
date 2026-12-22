@@ -6,8 +6,8 @@ type Answer struct {number: i64}
 instance Ask for Answer {
     func value(self: Answer) i64 { return self.number; }
 }
-func read() i64 uses [Ask] { return Ask.value(); }
-func text() []const u8 uses [Ask] { read(); return "text"; }
+func read() i64 uses {Ask} { return Ask.value(); }
+func text() []const u8 uses {Ask} { read(); return "text"; }
 type Controlled struct {}
 instance Ask for Controlled {
     control value(self: Controlled) { return resume(7); }
@@ -24,7 +24,7 @@ instance StateEffect for State {
     func get(self: Self) i64 { return *self.value; }
     func put(self: State, value: i64) { *self.value = value; }
 }
-func state() i64 uses [StateEffect] {
+func state() i64 uses {StateEffect} {
     StateEffect.put(StateEffect.get()+1);
     return StateEffect.get();
 }
@@ -53,12 +53,12 @@ instance PairEffect for Outer {
     func second(self: Outer) i64 { return 20; }
 }
 instance PairEffect for Inner {
-    func first(self: Inner) i64 uses [PairEffect] {
+    func first(self: Inner) i64 uses {PairEffect} {
         return PairEffect.second() + 1;
     }
     func second(self: Inner) i64 { return 100; }
 }
-func nested() i64 uses [PairEffect] {
+func nested() i64 uses {PairEffect} {
     return (PairEffect.first() |> Inner{}) + PairEffect.second();
 }
 test "dispatch masks the whole selected effect and restores the outer environment" {
@@ -69,7 +69,7 @@ test "dispatch masks the whole selected effect and restores the outer environmen
 type Dual struct { value: i64 }
 type Other effect { value() i64; }
 instance Ask for Dual {
-    func value(self: Dual) i64 uses [Other] { return Other.value() + 1; }
+    func value(self: Dual) i64 uses {Other} { return Other.value() + 1; }
 }
 instance Other for Dual {
     func value(self: Dual) i64 { return self.value; }
@@ -107,8 +107,8 @@ type EchoControl struct {}
 instance Echo for EchoControl {
     control echo[T](self: EchoControl, value: T) { return resume(value); }
 }
-func echo_number() i64 uses [Echo] { return Echo.echo[i64](42); }
-func echo_text() []const u8 uses [Echo] { return Echo.echo("yes"); }
+func echo_number() i64 uses {Echo} { return Echo.echo[i64](42); }
+func echo_text() []const u8 uses {Echo} { return Echo.echo("yes"); }
 test "generic operations instantiate ordinary and control dispatch" {
     testing.expect_eq(42, echo_number() |> Echoer{});
     expect_bytes("yes", echo_text() |> Echoer{});
@@ -121,7 +121,7 @@ type BufferReader struct {}
 instance Buffer for BufferReader {
     func first[N: usize, T](self: Self, values: [N]T) T { return values[0]; }
 }
-func read_buffer[N: usize, T](values: [N]T) T uses [Buffer] { return Buffer.first(values); }
+func read_buffer[N: usize, T](values: [N]T) T uses {Buffer} { return Buffer.first(values); }
 test "operation type and constant arguments flow through generic callers" {
     testing.expect_eq(7, read_buffer([2]i32{7,8}) |> BufferReader{});
     expect_bytes("yes", read_buffer([1][]const u8{"yes"}) |> BufferReader{});
@@ -132,7 +132,7 @@ type MultiReader[T] struct {value: T}
 instance Multi[T] for MultiReader[T] {
     func pair[U](self: Self, left: T, right: U) U { return right; }
 }
-func read_multi[T, U](left: T, right: U) U uses [Multi[T]] { return Multi[T].pair[U](left,right); }
+func read_multi[T, U](left: T, right: U) U uses {Multi[T]} { return Multi[T].pair[U](left,right); }
 test "effect owner and operation generic arguments stay distinct" {
     expect_bytes("yes", read_multi(1,"yes") |> MultiReader{value:1});
 }
@@ -150,7 +150,7 @@ test "mixed implementations and Self use one owner scope" {
     testing.expect_eq(42, Mixed.controlled() |> MixedProvider{number:41});
 }
 
-func abandon_inner() i64 uses [PairEffect] {
+func abandon_inner() i64 uses {PairEffect} {
     value := PairEffect.first() |> Inner{};
     return value + 1000;
 }
@@ -186,7 +186,7 @@ instance Ask for Pending {
         return result;
     }
 }
-func interrupted(after: *i64) i64 uses [Abort] {
+func interrupted(after: *i64) i64 uses {Abort} {
     return { Ask.value(); Abort.stop(); i64(0); } |> Pending{after:after};
 }
 test "outer abandonment exits a pending resume before its successor" {
@@ -247,7 +247,7 @@ test "implementation members shadow imported symbols" {
 // RUN: test --opt-level=0
 // RUN: test --opt-level=3
 
-func expect_bytes(expected: []const u8, actual: []const u8) uses [effects.Failure[()]] {
+func expect_bytes(expected: []const u8, actual: []const u8) uses {effects.Failure[()]} {
     testing.expect_eq(expected.len, actual.len);
     var index: usize = 0;
     while index < expected.len {

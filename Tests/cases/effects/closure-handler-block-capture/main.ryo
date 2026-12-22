@@ -1,6 +1,6 @@
 import "std/testing";
 type Next effect { next() i32; }
-func read_twice() i32 uses [Next] { return Next.next() + Next.next(); }
+func read_twice() i32 uses {Next} { return Next.next() + Next.next(); }
 func main() {}
 test "closure handler block preserves captured state" {
     var count: i32 = 40;

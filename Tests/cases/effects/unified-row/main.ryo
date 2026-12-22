@@ -18,7 +18,7 @@ type Recovery struct {
 }
 
 instance Writer for Sink {
-    func write(self: *Self, amount: u32) uses [BufferFull] {
+    func write(self: *Self, amount: u32) uses {BufferFull} {
         available := self.capacity - self.written;
         if amount > available {
             BufferFull.overflow(amount, available);
@@ -33,13 +33,13 @@ instance BufferFull for Recovery {
     }
 }
 
-func render() u32 uses [Writer, BufferFull] {
+func render() u32 uses {Writer, BufferFull} {
     Writer.write(4);
     Writer.write(5);
     return 12;
 }
 
-func forwarded() u32 uses [Writer, BufferFull] {
+func forwarded() u32 uses {Writer, BufferFull} {
     return render();
 }
 

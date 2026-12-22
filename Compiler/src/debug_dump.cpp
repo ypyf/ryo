@@ -522,13 +522,13 @@ std::string dump_hir(const HIRProgram &program)
                 if (method.return_type.has_value())
                     out << " " << program.types.display(*method.return_type);
                 if (!method.uses_bounds.empty()) {
-                    out << " uses [";
+                    out << " uses {";
                     for (std::size_t index = 0; index < method.uses_bounds.size(); ++index) {
                         if (index != 0)
                             out << ", ";
                         out << program.types.display(method.uses_bounds[index]);
                     }
-                    out << "]";
+                    out << "}";
                 }
                 out << ";\n";
             }
@@ -586,13 +586,13 @@ std::string dump_mir(const MirProgram &program, MirDumpStage stage,
         out << "function#" << function.id
             << " return=" << program.types.display(function.return_type);
         if (!function.effect_bounds.empty()) {
-            out << " uses=[";
+            out << " uses={";
             for (std::size_t index = 0; index < function.effect_bounds.size(); ++index) {
                 if (index != 0)
                     out << ", ";
                 out << program.types.display(function.effect_bounds[index]);
             }
-            out << "]";
+            out << "}";
         }
         out << "\n";
         std::unordered_map<BlockId, std::vector<EdgeId>> predecessors;

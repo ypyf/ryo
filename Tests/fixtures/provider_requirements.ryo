@@ -6,7 +6,7 @@ type Sink[T] struct {}
 type FallibleSource struct { value: i32 }
 
 instance Read[T] for Source[T] {
-    func read(self: Self) T uses [Observe[T]] {
+    func read(self: Self) T uses {Observe[T]} {
         Observe[T].observe(self.value);
         return self.value;
     }
@@ -21,7 +21,7 @@ instance Read[i32] for FallibleSource {
     }
 }
 
-func read[T]() T uses [Read[T]] { return Read[T].read(); }
+func read[T]() T uses {Read[T]} { return Read[T].read(); }
 func observed[T](value: T) T {
     Observe[T].observe(value);
     return read[T]() |> Source[T]{value: value};
@@ -32,8 +32,8 @@ func forwarded[T](value: T, count: u32) T {
 }
 func complete() i32 { return forwarded(i32(42), 3) |> Sink[i32]{}; }
 
-func actual() i32 uses [Observe[i32]] { return 1; }
-func indirect(action: func () i32 uses [Observe[i32]]) i32 { return action(); }
+func actual() i32 uses {Observe[i32]} { return 1; }
+func indirect(action: func () i32 uses {Observe[i32]}) i32 { return action(); }
 func opaque() i32 { return indirect(actual) |> Sink[i32]{}; }
 
 func fail() i32 { Fault[i32].raise(9); }
@@ -48,10 +48,10 @@ func fallible_read() i32 { return read[i32]() |> FallibleSource{value: -1}; }
 type ChoiceFault error { first(); second(); }
 func second() i32 { ChoiceFault.second(); }
 func partial() i32 { return second() catch ChoiceFault.first() => 1; }
-func indirect_partial(action: func () i32 uses [ChoiceFault]) i32 {
+func indirect_partial(action: func () i32 uses {ChoiceFault}) i32 {
     return action() catch ChoiceFault.first() => 1;
 }
-func indirect_complete(action: func () i32 uses [ChoiceFault]) i32 {
+func indirect_complete(action: func () i32 uses {ChoiceFault}) i32 {
     return action() catch {
         ChoiceFault.first() => 1,
         ChoiceFault.second() => 2,

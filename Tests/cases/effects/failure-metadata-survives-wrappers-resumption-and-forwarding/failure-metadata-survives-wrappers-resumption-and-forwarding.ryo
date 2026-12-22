@@ -1,16 +1,16 @@
 import "std/testing";
 import "std/effects";
-func inner() uses [effects.Failure[()]] {
+func inner() uses {effects.Failure[()]} {
     testing.expect(false) catch {
         effects.Failure[()].raise(_) => (),
     };
     testing.expect_eq(i64(-1), i64(2));
 }
-func outer() uses [effects.Failure[()]] { inner(); }
-func forwarded() uses [effects.Failure[()]] {
+func outer() uses {effects.Failure[()]} { inner(); }
+func forwarded() uses {effects.Failure[()]} {
     testing.expect_eq(i32(1), i32(2));
 }
-func ordinary() uses [effects.Failure[()]] {
+func ordinary() uses {effects.Failure[()]} {
     testing.expect(false);
 }
 test "direct" {

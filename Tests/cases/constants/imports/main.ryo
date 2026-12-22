@@ -24,7 +24,7 @@ test "imports preserve constant binding identity and category" {
     testing.expect_eq(101, values.Number);
 }
 
-func expect_bytes(expected: []const u8, actual: []const u8) uses [effects.Failure[()]] {
+func expect_bytes(expected: []const u8, actual: []const u8) uses {effects.Failure[()]} {
     testing.expect_eq(expected.len, actual.len);
     var index: usize = 0;
     while index < expected.len {

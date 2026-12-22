@@ -20,15 +20,15 @@ instance Random for SplitMix64 {
     }
 }
 
-func random_bool() bool uses [Random] {
+func random_bool() bool uses {Random} {
     return (Random.next_u64() & 1) != 0;
 }
 
-func random_u32() u32 uses [Random] {
+func random_u32() u32 uses {Random} {
     return u32(Random.next_u64());
 }
 
-func random_bounded(upper_bound: u64) u64 uses [Random] {
+func random_bounded(upper_bound: u64) u64 uses {Random} {
     if upper_bound == 0 {
         panic();
     }

@@ -8580,8 +8580,8 @@ std::optional<HIRType> TypeChecker::infer_catch(const Expr &expression, const HI
         const bool external_error_module
             = module_key(effect->file_index) != module_key(current_file_);
         if (external_error_module && effect->declaration->is_private) {
-            report(current_file_, "private error cannot be handled from another module",
-                clause.span);
+            report(
+                current_file_, "private error cannot be handled from another module", clause.span);
             continue;
         }
         if (external_error_module && operation->is_private) {

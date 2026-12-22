@@ -1,12 +1,12 @@
 type Failure effect { fail(); }
 
 type Sink interface {
-    write(self: Self) uses [];
+    write(self: Self) uses {};
 }
 
 type Target struct {}
 instance Sink for Target {
-    func write(self: Self) uses [Failure] {}
+    func write(self: Self) uses {Failure} {}
 }
 
 func main() {}

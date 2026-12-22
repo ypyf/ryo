@@ -7,7 +7,7 @@ type Logger struct { offset: i64, }
 instance Log for Logger {
     func write(self: Logger, value: i64) { print(self.offset + value); }
 }
-func work() uses [Log] {
+func work() uses {Log} {
     defer Log.write(2);
     {
         defer Log.write(1);

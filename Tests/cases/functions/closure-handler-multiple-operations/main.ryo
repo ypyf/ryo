@@ -1,5 +1,5 @@
 type Pair effect { first() i32; second() i32; }
-func work() i32 uses [Pair] { return Pair.first(); }
+func work() i32 uses {Pair} { return Pair.first(); }
 func main() { work() |> (): i32 -> 1; }
 // RUN: build
 // EXIT: 1

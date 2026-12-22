@@ -7,7 +7,7 @@ instance Signal for Answer {
     control value(self: Self) { return self.value; }
 }
 
-func signal() u32 uses [Signal] {
+func signal() u32 uses {Signal} {
     return Signal.value();
 }
 

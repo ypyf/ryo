@@ -4,7 +4,7 @@ import "std/io";
 import "std/mem";
 import "std/string";
 
-func run() u64 uses [mem.Alloc, Failure[string.StringError]] {
+func run() u64 uses {mem.Alloc, Failure[string.StringError]} {
     var payload = string.String.new();
     var repeat: usize = 0;
     while repeat < 2 {

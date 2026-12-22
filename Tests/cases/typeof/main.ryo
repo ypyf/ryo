@@ -18,7 +18,7 @@ func later() i32 {
 
 type QueryEffect effect { run() i32; }
 
-func effectful() i32 uses [QueryEffect] {
+func effectful() i32 uses {QueryEffect} {
     return QueryEffect.run();
 }
 

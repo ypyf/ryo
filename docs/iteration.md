@@ -9,7 +9,7 @@ type Yield[T] effect {
 }
 
 type Iterable[T] interface {
-    iterate(self) uses [Yield[T]];
+    iterate(self) uses {Yield[T]};
 }
 ```
 

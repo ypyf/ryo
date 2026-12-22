@@ -6,7 +6,7 @@ instance io.Writer for Sink {
     func write_all(self: Self, bytes: []const u8) {}
 }
 
-func render[N: usize](const pattern: [N]u8, value: i32) uses [io.Writer] {
+func render[N: usize](const pattern: [N]u8, value: i32) uses {io.Writer} {
     fmt.format(pattern, value);
 }
 func main() {

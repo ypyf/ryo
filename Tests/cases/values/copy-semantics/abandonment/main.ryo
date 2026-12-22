@@ -11,7 +11,7 @@ func record(value: Large, output: *i64) { *output = value.items[0]; }
 instance Stop for Stopper {
     control stop(self: Self) { return 7; }
 }
-func abandoned(value: Large, output: *i64) i64 uses [Stop] {
+func abandoned(value: Large, output: *i64) i64 uses {Stop} {
     defer record(value, output);
     value.items[0] = 99;
     return Stop.stop();

@@ -6,12 +6,12 @@ instance Ask for Outer {
     control value(self: Outer) { return resume(40) ;}
 }
 instance Ask for Inner {
-    control value(self: Inner) uses [Ask] {
+    control value(self: Inner) uses {Ask} {
     supplied := Ask.value();
     return resume(supplied + 2);
     }
 }
-func read() i64 uses [Ask] { return Ask.value() ;}
+func read() i64 uses {Ask} { return Ask.value() ;}
 test "an effect performed by its handler reaches the outer handler" {
     result := {
         read() |> Inner{};

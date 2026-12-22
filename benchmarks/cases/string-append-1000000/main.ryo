@@ -3,7 +3,7 @@ import "std/fmt";
 import "std/mem";
 import "std/string";
 
-func run() u64 uses [mem.Alloc, Failure[string.StringError]] {
+func run() u64 uses {mem.Alloc, Failure[string.StringError]} {
     var text = string.String.new();
     var iteration: usize = 0;
     while iteration < 1000000 {

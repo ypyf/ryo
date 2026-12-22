@@ -16,13 +16,13 @@ The complete alias list, target mappings, and boundary rules are in
 This module exports an owning, NUL-terminated byte string for C interoperation.
 
 ```ryo
-func CString.from_slice(bytes: []const u8) Self uses [mem.Alloc, effects.Failure[mem.AllocationError]];
+func CString.from_slice(bytes: []const u8) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
 func CString.as_ptr(self: Self) *const ffi.c_char;
 func CString.as_bytes(self: Self) []const u8;
 func CString.len(self: Self) usize;
 func CString.is_empty(self: Self) bool;
-func CString.clone(self: Self) Self uses [mem.Alloc, effects.Failure[mem.AllocationError]];
-func CString.drop(self: *Self) uses [mem.Alloc];
+func CString.clone(self: Self) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+func CString.drop(self: *Self) uses {mem.Alloc};
 ```
 
 `from_slice` copies the input and appends one NUL byte. `as_bytes` and `len`
@@ -77,7 +77,7 @@ type Entry[K, V] struct {
 }
 
 type Iterable[T] interface {
-    iterate(self) uses [Yield[T]];
+    iterate(self) uses {Yield[T]};
 }
 ```
 
@@ -116,31 +116,31 @@ type StringError enum {
 }
 
 func String.new() Self;
-func String.from_slice(bytes: []const u8) Self uses [mem.Alloc, effects.Failure[StringError]];
-func String.from_validated_slice(bytes: []const u8) Self uses [mem.Alloc, effects.Failure[StringError]];
-func String.from_slices(parts: ...[]const u8) Self uses [mem.Alloc, effects.Failure[StringError]];
-func String.from_validated_slices(parts: ...[]const u8) Self uses [mem.Alloc, effects.Failure[StringError]];
-func String.repeat(bytes: []const u8, count: usize) Self uses [mem.Alloc, effects.Failure[StringError]];
-func String.clone(self: Self) Self uses [mem.Alloc, effects.Failure[StringError]];
-func String.drop(self: *Self) uses [mem.Alloc];
+func String.from_slice(bytes: []const u8) Self uses {mem.Alloc, effects.Failure[StringError]};
+func String.from_validated_slice(bytes: []const u8) Self uses {mem.Alloc, effects.Failure[StringError]};
+func String.from_slices(parts: ...[]const u8) Self uses {mem.Alloc, effects.Failure[StringError]};
+func String.from_validated_slices(parts: ...[]const u8) Self uses {mem.Alloc, effects.Failure[StringError]};
+func String.repeat(bytes: []const u8, count: usize) Self uses {mem.Alloc, effects.Failure[StringError]};
+func String.clone(self: Self) Self uses {mem.Alloc, effects.Failure[StringError]};
+func String.drop(self: *Self) uses {mem.Alloc};
 func String.as_bytes(self: Self) []const u8;
 func String.len(self: Self) usize;
 func String.is_empty(self: Self) bool;
-func String.reserve(self: *Self, additional: usize) uses [mem.Alloc, effects.Failure[StringError]];
+func String.reserve(self: *Self, additional: usize) uses {mem.Alloc, effects.Failure[StringError]};
 func String.byte_at(self: Self, index: usize) option.Option[u8];
-func String.append(self: *Self, suffix: []const u8) uses [mem.Alloc, effects.Failure[StringError]];
+func String.append(self: *Self, suffix: []const u8) uses {mem.Alloc, effects.Failure[StringError]};
 func String.clear(self: *Self);
 func String.starts_with(self: Self, prefix: Self) bool;
 func String.ends_with(self: Self, suffix: Self) bool;
 func String.index_of(self: Self, needle: Self) option.Option[usize];
 func String.contains(self: Self, needle: Self) bool;
-func String.substring(self: Self, start: usize, end: usize) Self uses [mem.Alloc, effects.Failure[StringError]];
-func String.strip_prefix(self: Self, prefix: Self) Self uses [mem.Alloc, effects.Failure[StringError]];
-func String.strip_suffix(self: Self, suffix: Self) Self uses [mem.Alloc, effects.Failure[StringError]];
+func String.substring(self: Self, start: usize, end: usize) Self uses {mem.Alloc, effects.Failure[StringError]};
+func String.strip_prefix(self: Self, prefix: Self) Self uses {mem.Alloc, effects.Failure[StringError]};
+func String.strip_suffix(self: Self, suffix: Self) Self uses {mem.Alloc, effects.Failure[StringError]};
 func String.compare(self: Self, other: Self) i32;
 func String.is_ascii(self: Self) bool;
-func String.chars(self: Self) []u32 uses [mem.Alloc, effects.Failure[StringError]];
-func String.iterate(self: Self) uses [iter.Yield[u32]];
+func String.chars(self: Self) []u32 uses {mem.Alloc, effects.Failure[StringError]};
+func String.iterate(self: Self) uses {iter.Yield[u32]};
 ```
 
 `String.new()` creates an empty string without allocating. `from_slice`
@@ -289,9 +289,9 @@ type Reader effect {
 }
 
 type FileMode enum { Read, Write, Append, ReadWrite, ReadAppend }
-func File.open(path: []const u8, mode: FileMode) Self uses [effects.Failure[IOError]];
-func File.close(self: *Self) uses [effects.Failure[IOError]];
-func File.flush(self: *Self) uses [effects.Failure[IOError]];
+func File.open(path: []const u8, mode: FileMode) Self uses {effects.Failure[IOError]};
+func File.close(self: *Self) uses {effects.Failure[IOError]};
+func File.flush(self: *Self) uses {effects.Failure[IOError]};
 ```
 
 `Read` opens an existing file for reading. `Write` creates or truncates a file,
@@ -314,11 +314,11 @@ or their own writer handler with `|>`. `fmt.print` selects console output:
 
 ```ryo
 type Display interface {
-    write(self) uses [io.Writer];
+    write(self) uses {io.Writer};
 }
 
 const parse(N: usize, S: [N]u8): Spec[N];
-func format[N: usize, T: Display](const fmt: [N]u8, args: ...T) uses [io.Writer];
+func format[N: usize, T: Display](const fmt: [N]u8, args: ...T) uses {io.Writer};
 func print[N: usize, T: Display](const template: [N]u8, args: ...T);
 ```
 
@@ -382,23 +382,23 @@ This module exports `Vec[T]`:
 
 ```ryo
 func Vec.new() Self;
-func Vec.from_slice(items: []const T) Self uses [mem.Alloc, effects.Failure[mem.AllocationError]];
-func Vec.from_slices(parts: ...[]const T) Self uses [mem.Alloc, effects.Failure[mem.AllocationError]];
-func Vec.repeat(items: []const T, count: usize) Self uses [mem.Alloc, effects.Failure[mem.AllocationError]];
+func Vec.from_slice(items: []const T) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+func Vec.from_slices(parts: ...[]const T) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+func Vec.repeat(items: []const T, count: usize) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
 func Vec.len(self: Self) usize;
 func Vec.capacity(self: Self) usize;
 func Vec.is_empty(self: Self) bool;
 func Vec.as_slice(self: Self) []const T;
 func Vec.as_mut_slice(self: *Self) []T;
-func Vec.reserve(self: *Self, additional: usize) uses [mem.Alloc, effects.Failure[mem.AllocationError]];
-func Vec.append(self: *Self, items: []const T) uses [mem.Alloc, effects.Failure[mem.AllocationError]];
-func Vec.push(self: *Self, value: T) uses [mem.Alloc, effects.Failure[mem.AllocationError]];
+func Vec.reserve(self: *Self, additional: usize) uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+func Vec.append(self: *Self, items: []const T) uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+func Vec.push(self: *Self, value: T) uses {mem.Alloc, effects.Failure[mem.AllocationError]};
 func Vec.pop(self: *Self) option.Option[T];
 func Vec.truncate(self: *Self, new_len: usize);
 func Vec.clear(self: *Self);
-func Vec.clone(self: Self) Self uses [mem.Alloc, effects.Failure[mem.AllocationError]];
-func Vec.drop(self: *Self) uses [mem.Alloc];
-func Vec.iterate(self: Self) uses [iter.Yield[T]];
+func Vec.clone(self: Self) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+func Vec.drop(self: *Self) uses {mem.Alloc};
+func Vec.iterate(self: Self) uses {iter.Yield[T]};
 ```
 
 `Vec[T]` owns its storage. `new` is empty and allocation-free. `from_slice`
@@ -496,14 +496,14 @@ func HashMap.new() Self;
 func HashMap.len(self: Self) usize;
 func HashMap.capacity(self: Self) usize;
 func HashMap.is_empty(self: Self) bool;
-func HashMap.reserve(self: *Self, additional: usize) uses [mem.Alloc, effects.Failure[mem.AllocationError]];
-func HashMap.insert(self: *Self, key: K, value: V) option.Option[V] uses [mem.Alloc, effects.Failure[mem.AllocationError]];
+func HashMap.reserve(self: *Self, additional: usize) uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+func HashMap.insert(self: *Self, key: K, value: V) option.Option[V] uses {mem.Alloc, effects.Failure[mem.AllocationError]};
 func HashMap.get(self: Self, key: K) option.Option[V];
 func HashMap.contains_key(self: Self, key: K) bool;
 func HashMap.remove(self: *Self, key: K) option.Option[V];
 func HashMap.clear(self: *Self);
-func HashMap.drop(self: *Self) uses [mem.Alloc];
-func HashMap.iterate(self: Self) uses [iter.Yield[Entry[K, V]]];
+func HashMap.drop(self: *Self) uses {mem.Alloc};
+func HashMap.iterate(self: Self) uses {iter.Yield[Entry[K, V]]};
 ```
 
 `new` creates an empty map without allocating. `insert` returns `None` for a
@@ -539,9 +539,9 @@ type Random effect {
 type SplitMix64 struct { state: u64 }
 func SplitMix64.new(seed: u64) Self;
 
-func random_bool() bool uses [Random];
-func random_u32() u32 uses [Random];
-func random_bounded(upper_bound: u64) u64 uses [Random];
+func random_bool() bool uses {Random};
+func random_u32() u32 uses {Random};
+func random_bounded(upper_bound: u64) u64 uses {Random};
 ```
 
 `SplitMix64.new(seed)` initializes `state` to the supplied seed. Every `u64`
@@ -570,8 +570,8 @@ tests. Cryptographic randomness requires a separate secure random source.
 This module provides wall-clock Unix timestamps:
 
 ```ryo
-func Timestamp.from_unix_nanos(nanos: i64) Self uses [];
-func Timestamp.unix_nanos(self: Self) i64 uses [];
+func Timestamp.from_unix_nanos(nanos: i64) Self uses {};
+func Timestamp.unix_nanos(self: Self) i64 uses {};
 
 type WallClock effect {
     now() Timestamp;
@@ -634,8 +634,8 @@ type AllocationError enum {
     Overflow,
 }
 
-func alloc[T](count: usize) []T uses [Alloc, effects.Failure[AllocationError]];
-func free[T](items: []T) uses [Alloc];
+func alloc[T](count: usize) []T uses {Alloc, effects.Failure[AllocationError]};
+func free[T](items: []T) uses {Alloc};
 func zero_bytes(bytes: []u8);
 func copy[T](destination: []T, source: []const T) usize;
 ```
@@ -663,8 +663,8 @@ Assertions use `std.effects.Failure[()]`. This module exports two assertion
 functions:
 
 ```ryo
-func expect(condition: bool) uses [effects.Failure[()]];
-func expect_eq[E: Eq[T], T](expected: E, actual: T) uses [effects.Failure[()]];
+func expect(condition: bool) uses {effects.Failure[()]};
+func expect_eq[E: Eq[T], T](expected: E, actual: T) uses {effects.Failure[()]};
 ```
 
 Assertion behavior, equality requirements, failure metadata, and runner

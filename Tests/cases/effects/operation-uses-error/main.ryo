@@ -1,6 +1,6 @@
 type Log effect { log(); }
 type Example error {
-    raise() uses [Log];
+    raise() uses {Log};
 }
 
 // RUN: test

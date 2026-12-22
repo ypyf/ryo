@@ -4,12 +4,12 @@ type Log effect { write(); }
 type Failure effect { fail(); }
 
 type Sink interface {
-    write(self: Self) u32 uses [Log, Failure];
+    write(self: Self) u32 uses {Log, Failure};
 }
 
 type Target struct {}
 instance Sink for Target {
-    func write(self: Self) u32 uses [Log, Failure] {
+    func write(self: Self) u32 uses {Log, Failure} {
         Log.write();
         Failure.fail();
         return 100;
@@ -24,7 +24,7 @@ instance Failure for Recovery {
     control fail(self: Self) { return self.value; }
 }
 
-func invoke[T: Sink](target: T) u32 uses [Log, Failure] {
+func invoke[T: Sink](target: T) u32 uses {Log, Failure} {
     return target.write();
 }
 

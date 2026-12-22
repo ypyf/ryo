@@ -39,7 +39,7 @@ type File struct {
     writable: bool,
 }
 
-func File.open(path: []const u8, mode: FileMode) Self uses [Failure[IOError]] {
+func File.open(path: []const u8, mode: FileMode) Self uses {Failure[IOError]} {
     mode_text := c"rb";
     readable := true;
     writable := false;
@@ -72,7 +72,7 @@ func File.open(path: []const u8, mode: FileMode) Self uses [Failure[IOError]] {
     return File{handle: handle, readable: readable, writable: writable};
 }
 
-func File.close(self: *Self) uses [Failure[IOError]] {
+func File.close(self: *Self) uses {Failure[IOError]} {
     handle := self.handle;
     self.handle = nil;
 
@@ -87,7 +87,7 @@ func File.close(self: *Self) uses [Failure[IOError]] {
     self.writable = false;
 }
 
-func File.flush(self: *Self) uses [Failure[IOError]] {
+func File.flush(self: *Self) uses {Failure[IOError]} {
     if self.handle == nil {
         Failure.raise(IOError.Closed);
     }
@@ -100,7 +100,7 @@ func File.flush(self: *Self) uses [Failure[IOError]] {
 }
 
 instance Reader for File {
-    func read(self: Self, buffer: []u8) usize uses [Failure[IOError]] {
+    func read(self: Self, buffer: []u8) usize uses {Failure[IOError]} {
         if self.handle == nil {
             Failure.raise(IOError.Closed);
         }
@@ -118,7 +118,7 @@ instance Reader for File {
 }
 
 instance Writer for File {
-    func write_all(self: Self, bytes: []const u8) uses [Failure[IOError]] {
+    func write_all(self: Self, bytes: []const u8) uses {Failure[IOError]} {
         if self.handle == nil {
             Failure.raise(IOError.Closed);
         }

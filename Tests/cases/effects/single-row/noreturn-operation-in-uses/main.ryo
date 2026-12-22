@@ -5,5 +5,5 @@ instance Failure for Recovery {
     control fail(self: Self) {}
 }
 
-func ordinary_effect() uses [Failure] { Failure.fail(); }
+func ordinary_effect() uses {Failure} { Failure.fail(); }
 func main() { ordinary_effect() |> Recovery{}; }

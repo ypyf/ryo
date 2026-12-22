@@ -993,10 +993,10 @@ private:
 
     std::optional<std::vector<TypeExpr>> parse_effect_set()
     {
-        if (!expect("["))
+        if (!expect("{"))
             return std::nullopt;
         std::vector<TypeExpr> effects;
-        while (!at("]") && !at_end()) {
+        while (!at("}") && !at_end()) {
             auto effect = parse_named_type();
             if (!effect.has_value())
                 return std::nullopt;
@@ -1004,7 +1004,7 @@ private:
             if (!consume(","))
                 break;
         }
-        if (!expect("]"))
+        if (!expect("}"))
             return std::nullopt;
         return effects;
     }

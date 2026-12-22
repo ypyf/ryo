@@ -7,7 +7,7 @@ instance Ask for Answer {
     return continued + 1;
     }
 }
-func repeated() i64 uses [Ask] {
+func repeated() i64 uses {Ask} {
     var total: i64 = 0;
     var index: i64 = 0;
     while index < 3 {
@@ -16,7 +16,7 @@ func repeated() i64 uses [Ask] {
     }
     return total;
 }
-func nested() i64 uses [Ask] { return Ask.value() + Ask.value(); }
+func nested() i64 uses {Ask} { return Ask.value() + Ask.value(); }
 test "continuations handle repeated suspension and nested invocations" {
     testing.expect_eq(9, repeated() |> Answer{number: 2});
     testing.expect_eq(8, nested() |> Answer{number: 3});

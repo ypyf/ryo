@@ -18,10 +18,10 @@ instance Write for Sink {
     }
 }
 
-func read() i32 uses [Read] { return Read.get(); }
-func write() uses [Write] { Write.put(); }
+func read() i32 uses {Read} { return Read.get(); }
+func write() uses {Write} { Write.put(); }
 
-func run(count: *i32, fail: bool) uses [Read, effects.Failure[()]] {
+func run(count: *i32, fail: bool) uses {Read, effects.Failure[()]} {
     var value = read();
     var result: Result[(), i32] = {
         write();

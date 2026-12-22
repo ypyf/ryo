@@ -1,7 +1,7 @@
 type Source effect { get() i32; }
 type Other effect { get() i32; }
-func read() i32 uses [Source] { return Source.get(); }
-func other() i32 uses [Other] { return Other.get(); }
+func read() i32 uses {Source} { return Source.get(); }
+func other() i32 uses {Other} { return Other.get(); }
 func same[T](left: T, right: T) T { return left; }
 func main() { same(read, other); }
 // RUN: build

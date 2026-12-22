@@ -6,7 +6,7 @@ func make(value: i32) i32 {
     return value;
 }
 
-func trigger() uses [Failure[i32]] {
+func trigger() uses {Failure[i32]} {
     Failure.raise(1);
 }
 

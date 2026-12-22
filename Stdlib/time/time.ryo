@@ -4,11 +4,11 @@ type Timestamp struct {
     private nanos: i64,
 }
 
-func Timestamp.from_unix_nanos(nanos: i64) Self uses [] {
+func Timestamp.from_unix_nanos(nanos: i64) Self uses {} {
     return Self{nanos: nanos};
 }
 
-func Timestamp.unix_nanos(self: Self) i64 uses [] {
+func Timestamp.unix_nanos(self: Self) i64 uses {} {
     return self.nanos;
 }
 

@@ -8,7 +8,7 @@ instance E for A {
 instance F for B {
     control f(self: B) { E.e(); resume(); }
 }
-func run() uses [] { E.e() |> A{} |> B{}; }
+func run() uses {} { E.e() |> A{} |> B{}; }
 func main() { run(); }
 // RUN: build
 // EXIT: 1

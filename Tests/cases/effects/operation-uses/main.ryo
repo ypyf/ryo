@@ -1,6 +1,6 @@
 type Log effect { log(); }
 type Example effect {
-    write() uses [Log];
+    write() uses {Log};
 }
 
 // RUN: test

@@ -12,11 +12,11 @@ type FormatStatus enum {
     Failed(io.BufferError),
 }
 
-func render_value[N: usize](const pattern: [N]u8, value: i32) uses [io.Writer] {
+func render_value[N: usize](const pattern: [N]u8, value: i32) uses {io.Writer} {
     fmt.format(pattern, value);
 }
 
-func render_values[N: usize](const pattern: [N]u8, args: ...fmt.Display) uses [io.Writer] {
+func render_values[N: usize](const pattern: [N]u8, args: ...fmt.Display) uses {io.Writer} {
     fmt.format(pattern, ...args);
 }
 
@@ -26,7 +26,7 @@ type Pair struct {
 }
 
 instance fmt.Display for Pair {
-    func write(self: Pair) uses [io.Writer] {
+    func write(self: Pair) uses {io.Writer} {
         fmt.format("({}, {})", self.left, self.right);
     }
 }
@@ -70,7 +70,7 @@ type SinkError enum { Full, }
 type CountingWriter struct { remaining: usize, written: usize }
 instance io.Writer for CountingWriter {
     control write_all(self: *Self, bytes: []const u8)
-        uses [effects.Failure[SinkError]]
+        uses {effects.Failure[SinkError]}
     {
         if bytes.len > self.remaining {
             effects.Failure[SinkError].raise(SinkError.Full);
@@ -91,7 +91,7 @@ test "writer failures use the generic Failure effect and abandon formatting" {
     testing.expect_eq(1, small.written);
 }
 
-func format_using_writer() FormatStatus uses [io.Writer] {
+func format_using_writer() FormatStatus uses {io.Writer} {
     fmt.format("x{}!", "abcdef");
     return FormatStatus.Complete;
 }

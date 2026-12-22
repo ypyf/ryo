@@ -7,7 +7,7 @@ type Point struct {
 }
 
 instance fmt.Display for Point {
-    func write(self: Point) uses [io.Writer] {
+    func write(self: Point) uses {io.Writer} {
         fmt.Display.write("(");
         fmt.Display.write(self.x);
         fmt.Display.write(", ");
@@ -24,15 +24,15 @@ type PrintInteger = func (i32);
 
 type Printer struct {}
 
-func emit() uses [Output] {
+func emit() uses {Output} {
     Output.write("ordinary function handler\n");
 }
 
-func emit_to_method() uses [Output] {
+func emit_to_method() uses {Output} {
     Output.write("method handler\n");
 }
 
-func emit_to_builtin() uses [Output] {
+func emit_to_builtin() uses {Output} {
     Output.write("builtin handler\n");
 }
 

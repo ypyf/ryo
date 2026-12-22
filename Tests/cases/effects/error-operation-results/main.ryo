@@ -11,7 +11,7 @@ instance Allocate for Handler {
     func allocate(self: Handler) i32 { return 1; }
 }
 
-func make_value(fail: bool) Value uses [Allocate, effects.Failure[SourceError]] {
+func make_value(fail: bool) Value uses {Allocate, effects.Failure[SourceError]} {
     _ := Allocate.allocate();
     if fail {
         effects.Failure[SourceError].raise(SourceError.Invalid);
@@ -19,7 +19,7 @@ func make_value(fail: bool) Value uses [Allocate, effects.Failure[SourceError]] 
     return Value{number: 42};
 }
 
-func convert_error(fail: bool) Value uses [effects.Failure[TargetError]] {
+func convert_error(fail: bool) Value uses {effects.Failure[TargetError]} {
     return make_value(fail) |> Handler{} catch {
         effects.Failure[SourceError].raise(err) => {
             effects.Failure[TargetError].raise(TargetError.Invalid);

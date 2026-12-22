@@ -9,12 +9,12 @@ instance time.WallClock for FixedTime {
     }
 }
 
-func seed() u64 uses [time.WallClock] {
+func seed() u64 uses {time.WallClock} {
     timestamp := time.WallClock.now();
     return u64(timestamp.unix_nanos());
 }
 
-func round_trip(nanos: i64) i64 uses [] {
+func round_trip(nanos: i64) i64 uses {} {
     timestamp := time.Timestamp.from_unix_nanos(nanos);
     return timestamp.unix_nanos();
 }

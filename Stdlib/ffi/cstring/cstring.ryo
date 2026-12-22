@@ -7,7 +7,7 @@ type CString struct {
     private buffer: []u8,
 }
 
-func CString.from_slice(bytes: []const u8) Self uses [mem.Alloc, Failure[mem.AllocationError]] {
+func CString.from_slice(bytes: []const u8) Self uses {mem.Alloc, Failure[mem.AllocationError]} {
     if bytes.len == ~usize(0) {
         Failure.raise(mem.AllocationError.Overflow);
     }
@@ -33,11 +33,11 @@ func CString.is_empty(self: Self) bool {
     return self.len() == 0;
 }
 
-func CString.clone(self: Self) Self uses [mem.Alloc, Failure[mem.AllocationError]] {
+func CString.clone(self: Self) Self uses {mem.Alloc, Failure[mem.AllocationError]} {
     return CString.from_slice(self.as_bytes());
 }
 
-func CString.drop(self: *Self) uses [mem.Alloc] {
+func CString.drop(self: *Self) uses {mem.Alloc} {
     mem.free(self.buffer);
     self.buffer = nil;
 }

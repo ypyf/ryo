@@ -1,6 +1,6 @@
 import "std/testing";
 import "std/effects";
-func check() uses [effects.Failure[()]] { testing.expect_eq(i64(-1), i64(2)); }
+func check() uses {effects.Failure[()]} { testing.expect_eq(i64(-1), i64(2)); }
 func main() { check() catch { _ => () }; }
 
 // RUN: compile --emit=llvm-ir --opt-level=0

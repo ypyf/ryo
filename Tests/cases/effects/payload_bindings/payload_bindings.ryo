@@ -10,7 +10,7 @@ instance Ask for Answer {
     }
 }
 
-func read() i64 uses [Ask] {
+func read() i64 uses {Ask} {
     return Ask.value();
 }
 
@@ -37,7 +37,7 @@ instance Log for Console {
         return resume();
     }
 }
-func check_user_name(user: *User) uses [Log] {
+func check_user_name(user: *User) uses {Log} {
     Log.write(user.name);
 }
 
@@ -51,7 +51,7 @@ test "effect dispatch through a pointer and generic enum match" {
     }
 }
 
-func expect_bytes(expected: []const u8, actual: []const u8) uses [effects.Failure[()]] {
+func expect_bytes(expected: []const u8, actual: []const u8) uses {effects.Failure[()]} {
     testing.expect_eq(expected.len, actual.len);
     var index: usize = 0;
     while index < expected.len {

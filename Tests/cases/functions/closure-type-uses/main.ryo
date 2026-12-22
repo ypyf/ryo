@@ -1,4 +1,4 @@
-func consume(f: func () i32 uses [i32]) {}
+func consume(f: func () i32 uses {i32}) {}
 func main() {}
 // RUN: build
 // EXIT: 1

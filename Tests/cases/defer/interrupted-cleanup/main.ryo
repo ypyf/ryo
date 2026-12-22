@@ -8,12 +8,12 @@ type Provider struct {}
 instance Stop for Provider { control stop(self: Provider) { return 7; } }
 type Outer struct {}
 instance OuterStop for Outer { control stop(self: Outer) { return 8; } }
-func interrupt() uses [OuterStop] {
+func interrupt() uses {OuterStop} {
     print(1);
     OuterStop.stop();
     print(100);
 }
-func work() i64 uses [Stop, OuterStop] {
+func work() i64 uses {Stop, OuterStop} {
     defer print(2);
     defer interrupt();
     Stop.stop();

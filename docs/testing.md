@@ -49,13 +49,13 @@ The `std/testing` module exports two assertion functions using
 import { Eq } from "std/ops";
 import { Failure } from "std/effects";
 
-func expect(condition: bool) uses [Failure[()]] {
+func expect(condition: bool) uses {Failure[()]} {
     if !condition {
         Failure[()].raise(());
     }
 }
 
-func expect_eq[E: Eq[T], T](expected: E, actual: T) uses [Failure[()]] {
+func expect_eq[E: Eq[T], T](expected: E, actual: T) uses {Failure[()]} {
     if expected != actual {
         Failure[()].raise(());
     }

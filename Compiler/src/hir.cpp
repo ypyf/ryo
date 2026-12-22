@@ -807,13 +807,13 @@ std::string HIRTypeTable::display(TypeId id) const
             text += ", ...";
         text += ") " + display(type.arguments.front().type_id());
         if (!type.function_effects.empty()) {
-            text += " uses [";
+            text += " uses {";
             for (size_t i = 0; i < type.function_effects.size(); ++i) {
                 if (i)
                     text += ", ";
                 text += display(type.function_effects[i]);
             }
-            text += ']';
+            text += '}';
         }
         return text;
     }

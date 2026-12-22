@@ -3,7 +3,7 @@ import { Failure } from "std/effects";
 
 type FailureType enum { Failed }
 
-func fail() uses [Failure[FailureType]] {
+func fail() uses {Failure[FailureType]} {
     Failure[FailureType].raise(FailureType.Failed);
 }
 
@@ -16,7 +16,7 @@ test "a block can be protected by catch" {
     testing.expect(!reached);
 }
 
-func cleanup_failure() uses [Failure[FailureType]] {
+func cleanup_failure() uses {Failure[FailureType]} {
     Failure[FailureType].raise(FailureType.Failed);
 }
 

@@ -1,6 +1,6 @@
 import "provider";
 
-func fail() uses [] { provider.NetworkError.raise(7); }
+func fail() uses {} { provider.NetworkError.raise(7); }
 func main() { fail(); }
 
 // RUN: build

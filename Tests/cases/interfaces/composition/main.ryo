@@ -25,8 +25,8 @@ instance Probe[Item] for ProbeHandler {
         return value.read() + value.write();
     }
 }
-func probe() i32 uses [Probe[Item]] { return Probe[Item].get().read(); }
-func probe_check() i32 uses [Probe[Item]] { return Probe[Item].check(Item{n: 3}); }
+func probe() i32 uses {Probe[Item]} { return Probe[Item].get().read(); }
+func probe_check() i32 uses {Probe[Item]} { return Probe[Item].check(Item{n: 3}); }
 func check[T: Key[T] + Read](x: T) bool {
     var y: Read + Write = x;
     return x.same(y) && sum(y) == 6;

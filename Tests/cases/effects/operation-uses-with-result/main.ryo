@@ -1,6 +1,6 @@
 type Log effect { log(); }
 type Example effect {
-    read() i32 uses [Log];
+    read() i32 uses {Log};
 }
 
 // RUN: test

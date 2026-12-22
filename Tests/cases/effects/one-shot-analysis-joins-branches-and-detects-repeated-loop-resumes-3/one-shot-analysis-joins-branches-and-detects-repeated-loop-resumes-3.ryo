@@ -8,7 +8,7 @@ instance Ask for Answer {
         panic();
     }
 }
-func read() i64 uses [Ask] { return Ask.value() ;}
+func read() i64 uses {Ask} { return Ask.value() ;}
 test "one shot analysis joins branches and detects repeated loop resumes 3" { print(read() |> Answer{}); }
 
 // RUN: test

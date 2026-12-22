@@ -9,7 +9,7 @@ instance Ask for Choice {
         return 40;
     }
 }
-func read() i64 uses [Ask] { return Ask.value() + 1; }
+func read() i64 uses {Ask} { return Ask.value() + 1; }
 test "a handler may resume on one branch and abandon on another" {
     testing.expect_eq(6, read() |> Choice{should_resume: true});
     testing.expect_eq(40, read() |> Choice{should_resume: false});

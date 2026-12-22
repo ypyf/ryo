@@ -8,7 +8,7 @@ instance Ask for Answer {
     return completed;
     }
 }
-func calculate() i64 uses [Ask] { return Ask.value() + Ask.value(); }
+func calculate() i64 uses {Ask} { return Ask.value() + Ask.value(); }
 test "nested effect results use the enclosing handle type" {
     result := {
         testing.expect_eq(4, calculate());
@@ -17,7 +17,7 @@ test "nested effect results use the enclosing handle type" {
     expect_bytes("done", &result);
 }
 
-func expect_bytes(expected: []const u8, actual: []const u8) uses [effects.Failure[()]] {
+func expect_bytes(expected: []const u8, actual: []const u8) uses {effects.Failure[()]} {
     testing.expect_eq(expected.len, actual.len);
     var index: usize = 0;
     while index < expected.len {

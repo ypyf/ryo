@@ -18,7 +18,7 @@ type Yield effect { value() i64; }
 instance Yield for Handler {
     control value(self: Handler) { return resume(7); }
 }
-func after_resume(values: ...i64) i64 uses [Yield] {
+func after_resume(values: ...i64) i64 uses {Yield} {
     offset := Yield.value();
     var result = offset;
     ...values |value| { result += value; }
@@ -30,7 +30,7 @@ test "variadic backing storage survives suspension" {
 
 type ControlHandler struct {}
 instance Total for ControlHandler {
-    control sum(self: ControlHandler, values: ...i64) uses [effects.Failure[()]] {
+    control sum(self: ControlHandler, values: ...i64) uses {effects.Failure[()]} {
         var sum: i64 = 0;
         ...values |value| { sum += value; }
         result := resume(sum);
@@ -55,7 +55,7 @@ test "generic effect operations infer variadic elements" {
     testing.expect_eq(0, GenericTotal.count[i64]() |> Handler{});
 }
 
-func explicit_total() i64 uses [Total] { return Total.sum(4, 5); }
+func explicit_total() i64 uses {Total} { return Total.sum(4, 5); }
 func inferred_total() i64 { return explicit_total() + Total.sum(6); }
 func variadic_total(args: ...i64) i64 {
     var result: i64 = 0;
@@ -71,7 +71,7 @@ test "variadic operation arities propagate through function effects" {
 
 type ForwardHandler struct {}
 instance Total for ForwardHandler {
-    control sum(self: ForwardHandler, args: ...i64) uses [Total] {
+    control sum(self: ForwardHandler, args: ...i64) uses {Total} {
         return resume(Total.sum(...args));
     }
 }
@@ -80,29 +80,29 @@ test "variadic control forwarding preserves the outer handler" {
     testing.expect_eq(9, (explicit_total() |> ForwardHandler{}) |> Handler{});
 }
 
-type Summable interface { total(self, values: ...i64) i64 uses [Total]; }
+type Summable interface { total(self, values: ...i64) i64 uses {Total}; }
 instance Summable for Handler {
-    func total(self: Self, values: ...i64) i64 uses [Total] {
+    func total(self: Self, values: ...i64) i64 uses {Total} {
         var result: i64 = 0;
         ...values |value| { result += Total.sum(value); }
         return result;
     }
 }
-func through_bound[T: Summable](target: T) i64 uses [Total] {
+func through_bound[T: Summable](target: T) i64 uses {Total} {
     return target.total(1, 2);
 }
 test "variadic interface methods propagate operation arities" {
     testing.expect_eq(3, through_bound(Handler{}) |> Handler{});
 }
 
-type FixedSum interface { total(self) i64 uses [Total]; }
+type FixedSum interface { total(self) i64 uses {Total}; }
 instance FixedSum for Handler {
-    func total(self: Self) i64 uses [Total] { return Total.sum(8, 9, 10); }
+    func total(self: Self) i64 uses {Total} { return Total.sum(8, 9, 10); }
 }
-func fixed_bound[T: FixedSum](target: T) i64 uses [Total] {
+func fixed_bound[T: FixedSum](target: T) i64 uses {Total} {
     return target.total();
 }
-func unused_total() i64 uses [Total] { return 42; }
+func unused_total() i64 uses {Total} { return 42; }
 test "fixed interface methods propagate variadic operation arities" {
     testing.expect_eq(27, fixed_bound(Handler{}) |> Handler{});
     testing.expect_eq(42, unused_total() |> Handler{});
@@ -117,7 +117,7 @@ instance Accumulate[T] for Accumulator[T] {
         return result;
     }
 }
-func accumulate[T](value: T) T uses [Accumulate[T]] {
+func accumulate[T](value: T) T uses {Accumulate[T]} {
     return Accumulate[T].sum(value) + Accumulate[T].sum(value, value);
 }
 test "generic effect identities retain each pack arity" {

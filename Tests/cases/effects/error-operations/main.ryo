@@ -9,7 +9,7 @@ type ParseError error {
     port_range(port: i32);
 }
 
-func parse_port(raw: []const u8, invalid: bool) i32 uses [Failure[i32], ParseError] {
+func parse_port(raw: []const u8, invalid: bool) i32 uses {Failure[i32], ParseError} {
     if invalid {
         Failure[i32].raise(7);
     }

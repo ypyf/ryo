@@ -58,7 +58,7 @@ test "allocation raises Overflow when the byte count exceeds usize" {
     };
 }
 
-func repeated_allocations(count: usize) u64 uses [mem.Alloc, Failure[mem.AllocationError]] {
+func repeated_allocations(count: usize) u64 uses {mem.Alloc, Failure[mem.AllocationError]} {
     var iteration: usize = 0;
     var checksum: u64 = 0;
     while iteration < count {

@@ -99,11 +99,11 @@ an enclosing allocator:
 type Forward struct {}
 
 instance Alloc for Forward {
-    func alloc(self: Forward, size: usize, alignment: usize) *u8 uses [Alloc] {
+    func alloc(self: Forward, size: usize, alignment: usize) *u8 uses {Alloc} {
         return Alloc.alloc(size, alignment);
     }
 
-    func free(self: Forward, pointer: *u8) uses [Alloc] {
+    func free(self: Forward, pointer: *u8) uses {Alloc} {
         Alloc.free(pointer);
     }
 }

@@ -13,7 +13,7 @@ type Receiver struct {}
 instance Identity for Receiver {
     func value(self: Self, input: i64) i64 { return input; }
 }
-func totals() i64 uses [Total] { return Total.sum(1, 2) + Total.sum(); }
+func totals() i64 uses {Total} { return Total.sum(1, 2) + Total.sum(); }
 test "ordinary variadic handlers forward each shape's inferred effects" {
     testing.expect_eq(3, (totals() |> Forward{}) |> Receiver{});
 }
@@ -21,7 +21,7 @@ test "ordinary variadic handlers forward each shape's inferred effects" {
 type Trigger effect { run() i64; }
 type TriggerHandler struct {}
 instance Trigger for TriggerHandler {
-    func run(self: Self) i64 uses [Total] { return Total.sum(7, 8); }
+    func run(self: Self) i64 uses {Total} { return Total.sum(7, 8); }
 }
 instance Total for Receiver {
     func sum(self: Self, values: ...i64) i64 {

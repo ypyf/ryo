@@ -1,7 +1,7 @@
 type Failure effect { fail() noreturn; }
 
-func fail() uses [Failure] { Failure.fail(); }
-func invalid() uses [] { fail(); }
+func fail() uses {Failure} { Failure.fail(); }
+func invalid() uses {} { fail(); }
 func main() {}
 
 // RUN: compile

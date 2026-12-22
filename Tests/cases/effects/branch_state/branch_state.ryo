@@ -4,13 +4,13 @@ type Answer struct { number: i64 }
 instance Ask for Answer {
     control value(a: Answer) { return resume(a.number); }
 }
-func calculate(flag: bool) i64 uses [Ask] {
+func calculate(flag: bool) i64 uses {Ask} {
     first := Ask.value();
     second := Ask.value();
     if flag { return first + second; }
     return first - second;
 }
-func relay(flag: bool) i64 uses [Ask] { return calculate(flag) * 2; }
+func relay(flag: bool) i64 uses {Ask} { return calculate(flag) * 2; }
 test "continuations preserve sequential effects and branch state" {
     testing.expect_eq(28, relay(true) |> Answer{number: 7});
     testing.expect_eq(0, relay(false) |> Answer{number: 7});

@@ -22,7 +22,7 @@ instance Ask for Answer {
     control put(answer: Answer, value: i64) { return resume(); }
     control value(answer: Answer) { return resume(answer.number); }
 }
-func compute() i64 uses [Ask] {
+func compute() i64 uses {Ask} {
     Ask.put(1,);
     return Ask.value() + 1;
 }

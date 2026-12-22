@@ -3,11 +3,11 @@ type Yield[T] effect {
 }
 
 type Iterable[T] interface {
-    iterate(self) uses [Yield[T]];
+    iterate(self) uses {Yield[T]};
 }
 
 instance[T] Iterable[T] for []T {
-    func iterate(self: []T) uses [Yield[T]] {
+    func iterate(self: []T) uses {Yield[T]} {
         var index: usize = 0;
         while index < self.len {
             Yield.emit(self[index]);
@@ -17,7 +17,7 @@ instance[T] Iterable[T] for []T {
 }
 
 instance[T] Iterable[T] for []const T {
-    func iterate(self: []const T) uses [Yield[T]] {
+    func iterate(self: []const T) uses {Yield[T]} {
         var index: usize = 0;
         while index < self.len {
             Yield.emit(self[index]);
@@ -27,7 +27,7 @@ instance[T] Iterable[T] for []const T {
 }
 
 instance[T, N: usize] Iterable[T] for [N]T {
-    func iterate(self: [N]T) uses [Yield[T]] {
+    func iterate(self: [N]T) uses {Yield[T]} {
         var index: usize = 0;
         while index < N {
             Yield.emit(self[index]);

@@ -10,17 +10,17 @@ type WideFault error { failed(values: [8]i64); }
 type LeftFault error { left(code: i32); }
 type RightFault error { right(text: []const u8); }
 
-func leaf(fail: bool) Large uses [TextFault] {
+func leaf(fail: bool) Large uses {TextFault} {
     if fail { TextFault.message("payload", 42); }
     return Large{values: [8]i64{1, 2, 3, 4, 5, 6, 7, 8}};
 }
-func forward(fail: bool) Large uses [TextFault] { return leaf(fail); }
-func fail() i32 uses [Fault] { Fault.code(7); }
-func generic[T](value: T) T uses [Generic[T]] { Generic[T].raise(value); }
-func fail_wide() i32 uses [WideFault] {
+func forward(fail: bool) Large uses {TextFault} { return leaf(fail); }
+func fail() i32 uses {Fault} { Fault.code(7); }
+func generic[T](value: T) T uses {Generic[T]} { Generic[T].raise(value); }
+func fail_wide() i32 uses {WideFault} {
     WideFault.failed([8]i64{1, 2, 3, 4, 5, 6, 7, 8});
 }
-func fail_either(left: bool, right: bool) i32 uses [LeftFault, RightFault] {
+func fail_either(left: bool, right: bool) i32 uses {LeftFault, RightFault} {
     if left { LeftFault.left(17); }
     if right { RightFault.right("right"); }
     return 23;
@@ -32,7 +32,7 @@ func catch_either(left: bool, right: bool) i32 {
     };
 }
 func record(trace: *i32) { *trace = *trace * 10 + 1; }
-func deferred(trace: *i32) uses [Fault] {
+func deferred(trace: *i32) uses {Fault} {
     defer record(trace);
     fail();
 }
@@ -101,9 +101,9 @@ test "repeated nonresumable errors release each invocation" {
     testing.expect_eq(70000, total);
 }
 
-func invoke(action: func () i32 uses [Fault]) i32 uses [Fault] { return action(); }
+func invoke(action: func () i32 uses {Fault}) i32 uses {Fault} { return action(); }
 
-func invoke_caught(action: func () i32 uses [Fault]) i32 {
+func invoke_caught(action: func () i32 uses {Fault}) i32 {
     return invoke(action) catch Fault.code(code) => code;
 }
 test "indirect calls propagate explicit errors through captured closures" {
@@ -115,7 +115,7 @@ test "indirect calls propagate explicit errors through captured closures" {
     testing.expect_eq(24, invoke_caught(pure));
 }
 
-func cleanup_error(trace: *i32) uses [Fault] {
+func cleanup_error(trace: *i32) uses {Fault} {
     defer record(trace);
     Fault.code(9);
 }
@@ -123,7 +123,7 @@ func observe_cleanup(trace: *i32, code: i32) i32 {
     testing.expect_eq(11, *trace);
     return code;
 }
-func replaced_error(trace: *i32) i32 uses [Fault] {
+func replaced_error(trace: *i32) i32 uses {Fault} {
     defer record(trace);
     defer cleanup_error(trace);
     return fail();
@@ -137,7 +137,7 @@ test "an error in cleanup replaces the error and runs pending actions once" {
     testing.expect_eq(11, trace);
 }
 
-func translated() i64 uses [TextFault] {
+func translated() i64 uses {TextFault} {
     return fail() catch Fault.code(code) => TextFault.message("translated", i64(code));
 }
 test "errors raised by catch propagate to the enclosing catch" {
