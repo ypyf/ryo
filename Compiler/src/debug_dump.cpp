@@ -161,11 +161,19 @@ std::string slot_text(const MirSlot &slot)
         out << (slot.root_kind == LocationRootKind::Global ? "global#" : "root#")
             << slot.root_declaration;
     for (const auto &projection : slot.projections) {
+        if (projection.kind == LocationProjection::Kind::Index) {
+            out << "[";
+            if (projection.index.has_value())
+                out << '%' << *projection.index;
+            else
+                out << "<missing>";
+            out << "]";
+            continue;
+        }
         out << (projection.kind == LocationProjection::Kind::Field          ? ".field#"
                 : projection.kind == LocationProjection::Kind::TupleElement ? ".tuple#"
-                : projection.kind == LocationProjection::Kind::EnumPayload  ? ".payload#"
-                                                                            : "[index]")
-            << (projection.kind == LocationProjection::Kind::Index ? 0 : projection.declaration);
+                                                                            : ".payload#")
+            << projection.declaration;
     }
     return out.str();
 }
