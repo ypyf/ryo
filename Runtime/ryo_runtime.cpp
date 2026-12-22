@@ -2,6 +2,7 @@
 #include "time_conversion.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cerrno>
 #include <csignal>
@@ -18,10 +19,10 @@
 #    endif
 #    include <fcntl.h>
 #    include <io.h>
-#    include <malloc.h>
 #    include <windows.h>
 #elif defined(__APPLE__) || defined(__linux__)
 #    include <ctime>
+#    include <sys/mman.h>
 #    include <unistd.h>
 #else
 #    error "Unsupported Ryo runtime platform"
@@ -34,6 +35,78 @@ namespace {
 bool valid_alignment(std::uint64_t alignment)
 {
     return alignment != 0 && (alignment & (alignment - 1)) == 0;
+}
+
+struct alignas(std::max_align_t) SmallAllocationHeader {
+    void *base;
+    std::uint64_t mapped_size;
+    std::uint8_t bucket;
+    std::uint8_t magic;
+};
+
+struct SmallFreeBlock {
+    SmallFreeBlock *next;
+};
+
+constexpr std::size_t small_bucket_count = 9;
+constexpr std::size_t small_bucket_limit = 256;
+constexpr std::uint8_t small_allocation_magic = 0xa5;
+constexpr std::uint8_t uncached_allocation_bucket = 0xff;
+constexpr std::size_t small_slab_blocks = 1024;
+thread_local std::array<SmallFreeBlock *, small_bucket_count> small_free_lists { };
+thread_local std::array<bool, small_bucket_count> small_slab_initialized { };
+
+std::size_t os_page_size()
+{
+#if defined(_WIN32)
+    SYSTEM_INFO info { };
+    GetSystemInfo(&info);
+    return static_cast<std::size_t>(info.dwPageSize);
+#else
+    const auto result = sysconf(_SC_PAGESIZE);
+    return result > 0 ? static_cast<std::size_t>(result) : std::size_t { 4096 };
+#endif
+}
+
+void *os_reserve(std::size_t size)
+{
+#if defined(_WIN32)
+    return VirtualAlloc(nullptr, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+#else
+    void *result = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    return result == MAP_FAILED ? nullptr : result;
+#endif
+}
+
+void os_release(void *pointer, std::size_t size)
+{
+#if defined(_WIN32)
+    (void)size;
+    VirtualFree(pointer, 0, MEM_RELEASE);
+#else
+    munmap(pointer, size);
+#endif
+}
+
+std::size_t page_round_up(std::uint64_t size)
+{
+    const auto page = os_page_size();
+    if (size > std::numeric_limits<std::size_t>::max() - page + 1)
+        allocation_failure();
+    return (static_cast<std::size_t>(size) + page - 1) / page * page;
+}
+
+std::size_t small_bucket(std::uint64_t size)
+{
+    if (size == 0 || size > small_bucket_limit)
+        return small_bucket_count;
+    std::size_t bucket = 0;
+    std::size_t capacity = 1;
+    while (capacity < size) {
+        capacity <<= 1;
+        ++bucket;
+    }
+    return bucket;
 }
 
 using u128 = unsigned __int128;
@@ -905,35 +978,71 @@ extern "C" void *ryo_alloc(std::uint64_t size, std::uint64_t alignment)
     if (size == 0)
         allocation_failure();
     const auto actual_alignment = std::max<std::uint64_t>(alignment, alignof(void *));
-#if defined(_WIN32)
-    if (size > static_cast<std::uint64_t>(static_cast<std::size_t>(-1))) {
+    if (actual_alignment <= alignof(std::max_align_t)) {
+        const auto bucket = small_bucket(size);
+        if (bucket < small_bucket_count) {
+            if (!small_slab_initialized[bucket]) {
+                const auto capacity = std::uint64_t { 1 } << bucket;
+                const auto stride = (sizeof(SmallAllocationHeader) + capacity
+                                        + alignof(std::max_align_t) - 1)
+                    / alignof(std::max_align_t) * alignof(std::max_align_t);
+                const auto slab_size = page_round_up(stride * small_slab_blocks);
+                auto *slab = static_cast<std::byte *>(os_reserve(slab_size));
+                if (slab == nullptr)
+                    allocation_failure();
+                for (std::size_t index = 0; index < small_slab_blocks; ++index) {
+                    auto *header = reinterpret_cast<SmallAllocationHeader *>(slab + index * stride);
+                    header->base = slab;
+                    header->mapped_size = slab_size;
+                    header->bucket = static_cast<std::uint8_t>(bucket);
+                    header->magic = small_allocation_magic;
+                    auto *block = reinterpret_cast<SmallFreeBlock *>(
+                        reinterpret_cast<std::byte *>(header) + sizeof(SmallAllocationHeader));
+                    block->next = small_free_lists[bucket];
+                    small_free_lists[bucket] = block;
+                }
+                small_slab_initialized[bucket] = true;
+            }
+            auto *cached = small_free_lists[bucket];
+            if (cached != nullptr) {
+                small_free_lists[bucket] = cached->next;
+                return cached;
+            }
+        }
+    }
+    const auto extra = sizeof(SmallAllocationHeader) + actual_alignment - 1;
+    if (size > std::numeric_limits<std::uint64_t>::max() - extra)
         allocation_failure();
-    }
-    if (auto *result = _aligned_malloc(
-            static_cast<std::size_t>(size), static_cast<std::size_t>(actual_alignment));
-        result != nullptr) {
-        return result;
-    }
-    allocation_failure();
-#else
-    void *result = nullptr;
-    if (posix_memalign(
-            &result, static_cast<std::size_t>(actual_alignment), static_cast<std::size_t>(size))
-            != 0
-        || result == nullptr) {
+    const auto mapped_size = page_round_up(size + extra);
+    auto *base = static_cast<std::byte *>(os_reserve(mapped_size));
+    if (base == nullptr)
         allocation_failure();
-    }
-    return result;
-#endif
+    auto address = reinterpret_cast<std::uintptr_t>(base) + sizeof(SmallAllocationHeader);
+    address = (address + actual_alignment - 1) & ~(actual_alignment - 1);
+    auto *header = reinterpret_cast<SmallAllocationHeader *>(address - sizeof(SmallAllocationHeader));
+    header->base = base;
+    header->mapped_size = mapped_size;
+    header->bucket = uncached_allocation_bucket;
+    header->magic = small_allocation_magic;
+    return reinterpret_cast<void *>(address);
 }
 
 extern "C" void ryo_release(void *pointer)
 {
-#if defined(_WIN32)
-    _aligned_free(pointer);
-#else
-    std::free(pointer);
-#endif
+    if (pointer == nullptr)
+        return;
+    auto *header = reinterpret_cast<SmallAllocationHeader *>(
+        reinterpret_cast<std::uintptr_t>(pointer) - sizeof(SmallAllocationHeader));
+    if (header->magic == small_allocation_magic) {
+        if (header->bucket < small_bucket_count) {
+            auto *block = static_cast<SmallFreeBlock *>(pointer);
+            block->next = small_free_lists[header->bucket];
+            small_free_lists[header->bucket] = block;
+            return;
+        }
+        os_release(header->base, header->mapped_size);
+        return;
+    }
 }
 
 extern "C" void ryo_memmove_bytes(void *destination, const void *source, std::uint64_t byte_count)
@@ -956,6 +1065,7 @@ extern "C" void ryo_memset_zero_bytes(void *destination, std::uint64_t byte_coun
         return;
     std::memset(destination, 0, static_cast<std::size_t>(byte_count));
 }
+
 
 extern "C" int ryo_last_os_error(void) { return errno; }
 

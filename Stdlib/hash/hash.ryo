@@ -12,7 +12,7 @@ type DefaultHasher struct {
 }
 
 func DefaultHasher.new() Self {
-    return Self{state: 14695981039346656037};
+    return Self{state: 0x9e3779b97f4a7c15};
 }
 
 instance Hasher for DefaultHasher {
@@ -23,7 +23,9 @@ instance Hasher for DefaultHasher {
     func write(self: *Self, bytes: []const u8) {
         var index: usize = 0;
         while index < bytes.len {
-            self.state = (self.state ^ u64(bytes[index])) * 1099511628211;
+            self.state = self.state ^ (u64(bytes[index]) + 0x9e3779b9);
+            self.state = self.state ^ (self.state >> 7);
+            self.state = self.state ^ (self.state << 9);
             index = index + 1;
         }
     }

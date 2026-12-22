@@ -102,6 +102,12 @@ bytes does not inspect or transform language values stored there.
 The runtime performs no type lookup and maintains no allocation registry.
 It does not release leaked regions automatically.
 
+The allocator obtains backing regions directly from the operating system. It
+uses `mmap` on Unix targets and `VirtualAlloc` on Windows. Small allocations
+are served from per-thread page slabs and returned blocks are reused by the
+same runtime thread. Larger allocations are page-rounded mappings released by
+`ryo_release`; the C library heap is not used for language allocations.
+
 ## Termination
 
 `ryo_panic_abort` terminates the process immediately and never returns. It does

@@ -5,14 +5,14 @@ func finish[H: hash.Hasher](state: *const H) u64 {
     return state.finish();
 }
 
-test "default hasher follows 64-bit FNV-1a" {
+test "default hasher is deterministic and streaming" {
     var empty = hash.DefaultHasher.new();
-    testing.expect_eq(u64(14695981039346656037), empty.finish());
+    testing.expect_eq(u64(0x9e3779b97f4a7c15), empty.finish());
 
     var one_byte = hash.DefaultHasher.new();
     one_byte.write("a");
     var state: *const hash.DefaultHasher = &one_byte;
-    testing.expect_eq(u64(0xaf63dc4c8601ec8c), state.finish());
+    testing.expect_eq(u64(0x8925826fed47fa03), state.finish());
     testing.expect_eq(state.finish(), finish(state));
     one_byte.write("b");
 

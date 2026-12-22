@@ -40,7 +40,6 @@ add_library(compiler
 target_link_libraries(compiler
     PUBLIC
         project_options
-        unordered_dense::unordered_dense
         ${GMPXX_LIBRARY}
         ${GMP_LIBRARY}
         ${RYO_LLVM_LIBS}

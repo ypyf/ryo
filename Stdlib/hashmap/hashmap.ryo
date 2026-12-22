@@ -55,14 +55,13 @@ private func HashMap.load_limit(capacity: usize) usize {
 
 // Find an existing key, or the first available slot. `found` distinguishes
 // an occupied matching slot from an empty/tombstone insertion slot.
-private func HashMap.find_slot(self: Self, key: K) (usize, bool, u8) {
+private func HashMap.find_slot_hashed(self: Self, key: K, hash_value: usize) (usize, bool, u8) {
     if self.cap == 0 {
         return (0, false, 0);
     }
 
     keys := []K(self.keys, self.cap);
     states := []u8(self.states, self.cap);
-    hash_value := HashMap[K, V].hash_key(key);
     fingerprint := HashMap[K, V].fingerprint(hash_value);
     var index = hash_value & (self.cap - 1);
     var first_deleted = self.cap;
@@ -96,6 +95,10 @@ private func HashMap.find_slot(self: Self, key: K) (usize, bool, u8) {
         return (first_deleted, false, fingerprint);
     }
     return (self.cap, false, fingerprint);
+}
+
+private func HashMap.find_slot(self: Self, key: K) (usize, bool, u8) {
+    return HashMap[K, V].find_slot_hashed(self, key, HashMap[K, V].hash_key(key));
 }
 
 private func HashMap.allocate_arrays(capacity: usize) (*K, *V, *u8) uses [mem.Alloc, Failure[mem.AllocationError]] {
@@ -184,8 +187,9 @@ func HashMap.reserve(self: *Self, additional: usize) uses [mem.Alloc, Failure[me
 func HashMap.insert(self: *Self, key: K, value: V) Option[V] uses [mem.Alloc, Failure[mem.AllocationError]] {
     var insertion_slot: usize = self.cap;
     var insertion_fingerprint: u8 = 0;
+    hash_value := HashMap[K, V].hash_key(key);
     if self.cap > 0 {
-        slot := HashMap[K, V].find_slot(*self, key);
+        slot := HashMap[K, V].find_slot_hashed(*self, key, hash_value);
         if slot[1] {
             old := ([]V(self.values, self.cap))[slot[0]];
             ([]V(self.values, self.cap))[slot[0]] = value;
@@ -200,7 +204,7 @@ func HashMap.insert(self: *Self, key: K, value: V) Option[V] uses [mem.Alloc, Fa
 
     if insertion_slot == self.cap {
         HashMap[K, V].reserve(self, 1);
-        slot := HashMap[K, V].find_slot(*self, key);
+        slot := HashMap[K, V].find_slot_hashed(*self, key, hash_value);
         insertion_slot = slot[0];
         insertion_fingerprint = slot[2];
         if insertion_slot == self.cap {

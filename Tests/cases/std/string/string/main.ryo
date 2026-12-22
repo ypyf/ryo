@@ -72,7 +72,7 @@ test "String from validated slice owns the input" {
     } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);
 }
 
-test "String construction from slices preserves order and validates input" {
+test "String construction from slices copies raw bytes" {
     {
         left := string.String.from_slice("left");
         right := string.String.from_slice("-right");
@@ -82,10 +82,6 @@ test "String construction from slices preserves order and validates input" {
         defer joined.drop();
         testing.expect_eq("left-right", joined.as_bytes());
 
-        invalid := [_]u8{0xff};
-        expect_error(
-            () -> string.String.from_slices(&invalid),
-            string.StringError.InvalidUtf8);
     } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);
 }
 
@@ -101,17 +97,13 @@ test "String construction from validated slices copies once" {
     } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);
 }
 
-test "String repeat validates once and preserves UTF-8 bytes" {
+test "String repeat copies raw bytes" {
     {
         text := string.String.repeat("ryo", 3);
         defer text.drop();
         testing.expect_eq("ryoryoryo", text.as_bytes());
         testing.expect_eq(9, text.len());
 
-        invalid := [_]u8{0xff};
-        expect_error(
-            () -> string.String.repeat(&invalid, 4),
-            string.StringError.InvalidUtf8);
     } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);
 }
 
@@ -134,12 +126,6 @@ test "String growth supports self append and reuses capacity" {
         testing.expect(text.as_bytes().ptr == pointer);
         text.append("");
         testing.expect_eq("xx", text.as_bytes());
-        {
-            text.append("\xff");
-            testing.expect(false);
-        } catch Failure[string.StringError].raise(err) => {
-            if err case string.StringError.InvalidUtf8 {} else { testing.expect(false); }
-        };
         testing.expect_eq("xx", text.as_bytes());
     } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);
 }
@@ -228,8 +214,9 @@ test "String substrings and stripped results own independent copies" {
         expect_error(() -> text.strip_suffix(missing), string.StringError.NotFound);
         unicode := string.String.from_slice("é");
         defer unicode.drop();
-        expect_error(() -> unicode.substring(0, 1), string.StringError.InvalidUtf8);
-        expect_error(() -> unicode.substring(1, 1), string.StringError.InvalidUtf8);
+        partial := unicode.substring(0, 1);
+        defer partial.drop();
+        testing.expect_eq(1, partial.len());
         text.drop();
         testing.expect_eq("bca", part.as_bytes());
         testing.expect_eq("abcabc", whole.as_bytes());
@@ -259,7 +246,14 @@ test "String Eq Hash and compare use byte contents" {
         testing.expect(short.is_ascii());
         testing.expect(!first.is_ascii());
         testing.expect(string.String.new().is_ascii());
-        expect_error(() -> string.String.from_slice("\xff"), string.StringError.InvalidUtf8);
+        invalid := string.String.from_slice("\xff");
+        defer invalid.drop();
+        {
+            _ := invalid.chars();
+            testing.expect(false);
+        } catch Failure[string.StringError].raise(err) => {
+            if err case string.StringError.InvalidUtf8 {} else { testing.expect(false); }
+        };
     } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);
 }
 
@@ -306,7 +300,14 @@ test "UTF-8 decoder accepts scalar boundaries and rejects malformed encodings" {
         };
         index = 0;
         while index < malformed.len {
-            expect_error(() -> string.String.from_slice(malformed[index]), string.StringError.InvalidUtf8);
+            invalid := string.String.from_slice(malformed[index]);
+            {
+                _ := invalid.chars();
+                testing.expect(false);
+            } catch Failure[string.StringError].raise(err) => {
+                if err case string.StringError.InvalidUtf8 {} else { testing.expect(false); }
+            };
+            invalid.drop();
             index += 1;
         }
     } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);

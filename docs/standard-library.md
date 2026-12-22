@@ -468,8 +468,10 @@ func DefaultHasher.new() Self;
 ```
 
 `DefaultHasher` provides a deterministic 64-bit hash. `write` incorporates the
-supplied bytes in order. `finish` returns the current hash without modifying
-the hasher; additional writes continue from the current state.
+supplied bytes in order, independently of how the input is divided across write
+calls. `finish` returns the current hash without modifying the hasher, so
+additional writes continue from the same state. The exact hash values are an
+implementation detail and may change between language releases.
 
 `Hash` instances are provided for `bool`, `i8`, `i16`, `i32`, `i64`, `u8`,
 `u16`, `u32`, `u64`, `isize`, and `usize`, as well as arrays and slices whose
