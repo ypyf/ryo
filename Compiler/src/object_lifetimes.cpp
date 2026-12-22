@@ -83,6 +83,12 @@ private:
         }
         if (value.handler_entry)
             expression(*value.handler_entry, evaluation, temporary);
+        for (const auto &clause : value.catch_clauses) {
+            const auto arm = child(evaluation, ObjectLifetime::Kind::Lexical, value.span);
+            for (const auto &parameter : clause.parameters)
+                lifetimes_.declarations.emplace(parameter.declaration, arm);
+            expression(clause.body, arm, temporary);
+        }
         if (!value.body.empty()) {
             const auto body = child(evaluation, ObjectLifetime::Kind::Lexical, value.span);
             statements(value.body, body, temporary);
@@ -493,6 +499,14 @@ private:
                 }
             }
             break;
+        case HIRExpressionKind::Catch:
+            for (const auto &clause : expression.catch_clauses) {
+                for (const auto &parameter : clause.parameters)
+                    contents_[{ RootKind::Local, parameter.declaration }].insert(
+                        { RootKind::External, 0 });
+                merge(result, evaluate(clause.body));
+            }
+            break;
         case HIRExpressionKind::Resume:
             // A resumption can communicate its argument to unknown suspended code.
             capture(result, expression.span);
@@ -510,6 +524,8 @@ private:
                 else if (!closures_only_)
                     capture(evaluate(entry), provider.span);
             }
+            [[fallthrough]];
+        case HIRExpressionKind::Block:
             if (!expression.body.empty()) {
                 for (std::size_t index = 0; index < expression.body.size(); ++index) {
                     const auto &statement = program_.statements[expression.body[index]];
@@ -542,7 +558,8 @@ private:
         if (statement.kind == HIRStatementKind::CompileTimeExpansion && statement.expansion_input)
             store({ { RootKind::Local, statement.expansion_input->declaration } }, value,
                 statement.span);
-        if (statement.kind == HIRStatementKind::Return) {
+        if (statement.kind == HIRStatementKind::Return
+            || statement.kind == HIRStatementKind::Complete) {
             require_lifetime(value, std::nullopt, statement.span);
             merge(returned_, value);
         }

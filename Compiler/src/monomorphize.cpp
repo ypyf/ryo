@@ -282,6 +282,12 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                 if (instruction.continuation_result_type.has_value())
                     instruction.continuation_result_type
                         = substitution.apply(*instruction.continuation_result_type);
+                for (auto &clause : instruction.catch_clauses) {
+                    clause.pattern.effect_type = substitution.apply(clause.pattern.effect_type);
+                    if (clause.pattern.arguments)
+                        for (auto &argument : *clause.pattern.arguments)
+                            argument = substitution.argument(argument);
+                }
                 for (auto &handler : instruction.handler_bindings) {
                     handler.effect_type = substitution.apply(handler.effect_type);
                     for (auto &operation : handler.operations) {

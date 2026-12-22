@@ -69,6 +69,13 @@ results when they complete normally. A clause that raises another error
 contributes an error path to this calculation. A statement block's final
 expression supplies its result; otherwise normal completion produces `()`.
 
+A clause block shares its enclosing callable and loop boundaries. An explicit
+`return` exits that callable and must match its result type. `break` exits the
+nearest enclosing loop or tuple expansion, and `continue` advances it. Both
+require a loop target in the same callable. These paths run scope-exit cleanup
+and produce no normal catch result. A nested function literal introduces its
+own callable boundary under the ordinary function rules.
+
 ## Implementations and handlers
 
 ### Function values as handlers
@@ -307,6 +314,12 @@ success-or-error result in the internal calling convention. This result does
 not change the source function type or the rules for `uses` and `catch`.
 Ordinary effect resumption retains its continuation semantics, including when
 the resumed computation later raises an error.
+
+Catch clauses use the shared [lexical block and cleanup
+contracts](compiler-design.md#lexical-blocks-and-cleanup). Their bodies remain
+local blocks in the enclosing function and access its original variable storage.
+Error lowering routes failures to these blocks. The LLVM backend receives
+ordinary calls, branches, and returns.
 
 ## Diagnostics and boundaries
 

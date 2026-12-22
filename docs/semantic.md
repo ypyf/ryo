@@ -392,6 +392,17 @@ nearest tuple expansion or `while` loop.
 Expansion is a statement and produces no value. Ordinary execution accepts
 only tuple values as iterables; expanding `()` executes no bodies.
 
+A `catch` clause block introduces neither a callable nor a loop boundary.
+An explicit `return` exits the enclosing callable and is checked against its
+result type. `break` and `continue` target the nearest enclosing loop or tuple
+expansion and require such a target. A nested function literal introduces its
+own callable boundary and cannot target an outer callable's loops.
+These statements have no normal completion, so a catch branch ending with
+one does not constrain the catch expression's result type. Normal completion
+supplies the catch block's final expression, or `()` when absent. Scope-exit
+cleanup runs for every exited scope on either path. Assignments in a catch
+block update the original outer variables under ordinary lexical scope rules.
+
 ### Contextual structure initialization
 
 Use `{ ... }` as an expression when a unique expected nominal or anonymous

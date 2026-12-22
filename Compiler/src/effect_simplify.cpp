@@ -88,11 +88,13 @@ private:
                 for (const auto &instruction : block.instructions) {
                     if (instruction.opcode == MirOpcode::Perform && instruction.effect_type)
                         effects.insert(*instruction.effect_type);
-                    if (instruction.opcode == MirOpcode::HandleBegin)
+                    if (instruction.opcode == MirOpcode::HandleBegin
+                        || instruction.opcode == MirOpcode::Catch)
                         installations_.insert(function.id);
                     if (instruction.opcode == MirOpcode::Resume
                         || instruction.opcode == MirOpcode::IndirectCall
-                        || instruction.opcode == MirOpcode::HandleBegin)
+                        || instruction.opcode == MirOpcode::HandleBegin
+                        || instruction.opcode == MirOpcode::Catch)
                         control_.insert(function.id);
                     if (instruction.opcode == MirOpcode::Call) {
                         if (instruction.callee)
@@ -149,6 +151,7 @@ private:
             for (const auto &instruction : block.instructions) {
                 if (instruction.opcode == MirOpcode::IndirectCall
                     || instruction.opcode == MirOpcode::HandleBegin
+                    || instruction.opcode == MirOpcode::Catch
                     || instruction.opcode == MirOpcode::AddressOf
                     || instruction.opcode == MirOpcode::ArrayToSlice)
                     return std::nullopt;
@@ -329,7 +332,6 @@ private:
         function.name += "$providers";
         function.role = FunctionRole::Ordinary;
         function.test_origin.reset();
-        function.failure_origin.reset();
         const auto id = append(MirFunction { });
         specialized_[key] = id;
         effects_[id] = std::move(selection.remaining);
@@ -471,7 +473,18 @@ private:
             pending.pop_back();
             auto stack = stacks.at(id);
             const auto &block = function.blocks[blocks.at(id)];
+            const auto propagate = [&](BlockId target) {
+                if (!stacks.contains(target)) {
+                    stacks[target] = stack;
+                    pending.push_back(target);
+                } else if (stacks.at(target) != stack) {
+                    conflict.insert(target);
+                }
+            };
             for (const auto &instruction : block.instructions) {
+                if (instruction.opcode == MirOpcode::Catch)
+                    for (const auto &clause : instruction.catch_clauses)
+                        propagate(clause.target);
                 if (instruction.opcode == MirOpcode::HandleBegin)
                     stack.push_back(*instruction.handler_scope);
                 if (instruction.opcode == MirOpcode::HandleEnd) {
@@ -480,14 +493,8 @@ private:
                         stack.erase(found, stack.end());
                 }
             }
-            for (const auto &edge : block.terminator->successors) {
-                if (!stacks.contains(edge.target)) {
-                    stacks[edge.target] = stack;
-                    pending.push_back(edge.target);
-                } else if (stacks.at(edge.target) != stack) {
-                    conflict.insert(edge.target);
-                }
-            }
+            for (const auto &edge : block.terminator->successors)
+                propagate(edge.target);
         }
         // A conflicting stack can affect all successors; leave this function unchanged.
         if (!conflict.empty())
@@ -664,7 +671,8 @@ private:
                 for (const auto &instruction : block.instructions) {
                     if (instruction.result)
                         values.emplace(*instruction.result, instruction.type);
-                    if (instruction.opcode == MirOpcode::HandleBegin)
+                    if (instruction.opcode == MirOpcode::HandleBegin
+                        || instruction.opcode == MirOpcode::Catch)
                         begins.emplace(*instruction.handler_scope, &instruction);
                 }
             }
@@ -679,6 +687,20 @@ private:
                     const auto begin = begins.find(scope);
                     if (begin == begins.end() || masks.contains({ scope, effect }))
                         continue;
+                    if (begin->second->opcode == MirOpcode::Catch) {
+                        for (const auto &clause : begin->second->catch_clauses) {
+                            const auto &pattern = clause.pattern;
+                            if (pattern.effect_type == effect
+                                && (operation
+                                        ? pattern.operation == *operation
+                                            && (!pattern.arguments
+                                                || arguments(*pattern.arguments)
+                                                    == operation_arguments)
+                                        : pattern.coverage == HandlerBinding::Coverage::Effect))
+                                return;
+                        }
+                        continue;
+                    }
                     bool handled = false;
                     for (const auto &binding : begin->second->handler_bindings) {
                         if (binding.effect_type != effect)

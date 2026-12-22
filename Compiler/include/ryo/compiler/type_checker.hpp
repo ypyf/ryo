@@ -158,16 +158,6 @@ private:
         const Parameter *pack = nullptr;
     };
 
-    struct CatchCaptureScope {
-        std::size_t depth = 0;
-        struct Capture {
-            std::string name;
-            TypeId type = 0;
-            bool read_only = false;
-        };
-        std::vector<Capture> captures;
-    };
-
     struct HandlerScope {
         bool closure = false;
         std::optional<TypeId> matched;
@@ -551,7 +541,8 @@ private:
         const std::vector<const Expr *> &arguments);
     std::optional<HIRType> infer_handle(const Expr &expression, const HIRType *expected);
     std::optional<HIRType> infer_catch(const Expr &expression, const HIRType *expected);
-    void check_handler_body(const std::vector<StmtPtr> &body, const HIRType *result_type);
+    std::optional<HIRType> check_handler_body(
+        const std::vector<StmtPtr> &body, const HIRType *result_type);
     std::tuple<CheckedEffectDispatch, std::vector<HIRType>, bool> check_control(
         const HandlerSelection &selection, const InterfaceMethod &operation,
         const FunctionRef &member, const HIRType *result_type,
@@ -656,7 +647,6 @@ private:
     std::size_t current_file_ = 0;
     const FuncDecl *current_function_ = nullptr;
     std::vector<std::unordered_map<std::string, LocalBinding>> scopes_;
-    std::vector<CatchCaptureScope> active_catch_captures_;
     std::vector<std::shared_ptr<HandlerScope>> handler_scopes_;
     std::vector<std::pair<const CheckedHandlerScope *, TypeId>> disabled_handlers_;
     std::optional<HIRType> handler_result_type_;

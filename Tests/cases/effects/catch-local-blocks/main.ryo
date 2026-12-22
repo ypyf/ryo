@@ -1,0 +1,54 @@
+import "std/testing";
+
+type Fault error { fail[T](value: T); }
+
+func fail[T](value: T) i32 uses {Fault} { Fault.fail[T](value); }
+
+func choose(text: bool) i32 uses {Fault} {
+    if text { return fail[[]const u8]("abc"); }
+    return fail[i64](42);
+}
+
+test "a wildcard block accepts different instantiations of one error operation" {
+    var count: i32 = 0;
+    first := choose(false) catch _ => { count += 1; 7; };
+    second := choose(true) catch _ => { count += 1; 9; };
+    testing.expect_eq(7, first);
+    testing.expect_eq(9, second);
+    testing.expect_eq(2, count);
+}
+
+test "a typed pattern receives its concrete operation payload" {
+    value := fail[i64](42) catch Fault.fail[i64](code) => i32(code);
+    testing.expect_eq(42, value);
+}
+
+type Read effect { read(value: i32) i32; }
+type Reader struct { total: i32 }
+
+instance Read for Reader {
+    control read(self: *Self, value: i32) {
+        self.total += value;
+        return resume(value * 2);
+    }
+}
+
+func recovered() i32 uses {Read} {
+    var adjustment: i32 = 1;
+    result := fail[i32](42) catch Fault.fail[i32](code) => {
+        adjustment += 2;
+        value := Read.read(code);
+        value + adjustment;
+    };
+    return result + adjustment;
+}
+
+test "a catch block resumes through an outer handler with its local state intact" {
+    var reader = Reader{total: 0};
+    value := recovered() |> reader;
+    testing.expect_eq(90, value);
+    testing.expect_eq(42, reader.total);
+}
+
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3

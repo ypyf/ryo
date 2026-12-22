@@ -285,8 +285,6 @@ Function *LlvmBackend::handler_wrapper(FunctionId handler)
             invocation_type, invocation, { builder.getInt32(0), builder.getInt32(8) });
         auto *metadata = builder.CreateLoad(pointer, field);
         call_arguments.push_back(metadata);
-        if (source->failure_origin)
-            builder.CreateCall(test_report_function(*source), { metadata });
     }
     if (abi.closure)
         call_arguments.push_back(receiver_pointer);
@@ -2512,41 +2510,6 @@ void LlvmBackend::finish_diagnostic_output()
     builder_.SetInsertPoint(done);
 }
 
-Function *LlvmBackend::test_report_function(const MirFunction &handler)
-{
-    if (const auto found = test_report_functions_.find(handler.id);
-        found != test_report_functions_.end())
-        return found->second;
-    auto *pointer = PointerType::getUnqual(context_);
-    auto *function = Function::Create(FunctionType::get(builder_.getVoidTy(), { pointer }, false),
-        GlobalValue::InternalLinkage, "ryo_test_report_" + std::to_string(handler.id), module_);
-    test_report_functions_.emplace(handler.id, function);
-    IRBuilder<>::InsertPointGuard guard(builder_);
-    auto *previous = current_function_;
-    auto *previous_buffer = print_buffer_;
-    auto *previous_position = print_position_;
-    auto *previous_failed = print_failed_;
-    current_function_ = function;
-    builder_.SetInsertPoint(BasicBlock::Create(context_, "entry", function));
-    begin_diagnostic_output();
-    emit_print_text("FAIL " + handler.failure_origin->display_name + "\n  at ");
-    auto *metadata = function->getArg(0);
-    auto *location = metadata;
-    auto *location_type = diagnostic_metadata_type();
-    auto *text = builder_.CreateLoad(pointer, builder_.CreateStructGEP(location_type, location, 0));
-    auto *length = builder_.CreateLoad(
-        builder_.getInt64Ty(), builder_.CreateStructGEP(location_type, location, 1));
-    emit_print_bytes(text, length);
-    emit_print_text("\n");
-    finish_diagnostic_output();
-    builder_.CreateRetVoid();
-    current_function_ = previous;
-    print_buffer_ = previous_buffer;
-    print_position_ = previous_position;
-    print_failed_ = previous_failed;
-    return function;
-}
-
 void LlvmBackend::lower_instruction(const MirInstruction &instruction)
 {
     Value *result = nullptr;
@@ -2555,6 +2518,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         return value(id, value_type_ids_.at(id));
     };
     switch (instruction.opcode) {
+    case MirOpcode::Catch:
+        llvm_unreachable("catch installations must be consumed by error lowering");
     case MirOpcode::CallerLocation:
         result = builder_.CreateLoad(diagnostic_metadata_type(), diagnostic_metadata(instruction));
         break;
@@ -3151,11 +3116,6 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                 arguments.push_back(argument);
             }
         }
-        if (!indirect && program_.test_mode)
-            if (const auto *source = mir_function(*instruction.callee);
-                source && source->failure_origin)
-                builder_.CreateCall(
-                    test_report_function(*source), { diagnostic_metadata(instruction) });
         auto *call = builder_.CreateCall(abi_signature(abi), callee, arguments);
         call->setAttributes(abi.attributes);
         if (!abi.external && current_points_.contains(instruction.id)) {
@@ -3744,7 +3704,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
     save_result(instruction, result);
 }
 
-void LlvmBackend::add_phi_incoming(const MirFunction &function)
+void LlvmBackend::add_phi_incoming(
+    const MirFunction &function, const std::unordered_map<BlockId, BasicBlock *> &predecessors)
 {
     for (const auto &block : function.blocks) {
         if (!block.terminator.has_value())
@@ -3757,6 +3718,9 @@ void LlvmBackend::add_phi_incoming(const MirFunction &function)
                 [&](const MirBlock &candidate) { return candidate.id == edge.target; });
             if (target_mir == function.blocks.end())
                 continue;
+            auto *predecessor = predecessors.at(block.id);
+            auto saved = builder_.saveIP();
+            builder_.SetInsertPoint(predecessor->getTerminator());
             std::size_t index = 0;
             for (auto &instruction : *target->second) {
                 auto *phi = dyn_cast<PHINode>(&instruction);
@@ -3765,10 +3729,11 @@ void LlvmBackend::add_phi_incoming(const MirFunction &function)
                 if (index < edge.arguments.size() && index < target_mir->parameters.size()) {
                     phi->addIncoming(
                         value(edge.arguments[index], target_mir->parameters[index].type),
-                        blocks_.at(block.id));
+                        predecessor);
                 }
                 ++index;
             }
+            builder_.restoreIP(saved);
         }
     }
 }
@@ -3776,7 +3741,7 @@ void LlvmBackend::add_phi_incoming(const MirFunction &function)
 BasicBlock *LlvmBackend::continuation_edge(const MirEdge &edge)
 {
     auto *target = blocks_.at(edge.target);
-    if (edge.arguments.empty())
+    if (!lowering_continuation_ || edge.arguments.empty())
         return target;
     auto *transfer = BasicBlock::Create(context_, "continuation.edge", current_function_);
     auto saved = builder_.saveIP();
@@ -3787,17 +3752,7 @@ BasicBlock *LlvmBackend::continuation_edge(const MirEdge &edge)
         for (std::size_t i = 0; i < edge.arguments.size() && i < block->parameters.size(); ++i) {
             const auto &parameter = block->parameters[i];
             auto *incoming = value(edge.arguments[i], parameter.type);
-            if (lowering_continuation_)
-                builder_.CreateStore(incoming, value_slots_.at(parameter.value));
-            else {
-                values_[parameter.value] = incoming;
-                value_type_ids_[parameter.value] = parameter.type;
-                if (const auto found = known_lengths_.find(edge.arguments[i]);
-                    found != known_lengths_.end())
-                    known_lengths_[parameter.value] = found->second;
-                else
-                    known_lengths_.erase(parameter.value);
-            }
+            builder_.CreateStore(incoming, value_slots_.at(parameter.value));
         }
     }
     builder_.CreateBr(target);
@@ -4153,6 +4108,7 @@ void LlvmBackend::lower_function(const MirFunction &function)
     } else {
         continuation_frame_ = nullptr;
     }
+    std::unordered_map<BlockId, BasicBlock *> predecessors;
     for (const auto &block : function.blocks) {
         builder_.SetInsertPoint(blocks_.at(block.id));
         for (const auto &parameter : block.parameters) {
@@ -4167,12 +4123,13 @@ void LlvmBackend::lower_function(const MirFunction &function)
                 builder_.CreateStore(values_.at(parameter.value), found->second);
         for (const auto &instruction : block.instructions)
             lower_instruction(instruction);
+        predecessors.emplace(block.id, builder_.GetInsertBlock());
         if (!block.terminator.has_value())
             builder_.CreateUnreachable();
         else
             lower_terminator(*block.terminator);
     }
-    add_phi_incoming(function);
+    add_phi_incoming(function, predecessors);
     current_mir_ = nullptr;
     current_sret_ = nullptr;
     effect_context_slot_ = nullptr;

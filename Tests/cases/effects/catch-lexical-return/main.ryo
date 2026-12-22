@@ -1,0 +1,147 @@
+import "std/testing";
+import "std/io";
+
+type Fault error { fail(); }
+type Value struct { number: i32 }
+
+func maybe_fail(fail: bool) Value uses {Fault} {
+    if fail { Fault.fail(); }
+    return Value{number: 7};
+}
+
+func record(trace: *i32, value: i32) { *trace = *trace * 10 + value; }
+
+func protected_value(fail: bool, trace: *i32) Value uses {Fault} {
+    defer record(trace, 1);
+    return maybe_fail(fail);
+}
+
+func bare_return(fail: bool, trace: *i32) {
+    defer record(trace, 4);
+    value := protected_value(fail, trace) catch _ => {
+        defer record(trace, 3);
+        record(trace, 2);
+        return;
+    };
+    record(trace, value.number);
+}
+
+func typed_return(fail: bool, recover: bool) i64 {
+    value := maybe_fail(fail) catch Fault.fail() => {
+        if !recover { return 42; }
+        Value{number: 9};
+    };
+    return i64(value.number) + 1;
+}
+
+func nested[T](value: T) T {
+    _ := maybe_fail(true) catch _ => {
+        _ := maybe_fail(true) catch _ => { return value; };
+        testing.expect(false);
+        Value{number: 0};
+    };
+    testing.expect(false);
+    return value;
+}
+
+func unreachable_catch() {
+    return;
+    _ := maybe_fail(true) catch _ => { return; };
+}
+
+test "bare catch return leaves the enclosing function and runs each defer once" {
+    var trace: i32 = 0;
+    bare_return(true, &trace);
+    testing.expect_eq(1234, trace);
+    trace = 0;
+    bare_return(false, &trace);
+    testing.expect_eq(174, trace);
+}
+
+test "catch completion and explicit return have independent result types" {
+    testing.expect_eq(8, typed_return(false, false));
+    testing.expect_eq(42, typed_return(true, false));
+    testing.expect_eq(10, typed_return(true, true));
+}
+
+test "nested catch returns preserve generic enclosing results" {
+    testing.expect_eq(23, nested[i64](23));
+    testing.expect_eq(11, nested[Value](Value{number: 11}).number);
+}
+
+test "catch inside a function literal returns from that literal" {
+    var trace: i32 = 0;
+    _ := maybe_fail(true) catch _ => {
+        action := (): i64 -> {
+            _ := maybe_fail(true) catch _ => { return 42; };
+            return 0;
+        };
+        testing.expect_eq(42, action());
+        trace = 1;
+        Value{number: 0};
+    };
+    testing.expect_eq(1, trace);
+}
+
+test "unreachable catch bodies retain valid lexical return targets" {
+    unreachable_catch();
+}
+
+type Read effect { read() i32; }
+type Reader struct {}
+instance Read for Reader {
+    func read(self: Reader) i32 { return 5; }
+}
+
+func return_with_effect() i64 uses {Read} {
+    _ := maybe_fail(true) catch _ => { return i64(Read.read()); };
+    return 0;
+}
+
+type Stop effect { stop() i32; }
+type Stopper struct {}
+instance Stop for Stopper {
+    control stop(self: Stopper) {
+        _ := maybe_fail(true) catch _ => { return 42; };
+        return 0;
+    }
+}
+func stop() i64 uses {Stop} { return i64(Stop.stop()); }
+
+test "catch returns compose with ordinary effect handlers" {
+    actual := return_with_effect() |> Reader{};
+    testing.expect_eq(5, actual);
+}
+
+test "catch return inside control exits that control body" {
+    var actual: i64 = stop() |> Stopper{};
+    testing.expect_eq(42, actual);
+}
+
+test "a catch with only diverging paths can return from its enclosing callable" {
+    Fault.fail() catch _ => { return; };
+    testing.expect(false);
+}
+
+func failed_open(trace: *i32) {
+    _ := io.File.open("", io.FileMode.Write) catch _ => {
+        *trace = 1;
+        return;
+    };
+    testing.expect(false);
+}
+
+func unreachable_open() {
+    return;
+    _ := io.File.open("", io.FileMode.Write) catch _ => { return; };
+}
+
+test "a file-open catch can leave its enclosing unit function" {
+    var trace: i32 = 0;
+    failed_open(&trace);
+    testing.expect_eq(1, trace);
+    unreachable_open();
+}
+
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3

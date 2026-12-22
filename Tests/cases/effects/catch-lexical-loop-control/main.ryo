@@ -1,0 +1,192 @@
+import "std/testing";
+
+type Fault error { fail(); }
+type Value struct { number: i32 }
+func maybe_fail(fail: bool) Value uses {Fault} {
+    if fail { Fault.fail(); }
+    return Value{number: 7};
+}
+func record(trace: *i64, value: i64) { *trace = *trace * 10 + value; }
+func protected_value(trace: *i64) Value uses {Fault} {
+    defer record(trace, 2);
+    return maybe_fail(true);
+}
+
+func break_with_cleanup(trace: *i64) {
+    defer record(trace, 6);
+    while true {
+        defer record(trace, 5);
+        value := protected_value(trace) catch _ => {
+            defer record(trace, 4);
+            record(trace, 3);
+            break;
+        };
+        record(trace, value.number);
+    }
+    record(trace, 1);
+}
+
+test "catch break exits its enclosing loop and preserves outer cleanup" {
+    var trace: i64 = 0;
+    break_with_cleanup(&trace);
+    testing.expect_eq(234516, trace);
+}
+
+test "catch continue runs iteration cleanup before the next condition" {
+    var trace: i64 = 0;
+    ptr := &trace;
+    var count: i32 = 0;
+    while count < 2 {
+        count += 1;
+        defer record(ptr, 3);
+        value := maybe_fail(true) catch _ => {
+            defer record(ptr, 2);
+            record(ptr, 1);
+            continue;
+        };
+        testing.expect_eq(7, value.number);
+        testing.expect(false);
+    }
+    testing.expect_eq(2, count);
+    testing.expect_eq(123123, trace);
+}
+
+test "nested catches forward break and continue to the nearest outer loop" {
+    var count: i32 = 0;
+    while count < 3 {
+        count += 1;
+        _ := maybe_fail(true) catch _ => {
+            _ := maybe_fail(true) catch _ => {
+                if count == 1 { continue; }
+                break;
+            };
+            testing.expect(false);
+            Value{number: 0};
+        };
+        testing.expect(false);
+    }
+    testing.expect_eq(2, count);
+}
+
+test "a loop inside a catch handles its own break and continue" {
+    var completed: i32 = 0;
+    ptr := &completed;
+    while completed == 0 {
+        value := maybe_fail(true) catch _ => {
+            var count: i32 = 0;
+            while count < 3 {
+                count += 1;
+                _ := maybe_fail(true) catch _ => {
+                    if count == 1 { continue; }
+                    break;
+                };
+                testing.expect(false);
+            }
+            testing.expect_eq(2, count);
+            *ptr = 1;
+            Value{number: 9};
+        };
+        testing.expect_eq(9, value.number);
+    }
+    testing.expect_eq(1, completed);
+}
+
+test "catch loop control composes with tuple expansion" {
+    var total: i32 = 0;
+    var visited: i32 = 0;
+    ...(1, 2, 3) |item| {
+        visited += item;
+        _ := maybe_fail(true) catch _ => {
+            if item == 1 { continue; }
+            break;
+        };
+        total += 1;
+    }
+    testing.expect_eq(0, total);
+    testing.expect_eq(3, visited);
+}
+
+test "loop control in a catch never produces a normal catch value" {
+    var count: i32 = 0;
+    while count < 2 {
+        count += 1;
+        Fault.fail() catch _ => {
+            if count == 1 { continue; }
+            break;
+        };
+        testing.expect(false);
+    }
+    testing.expect_eq(2, count);
+}
+
+test "catch updates to loop state remain visible after continue" {
+    var count: i32 = 0;
+    while count < 3 {
+        _ := maybe_fail(true) catch _ => {
+            count += 1;
+            continue;
+        };
+        testing.expect(false);
+    }
+    testing.expect_eq(3, count);
+}
+
+func update_and_fail(value: *i32) i32 uses {Fault} {
+    *value = 5;
+    Fault.fail();
+}
+
+test "catch reads and writes the current lexical storage" {
+    var value: i32 = 0;
+    recovered := update_and_fail(&value) catch Fault.fail() => {
+        testing.expect_eq(5, value);
+        value += 1;
+        value;
+    };
+    testing.expect_eq(6, recovered);
+    testing.expect_eq(6, value);
+}
+
+test "catch field and element updates preserve existing aliases" {
+    var value = Value{number: 1};
+    var values = [_]i32{2, 3};
+    field := &value.number;
+    element := &values[1];
+    recovered := maybe_fail(true) catch _ => {
+        value.number += 4;
+        values[1] += 5;
+        Value{number: value.number + values[1]};
+    };
+    testing.expect_eq(5, *field);
+    testing.expect_eq(8, *element);
+    testing.expect_eq(13, recovered.number);
+}
+
+test "a closure keeps its own captured value inside a lexical catch" {
+    var value: i32 = 1;
+    snapshot := (): i32 -> value;
+    _ := maybe_fail(true) catch _ => {
+        value = 2;
+        testing.expect_eq(1, snapshot());
+        Value{number: 0};
+    };
+    testing.expect_eq(2, value);
+    testing.expect_eq(1, snapshot());
+}
+
+test "catch break selects the nearest of two enclosing loops" {
+    var outer: i32 = 0;
+    var inner: i32 = 0;
+    while outer < 2 {
+        outer += 1;
+        while true {
+            _ := maybe_fail(true) catch _ => { inner += 1; break; };
+            testing.expect(false);
+        }
+    }
+    testing.expect_eq(2, outer);
+    testing.expect_eq(2, inner);
+}
+
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3

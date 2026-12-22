@@ -7,7 +7,7 @@
 
 namespace ryo::compiler {
 
-// Analysis edges include handler completion from the matching HandleBegin.
+// Analysis edges include handler completion and local catch clause entry.
 // Terminator edges remain the ordinary execution paths, including the path
 // supplying a HandleEnd's normal-result operand.
 class MirControlFlow {
@@ -19,6 +19,52 @@ public:
     std::unordered_map<BlockId, std::vector<BlockId>> successors;
     std::unordered_map<BlockId, std::unordered_set<BlockId>> dominators;
     std::unordered_set<BlockId> reachable;
+};
+
+// Both MIR construction and error lowering use the same cleanup protocol.
+// Callers own instruction allocation, dynamic dispatch, and panic propagation.
+struct MirCleanupLowering {
+    template<class Builder, class Action, class Panic>
+    static void emit(Builder &builder, const MirCleanup &cleanup, TypeId boolean, SourceSpan span,
+        bool unwinding, Action &&action, Panic &&panic)
+    {
+        if (builder.cleanup_block().terminator)
+            return;
+        const auto pending = builder.cleanup_instruction(
+            { .opcode = unwinding ? MirOpcode::CleanupTest : MirOpcode::Read,
+                .type = boolean,
+                .slots = { cleanup.pending } },
+            true);
+        const auto run = builder.new_block();
+        const auto next = builder.new_block();
+        auto yes = builder.edge(run);
+        yes.kind = MirEdgeKind::True;
+        auto no = builder.edge(next);
+        no.kind = MirEdgeKind::False;
+        builder.cleanup_block().terminator = MirTerminator { MirTerminatorKind::ConditionalBranch,
+            { pending }, { yes, no }, span };
+        builder.current_ = run;
+
+        builder.cleanup_instruction(
+            { .opcode = MirOpcode::CleanupEnter, .type = boolean, .slots = { cleanup.pending } },
+            false);
+        const auto value = builder.cleanup_instruction(
+            { .opcode = MirOpcode::Constant, .type = boolean, .text = "false" }, true);
+        builder.cleanup_instruction({ .opcode = MirOpcode::Initialize,
+                                        .destination = cleanup.pending,
+                                        .type = boolean,
+                                        .operands = { value } },
+            false);
+
+        if (cleanup.panic)
+            panic();
+        else
+            action();
+        if (!builder.cleanup_block().terminator)
+            builder.cleanup_block().terminator
+                = MirTerminator { MirTerminatorKind::Branch, { }, { builder.edge(next) }, span };
+        builder.current_ = next;
+    }
 };
 
 } // namespace ryo::compiler

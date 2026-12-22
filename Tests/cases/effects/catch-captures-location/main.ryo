@@ -20,7 +20,7 @@ func recover(fail: bool) i32 {
     };
 }
 
-test "catch dispatch captures an outer location" {
+test "catch reads and writes an enclosing location" {
     testing.expect_eq(1, recover(false));
     testing.expect_eq(42, recover(true));
 }

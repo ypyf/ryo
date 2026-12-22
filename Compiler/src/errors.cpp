@@ -1,3 +1,4 @@
+#include <ryo/compiler/control_flow.hpp>
 #include <ryo/compiler/ir.hpp>
 
 #include <algorithm>
@@ -43,7 +44,28 @@ private:
     std::vector<ErrorOperation> operations_;
     std::map<TypeId, TypeId> result_types_;
     std::set<FunctionId> wrapped_;
-    std::map<FunctionId, std::vector<TypeId>> capture_types_;
+    void clear_lowering_state()
+    {
+        for (auto &function : program_.functions) {
+            std::set<NodeId> catches;
+            for (const auto &block : function.blocks)
+                for (const auto &instruction : block.instructions)
+                    if (instruction.opcode == MirOpcode::Catch)
+                        catches.insert(*instruction.handler_scope);
+            for (auto &block : function.blocks) {
+                std::erase_if(block.instructions,
+                    [](const auto &instruction) { return instruction.opcode == MirOpcode::Catch; });
+                for (auto &instruction : block.instructions)
+                    std::erase_if(instruction.handler_scopes,
+                        [&](auto scope) { return catches.contains(scope); });
+            }
+            for (auto &cleanup : function.cleanups) {
+                cleanup.action.reset();
+                std::erase_if(
+                    cleanup.handler_scopes, [&](auto scope) { return catches.contains(scope); });
+            }
+        }
+    }
 
     [[nodiscard]] bool is_error(TypeId type) const
     {
@@ -57,8 +79,7 @@ private:
             && is_error(*instruction.effect_type);
     }
 
-    [[nodiscard]] static bool matches(const ErrorOperation &operation,
-        const HandlerBinding &binding, const HandlerBinding::Operation &handler);
+    [[nodiscard]] static bool matches(const ErrorOperation &operation, const ErrorPattern &pattern);
 
     TypeId tuple(const std::vector<TypeId> &elements)
     {
@@ -108,11 +129,6 @@ private:
         });
     }
 
-    [[nodiscard]] const MirFunction &function(FunctionId id) const
-    {
-        return *std::ranges::find(program_.functions, id, &MirFunction::id);
-    }
-
     class FunctionLowering;
 };
 
@@ -150,6 +166,8 @@ public:
     void run();
 
 private:
+    friend struct ryo::compiler::MirCleanupLowering;
+
     ErrorLowering &owner_;
     MirFunction &function_;
     BlockId next_block_ = 0;
@@ -166,7 +184,6 @@ private:
     struct Region {
         enum class Kind { Catch, Effect } kind = Kind::Catch;
         MirInstruction begin;
-        std::vector<SlotId> providers;
         SlotId result = 0;
         BlockId join = 0;
     };
@@ -254,6 +271,16 @@ private:
         return emit(std::move(instruction));
     }
 
+    MirBlock &cleanup_block() { return block(current_); }
+
+    ValueId cleanup_instruction(MirInstruction instruction, bool has_result)
+    {
+        const auto value = emit(std::move(instruction));
+        if (!has_result)
+            block(current_).instructions.back().result.reset();
+        return value;
+    }
+
     void store(SlotId slot, ValueId value)
     {
         MirInstruction instruction;
@@ -296,10 +323,12 @@ private:
         return edge;
     }
 
-    void branch(BlockId target)
+    void branch(BlockId target, std::vector<ValueId> arguments = { })
     {
+        auto successor = edge(target);
+        successor.arguments = std::move(arguments);
         block(current_).terminator
-            = MirTerminator { MirTerminatorKind::Branch, { }, { edge(target) }, span_ };
+            = MirTerminator { MirTerminatorKind::Branch, { }, { std::move(successor) }, span_ };
     }
 
     ValueId payload(SlotId source, TypeId type, DeclarationId variant,
@@ -400,16 +429,14 @@ private:
     void prepare_regions();
 };
 
-bool ErrorLowering::matches(const ErrorOperation &operation, const HandlerBinding &binding,
-    const HandlerBinding::Operation &handler)
+bool ErrorLowering::matches(const ErrorOperation &operation, const ErrorPattern &pattern)
 {
-    return operation.effect == binding.effect_type && operation.name == handler.name
-        && operation.arguments == handler.operation_arguments;
+    return operation.effect == pattern.effect_type && operation.name == pattern.operation
+        && (!pattern.arguments || operation.arguments == *pattern.arguments);
 }
 
 void ErrorLowering::run()
 {
-    std::set<FunctionId> error_handlers;
     for (const auto &function : program_.functions) {
         std::map<ValueId, TypeId> values;
         for (const auto &block : function.blocks) {
@@ -436,17 +463,11 @@ void ErrorLowering::run()
                         operations_.push_back(std::move(operation));
                     }
                 }
-                for (const auto &binding : instruction.handler_bindings)
-                    if (is_error(binding.effect_type))
-                        for (const auto &operation : binding.operations)
-                            error_handlers.insert(operation.function);
             }
         }
     }
     if (operations_.empty()) {
-        for (auto &function : program_.functions)
-            for (auto &cleanup : function.cleanups)
-                cleanup.action.reset();
+        clear_lowering_state();
         return;
     }
     for (const auto &type : program_.types.records) {
@@ -465,24 +486,14 @@ void ErrorLowering::run()
         variants.push_back({ operation.variant, operation.name, operation.payload, { } });
     }
     error_type_ = enumeration("error$payload", std::move(variants));
-    // Catch captures become ordinary explicit parameters. They no longer need
-    // either an invocation object or a continuation environment.
     for (auto &function : program_.functions) {
-        if (error_handlers.contains(function.id)) {
-            for (const auto capture : function.captures) {
-                capture_types_[function.id].push_back(function.slots[capture].type);
-                function.parameter_slots.push_back(capture);
-            }
-            function.captures.clear();
-            function.closure = false;
-            function.role = FunctionRole::Ordinary;
-        }
         if (function.external_symbol)
             continue;
         for (const auto &block : function.blocks) {
             for (const auto &instruction : block.instructions) {
                 if (raises(instruction) || instruction.opcode == MirOpcode::Resume
-                    || instruction.opcode == MirOpcode::HandleBegin)
+                    || instruction.opcode == MirOpcode::HandleBegin
+                    || instruction.opcode == MirOpcode::Catch)
                     wrapped_.insert(function.id);
                 if (instruction.opcode == MirOpcode::FunctionAddress && instruction.callee
                     && program_.types.records[program_.types.resolve_alias(instruction.type)].kind
@@ -525,29 +536,22 @@ void ErrorLowering::run()
     for (auto &function : program_.functions)
         if (!function.external_symbol && wrapped_.contains(function.id))
             FunctionLowering(*this, function).run();
-    for (auto &function : program_.functions)
-        for (auto &cleanup : function.cleanups)
-            cleanup.action.reset();
+    clear_lowering_state();
 }
 
 void ErrorLowering::FunctionLowering::prepare_regions()
 {
     for (const auto &block : function_.blocks) {
         for (const auto &instruction : block.instructions) {
-            if (instruction.opcode != MirOpcode::HandleBegin)
+            if (instruction.opcode != MirOpcode::HandleBegin
+                && instruction.opcode != MirOpcode::Catch)
                 continue;
             Region region;
             region.begin = instruction;
-            region.kind = !instruction.handler_bindings.empty()
-                    && owner_.is_error(instruction.handler_bindings.front().effect_type)
-                ? Region::Kind::Catch
-                : Region::Kind::Effect;
-            if (region.kind == Region::Kind::Catch)
-                for (const auto value : instruction.operands)
-                    region.providers.push_back(slot(values_.at(value)));
-            region.result
-                = slot(region.kind == Region::Kind::Catch ? instruction.type
-                                                          : owner_.result_type(instruction.type));
+            region.kind = instruction.opcode == MirOpcode::Catch ? Region::Kind::Catch
+                                                                 : Region::Kind::Effect;
+            if (region.kind == Region::Kind::Effect)
+                region.result = slot(owner_.result_type(instruction.type));
             regions_.emplace(*instruction.handler_scope, std::move(region));
         }
     }
@@ -573,9 +577,7 @@ void ErrorLowering::FunctionLowering::prepare_regions()
             block(id).instructions.resize(i);
             block(id).effect_completion_entry = false;
             if (!instruction.operands.empty()) {
-                const auto value = region.kind == Region::Kind::Catch
-                    ? instruction.operands.front()
-                    : success(instruction.type, instruction.operands.front());
+                const auto value = success(instruction.type, instruction.operands.front());
                 store(region.result, value);
             }
             branch(join);
@@ -585,18 +587,14 @@ void ErrorLowering::FunctionLowering::prepare_regions()
             load.operands.clear();
             load.slots = { region.result };
             load.handler_scope.reset();
-            if (region.kind == Region::Kind::Catch) {
-                block(join).instructions.insert(block(join).instructions.begin(), std::move(load));
-            } else {
-                load.id = next_instruction_++;
-                load.type = owner_.result_type(instruction.type);
-                load.result = next_value_++;
-                values_[*load.result] = load.type;
-                auto end = instruction;
-                end.operands = { *load.result };
-                block(join).instructions.insert(block(join).instructions.begin(), std::move(end));
-                block(join).instructions.insert(block(join).instructions.begin(), std::move(load));
-            }
+            load.id = next_instruction_++;
+            load.type = owner_.result_type(instruction.type);
+            load.result = next_value_++;
+            values_[*load.result] = load.type;
+            auto end = instruction;
+            end.operands = { *load.result };
+            block(join).instructions.insert(block(join).instructions.begin(), std::move(end));
+            block(join).instructions.insert(block(join).instructions.begin(), std::move(load));
             break;
         }
     }
@@ -608,51 +606,30 @@ void ErrorLowering::FunctionLowering::cleanup(const std::optional<NodeId> &targe
         if (target
             && std::ranges::find(cleanup.handler_scopes, *target) == cleanup.handler_scopes.end())
             continue;
-        const auto pending = read(cleanup.pending);
-        const auto run = new_block();
-        const auto next = new_block();
-        auto yes = edge(run);
-        yes.kind = MirEdgeKind::True;
-        auto no = edge(next);
-        no.kind = MirEdgeKind::False;
-        block(current_).terminator = MirTerminator { MirTerminatorKind::ConditionalBranch,
-            { pending }, { yes, no }, span_ };
-        current_ = run;
-        auto enter = MirInstruction { };
-        enter.opcode = MirOpcode::CleanupEnter;
-        enter.type = owner_.bool_type_;
-        enter.slots = { cleanup.pending };
-        emit(std::move(enter));
-        block(current_).instructions.back().result.reset();
-        MirInstruction cleared;
-        cleared.opcode = MirOpcode::Constant;
-        cleared.type = owner_.bool_type_;
-        cleared.text = "false";
-        store(cleanup.pending, emit(std::move(cleared)));
-        if (cleanup.panic) {
-            block(current_).terminator
-                = MirTerminator { MirTerminatorKind::Abort, { }, { }, span_ };
-        } else {
-            auto deferred = cleanup_actions_.at(cleanup.pending);
-            deferred.result.reset();
-            deferred.handler_scopes = cleanup.handler_scopes;
-            deferred.operands.clear();
-            for (const auto argument : cleanup.arguments)
-                deferred.operands.push_back(read(argument));
-            if (owner_.raises(deferred)) {
-                store(error_slot_, error(deferred));
-                branch(route(owner_.operation(deferred), deferred.handler_scopes));
-            } else if (deferred.opcode == MirOpcode::Call
-                || deferred.opcode == MirOpcode::IndirectCall) {
-                call(std::move(deferred));
-                branch(next);
-            } else {
-                deferred.id = next_instruction_++;
-                block(current_).instructions.push_back(std::move(deferred));
-                branch(next);
-            }
-        }
-        current_ = next;
+        MirCleanupLowering::emit(
+            *this, cleanup, owner_.bool_type_, span_, false,
+            [&] {
+                auto deferred = cleanup_actions_.at(cleanup.pending);
+                deferred.result.reset();
+                deferred.handler_scopes = cleanup.handler_scopes;
+                deferred.operands.clear();
+                for (const auto argument : cleanup.arguments)
+                    deferred.operands.push_back(read(argument));
+                if (owner_.raises(deferred)) {
+                    store(error_slot_, error(deferred));
+                    branch(route(owner_.operation(deferred), deferred.handler_scopes));
+                } else if (deferred.opcode == MirOpcode::Call
+                    || deferred.opcode == MirOpcode::IndirectCall) {
+                    call(std::move(deferred));
+                } else {
+                    deferred.id = next_instruction_++;
+                    block(current_).instructions.push_back(std::move(deferred));
+                }
+            },
+            [&] {
+                block(current_).terminator
+                    = MirTerminator { MirTerminatorKind::Abort, { }, { }, span_ };
+            });
     }
 }
 
@@ -669,45 +646,41 @@ void ErrorLowering::FunctionLowering::dispatch(
             branch(region.join);
             return;
         }
-        for (const auto &binding : region.begin.handler_bindings) {
-            for (const auto &handler : binding.operations) {
-                if (!ErrorLowering::matches(operation, binding, handler))
-                    continue;
-                cleanup(scopes[i]);
+        for (const auto &clause : region.begin.catch_clauses) {
+            if (!ErrorLowering::matches(operation, clause.pattern))
+                continue;
+            cleanup(scopes[i]);
+            std::vector<ValueId> parameters;
+            if (!block(clause.target).parameters.empty()
+                || function_.role == FunctionRole::TestEntry) {
                 const auto arguments = slot(operation.payload);
                 store(arguments, payload(error_slot_, operation.payload, operation.variant));
-                MirInstruction invoke;
-                invoke.opcode = MirOpcode::Call;
-                invoke.callee = handler.function;
-                const auto &callee = owner_.function(handler.function);
-                invoke.type = callee.logical_return_type.value_or(callee.return_type);
-                invoke.result = next_value_++;
-                invoke.source_location = region.begin.source_location;
-                invoke.handler_scopes.assign(
-                    scopes.begin(), scopes.begin() + static_cast<std::ptrdiff_t>(i));
-                const auto receiver_slot = region.providers.at(handler.entry);
-                invoke.operands.push_back(read(receiver_slot));
-                for (std::size_t j = 0; j < operation.parameters.size(); ++j)
-                    invoke.operands.push_back(read(project(arguments, operation.parameters[j],
-                        LocationProjection::Kind::TupleElement, static_cast<DeclarationId>(j))));
-                const auto &captures = owner_.capture_types_[handler.function];
-                for (std::size_t j = 0; j < captures.size(); ++j)
-                    invoke.operands.push_back(read(project(receiver_slot, captures[j],
-                        LocationProjection::Kind::TupleElement, static_cast<DeclarationId>(j))));
-                if (owner_.program_.test_mode) {
-                    const auto location = slot(owner_.location_type_);
-                    store(location,
-                        read(project(arguments, owner_.location_type_,
+                if (!block(clause.target).parameters.empty())
+                    for (std::size_t index = 0; index < operation.parameters.size(); ++index)
+                        parameters.push_back(read(project(arguments, operation.parameters[index],
                             LocationProjection::Kind::TupleElement,
-                            static_cast<DeclarationId>(operation.parameters.size()))));
-                    invoke.slots = { location };
+                            static_cast<DeclarationId>(index))));
+                if (function_.role == FunctionRole::TestEntry) {
+                    const auto print = [&](ValueId value) {
+                        emit({ .opcode = MirOpcode::Print,
+                            .type = owner_.tuple({ }),
+                            .operands = { value },
+                            .print_type = owner_.location_type_ });
+                    };
+                    const auto text = [&](std::string value) {
+                        return emit({ .opcode = MirOpcode::Constant,
+                            .type = owner_.location_type_,
+                            .text = std::move(value) });
+                    };
+                    print(text("FAIL " + function_.test_origin->display_name + "\n  at "));
+                    print(read(project(arguments, owner_.location_type_,
+                        LocationProjection::Kind::TupleElement,
+                        static_cast<DeclarationId>(operation.parameters.size()))));
+                    print(text("\n"));
                 }
-                const auto returned = *invoke.result;
-                call(std::move(invoke));
-                store(region.result, returned);
-                branch(region.join);
-                return;
             }
+            branch(clause.target, std::move(parameters));
+            return;
         }
     }
     cleanup(std::nullopt);
@@ -747,10 +720,8 @@ BlockId ErrorLowering::FunctionLowering::route(std::vector<NodeId> scopes)
         const auto handled = std::ranges::any_of(scopes, [&](auto scope) {
             return regions_.at(scope).kind == Region::Kind::Effect
                 || std::ranges::any_of(
-                    regions_.at(scope).begin.handler_bindings, [&](const auto &binding) {
-                        return std::ranges::any_of(binding.operations, [&](const auto &handler) {
-                            return ErrorLowering::matches(operation, binding, handler);
-                        });
+                    regions_.at(scope).begin.catch_clauses, [&](const auto &clause) {
+                        return ErrorLowering::matches(operation, clause.pattern);
                     });
         });
         if (!handled && unhandled) {
@@ -822,12 +793,8 @@ void ErrorLowering::FunctionLowering::run()
                     instruction.effect_operation.reset();
                     block(current_).instructions.push_back(std::move(instruction));
                 }
-            } else if (instruction.opcode == MirOpcode::HandleBegin && instruction.handler_scope
-                && regions_.contains(*instruction.handler_scope)
-                && regions_.at(*instruction.handler_scope).kind == Region::Kind::Catch) {
-                const auto &region = regions_.at(*instruction.handler_scope);
-                for (std::size_t i = 0; i < instruction.operands.size(); ++i)
-                    store(region.providers[i], instruction.operands[i]);
+            } else if (instruction.opcode == MirOpcode::Catch) {
+                block(current_).instructions.push_back(std::move(instruction));
             } else if (instruction.opcode == MirOpcode::Call
                 || instruction.opcode == MirOpcode::IndirectCall) {
                 call(std::move(instruction));
@@ -869,10 +836,6 @@ void ErrorLowering::FunctionLowering::run()
         }
         block(current_).terminator = std::move(terminator);
     }
-    for (auto &cleanup : function_.cleanups)
-        std::erase_if(cleanup.handler_scopes, [&](auto scope) {
-            return regions_.contains(scope) && regions_.at(scope).kind == Region::Kind::Catch;
-        });
     // SSA consumers are emitted after their dominators. Error successors and
     // normal successors are created together, then placed in reverse postorder.
     std::set<BlockId> visited;

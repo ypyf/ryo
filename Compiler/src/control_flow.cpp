@@ -28,6 +28,9 @@ MirControlFlow::MirControlFlow(const MirFunction &function)
         if (block.terminator)
             for (const auto &successor : block.terminator->successors)
                 edge(block.id, successor.target);
+        for (const auto &instruction : block.instructions)
+            for (const auto &clause : instruction.catch_clauses)
+                edge(block.id, clause.target);
         if (function.unwind_entry)
             for (const auto &instruction : block.instructions)
                 if (instruction.opcode == MirOpcode::Call

@@ -56,7 +56,10 @@ func main() {
         Point{x: 5, y: 6},
     };
 
-    file := io.File.open("output.txt", io.FileMode.Write) catch _ => panic();
+    file := io.File.open("output.txt", io.FileMode.Write) catch _ => {
+        fmt.print("File open failed.\n");
+        return;
+    };
     defer file.close();
 
     values.iterate()

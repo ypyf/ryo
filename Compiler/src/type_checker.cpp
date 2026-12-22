@@ -369,6 +369,7 @@ HIRTypeTable TypeChecker::checked_types(SourceBindings &symbols)
         ids(facts.global_types | values);
         ids(facts.constant_binding_types | values);
         ids(facts.expression_types | values);
+        ids(facts.block_types | values);
         ids(facts.implicit_conversions | values);
         ids(facts.implicit_conversion_sources | values);
         ids(facts.resolved_pattern_payloads | values);
@@ -428,12 +429,6 @@ HIRTypeTable TypeChecker::checked_types(SourceBindings &symbols)
                 binding.effect_type = type(binding.effect_type);
                 arguments(binding.operation_arguments);
             }
-            if (scope->context) {
-                ids(scope->context->capture_types);
-                parameters(scope->context->generic_parameters);
-                constraints(scope->context->constraints);
-                scope->context->result = type(scope->context->result);
-            }
             if (scope->wildcard_body)
                 self(*scope->wildcard_body, self);
         }
@@ -454,10 +449,7 @@ HIRTypeTable TypeChecker::checked_types(SourceBindings &symbols)
         expressions(dispatch.body, expressions);
     }
     for (auto &dispatch : catch_dispatches_) {
-        dispatch.effect_type = type(dispatch.effect_type);
-        arguments(dispatch.operation_arguments);
         ids(dispatch.parameter_types);
-        parameters(dispatch.operation_generic_parameters);
         if (dispatch.body)
             expressions(*dispatch.body, expressions);
     }
@@ -5842,7 +5834,7 @@ void TypeChecker::check_return(const Stmt &statement)
         return;
     }
     const auto expected = handler_result_type_.value_or(function_result_type(*current_function_));
-    const auto bound_expected = bool(current_function_->owner_target())
+    const auto bound_expected = current_function_->owner_target()
         ? bind_self(expected, type_of(*current_function_->owner_target()))
         : expected;
     if (!statement.expression) {
@@ -8065,8 +8057,10 @@ std::optional<HIRType> TypeChecker::check_expression(
     return result;
 }
 
-void TypeChecker::check_handler_body(const std::vector<StmtPtr> &body, const HIRType *result_type)
+std::optional<HIRType> TypeChecker::check_handler_body(
+    const std::vector<StmtPtr> &body, const HIRType *result_type)
 {
+    const auto checkpoint = diagnostics_.checkpoint();
     const auto previous_depth = std::exchange(expression_depth_, 0);
     auto previous_types = std::move(solved_expression_types_);
     auto previous_calls = std::move(solved_call_arguments_);
@@ -8083,6 +8077,18 @@ void TypeChecker::check_handler_body(const std::vector<StmtPtr> &body, const HIR
     solved_expression_types_ = std::move(previous_types);
     solved_call_arguments_ = std::move(previous_calls);
     solved_method_arguments_ = std::move(previous_methods);
+    if (diagnostics_.changed_since(checkpoint))
+        return std::nullopt;
+    auto result = block_can_fall_through(body) ? unit_type() : never_type();
+    if (result.kind != HIRType::Kind::Never && !body.empty()
+        && body.back()->kind == Stmt::Kind::Expression) {
+        const auto found = facts_.expression_types.find(body.back()->expression.get());
+        if (found == facts_.expression_types.end())
+            return std::nullopt;
+        result = type_table_.records[found->second];
+    }
+    facts_.block_types.insert_or_assign(&body, type_table_.intern(result));
+    return result;
 }
 
 std::tuple<CheckedEffectDispatch, std::vector<HIRType>, bool> TypeChecker::check_control(
@@ -8197,20 +8203,14 @@ std::tuple<CheckedEffectDispatch, std::vector<HIRType>, bool> TypeChecker::check
     loop_depth_ = 0;
     disabled_handlers_.emplace_back(
         selection.owner->checked.get(), type_table_.intern(selection.effect));
-    check_handler_body(function.body, result_type);
-    if (block_can_fall_through(function.body)) {
-        auto body_result = unit_type();
-        if (!function.body.empty() && function.body.back()->kind == Stmt::Kind::Expression) {
-            const auto type = facts_.expression_types.find(function.body.back()->expression.get());
-            if (type != facts_.expression_types.end())
-                body_result = type_table_.records[type->second];
-            else
-                handler_result_undetermined_ = true;
-        }
-        if (result_type && !same_or_deferred_type(body_result, *result_type))
+    const auto body_result = check_handler_body(function.body, result_type);
+    if (!body_result)
+        handler_result_undetermined_ = true;
+    else if (body_result->kind != HIRType::Kind::Never) {
+        if (result_type && !same_or_deferred_type(*body_result, *result_type))
             report_type_mismatch(
-                current_file_, "control result", *result_type, body_result, function.span);
-        handler_result_candidates_.push_back(body_result);
+                current_file_, "control result", *result_type, *body_result, function.span);
+        handler_result_candidates_.push_back(*body_result);
     }
     auto candidates = std::move(handler_result_candidates_);
     const bool undetermined = handler_result_undetermined_;
@@ -8303,19 +8303,7 @@ std::optional<HIRType> TypeChecker::infer_handle(const Expr &expression, const H
                 expression.children.front()->span);
     } else {
         scopes_.emplace_back();
-        check_handler_body(expression.body, expected);
-        const bool body_completes = block_can_fall_through(expression.body);
-        std::optional<HIRType> body_result;
-        if (body_completes) {
-            body_result = unit_type();
-            if (!expression.body.empty()
-                && expression.body.back()->kind == Stmt::Kind::Expression) {
-                const auto found
-                    = facts_.expression_types.find(expression.body.back()->expression.get());
-                if (found != facts_.expression_types.end())
-                    body_result = type_table_.records[found->second];
-            }
-        }
+        const auto body_result = check_handler_body(expression.body, expected);
         if (expected != nullptr) {
             result = *expected;
             if (body_result.has_value() && body_result->kind != HIRType::Kind::Never
@@ -8458,49 +8446,19 @@ std::optional<HIRType> TypeChecker::infer_catch(const Expr &expression, const HI
         return arguments;
     };
 
-    using CatchCapture = CatchCaptureScope::Capture;
-    using CatchClauseResult = std::pair<std::optional<HIRType>, std::vector<CatchCapture>>;
     const auto infer_clause_body
-        = [&](const CatchClause &clause, const HIRType *expected_result) -> CatchClauseResult {
-        if (!clause.body) {
-            if (!clause.value)
-                return { std::nullopt, { } };
-            active_catch_captures_.push_back({ scopes_.size(), { } });
-            scopes_.emplace_back();
-            const auto result = infer_expression(
-                *clause.value, expected_result, ExpectedTypeDiagnosticOwner::Caller);
-            scopes_.pop_back();
-            auto captures = std::move(active_catch_captures_.back().captures);
-            active_catch_captures_.pop_back();
-            return { result, std::move(captures) };
-        }
-
-        active_catch_captures_.push_back({ scopes_.size(), { } });
+        = [&](const CatchClause &clause, const HIRType *expected_result) -> std::optional<HIRType> {
         scopes_.emplace_back();
-        const auto checkpoint = diagnostics_.checkpoint();
-        check_handler_body(*clause.body, expected_result);
-        if (diagnostics_.changed_since(checkpoint)) {
+        if (!clause.body) {
+            const auto result = clause.value ? infer_expression(*clause.value, expected_result,
+                                                   ExpectedTypeDiagnosticOwner::Caller)
+                                             : std::nullopt;
             scopes_.pop_back();
-            auto captures = std::move(active_catch_captures_.back().captures);
-            active_catch_captures_.pop_back();
-            return { std::nullopt, std::move(captures) };
+            return result;
         }
-        std::optional<HIRType> result;
-        if (block_can_fall_through(*clause.body)) {
-            result = unit_type();
-            if (!clause.body->empty() && clause.body->back()->kind == Stmt::Kind::Expression) {
-                const auto found
-                    = facts_.expression_types.find(clause.body->back()->expression.get());
-                if (found != facts_.expression_types.end())
-                    result = type_table_.records[found->second];
-            }
-        } else {
-            result = never_type();
-        }
+        const auto result = check_handler_body(*clause.body, expected_result);
         scopes_.pop_back();
-        auto captures = std::move(active_catch_captures_.back().captures);
-        active_catch_captures_.pop_back();
-        return { result, std::move(captures) };
+        return result;
     };
 
     std::vector<PendingClause> pending;
@@ -8514,33 +8472,9 @@ std::optional<HIRType> TypeChecker::infer_catch(const Expr &expression, const HI
     auto &checked_scope = facts_.catch_scopes[&expression];
     if (!checked_scope)
         checked_scope = std::make_shared<CheckedCatchScope>();
-    if (!checked_scope->context)
-        checked_scope->context = std::make_shared<CheckedCatchContext>();
     checked_scope->bindings.clear();
     checked_scope->wildcard_clause = nullptr;
-    checked_scope->context->captures.clear();
-    checked_scope->context->capture_types.clear();
-    checked_scope->context->capture_read_only.clear();
-    const auto merge_captures = [&](const auto &captures) {
-        for (const auto &capture : captures) {
-            const auto found = std::ranges::find(checked_scope->context->captures, capture.name);
-            if (found != checked_scope->context->captures.end())
-                continue;
-            checked_scope->context->captures.push_back(capture.name);
-            checked_scope->context->capture_types.push_back(capture.type);
-            checked_scope->context->capture_read_only.push_back(capture.read_only);
-        }
-    };
     checked_scope->wildcard_body.reset();
-    checked_scope->context->generic_parameters = active_generic_parameters_;
-    checked_scope->context->file_index = current_file_;
-    checked_scope->context->failure_origin.reset();
-    if (current_function_ && current_function_->role == FunctionRole::TestEntry)
-        checked_scope->context->failure_origin = current_function_->test_origin;
-    if (current_function_) {
-        if (const auto found = constraints_.find(current_function_); found != constraints_.end())
-            checked_scope->context->constraints = found->second;
-    }
     scope->checked_catch = checked_scope;
     scope->parameters = active_generic_parameters_;
 
@@ -8604,7 +8538,7 @@ std::optional<HIRType> TypeChecker::infer_catch(const Expr &expression, const HI
         effect_type.arguments = effect_arguments;
 
         const auto &operation_ids = symbols_.parameters.at(operation);
-        auto operation_arguments = resolve_arguments(callee.generic_arguments);
+        auto operation_arguments = resolve_arguments(callee_syntax.generic_arguments);
         check_generic_arguments(operation_ids, operation_arguments, clause.span);
         if (operation_arguments.size() != operation_ids.size())
             continue;
@@ -8690,19 +8624,6 @@ std::optional<HIRType> TypeChecker::infer_catch(const Expr &expression, const HI
                     entry.effect = effect_type;
                     entry.declaration = declaration;
                     entry.operation = &operation;
-                    for (const auto &parameter : operation.parameters) {
-                        entry.parameter_names.emplace_back();
-                        entry.parameter_types.push_back(
-                            type_table_.intern(TypeSubstitution(type_table_,
-                                [&] {
-                                    GenericBindings operation_bindings;
-                                    const auto &ids = symbols_.parameters.at(declaration);
-                                    for (std::size_t i = 0; i < ids.size(); ++i)
-                                        operation_bindings.bind(ids[i], effect_type.arguments[i]);
-                                    return operation_bindings;
-                                }())
-                                    .apply(type_of(parameter.type))));
-                    }
                     pending.push_back(std::move(entry));
                     scope->caught_operations.insert(key);
                 }
@@ -8726,8 +8647,7 @@ std::optional<HIRType> TypeChecker::infer_catch(const Expr &expression, const HI
         checked_scope->wildcard_clause = wildcard_clause->get();
         const auto clause_result
             = infer_clause_body(**wildcard_clause, result ? &*result : nullptr);
-        merge_captures(clause_result.second);
-        const auto &actual = clause_result.first;
+        const auto &actual = clause_result;
         if (actual && !result)
             result = *actual;
         else if (actual && result && actual->kind != HIRType::Kind::Never
@@ -8736,8 +8656,6 @@ std::optional<HIRType> TypeChecker::infer_catch(const Expr &expression, const HI
                 current_file_, "catch wildcard result", *result, *actual, (*wildcard_clause)->span);
         checked_scope->wildcard_body = std::make_shared<CheckedExpressions>(facts_);
     }
-    if (result)
-        checked_scope->context->result = type_table_.intern(*result);
 
     for (auto &entry : pending) {
         const bool wildcard = entry.syntax == checked_scope->wildcard_clause;
@@ -8754,8 +8672,7 @@ std::optional<HIRType> TypeChecker::infer_catch(const Expr &expression, const HI
             }
             const auto clause_result
                 = infer_clause_body(*entry.syntax, result ? &*result : nullptr);
-            merge_captures(clause_result.second);
-            const auto &actual = clause_result.first;
+            const auto &actual = clause_result;
             if (actual && !result)
                 result = *actual;
             else if (actual && result && actual->kind != HIRType::Kind::Never
@@ -8764,14 +8681,8 @@ std::optional<HIRType> TypeChecker::infer_catch(const Expr &expression, const HI
                     current_file_, "catch clause result", *result, *actual, entry.syntax->span);
             scopes_.pop_back();
         }
-        if (result)
-            checked_scope->context->result = type_table_.intern(*result);
 
         CheckedCatchDispatch dispatch;
-        dispatch.context = checked_scope->context;
-        dispatch.effect_type = type_table_.intern(entry.effect);
-        dispatch.operation = entry.operation->name;
-        dispatch.operation_arguments = entry.operation_arguments;
         dispatch.parameter_names = entry.parameter_names;
         dispatch.parameter_types = entry.parameter_types;
         dispatch.clause = entry.syntax;
@@ -8792,7 +8703,6 @@ std::optional<HIRType> TypeChecker::infer_catch(const Expr &expression, const HI
     if (!result)
         return std::nullopt;
     scope->result = *result;
-    checked_scope->context->result = type_table_.intern(*result);
     if (expected && !same_or_deferred_type(*result, *expected))
         report_type_mismatch(
             current_file_, "catch expression", *expected, *result, expression.span);
@@ -9060,14 +8970,6 @@ std::optional<HIRType> TypeChecker::infer_name(const std::string &name, const HI
                     auto &captures = facts_.closures[literal].captures;
                     if (!std::ranges::contains(captures, name))
                         captures.push_back(name);
-                }
-                for (auto &capture_scope : active_catch_captures_) {
-                    if (scope_depth >= capture_scope.depth
-                        || std::ranges::any_of(capture_scope.captures,
-                            [&](const auto &capture) { return capture.name == name; }))
-                        continue;
-                    capture_scope.captures.push_back(
-                        { name, *found->second.type, found->second.read_only });
                 }
                 return type_table_.records[*found->second.type];
             }
@@ -11059,47 +10961,14 @@ void TypeChecker::add_catch_dispatch(
     if (scope.caught_operations.contains(key))
         return;
 
-    const auto *declaration = symbols_.effect_sources.at(effect_type.effect_declaration);
-    const auto &function_parameters = symbols_.parameters.at(declaration);
-    GenericBindings effect_bindings;
-    for (std::size_t i = 0; i < function_parameters.size(); ++i)
-        effect_bindings.bind(function_parameters[i], effect_type.arguments[i]);
-    TypeSubstitution substitution(type_table_, std::move(effect_bindings));
-
     CheckedCatchDispatch dispatch;
-    dispatch.context = checked->context;
-    dispatch.effect_type = effect_id;
-    dispatch.operation = operation.name;
     dispatch.clause = checked->wildcard_clause;
     dispatch.body = checked->wildcard_body;
 
-    for (const auto parameter : symbols_.parameters.at(&operation)) {
-        const auto generic = symbols_.generic_parameters.at(parameter);
-        if (generic.kind == GenericParameter::Kind::Type) {
-            HIRType type;
-            type.parameter = generic.symbol;
-            dispatch.operation_arguments.emplace_back(type_table_.intern(std::move(type)));
-        } else {
-            auto value = ConstantExpression::parameter_value(generic.symbol);
-            if (generic.kind == GenericParameter::Kind::String)
-                value.string_type = true;
-            else if (generic.constant_type)
-                value.integer_type = type_table_.integer_type(*generic.constant_type);
-            dispatch.operation_arguments.emplace_back(std::move(value));
-        }
-        dispatch.operation_generic_parameters.push_back(generic);
-    }
-
-    for (const auto &parameter : operation.parameters) {
-        dispatch.parameter_names.emplace_back();
-        dispatch.parameter_types.push_back(
-            type_table_.intern(substitution.apply(type_of(parameter.type))));
-    }
-
     const auto dispatch_id = catch_dispatches_.size();
     catch_dispatches_.push_back(std::move(dispatch));
-    checked->bindings.push_back({ effect_id, operation.name, dispatch_id,
-        catch_dispatches_.back().operation_arguments, HandlerBinding::Coverage::Effect });
+    checked->bindings.push_back(
+        { effect_id, operation.name, dispatch_id, { }, HandlerBinding::Coverage::Effect });
     scope.caught_operations.insert(key);
 }
 

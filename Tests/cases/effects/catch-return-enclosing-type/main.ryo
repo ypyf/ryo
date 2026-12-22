@@ -1,0 +1,13 @@
+type Fault error { fail(); }
+func fail() i32 uses {Fault} { Fault.fail(); }
+func main() {
+    invalid();
+}
+func invalid() i64 {
+    _ := fail() catch _ => { return true; };
+    return 0;
+}
+// RUN: build
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "return"

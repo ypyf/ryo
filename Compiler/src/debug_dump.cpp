@@ -90,6 +90,8 @@ const char *opcode_text(MirOpcode opcode)
         return "call";
     case MirOpcode::Perform:
         return "perform";
+    case MirOpcode::Catch:
+        return "catch";
     case MirOpcode::HandleBegin:
         return "handle-begin";
     case MirOpcode::HandleEnd:
@@ -205,6 +207,8 @@ const char *statement_kind_text(HIRStatementKind kind)
         return "Defer";
     case HIRStatementKind::Return:
         return "Return";
+    case HIRStatementKind::Complete:
+        return "Complete";
     }
     return "Unknown";
 }
@@ -340,6 +344,10 @@ std::string hir_pseudo_expression(const HIRProgram &program, NodeId id)
     }
     case HIRExpressionKind::Perform:
         return "perform " + expression.effect_operation.value_or("<missing>");
+    case HIRExpressionKind::Block:
+        return "<block>";
+    case HIRExpressionKind::Catch:
+        return "catch <body>";
     case HIRExpressionKind::Handle:
         return "handle <body>";
     case HIRExpressionKind::Resume:
@@ -418,6 +426,8 @@ void dump_hir_statements(std::ostringstream &out, const HIRProgram &program,
             out << "assign ";
         else if (statement.kind == HIRStatementKind::Return)
             out << "return ";
+        else if (statement.kind == HIRStatementKind::Complete)
+            out << "complete ";
         else if (statement.kind == HIRStatementKind::Break)
             out << "break";
         else if (statement.kind == HIRStatementKind::Continue)
@@ -437,6 +447,7 @@ void dump_hir_statements(std::ostringstream &out, const HIRProgram &program,
             if (statement.kind == HIRStatementKind::Local
                 || statement.kind == HIRStatementKind::Defer
                 || statement.kind == HIRStatementKind::Return
+                || statement.kind == HIRStatementKind::Complete
                 || statement.kind == HIRStatementKind::Expression) {
                 out << indent << "  " << hir_pseudo_expression(program, *statement.expression);
                 out << '\n';
@@ -660,6 +671,10 @@ std::string dump_mir(const MirProgram &program, MirDumpStage stage,
                 if (instruction.opcode == MirOpcode::Perform) {
                     if (instruction.static_handler.has_value())
                         out << " static-handler=#" << *instruction.static_handler;
+                }
+                for (const auto &clause : instruction.catch_clauses) {
+                    out << " " << program.types.display(clause.pattern.effect_type) << "."
+                        << clause.pattern.operation << " -> block#" << clause.target;
                 }
                 if (instruction.opcode == MirOpcode::HandleBegin) {
                     out << " handlers=" << instruction.handler_bindings.size();

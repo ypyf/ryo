@@ -221,13 +221,13 @@ private:
     StructType *diagnostic_metadata_type();
     Constant *source_metadata(const std::string &source);
     Value *diagnostic_metadata(const MirInstruction &instruction);
-    Function *test_report_function(const MirFunction &handler);
     void begin_diagnostic_output();
     void finish_diagnostic_output();
 
     void lower_instruction(const MirInstruction &instruction);
 
-    void add_phi_incoming(const MirFunction &function);
+    void add_phi_incoming(
+        const MirFunction &function, const std::unordered_map<BlockId, BasicBlock *> &predecessors);
 
     void lower_terminator(const MirTerminator &terminator);
 
@@ -279,7 +279,6 @@ private:
 
     std::unordered_map<std::uint64_t, Function *> print_functions_;
 
-    std::unordered_map<FunctionId, Function *> test_report_functions_;
     std::unordered_map<std::string, Constant *> source_metadata_;
     Value *caller_metadata_ = nullptr;
 

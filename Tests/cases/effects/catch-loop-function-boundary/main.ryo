@@ -1,0 +1,12 @@
+type Fault error { fail(); }
+func main() {
+    while true {
+        first := (): () -> { Fault.fail() catch _ => { break; }; };
+        second := (): () -> { Fault.fail() catch _ => { continue; }; };
+        break;
+    }
+}
+// RUN: build
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 2
+// STDERR-CONTAINS: "outside a loop"

@@ -50,7 +50,7 @@ test "explicit error results preserve aggregates and multiple arguments" {
     testing.expect_eq(42, number.values[0]);
 }
 
-test "catch captures preserve the complete tuple" {
+test "catch accesses all enclosing variables" {
     var first: i32 = 10;
     var second: i32 = 20;
     const label: []const u8 = "abc";

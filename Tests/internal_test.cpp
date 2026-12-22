@@ -1,4 +1,5 @@
 #include <ryo/compiler/big_int.hpp>
+#include <ryo/compiler/control_flow.hpp>
 #include <ryo/compiler/driver.hpp>
 #include <ryo/compiler/lexer.hpp>
 #include <ryo/compiler/parser.hpp>
@@ -28,6 +29,124 @@ std::string read_fixture(const char *name)
 }
 
 } // namespace
+
+TEST_CASE("catch clauses retain local storage and control flow in the enclosing function")
+{
+    using namespace ryo::compiler;
+    const std::string source = R"(
+        type Fault error { fail(value: i32); }
+        func fail() i32 uses {Fault} { Fault.fail(1); }
+        func main() {
+            var count: i32 = 0;
+            while count < 2 {
+                _ := fail() catch Fault.fail(code) => {
+                    count += code;
+                    if count == 1 { continue; }
+                    if count == 2 { break; }
+                    if count == 3 { return; }
+                    count;
+                };
+            }
+        }
+    )";
+    auto parsed = parse(Lexer::lex(source).tokens);
+    REQUIRE(parsed.source.has_value());
+    std::vector<SourceFile> files;
+    files.push_back(std::move(*parsed.source));
+    auto checked = TypeChecker { files }.check();
+    REQUIRE(checked.diagnostics.empty());
+    auto &hir = checked.hir_program;
+    const auto function_count = hir.functions.size();
+    for (const auto &function : hir.functions) {
+        CHECK_FALSE(function.closure);
+        CHECK(function.captures.empty());
+    }
+    const auto expression
+        = std::ranges::find(hir.expressions, HIRExpressionKind::Catch, &HIRExpression::kind);
+    REQUIRE(expression != hir.expressions.end());
+    REQUIRE(expression->catch_clauses.size() == 1);
+    REQUIRE(expression->catch_clauses.front().parameters.size() == 1);
+    const auto verified = verify_hir(hir);
+    REQUIRE(verified.valid());
+
+    SUBCASE("clause bodies must refer to valid local expressions")
+    {
+        expression->catch_clauses.front().body = static_cast<NodeId>(hir.expressions.size());
+        CHECK_FALSE(verify_hir(hir).valid());
+    }
+    SUBCASE("clause pattern parameters must be declared")
+    {
+        expression->catch_clauses.front().parameters.front().declaration
+            = static_cast<DeclarationId>(hir.declarations.size());
+        CHECK_FALSE(verify_hir(hir).valid());
+    }
+    SUBCASE("local catch targets are verified before error lowering")
+    {
+        auto mir = MirBuilder::lower(*verified.verified);
+        REQUIRE(MirVerifier::verify(mir).valid());
+        REQUIRE(mir.functions.size() == function_count);
+        bool found = false;
+        for (auto &function : mir.functions)
+            for (auto &block : function.blocks)
+                for (auto &instruction : block.instructions)
+                    if (instruction.opcode == MirOpcode::Catch) {
+                        REQUIRE(instruction.catch_clauses.size() == 1);
+                        instruction.catch_clauses.front().target
+                            = static_cast<BlockId>(function.blocks.size());
+                        found = true;
+                    }
+        REQUIRE(found);
+        CHECK_FALSE(MirVerifier::verify(mir).valid());
+    }
+    SUBCASE("error lowering resolves local dispatch without introducing callables")
+    {
+        auto mir = MirBuilder::lower(*verified.verified);
+        REQUIRE(collect_monomorphized_mir(mir).empty());
+        const auto monomorphized_count = mir.functions.size();
+        lower_mir_errors(mir);
+        CHECK(MirVerifier::verify(mir).valid());
+        REQUIRE(mir.functions.size() == monomorphized_count);
+        for (const auto &function : mir.functions)
+            for (const auto &block : function.blocks)
+                for (const auto &instruction : block.instructions) {
+                    CHECK(instruction.opcode != MirOpcode::Catch);
+                    CHECK(instruction.catch_clauses.empty());
+                }
+    }
+}
+
+TEST_CASE("error lowering removes local catch installations when no error is raised")
+{
+    using namespace ryo::compiler;
+    const std::string source = R"(
+        type Fault error { fail(); }
+        func quiet() uses {Fault} {}
+        func main() { quiet() catch _ => (); }
+    )";
+    auto parsed = parse(Lexer::lex(source).tokens);
+    REQUIRE(parsed.source.has_value());
+    std::vector<SourceFile> files;
+    files.push_back(std::move(*parsed.source));
+    auto checked = TypeChecker { files }.check();
+    REQUIRE(checked.diagnostics.empty());
+    const auto hir = verify_hir(checked.hir_program);
+    REQUIRE(hir.valid());
+    auto mir = MirBuilder::lower(*hir.verified);
+    REQUIRE(collect_monomorphized_mir(mir).empty());
+    REQUIRE(MirVerifier::verify(mir).valid());
+    const auto has_catch = [&] {
+        for (const auto &function : mir.functions)
+            for (const auto &block : function.blocks)
+                for (const auto &instruction : block.instructions)
+                    if (instruction.opcode == MirOpcode::Catch)
+                        return true;
+        return false;
+    };
+    REQUIRE(has_catch());
+    lower_mir_errors(mir);
+    CHECK(MirVerifier::verify(mir).valid());
+    CHECK_FALSE(has_catch());
+}
 
 TEST_CASE("compile-time integers preserve arbitrary precision and conversion bits")
 {

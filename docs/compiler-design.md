@@ -79,6 +79,39 @@ evaluation order, panic and effect behavior, continuation targets, and
 canonical type identity. Analyses and optimizations consume checked facts
 rather than infer new source meaning.
 
+## Lexical blocks and cleanup
+
+HIR keeps block expressions and catch clauses inside their enclosing function.
+A catch clause carries its checked error pattern, pattern bindings, and body.
+Type checking records each block's result, including `never`, independently
+of the catch expression's result. HIR lowering preserves that checked type.
+Outer variables retain their original declarations and storage. A clause
+introduces a lexical scope and shares the enclosing callable and loop targets.
+Closures retain their ordinary capture and callable-boundary rules.
+
+MIR lowering builds local basic blocks for catch clauses. Error payloads enter
+through ordinary block parameters, which initialize the clause's local bindings.
+Normal results join through local storage. Explicit return, break, and continue
+use the same lowering and scope-exit cleanup as other lexical blocks.
+
+A temporary MIR catch installation associates checked error patterns with those
+blocks. Generic specialization substitutes the patterns with the enclosing
+function. A wildcard pattern accepts every generic instantiation of its error
+operation without specializing the clause body for unused payload parameters.
+Error lowering routes failures to matching local blocks and removes the
+installations before the backend. It creates no catch helper functions or
+capture environments.
+
+HIR `Complete` supplies the normal result of expression-bodied closures and
+handler adapters. HIR lowering establishes these completions, so MIR lowering
+does not interpret a handler function's final statement.
+
+Initial MIR construction and error lowering share the cleanup emission
+protocol in `control_flow.hpp`. It tests the pending flag, clears it before
+executing the action, and continues only on normal completion. Each phase owns
+its deferred-call transformation and panic propagation. Scope selection and
+dynamic handler masks remain explicit at the calling site.
+
 ## Compile-time evaluation
 
 The semantic service owns generic-constant specialization and the associated

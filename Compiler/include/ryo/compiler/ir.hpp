@@ -94,6 +94,8 @@ enum class HIRExpressionKind {
     Call,
     Perform,
     Handle,
+    Catch,
+    Block,
     Resume,
     Convert,
     ArrayToSlice,
@@ -124,6 +126,7 @@ enum class HIRStatementKind {
     Break,
     Continue,
     Return,
+    Complete,
 };
 
 enum class HIRIntrinsic {
@@ -190,6 +193,20 @@ struct ResolvedHandlerSelection {
     std::vector<Operation> operations;
 };
 
+struct ErrorPattern {
+    HandlerBinding::Coverage coverage = HandlerBinding::Coverage::Operation;
+    TypeId effect_type = 0;
+    std::string operation;
+    // A wildcard clause accepts every generic instantiation of the operation.
+    std::optional<std::vector<GenericArgument>> arguments;
+};
+
+struct HIRCatchClause {
+    ErrorPattern pattern;
+    std::vector<HIRParameter> parameters;
+    NodeId body = 0;
+};
+
 struct HIRExpression {
     std::vector<DeclarationId> captures = { };
     NodeId id = 0;
@@ -217,6 +234,7 @@ struct HIRExpression {
     std::vector<HIRArgument> arguments = { };
     std::optional<NodeId> handler_entry = std::nullopt;
     std::vector<HandlerBinding> handler_bindings = { };
+    std::vector<HIRCatchClause> catch_clauses = { };
     std::vector<NodeId> body = { };
     std::vector<GenericArgument> effect_operation_arguments = { };
     std::optional<std::string> effect_operation = std::nullopt;
@@ -278,7 +296,6 @@ struct HIRFunction {
     bool is_private = false;
     FunctionRole role = FunctionRole::Ordinary;
     std::optional<TestOrigin> test_origin;
-    std::optional<TestOrigin> failure_origin;
     std::optional<std::string> external_symbol;
     std::optional<std::string> export_symbol;
     bool external_c_abi = false;
@@ -405,6 +422,7 @@ enum class MirOpcode {
     Call,
     Perform,
     HandleBegin,
+    Catch,
     HandleEnd,
     Resume,
     Print,
@@ -419,6 +437,11 @@ enum class MirOpcode {
 
 struct MirUninitializedConstant { };
 using MirConstant = std::variant<ConstantExpression, MirUninitializedConstant>;
+
+struct MirCatchClause {
+    ErrorPattern pattern;
+    BlockId target = 0;
+};
 
 struct MirInstruction {
     NodeId id = 0;
@@ -444,6 +467,7 @@ struct MirInstruction {
     std::vector<HandlerBinding> handler_bindings = { };
     // Lexical delimiters active at this operation, including deferred calls.
     std::vector<NodeId> handler_scopes = { };
+    std::vector<MirCatchClause> catch_clauses = { };
     std::optional<NodeId> variant = std::nullopt;
     std::optional<TypeId> print_type = std::nullopt;
     std::optional<HIRPropertyProjection> property_projection = std::nullopt;
@@ -555,7 +579,6 @@ struct MirFunction {
     std::string name;
     FunctionRole role = FunctionRole::Ordinary;
     std::optional<TestOrigin> test_origin;
-    std::optional<TestOrigin> failure_origin;
     std::optional<std::string> external_symbol;
     std::optional<std::string> export_symbol;
     bool external_c_abi = false;
@@ -719,6 +742,7 @@ struct CheckedExpressions {
     std::unordered_map<const Expr *, ScalarOperator> scalar_operators;
     std::unordered_map<const Stmt *, ScalarOperator> assignment_operators;
     std::unordered_map<const Expr *, TypeId> expression_types;
+    std::unordered_map<const std::vector<StmtPtr> *, TypeId> block_types;
     std::unordered_map<const Expr *, std::optional<ConstantExpression>> constant_expressions;
     std::unordered_map<const Expr *, std::vector<GenericArgument>> expression_generic_arguments;
     std::unordered_map<const Expr *, TypeId> implicit_conversions;
@@ -744,25 +768,9 @@ struct CheckedExpressions {
         compile_time_expansions;
 };
 
-struct CheckedCatchContext {
-    std::vector<GenericParameter> generic_parameters;
-    ConstraintSet constraints;
-    TypeId result = 0;
-    std::size_t file_index = 0;
-    std::optional<TestOrigin> failure_origin;
-    std::vector<std::string> captures;
-    std::vector<TypeId> capture_types;
-    std::vector<bool> capture_read_only;
-};
-
 struct CheckedCatchDispatch {
-    std::shared_ptr<CheckedCatchContext> context;
-    TypeId effect_type = 0;
-    std::string operation;
-    std::vector<GenericArgument> operation_arguments;
     std::vector<std::string> parameter_names;
     std::vector<TypeId> parameter_types;
-    std::vector<GenericParameter> operation_generic_parameters;
     const CatchClause *clause = nullptr;
     std::shared_ptr<CheckedExpressions> body;
 };
@@ -776,7 +784,6 @@ struct CheckedCatchBinding {
 };
 
 struct CheckedCatchScope {
-    std::shared_ptr<CheckedCatchContext> context;
     std::vector<CheckedCatchBinding> bindings;
     const CatchClause *wildcard_clause = nullptr;
     std::shared_ptr<CheckedExpressions> wildcard_body;
