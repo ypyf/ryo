@@ -8,15 +8,15 @@ func main() {
     {
         var values = hashmap.HashMap[u64, u64].new();
         defer values.drop();
-        values.reserve(100000);
+        values.reserve(1000000);
         var key: u64 = 0;
-        while key < 100000 {
+        while key < 1000000 {
             _ := values.insert(key, key * 3 + 1);
             key += 1;
         }
         var total: u64 = 0;
         key = 0;
-        while key < 100000 {
+        while key < 1000000 {
             switch values.get(key) {
             case option.Option.Some(value): total += value;
             case option.Option.None: {}

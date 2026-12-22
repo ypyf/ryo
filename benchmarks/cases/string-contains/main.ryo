@@ -1,0 +1,38 @@
+import { Failure } from "std/effects";
+import "std/fmt";
+import "std/mem";
+import "std/string";
+
+func run() u64 uses [mem.Alloc, Failure[string.StringError]] {
+    var text = string.String.new();
+    var repeat: usize = 0;
+    while repeat < 512 {
+        text.append("ryo-benchmark-");
+        repeat += 1;
+    }
+    found := string.String.from_slice("benchmark");
+    missing := string.String.from_slice("not-present");
+
+    var matches: u64 = 0;
+    var query: usize = 0;
+    while query < 10000 {
+        if query % 2 == 0 {
+            if text.contains(found) { matches += 1; }
+        } else {
+            if text.contains(missing) { matches += 1; }
+        }
+        query += 1;
+    }
+    found.drop();
+    missing.drop();
+    text.drop();
+    return matches;
+}
+
+func main() {
+    {
+        fmt.print("{}\n", run());
+    } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => {
+        fmt.print("string failure\n");
+    };
+}

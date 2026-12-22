@@ -8,8 +8,9 @@ func main() {
     {
         var values = hashmap.HashMap[u64, u64].new();
         defer values.drop();
+        values.reserve(1000000);
         var key: u64 = 0;
-        while key < 100000 {
+        while key < 1000000 {
             _ := values.insert(key, key * 3 + 1);
             key += 1;
         }

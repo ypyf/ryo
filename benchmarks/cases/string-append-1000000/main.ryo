@@ -1,0 +1,31 @@
+import { Failure } from "std/effects";
+import "std/fmt";
+import "std/mem";
+import "std/string";
+
+func run() u64 uses [mem.Alloc, Failure[string.StringError]] {
+    var text = string.String.new();
+    var iteration: usize = 0;
+    while iteration < 1000000 {
+        text.append("ryo-");
+        iteration += 1;
+    }
+
+    var checksum: u64 = u64(text.len());
+    bytes := text.as_bytes();
+    var index: usize = 0;
+    while index < bytes.len {
+        checksum += u64(bytes[index]);
+        index += 1;
+    }
+    text.drop();
+    return checksum;
+}
+
+func main() {
+    {
+        fmt.print("{}\n", run());
+    } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => {
+        fmt.print("string failure\n");
+    };
+}

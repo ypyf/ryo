@@ -1,0 +1,43 @@
+import { Failure } from "std/effects";
+import "std/fmt";
+import "std/iter";
+import "std/mem";
+import "std/string";
+
+type Checksum struct {
+    value: u64,
+}
+
+effect iter.Yield[u32] for Checksum {
+    func emit(self: *Self, value: u32) {
+        self.value += u64(value);
+    }
+}
+
+func run() u64 uses [mem.Alloc, Failure[string.StringError]] {
+    var text = string.String.new();
+    var repeat: usize = 0;
+    while repeat < 256 {
+        text.append("Ryo UTF-8: café, 東京, 😀-");
+        repeat += 1;
+    }
+
+    var checksum = Checksum{value: 0};
+    repeat = 0;
+    while repeat < 10000 {
+        {
+            text.iterate();
+        } |> checksum;
+        repeat += 1;
+    }
+    text.drop();
+    return checksum.value;
+}
+
+func main() {
+    {
+        fmt.print("{}\n", run());
+    } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => {
+        fmt.print("string failure\n");
+    };
+}

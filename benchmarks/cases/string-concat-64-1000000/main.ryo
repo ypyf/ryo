@@ -1,0 +1,31 @@
+import { Failure } from "std/effects";
+import "std/fmt";
+import "std/mem";
+import "std/string";
+
+func run() u64 uses [mem.Alloc, Failure[string.StringError]] {
+    var left = string.String.repeat("LEFT----", 4);
+    var right = string.String.repeat("RIGHT---", 4);
+
+    var total: u64 = 0;
+    var iteration: usize = 0;
+    while iteration < 1000000 {
+        joined := string.String.from_validated_slices(left.as_bytes(), right.as_bytes());
+        joined_bytes := joined.as_bytes();
+        joined_len := joined_bytes.len;
+        total += u64(joined_len) + u64(joined_bytes[iteration % joined_len]);
+        joined.drop();
+        iteration += 1;
+    }
+    left.drop();
+    right.drop();
+    return total;
+}
+
+func main() {
+    {
+        fmt.print("{}\n", run());
+    } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => {
+        fmt.print("string failure\n");
+    };
+}
