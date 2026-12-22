@@ -283,8 +283,10 @@ resolved.
 Method ownership and signatures follow [Interfaces](interfaces.md).
 
 Interface instances inherit visibility from the interface and target type.
-An effect implementation is public by default. A `private instance E for T`
-is available only within its declaring module. Public implementations in the
+Effect instances inherit visibility from their effect and target declarations.
+Private interface methods and effect operations are accessible only within
+their defining module. Their implementations are restricted to target types
+defined in that module. Public implementations in the
 compilation's module dependency graph participate in handler selection when
 their effect and target identities match. An import binds names independently
 of this implementation lookup. The effect and target names in an implementation

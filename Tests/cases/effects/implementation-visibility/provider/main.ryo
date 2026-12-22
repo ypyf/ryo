@@ -3,8 +3,9 @@ type Provider struct {value: i64}
 instance Read for Provider {
     func read(self: Provider) i64 { return self.value; }
 }
+type LocalRead effect { private read() i64; }
 type Local struct {}
-private instance Read for Local {
+instance LocalRead for Local {
     func read(self: Local) i64 { return 7; }
 }
-func local() i64 { return Read.read() |> Local{}; }
+func local() i64 { return LocalRead.read() |> Local{}; }

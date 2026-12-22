@@ -1,7 +1,8 @@
-// PROJECT: .
-import { E, T } from "provider";
-func run() uses [] { E.value() |> T{}; }
-func main() { run(); }
+import "provider";
+
+func fail() uses [] { provider.NetworkError.raise(7); }
+func main() { fail(); }
+
 // RUN: build
 // EXIT: 1
-// STDERR-CONTAINS: "effect `E` exceeds uses bound"
+// STDERR-CONTAINS: "private effect operation cannot be called from another module"

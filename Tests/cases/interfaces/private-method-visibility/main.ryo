@@ -1,0 +1,10 @@
+import "contract";
+
+func main() {
+    value := contract.item();
+    value.inspect();
+}
+
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "no method named"

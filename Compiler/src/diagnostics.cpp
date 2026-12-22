@@ -168,18 +168,20 @@ Diagnostic locate_diagnostic(const DiagnosticRecord &record,
     std::span<const std::shared_ptr<const std::string>> sources,
     const std::filesystem::path &fallback)
 {
-    const auto attach = [&](const DiagnosticRecord &entry) {
+    const auto attach = [&](const DiagnosticRecord &entry) -> Diagnostic {
         const auto index = entry.span.file_index;
-        return attach_source(entry, index < files.size() ? files[index] : fallback,
+        auto result = attach_source(entry, index < files.size() ? files[index] : fallback,
             index < sources.size() ? sources[index] : nullptr);
+        for (const auto &origin : entry.related_origins) {
+            DiagnosticRecord note(entry.phase, origin, "the same requirement also originates here");
+            note.severity = DiagnosticSeverity::Note;
+            result.notes.push_back(attach_source(note,
+                origin.file_index < files.size() ? files[origin.file_index] : fallback,
+                origin.file_index < sources.size() ? sources[origin.file_index] : nullptr));
+        }
+        return result;
     };
-    auto result = attach(record);
-    for (const auto &origin : record.related_origins) {
-        DiagnosticRecord note(record.phase, origin, "the same requirement also originates here");
-        note.severity = DiagnosticSeverity::Note;
-        result.notes.push_back(attach(note));
-    }
-    return result;
+    return attach(record);
 }
 
 Diagnostic attach_source(const DiagnosticRecord &record, std::filesystem::path file,
@@ -210,6 +212,8 @@ Diagnostic attach_source(const DiagnosticRecord &record, std::filesystem::path f
         result.span = record.span;
     }
     set_source_location(result);
+    for (const auto &note : record.notes)
+        result.notes.push_back(attach_source(note, result.file, result.source));
     return result;
 }
 

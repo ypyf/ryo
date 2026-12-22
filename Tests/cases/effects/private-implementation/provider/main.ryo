@@ -1,3 +1,1 @@
-type E effect { value() i64; }
-type T struct {}
-private instance E for T { func value(self: T) i64 { return 7; } }
+type NetworkError error { private raise(code: i32); }

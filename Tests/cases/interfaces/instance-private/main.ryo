@@ -1,11 +1,12 @@
-type Marker interface {}
+import "contract";
+
 type Item struct {}
+instance contract.Secret for Item {
+    func inspect(self: Self) {}
+}
+test "private interface methods restrict implementation targets" {}
 
-private instance Marker for Item {}
-
-test "interface instance visibility follows the interface and target" {}
-
+// PROJECT: .
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "interface instances use the visibility"
-// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "private interface methods can only be implemented for types in the interface definition module"

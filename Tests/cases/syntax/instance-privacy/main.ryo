@@ -1,0 +1,11 @@
+type Marker interface {}
+type Item struct {}
+
+private instance Marker for Item {}
+
+test "instance declarations inherit visibility" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "`private` cannot precede `instance`"
+// STDERR-CONTAINS: "note: visibility is declared on the interface or effect member"

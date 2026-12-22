@@ -172,6 +172,18 @@ private:
         position_ = tokens_.size() - 1;
     }
 
+    void report_with_note(std::string message, std::string note, SourceSpan span)
+    {
+        if (diagnostics_.empty()) {
+            DiagnosticRecord diagnostic(DiagnosticPhase::Parser, span, std::move(message));
+            DiagnosticRecord explanation(DiagnosticPhase::Parser, span, std::move(note));
+            explanation.severity = DiagnosticSeverity::Note;
+            diagnostic.notes.push_back(std::move(explanation));
+            diagnostics_.push_back(std::move(diagnostic));
+        }
+        position_ = tokens_.size() - 1;
+    }
+
     bool consume(std::string_view lexeme)
     {
         if (!at(lexeme)) {
@@ -314,6 +326,7 @@ private:
             return true;
         }
         bool is_private = consume("private");
+        const auto visibility_start = is_private ? tokens_[position_ - 1] : current();
         const bool export_decl = consume("export");
         if (export_decl) {
             if (!at(TokenKind::String) || current().decoded_string != "C") {
@@ -375,6 +388,12 @@ private:
         }
         if (consume("instance")) {
             const auto start = tokens_[position_ - 1];
+            if (is_private) {
+                report_with_note("`private` cannot precede `instance`",
+                    "visibility is declared on the interface or effect member",
+                    span_from(visibility_start));
+                return false;
+            }
             std::vector<std::string> generic_parameters;
             std::vector<std::optional<ConstraintExpr>> parameter_constraints;
             if (consume("[")) {
@@ -405,12 +424,16 @@ private:
                 return false;
             auto instance = std::make_shared<InstanceSyntax>(InstanceSyntax { std::move(*contract),
                 std::move(*target), std::move(generic_parameters), std::move(parameter_constraints),
-                is_private, span_from(start), source.declarations.size() });
+                span_from(start), source.declarations.size() });
             while (!at("}") && !at_end()) {
                 const bool private_member = consume("private");
+                const auto member_visibility_start
+                    = private_member ? tokens_[position_ - 1] : current();
                 const bool control = at("control");
-                if (private_member && control) {
-                    report("control members use the visibility of their instance");
+                if (private_member) {
+                    report_with_note("`private` cannot be used on an instance member",
+                        "visibility is declared on the interface method or effect operation",
+                        span_from(member_visibility_start));
                     return false;
                 }
                 if (!control && !at("func")) {
@@ -490,6 +513,7 @@ private:
         while (!at("}") && !at_end()) {
             const auto member_start = current();
             InterfaceMethod operation;
+            operation.is_private = consume("private");
             auto operation_name = take_name(true);
             if (!operation_name)
                 return std::nullopt;
@@ -705,6 +729,7 @@ private:
             }
             while (!at("}") && !at_end()) {
                 const auto member_start = current();
+                const bool private_method = consume("private");
                 bool method_declaration = lookahead(1).lexeme == "(";
                 if (lookahead(1).lexeme == "[") {
                     method_declaration = followed_by_call(position_ + 1, "[", "]");
@@ -715,7 +740,7 @@ private:
                         return std::nullopt;
                     InterfaceMethod method;
                     method.name = std::move(*member_name);
-                    method.is_private = false;
+                    method.is_private = private_method;
                     if (consume("[")) {
                         while (!at("]") && !at_end()) {
                             const auto parameter_span
@@ -814,6 +839,10 @@ private:
                     method.span = span_from(member_start);
                     declaration.interface_methods.push_back(std::move(method));
                 } else {
+                    if (private_method) {
+                        report("private may only be used on an interface method");
+                        return std::nullopt;
+                    }
                     auto embedded = parse_named_type();
                     if (!embedded)
                         return std::nullopt;

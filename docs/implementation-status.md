@@ -237,7 +237,7 @@ at O0; the aggregate's in-memory values were correct before the call.
 
 The compiler implements `instance E for T` with nominal owner-pair matching,
 module authorization, overlap and operation-signature validation, and
-module-local `private instance` implementations. Ordinary `func` members keep
+private effect operations restricted to target types in the effect module. Ordinary `func` members keep
 their function bodies and receive HIR dispatch adapters for automatic
 resumption. `control` bodies have separate checked specializations for each
 handling result and generic context. Generic effect, target, and operation

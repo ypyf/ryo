@@ -1,0 +1,13 @@
+import "provider";
+
+func main() {
+    provider.fail() catch {
+        provider.NetworkError.raise(code) => code,
+        _ => (),
+    };
+}
+
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "private error operation cannot be handled from another module"
+// DIAGNOSTIC-COUNT: 1

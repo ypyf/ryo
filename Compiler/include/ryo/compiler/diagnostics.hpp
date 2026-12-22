@@ -50,6 +50,7 @@ struct DiagnosticRecord {
     std::optional<DiagnosticCode> code;
     DiagnosticArguments arguments;
     std::vector<SourceSpan> related_origins;
+    std::vector<DiagnosticRecord> notes;
     DiagnosticPhase phase = DiagnosticPhase::Semantic;
     DiagnosticSeverity severity = DiagnosticSeverity::Error;
     std::size_t line = 0;

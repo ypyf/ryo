@@ -3224,12 +3224,6 @@ void TypeChecker::collect_methods()
                 report(file, "instance requires an interface or effect", syntax->contract.span);
                 continue;
             }
-            if (syntax->is_private) {
-                report(file,
-                    "interface instances use the visibility of their interface and target type",
-                    syntax->span);
-                continue;
-            }
             InterfaceInstance instance;
             instance.interface_type = type_table_.intern(contract);
             instance.target_type = target;
@@ -3404,6 +3398,15 @@ void TypeChecker::validate_effect_implementations()
             report(current_file_,
                 "effect implementation must be declared in the effect or target type definition "
                 "module",
+                syntax.span);
+        const bool has_private_operation
+            = std::ranges::any_of(implementation.effect->operations, &InterfaceMethod::is_private);
+        if (has_private_operation
+            && (!target || core_primitive(*target)
+                || module_key(type_decl_file(*target)) != module_key(effect_file)))
+            report(current_file_,
+                "private effect operations can only be implemented for types in the effect "
+                "definition module",
                 syntax.span);
         if (implementation.effect->is_private
             && module_key(effect_file) != module_key(current_file_))
@@ -8574,6 +8577,18 @@ std::optional<HIRType> TypeChecker::infer_catch(const Expr &expression, const HI
             report(current_file_, "catch clauses can only handle error operations", clause.span);
             continue;
         }
+        const bool external_error_module
+            = module_key(effect->file_index) != module_key(current_file_);
+        if (external_error_module && effect->declaration->is_private) {
+            report(current_file_, "private error cannot be handled from another module",
+                clause.span);
+            continue;
+        }
+        if (external_error_module && operation->is_private) {
+            report(current_file_, "private error operation cannot be handled from another module",
+                clause.span);
+            continue;
+        }
 
         const auto &effect_ids = symbols_.parameters.at(effect->declaration);
         auto effect_arguments = resolve_arguments(callee.children.front()->generic_arguments);
@@ -9264,6 +9279,7 @@ std::vector<TypeChecker::SemanticMethod> TypeChecker::interface_methods(
             = bind_self(substitution.apply(method.return_type.value_or(unit_type())), target);
         for (auto &effect : method.uses_bounds)
             effect = bind_self(substitution.apply(effect), target);
+        method.is_private = syntax.is_private;
         result.push_back(std::move(method));
     }
     return result;
@@ -9447,6 +9463,15 @@ void TypeChecker::validate_instance_headers()
                 "definition "
                 "module",
                 instance.span);
+        const bool has_private_method
+            = std::ranges::any_of(definition->interface_methods, &InterfaceMethod::is_private);
+        const bool target_is_local_to_interface = owner && !core_primitive(*owner)
+            && module_key(type_decl_file(*owner)) == module_key(type_decl_file(*definition));
+        if (has_private_method && !target_is_local_to_interface)
+            report(current_file_,
+                "private interface methods can only be implemented for types in the interface "
+                "definition module",
+                instance.span);
     }
 }
 
@@ -9629,8 +9654,12 @@ std::vector<TypeChecker::MethodSelection> TypeChecker::method_candidates(
     }
     const auto add_requirement = [&](const HIRType &interface, const HIRType &subject) {
         const auto signatures = interface_methods(interface, subject);
+        const auto *definition = declaration_for(resolve_alias(interface));
         for (std::size_t i = 0; i < signatures.size(); ++i) {
             if (signatures[i].name != name)
+                continue;
+            if (signatures[i].is_private && definition
+                && module_key(type_decl_file(*definition)) != module_key(current_file_))
                 continue;
             HIRInterfaceCall requirement { .dispatch
                 = InterfaceMethodCall { Implements(type_table_.intern(subject),
@@ -9722,10 +9751,14 @@ std::vector<TypeChecker::MethodSelection> TypeChecker::method_candidates(
             add_requirement(type_table_.records[interface], type_table_.records[subject]);
             continue;
         }
-        const auto signatures
-            = interface_methods(type_table_.records[interface], type_table_.records[subject]);
+        const auto interface_type = type_table_.records[interface];
+        const auto signatures = interface_methods(interface_type, type_table_.records[subject]);
+        const auto *definition = declaration_for(resolve_alias(interface_type));
         for (std::size_t i = 0; i < signatures.size(); ++i) {
             if (signatures[i].name != name || i >= instance.methods.size())
+                continue;
+            if (signatures[i].is_private && definition
+                && module_key(type_decl_file(*definition)) != module_key(current_file_))
                 continue;
             const auto function = function_sources_.find(instance.methods[i]);
             if (function == function_sources_.end())
@@ -10985,9 +11018,6 @@ std::optional<TypeChecker::HandlerSelection> TypeChecker::select_handler(
         std::optional<HandlerSelection> selected;
         for (std::size_t impl = 0; impl < effect_implementations_.size(); ++impl) {
             const auto &implementation = effect_implementations_[impl];
-            if (implementation.syntax->is_private
-                && module_key(implementation.file) != module_key(current_file_))
-                continue;
             auto target = type_table_.intern(resolve_alias(*handler_scope->entry));
             if (type_table_.records[target].kind == HIRType::Kind::Pointer)
                 target = type_table_.records[target].arguments.front().type_id();

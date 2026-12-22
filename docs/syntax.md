@@ -14,16 +14,18 @@ qualified_import ::= "import" string_lit [ "as" identifier ]
 named_import ::= "import" "{" import_item { "," import_item } [ "," ] "}" "from" string_lit
 import_item ::= import_name [ "as" identifier ]
 import_name ::= identifier { "." identifier }
-top_decl   ::= [ "private" ] ( type_decl | function_decl | extern_func_decl | c_export_decl | method_decl | instance_decl )
-             | [ "private" ] ( const_decl | generic_const_decl | var_decl ) ";" | test_decl
+top_decl   ::= [ "private" ] ( type_decl | function_decl | extern_func_decl | c_export_decl | method_decl )
+             | [ "private" ] ( const_decl | generic_const_decl | var_decl ) ";"
+             | instance_decl | test_decl
 test_decl  ::= "test" [ identifier | string_lit ] block
 ```
 
-`private` may precede a type (including an enum), type alias, ordinary or extern
-function, method, effect implementation, module-level `var` or `const` binding, or
-structure field declaration. It
-cannot precede an enum variant. Its visibility is defined in
-[Modules](modules.md).
+`private` may precede a type (including an interface, effect, or error
+declaration), an ordinary or extern function, a method, a module-level `var` or
+`const` binding, a structure field, or a member inside an interface, effect, or
+error declaration. Instance declarations inherit visibility from their
+interface and target type and cannot be marked `private`. Enum variants cannot
+be declared `private`. Visibility is defined in [Modules](modules.md).
 
 `qualified_import` binds a module qualifier. `named_import` binds each listed
 module-exported symbol to an unqualified name; an `as` clause changes the local
@@ -351,7 +353,7 @@ method_decl     ::= "func" method_owner "." identifier
 method_owner    ::= identifier
 instance_decl   ::= "instance" [ type_params ] named_type "for" type_expr
                     "{" { instance_member } "}"
-instance_member ::= [ "private" ] function_decl | control_decl
+instance_member ::= function_decl | control_decl
 control_decl    ::= "control" identifier [ type_params ]
                     "(" [ parameter_list ] ")" [ "uses" effect_set ]
                      block
@@ -385,8 +387,9 @@ A Type-owned method is a top-level declaration written
 In `instance C for T`, `C` names an interface or effect and `T` is the
 target type. The resolved declaration of `C` determines which
 [instance rules](semantic.md#instance-declarations) apply. Only an interface
-instance may declare explicit instance parameters or private methods.
-Only an effect instance may use `control` or mark the entire block `private`.
+instance may declare explicit instance parameters or private methods. Only an
+effect instance may use `control`. Instance declarations cannot be private.
+Privacy for interface methods and effect operations is declared on the member.
 
 An interface instance is declared as
 `instance I for T { ... }`. Its body contains Interface-instance methods,
@@ -456,7 +459,9 @@ type. The forms `self: T`, `self: *T`, and `self: *const T` are ordinary
 explicitly typed parameters; `Self` adds no implicit method parameter.
 
 An effect implementation is declared as `instance E for T { ... }`. Its members
-use ordinary `function_decl` syntax or `control name(...) { ... }`. Both forms
+use ordinary `function_decl` syntax or `control name(...) { ... }`. A private
+operation can only be implemented for a target type declared in the effect's
+module. Both forms
 write the receiver as their first explicit parameter, using `self: T`,
 `self: *T`, or `self: *const T` (or another parameter name); `Self` denotes the
 named owner `T`.

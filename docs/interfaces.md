@@ -224,6 +224,11 @@ The owner identity of an Interface-instance method is the pair
 arguments of both declarations. The method belongs to that interface instance
 and does not enter the target type's Type-owned method set.
 
+A private interface method is only visible in the interface's defining module.
+An interface with private methods can only be implemented for target types
+declared in that module. Instance declarations inherit visibility from the
+interface and target type.
+
 A Type-owned method has exactly one owner declaration with an independent
 nominal identity. A source-defined type and its Type-owned methods may be
 declared in different source files of the same module; those declarations

@@ -1,0 +1,1 @@
+type Secret interface { private inspect(self); }

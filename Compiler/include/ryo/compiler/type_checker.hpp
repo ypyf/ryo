@@ -83,6 +83,7 @@ private:
         std::optional<HIRType> return_type;
         std::vector<HIRType> uses_bounds;
         ConstraintSet constraints = { };
+        bool is_private = false;
     };
     struct EffectRequirements {
         std::unordered_set<TypeId> uses;

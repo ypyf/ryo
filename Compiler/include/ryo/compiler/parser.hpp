@@ -327,7 +327,6 @@ struct InstanceSyntax {
     TypeExpr target;
     std::vector<std::string> generic_parameters;
     std::vector<std::optional<ConstraintExpr>> parameter_constraints;
-    bool is_private = false;
     SourceSpan span;
     // Members occupy a contiguous range in SourceFile::declarations.
     std::size_t first_member = 0;

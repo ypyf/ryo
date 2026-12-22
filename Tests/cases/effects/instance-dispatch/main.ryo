@@ -12,7 +12,7 @@ instance Read[i32] for Cell {
 
 type Reader = Readable;
 type Readable interface { read(self) i32; }
-type Read[T] effect { read() T; }
+type Read[T] effect { private read() T; }
 
 func through_interface[T: Readable](cell: T) i32 { return cell.read(); }
 
@@ -25,7 +25,7 @@ test "interface and effect instances dispatch same-named members independently" 
 
 type Controlled struct { value: i32 }
 
-private instance Read[i32] for Controlled {
+instance Read[i32] for Controlled {
     control read(self: Self) {
         return resume(self.value) + 1;
     }
@@ -33,4 +33,15 @@ private instance Read[i32] for Controlled {
 
 test "control resumes the handled expression before adjusting its result" {
     testing.expect_eq(43, (Read[i32].read() * 2) |> Controlled{value: 21});
+}
+
+type LocalSecret interface { private code(self) i32; }
+type LocalSecretValue struct {}
+instance LocalSecret for LocalSecretValue {
+    func code(self: Self) i32 { return 9; }
+}
+func secret_code[T: LocalSecret](value: T) i32 { return value.code(); }
+
+test "private interface methods work for local target types" {
+    testing.expect_eq(9, secret_code(LocalSecretValue{}));
 }

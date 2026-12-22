@@ -1,13 +1,12 @@
-type Flush effect { flush(); }
-type Buffer struct {}
+import "contract";
 
-instance Flush for Buffer {
-    private func flush(self: Self) {}
+type Local struct {}
+instance contract.SecretAction for Local {
+    func act(self: Self) {}
 }
+test "private effect operations restrict handler targets" {}
 
-test "effect visibility belongs to the whole instance" {}
-
+// PROJECT: .
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "effect members use the visibility of their instance"
-// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "private effect operations can only be implemented for types in the effect definition module"

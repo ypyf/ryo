@@ -461,7 +461,11 @@ the resolved declaration after alias expansion. An interface instance provides
 evidence for a constraint on `T`. An effect instance provides operations for
 a handler of type `T`. The two forms have separate overlap checks and dispatch
 rules, so an interface method and an effect operation may share a name on
-the same target. An error declaration requires `catch` and cannot have instances.
+the same target. A private interface method is visible only in its defining
+module and restricts implementations to target types in that module. A private
+effect or error operation is inaccessible outside its declaration module and
+restricts handlers to target types defined there. An error declaration requires
+`catch` and cannot have instances.
 
 Interfaces are compile-time method-set constraints, not runtime value types.
 An interface constraint is discharged by a unique explicit interface instance

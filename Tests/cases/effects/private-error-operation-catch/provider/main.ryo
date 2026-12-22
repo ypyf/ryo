@@ -1,0 +1,7 @@
+type NetworkError error {
+    private raise(code: i32);
+}
+
+func fail() uses [NetworkError] {
+    NetworkError.raise(7);
+}

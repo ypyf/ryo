@@ -60,13 +60,14 @@ The name `Failure` has no special compiler meaning.
 
 `catch` handles declared error operations raised while evaluating its protected
 expression. A clause resolves to one error operation and may bind or discard
-its arguments. `_` handles any operation not named by an earlier clause. When
-the protected expression has a normal result, that is the catch expression's
-result type. If it cannot complete normally, the catching clauses determine
-the result type. Clause bodies must produce compatible results when they
-complete normally. A clause that raises another error contributes an error
-path to this calculation. A statement block's final expression supplies its
-result; otherwise normal completion produces `()`.
+its arguments. A private error operation may only be named by a catch clause
+inside the module that declares it. `_` handles any operation not named by an
+earlier clause. When the protected expression has a normal result, that is the
+catch expression's result type. If it cannot complete normally, the catching
+clauses determine the result type. Clause bodies must produce compatible
+results when they complete normally. A clause that raises another error
+contributes an error path to this calculation. A statement block's final
+expression supplies its result; otherwise normal completion produces `()`.
 
 ## Implementations and handlers
 
@@ -110,7 +111,17 @@ with multiple operations are ineligible for this adaptation.
 `instance E for T` declares how a value of named type `T` handles the
 operations of effect `E`. The declaration belongs in the module defining
 `E` or `T`. Two implementations must never match the same effect and target
-pair. Each member inherits the [visibility](modules.md) of its block.
+pair. Instance blocks cannot be private. A private effect operation is
+inaccessible outside the effect's module and can only be implemented for a
+target type declared in that module.
+
+For example, a private error operation is visible only inside its module:
+
+```ryo
+type NetworkError error {
+    private raise(code: i32);
+}
+```
 
 Generic implementations bind parameters through the target, as in
 `instance Read[T] for Box[T]`. An explicit parameter list immediately after

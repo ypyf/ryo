@@ -1,0 +1,6 @@
+type Secret interface { private inspect(self) i32; }
+type Item struct {}
+instance Secret for Item {
+    func inspect(self: Self) i32 { return 7; }
+}
+func item() Item { return Item{}; }

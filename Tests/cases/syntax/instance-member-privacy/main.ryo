@@ -1,0 +1,13 @@
+type Marker interface { mark(self); }
+type Item struct {}
+
+instance Marker for Item {
+    private func mark(self: Self) {}
+}
+
+test "interface instance members inherit declared visibility" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "`private` cannot be used on an instance member"
+// STDERR-CONTAINS: "note: visibility is declared on the interface method or effect operation"
