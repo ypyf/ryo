@@ -11,6 +11,7 @@
 
 <p align="center">
   <a href="#features">Features</a> ·
+  <a href="#hello-world">Hello World</a> ·
   <a href="#get-started">Get Started</a> ·
   <a href="#documentation">Documentation</a>
 </p>
@@ -34,6 +35,8 @@
 
 ```ryo
 import "std/fmt";
+import "std/iter";
+import "std/io";
 
 type Point struct {
     x: i32,
@@ -47,8 +50,28 @@ instance fmt.Display for Point {
 }
 
 func main() {
-    fmt.print("position: {}\n", Point{x: 3, y: 4});
+    values := [_]Point {
+        Point{x: 1, y: 2},
+        Point{x: 3, y: 4},
+        Point{x: 5, y: 6},
+    };
+
+    file := io.File.open("output.txt", io.FileMode.Write) catch _ => panic();
+    defer file.close();
+
+    values.iterate()
+        |> (v) -> iter.Yield.emit(Point{x: v.x * 2, y: v.y * 2})
+        |> (v) -> fmt.format("{}\n", v)
+        |> file;
 }
+```
+
+output.txt:
+
+```txt
+(2, 4)
+(6, 8)
+(10, 12)
 ```
 
 ## Get started
