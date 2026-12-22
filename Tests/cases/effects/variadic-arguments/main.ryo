@@ -2,7 +2,7 @@ import "std/testing";
 import "std/effects";
 type Total effect { sum(values: ...i64) i64; }
 type Handler struct {}
-effect Total for Handler {
+instance Total for Handler {
     func sum(self: Handler, values: ...i64) i64 {
         var result: i64 = 0;
         ...values |value| { result += value; }
@@ -15,7 +15,7 @@ test "effect operations receive variadic arguments" {
 }
 
 type Yield effect { value() i64; }
-effect Yield for Handler {
+instance Yield for Handler {
     control value(self: Handler) { return resume(7); }
 }
 func after_resume(values: ...i64) i64 uses [Yield] {
@@ -29,7 +29,7 @@ test "variadic backing storage survives suspension" {
 }
 
 type ControlHandler struct {}
-effect Total for ControlHandler {
+instance Total for ControlHandler {
     control sum(self: ControlHandler, values: ...i64) uses [effects.Failure[()]] {
         var sum: i64 = 0;
         ...values |value| { sum += value; }
@@ -43,7 +43,7 @@ test "control operations retain variadic arguments across resume" {
 }
 
 type GenericTotal effect { count[T](values: ...T) usize; }
-effect GenericTotal for Handler {
+instance GenericTotal for Handler {
     func count[T](self: Handler, values: ...T) usize {
         var count: usize = 0;
         ...values |_| { count += 1; }
@@ -70,7 +70,7 @@ test "variadic operation arities propagate through function effects" {
 }
 
 type ForwardHandler struct {}
-effect Total for ForwardHandler {
+instance Total for ForwardHandler {
     control sum(self: ForwardHandler, args: ...i64) uses [Total] {
         return resume(Total.sum(...args));
     }
@@ -110,7 +110,7 @@ test "fixed interface methods propagate variadic operation arities" {
 
 type Accumulate[T] effect { sum(values: ...T) T; }
 type Accumulator[T] struct {}
-effect Accumulate[T] for Accumulator[T] {
+instance Accumulate[T] for Accumulator[T] {
     func sum(self: Self, values: ...T) T {
         var result: T = 0;
         ...values |value| { result += value; }

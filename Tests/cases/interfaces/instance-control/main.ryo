@@ -1,0 +1,13 @@
+type Flush interface { flush(self); }
+type Buffer struct {}
+
+instance Flush for Buffer {
+    control flush(self: Self) {}
+}
+
+test "only effect instances can have control members" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "interface instances cannot contain control members"
+// DIAGNOSTIC-COUNT: 1

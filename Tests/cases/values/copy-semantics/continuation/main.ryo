@@ -8,7 +8,7 @@ type Resumer struct { original: *Large }
 func make(pointer: *i64, view: []i64) Large {
     return Large{items: [8]i64{1, 2, 3, 4, 5, 6, 7, 8}, pointer: pointer, view: view};
 }
-effect Pause for Resumer {
+instance Pause for Resumer {
     control pause(self: Self, pointer: *Large) {
         self.original.items[0] = 91;
         pointer.items[1] = 22;

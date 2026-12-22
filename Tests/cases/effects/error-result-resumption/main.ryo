@@ -3,7 +3,7 @@ import "std/testing";
 type Fault error { bad(code: i32); }
 type Step effect { next() i32; }
 type Around struct {}
-effect Step for Around {
+instance Step for Around {
     control next(self: Self) {
         return resume(5) + 1;
     }
@@ -39,7 +39,7 @@ test "resumed errors preserve cleanup and outer catch selection" {
 // RUN: test --opt-level=3
 
 type RaiseAround struct { trace: *i32 }
-effect Step for RaiseAround {
+instance Step for RaiseAround {
     control next(self: Self) uses [Fault] {
         defer record(self.trace);
         Fault.bad(73);

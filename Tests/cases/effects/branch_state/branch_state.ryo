@@ -1,7 +1,7 @@
 import "std/testing";
 type Ask effect { value() i64; }
 type Answer struct { number: i64 }
-effect Ask for Answer {
+instance Ask for Answer {
     control value(a: Answer) { return resume(a.number); }
 }
 func calculate(flag: bool) i64 uses [Ask] {

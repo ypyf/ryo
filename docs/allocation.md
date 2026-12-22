@@ -98,7 +98,7 @@ an enclosing allocator:
 ```ryo
 type Forward struct {}
 
-effect Alloc for Forward {
+instance Alloc for Forward {
     func alloc(self: Forward, size: usize, alignment: usize) *u8 uses [Alloc] {
         return Alloc.alloc(size, alignment);
     }

@@ -3,7 +3,7 @@ import "std/testing";
 type Observe[T] effect { put(value: T); }
 type Sink[T] struct {}
 
-effect Observe[T] for Sink[T] {
+instance Observe[T] for Sink[T] {
     func put(self: Sink[T], value: T) {}
 }
 

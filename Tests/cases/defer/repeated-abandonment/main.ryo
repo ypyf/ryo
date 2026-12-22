@@ -4,7 +4,7 @@
 // STDOUT-EXACT: "123417"
 type Ask effect { value(which: i64) i64; }
 type Provider struct {}
-effect Ask for Provider {
+instance Ask for Provider {
     control value(self: Provider, which: i64) {
         if which == 1 {
             defer print(4);

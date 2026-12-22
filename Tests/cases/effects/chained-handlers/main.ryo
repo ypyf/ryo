@@ -2,7 +2,7 @@ import "std/testing";
 
 type Ask effect { get() i32; }
 type Answer struct { value: i32 }
-effect Ask for Answer {
+instance Ask for Answer {
     func get(self: Self) i32 { return self.value; }
 }
 

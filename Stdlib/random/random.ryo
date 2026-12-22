@@ -10,7 +10,7 @@ func SplitMix64.new(seed: u64) Self {
     return Self{state: seed};
 }
 
-effect Random for SplitMix64 {
+instance Random for SplitMix64 {
     func next_u64(self: *Self) u64 {
         self.state += 0x9E3779B97F4A7C15;
         z := self.state;

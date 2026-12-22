@@ -3,7 +3,7 @@ import "std/effects";
 type Cell struct { value: i64 }
 type Tick effect { step(); }
 type Clock struct {}
-effect Tick for Clock {
+instance Tick for Clock {
     control step(self: Clock) { return resume(); }
 }
 func exercise() uses [Tick, effects.Failure[()]] {

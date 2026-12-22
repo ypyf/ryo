@@ -1,6 +1,6 @@
 type E effect { op(); }
 type H struct { value: i32 }
-effect E for H { func op(self: *H) { self.value = 2; } }
+instance E for H { func op(self: *H) { self.value = 2; } }
 test "readonly handler" { h := H{value:1}; var p: *const H = &h; E.op() |> *p; }
 
 // RUN: test

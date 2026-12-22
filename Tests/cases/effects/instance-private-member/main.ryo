@@ -1,0 +1,13 @@
+type Flush effect { flush(); }
+type Buffer struct {}
+
+instance Flush for Buffer {
+    private func flush(self: Self) {}
+}
+
+test "effect visibility belongs to the whole instance" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "effect members use the visibility of their instance"
+// DIAGNOSTIC-COUNT: 1

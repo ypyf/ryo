@@ -7,7 +7,7 @@ type Value struct { number: i32 }
 type Allocate effect { allocate() i32; }
 type Handler struct {}
 
-effect Allocate for Handler {
+instance Allocate for Handler {
     func allocate(self: Handler) i32 { return 1; }
 }
 

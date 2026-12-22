@@ -235,9 +235,9 @@ at O0; the aggregate's in-memory values were correct before the call.
 
 ### Effect implementations
 
-The compiler implements `effect E for T` with nominal owner-pair matching,
+The compiler implements `instance E for T` with nominal owner-pair matching,
 module authorization, overlap and operation-signature validation, and
-module-local `private effect` implementations. Ordinary `func` members keep
+module-local `private instance` implementations. Ordinary `func` members keep
 their function bodies and receive HIR dispatch adapters for automatic
 resumption. `control` bodies have separate checked specializations for each
 handling result and generic context. Generic effect, target, and operation

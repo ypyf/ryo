@@ -2,10 +2,10 @@ type E effect { e(); }
 type F effect { f(); }
 type A struct {}
 type B struct {}
-effect E for A {
+instance E for A {
     control e(self: A) { F.f(); resume(); }
 }
-effect F for B {
+instance F for B {
     control f(self: B) { E.e(); resume(); }
 }
 func run() uses [] { (E.e() |> A{}) |> B{}; }

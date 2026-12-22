@@ -5,7 +5,7 @@ import { Store.put as put } from "store";
 
 type Answer struct {}
 
-effect Store[i32] for Answer {
+instance Store[i32] for Answer {
     control put(answer: Answer, value: i32) { return resume(); }
 }
 

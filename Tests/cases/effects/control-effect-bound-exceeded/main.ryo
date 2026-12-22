@@ -2,7 +2,7 @@ type Log effect { write(); }
 type Ask effect { value() i64; }
 type Answer struct {}
 
-effect Ask for Answer {
+instance Ask for Answer {
     control value(self: Answer) uses [] {
         Log.write();
         return resume(42);

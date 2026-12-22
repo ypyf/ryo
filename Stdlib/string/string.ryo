@@ -339,7 +339,7 @@ func String.drop(self: *Self) uses [mem.Alloc] {
     vec.Vec[u8].drop(&self.storage);
 }
 
-effect io.Writer for String {
+instance io.Writer for String {
     func write_all(self: *Self, bytes: []const u8)
         uses [mem.Alloc, Failure[StringError]] {
         self.append_validated(bytes);

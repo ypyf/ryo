@@ -2,7 +2,7 @@ type Ask effect { value() i64; }
 type Log effect { write(); }
 type Answer struct {}
 
-effect Ask for Answer {
+instance Ask for Answer {
     func value(self: Answer) i64 uses [] {
         Log.write();
         return 42;

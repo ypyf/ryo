@@ -2,7 +2,7 @@ import "std/fmt";
 import "std/io";
 
 type Sink struct {}
-effect io.Writer for Sink {
+instance io.Writer for Sink {
     func write_all(self: Self, bytes: []const u8) {}
 }
 

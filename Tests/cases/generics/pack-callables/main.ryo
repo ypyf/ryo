@@ -28,7 +28,7 @@ func select[C: Collector, R](counter: C, fallback: R) R {
     return counter.select(fallback, i32(1), true);
 }
 type Count effect { count[T: Show](args: ...T) usize; }
-effect Count for Counter {
+instance Count for Counter {
     func count[T: Show](self: Counter, args: ...T) usize {
         var result: usize = 0;
         ...args |_| { result += 1; }
@@ -45,7 +45,7 @@ test "packs in methods interfaces and effects" {
 }
 
 type ControlledCount effect { count[T: Show](args: ...T) usize; }
-effect ControlledCount for Counter {
+instance ControlledCount for Counter {
     control count[T: Show](self: Counter, args: ...T) {
         var result: usize = 0;
         ...args |_| { result += 1; }

@@ -64,7 +64,7 @@ test "pack constraints can depend on other generic parameters" {
 
 type Pause effect { wait(); }
 type Handler struct {}
-effect Pause for Handler {
+instance Pause for Handler {
     control wait(self: Handler) { return resume(); }
 }
 func paused[T: Display, N: usize](seed: [N]i32, args: ...T) i32 {

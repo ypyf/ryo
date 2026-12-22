@@ -101,7 +101,7 @@ func forward_array_read[N: usize](values: [N]i32) i32 uses [ArrayRead[N]] {
     return ArrayRead.read(values);
 }
 type ArrayReader struct {}
-effect ArrayRead[2] for ArrayReader {
+instance ArrayRead[2] for ArrayReader {
     control read(self: ArrayReader, values: [2]i32) { return resume(values[1]); }
 }
 

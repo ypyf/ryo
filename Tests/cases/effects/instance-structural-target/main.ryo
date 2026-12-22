@@ -1,0 +1,12 @@
+type Flush effect { flush(); }
+
+instance Flush for []u8 {
+    func flush(self: Self) {}
+}
+
+test "effect instances require named targets" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "effect implementation target must resolve to a named type"
+// DIAGNOSTIC-COUNT: 1

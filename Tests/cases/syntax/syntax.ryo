@@ -18,7 +18,7 @@ type Readable interface {
     Read(value: i32,) []const u8;
 }
 type Answer struct { number: i64 }
-effect Ask for Answer {
+instance Ask for Answer {
     control put(answer: Answer, value: i64) { return resume(); }
     control value(answer: Answer) { return resume(answer.number); }
 }

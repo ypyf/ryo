@@ -1,7 +1,7 @@
 type Failure effect { fail() noreturn; }
 type Recovery struct {}
 
-effect Failure for Recovery {
+instance Failure for Recovery {
     control fail(self: Self) {}
 }
 

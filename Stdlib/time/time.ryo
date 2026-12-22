@@ -20,7 +20,7 @@ type SystemTime struct {}
 
 private extern "C" func ryo_time_unix_nanos() ffi.c_longlong;
 
-effect WallClock for SystemTime {
+instance WallClock for SystemTime {
     func now(self: Self) Timestamp {
         return Timestamp.from_unix_nanos(i64(ryo_time_unix_nanos()));
     }

@@ -4,7 +4,7 @@
 // STDOUT-EXACT: "137"
 type Stop effect { value() i64; }
 type Provider struct {}
-effect Stop for Provider { control value(self: Provider) { return 7; } }
+instance Stop for Provider { control value(self: Provider) { return 7; } }
 func first() i64 { print(1); return 1; }
 func call(a: i64, b: i64) { print(100); }
 func main() {

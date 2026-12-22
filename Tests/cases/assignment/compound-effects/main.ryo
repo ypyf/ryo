@@ -1,7 +1,7 @@
 import "std/testing";
 type Ask effect { value() i64; }
 type Provider struct { target: *i64, stop: bool, }
-effect Ask for Provider {
+instance Ask for Provider {
     control value(self: Provider) {
         *self.target = 100;
         if self.stop { return; }

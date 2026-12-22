@@ -3,10 +3,10 @@ import "std/testing";
 type Source effect { get() i32; }
 type Other effect { get() i32; }
 type Provider struct { value: i32 }
-effect Source for Provider {
+instance Source for Provider {
     func get(self: *Provider) i32 { return self.value; }
 }
-effect Other for Provider {
+instance Other for Provider {
     func get(self: *Provider) i32 { return self.value; }
 }
 

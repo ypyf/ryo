@@ -4,7 +4,7 @@
 // STDOUT-EXACT: "123456"
 type Ask effect { value() i64; }
 type Provider struct {}
-effect Ask for Provider {
+instance Ask for Provider {
     control value(self: Provider) {
         defer print(5);
         print(1);

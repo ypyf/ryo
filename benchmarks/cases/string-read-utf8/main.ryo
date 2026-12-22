@@ -8,7 +8,7 @@ type Checksum struct {
     value: u64,
 }
 
-effect iter.Yield[u32] for Checksum {
+instance iter.Yield[u32] for Checksum {
     func emit(self: *Self, value: u32) {
         self.value += u64(value);
     }

@@ -6,18 +6,18 @@ type Log effect { write(); }
 type Answer struct {}
 type Logger struct {}
 
-effect Log for Logger {
+instance Log for Logger {
     func write(self: Logger) {}
 }
 
-effect Ask for Answer {
+instance Ask for Answer {
     func value(self: Answer) i64 {
         Log.write();
         return 41;
     }
 }
 
-effect Ask for ControlAnswer {
+instance Ask for ControlAnswer {
     control value(self: ControlAnswer) {
         Log.write();
         return resume(41);

@@ -1,7 +1,7 @@
 
 type Ask effect { value() i64; }
 type Answer struct { number: i64 }
-effect Ask for Answer {
+instance Ask for Answer {
     control value(h: Answer) { return h.number ;}
 }
 func read() i64 uses [Ask] { return Ask.value() ;}

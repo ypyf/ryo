@@ -26,7 +26,7 @@ instance block belongs to one authorized module. The compiler resolves owner
 identities before collecting methods and validating instances. Duplicate
 methods within an owner and overlapping interface instances are compile-time
 errors. See [Interfaces](interfaces.md) for instance identity and overlap rules.
-Explicit `effect E for T` implementations follow the ownership and overlap
+Effect implementations follow the ownership and overlap
 requirements in [Effect System](effect-system.md#effect-implementations).
 
 The optional command-line project directory selects the project root. Relative
@@ -282,8 +282,9 @@ variants. Visibility of a member is checked after its containing type is
 resolved.
 Method ownership and signatures follow [Interfaces](interfaces.md).
 
-An effect implementation is public by default; `private effect E for T` makes
-it available only within its declaring module. Public implementations in the
+Interface instances inherit visibility from the interface and target type.
+An effect implementation is public by default. A `private instance E for T`
+is available only within its declaring module. Public implementations in the
 compilation's module dependency graph participate in handler selection when
 their effect and target identities match. An import binds names independently
 of this implementation lookup. The effect and target names in an implementation

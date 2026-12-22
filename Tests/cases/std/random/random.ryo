@@ -46,7 +46,7 @@ type Sequence struct {
     index: usize,
 }
 
-effect random.Random for Sequence {
+instance random.Random for Sequence {
     func next_u64(self: *Self) u64 {
         value := self.values[self.index];
         self.index += 1;

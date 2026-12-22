@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <variant>
 #include <vector>
@@ -321,25 +322,22 @@ struct TypeDecl {
     SourceSpan span = { };
 };
 
-struct MethodOwnerSyntax {
+struct InstanceSyntax {
+    TypeExpr contract;
     TypeExpr target;
-    std::optional<TypeExpr> interface;
     std::vector<std::string> generic_parameters;
     std::vector<std::optional<ConstraintExpr>> parameter_constraints;
-    SourceSpan span;
-};
-
-struct EffectImplementationSyntax {
-    TypeExpr effect;
-    TypeExpr target;
     bool is_private = false;
     SourceSpan span;
+    // Members occupy a contiguous range in SourceFile::declarations.
+    std::size_t first_member = 0;
+    std::size_t member_count = 0;
 };
 
 struct FuncDecl {
     bool is_private = false;
-    std::shared_ptr<MethodOwnerSyntax> method_owner;
-    std::shared_ptr<EffectImplementationSyntax> effect_owner;
+    std::shared_ptr<TypeExpr> method_owner;
+    std::shared_ptr<InstanceSyntax> instance;
     std::string name;
     std::vector<std::string> generic_parameters;
     std::vector<bool> generic_parameter_packs;
@@ -350,9 +348,7 @@ struct FuncDecl {
     std::vector<StmtPtr> body;
     [[nodiscard]] const TypeExpr *owner_target() const
     {
-        return effect_owner ? &effect_owner->target
-            : method_owner  ? &method_owner->target
-                            : nullptr;
+        return instance ? &instance->target : method_owner.get();
     }
 
     bool is_control = false;
@@ -404,8 +400,12 @@ struct SourceFile {
     std::vector<ImportDecl> imports;
     std::vector<TopDecl> declarations;
     std::vector<TestDecl> tests;
-    std::vector<std::shared_ptr<MethodOwnerSyntax>> instances;
-    std::vector<std::shared_ptr<EffectImplementationSyntax>> effect_implementations;
+    std::vector<std::shared_ptr<InstanceSyntax>> instances;
+
+    [[nodiscard]] std::span<const TopDecl> members(const InstanceSyntax &instance) const
+    {
+        return std::span(declarations).subspan(instance.first_member, instance.member_count);
+    }
 };
 
 struct ParseResult {

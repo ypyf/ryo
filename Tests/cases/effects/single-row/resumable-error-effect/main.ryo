@@ -3,7 +3,7 @@ import "std/testing";
 type Failure effect { fail(); }
 type Recovery struct { value: u32 }
 
-effect Failure for Recovery {
+instance Failure for Recovery {
     control fail(self: Self) { return self.value; }
 }
 

@@ -19,7 +19,7 @@ private extern "C" func ryo_memmove_bytes(destination: *ffi.c_void, source: *con
 private extern "C" func ryo_memcpy_bytes(destination: *ffi.c_void, source: *const ffi.c_void, byte_count: ffi.c_size_t);
 private extern "C" func ryo_memset_zero_bytes(destination: *ffi.c_void, byte_count: ffi.c_size_t);
 
-effect Alloc for HeapAlloc {
+instance Alloc for HeapAlloc {
     func alloc(self: HeapAlloc, size: usize, alignment: usize) *u8 {
         return ptr_cast[*u8](ryo_alloc(ffi.c_size_t(size), ffi.c_size_t(alignment)));
     }

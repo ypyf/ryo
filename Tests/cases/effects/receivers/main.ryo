@@ -4,7 +4,7 @@ import "std/effects";
 type Count effect { next() i64; }
 type Counter struct { value: i64 }
 type CounterPointer = *Counter;
-effect Count for Counter {
+instance Count for Counter {
     func next(state: *Self) i64 {
         state.value += 1;
         return state.value;
@@ -30,7 +30,7 @@ test "pointer receivers update installed locations and explicit pointers" {
 }
 
 type Controlled struct { value: i64 }
-effect Count for Controlled {
+instance Count for Controlled {
     control next(state: *Controlled) {
         state.value += 1;
         result := resume(state.value);
@@ -48,7 +48,7 @@ test "control pointer receivers retain their original storage across resume" {
 
 type Read[T] effect { read() T; }
 type Box[T] struct { value: T }
-effect Read[T] for Box[T] {
+instance Read[T] for Box[T] {
     func read(self: *Self) T { return self.value; }
 }
 func read_box[T](box: *Box[T]) T { return Read[T].read() |> box; }
@@ -62,11 +62,11 @@ test "generic owners retain identity with pointer receivers" {
 }
 
 type Observe effect { initial() i64; }
-effect Observe for Counter {
+instance Observe for Counter {
     func initial(self: Counter) i64 { return self.value; }
 }
 type Mixed effect { initial() i64; next() i64; }
-effect Mixed for Counter {
+instance Mixed for Counter {
     func initial(self: Counter) i64 { return self.value; }
     func next(self: *Counter) i64 {
         self.value += 1;
@@ -115,7 +115,7 @@ test "nested handler providers evaluate from outer to inner before the body" {
 }
 
 type Forward struct { calls: i64 }
-effect Count for Forward {
+instance Count for Forward {
     control next(self: *Forward) uses [Count] {
         self.calls += 1;
         return resume(Count.next() + 10);
@@ -132,7 +132,7 @@ test "pointer receivers preserve masking and forwarding to outer bindings" {
 }
 
 type AbortCounter struct { calls: i64 }
-effect Count for AbortCounter {
+instance Count for AbortCounter {
     control next(self: *Self) {
         self.calls += 1;
         return 40;

@@ -85,8 +85,8 @@ const logged_compare: func (i32, i32) bool uses [Log] =
     };
 ```
 
-An effect name is not a value type and is only written in a `uses` list. In a
-handler context, a function value may implement a matching single-operation
+An effect name cannot serve as a value type. In a handler context,
+a function value may implement a matching single-operation
 effect when its selected operation is an ordinary function operation. This
 includes closures, ordinary named functions, type-qualified methods, and
 built-in functions whose function type matches the operation. For example,
@@ -105,7 +105,17 @@ cannot be implemented by function values because they require continuation-
 aware control flow. A function value implements one operation, so effects
 with multiple operations are ineligible for this adaptation.
 
-An implementation binds an effect to an ordinary value type.
+### Effect implementations
+
+`instance E for T` declares how a value of named type `T` handles the
+operations of effect `E`. The declaration belongs in the module defining
+`E` or `T`. Two implementations must never match the same effect and target
+pair. Each member inherits the [visibility](modules.md) of its block.
+
+Generic implementations bind parameters through the target, as in
+`instance Read[T] for Box[T]`. An explicit parameter list immediately after
+`instance` is reserved for interface instances.
+
 The first parameter of every implementation member is its receiver. Its type
 must be the implementation target type, or an accepted pointer qualification
 of that type.
@@ -114,7 +124,7 @@ The remaining parameters match the effect operation declaration in order.
 ```ryo
 type Buffer struct { data: []u8 }
 
-effect Writer for Buffer {
+instance Writer for Buffer {
     func write(self: *Buffer, bytes: []const u8) {
         // implementation
     }
@@ -147,7 +157,7 @@ func emit(text: []const u8) uses [Writer] {
     Writer.write(text);
 }
 
-effect Writer for Buffer {
+instance Writer for Buffer {
     control write(self: *Buffer, bytes: []const u8)
         uses [Failure[BufferError]]
     {

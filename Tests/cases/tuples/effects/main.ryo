@@ -1,7 +1,7 @@
 import "std/testing";
 type Exchange effect { pair(value: (i32, bool)) (bool, i32); }
 type Handler struct {}
-effect Exchange for Handler {
+instance Exchange for Handler {
     control pair(self: Handler, value: (i32, bool)) {
         return resume((value[1], value[0]));
     }

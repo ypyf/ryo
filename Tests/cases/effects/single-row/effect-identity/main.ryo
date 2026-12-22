@@ -3,7 +3,7 @@ import "std/testing";
 type Signal effect { value() u32; }
 type Answer struct { value: u32 }
 
-effect Signal for Answer {
+instance Signal for Answer {
     control value(self: Self) { return self.value; }
 }
 

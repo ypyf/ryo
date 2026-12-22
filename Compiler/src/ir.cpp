@@ -1980,7 +1980,7 @@ private:
                 } else if (const auto *function_pointer = std::get_if<FuncDecl>(&top.value)) {
                     const auto &function = *function_pointer;
                     const auto function_id = symbols_.functions.at(&function);
-                    assert(!bool(function.method_owner) || !function.return_type.has_value()
+                    assert(!function.owner_target() || !function.return_type.has_value()
                         || facts_->checked_type_expressions.contains(&*function.return_type));
                     const auto return_type = function.return_type.has_value()
                         ? register_type(facts_->checked_type_expressions.at(&*function.return_type))

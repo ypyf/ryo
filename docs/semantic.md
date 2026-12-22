@@ -454,6 +454,15 @@ does not promise a portable C ABI. Tuples and anonymous structures are ordinary
 Ryo values; C records still require the explicit representation and boundary
 rules of [C Interoperability](c-interop.md).
 
+### Instance declarations
+
+In `instance C for T`, name resolution binds `C` and type checking classifies
+the resolved declaration after alias expansion. An interface instance provides
+evidence for a constraint on `T`. An effect instance provides operations for
+a handler of type `T`. The two forms have separate overlap checks and dispatch
+rules, so an interface method and an effect operation may share a name on
+the same target. An error declaration requires `catch` and cannot have instances.
+
 Interfaces are compile-time method-set constraints, not runtime value types.
 An interface constraint is discharged by a unique explicit interface instance
 for its target type, declared with `instance I for T { ... }` as specified in
@@ -466,10 +475,10 @@ its separately declared instance and preserves that interface's method owners.
 `Self` is bound in interface method specifications and method implementations
 as specified in [Interfaces](interfaces.md), and denotes the target type inside
 an effect implementation as specified in [Effect System](effect-system.md).
-A `with` entry selects a named handler applied to receiver state or an
-implicit implementation on an ordinary value. Row parameters have a
+In `body |> provider`, the provider value installs a handler for the lexical
+extent of `body`. Row parameters have a
 distinct kind and cannot stand for value types or constants. The
-[handler typing rules](effect-system.md#handler-typing) determine both
+[handler typing rules](effect-system.md#implementations-and-handlers) determine both
 the resulting value type and the remaining effect requirements.
 
 ### Imported symbols

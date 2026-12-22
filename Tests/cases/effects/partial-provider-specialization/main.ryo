@@ -4,11 +4,11 @@ type Tick effect { tick(); }
 type Read effect { read() u64; }
 type Counter struct { ticks: u64 }
 
-effect Tick for Counter {
+instance Tick for Counter {
     func tick(self: *Self) { self.ticks += 1; }
 }
 
-effect Read for Counter {
+instance Read for Counter {
     control read(self: Self) { return resume(40) + 2; }
 }
 
@@ -33,7 +33,7 @@ func nested(count: u64) u64 uses [Tick] {
 }
 
 type Reader struct {}
-effect Read for Reader {
+instance Read for Reader {
     control read(self: Self) { return resume(30) + 3; }
 }
 

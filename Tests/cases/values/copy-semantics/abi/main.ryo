@@ -2,7 +2,7 @@ type Large struct { items: [8]i64, pointer: *i64, view: []i64 }
 type Transform effect { apply(value: Large) Large; }
 type Transformer struct { saved: Large }
 
-effect Transform for Transformer {
+instance Transform for Transformer {
     control apply(self: Self, value: Large) {
         self.saved.items[0] += 1;
         value.items[0] += self.saved.items[0];

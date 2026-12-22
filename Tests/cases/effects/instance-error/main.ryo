@@ -1,0 +1,13 @@
+type Fault error { fail(); }
+type Handler struct {}
+
+instance Fault for Handler {
+    control fail(self: Self) {}
+}
+
+test "error operations require catch" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "error effects are handled with `catch`"
+// DIAGNOSTIC-COUNT: 1

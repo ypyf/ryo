@@ -1,7 +1,7 @@
 import "std/testing";
 type Ask effect { value() i64; }
 type Answer struct {}
-effect Ask for Answer {
+instance Ask for Answer {
     control value(self: Answer) { return 41 ;}
 }
 func read() i64 uses [Ask] { return Ask.value() ;}

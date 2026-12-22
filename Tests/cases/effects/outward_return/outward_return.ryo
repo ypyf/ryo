@@ -1,7 +1,7 @@
 import "std/testing";
 type Stop effect { value() i64; }
 type Recover struct {}
-effect Stop for Recover {
+instance Stop for Recover {
     control value(self: Recover) { return 9; }
 }
 test "handler result inference with an outward return" {

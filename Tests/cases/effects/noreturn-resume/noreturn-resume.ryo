@@ -4,7 +4,7 @@ type Exit effect {
 
 type Stopper struct {}
 
-effect Exit for Stopper {
+instance Exit for Stopper {
     control stop(self: Stopper) {
         resume();
     }

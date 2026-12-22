@@ -375,11 +375,6 @@ private:
         }
         if (consume("instance")) {
             const auto start = tokens_[position_ - 1];
-            if (is_private || external_decl) {
-                report(
-                    "instance declarations use the visibility of their interface and target type");
-                return false;
-            }
             std::vector<std::string> generic_parameters;
             std::vector<std::optional<ConstraintExpr>> parameter_constraints;
             if (consume("[")) {
@@ -402,35 +397,41 @@ private:
                 if (!expect("]"))
                     return false;
             }
-            auto interface = parse_type();
-            if (!interface || !expect("for"))
+            auto contract = parse_named_type();
+            if (!contract || !expect("for"))
                 return false;
             auto target = parse_type();
             if (!target || !expect("{"))
                 return false;
-            auto owner = std::make_shared<MethodOwnerSyntax>(MethodOwnerSyntax { std::move(*target),
-                std::move(*interface), std::move(generic_parameters),
-                std::move(parameter_constraints), span_from(start) });
+            auto instance = std::make_shared<InstanceSyntax>(InstanceSyntax { std::move(*contract),
+                std::move(*target), std::move(generic_parameters), std::move(parameter_constraints),
+                is_private, span_from(start), source.declarations.size() });
             while (!at("}") && !at_end()) {
-                const bool private_method = consume("private");
-                if (!at("func")) {
-                    report("expected instance method declaration");
+                const bool private_member = consume("private");
+                const bool control = at("control");
+                if (private_member && control) {
+                    report("control members use the visibility of their instance");
                     return false;
                 }
-                auto method = parse_func_decl(private_method);
-                if (!method)
-                    return false;
-                if (method->method_owner) {
-                    report("instance methods use their enclosing owner");
+                if (!control && !at("func")) {
+                    report("expected func or control instance member");
                     return false;
                 }
-                method->method_owner = owner;
-                source.declarations.push_back(TopDecl { std::move(*method) });
+                auto member = parse_func_decl(private_member, false, control);
+                if (!member)
+                    return false;
+                if (member->method_owner) {
+                    report("instance members use their enclosing owner");
+                    return false;
+                }
+                member->instance = instance;
+                source.declarations.push_back(TopDecl { std::move(*member) });
             }
             if (!expect("}"))
                 return false;
-            owner->span = span_from(start);
-            source.instances.push_back(std::move(owner));
+            instance->span = span_from(start);
+            instance->member_count = source.declarations.size() - instance->first_member;
+            source.instances.push_back(std::move(instance));
             return true;
         }
         if (at("func")) {
@@ -449,39 +450,7 @@ private:
             source.declarations.push_back(TopDecl { std::move(*function) });
             return true;
         }
-        if (consume("effect")) {
-            const auto start = tokens_[position_ - 1];
-            auto effect = parse_named_type();
-            if (!effect || !expect("for"))
-                return false;
-            auto target = parse_named_type();
-            if (!target || !expect("{"))
-                return false;
-            auto owner = std::make_shared<EffectImplementationSyntax>(EffectImplementationSyntax {
-                std::move(*effect), std::move(*target), is_private, span_from(start) });
-            while (!at("}") && !at_end()) {
-                const bool control = at("control");
-                if (!control && !at("func")) {
-                    report("expected func or control effect implementation member");
-                    return false;
-                }
-                auto member = parse_func_decl(is_private, false, control);
-                if (!member)
-                    return false;
-                if (member->method_owner) {
-                    report("effect implementation members use their enclosing owner");
-                    return false;
-                }
-                member->effect_owner = owner;
-                source.declarations.push_back(TopDecl { std::move(*member) });
-            }
-            if (!expect("}"))
-                return false;
-            owner->span = span_from(start);
-            source.effect_implementations.push_back(std::move(owner));
-            return true;
-        }
-        report("expected type, func, var, const, instance, effect, or test declaration");
+        report("expected type, func, var, const, instance, or test declaration");
         return false;
     }
 
@@ -890,8 +859,7 @@ private:
             owner.kind = TypeExpr::Kind::Named;
             owner.name = std::move(*name);
             owner.span = span_from(start);
-            declaration.method_owner = std::make_shared<MethodOwnerSyntax>(
-                MethodOwnerSyntax { std::move(owner), std::nullopt, { }, { }, span_from(start) });
+            declaration.method_owner = std::make_shared<TypeExpr>(std::move(owner));
             name = take_name(true);
             if (!name.has_value())
                 return std::nullopt;

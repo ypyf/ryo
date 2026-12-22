@@ -3,7 +3,7 @@ import "std/random";
 import "std/testing";
 
 type FixedTime struct { nanos: i64 }
-effect time.WallClock for FixedTime {
+instance time.WallClock for FixedTime {
     func now(self: Self) time.Timestamp {
         return time.Timestamp.from_unix_nanos(self.nanos);
     }
@@ -27,7 +27,7 @@ test "timestamp conversion preserves the full signed range without a clock" {
 }
 
 type CountingClock struct { calls: i64 }
-effect time.WallClock for CountingClock {
+instance time.WallClock for CountingClock {
     func now(self: *Self) time.Timestamp {
         self.calls += 1;
         return time.Timestamp.from_unix_nanos(self.calls);

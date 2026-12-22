@@ -14,7 +14,7 @@ instance Sink[i32] for Target {
 }
 
 type Logger struct {}
-effect Audit[i32] for Logger {
+instance Audit[i32] for Logger {
     func record(self: Logger, value: i32) {}
 }
 

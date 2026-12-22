@@ -189,7 +189,7 @@ private:
     };
 
     struct EffectImplementation {
-        const EffectImplementationSyntax *syntax = nullptr;
+        const InstanceSyntax *syntax = nullptr;
         const EffectDecl *effect = nullptr;
         std::size_t file = 0;
         TypeId effect_type = 0;
@@ -291,7 +291,8 @@ private:
     void validate_instance_coherence();
     void validate_instances();
     bool receiver_needs_address(const HIRType &parameter, const HIRType &argument, bool location);
-    void collect_effect_implementations();
+    void collect_effect_implementation(
+        const InstanceSyntax &syntax, std::size_t file, TypeId effect_type, TypeId target_type);
     void validate_effect_implementations();
     std::optional<std::vector<GenericArgument>> match_effect_implementation(
         const EffectImplementation &implementation, TypeId effect, TypeId target);
@@ -642,6 +643,7 @@ private:
     std::unordered_set<SymbolKey, SymbolKeyHash> user_effect_names_;
     std::map<MemberKey, FunctionRef> methods_;
     std::vector<EffectImplementation> effect_implementations_;
+    std::unordered_map<const InstanceSyntax *, std::size_t> effect_owners_;
     const TypeDecl *default_integer_type_ = nullptr;
     const TypeDecl *default_float_type_ = nullptr;
     const TypeDecl *bool_type_ = nullptr;

@@ -2,7 +2,7 @@ import "std/testing";
 
 type Step effect { next() i64; }
 type Counter struct { value: i64 }
-effect Step for Counter {
+instance Step for Counter {
     func next(self: *Self) i64 {
         self.value += 1;
         return self.value;
@@ -22,7 +22,7 @@ test "repeated installations reuse dispatch storage after completion" {
 }
 
 type Adjust struct {}
-effect Step for Adjust {
+instance Step for Adjust {
     control next(self: Self) uses [Step] {
         value := Step.next();
         return resume(value) + 1;
@@ -42,7 +42,7 @@ test "nested forwarding and resumed results survive repeated installations" {
 }
 
 type Stop struct {}
-effect Step for Stop {
+instance Step for Stop {
     control next(self: Self) { return 7; }
 }
 func record(count: *i64) { *count += 1; }

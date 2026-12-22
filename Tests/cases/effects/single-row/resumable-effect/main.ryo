@@ -1,7 +1,7 @@
 type Log effect { write(); }
 type Logger struct {}
 
-effect Log for Logger {
+instance Log for Logger {
     func write(self: Self) {}
 }
 

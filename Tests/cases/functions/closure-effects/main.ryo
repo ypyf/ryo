@@ -1,7 +1,7 @@
 import "std/testing";
 type Source effect { next() i32; }
 type Provider struct { value: i32 }
-effect Source for Provider {
+instance Source for Provider {
     func next(self: *Provider) i32 { self.value += 1; return self.value; }
 }
 func invoke(f: func () i32 uses [Source]) i32 { return f(); }
@@ -30,7 +30,7 @@ test "pure closures widen to effectful function types" {
 }
 
 type Other effect { get() i32; }
-effect Other for Provider {
+instance Other for Provider {
     func get(self: *Provider) i32 { return self.value; }
 }
 func invoke_both(f: func () i32 uses [Source, Other]) i32 { return f(); }
@@ -42,7 +42,7 @@ test "explicit closure uses permits inferred additional requirements" {
 }
 
 type GenericSource[T] effect { get() T; }
-effect GenericSource[i32] for Provider {
+instance GenericSource[i32] for Provider {
     func get(self: *Provider) i32 { return self.value; }
 }
 func read_generic[T]() T uses [GenericSource[T]] {

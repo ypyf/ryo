@@ -94,13 +94,13 @@ test "typed bindings and unevaluated length queries" {
 type Read effect { number() i64; }
 type Base struct {}
 type Adjust struct {}
-effect Read for Base {
+instance Read for Base {
     func number(self: Base) i64 {
         const base = first;
         return base;
     }
 }
-effect Read for Adjust {
+instance Read for Adjust {
     control number(self: Adjust) {
         const delta = later - first;
         const suffix: []const u8 = "a" + "b";

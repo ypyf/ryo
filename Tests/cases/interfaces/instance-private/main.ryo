@@ -1,0 +1,11 @@
+type Marker interface {}
+type Item struct {}
+
+private instance Marker for Item {}
+
+test "interface instance visibility follows the interface and target" {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "interface instances use the visibility"
+// DIAGNOSTIC-COUNT: 1

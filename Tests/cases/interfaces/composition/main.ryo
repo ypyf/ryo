@@ -19,7 +19,7 @@ type Probe[T: Read + Write] effect {
     check[U: Read + Write](value: U) i32;
 }
 type ProbeHandler struct {}
-effect Probe[Item] for ProbeHandler {
+instance Probe[Item] for ProbeHandler {
     func get(self: ProbeHandler) Item { return Item{n: 3}; }
     func check(self: ProbeHandler, value: Read + Write) i32 {
         return value.read() + value.write();

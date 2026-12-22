@@ -15,7 +15,7 @@ instance Apply for Target {
 func invoke[T: Apply](target: T) i32 { return target.apply(true); }
 
 type Paint effect { paint[T: Drawable](value: T) i32; }
-effect Paint for Target {
+instance Paint for Target {
     func paint(self: Self, value: Drawable) i32 { return value.draw(); }
 }
 

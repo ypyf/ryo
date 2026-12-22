@@ -25,9 +25,9 @@ type Sum struct {
     total: u64,
 }
 
-effect iter.Yield[u32] for Sum {
+instance iter.Yield[u32] for Sum {
     func emit(self: *Self, value: u32) {
-        self.total += value;
+        self.total += u64(value);
     }
 }
 

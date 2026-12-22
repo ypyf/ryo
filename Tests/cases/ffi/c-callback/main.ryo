@@ -17,7 +17,7 @@ export "C" func callback_factory() Callback { return increment; }
 extern "C" func reenter(callback: Callback, depth: ffi.c_int, data: *ffi.c_void) ffi.c_int;
 type Step effect { amount() ffi.c_int; }
 type StepHandler struct {}
-effect Step for StepHandler { func amount(self: StepHandler) ffi.c_int { return 1; } }
+instance Step for StepHandler { func amount(self: StepHandler) ffi.c_int { return 1; } }
 
 export "C" func recursive_callback(depth: ffi.c_int, data: *ffi.c_void) ffi.c_int {
     if depth == 0 { return *ptr_cast[*ffi.c_int](data); }

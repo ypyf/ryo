@@ -1,7 +1,7 @@
 type E effect { a(); }
 type F effect { a(); }
 type T struct {}
-effect E for T { func a(self: T) {} }
+instance E for T { func a(self: T) {} }
 func missing() uses [] { F.a() |> T{}; }
 func main() {}
 

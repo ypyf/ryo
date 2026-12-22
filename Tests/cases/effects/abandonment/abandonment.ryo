@@ -2,7 +2,7 @@ import "std/testing";
 import "std/effects";
 type Failure effect { fail(code: i64); }
 type Recover struct {}
-effect Failure for Recover {
+instance Failure for Recover {
     control fail(self: Recover, code: i64) { return 40; }
 }
 func read() i64 uses [Failure] {
@@ -17,7 +17,7 @@ test "a handler can abandon a suspended computation and return the handle result
 type TextOutcome struct { code: i64, message: []const u8 }
 type Halt effect { stop(); }
 type TextRecovery struct {}
-effect Halt for TextRecovery {
+instance Halt for TextRecovery {
     control stop(self: TextRecovery) { TextOutcome{code: 9, message: "failed"}; }
 }
 func recover_text() TextOutcome uses [Halt] {

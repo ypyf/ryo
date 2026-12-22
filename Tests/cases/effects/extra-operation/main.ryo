@@ -1,6 +1,6 @@
 type E effect { a(); }
 type T struct {}
-effect E for T { func a(self: T) {} func b(self: T) {} }
+instance E for T { func a(self: T) {} func b(self: T) {} }
 func main() {}
 
 // RUN: build

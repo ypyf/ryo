@@ -1,0 +1,36 @@
+import "std/testing";
+
+type Cell struct { value: i32 }
+
+instance Reader for Cell {
+    func read(self: Self) i32 { return self.value; }
+}
+
+instance Read[i32] for Cell {
+    func read(self: Self) i32 { return self.value + 1; }
+}
+
+type Reader = Readable;
+type Readable interface { read(self) i32; }
+type Read[T] effect { read() T; }
+
+func through_interface[T: Readable](cell: T) i32 { return cell.read(); }
+
+test "interface and effect instances dispatch same-named members independently" {
+    cell := Cell{value: 41};
+    testing.expect_eq(41, through_interface(cell));
+    testing.expect_eq(41, cell.read());
+    testing.expect_eq(42, Read[i32].read() |> cell);
+}
+
+type Controlled struct { value: i32 }
+
+private instance Read[i32] for Controlled {
+    control read(self: Self) {
+        return resume(self.value) + 1;
+    }
+}
+
+test "control resumes the handled expression before adjusting its result" {
+    testing.expect_eq(43, (Read[i32].read() * 2) |> Controlled{value: 21});
+}

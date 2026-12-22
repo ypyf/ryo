@@ -595,7 +595,6 @@ TypeCheckResult TypeChecker::check(bool check_unsafe)
     if (!diagnostics_.empty())
         return TypeCheckResult { diagnostics_.take(), { } };
     validate_instances();
-    collect_effect_implementations();
     validate_effect_implementations();
     if (!diagnostics_.empty())
         return TypeCheckResult { diagnostics_.take(), { } };
@@ -1068,7 +1067,7 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
             result.kind = callee.value == "sizeof" ? ConstantExpression::Kind::Size
                                                    : ConstantExpression::Kind::Alignment;
             auto operand = resolve_type_syntax(*syntax, file, parameters);
-            if (!binding_syntax_ && current_function_ && current_function_->method_owner)
+            if (!binding_syntax_ && current_function_ && current_function_->owner_target())
                 operand = bind_self(operand, type_of(*current_function_->owner_target()));
             check_constant_type(operand, file);
             result.type_operand = type_table_.intern(std::move(operand));
@@ -2184,9 +2183,9 @@ void TypeChecker::bind_type_syntax()
     for (std::size_t file = 0; file < files_.size(); ++file) {
         for (const auto &top : files_[file].declarations) {
             const auto *function = std::get_if<FuncDecl>(&top.value);
-            if (function == nullptr || !function->method_owner || function->method_owner->interface)
+            if (function == nullptr || !function->method_owner)
                 continue;
-            const auto owner = types_.find(syntax_symbol(function->method_owner->target, file));
+            const auto owner = types_.find(syntax_symbol(*function->method_owner, file));
             if (owner == types_.end())
                 continue;
             const auto &owner_parameters = symbols_.parameters.at(owner->second.declaration);
@@ -2401,32 +2400,28 @@ void TypeChecker::bind_type_syntax()
         }
     }
     for (std::size_t file = 0; file < files_.size(); ++file) {
-        const auto bind_owner = [&](const auto &instance) {
+        for (const auto &instance : files_[file].instances) {
             auto &scope = symbols_.scopes[instance.get()];
             auto &ids = symbols_.parameters[instance.get()];
-            bool explicit_parameters = false;
-            if constexpr (std::is_same_v<std::decay_t<decltype(*instance)>, MethodOwnerSyntax>) {
-                explicit_parameters = !instance->generic_parameters.empty();
-                for (std::size_t index = 0; index < instance->generic_parameters.size(); ++index) {
-                    const auto &name = instance->generic_parameters[index];
-                    const auto id = symbols_.next++;
-                    if (name == self_type_name || !scope.emplace(name, id).second) {
-                        report(file, "duplicate interface instance parameter `" + name + "`",
-                            instance->span);
-                        continue;
-                    }
-                    ids.push_back(id);
-                    symbols_.generic_parameters.emplace(
-                        id, GenericParameter { GenericParameter::Kind::Type, id, std::nullopt });
+            const bool explicit_parameters = !instance->generic_parameters.empty();
+            for (std::size_t index = 0; index < instance->generic_parameters.size(); ++index) {
+                const auto &name = instance->generic_parameters[index];
+                const auto id = symbols_.next++;
+                if (name == self_type_name || !scope.emplace(name, id).second) {
+                    report(file, "duplicate instance parameter `" + name + "`", instance->span);
+                    continue;
                 }
-                for (std::size_t index = 0;
-                    index < std::min(ids.size(), instance->parameter_constraints.size()); ++index) {
-                    const auto &syntax = instance->parameter_constraints[index];
-                    if (!syntax)
-                        continue;
-                    auto &parameter = symbols_.generic_parameters.at(ids[index]);
-                    bind_bound(parameter, resolve_constraint(*syntax, file, scope));
-                }
+                ids.push_back(id);
+                symbols_.generic_parameters.emplace(
+                    id, GenericParameter { GenericParameter::Kind::Type, id, std::nullopt });
+            }
+            for (std::size_t index = 0;
+                index < std::min(ids.size(), instance->parameter_constraints.size()); ++index) {
+                const auto &syntax = instance->parameter_constraints[index];
+                if (!syntax)
+                    continue;
+                auto &parameter = symbols_.generic_parameters.at(ids[index]);
+                bind_bound(parameter, resolve_constraint(*syntax, file, scope));
             }
             const auto owner_type = resolve_type_syntax(instance->target, file, scope);
             const auto *owner = declaration_for(owner_type);
@@ -2476,54 +2471,27 @@ void TypeChecker::bind_type_syntax()
                     }
                 }
             }
-            for (const auto &top : files_[file].declarations) {
-                if (std::holds_alternative<VarDecl>(top.value))
-                    continue;
-                const auto *function = std::get_if<FuncDecl>(&top.value);
-                const bool belongs = [&] {
-                    if constexpr (std::is_same_v<std::decay_t<decltype(*instance)>,
-                                      MethodOwnerSyntax>)
-                        return function && function->method_owner == instance;
-                    else
-                        return function && function->effect_owner == instance;
-                }();
-                if (belongs) {
-                    auto function_scope = scope;
-                    const auto method_ids = symbols_.parameters.at(function);
-                    for (std::size_t index = 0; index < function->generic_parameters.size();
-                        ++index) {
-                        const auto &name = function->generic_parameters[index];
-                        if (!function_scope.emplace(name, method_ids[index]).second)
-                            report(file,
-                                "instance method type parameter conflicts with an enclosing name",
-                                index < function->parameter_spans.size()
-                                    ? function->parameter_spans[index]
-                                    : function->span);
-                    }
-                    symbols_.scopes[function] = std::move(function_scope);
-                    auto &function_ids = symbols_.parameters[function];
-                    function_ids.insert(function_ids.begin(), ids.begin(), ids.end());
+            for (const auto &top : files_[file].members(*instance)) {
+                const auto *function = &std::get<FuncDecl>(top.value);
+                auto function_scope = scope;
+                const auto method_ids = symbols_.parameters.at(function);
+                for (std::size_t index = 0; index < function->generic_parameters.size(); ++index) {
+                    const auto &name = function->generic_parameters[index];
+                    if (!function_scope.emplace(name, method_ids[index]).second)
+                        report(file,
+                            "instance method type parameter conflicts with an enclosing name",
+                            index < function->parameter_spans.size()
+                                ? function->parameter_spans[index]
+                                : function->span);
                 }
+                symbols_.scopes[function] = std::move(function_scope);
+                auto &function_ids = symbols_.parameters[function];
+                function_ids.insert(function_ids.begin(), ids.begin(), ids.end());
             }
-        };
-        for (const auto &instance : files_[file].instances)
-            bind_owner(instance);
-        for (const auto &implementation : files_[file].effect_implementations)
-            bind_owner(implementation);
-    }
-    for (std::size_t file = 0; file < files_.size(); ++file) {
-        for (const auto &instance : files_[file].instances) {
-            const auto &scope = symbols_.scopes.at(instance.get());
             const auto target = resolve_type_syntax(instance->target, file, scope);
             facts_.checked_type_expressions[&instance->target] = type_table_.intern(target);
-            if (!facts_.checked_type_expressions.contains(&*instance->interface))
-                facts_.checked_type_expressions[&*instance->interface] = type_table_.intern(
-                    bind_self(resolve_type_syntax(*instance->interface, file, scope), target));
-        }
-        for (const auto &implementation : files_[file].effect_implementations) {
-            for (const auto *syntax : { &implementation->target, &implementation->effect })
-                facts_.checked_type_expressions[syntax] = type_table_.intern(
-                    resolve_type_syntax(*syntax, file, symbols_.scopes.at(implementation.get())));
+            facts_.checked_type_expressions[&instance->contract] = type_table_.intern(
+                bind_self(resolve_type_syntax(instance->contract, file, scope), target));
         }
     }
     const auto saved_file = current_file_;
@@ -2539,10 +2507,8 @@ void TypeChecker::bind_type_syntax()
             const auto &ids = symbols_.parameters.at(source);
             const auto *function_decl = std::get_if<FuncDecl>(&top.value);
             current_function_ = function_decl;
-            if (function_decl && function_decl->method_owner
-                && !function_decl->method_owner->interface) {
-                const auto owner
-                    = types_.find(syntax_symbol(function_decl->method_owner->target, file));
+            if (function_decl && function_decl->method_owner) {
+                const auto owner = types_.find(syntax_symbol(*function_decl->method_owner, file));
                 if (owner != types_.end()) {
                     const auto &declaration = *owner->second.declaration;
                     auto owner_scope = symbols_.scopes.at(&declaration);
@@ -2746,12 +2712,12 @@ void TypeChecker::bind_type_syntax()
                     bind_bound(
                         parameter, checked_constraint(*function->parameter_constraints[index]));
                 }
-                if (bool(function->method_owner)) {
-                    bind(function->method_owner->target, bind);
-                    owner = type_of(function->method_owner->target);
-                    if (function->method_owner->interface) {
-                        bind(*function->method_owner->interface, bind);
-                    } else if (const auto *declaration = declaration_for(*owner)) {
+                if (function->instance) {
+                    owner = type_of(function->instance->target);
+                } else if (function->method_owner) {
+                    bind(*function->method_owner, bind);
+                    owner = type_of(*function->method_owner);
+                    if (const auto *declaration = declaration_for(*owner)) {
                         for (const auto parameter : symbols_.parameters.at(declaration)) {
                             const auto &generic = symbols_.generic_parameters.at(parameter);
                             if (generic.kind == GenericParameter::Kind::Type) {
@@ -2771,13 +2737,8 @@ void TypeChecker::bind_type_syntax()
                             }
                         }
                         facts_.checked_type_expressions.insert_or_assign(
-                            &function->method_owner->target, type_table_.intern(*owner));
+                            function->method_owner.get(), type_table_.intern(*owner));
                     }
-                }
-                if (function->effect_owner) {
-                    bind(function->effect_owner->target, bind);
-                    bind(function->effect_owner->effect, bind);
-                    owner = type_of(function->effect_owner->target);
                 }
                 for (const auto &parameter : function->parameters) {
                     bind(parameter.type, bind);
@@ -2882,9 +2843,8 @@ void TypeChecker::bind_type_syntax()
                     continue;
                 }
                 if (parameter.is_const) {
-                    if (function->effect_owner || function->external_symbol
-                        || function->export_symbol
-                        || (function->method_owner && function->method_owner->interface)) {
+                    if (function->instance || function->external_symbol
+                        || function->export_symbol) {
                         report(file.file_index,
                             "const parameters require an ordinary function or type-owned method",
                             parameter.span);
@@ -3142,14 +3102,14 @@ std::optional<TypeChecker::SymbolKey> TypeChecker::expression_symbol(
 
 const TypeChecker::FunctionRef *TypeChecker::effect_member(std::string_view name) const
 {
-    if (!current_function_ || !current_function_->effect_owner)
+    if (!current_function_ || !current_function_->instance)
         return nullptr;
-    for (const auto &implementation : effect_implementations_)
-        if (implementation.syntax == current_function_->effect_owner.get()) {
-            const auto member = implementation.members.find(std::string(name));
-            return member == implementation.members.end() ? nullptr : &member->second;
-        }
-    return nullptr;
+    const auto owner = effect_owners_.find(current_function_->instance.get());
+    if (owner == effect_owners_.end())
+        return nullptr;
+    const auto &members = effect_implementations_[owner->second].members;
+    const auto member = members.find(std::string(name));
+    return member == members.end() ? nullptr : &member->second;
 }
 
 const TypeChecker::FunctionRef *TypeChecker::lookup_callee(
@@ -3242,8 +3202,8 @@ void TypeChecker::collect_methods()
             const auto *function = std::get_if<FuncDecl>(&top.value);
             if (!function)
                 continue;
-            if (function->method_owner && !function->method_owner->interface) {
-                const auto owner = type_of(function->method_owner->target);
+            if (function->method_owner) {
+                const auto owner = type_of(*function->method_owner);
                 if (!methods_
                         .emplace(member_key(owner, function->name), FunctionRef { function, file })
                         .second)
@@ -3253,10 +3213,26 @@ void TypeChecker::collect_methods()
     }
     for (std::size_t file = 0; file < files_.size(); ++file) {
         for (const auto &syntax : files_[file].instances) {
+            const auto contract = resolve_alias(type_of(syntax->contract));
+            const auto target = type_table_.intern(resolve_alias(type_of(syntax->target)));
+            if (contract.effect_declaration) {
+                collect_effect_implementation(*syntax, file, type_table_.intern(contract), target);
+                continue;
+            }
+            const auto *definition = declaration_for(contract);
+            if (!definition || definition->kind != TypeDecl::Kind::Interface) {
+                report(file, "instance requires an interface or effect", syntax->contract.span);
+                continue;
+            }
+            if (syntax->is_private) {
+                report(file,
+                    "interface instances use the visibility of their interface and target type",
+                    syntax->span);
+                continue;
+            }
             InterfaceInstance instance;
-            instance.interface_type
-                = type_table_.intern(resolve_alias(type_of(*syntax->interface)));
-            instance.target_type = type_table_.intern(resolve_alias(type_of(syntax->target)));
+            instance.interface_type = type_table_.intern(contract);
+            instance.target_type = target;
             instance.file_index = file;
             instance.span = syntax->span;
             for (const auto id : symbols_.parameters.at(syntax.get()))
@@ -3266,10 +3242,13 @@ void TypeChecker::collect_methods()
                 = interface_methods(type_table_.records[instance.interface_type],
                     type_table_.records[instance.target_type]);
             instance.methods.resize(requirements.size(), std::numeric_limits<FunctionId>::max());
-            for (const auto &top : files_[file].declarations) {
-                const auto *function = std::get_if<FuncDecl>(&top.value);
-                if (!function || function->method_owner != syntax)
+            for (const auto &top : files_[file].members(*syntax)) {
+                const auto *function = &std::get<FuncDecl>(top.value);
+                if (function->is_control) {
+                    report(
+                        file, "interface instances cannot contain control members", function->span);
                     continue;
+                }
                 const auto found = std::ranges::find_if(requirements,
                     [&](const auto &method) { return method.name == function->name; });
                 if (found == requirements.end()) {
@@ -3334,32 +3313,32 @@ void TypeChecker::register_tuple_equality()
     }
 }
 
-void TypeChecker::collect_effect_implementations()
+void TypeChecker::collect_effect_implementation(
+    const InstanceSyntax &syntax, std::size_t file, TypeId effect_type, TypeId target_type)
 {
-    for (std::size_t file = 0; file < files_.size(); ++file) {
-        for (const auto &syntax : files_[file].effect_implementations) {
-            EffectImplementation implementation;
-            implementation.syntax = syntax.get();
-            implementation.file = file;
-            implementation.effect_type = type_table_.intern(type_of(syntax->effect));
-            implementation.target_type = type_table_.intern(resolve_alias(type_of(syntax->target)));
-            const auto effect = type_table_.records[implementation.effect_type].effect_declaration;
-            if (effect)
-                implementation.effect = symbols_.effect_sources.at(effect);
-            for (const auto id : symbols_.parameters.at(syntax.get()))
-                implementation.parameters.push_back(symbols_.generic_parameters.at(id));
-            for (const auto &top : files_[file].declarations) {
-                const auto *function = std::get_if<FuncDecl>(&top.value);
-                if (function && function->effect_owner == syntax
-                    && !implementation.members
-                        .emplace(function->name, FunctionRef { function, file })
-                        .second)
-                    report(file, "duplicate effect implementation member `" + function->name + "`",
-                        function->span);
-            }
-            effect_implementations_.push_back(std::move(implementation));
-        }
+    if (!syntax.generic_parameters.empty()) {
+        report(file, "effect instance parameters are inferred from the target type", syntax.span);
+        return;
     }
+    EffectImplementation implementation;
+    implementation.syntax = &syntax;
+    implementation.file = file;
+    implementation.effect_type = effect_type;
+    implementation.target_type = target_type;
+    implementation.effect
+        = symbols_.effect_sources.at(type_table_.records[effect_type].effect_declaration);
+    for (const auto id : symbols_.parameters.at(&syntax))
+        implementation.parameters.push_back(symbols_.generic_parameters.at(id));
+    for (const auto &top : files_[file].members(syntax)) {
+        const auto &function = std::get<FuncDecl>(top.value);
+        if (function.is_private)
+            report(file, "effect members use the visibility of their instance", function.span);
+        if (!implementation.members.emplace(function.name, FunctionRef { &function, file }).second)
+            report(file, "duplicate effect implementation member `" + function.name + "`",
+                function.span);
+    }
+    effect_owners_.emplace(&syntax, effect_implementations_.size());
+    effect_implementations_.push_back(std::move(implementation));
 }
 
 std::optional<std::vector<GenericArgument>> TypeChecker::match_effect_implementation(
@@ -3401,11 +3380,6 @@ void TypeChecker::validate_effect_implementations()
         const auto &implementation = effect_implementations_[i];
         current_file_ = implementation.file;
         const auto &syntax = *implementation.syntax;
-        if (!implementation.effect) {
-            report(current_file_, "effect implementation requires an effect instantiation",
-                syntax.effect.span);
-            continue;
-        }
         if (implementation.effect->is_error) {
             report(current_file_,
                 "error effects are handled with `catch` and cannot be implemented", syntax.span);
@@ -3419,7 +3393,7 @@ void TypeChecker::validate_effect_implementations()
             report(current_file_, "effect implementation target must resolve to a named type",
                 syntax.target.span);
         check_generic_arguments(symbols_.parameters.at(implementation.effect),
-            effect_type.arguments, syntax.effect.span);
+            effect_type.arguments, syntax.contract.span);
         std::size_t effect_file = current_file_;
         for (const auto &[name, reference] : effects_)
             if (reference.declaration == implementation.effect)
@@ -4150,8 +4124,9 @@ HIRType TypeChecker::c_function_type(const FuncDecl &function)
 
 std::optional<HIRType> TypeChecker::function_type(const FuncDecl &function)
 {
-    if (function.is_control || function.effect_owner || !function.generic_parameters.empty()
-        || function.c_variadic
+    if (function.is_control
+        || (function.instance && effect_owners_.contains(function.instance.get()))
+        || !function.generic_parameters.empty() || function.c_variadic
         || (!function.parameters.empty() && function.parameters.back().variadic))
         return std::nullopt;
     HIRType result;
@@ -4227,8 +4202,9 @@ void TypeChecker::validate_func_decl(const FuncDecl &function, std::size_t file_
         if (function.uses.has_value())
             report(file_index, "C declarations cannot have effect clauses", function.span);
         if (function.export_symbol
-            && (function.is_private || function.method_owner || !function.generic_parameters.empty()
-                || function.c_variadic || function.export_symbol->empty()
+            && (function.is_private || function.owner_target()
+                || !function.generic_parameters.empty() || function.c_variadic
+                || function.export_symbol->empty()
                 || function.export_symbol->find('\0') != std::string::npos))
             report(file_index,
                 "C exports require a public non-generic fixed-arity function and a valid symbol",
@@ -4255,7 +4231,7 @@ void TypeChecker::validate_func_decl(const FuncDecl &function, std::size_t file_
             function.span);
     if (function.is_control && function.return_type.has_value())
         report(file_index, "control cannot declare a result type", function.span);
-    if (bool(function.method_owner) && function.external_symbol.has_value())
+    if (function.owner_target() && function.external_symbol.has_value())
         report(file_index, "external declarations cannot be methods", function.span);
     if (function.external_symbol.has_value()) {
         if (!symbols_.parameters.at(&function).empty())
@@ -4285,16 +4261,16 @@ void TypeChecker::validate_func_decl(const FuncDecl &function, std::size_t file_
     }
     if (function.method_owner) {
         const auto &syntax = *function.method_owner;
-        const auto target = type_of(syntax.target);
+        const auto target = type_of(syntax);
         const auto *owner = declaration_for(target);
-        if (!syntax.interface && !owner) {
-            report(file_index, "method owner must resolve to a named type", syntax.target.span);
-        } else if (!syntax.interface) {
+        if (!owner) {
+            report(file_index, "method owner must resolve to a named type", syntax.span);
+        } else {
             if (owner->kind == TypeDecl::Kind::Alias)
-                report(file_index, "a type alias cannot own methods", syntax.target.span);
+                report(file_index, "a type alias cannot own methods", syntax.span);
             if (owner->kind == TypeDecl::Kind::Interface)
                 report(file_index, "an interface declaration cannot own Type-owned methods",
-                    syntax.target.span);
+                    syntax.span);
             if (core_primitive(*owner)
                 || module_key(type_decl_file(*owner)) != module_key(file_index))
                 report(file_index,
@@ -4302,7 +4278,7 @@ void TypeChecker::validate_func_decl(const FuncDecl &function, std::size_t file_
                     function.span);
             if (owner->parameters.size() != function_parameter_offset(function))
                 report(file_index, "method owner type parameters do not match the named type",
-                    syntax.target.span);
+                    syntax.span);
             if (representation_has_field(*owner, function.name))
                 report(file_index, "method name conflicts with a structure field", function.span);
             if (owner->kind == TypeDecl::Kind::Enum
@@ -4313,7 +4289,7 @@ void TypeChecker::validate_func_decl(const FuncDecl &function, std::size_t file_
         validate_type(target, file_index, generic_parameters);
     }
     auto method_parameters = generic_parameters;
-    if (bool(function.method_owner))
+    if (function.owner_target())
         method_parameters.emplace_back(self_type_name);
     for (const auto &parameter : function.parameters) {
         if (!names.insert(parameter.name).second) {
@@ -9450,10 +9426,6 @@ void TypeChecker::validate_instance_headers()
             report(current_file_,
                 "interface instance target must be a named or supported structural type",
                 instance.span);
-        if (!definition || definition->kind != TypeDecl::Kind::Interface) {
-            report(current_file_, "instance requires an interface", instance.span);
-            continue;
-        }
         if (!instance.parameters.empty()) {
             const auto matches = symbols_.instances.find(
                 type_table_, instance.interface_type, instance.target_type);

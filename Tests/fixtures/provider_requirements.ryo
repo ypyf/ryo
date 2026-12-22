@@ -5,16 +5,16 @@ type Source[T] struct { value: T }
 type Sink[T] struct {}
 type FallibleSource struct { value: i32 }
 
-effect Read[T] for Source[T] {
+instance Read[T] for Source[T] {
     func read(self: Self) T uses [Observe[T]] {
         Observe[T].observe(self.value);
         return self.value;
     }
 }
-effect Observe[T] for Sink[T] {
+instance Observe[T] for Sink[T] {
     func observe(self: Self, value: T) {}
 }
-effect Read[i32] for FallibleSource {
+instance Read[i32] for FallibleSource {
     func read(self: Self) i32 {
         if self.value < 0 { Fault[i32].raise(self.value); }
         return self.value;

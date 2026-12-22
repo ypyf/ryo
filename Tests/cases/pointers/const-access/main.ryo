@@ -85,10 +85,10 @@ test "slice qualifications and array conversions preserve the descriptor" {
 
 type Get effect { value() i32; }
 type Adjust effect { value() i32; }
-effect Get for Cell {
+instance Get for Cell {
     func value(self: *const Cell) i32 { return self.value; }
 }
-effect Adjust for Cell {
+instance Adjust for Cell {
     control value(self: *const Cell) { return resume(self.value) + 1; }
 }
 test "readonly receivers work in ordinary and control dispatch" {
@@ -112,7 +112,7 @@ instance Inspect for Mark {
 func inspect[T: Inspect](value: *const T) i32 { return value.get(); }
 
 type PairRead effect { copied() i32; referenced() i32; }
-effect PairRead for Mark {
+instance PairRead for Mark {
     func copied(self: Mark) i32 { return self.value; }
     func referenced(self: *const Mark) i32 { return self.value; }
 }

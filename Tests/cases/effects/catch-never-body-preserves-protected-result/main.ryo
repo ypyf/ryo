@@ -11,7 +11,7 @@ type Error enum {
     Failed,
 }
 
-effect Read for Handler {
+instance Read for Handler {
     func read(self: Handler) i32 {
         return 42;
     }

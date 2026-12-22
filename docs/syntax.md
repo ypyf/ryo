@@ -14,8 +14,8 @@ qualified_import ::= "import" string_lit [ "as" identifier ]
 named_import ::= "import" "{" import_item { "," import_item } [ "," ] "}" "from" string_lit
 import_item ::= import_name [ "as" identifier ]
 import_name ::= identifier { "." identifier }
-top_decl   ::= [ "private" ] ( type_decl | function_decl | extern_func_decl | c_export_decl | method_decl | effect_impl_decl )
-             | [ "private" ] ( const_decl | generic_const_decl | var_decl ) ";" | instance_decl | test_decl
+top_decl   ::= [ "private" ] ( type_decl | function_decl | extern_func_decl | c_export_decl | method_decl | instance_decl )
+             | [ "private" ] ( const_decl | generic_const_decl | var_decl ) ";" | test_decl
 test_decl  ::= "test" [ identifier | string_lit ] block
 ```
 
@@ -350,13 +350,8 @@ method_decl     ::= "func" method_owner "." identifier
                     [ "uses" effect_set ]  block
 method_owner    ::= identifier
 instance_decl   ::= "instance" [ type_params ] named_type "for" type_expr
-                    "{" { instance_method } "}"
-instance_method ::= [ "private" ] "func" identifier [ type_params ]
-                    "(" [ parameter_list ] ")" [ return_type ]
-                    [ "uses" effect_set ]  block
-effect_impl_decl ::= "effect" named_type "for" named_type
-                     "{" effect_impl_member { effect_impl_member } "}"
-effect_impl_member ::= function_decl | control_decl
+                    "{" { instance_member } "}"
+instance_member ::= [ "private" ] function_decl | control_decl
 control_decl    ::= "control" identifier [ type_params ]
                     "(" [ parameter_list ] ")" [ "uses" effect_set ]
                      block
@@ -385,7 +380,15 @@ return type positions and cannot be used as a general-purpose type name. A
 `noreturn`.
 
 A Type-owned method is a top-level declaration written
-`func Type.method(...) { ... }`. An interface instance is declared as
+`func Type.method(...) { ... }`.
+
+In `instance C for T`, `C` names an interface or effect and `T` is the
+target type. The resolved declaration of `C` determines which
+[instance rules](semantic.md#instance-declarations) apply. Only an interface
+instance may declare explicit instance parameters or private methods.
+Only an effect instance may use `control` or mark the entire block `private`.
+
+An interface instance is declared as
 `instance I for T { ... }`. Its body contains Interface-instance methods,
 written `func method(...) { ... }`; each method obtains its owner from the
 instance declaration. An empty interface instance has an empty body, as in
@@ -451,7 +454,8 @@ may appear only as the first parameter. They expand during parsing to
 parameter position, `self` is an ordinary identifier and needs an explicit
 type. The forms `self: T`, `self: *T`, and `self: *const T` are ordinary
 explicitly typed parameters; `Self` adds no implicit method parameter.
-An effect implementation is declared as `effect E for T { ... }`. Its members
+
+An effect implementation is declared as `instance E for T { ... }`. Its members
 use ordinary `function_decl` syntax or `control name(...) { ... }`. Both forms
 write the receiver as their first explicit parameter, using `self: T`,
 `self: *T`, or `self: *const T` (or another parameter name); `Self` denotes the

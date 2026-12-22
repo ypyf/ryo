@@ -10,13 +10,13 @@ type Sum struct {
     total: u64,
 }
 
-effect iter.Yield[u32] for Sum {
+instance iter.Yield[u32] for Sum {
     func emit(self: *Self, value: u32) {
         self.total += u64(value);
     }
 }
 
-effect iter.Yield[u64] for Sum {
+instance iter.Yield[u64] for Sum {
     func emit(self: *Self, value: u64) {
         self.total += value;
     }
@@ -26,7 +26,7 @@ type EntrySum struct {
     total: u64,
 }
 
-effect iter.Yield[hashmap.Entry[u64, u64]] for EntrySum {
+instance iter.Yield[hashmap.Entry[u64, u64]] for EntrySum {
     func emit(self: *Self, value: hashmap.Entry[u64, u64]) {
         self.total += value.key + value.value;
     }

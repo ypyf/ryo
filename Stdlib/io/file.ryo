@@ -99,7 +99,7 @@ func File.flush(self: *Self) uses [Failure[IOError]] {
     }
 }
 
-effect Reader for File {
+instance Reader for File {
     func read(self: Self, buffer: []u8) usize uses [Failure[IOError]] {
         if self.handle == nil {
             Failure.raise(IOError.Closed);
@@ -117,7 +117,7 @@ effect Reader for File {
     }
 }
 
-effect Writer for File {
+instance Writer for File {
     func write_all(self: Self, bytes: []const u8) uses [Failure[IOError]] {
         if self.handle == nil {
             Failure.raise(IOError.Closed);

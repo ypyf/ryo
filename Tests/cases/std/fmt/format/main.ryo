@@ -32,7 +32,7 @@ instance fmt.Display for Pair {
 }
 
 type ByteCounter struct { count: usize }
-effect io.Writer for ByteCounter {
+instance io.Writer for ByteCounter {
     func write_all(self: *Self, bytes: []const u8) {
         self.count += bytes.len;
     }
@@ -68,7 +68,7 @@ test "nested writer bindings restore the outer destination" {
 
 type SinkError enum { Full, }
 type CountingWriter struct { remaining: usize, written: usize }
-effect io.Writer for CountingWriter {
+instance io.Writer for CountingWriter {
     control write_all(self: *Self, bytes: []const u8)
         uses [effects.Failure[SinkError]]
     {

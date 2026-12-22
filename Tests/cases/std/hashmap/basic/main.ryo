@@ -95,7 +95,7 @@ test "hashmap reserve raises Overflow and preserves existing entries" {
 
 type CountingAllocator struct { live: usize }
 
-effect mem.Alloc for CountingAllocator {
+instance mem.Alloc for CountingAllocator {
     func alloc(self: *Self, size: usize, alignment: usize) *u8 {
         pointer := mem.Alloc.alloc(size, alignment) |> mem.HeapAlloc{};
         self.live += 1;

@@ -5,9 +5,9 @@
 type Stop effect { stop(); }
 type Log effect { write(value: i64); }
 type Provider struct {}
-effect Stop for Provider { control stop(self: Provider) { return 7; } }
+instance Stop for Provider { control stop(self: Provider) { return 7; } }
 type Logger struct {}
-effect Log for Logger { func write(self: Logger, value: i64) { print(value); } }
+instance Log for Logger { func write(self: Logger, value: i64) { print(value); } }
 func work() i64 uses [Stop, Log] {
     defer Log.write(20);
     defer Log.write(10);

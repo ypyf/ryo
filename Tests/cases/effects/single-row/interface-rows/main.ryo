@@ -17,10 +17,10 @@ instance Sink for Target {
 }
 
 type Logger struct {}
-effect Log for Logger { func write(self: Self) {} }
+instance Log for Logger { func write(self: Self) {} }
 
 type Recovery struct { value: u32 }
-effect Failure for Recovery {
+instance Failure for Recovery {
     control fail(self: Self) { return self.value; }
 }
 

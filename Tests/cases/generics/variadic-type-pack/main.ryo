@@ -38,7 +38,7 @@ test "homogeneous packs expand into scalar arguments" {
 
 type Pause effect { wait(); }
 type Handler struct {}
-effect Pause for Handler {
+instance Pause for Handler {
     control wait(self: Handler) { return resume(); }
 }
 

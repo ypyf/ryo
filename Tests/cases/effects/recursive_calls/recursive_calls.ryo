@@ -3,7 +3,7 @@ import "std/effects";
 type Ask effect { value() i64; }
 type Answer struct { number: i64 }
 
-effect Ask for Answer {
+instance Ask for Answer {
     control value(a: Answer) uses [effects.Failure[()]] {
     completed := resume(a.number);
     testing.expect_eq(43, completed);

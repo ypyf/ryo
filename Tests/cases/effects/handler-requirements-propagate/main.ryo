@@ -5,11 +5,11 @@ type Recorder struct { total: u64 }
 type Transform effect { apply(value: u64) u64; }
 type Transformer struct {}
 
-effect Record for Recorder {
+instance Record for Recorder {
     func add(self: *Self, amount: u64) { self.total += amount; }
 }
 
-effect Transform for Transformer {
+instance Transform for Transformer {
     control apply(self: Self, value: u64) uses [Record] {
         Record.add(value);
         return resume(value + 1);
@@ -39,7 +39,7 @@ type FirstFault error { raise(value: u64); }
 type SecondFault error { raise(value: u64); }
 type FallibleTransformer struct {}
 
-effect Transform for FallibleTransformer {
+instance Transform for FallibleTransformer {
     func apply(self: Self, value: u64) u64 {
         if value == 1 { FirstFault.raise(11); }
         if value == 2 { SecondFault.raise(22); }

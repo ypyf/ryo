@@ -6,12 +6,12 @@ type Read effect { get() i32; }
 type Write effect { put(); }
 
 type Source struct {}
-effect Read for Source {
+instance Read for Source {
     func get(self: Self) i32 { return 1; }
 }
 
 type Sink struct { fail: bool }
-effect Write for Sink {
+instance Write for Sink {
     control put(self: Self) {
         if self.fail { return Err(42); }
         return resume();

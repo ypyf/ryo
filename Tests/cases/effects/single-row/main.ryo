@@ -17,7 +17,7 @@ type Fallback struct {
     value: u32,
 }
 
-effect Writer for Sink {
+instance Writer for Sink {
     func write(self: *Self, amount: u32) uses [BufferFull] {
         available := self.capacity - self.written;
         if amount > available {
@@ -27,7 +27,7 @@ effect Writer for Sink {
     }
 }
 
-effect BufferFull for Fallback {
+instance BufferFull for Fallback {
     control overflow(self: Self, requested: u32, available: u32) {
         return self.value;
     }

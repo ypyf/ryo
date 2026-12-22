@@ -21,7 +21,7 @@ type Stop effect {
 
 type Stopper struct {}
 
-effect Stop for Stopper {
+instance Stop for Stopper {
     func stop(self: Stopper) noreturn {
         terminate();
     }
@@ -33,7 +33,7 @@ type Escape effect {
 
 type EscapeHandler struct {}
 
-effect Escape for EscapeHandler {
+instance Escape for EscapeHandler {
     control exit(self: EscapeHandler) {
         return 42;
     }

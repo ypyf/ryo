@@ -7,10 +7,10 @@ type Auditor struct {}
 
 // This public bound is deliberately wider than the function body's effects.
 func advance(value: u64) u64 uses [Audit] { return value + 1; }
-effect Audit for Auditor {
+instance Audit for Auditor {
     control record(self: Self) { panic(); }
 }
-effect Step for Counter {
+instance Step for Counter {
     func next(self: *Self) u64 uses [Audit] {
         self.value = advance(self.value);
         return self.value;
@@ -18,7 +18,7 @@ effect Step for Counter {
 }
 
 type Choice struct { high: bool }
-effect Step for Choice {
+instance Step for Choice {
     control next(self: Self) {
         if self.high { return resume(20); }
         return resume(10);
@@ -70,7 +70,7 @@ test "lexical scopes keep nearest providers through loops" {
 }
 
 type Adjust struct {}
-effect Step for Adjust {
+instance Step for Adjust {
     control next(self: Self) uses [Step, Audit] {
         return resume(Step.next()) + 100;
     }
@@ -85,7 +85,7 @@ test "non-tail forwarding keeps its continuation under an outer simple provider"
 
 type Borrow effect { value() *u64; }
 type Local struct {}
-effect Borrow for Local {
+instance Borrow for Local {
     control value(self: Self) {
         value := u64(77);
         return resume(&value);
@@ -99,7 +99,7 @@ test "tail resumption preserves handler locals referenced by the continuation" {
 
 type Clean struct { done: *bool }
 func finish(done: *bool) { *done = true; }
-effect Step for Clean {
+instance Step for Clean {
     control next(self: Self) {
         defer finish(self.done);
         return resume(7);
@@ -122,11 +122,11 @@ type Recorder struct { total: u64 }
 type Transform effect { apply(value: u64) u64; }
 type Transformer struct {}
 
-effect Record for Recorder {
+instance Record for Recorder {
     func add(self: *Self, amount: u64) { self.total += amount; }
 }
 
-effect Transform for Transformer {
+instance Transform for Transformer {
     control apply(self: Self, value: u64) uses [Record] {
         Record.add(value);
         return resume(value + 1);
