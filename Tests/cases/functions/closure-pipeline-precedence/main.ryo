@@ -1,0 +1,93 @@
+import "std/iter";
+import "std/testing";
+
+type Sink struct { seen: *u32 }
+
+instance iter.Yield[u32] for Sink {
+    func emit(self: Self, value: u32) {
+        *self.seen = *self.seen * 10 + value;
+    }
+}
+
+func make_sink(installs: *u32, seen: *u32) Sink {
+    *installs = *installs + 1;
+    return Sink{seen: seen};
+}
+
+test "a trailing provider is installed once around the whole pipeline" {
+    values := [_]u32{1, 2, 3};
+    var installs: u32 = 0;
+    var seen: u32 = 0;
+    values.iterate()
+        |> (v) -> iter.Yield.emit(v * 2)
+        |> make_sink(&installs, &seen);
+    testing.expect_eq(1, installs);
+    testing.expect_eq(246, seen);
+}
+
+test "multiple expression closures remain separate pipeline steps" {
+    values := [_]u32{1, 2, 3};
+    var installs: u32 = 0;
+    var seen: u32 = 0;
+    values.iterate()
+        |> (v) -> iter.Yield.emit(v * 2)
+        |> (v) -> iter.Yield.emit(v + 1)
+        |> make_sink(&installs, &seen);
+    testing.expect_eq(1, installs);
+    testing.expect_eq(357, seen);
+}
+
+test "the outer provider is evaluated even when no values are emitted" {
+    values := [0]u32{};
+    var installs: u32 = 0;
+    var seen: u32 = 0;
+    values.iterate()
+        |> (v) -> iter.Yield.emit(v * 2)
+        |> make_sink(&installs, &seen);
+    testing.expect_eq(1, installs);
+    testing.expect_eq(0, seen);
+}
+
+test "parentheses explicitly place a pipeline inside an expression closure" {
+    values := [_]u32{1, 2, 3};
+    var installs: u32 = 0;
+    var seen: u32 = 0;
+    installs_ptr := &installs;
+    seen_ptr := &seen;
+    values.iterate()
+        |> (v) -> (iter.Yield.emit(v * 2) |> make_sink(installs_ptr, seen_ptr));
+    testing.expect_eq(3, installs);
+    testing.expect_eq(246, seen);
+}
+
+test "block closures explicitly contain their internal pipelines" {
+    values := [_]u32{1, 2, 3};
+    var installs: u32 = 0;
+    var seen: u32 = 0;
+    installs_ptr := &installs;
+    seen_ptr := &seen;
+    values.iterate() |> (v) -> {
+        iter.Yield.emit(v * 2) |> make_sink(installs_ptr, seen_ptr);
+    };
+    testing.expect_eq(3, installs);
+    testing.expect_eq(246, seen);
+}
+
+type Read effect { get() i32; }
+type Fault error { raise(code: i32); }
+
+func fail_before_read() i32 uses {Read, Fault} {
+    Fault.raise(7);
+    return Read.get();
+}
+
+test "a trailing catch protects the whole pipeline" {
+    result := fail_before_read() |> () -> 42 catch Fault.raise(code) => code;
+    testing.expect_eq(7, result);
+}
+
+test "parentheses keep a catch inside an expression closure" {
+    var read: func () i32 = () -> (fail_before_read()
+        |> () -> 42 catch Fault.raise(code) => code);
+    testing.expect_eq(7, read());
+}

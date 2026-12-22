@@ -1435,6 +1435,24 @@ single-operation function effect. The handler's operation determines the
 expected function signature. The built-in `print` uses that signature to
 select its argument type.
 
+An expression-bodied function literal returns its expression's value. A
+block-bodied function literal follows ordinary function return rules. Its
+final expression statement does not supply a result. Normal completion
+without an explicit `return` produces `()`, and a non-unit result requires
+an explicit return on every normally completing path.
+
+Pipeline and `catch` suffixes following an unparenthesized expression body
+belong to the enclosing expression. Consequently, a trailing provider in a
+handler chain surrounds the preceding computation and is evaluated once
+before that computation runs. To install a handler inside each closure
+invocation, write a parenthesized pipeline expression or a pipeline statement
+inside a block body. The grouping rules are specified in
+[Expressions](syntax.md#5-expressions).
+
+Handler matching includes requirements introduced by inner handler
+implementations, under the same selection and ambiguity rules as requirements
+of the protected computation.
+
 Function types can occur wherever ordinary value types are accepted. Named
 effects are not value types. Function values adapt to named effects only in
 handler contexts, as specified in

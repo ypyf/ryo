@@ -1312,6 +1312,50 @@ FunctionType *LlvmBackend::abi_signature(const FunctionABI &abi)
         parameters, abi.c_variadic);
 }
 
+Function *LlvmBackend::function_value_entry(FunctionId function, TypeId type)
+{
+    const auto &internal = function_abis_.at(function);
+    const auto published = indirect_call_abi(type);
+    if (internal.effect_context == published.effect_context)
+        return functions_.at(function);
+    const auto key = std::pair { function, type };
+    if (const auto found = function_value_entries_.find(key);
+        found != function_value_entries_.end())
+        return found->second;
+
+    // Internal handlers may need effect state even when the checked function
+    // type is pure. Keep that implementation ABI behind the function-value ABI.
+    auto *entry = Function::Create(abi_signature(published), GlobalValue::InternalLinkage,
+        "ryo_callable_" + std::to_string(function) + "_" + std::to_string(type), module_);
+    entry->setAttributes(published.attributes);
+    function_value_entries_.emplace(key, entry);
+    IRBuilder<> builder(BasicBlock::Create(context_, "entry", entry));
+    auto argument = entry->arg_begin();
+    std::vector<Value *> arguments;
+    if (published.has_sret)
+        arguments.push_back(&*argument++);
+    if (internal.effect_context) {
+        auto *pointer = PointerType::getUnqual(context_);
+        auto *null = ConstantPointerNull::get(pointer);
+        auto *status_type = StructType::get(Type::getInt1Ty(context_), pointer);
+        auto *status = builder.CreateAlloca(status_type, nullptr, "effect.status");
+        builder.CreateStore(Constant::getNullValue(status_type), status);
+        arguments.insert(arguments.end(), { null, null, null, null, status });
+    } else {
+        // A function value may carry a wider effect bound than its implementation.
+        std::advance(argument, 5);
+    }
+    while (argument != entry->arg_end())
+        arguments.push_back(&*argument++);
+    auto *call = builder.CreateCall(functions_.at(function), arguments);
+    call->setAttributes(internal.attributes);
+    if (call->getType()->isVoidTy())
+        builder.CreateRetVoid();
+    else
+        builder.CreateRet(call);
+    return entry;
+}
+
 Function *LlvmBackend::declare_function(const MirFunction &function)
 {
     auto abi = function_abi(function);
@@ -3031,7 +3075,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                 }
             }
             result = PoisonValue::get(storage_type(instruction.type));
-            result = builder_.CreateInsertValue(result, functions_.at(*instruction.callee), { 0 });
+            result = builder_.CreateInsertValue(
+                result, function_value_entry(*instruction.callee, instruction.type), { 0 });
             result = builder_.CreateInsertValue(result, env, { 1 });
         } else
             result = c_exports_.contains(*instruction.callee) ? c_exports_.at(*instruction.callee)

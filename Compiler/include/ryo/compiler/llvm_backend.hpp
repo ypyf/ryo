@@ -21,6 +21,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -108,6 +109,7 @@ private:
 
     FunctionABI function_abi(const MirFunction &function);
     FunctionABI indirect_call_abi(TypeId id);
+    Function *function_value_entry(FunctionId function, TypeId type);
     Value *entry_call(
         IRBuilder<> &builder, const MirFunction &function, std::vector<Value *> arguments);
     FunctionType *abi_signature(const FunctionABI &abi);
@@ -272,6 +274,8 @@ private:
     std::unordered_map<FunctionId, Function *> c_exports_;
 
     std::unordered_map<FunctionId, FunctionABI> function_abis_;
+
+    std::map<std::pair<FunctionId, TypeId>, Function *> function_value_entries_;
 
     std::unordered_map<std::uint64_t, Function *> print_functions_;
 

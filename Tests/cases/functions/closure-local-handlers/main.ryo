@@ -1,0 +1,65 @@
+import "std/iter";
+import "std/testing";
+
+test "expression and unit block handlers forward the same values" {
+    values := [_]u32{1, 2, 3};
+    var seen: u32 = 0;
+    seen_ptr := &seen;
+    values.iterate()
+        |> (v) -> iter.Yield.emit(v * 2)
+        |> (v) -> { *seen_ptr = *seen_ptr * 10 + v; };
+    testing.expect_eq(246, seen);
+
+    seen = 0;
+    values.iterate()
+        |> (v) -> { iter.Yield.emit(v * 2); }
+        |> (v) -> { *seen_ptr = *seen_ptr * 10 + v; };
+    testing.expect_eq(246, seen);
+
+    seen = 0;
+    values.iterate()
+        |> ((v) -> iter.Yield.emit(v * 2))
+        |> (v) -> { *seen_ptr = *seen_ptr * 10 + v; };
+    testing.expect_eq(246, seen);
+}
+
+type Read effect { get() i32; }
+
+func locally_handled(value: i32) i32 {
+    return Read.get() |> () -> value + 1;
+}
+
+test "pure function values preserve arguments and captures across local handlers" {
+    var offset: i32 = 40;
+    var expression: func (i32) i32 = (v) -> (Read.get() |> () -> v + offset);
+    var block: func (i32) i32 = (v) -> {
+        return Read.get() |> () -> v + offset;
+    };
+    var named: func (i32) i32 = locally_handled;
+    testing.expect_eq(42, expression(2));
+    testing.expect_eq(43, block(3));
+    testing.expect_eq(44, named(43));
+}
+
+type Large struct { values: [4]i64 }
+
+test "local handlers preserve large function-value results" {
+    var make: func (i32) Large = (v) -> {
+        value := Read.get() |> () -> v;
+        return Large{values: [_]i64{i64(value), 2, 3, 4}};
+    };
+    actual := make(42);
+    testing.expect_eq(42, actual.values[0]);
+    testing.expect_eq(4, actual.values[3]);
+}
+
+func accept_unit(value: ()) {}
+
+test "block closures return unit unless they explicitly return a value" {
+    var expression: func (i32) i32 = (v) -> v;
+    var unit_block: func (i32) () = (v) -> { v; };
+    var value_block: func (i32) i32 = (v) -> { return v; };
+    testing.expect_eq(7, expression(7));
+    accept_unit(unit_block(7));
+    testing.expect_eq(7, value_block(7));
+}

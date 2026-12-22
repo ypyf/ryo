@@ -47,6 +47,19 @@ The same iterable can be handled in different ways. Here the first handler
 accumulates a sum, while the closure handles each emitted value by printing it.
 The iterable only emits values and does not need to know which handler is used.
 
+Handlers can also transform and forward values to another handler.
+
+```ryo
+values := [_]u32{1, 2, 3};
+values.iterate()
+    |> (v) -> iter.Yield.emit(v * 2)
+    |> (v) -> fmt.print("{}\n", v);
+// prints 2, 4, and 6
+```
+
+The first handler doubles each value and emits it again. The next handler
+prints the transformed values. The iterable remains unchanged.
+
 An `Iterable[T]` instance produces zero or more values of type `T` by calling
 `Yield[T].emit`. The producer owns its traversal state in local variables, so a
 source value remains reusable and independent traversals do not share a

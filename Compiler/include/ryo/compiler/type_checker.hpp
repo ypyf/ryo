@@ -559,7 +559,7 @@ private:
         std::optional<std::size_t> arity = std::nullopt);
     std::vector<std::optional<std::size_t>> operation_arities(
         const HandlerSelection &selection, const InterfaceMethod &operation);
-    void check_handler_dispatches();
+    void check_handler_dispatches(const HandlerScope *scope = nullptr);
     std::optional<HIRType> infer_resume(const Expr &expression);
     void require_effect(const HIRType &effect, SourceSpan span,
         std::optional<std::pair<std::string, std::size_t>> variadic = std::nullopt,

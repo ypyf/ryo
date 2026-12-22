@@ -2337,7 +2337,9 @@ private:
                     else
                         expression->body = std::move(*body);
                 } else {
-                    expression->function_expression_body = parse_expression();
+                    // Pipeline and catch suffixes belong to the enclosing
+                    // expression. Parentheses allow them inside the body.
+                    expression->function_expression_body = parse_expression(1);
                     valid = expression->function_expression_body != nullptr;
                 }
                 if (valid) {

@@ -744,7 +744,7 @@ tuple_literal    ::= "()" | "(" expression "," [ expression { "," expression } [
 array_literal    ::= ( array_type | inferred_array_type )
                      "{" [ expression { "," expression } [ "," ] ] "}"
 function_literal ::= "(" [ literal_parameter_list ] ")" [ ":" return_type ]
-                     [ "uses" effect_set ] "->" ( expression | block )
+                     [ "uses" effect_set ] "->" ( logical_or | block )
 literal_parameter_list ::= literal_parameter { "," literal_parameter } [ "," ]
 literal_parameter ::= [ "const" ] identifier [ ":" type_expr ]
 underlying_conversion ::= ( array_type | slice_type | tuple_type | "(" pointer_type ")" ) "(" expression ")"
@@ -788,6 +788,18 @@ const ascending: func (i32, i32) bool =
         return a < b;
     };
 ```
+
+An expression body returns the expression's value. A block body uses ordinary
+function return rules, so a final expression statement does not implicitly
+return its value. Without an explicit return, normal completion returns `()`.
+An unparenthesized expression body ends before a following `|>` or `catch`.
+These suffixes apply to the enclosing expression. A chain such as
+`source |> (v) -> emit(v * 2) |> printer` therefore groups as
+`(source |> ((v) -> emit(v * 2))) |> printer`.
+To include a pipeline or `catch` inside an expression body, parenthesize the
+body, as in `(v) -> (work(v) |> handler)`, or use a block body with an explicit
+return when a value is required. These rules apply to function literals in
+every expression context.
 
 In a handler position, a closure, ordinary named function, type-qualified
 method, or compatible built-in function such as `print` can implement a

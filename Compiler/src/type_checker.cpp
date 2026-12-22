@@ -8372,6 +8372,9 @@ std::optional<HIRType> TypeChecker::infer_handle(const Expr &expression, const H
     scope->result = result;
     handler_scopes_.pop_back();
     if (scope->closure) {
+        // Forwarded requirements must participate in operation matching before
+        // the function value is checked against the selected signature.
+        check_handler_dispatches(scope.get());
         const auto &handler = *expression.handler;
         if (!scope->matched || !result) {
             report(current_file_, "no matching single function operation for closure handler",
@@ -8809,11 +8812,16 @@ std::vector<std::optional<std::size_t>> TypeChecker::operation_arities(
     return result;
 }
 
-void TypeChecker::check_handler_dispatches()
+void TypeChecker::check_handler_dispatches(const HandlerScope *scope)
 {
     std::size_t index = 0;
     while (index < handler_checks_.size()) {
         const auto selection = handler_checks_[index++];
+        // Nested closure checks must leave enclosing dispatches in progress alone.
+        if (scope && !std::ranges::contains(selection.environment, scope, [](const auto &entry) {
+                return entry.get();
+            }))
+            continue;
         if (!selection.owner->result || !selection.owner->entry)
             continue;
         auto saved_environment = std::exchange(handler_scopes_, selection.environment);

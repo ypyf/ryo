@@ -1,0 +1,7 @@
+test "a block closure does not implicitly return its final expression" {
+    var identity: func (i32) i32 = (v) -> { v; };
+}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "function literal must return a value"

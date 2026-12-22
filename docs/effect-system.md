@@ -106,6 +106,11 @@ cannot be implemented by function values because they require continuation-
 aware control flow. A function value implements one operation, so effects
 with multiple operations are ineligible for this adaptation.
 
+The matching requirements include effects introduced by inner handler
+implementations. Forwarding an operation through an instance can therefore
+select an outer function value, including a closure with inferred parameter
+types. All such requirements participate in the same ambiguity checks.
+
 ### Effect implementations
 
 `instance E for T` declares how a value of named type `T` handles the
@@ -198,11 +203,64 @@ remaining computation. On normal completion, `write_message` supplies
 `Complete`. The caller can inspect the result using ordinary enum matching.
 This pattern composes effects, error operations, and `catch`.
 
-For `body |> provider`, the provider's effect labels are removed from the
-body's required row. Requirements introduced while evaluating the provider or
-a handler remain in the outer row. Pipeline nesting is specified in
-[Expressions](syntax.md#5-expressions). Provider values are ordinary values
-and have ordinary lifetime and ownership rules.
+### Handler pipelines
+
+`body |> provider` installs a handler around the computation on its left.
+Operations in that computation select the nearest active handler that
+implements their effect. Provider values follow ordinary lifetime and
+ownership rules.
+
+Pipelines associate left to right. `body |> A |> B` means
+`(body |> A) |> B`, so `A` is the inner handler. While a selected handler
+runs, its own installation is masked for that effect. If it emits the effect
+again, an outer handler can handle it. A handler that does not forward an
+operation consumes it, so chaining handlers alone does not send every
+operation to every handler.
+
+```ryo
+import "std/fmt";
+import "std/iter";
+
+func main() {
+    values := [_]u32{1, 2, 3};
+    values.iterate()
+        |> (v) -> iter.Yield.emit(v * 2)
+        |> (v) -> fmt.print("{}\n", v);
+    // prints 2, 4, and 6
+}
+```
+
+The first handler doubles each emitted value and forwards it. The outer
+handler prints the transformed value. The computation's result follows the
+[handler result and continuation rules](semantic.md#effect-control-results).
+
+A following `|>` or `catch` ends an unparenthesized closure expression body.
+The example therefore has two handlers around `values.iterate()`. A
+parenthesized body and a block body both allow an internal pipeline.
+
+```ryo
+values.iterate()
+    |> (v) -> (iter.Yield.emit(v * 2) |> (value) -> fmt.print("{}\n", value));
+
+values.iterate() |> (v) -> {
+    iter.Yield.emit(v * 2) |> (value) -> fmt.print("{}\n", value);
+};
+```
+
+In the first example, provider expressions are evaluated once, from outermost
+to innermost, before iteration begins. In these two alternatives, the printing
+handler is installed inside each invocation of the transforming closure.
+An expression body returns its expression's value. A block body requires an
+explicit `return` to return a value other than `()`.
+
+A trailing `catch` protects the whole pipeline, including errors raised by
+handlers. Parenthesize the closure body to keep a `catch` inside the closure.
+The complete grouping rules are specified in
+[Expressions](syntax.md#5-expressions).
+
+The provider's handled effect labels are removed from the body's required
+row. Requirements introduced while evaluating the provider or a handler remain
+in the outer row unless another active handler resolves them.
 
 ## Type checking and lowering
 
@@ -216,6 +274,11 @@ Handlers and statically resolved operations are lowered to direct calls and
 explicit control flow. Pure calls and handlers that immediately resume carry
 no implicit effect context. A continuation is materialized only when non-tail
 resumption or live cleanup requires it.
+
+A function value's calling convention follows its checked function type.
+Internal handlers may require effect state even when no effect escapes the
+function. The backend adapts that implementation calling convention at the
+function-value boundary without adding effects to the checked type.
 
 Provider specialization recomputes remaining effect requirements across the
 specialized call graph. Requirements introduced by a selected handler are
