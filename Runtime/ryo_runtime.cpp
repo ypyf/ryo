@@ -983,8 +983,8 @@ extern "C" void *ryo_alloc(std::uint64_t size, std::uint64_t alignment)
         if (bucket < small_bucket_count) {
             if (!small_slab_initialized[bucket]) {
                 const auto capacity = std::uint64_t { 1 } << bucket;
-                const auto stride = (sizeof(SmallAllocationHeader) + capacity
-                                        + alignof(std::max_align_t) - 1)
+                const auto stride
+                    = (sizeof(SmallAllocationHeader) + capacity + alignof(std::max_align_t) - 1)
                     / alignof(std::max_align_t) * alignof(std::max_align_t);
                 const auto slab_size = page_round_up(stride * small_slab_blocks);
                 auto *slab = static_cast<std::byte *>(os_reserve(slab_size));
@@ -1019,7 +1019,8 @@ extern "C" void *ryo_alloc(std::uint64_t size, std::uint64_t alignment)
         allocation_failure();
     auto address = reinterpret_cast<std::uintptr_t>(base) + sizeof(SmallAllocationHeader);
     address = (address + actual_alignment - 1) & ~(actual_alignment - 1);
-    auto *header = reinterpret_cast<SmallAllocationHeader *>(address - sizeof(SmallAllocationHeader));
+    auto *header
+        = reinterpret_cast<SmallAllocationHeader *>(address - sizeof(SmallAllocationHeader));
     header->base = base;
     header->mapped_size = mapped_size;
     header->bucket = uncached_allocation_bucket;
@@ -1065,7 +1066,6 @@ extern "C" void ryo_memset_zero_bytes(void *destination, std::uint64_t byte_coun
         return;
     std::memset(destination, 0, static_cast<std::size_t>(byte_count));
 }
-
 
 extern "C" int ryo_last_os_error(void) { return errno; }
 

@@ -11,8 +11,6 @@
 
 <p align="center">
   <a href="#features">Features</a> ·
-  <a href="#formatting-through-an-effect-handler">Why Ryo</a> ·
-  <a href="#formatting-through-an-effect-handler">Examples</a> ·
   <a href="#get-started">Get Started</a> ·
   <a href="#documentation">Documentation</a>
 </p>
@@ -32,14 +30,10 @@
 - **Native compilation and C interoperability** bring these abstractions to
   systems programming.
 
-## Formatting through an effect handler
-
-Formatting combines a compile-time parsed format string, static interface
-dispatch, and a writer selected at the call site:
+## Hello World
 
 ```ryo
 import "std/fmt";
-import "std/io";
 
 type Point struct {
     x: i32,
@@ -53,185 +47,9 @@ instance fmt.Display for Point {
 }
 
 func main() {
-    fmt.format("position: {}\n", Point{x: 3, y: 4}) |> print;
+    fmt.print("position: {}\n", Point{x: 3, y: 4});
 }
 ```
-
-The format string is parsed and type-checked at compile time. `fmt.format` writes through the `io.Writer` effect, allowing the caller to choose the output destination by providing a handler. Here, the built-in `print` function handles the writer operation and prints the formatted output. See [Formatting](docs/standard-library.md#stdfmt).
-
-## Typed errors can cross effect handlers
-
-The writer does not choose a failure policy. `FixedBuffer` raises a typed
-error when full, and the caller turns that failure into a status while the
-unfinished computation is abandoned:
-
-```ryo
-import "std/effects";
-import "std/io";
-
-type WriteStatus enum {
-    Complete,
-    Failed(io.BufferError),
-}
-
-func write_message() WriteStatus uses [io.Writer] {
-    io.Writer.write_all("hello");
-    io.Writer.write_all("!");
-    return WriteStatus.Complete;
-}
-
-func main() {
-    var storage: [5]u8;
-    var buffer = io.FixedBuffer.new(storage[..]);
-    status := write_message() |> &buffer catch {
-        effects.Failure[io.BufferError].raise(err) => WriteStatus.Failed(err)
-    };
-}
-```
-
-The first write fills the buffer. The second raises `Failure[io.BufferError]`,
-so `catch` produces `Failed(err)` and the function never reaches
-`Complete`. A `control` handler can decide whether to resume and can run code
-before or after the suspended computation. Effect rows have no runtime
-representation, and handled operations lower to direct calls and control flow.
-See [Effect System](docs/effect-system.md).
-
-## Memory Allocation is an effect, too
-
-The standard library defines an `Alloc` effect for byte-level allocation and release. The allocator is supplied by a handler.
-
-This means allocation policy is a replaceable part of the computation's environment.
-
-```ryo
-type Alloc effect {
-    alloc(size: usize, alignment: usize) *u8;
-    free(pointer: *u8);
-}
-```
-
-A handler implements the allocation contract. The standard library's `HeapAlloc` provides access to the process-wide heap allocator, but it is installed explicitly like any other handler. User-defined handlers can provide other allocation policies.
-
-The typed `std/mem` API is built on top of these operations. It returns a
-slice directly and raises `effects.Failure[mem.AllocationError]` if the typed
-byte count overflows. A caller handles that failure with a `catch` boundary.
-
-```text
-std/mem.alloc[T](count)
-          |
-          v
-      Alloc.alloc
-          |
-          v
-    Alloc handler
-          |
-          v
-  allocator implementation
-```
-
-Ryo does not insert heap allocation or release implicitly. Leaving a scope does not silently free an allocation.
-
-You can build higher-level allocation policies on this foundation without making every value carry allocator machinery.
-
-**Memory policy belongs to the program, not to hidden runtime conventions.**
-
-See [Allocation](docs/allocation.md) and [Pointers and Slices](docs/pointers-and-slices.md).
-
-## Cleanup without hidden ownership machinery
-
-Explicit allocation needs explicit cleanup.
-
-Ryo provides `defer` to register a call for execution when its lexical scope exits:
-
-```ryo
-func process() {
-    resource := acquire();
-    defer release(resource);
-
-    use(resource);
-}
-```
-
-Pending calls execute in last-in, first-out order when their scopes exit.
-
-See [Defer](docs/defer.md).
-
-## Compile-time computation
-
-Ryo generics work with types, compile-time values, and argument packs. They can
-describe data shapes, generate scalar calls from a pack, or make decisions by
-inspecting a type.
-
-An array's length can be part of a function's type and known without counting
-at runtime:
-
-```ryo
-func element_count[T, N: usize](items: [N]T) usize {
-    return N;
-}
-```
-
-Compile-time values can also include fixed byte arrays, so a string literal's
-contents and length can participate in a generic constant application:
-
-```ryo
-const byte_length(N: usize, text: [N]u8): usize = N;
-const greeting_size = byte_length("hello"); // 5
-```
-
-Parameter packs let a function process any number of arguments while each
-argument remains an ordinary value:
-
-```ryo
-func sum(args: ...i32) i32 {
-    var result: i32 = 0;
-    ...args |item| { result += item; }
-    return result;
-}
-
-// sum(4, 8, 15) produces 27
-```
-
-A type pack can drive compile-time computation across a set of types:
-
-```ryo
-const total_size(...T): usize = {
-    var result: usize = 0;
-    ...T |Item| { result += sizeof(Item); }
-    return result;
-};
-
-const header_size = total_size(u8, u16, u32); // 7 bytes
-```
-
-Generic constants can also match and decompose types. This one recognizes
-fixed arrays and extracts both their length and element type:
-
-```ryo
-const storage_bytes(T): usize = {
-    if T is [N]U {
-        return N * sizeof(U);
-    }
-    return sizeof(T);
-};
-
-const packet_size = storage_bytes([16]u8); // 16 bytes
-```
-
-Tuple patterns can recursively inspect aggregate shape in the same way:
-
-```ryo
-const tuple_arity(T): usize = {
-    if T is () { return 0; }
-    if T is (Head, ...Tail) { return 1 + tuple_arity(Tail); }
-    compile_error("expected a tuple");
-};
-
-const coordinates = tuple_arity((f32, f32, f32)); // 3
-```
-
-These generic constant applications are evaluated at compile time and produce
-no runtime function. See [Generics](docs/generic-constants.md) and
-[Type Predicates](docs/semantic.md#compile-time-type-predicates).
 
 ## Get started
 
@@ -332,11 +150,12 @@ The language is specified in focused documents:
 | Value semantics and parameter passing | [Value Semantics](docs/value-semantics.md) |
 | Compile-time values and generics | [Constants](docs/constants.md) |
 | Algebraic effects | [Effect System](docs/effect-system.md) |
-| Enums and pattern matching | [Syntax](docs/syntax.md#52-variant-construction-and-destructuring) |
-| Scope cleanup | [Defer](docs/defer.md) |
+| Iteration | [Iteration](docs/iteration.md) |
 | Memory allocation | [Allocation](docs/allocation.md) |
+| Scope cleanup | [Defer](docs/defer.md) |
 | Pointers and slices | [Pointers and Slices](docs/pointers-and-slices.md) |
-| Static interfaces | [Interfaces](docs/interfaces.md) |
+| Interfaces | [Interfaces](docs/interfaces.md) |
+| Enums and pattern matching | [Syntax](docs/syntax.md#52-variant-construction-and-destructuring) |
 | C libraries and callbacks | [C Interoperability](docs/c-interop.md) |
 | Standard library | [Standard Library](docs/standard-library.md) |
 | Modules | [Modules](docs/modules.md) |

@@ -13,6 +13,40 @@ type Iterable[T] interface {
 }
 ```
 
+Iteration in Ryo is an effect. An iterable does not need to know what happens
+to the values it produces. It emits them, and the consumer decides what to do
+by handling the effect.
+
+```ryo
+import "std/fmt";
+import "std/iter";
+
+type Sum struct {
+    total: u64,
+}
+
+effect iter.Yield[u32] for Sum {
+    func emit(self: *Self, value: u32) {
+        self.total += value;
+    }
+}
+
+func main() {
+    values := [3]u32{1, 2, 3};
+    var sum = Sum{total: 0};
+
+    values.iterate() |> sum;
+    // sum.total == 6
+
+    values.iterate() |> (v) -> fmt.print("{}\n", v);
+    // prints 1, 2, and 3
+}
+```
+
+The same iterable can be handled in different ways. Here the first handler
+accumulates a sum, while the closure handles each emitted value by printing it.
+The iterable only emits values and does not need to know which handler is used.
+
 An `Iterable[T]` instance produces zero or more values of type `T` by calling
 `Yield[T].emit`. The producer owns its traversal state in local variables, so a
 source value remains reusable and independent traversals do not share a
@@ -23,6 +57,9 @@ after its `iterate` call completes.
 object and does not prescribe a representation for traversal state. The
 `Yield[T]` effect is the common element-delivery mechanism. A consumer installs
 a handler for `Yield[T]`, and the handler decides what to do with each value.
+
+There is no separate iterator object or traversal protocol to learn. An
+iterator is an effectful computation.
 
 An implementation may require additional effects only when those effects are
 included in the interface method's bound. Traversal of a type that maintains a
