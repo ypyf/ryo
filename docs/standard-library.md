@@ -503,7 +503,7 @@ func HashMap.contains_key(self: Self, key: K) bool;
 func HashMap.remove(self: *Self, key: K) option.Option[V];
 func HashMap.clear(self: *Self);
 func HashMap.drop(self: *Self) uses [mem.Alloc];
-func HashMap.iterate(self: Self) uses [iter.Yield[iter.Entry[K, V]]];
+func HashMap.iterate(self: Self) uses [iter.Yield[Entry[K, V]]];
 ```
 
 `new` creates an empty map without allocating. `insert` returns `None` for a
@@ -523,7 +523,7 @@ does not duplicate its entries' storage, so the copies must not be used
 independently after either copy is mutated or dropped. Callers remain
 responsible for any resources owned by keys or values.
 
-`HashMap[K, V]` implements `iter.Iterable[iter.Entry[K, V]]`. Traversal emits
+`HashMap[K, V]` implements `iter.Iterable[Entry[K, V]]`. Traversal emits
 each live entry once. Entry order follows the map's current storage layout and
 is not part of the map contract.
 

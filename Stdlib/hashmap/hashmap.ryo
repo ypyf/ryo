@@ -4,6 +4,11 @@ import "std/iter";
 import "std/mem";
 import { Option, Option.Some, Option.None } from "std/option";
 
+type Entry[K, V] struct {
+    key: K,
+    value: V,
+}
+
 // Open-addressed hash map using linear probing.
 // State: 0 = empty, 1 = deleted (tombstone), 2..129 = occupied hash fingerprint.
 //
@@ -277,16 +282,16 @@ func HashMap.drop(self: *Self) uses [mem.Alloc] {
     self.cap = 0;
 }
 
-instance[K: hash.Hash, V] iter.Iterable[iter.Entry[K, V]] for HashMap[K, V] {
-    func iterate(self: Self) uses [iter.Yield[iter.Entry[K, V]]] {
+instance[K: hash.Hash, V] iter.Iterable[Entry[K, V]] for HashMap[K, V] {
+    func iterate(self: Self) uses [iter.Yield[Entry[K, V]]] {
         keys := []K(self.keys, self.cap);
         values := []V(self.values, self.cap);
         states := []u8(self.states, self.cap);
         var index: usize = 0;
         while index < self.cap {
             if states[index] > 1 {
-                iter.Yield[iter.Entry[K, V]].emit(
-                    iter.Entry[K, V]{key: keys[index], value: values[index]});
+                iter.Yield[Entry[K, V]].emit(
+                    Entry[K, V]{key: keys[index], value: values[index]});
             }
             index += 1;
         }

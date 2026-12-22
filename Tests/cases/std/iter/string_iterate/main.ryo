@@ -26,8 +26,8 @@ type EntrySum struct {
     total: u64,
 }
 
-effect iter.Yield[iter.Entry[u64, u64]] for EntrySum {
-    func emit(self: *Self, value: iter.Entry[u64, u64]) {
+effect iter.Yield[hashmap.Entry[u64, u64]] for EntrySum {
+    func emit(self: *Self, value: hashmap.Entry[u64, u64]) {
         self.total += value.key + value.value;
     }
 }
