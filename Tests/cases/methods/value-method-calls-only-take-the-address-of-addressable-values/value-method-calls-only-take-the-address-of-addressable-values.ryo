@@ -1,17 +1,13 @@
+type Box struct { count: i32 }
+func Box.snapshot(self: Box) {}
 
-type Box struct {}
-func Box.pointer(self: *Box) {}
-func Box.value(self: Box) {}
-func make() Box { return Box{}; }
-test "value method calls only take the address of addressable values" {
-    make().pointer();
-    box := Box{};
+func reject_pointer_to_value_receiver() {
+    box := Box{count: 0};
     pointer := &box;
-    pointer.value();
+    pointer.snapshot();
 }
 
 // RUN: test
 // EXIT: 1
-// DIAGNOSTIC-COUNT: 2
-// STDERR-REGEX: "^[^\\n]*: argument\\ 1\\ type\\ mismatch:\\ expected\\ `\\*Box`,\\ got\\ `Box`$"
+// DIAGNOSTIC-COUNT: 1
 // STDERR-REGEX: "^[^\\n]*: argument\\ 1\\ type\\ mismatch:\\ expected\\ `Box`,\\ got\\ `\\*Box`$"

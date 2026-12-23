@@ -284,6 +284,7 @@ private:
     void validate_instance_coherence();
     void validate_instances();
     bool receiver_needs_address(const HIRType &parameter, const HIRType &argument, bool location);
+    [[nodiscard]] bool can_take_address(const Expr &expression) const;
     void collect_effect_implementation(
         const InstanceSyntax &syntax, std::size_t file, TypeId effect_type, TypeId target_type);
     void validate_effect_implementations();

@@ -372,9 +372,10 @@ patterns and `_` for discarded components. Evaluate the right-hand side once;
 bindings receive ordinary component-value copies, not implicit references.
 
 Component projections of an addressable mutable tuple are mutable locations.
-Value-only projections are not addressable. Taking a tuple literal's address
-creates an anonymous object with the general expression-context lifetime and
-binding-extension rules; copying or returning a reference does not extend it.
+A value-only tuple projection is not itself a location, though explicit
+address-of may materialize storage for a temporary tuple result. Such storage
+follows the general expression-context lifetime and binding-extension rules.
+Copying or returning a reference does not extend it.
 
 ### Compile-time tuple expansion
 

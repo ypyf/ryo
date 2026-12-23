@@ -1,6 +1,8 @@
-func pair() (i32, bool) { return (1, true); }
-test "value tuple projections are not addressable" { print(&pair()[0]); }
+import "std/testing";
 
-// RUN: test
-// EXIT: 1
-// STDERR-CONTAINS: "address-of requires an addressable location"
+func pair() (i32, bool) { return (1, true); }
+
+test "function result projections are addressable" {
+    value := &pair()[0];
+    testing.expect_eq(1, *value);
+}

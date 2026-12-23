@@ -465,8 +465,9 @@ module. Both forms
 write the receiver as their first explicit parameter, using `self: T`,
 `self: *T`, or `self: *const T` (or another parameter name); `Self` denotes the
 named owner `T`.
-An addressable `|>` entry may supply a pointer receiver through the same
-implicit address conversion as an ordinary method call. This conversion is
+An addressable `|>` entry or a value temporary may supply a pointer receiver
+through the same implicit address conversion as an ordinary method call. A
+temporary is materialized for the handled expression, and this conversion is
 resolved during type checking. A `func` implementation retains ordinary
 function-return semantics and is adapted to resume automatically when invoked by effect
 dispatch. This adaptation is semantic shorthand, established after name and
@@ -898,9 +899,9 @@ and slice behavior, including field-selection auto-dereference, is defined in
 `&T{...}` takes the address of an anonymous object initialized from the
 structure literal. Each evaluation creates a fresh object; binding extension
 and expression-context lifetimes follow the general object rules, independently
-of whether the initializer is constant. A bare `T{...}` is still a value expression: if a method's
-first parameter is `*T` or `*const T`, `T{...}.method()` does not implicitly
-take its address. Write `(&T{...}).method()` instead.
+of whether the initializer is constant. A value temporary such as `T{...}` or
+`make_value()` supplies its address to a method whose first parameter is `*T`
+or `*const T`. The storage lasts through the call.
 `&[N]T{...}` and `&[_]T{...}` take the address of an anonymous object
 initialized from the array literal and produce `*[N]T`; the inferred length
 is determined by the literal's element count. This pointer can implicitly

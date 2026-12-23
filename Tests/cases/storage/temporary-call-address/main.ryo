@@ -1,0 +1,43 @@
+import "std/testing";
+
+type Cell struct { value: i32 }
+
+func make_cell(value: i32) Cell {
+    return Cell{value: value};
+}
+
+func increment(cell: *Cell) i32 {
+    cell.value += 1;
+    return cell.value;
+}
+
+func Cell.increment(self: *Cell) i32 {
+    self.value += 1;
+    return self.value;
+}
+
+func Cell.read(self: *const Cell) i32 {
+    return self.value;
+}
+
+func make_counted(calls: *i32) Cell {
+    *calls += 1;
+    return Cell{value: 0};
+}
+
+test "temporary values support explicit addresses and pointer receivers" {
+    value := &make_cell(3);
+    testing.expect_eq(3, value.value);
+    value.value = 4;
+    testing.expect_eq(5, increment(value));
+    testing.expect_eq(6, increment(&make_cell(5)));
+    testing.expect_eq(1, Cell{value: 0}.increment());
+    testing.expect_eq(6, make_cell(6).read());
+    calls := 0;
+    testing.expect_eq(1, make_counted(&calls).increment());
+    testing.expect_eq(1, calls);
+}
+
+// RUN: test --opt-level=0 --check-unsafe
+// RUN: test --opt-level=3 --check-unsafe
+

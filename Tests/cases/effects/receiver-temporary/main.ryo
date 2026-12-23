@@ -1,13 +1,15 @@
+import "std/testing";
+
 type Count effect { next() i64; }
 type Counter struct { value: i64 }
 instance Count for Counter {
     func next(self: *Counter) i64 { self.value += 1; return self.value; }
 }
-test "pointer receivers require an addressable handler entry" {
-    Count.next() |> Counter{value: 0};
+test "pointer receivers materialize temporary handler entries" {
+    first := Count.next() |> Counter{value: 0};
+    testing.expect_eq(1, first);
+    second := Count.next() |> make_counter();
+    testing.expect_eq(1, second);
 }
 
-// RUN: test
-// EXIT: 1
-// STDERR-CONTAINS: "handler entry for `next` type mismatch: expected `*Counter`, got `Counter`"
-// DIAGNOSTIC-COUNT: 1
+func make_counter() Counter { return Counter{value: 0}; }

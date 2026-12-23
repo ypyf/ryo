@@ -3,7 +3,9 @@
 ## Pointers
 
 `*T` is a pointer to a value of type `T`. `&x` obtains a pointer to an
-addressable location, and `*p` accesses the pointed-to value. For field
+addressable location, and `*p` accesses the pointed-to value. A function call
+result is an addressable temporary for the duration of its containing full
+expression, so `&make_value()` is valid. For field
 selection, `p.field` implicitly dereferences `p` as many times as needed to
 reach the structure containing `field`; for example, with `p: ***User`,
 `p.age`, `(*p).age`, `(**p).age`, and `(***p).age` all access the same
@@ -88,9 +90,9 @@ object normally lives through the current execution of its lexical block;
 a global object lives for the program's execution. A subobject, including a
 field or array element, shares its containing object's lifetime.
 
-Each evaluation of `&T{...}` or `&[N]T{...}` creates a fresh writable anonymous
-object, even if its initializer is a constant. Its lifetime is determined by
-the expression context:
+Each evaluation of `&T{...}`, `&[N]T{...}`, or `&function_call(...)` creates a
+fresh writable anonymous object, even if its initializer is a constant. Its
+lifetime is determined by the expression context:
 
 - An unbound temporary lives through the full expression that evaluates it.
   This includes arguments and intermediate results of the complete call chain.

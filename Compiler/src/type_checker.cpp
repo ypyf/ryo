@@ -3262,6 +3262,20 @@ bool TypeChecker::receiver_needs_address(
         && same_type(type_table_.records[type.arguments.front().type_id()], argument);
 }
 
+bool TypeChecker::can_take_address(const Expr &expression) const
+{
+    if (is_location(expression))
+        return true;
+    if (expression.kind == Expr::Kind::Call || expression.kind == Expr::Kind::StructLiteral
+        || expression.kind == Expr::Kind::ArrayLiteral
+        || expression.kind == Expr::Kind::TupleLiteral)
+        return true;
+    const auto found = facts_.resolved_expressions.find(&expression);
+    return expression.kind == Expr::Kind::Bracket && !expression.children.empty()
+        && found != facts_.resolved_expressions.end() && found->second.tuple_index.has_value()
+        && can_take_address(*expression.children.front());
+}
+
 void TypeChecker::register_tuple_equality()
 {
     if (!symbols_.instances.equality_interface)
@@ -8277,7 +8291,7 @@ std::optional<HIRType> TypeChecker::infer_handle(const Expr &expression, const H
         if (type.has_value()) {
             scope->entry = *type;
             scope->closure = resolve_alias(*type).kind == HIRType::Kind::Function;
-            scope->addressable = is_location(*expression.handler);
+            scope->addressable = can_take_address(*expression.handler);
             scope->read_only = is_read_only(*expression.handler);
         } else {
             scope->state = SemanticState::Poisoned;
@@ -9748,8 +9762,8 @@ std::optional<HIRType> TypeChecker::check_method_call(const Expr &call, const Ex
             return std::nullopt;
         }
         const auto parameter = method.signature.parameters.front().type;
-        const bool address
-            = receiver_needs_address(parameter, *receiver, is_location(*selector.children.front()));
+        const bool address = receiver_needs_address(
+            parameter, *receiver, can_take_address(*selector.children.front()));
         if (address && is_read_only(*selector.children.front())
             && !resolve_alias(parameter).read_only)
             report(current_file_, "read-only receiver cannot supply a writable pointer",
@@ -10092,10 +10106,7 @@ std::optional<HIRType> TypeChecker::infer_unary(const Expr &expression)
     }
     if (expression.syntax_operator == SyntaxOperator::AddressOf) {
         const auto &operand = *expression.children.front();
-        if ((!is_location(operand) && operand.kind != Expr::Kind::StructLiteral
-                && operand.kind != Expr::Kind::ArrayLiteral
-                && operand.kind != Expr::Kind::TupleLiteral)
-            || child->kind == HIRType::Kind::Never) {
+        if (!can_take_address(operand)) {
             report(current_file_, "address-of requires an addressable location");
             return std::nullopt;
         }

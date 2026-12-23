@@ -412,14 +412,30 @@ Identifiable(i32).hash(value);
 
 The selected method then uses the ordinary argument rules. `value.method(args)`
 supplies `value` as the first argument. For a `*T` receiver, an addressable
-writable `T` supplies `&value`. For a `*const T` receiver, either a writable
-or read-only addressable `T` supplies its address, qualified as required. An
+writable `T` supplies `&value`. Value temporaries, including function results
+and aggregate literals, are materialized for the duration of the call and
+supply their address as well. For a `*const T` receiver, either a writable or
+read-only addressable `T` supplies its address, qualified as required. An
 explicit `*T` argument may also qualify to `*const T`. These are argument
 conversions, not a change to the implementation owner or its method set. A
-pointer base is not implicitly dereferenced for a value parameter. The base expression is evaluated once
-before the remaining arguments in source order. A structure literal is not an
-addressable base for implicit address-taking: `T{}.method()` does not match a
-pointer receiver; `(&T{}).method()` passes the explicit pointer.
+pointer base is not implicitly dereferenced for a value parameter. The base
+expression is evaluated once before the remaining arguments in source order.
+An explicit `&T{}` remains useful when a pointer value is needed independently
+of a method call.
+
+Receiver passing follows the same rules for method calls and effect handlers:
+
+| Receiver type | `T` variable | `T` temporary |
+| --- | --- | --- |
+| `Self` | Pass the value | Pass the value |
+| `*Self` | Implicitly take the address | Materialize storage and take its address |
+| `*const Self` | Implicitly take the address | Materialize storage and take its address |
+
+A read-only `T` location cannot supply a writable `*Self` receiver. It can
+supply `*const Self`. Temporary storage remains valid for the containing call
+or handled expression. Passing an existing pointer follows ordinary pointer
+argument conversion rules and does not implicitly dereference it for a value
+receiver.
 
 Method visibility follows the visibility rules for named members. A private
 Type-owned method is available only within its declaring module. An
@@ -475,5 +491,6 @@ during concrete preparation; see
 - Parameterized interfaces are instantiated before their explicit instance is validated.
 - Parameterized interface names and parameterized constraint aliases are not value types or type arguments.
 - F-bounded constraints use the same finite obligation algorithm as all other interface constraints.
-- Selector-call syntax may take the address of an addressable base expression
-  when the first explicit parameter is a pointer to that expression's type.
+- Selector-call syntax may take the address of a location or materialize a
+  value temporary when the first explicit parameter is a pointer to that
+  expression's type.

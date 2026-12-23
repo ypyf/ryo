@@ -1739,19 +1739,6 @@ private:
         auto &expression = program_.expressions[id];
         if (expression.location.has_value())
             return expression.location;
-        if ((expression.category == HIRValueCategory::Value && !expression.tuple_index
-                && !(expression.kind == HIRExpressionKind::Read && expression.operand
-                    && expression.declaration))
-            || ((expression.kind == HIRExpressionKind::ConstructStruct
-                    || expression.kind == HIRExpressionKind::ConstructArray
-                    || expression.kind == HIRExpressionKind::ConstructTuple)
-                && expression.category == HIRValueCategory::Location)) {
-            expression.location
-                = HIRLocationPath { HIRLocationRoot { HIRLocationRoot::Kind::Temporary,
-                                        std::nullopt, id, std::nullopt },
-                      { }, expression.type, expression.type };
-            return expression.location;
-        }
         if (expression.kind == HIRExpressionKind::Read && expression.declaration.has_value()
             && expression.operand.has_value()) {
             auto base = location_for(*expression.operand);
@@ -1827,11 +1814,20 @@ private:
             expression.location = *base;
             return expression.location;
         }
-        return std::nullopt;
+        if (expression.category == HIRValueCategory::Never || expression.tuple_index
+            || (expression.kind == HIRExpressionKind::Read && expression.declaration))
+            return std::nullopt;
+        expression.location = HIRLocationPath { HIRLocationRoot { HIRLocationRoot::Kind::Temporary,
+                                                    std::nullopt, id, std::nullopt },
+            { }, expression.type, expression.type };
+        return expression.location;
     }
 
     void finalize_semantic_operands()
     {
+        for (const auto &expression : program_.expressions)
+            if (expression.kind == HIRExpressionKind::AddressOf && expression.operand)
+                program_.expressions[*expression.operand].category = HIRValueCategory::Location;
         for (NodeId id = 0; id < program_.expressions.size(); ++id) {
             auto &expression = program_.expressions[id];
             if (expression.category == HIRValueCategory::Location || expression.tuple_index
@@ -2712,6 +2708,19 @@ private:
         return static_cast<NodeId>(program_.expressions.size() - 1);
     }
 
+    NodeId append_address(NodeId value, TypeId type, SourceSpan span)
+    {
+        HIRExpression address;
+        address.id = static_cast<NodeId>(program_.expressions.size());
+        address.span = span;
+        address.span.file_index = current_file_;
+        address.kind = HIRExpressionKind::AddressOf;
+        address.type = register_type(type);
+        address.operand = value;
+        program_.expressions.push_back(std::move(address));
+        return static_cast<NodeId>(program_.expressions.size() - 1);
+    }
+
     NodeId append_tuple_projection(NodeId tuple, TypeId element_type, std::size_t index,
         SourceSpan span, bool call_argument_expansion = false)
     {
@@ -3123,14 +3132,7 @@ private:
                     && checked->second->addressed_entry) {
                     const auto pointer = program_.types.pointer_type(
                         program_.expressions[entry].type, checked->second->read_only_entry);
-                    HIRExpression address;
-                    address.id = static_cast<NodeId>(program_.expressions.size());
-                    address.kind = HIRExpressionKind::AddressOf;
-                    address.span = source.handler->span;
-                    address.type = register_type(pointer);
-                    address.operand = entry;
-                    program_.expressions.push_back(std::move(address));
-                    entry = static_cast<NodeId>(program_.expressions.size() - 1);
+                    entry = append_address(entry, pointer, source.handler->span);
                 }
                 typed.handler_entry = entry;
             }
@@ -3348,11 +3350,6 @@ private:
             }
         } else if (source.kind == Expr::Kind::Unary && !children.empty()) {
             typed.operand = children.front();
-            if (source.syntax_operator == SyntaxOperator::AddressOf
-                && (source.children.front()->kind == Expr::Kind::StructLiteral
-                    || source.children.front()->kind == Expr::Kind::ArrayLiteral
-                    || source.children.front()->kind == Expr::Kind::TupleLiteral))
-                program_.expressions[children.front()].category = HIRValueCategory::Location;
         } else if (source.kind == Expr::Kind::Binary && children.size() == 2) {
             if (resolution.function || resolution.interface_call) {
                 const bool negate = typed.scalar_operator == ScalarOperator::NotEqual;
@@ -3392,16 +3389,9 @@ private:
             const auto source_kind
                 = program_.types.records[program_.types.resolve_alias(source_type)].kind;
             if (source_kind == HIRType::Kind::Array && typed.category != HIRValueCategory::Never) {
-                program_.expressions[base].category = HIRValueCategory::Location;
-                HIRExpression address;
-                address.id = static_cast<NodeId>(program_.expressions.size());
-                address.span = typed.span;
-                address.kind = HIRExpressionKind::AddressOf;
-                address.type = register_type(program_.types.pointer_type(source_type,
-                    program_.types.records[program_.types.resolve_alias(typed.type)].read_only));
-                address.operand = base;
-                program_.expressions.push_back(std::move(address));
-                base = static_cast<NodeId>(program_.expressions.size() - 1);
+                const auto pointer = program_.types.pointer_type(source_type,
+                    program_.types.records[program_.types.resolve_alias(typed.type)].read_only);
+                base = append_address(base, pointer, typed.span);
             }
             if ((source_kind == HIRType::Kind::Array || source_kind == HIRType::Kind::Pointer)
                 && typed.category != HIRValueCategory::Never)
@@ -3500,14 +3490,7 @@ private:
                                     generic_arguments)
                                       .apply(facts_->checked_type_expressions.at(&first_source));
                         }
-                        HIRExpression address;
-                        address.id = static_cast<NodeId>(program_.expressions.size());
-                        address.kind = HIRExpressionKind::AddressOf;
-                        address.span = callee.children.front()->span;
-                        address.type = register_type(first_type);
-                        address.operand = base;
-                        program_.expressions.push_back(std::move(address));
-                        base = static_cast<NodeId>(program_.expressions.size() - 1);
+                        base = append_address(base, first_type, callee.children.front()->span);
                     }
                     typed.arguments.push_back({ base, program_.expressions[base].type });
                 }
