@@ -14,4 +14,7 @@ func use(value: Value) {
 func main() {}
 // RUN: compile
 // EXIT: 1
-// STDERR-CONTAINS: "inferred uses requirements of interface method `count` exceed its uses bound"
+// STDERR-CONTAINS: "effect `E` exceeds uses bound"
+// STDERR-CONTAINS: "note: interface method `count` must satisfy `uses {}`"
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "main.ryo:6:23: effect `E` exceeds uses bound"

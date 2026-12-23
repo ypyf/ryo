@@ -5,3 +5,5 @@ test {}
 // RUN: test
 // EXIT: 1
 // STDERR-CONTAINS: "exceeds uses bound"
+// STDERR-CONTAINS: "main.ryo:3:13: effect `Input` exceeds uses bound"
+// STDERR-CONTAINS: "note: global initialization must satisfy `uses {}`"

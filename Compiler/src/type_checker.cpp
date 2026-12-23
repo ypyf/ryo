@@ -4759,7 +4759,9 @@ void TypeChecker::check_function_instances(const CheckedExpressions &baseline)
         solved_expression_types_.clear();
         solved_call_arguments_.clear();
         solved_method_arguments_.clear();
-        direct_effects_[function].clear();
+        // Membership is instance-specific. Keep origins from earlier instances
+        // for diagnostics against the declaration's inferred interface bound.
+        direct_effects_[function].uses.clear();
         direct_variadic_effects_.erase(function);
         variadic_arity_ = function_instances_[instance_index].arity;
         check_function(*function, file);
@@ -4991,10 +4993,8 @@ void TypeChecker::validate_effect_contracts()
                           if (std::ranges::none_of(bounds, [&](const HIRType &bound) {
                                   return same_type(implementation_bound, resolve_alias(bound));
                               })) {
-                              report(source->second.file_index,
-                                  "inferred uses requirements of interface method `" + function.name
-                                      + "` exceed its uses bound",
-                                  function.span);
+                              report_effect_bound(function, direct_effects_[&function], key, bounds,
+                                  "interface method");
                           }
                       }
                   };
@@ -8250,9 +8250,10 @@ std::tuple<CheckedEffectDispatch, std::vector<HIRType>, bool> TypeChecker::check
         disabled_handlers_.emplace_back(
             selection.owner->checked.get(), type_table_.intern(selection.effect));
         for (const auto &effect : exposed_effects.uses)
-            require_effect(effect, function.span);
+            require_effect(effect, selection.owner->expression->handler->span);
         TypeSubstitution identity(type_table_, GenericBindings { });
-        require_variadic_effects(outward_variadic_effects, identity, function.span);
+        require_variadic_effects(
+            outward_variadic_effects, identity, selection.owner->expression->handler->span);
         disabled_handlers_.pop_back();
     } else {
         diagnostics_.rollback(saved_diagnostics);
@@ -8880,15 +8881,16 @@ void TypeChecker::check_handler_dispatches(const HandlerScope *scope)
                     disabled_handlers_.emplace_back(
                         selection.owner->checked.get(), type_table_.intern(selection.effect));
                     for (const auto &effect : exposed_effects.uses)
-                        require_effect(substitution.apply(effect), member.declaration->span);
+                        require_effect(
+                            substitution.apply(effect), selection.owner->expression->handler->span);
                     if (dispatch.function_instance)
                         require_variadic_effects(
                             function_instances_[*dispatch.function_instance].variadic_effects,
-                            substitution, member.declaration->span);
+                            substitution, selection.owner->expression->handler->span);
                     else if (const auto found = inferred_variadic_effects_.find(member.declaration);
                         found != inferred_variadic_effects_.end())
-                        require_variadic_effects(
-                            found->second, substitution, member.declaration->span);
+                        require_variadic_effects(found->second, substitution,
+                            selection.owner->expression->handler->span);
                     disabled_handlers_.pop_back();
                 }
                 if (fresh_operation) {
@@ -11038,6 +11040,8 @@ void TypeChecker::require_effect(const HIRType &effect, SourceSpan span,
     }
     if (current_function_ != nullptr) {
         direct_effects_[current_function_].uses.insert(effect_id);
+        span.file_index = current_file_;
+        direct_effects_[current_function_].origins.try_emplace(effect_id, span);
         if (variadic)
             direct_variadic_effects_[current_function_].insert(
                 { effect_id, variadic->first, variadic->second });
@@ -11100,9 +11104,6 @@ void TypeChecker::require_function_effects(
 TypeChecker::CheckedEffectBounds TypeChecker::checked_effect_bound(
     const FuncDecl &function, const EffectRequirements &escaping_effects, bool validate)
 {
-    const auto source = function_sources_.find(symbols_.functions.at(&function));
-    const auto file_index
-        = source == function_sources_.end() ? current_file_ : source->second.file_index;
     CheckedEffectBounds upper_bound;
     std::unordered_set<TypeId> allowed_uses;
     if (function.uses.has_value())
@@ -11111,25 +11112,45 @@ TypeChecker::CheckedEffectBounds TypeChecker::checked_effect_bound(
             allowed_uses.insert(type_table_.intern(effect));
             upper_bound.uses.push_back(std::move(effect));
         }
-    const auto collect_row = [&](const std::unordered_set<TypeId> &required,
-                                 const std::optional<std::vector<TypeExpr>> &declared,
-                                 const std::unordered_set<TypeId> &allowed,
-                                 std::vector<HIRType> &result, std::string_view channel) {
-        std::vector<TypeId> ordered(required.begin(), required.end());
-        std::ranges::sort(ordered);
-        if (!declared)
-            for (const auto effect : ordered)
-                result.push_back(type_table_.records[effect]);
-        if (validate && declared)
-            for (const auto effect : ordered)
-                if (!allowed.contains(effect))
-                    report(file_index,
-                        std::format("effect `{}` exceeds {} bound",
-                            type_table_.records[effect].name, channel),
-                        function.span);
-    };
-    collect_row(escaping_effects.uses, function.uses, allowed_uses, upper_bound.uses, "uses");
+    std::vector<TypeId> ordered(escaping_effects.uses.begin(), escaping_effects.uses.end());
+    std::ranges::sort(ordered);
+    for (const auto effect : ordered) {
+        if (!function.uses)
+            upper_bound.uses.push_back(type_table_.records[effect]);
+        else if (validate && !allowed_uses.contains(effect))
+            report_effect_bound(function, escaping_effects, effect, upper_bound.uses,
+                function.is_control ? "control handler" : "function");
+    }
     return upper_bound;
+}
+
+void TypeChecker::report_effect_bound(const FuncDecl &function,
+    const EffectRequirements &requirements, TypeId effect, std::span<const HIRType> bound,
+    std::string_view context)
+{
+    const auto source = function_sources_.find(symbols_.functions.at(&function));
+    auto span = function.span;
+    span.file_index = source == function_sources_.end() ? current_file_ : source->second.file_index;
+    const auto origin = requirements.origins.find(effect);
+    if (origin != requirements.origins.end())
+        span = origin->second;
+    report(span.file_index,
+        std::format("effect `{}` exceeds uses bound", type_table_.display(effect)), span);
+
+    std::string uses = "uses {";
+    for (std::size_t index = 0; index < bound.size(); ++index) {
+        if (index)
+            uses += ", ";
+        uses += type_table_.display(type_table_.intern(bound[index]));
+    }
+    uses += '}';
+    const bool global = &function == &global_initializer_;
+    auto &note
+        = diagnostics_.back().notes.emplace_back(span.file_index, global ? span : function.span,
+            global ? std::format("global initialization must satisfy `{}`", uses)
+                   : std::format("{} `{}` {} `{}`", context, function.name,
+                         function.uses ? "declares" : "must satisfy", uses));
+    note.severity = DiagnosticSeverity::Note;
 }
 
 std::optional<HIRType> TypeChecker::infer_field(const Expr &expression)

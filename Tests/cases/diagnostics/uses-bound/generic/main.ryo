@@ -1,0 +1,20 @@
+type Failure[T] effect { fail(value: T); }
+
+func fail[T](value: T) {
+    Failure[T].fail(value);
+}
+
+func invalid() uses {Failure[u32]} {
+    fail(i64(1));
+    fail(i64(2));
+}
+
+func main() {}
+
+// RUN: compile
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "effect `Failure[i64]` exceeds uses bound"
+// STDERR-CONTAINS: "note: function `invalid` declares `uses {Failure[u32]}`"
+// STDERR-CONTAINS: "main.ryo:8:5: effect"
+// STDERR-CONTAINS: "main.ryo:7:1: note:"

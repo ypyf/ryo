@@ -18,3 +18,5 @@ test "control bodies cannot exceed their declared effect bound" {
 // RUN: test
 // EXIT: 1
 // STDERR-CONTAINS: "effect `Log` exceeds uses bound"
+// STDERR-CONTAINS: "main.ryo:7:9: effect"
+// STDERR-CONTAINS: "note: control handler `value` declares `uses {}`"

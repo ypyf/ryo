@@ -18,3 +18,5 @@ test "an effect func must satisfy its explicit effect bound" {
 // RUN: test
 // EXIT: 1
 // STDERR-CONTAINS: "effect `Log` exceeds uses bound"
+// STDERR-CONTAINS: "main.ryo:7:9: effect"
+// STDERR-CONTAINS: "note: function `value` declares `uses {}`"

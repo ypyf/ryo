@@ -87,9 +87,10 @@ private:
     };
     struct EffectRequirements {
         std::unordered_set<TypeId> uses;
+        std::unordered_map<TypeId, SourceSpan> origins;
 
-        void clear() { uses.clear(); }
-        auto operator==(const EffectRequirements &) const -> bool = default;
+        // Diagnostic provenance does not affect effect-inference convergence.
+        bool operator==(const EffectRequirements &other) const { return uses == other.uses; }
     };
     struct CheckedEffectBounds {
         std::vector<HIRType> uses;
@@ -562,6 +563,8 @@ private:
         const VariadicEffects &effects, TypeSubstitution &substitution, SourceSpan span);
     CheckedEffectBounds checked_effect_bound(
         const FuncDecl &function, const EffectRequirements &escaping_effects, bool validate);
+    void report_effect_bound(const FuncDecl &function, const EffectRequirements &requirements,
+        TypeId effect, std::span<const HIRType> bound, std::string_view context);
     void require_function_effects(
         const FuncDecl &function, const std::vector<GenericArgument> &arguments, const Expr &call);
     std::optional<HIRType> infer_field(const Expr &expression);

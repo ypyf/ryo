@@ -1,0 +1,20 @@
+func plain() uses {} {
+    Ask.value()
+        |> Plain{};
+}
+
+func controlled() uses {} {
+    Ask.value()
+        |> Control{};
+}
+
+func main() {}
+
+// RUN: compile
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 2
+// STDERR-CONTAINS: "main.ryo:3:12: effect `Log` exceeds uses bound"
+// STDERR-CONTAINS: "main.ryo:8:12: effect `Log` exceeds uses bound"
+// STDERR-CONTAINS: "note: function `plain` declares `uses {}`"
+// STDERR-CONTAINS: "note: function `controlled` declares `uses {}`"
+// STDERR-ABSENT: "handlers.ryo:"

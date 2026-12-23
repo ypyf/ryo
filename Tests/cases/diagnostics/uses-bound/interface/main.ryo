@@ -1,0 +1,15 @@
+type Failure[T] effect { fail(value: T); }
+type Worker interface { work(self) uses {Failure[u32]}; }
+type Target struct {}
+
+instance Worker for Target {
+    func work(self: Self) { Failure[i64].fail(1); }
+}
+
+func main() {}
+
+// RUN: compile
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "main.ryo:6:29: effect `Failure[i64]` exceeds uses bound"
+// STDERR-CONTAINS: "note: interface method `work` must satisfy `uses {Failure[u32]}`"

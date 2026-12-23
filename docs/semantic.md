@@ -1364,6 +1364,12 @@ construct that introduced it. A generic constraint failure is reported at
 the originating constraint's source location, not at an arbitrary use of the
 type parameter.
 
+A `uses`-bound diagnostic identifies the required effect with its type arguments
+and the call, operation, or handler that introduces the requirement. An
+accompanying note identifies the enclosing function or interface method and its
+permitted `uses` set. Repeated requirements for the same effect within a function
+share a diagnostic at their first recorded source location.
+
 Compilation must stop before code generation if type checking or concrete
 constraint validation fails. A later phase may substitute checked type
 arguments and verify the resulting instance; it may not invent missing source

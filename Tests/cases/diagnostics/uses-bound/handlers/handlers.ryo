@@ -1,0 +1,12 @@
+type Log effect { write(); }
+type Ask effect { value() i64; }
+type Plain struct {}
+type Control struct {}
+
+instance Ask for Plain {
+    func value(self: Self) i64 uses {Log} { return 42; }
+}
+
+instance Ask for Control {
+    control value(self: Self) uses {Log} { return resume(42); }
+}
