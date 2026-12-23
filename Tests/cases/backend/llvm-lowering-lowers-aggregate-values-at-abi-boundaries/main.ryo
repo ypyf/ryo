@@ -18,4 +18,4 @@ test "llvm lowering lowers aggregate values at abi boundaries" {
 // RUN: test --emit=llvm-ir --opt-level=0
 // ARTIFACT-CONTAINS: "define internal i64"
 // ARTIFACT-CONTAINS: "@ryo_fn_"
-// ARTIFACT-ABSENT: "call ptr @ryo_alloc"
+// ARTIFACT-ABSENT: "call ptr @ryo_rt_alloc"

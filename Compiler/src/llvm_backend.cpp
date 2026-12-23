@@ -1065,7 +1065,7 @@ Value *LlvmBackend::equal_value(TypeId type, Value *left, Value *right)
         auto *left_bits = builder_.CreateBitCast(left, bits);
         auto *right_bits = builder_.CreateBitCast(right, bits);
         auto comparison = module_.getOrInsertFunction(
-            "ryo_f128_compare", FunctionType::get(builder_.getInt32Ty(), { bits, bits }, false));
+            "ryo_rt_f128_compare", FunctionType::get(builder_.getInt32Ty(), { bits, bits }, false));
         auto *order = builder_.CreateCall(comparison, { left_bits, right_bits });
         return builder_.CreateICmpEQ(order, builder_.getInt32(0), "float.equal");
     }
@@ -1087,19 +1087,19 @@ void LlvmBackend::declare_runtime()
 {
     auto *ptr = PointerType::getUnqual(context_);
     auto panic = module_.getOrInsertFunction(
-        "ryo_panic_abort", FunctionType::get(Type::getVoidTy(context_), { }, false));
+        "ryo_rt_abort", FunctionType::get(Type::getVoidTy(context_), { }, false));
     auto *panic_function = dyn_cast<Function>(panic.getCallee());
     panic_function->addFnAttr(Attribute::NoReturn);
     panic_function->addFnAttr(Attribute::NoUnwind);
     panic_function->addFnAttr(Attribute::Cold);
-    auto write = module_.getOrInsertFunction("ryo_write_stdout",
+    auto write = module_.getOrInsertFunction("ryo_rt_write_stdout",
         FunctionType::get(Type::getInt1Ty(context_), { ptr, Type::getInt64Ty(context_) }, false));
     dyn_cast<Function>(write.getCallee())->addFnAttr(Attribute::NoUnwind);
 }
 
 void LlvmBackend::annotate_runtime_attributes()
 {
-    if (auto *function = module_.getFunction("ryo_alloc")) {
+    if (auto *function = module_.getFunction("ryo_rt_alloc")) {
         function->addFnAttr(Attribute::NoUnwind);
         function->addRetAttr(Attribute::NoAlias);
         function->addFnAttr(Attribute::getWithAllocSizeArgs(context_, 0, std::nullopt));
@@ -1137,7 +1137,7 @@ void LlvmBackend::declare_global_initializer()
         builder.CreateCondBr(
             success, done, failed, MDBuilder(context_).createBranchWeights(2000, 1));
         builder.SetInsertPoint(failed);
-        builder.CreateCall(module_.getFunction("ryo_panic_abort"));
+        builder.CreateCall(module_.getFunction("ryo_rt_abort"));
         builder.CreateUnreachable();
         builder.SetInsertPoint(done);
     }
@@ -1189,7 +1189,7 @@ void LlvmBackend::declare_program_entry()
         auto *status_type = StructType::get(Type::getInt1Ty(context_), pointer);
         auto *status = entry_builder.CreateAlloca(status_type, nullptr, "test.status");
         entry_builder.CreateStore(Constant::getNullValue(status_type), status);
-        auto write = module_.getOrInsertFunction("ryo_write_stdout",
+        auto write = module_.getOrInsertFunction("ryo_rt_write_stdout",
             FunctionType::get(
                 Type::getInt1Ty(context_), { pointer, Type::getInt64Ty(context_) }, false));
         Value *all_passed = entry_builder.getTrue();
@@ -1483,7 +1483,7 @@ void LlvmBackend::declare_c_export(const MirFunction &function)
         auto *done = BasicBlock::Create(context_, "callback.return", wrapper);
         builder_.CreateCondBr(suspended, failed, done);
         builder_.SetInsertPoint(failed);
-        builder_.CreateCall(module_.getFunction("ryo_panic_abort"));
+        builder_.CreateCall(module_.getFunction("ryo_rt_abort"));
         builder_.CreateUnreachable();
         builder_.SetInsertPoint(done);
     }
@@ -1506,7 +1506,7 @@ void LlvmBackend::declare_c_export(const MirFunction &function)
         builder_.CreateCondBr(
             success, done, failed, MDBuilder(context_).createBranchWeights(2000, 1));
         builder_.SetInsertPoint(failed);
-        builder_.CreateCall(module_.getFunction("ryo_panic_abort"));
+        builder_.CreateCall(module_.getFunction("ryo_rt_abort"));
         builder_.CreateUnreachable();
         builder_.SetInsertPoint(done);
         if (!is_unit_type(*semantic_type(native.return_type)))
@@ -1733,7 +1733,7 @@ Value *LlvmBackend::slot_address(SlotId id)
                         = BasicBlock::Create(context_, "array.index.panic", current_function_);
                     builder_.CreateCondBr(in_bounds, access, failure);
                     builder_.SetInsertPoint(failure);
-                    builder_.CreateCall(module_.getFunction("ryo_panic_abort"));
+                    builder_.CreateCall(module_.getFunction("ryo_rt_abort"));
                     builder_.CreateUnreachable();
                     builder_.SetInsertPoint(access);
                 } else {
@@ -1778,7 +1778,7 @@ Value *LlvmBackend::slot_address(SlotId id)
                     = BasicBlock::Create(context_, "slice.index.panic", current_function_);
                 builder_.CreateCondBr(in_bounds, access, failure);
                 builder_.SetInsertPoint(failure);
-                builder_.CreateCall(module_.getFunction("ryo_panic_abort"));
+                builder_.CreateCall(module_.getFunction("ryo_rt_abort"));
                 builder_.CreateUnreachable();
                 builder_.SetInsertPoint(access);
             } else {
@@ -2087,7 +2087,7 @@ void LlvmBackend::emit_print_bytes(Value *data, Value *length)
         advance);
 
     builder_.SetInsertPoint(flush);
-    auto *written = builder_.CreateCall(module_.getFunction("ryo_write_stdout"),
+    auto *written = builder_.CreateCall(module_.getFunction("ryo_rt_write_stdout"),
         { print_buffer_, builder_.getInt64(print_buffer_capacity) });
     builder_.CreateStore(builder_.CreateNot(written), print_failed_);
     builder_.CreateStore(builder_.getInt64(0), print_position_);
@@ -2370,14 +2370,14 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested)
         Value *length = nullptr;
         if (bits == 128) {
             auto *integer = IntegerType::get(context_, 128);
-            auto formatter = module_.getOrInsertFunction("ryo_format_f128",
+            auto formatter = module_.getOrInsertFunction("ryo_rt_format_f128",
                 FunctionType::get(
                     length_type, { integer, destination->getType(), length_type }, false));
             length = builder_.CreateCall(formatter,
                 { builder_.CreateBitCast(value, integer), destination, builder_.getInt64(128) });
         } else {
             auto *format_type = argument_type(type);
-            const auto name = bits == 32 ? "ryo_format_f32" : "ryo_format_f64";
+            const auto name = bits == 32 ? "ryo_rt_format_f32" : "ryo_rt_format_f64";
             auto formatter = module_.getOrInsertFunction(name,
                 FunctionType::get(
                     length_type, { format_type, destination->getType(), length_type }, false));
@@ -2505,7 +2505,7 @@ void LlvmBackend::finish_diagnostic_output()
     builder_.CreateCondBr(
         builder_.CreateNot(builder_.CreateLoad(builder_.getInt1Ty(), print_failed_)), flush, done);
     builder_.SetInsertPoint(flush);
-    builder_.CreateCall(module_.getFunction("ryo_write_stdout"), { print_buffer_, length });
+    builder_.CreateCall(module_.getFunction("ryo_rt_write_stdout"), { print_buffer_, length });
     builder_.CreateBr(done);
     builder_.SetInsertPoint(done);
 }
@@ -2672,11 +2672,11 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         if (floating && left->getType()->isFP128Ty()
             && instruction.scalar_operator >= ScalarOperator::Add
             && instruction.scalar_operator <= ScalarOperator::Remainder) {
-            const auto name = instruction.scalar_operator == ScalarOperator::Add ? "ryo_f128_add"
-                : instruction.scalar_operator == ScalarOperator::Subtract ? "ryo_f128_subtract"
-                : instruction.scalar_operator == ScalarOperator::Multiply ? "ryo_f128_multiply"
-                : instruction.scalar_operator == ScalarOperator::Divide   ? "ryo_f128_divide"
-                                                                          : "ryo_f128_remainder";
+            const auto name = instruction.scalar_operator == ScalarOperator::Add ? "ryo_rt_f128_add"
+                : instruction.scalar_operator == ScalarOperator::Subtract ? "ryo_rt_f128_subtract"
+                : instruction.scalar_operator == ScalarOperator::Multiply ? "ryo_rt_f128_multiply"
+                : instruction.scalar_operator == ScalarOperator::Divide   ? "ryo_rt_f128_divide"
+                                                                          : "ryo_rt_f128_remainder";
             auto *bits = IntegerType::get(context_, 128);
             auto callee
                 = module_.getOrInsertFunction(name, FunctionType::get(bits, { bits, bits }, false));
@@ -2707,7 +2707,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                     builder_.CreateICmpSLT(right, ConstantInt::get(right->getType(), 0)), failed,
                     ready);
                 builder_.SetInsertPoint(failed);
-                builder_.CreateCall(module_.getFunction("ryo_panic_abort"));
+                builder_.CreateCall(module_.getFunction("ryo_rt_abort"));
                 builder_.CreateUnreachable();
                 builder_.SetInsertPoint(ready);
             }
@@ -2739,7 +2739,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             builder_.CreateCondBr(
                 builder_.CreateICmpEQ(right, ConstantInt::get(right->getType(), 0)), failed, ready);
             builder_.SetInsertPoint(failed);
-            builder_.CreateCall(module_.getFunction("ryo_panic_abort"));
+            builder_.CreateCall(module_.getFunction("ryo_rt_abort"));
             builder_.CreateUnreachable();
             builder_.SetInsertPoint(ready);
             if (signed_integer) {
@@ -2771,7 +2771,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             && instruction.scalar_operator >= ScalarOperator::Less
             && instruction.scalar_operator <= ScalarOperator::GreaterEqual) {
             auto *bits = IntegerType::get(context_, 128);
-            auto callee = module_.getOrInsertFunction("ryo_f128_compare",
+            auto callee = module_.getOrInsertFunction("ryo_rt_f128_compare",
                 FunctionType::get(builder_.getInt32Ty(), { bits, bits }, false));
             auto *order = builder_.CreateCall(callee,
                 { builder_.CreateBitCast(left, bits), builder_.CreateBitCast(right, bits) });
@@ -2841,9 +2841,9 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             auto *i64 = IntegerType::get(context_, 64);
             auto *bits = IntegerType::get(context_, 128);
             auto *integer = builder_.CreateIntCast(input, i64, is_signed);
-            auto callee
-                = module_.getOrInsertFunction(is_signed ? "ryo_f128_from_i64" : "ryo_f128_from_u64",
-                    FunctionType::get(bits, { i64 }, false));
+            auto callee = module_.getOrInsertFunction(
+                is_signed ? "ryo_rt_f128_from_i64" : "ryo_rt_f128_from_u64",
+                FunctionType::get(bits, { i64 }, false));
             result = builder_.CreateBitCast(builder_.CreateCall(callee, { integer }), target);
         } else if (input->getType()->isIntegerTy() && target->isFloatingPointTy()) {
             const bool is_signed = source != nullptr && source->layout.has_value()
@@ -2853,14 +2853,14 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         } else if (input->getType()->isFloatingPointTy() && target->isFP128Ty()) {
             auto *bits = IntegerType::get(context_, 128);
             const bool is_single = input->getType()->isFloatTy();
-            auto callee
-                = module_.getOrInsertFunction(is_single ? "ryo_f128_from_f32" : "ryo_f128_from_f64",
-                    FunctionType::get(bits, { input->getType() }, false));
+            auto callee = module_.getOrInsertFunction(
+                is_single ? "ryo_rt_f128_from_f32" : "ryo_rt_f128_from_f64",
+                FunctionType::get(bits, { input->getType() }, false));
             result = builder_.CreateBitCast(builder_.CreateCall(callee, { input }), target);
         } else if (input->getType()->isFP128Ty() && target->isFloatingPointTy()) {
             auto *bits = IntegerType::get(context_, 128);
             auto callee = module_.getOrInsertFunction(
-                target->isFloatTy() ? "ryo_f128_to_f32" : "ryo_f128_to_f64",
+                target->isFloatTy() ? "ryo_rt_f128_to_f32" : "ryo_rt_f128_to_f64",
                 FunctionType::get(target, { bits }, false));
             result = builder_.CreateCall(callee, { builder_.CreateBitCast(input, bits) });
         } else if (input->getType()->isFP128Ty() && target->isIntegerTy()) {
@@ -2878,7 +2878,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             auto *raw = IntegerType::get(context_, 128);
             auto *i32 = IntegerType::get(context_, 32);
             auto *i8 = IntegerType::get(context_, 8);
-            auto callee = module_.getOrInsertFunction("ryo_f128_to_integer",
+            auto callee = module_.getOrInsertFunction("ryo_rt_f128_to_integer",
                 FunctionType::get(IntegerType::get(context_, 64), { raw, i32, i8 }, false));
             auto *converted = builder_.CreateCall(callee,
                 { builder_.CreateBitCast(input, raw), ConstantInt::get(i32, bits),
@@ -2917,7 +2917,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             auto *done = BasicBlock::Create(context_, "float.to.integer.done", current_function_);
             builder_.CreateCondBr(in_range, convert, failed);
             builder_.SetInsertPoint(failed);
-            builder_.CreateCall(module_.getFunction("ryo_panic_abort"));
+            builder_.CreateCall(module_.getFunction("ryo_rt_abort"));
             builder_.CreateUnreachable();
             builder_.SetInsertPoint(convert);
             auto *converted = is_signed ? builder_.CreateFPToSI(truncated, target)
@@ -2958,7 +2958,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             auto *failure = BasicBlock::Create(context_, "range.invalid", current_function_);
             builder_.CreateCondBr(valid, access, failure);
             builder_.SetInsertPoint(failure);
-            builder_.CreateCall(module_.getFunction("ryo_panic_abort"));
+            builder_.CreateCall(module_.getFunction("ryo_rt_abort"));
             builder_.CreateUnreachable();
             builder_.SetInsertPoint(access);
         } else {
@@ -3378,7 +3378,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                                       ConstantPointerNull::get(PointerType::getUnqual(context_))),
                 missing, invoke);
             builder_.SetInsertPoint(missing);
-            builder_.CreateCall(module_.getFunction("ryo_panic_abort"));
+            builder_.CreateCall(module_.getFunction("ryo_rt_abort"));
             builder_.CreateUnreachable();
             builder_.SetInsertPoint(invoke);
             auto *entry_pointer = builder_.CreateInBoundsGEP(effect_dispatch_context_type_, context,
@@ -3467,7 +3467,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             };
             const auto point = current_points_.find(instruction.id);
             if (point == current_points_.end()) {
-                builder_.CreateCall(module_.getFunction("ryo_panic_abort"));
+                builder_.CreateCall(module_.getFunction("ryo_rt_abort"));
                 builder_.CreateUnreachable();
                 builder_.SetInsertPoint(resume);
                 break;
@@ -3624,7 +3624,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                         builder_.CreateNot(builder_.CreateLoad(builder_.getInt1Ty(), failed))),
                     flush, done);
                 builder_.SetInsertPoint(flush);
-                builder_.CreateCall(module_.getFunction("ryo_write_stdout"), { buffer, remaining });
+                builder_.CreateCall(
+                    module_.getFunction("ryo_rt_write_stdout"), { buffer, remaining });
                 builder_.CreateBr(done);
                 builder_.SetInsertPoint(done);
                 builder_.CreateStackRestore(saved_stack);
@@ -3959,7 +3960,7 @@ void LlvmBackend::lower_terminator(const MirTerminator &terminator)
         break;
     case MirTerminatorKind::Panic:
     case MirTerminatorKind::Abort:
-        builder_.CreateCall(module_.getFunction("ryo_panic_abort"));
+        builder_.CreateCall(module_.getFunction("ryo_rt_abort"));
         builder_.CreateUnreachable();
         break;
     case MirTerminatorKind::Unreachable:

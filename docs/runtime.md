@@ -17,16 +17,16 @@ does not assume that the host C++ library supplies binary128 support.
 The runtime exports the following C ABI symbols:
 
 ```text
-ryo_alloc(byte_count: u64, alignment: u64) -> ptr
-ryo_release(pointer: ptr) -> ()
-ryo_memmove_bytes(destination: ptr, source: ptr, byte_count: u64) -> ()
-ryo_memset_zero_bytes(destination: ptr, byte_count: u64) -> ()
-ryo_panic_abort() -> Never
-ryo_write_stdout(bytes: ptr, length: u64) -> bool
-ryo_time_unix_nanos() -> i64
-ryo_format_f32(value: f32, output: ptr, capacity: u64) -> u64
-ryo_format_f64(value: f64, output: ptr, capacity: u64) -> u64
-ryo_format_f128(bits: u128, output: ptr, capacity: u64) -> u64
+ryo_rt_alloc(byte_count: u64, alignment: u64) -> ptr
+ryo_rt_release(pointer: ptr) -> ()
+ryo_rt_memmove(destination: ptr, source: ptr, byte_count: u64) -> ()
+ryo_rt_memset_zero(destination: ptr, byte_count: u64) -> ()
+ryo_rt_abort() -> Never
+ryo_rt_write_stdout(bytes: ptr, length: u64) -> bool
+ryo_rt_unix_nanos() -> i64
+ryo_rt_format_f32(value: f32, output: ptr, capacity: u64) -> u64
+ryo_rt_format_f64(value: f64, output: ptr, capacity: u64) -> u64
+ryo_rt_format_f128(bits: u128, output: ptr, capacity: u64) -> u64
 ```
 
 `u64` and `i64` are unsigned and signed 64-bit integers. `ptr` is a target native
@@ -53,7 +53,7 @@ That table owns the internal symbol names, generated call signatures, and
 target-specific ABI details. Sharing the FFI representation at the source
 boundary does not turn the private runtime ABI into a public or stable API.
 
-The standard library uses a private external declaration for `ryo_memmove_bytes`.
+The standard library uses a private external declaration for `ryo_rt_memmove`.
 For a zero byte count it returns without accessing either pointer. For a nonzero
 count, the source and destination must each designate a valid byte range of that
 size. The ranges may overlap; the runtime delegates to the target C runtime's
@@ -63,7 +63,7 @@ the byte count. This helper does not validate either range, allocate, inspect
 element types, or retain either pointer.
 
 The standard library uses a private external declaration for
-`ryo_memset_zero_bytes`. For a zero byte count it returns without accessing the
+`ryo_rt_memset_zero`. For a zero byte count it returns without accessing the
 destination. For a nonzero count, the destination must designate a valid byte
 range of that size. The operation sets each byte in the range to zero.
 
@@ -82,7 +82,7 @@ binary128, and do not allocate heap memory.
 
 ## Allocation
 
-`ryo_alloc` requires a positive `byte_count` and a nonzero power-of-two
+`ryo_rt_alloc` requires a positive `byte_count` and a nonzero power-of-two
 `alignment`. On success it returns the base address of a live region containing
 at least `byte_count` bytes and satisfying the requested alignment. The runtime
 may provide a larger alignment than requested when required by the platform.
@@ -93,7 +93,7 @@ returning. The runtime does not return a null pointer for a failed request.
 The compiler is responsible for applying the language-level allocation
 contract before reaching this ABI.
 
-`ryo_release` requires the original base address returned by `ryo_alloc` for
+`ryo_rt_release` requires the original base address returned by `ryo_rt_alloc` for
 the same runtime allocator. Passing a null, foreign, non-base, or already
 released pointer violates the runtime ABI. The runtime does not receive a
 source-level type, element count, alignment, or allocation token. Releasing
@@ -106,21 +106,21 @@ The allocator obtains backing regions directly from the operating system. It
 uses `mmap` on Unix targets and `VirtualAlloc` on Windows. Small allocations
 are served from per-thread page slabs and returned blocks are reused by the
 same runtime thread. Larger allocations are page-rounded mappings released by
-`ryo_release`; the C library heap is not used for language allocations.
+`ryo_rt_release`; the C library heap is not used for language allocations.
 
 ## Termination
 
-`ryo_panic_abort` terminates the process immediately and never returns. It does
+`ryo_rt_abort` terminates the process immediately and never returns. It does
 not run language-level cleanup, invoke user code, or flush language buffers.
 The runtime uses the platform abort mechanism for this operation.
 
 Stack exhaustion, invalid memory access, and operating-system termination are
 handled by the target platform unless the compiler-generated program reaches
-`ryo_panic_abort` first.
+`ryo_rt_abort` first.
 
 ## Standard Output
 
-`ryo_write_stdout` makes one write attempt to standard output for the supplied
+`ryo_rt_write_stdout` makes one write attempt to standard output for the supplied
 byte sequence. When `length == 0`, it returns `true` without accessing `bytes`.
 For a nonzero length, `bytes` must point to at least `length` readable bytes.
 
@@ -141,7 +141,7 @@ floating-point `printf` implementation.
 
 ## Wall-Clock Time
 
-`ryo_time_unix_nanos` reads the platform's wall clock and returns nanoseconds
+`ryo_rt_unix_nanos` reads the platform's wall clock and returns nanoseconds
 since the Unix epoch:
 
 | Target | Native interface | Conversion |
@@ -159,7 +159,7 @@ An unavailable native declaration or symbol is a build or link error.
 The conversion checks the full signed 64-bit range, including negative timestamps,
 before performing arithmetic that could overflow. A failed clock read,
 invalid subsecond value, or unrepresentable result terminates the process
-immediately, with the same cleanup behavior as `ryo_panic_abort`.
+immediately, with the same cleanup behavior as `ryo_rt_abort`.
 
 The operation performs no heap allocation and guarantees neither monotonicity
 nor nanosecond resolution. The `std/time` implementation of `WallClock.now()`

@@ -1,14 +1,14 @@
 import "std/testing";
 import "std/ffi";
 import "native";
-extern "C" func ryo_alloc(size: ffi.c_size_t, alignment: ffi.c_size_t) *ffi.c_void;
-extern "C" func ryo_release(pointer: *ffi.c_void);
+extern "C" func ryo_rt_alloc(size: ffi.c_size_t, alignment: ffi.c_size_t) *ffi.c_void;
+extern "C" func ryo_rt_release(pointer: *ffi.c_void);
 test "compatible external declarations share one native symbol" {
-    first := ryo_alloc(ffi.c_size_t(8), ffi.c_size_t(8));
-    second := native.ryo_alloc(ffi.c_size_t(8), ffi.c_size_t(8));
+    first := ryo_rt_alloc(ffi.c_size_t(8), ffi.c_size_t(8));
+    second := native.ryo_rt_alloc(ffi.c_size_t(8), ffi.c_size_t(8));
     testing.expect(first != nil && second != nil);
-    ryo_release(first);
-    ryo_release(second);
+    ryo_rt_release(first);
+    ryo_rt_release(second);
 }
 
 // PROJECT: .

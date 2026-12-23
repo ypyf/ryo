@@ -18,10 +18,10 @@ type WallClock effect {
 
 type SystemTime struct {}
 
-private extern "C" func ryo_time_unix_nanos() ffi.c_longlong;
+private extern "C" func ryo_rt_unix_nanos() ffi.c_longlong;
 
 instance WallClock for SystemTime {
     func now(self: Self) Timestamp {
-        return Timestamp.from_unix_nanos(i64(ryo_time_unix_nanos()));
+        return Timestamp.from_unix_nanos(i64(ryo_rt_unix_nanos()));
     }
 }

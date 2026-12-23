@@ -1,2 +1,2 @@
 import "std/ffi";
-extern "C" func ryo_alloc(size: ffi.c_size_t, alignment: ffi.c_size_t) *ffi.c_void;
+extern "C" func ryo_rt_alloc(size: ffi.c_size_t, alignment: ffi.c_size_t) *ffi.c_void;

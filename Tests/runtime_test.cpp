@@ -48,20 +48,20 @@ TEST_CASE("binary128 arithmetic emits the chosen IEEE quiet NaN encoding")
     constexpr auto infinity = u128 { 0x7fff } << 112;
     constexpr auto signaling_nan = infinity | 1;
 
-    CHECK(ryo_f128_divide(0, 0) == quiet_nan);
-    CHECK(ryo_f128_add(quiet_nan, 0) == quiet_nan);
-    CHECK(ryo_f128_add(signaling_nan, 0) == quiet_nan);
-    CHECK(ryo_f128_multiply(infinity, 0) == quiet_nan);
-    CHECK(ryo_f128_subtract(infinity, infinity) == quiet_nan);
+    CHECK(ryo_rt_f128_divide(0, 0) == quiet_nan);
+    CHECK(ryo_rt_f128_add(quiet_nan, 0) == quiet_nan);
+    CHECK(ryo_rt_f128_add(signaling_nan, 0) == quiet_nan);
+    CHECK(ryo_rt_f128_multiply(infinity, 0) == quiet_nan);
+    CHECK(ryo_rt_f128_subtract(infinity, infinity) == quiet_nan);
 
     const auto f32_qnan = std::bit_cast<float>(std::uint32_t { 0x7fc00001 });
     const auto f32_snan = std::bit_cast<float>(std::uint32_t { 0x7f800001 });
     const auto f64_qnan = std::bit_cast<double>(std::uint64_t { 0x7ff8000000000001ULL });
     const auto f64_snan = std::bit_cast<double>(std::uint64_t { 0x7ff0000000000001ULL });
-    CHECK(ryo_f128_from_f32(f32_qnan) == quiet_nan);
-    CHECK(ryo_f128_from_f32(f32_snan) == quiet_nan);
-    CHECK(ryo_f128_from_f64(f64_qnan) == quiet_nan);
-    CHECK(ryo_f128_from_f64(f64_snan) == quiet_nan);
-    CHECK(std::bit_cast<std::uint32_t>(ryo_f128_to_f32(quiet_nan)) == 0x7fc00000);
-    CHECK(std::bit_cast<std::uint64_t>(ryo_f128_to_f64(quiet_nan)) == 0x7ff8000000000000ULL);
+    CHECK(ryo_rt_f128_from_f32(f32_qnan) == quiet_nan);
+    CHECK(ryo_rt_f128_from_f32(f32_snan) == quiet_nan);
+    CHECK(ryo_rt_f128_from_f64(f64_qnan) == quiet_nan);
+    CHECK(ryo_rt_f128_from_f64(f64_snan) == quiet_nan);
+    CHECK(std::bit_cast<std::uint32_t>(ryo_rt_f128_to_f32(quiet_nan)) == 0x7fc00000);
+    CHECK(std::bit_cast<std::uint64_t>(ryo_rt_f128_to_f64(quiet_nan)) == 0x7ff8000000000000ULL);
 }

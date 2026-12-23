@@ -154,4 +154,4 @@ test "errors raised by catch propagate to the enclosing catch" {
 // ARTIFACT-ABSENT: "effect.context.masked"
 // ARTIFACT-ABSENT: "effect.context"
 // ARTIFACT-ABSENT: "effect.dispatch.operation"
-// ARTIFACT-ABSENT: "@ryo_alloc"
+// ARTIFACT-ABSENT: "@ryo_rt_alloc"

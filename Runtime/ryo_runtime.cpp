@@ -971,7 +971,7 @@ std::uint64_t format_binary(u128 bits, unsigned precision, unsigned exponent_bit
 
 } // namespace
 
-extern "C" void *ryo_alloc(std::uint64_t size, std::uint64_t alignment)
+extern "C" void *ryo_rt_alloc(std::uint64_t size, std::uint64_t alignment)
 {
     if (!valid_alignment(alignment))
         allocation_failure();
@@ -1028,7 +1028,7 @@ extern "C" void *ryo_alloc(std::uint64_t size, std::uint64_t alignment)
     return reinterpret_cast<void *>(address);
 }
 
-extern "C" void ryo_release(void *pointer)
+extern "C" void ryo_rt_release(void *pointer)
 {
     if (pointer == nullptr)
         return;
@@ -1046,111 +1046,111 @@ extern "C" void ryo_release(void *pointer)
     }
 }
 
-extern "C" void ryo_memmove_bytes(void *destination, const void *source, std::uint64_t byte_count)
+extern "C" void ryo_rt_memmove(void *destination, const void *source, std::uint64_t byte_count)
 {
     if (byte_count == 0)
         return;
     std::memmove(destination, source, static_cast<std::size_t>(byte_count));
 }
 
-extern "C" void ryo_memcpy_bytes(void *destination, const void *source, std::uint64_t byte_count)
+extern "C" void ryo_rt_memcpy(void *destination, const void *source, std::uint64_t byte_count)
 {
     if (byte_count == 0)
         return;
     std::memcpy(destination, source, static_cast<std::size_t>(byte_count));
 }
 
-extern "C" void ryo_memset_zero_bytes(void *destination, std::uint64_t byte_count)
+extern "C" void ryo_rt_memset_zero(void *destination, std::uint64_t byte_count)
 {
     if (byte_count == 0)
         return;
     std::memset(destination, 0, static_cast<std::size_t>(byte_count));
 }
 
-extern "C" [[noreturn]] void ryo_panic_abort(void) { std::abort(); }
+extern "C" [[noreturn]] void ryo_rt_abort(void) { std::abort(); }
 
-extern "C" unsigned __int128 ryo_f128_add(unsigned __int128 left, unsigned __int128 right)
+extern "C" unsigned __int128 ryo_rt_f128_add(unsigned __int128 left, unsigned __int128 right)
 {
     return f128_add(left, right);
 }
 
-extern "C" unsigned __int128 ryo_f128_subtract(unsigned __int128 left, unsigned __int128 right)
+extern "C" unsigned __int128 ryo_rt_f128_subtract(unsigned __int128 left, unsigned __int128 right)
 {
     return f128_subtract(left, right);
 }
 
-extern "C" unsigned __int128 ryo_f128_multiply(unsigned __int128 left, unsigned __int128 right)
+extern "C" unsigned __int128 ryo_rt_f128_multiply(unsigned __int128 left, unsigned __int128 right)
 {
     return f128_multiply(left, right);
 }
 
-extern "C" unsigned __int128 ryo_f128_divide(unsigned __int128 left, unsigned __int128 right)
+extern "C" unsigned __int128 ryo_rt_f128_divide(unsigned __int128 left, unsigned __int128 right)
 {
     return f128_divide(left, right);
 }
 
-extern "C" unsigned __int128 ryo_f128_remainder(unsigned __int128 left, unsigned __int128 right)
+extern "C" unsigned __int128 ryo_rt_f128_remainder(unsigned __int128 left, unsigned __int128 right)
 {
     return f128_remainder(left, right);
 }
 
-extern "C" int ryo_f128_compare(unsigned __int128 left, unsigned __int128 right)
+extern "C" int ryo_rt_f128_compare(unsigned __int128 left, unsigned __int128 right)
 {
     return f128_compare(left, right);
 }
 
-extern "C" unsigned __int128 ryo_f128_from_i64(std::int64_t value)
+extern "C" unsigned __int128 ryo_rt_f128_from_i64(std::int64_t value)
 {
     const auto bits = static_cast<std::uint64_t>(value);
     const auto magnitude = value < 0 ? std::uint64_t { 0 } - bits : bits;
     return f128_from_integer(magnitude, value < 0);
 }
 
-extern "C" unsigned __int128 ryo_f128_from_u64(std::uint64_t value)
+extern "C" unsigned __int128 ryo_rt_f128_from_u64(std::uint64_t value)
 {
     return f128_from_integer(value, false);
 }
 
-extern "C" unsigned __int128 ryo_f128_from_f32(float value)
+extern "C" unsigned __int128 ryo_rt_f128_from_f32(float value)
 {
     return float_to_f128(decode_float_input(value));
 }
 
-extern "C" unsigned __int128 ryo_f128_from_f64(double value)
+extern "C" unsigned __int128 ryo_rt_f128_from_f64(double value)
 {
     return float_to_f128(decode_double_input(value));
 }
 
-extern "C" float ryo_f128_to_f32(unsigned __int128 value) { return f128_to_float(value); }
+extern "C" float ryo_rt_f128_to_f32(unsigned __int128 value) { return f128_to_float(value); }
 
-extern "C" double ryo_f128_to_f64(unsigned __int128 value) { return f128_to_double(value); }
+extern "C" double ryo_rt_f128_to_f64(unsigned __int128 value) { return f128_to_double(value); }
 
-extern "C" std::uint64_t ryo_f128_to_integer(
+extern "C" std::uint64_t ryo_rt_f128_to_integer(
     unsigned __int128 value, std::uint32_t width, std::uint8_t is_signed)
 {
     const auto result = f128_to_integer(value, width, is_signed != 0);
     if (!result)
-        ryo_panic_abort();
+        ryo_rt_abort();
     return *result;
 }
 
-extern "C" std::uint64_t ryo_format_f32(float value, char *output, std::uint64_t capacity)
+extern "C" std::uint64_t ryo_rt_format_f32(float value, char *output, std::uint64_t capacity)
 {
     return format_binary(std::bit_cast<std::uint32_t>(value), 24, 8, 127, 9, output, capacity);
 }
 
-extern "C" std::uint64_t ryo_format_f64(double value, char *output, std::uint64_t capacity)
+extern "C" std::uint64_t ryo_rt_format_f64(double value, char *output, std::uint64_t capacity)
 {
     return format_binary(std::bit_cast<std::uint64_t>(value), 53, 11, 1023, 17, output, capacity);
 }
 
-extern "C" std::uint64_t ryo_format_f128(
+extern "C" std::uint64_t ryo_rt_format_f128(
     unsigned __int128 value, char *output, std::uint64_t capacity)
 {
     return format_binary(value, f128_precision, 15, f128_bias, 36, output, capacity);
 }
 
-extern "C" std::int64_t ryo_time_unix_nanos()
+extern "C" std::int64_t ryo_rt_unix_nanos()
 {
 #if defined(_WIN32)
     FILETIME time { };
@@ -1168,12 +1168,12 @@ extern "C" std::int64_t ryo_time_unix_nanos()
     return *value;
 }
 
-extern "C" bool ryo_write_stdout(const void *bytes, std::uint64_t length)
+extern "C" bool ryo_rt_write_stdout(const void *bytes, std::uint64_t length)
 {
     auto *data = static_cast<const std::byte *>(bytes);
     while (length != 0) {
         std::int32_t error = 0;
-        const auto written = ryo_io_write(1, data, length, &error);
+        const auto written = ryo_rt_write(1, data, length, &error);
         if (written <= 0)
             return false;
         data += written;
@@ -1182,7 +1182,7 @@ extern "C" bool ryo_write_stdout(const void *bytes, std::uint64_t length)
     return true;
 }
 
-extern "C" std::intptr_t ryo_io_open(const char *path, std::uint32_t mode, std::int32_t *error)
+extern "C" std::intptr_t ryo_rt_open(const char *path, std::uint32_t mode, std::int32_t *error)
 {
     if (error != nullptr)
         *error = 0;
@@ -1292,7 +1292,7 @@ extern "C" std::intptr_t ryo_io_open(const char *path, std::uint32_t mode, std::
 #endif
 }
 
-extern "C" std::int64_t ryo_io_read(
+extern "C" std::int64_t ryo_rt_read(
     std::intptr_t handle, void *buffer, std::uint64_t length, std::int32_t *error)
 {
     if (error != nullptr)
@@ -1336,7 +1336,7 @@ extern "C" std::int64_t ryo_io_read(
 #endif
 }
 
-extern "C" std::int64_t ryo_io_write(
+extern "C" std::int64_t ryo_rt_write(
     std::intptr_t handle, const void *buffer, std::uint64_t length, std::int32_t *error)
 {
     if (error != nullptr)
@@ -1380,7 +1380,7 @@ extern "C" std::int64_t ryo_io_write(
 #endif
 }
 
-extern "C" std::int32_t ryo_io_close(std::intptr_t handle, std::int32_t *error)
+extern "C" std::int32_t ryo_rt_close(std::intptr_t handle, std::int32_t *error)
 {
     if (error != nullptr)
         *error = 0;

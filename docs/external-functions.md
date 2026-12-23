@@ -15,9 +15,9 @@ visibility and name-resolution rules.
 ```ryo
 import "std/ffi";
 
-private extern "C" func ryo_alloc(size: ffi.c_size_t, alignment: ffi.c_size_t)
+private extern "C" func ryo_rt_alloc(size: ffi.c_size_t, alignment: ffi.c_size_t)
     *ffi.c_void;
-private extern "C" func ryo_release(pointer: *ffi.c_void);
+private extern "C" func ryo_rt_release(pointer: *ffi.c_void);
 ```
 
 The default symbol is the function's declared name, without the importing

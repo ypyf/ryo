@@ -13,18 +13,18 @@ type AllocationError enum {
 
 type HeapAlloc struct {}
 
-private extern "C" func ryo_alloc(size: ffi.c_size_t, alignment: ffi.c_size_t) *ffi.c_void;
-private extern "C" func ryo_release(pointer: *ffi.c_void);
-private extern "C" func ryo_memmove_bytes(destination: *ffi.c_void, source: *const ffi.c_void, byte_count: ffi.c_size_t);
-private extern "C" func ryo_memcpy_bytes(destination: *ffi.c_void, source: *const ffi.c_void, byte_count: ffi.c_size_t);
-private extern "C" func ryo_memset_zero_bytes(destination: *ffi.c_void, byte_count: ffi.c_size_t);
+private extern "C" func ryo_rt_alloc(size: ffi.c_size_t, alignment: ffi.c_size_t) *ffi.c_void;
+private extern "C" func ryo_rt_release(pointer: *ffi.c_void);
+private extern "C" func ryo_rt_memmove(destination: *ffi.c_void, source: *const ffi.c_void, byte_count: ffi.c_size_t);
+private extern "C" func ryo_rt_memcpy(destination: *ffi.c_void, source: *const ffi.c_void, byte_count: ffi.c_size_t);
+private extern "C" func ryo_rt_memset_zero(destination: *ffi.c_void, byte_count: ffi.c_size_t);
 
 instance Alloc for HeapAlloc {
     func alloc(self: HeapAlloc, size: usize, alignment: usize) *u8 {
-        return ptr_cast[*u8](ryo_alloc(ffi.c_size_t(size), ffi.c_size_t(alignment)));
+        return ptr_cast[*u8](ryo_rt_alloc(ffi.c_size_t(size), ffi.c_size_t(alignment)));
     }
     func free(self: HeapAlloc, pointer: *u8) {
-        ryo_release(ptr_cast[*ffi.c_void](pointer));
+        ryo_rt_release(ptr_cast[*ffi.c_void](pointer));
     }
 }
 
@@ -70,7 +70,7 @@ func zero_bytes(bytes: []u8) {
     if bytes.len == 0 {
         return;
     }
-    ryo_memset_zero_bytes(ptr_cast[*ffi.c_void](bytes.ptr), ffi.c_size_t(bytes.len));
+    ryo_rt_memset_zero(ptr_cast[*ffi.c_void](bytes.ptr), ffi.c_size_t(bytes.len));
 }
 
 // Copies min(destination.len, source.len) elements from `source` to
@@ -89,7 +89,7 @@ func copy[T](destination: []T, source: []const T) usize {
         return count;
     }
     byte_count := count * sizeof(T);
-    ryo_memmove_bytes(ptr_cast[*ffi.c_void](destination.ptr), ptr_cast[*const ffi.c_void](source.ptr),
+    ryo_rt_memmove(ptr_cast[*ffi.c_void](destination.ptr), ptr_cast[*const ffi.c_void](source.ptr),
         ffi.c_size_t(byte_count));
     return count;
 }
@@ -110,7 +110,7 @@ func copy_nonoverlap[T](destination: []T, source: []const T) usize {
         return count;
     }
     byte_count := count * sizeof(T);
-    ryo_memcpy_bytes(ptr_cast[*ffi.c_void](destination.ptr), ptr_cast[*const ffi.c_void](source.ptr),
+    ryo_rt_memcpy(ptr_cast[*ffi.c_void](destination.ptr), ptr_cast[*const ffi.c_void](source.ptr),
         ffi.c_size_t(byte_count));
     return count;
 }

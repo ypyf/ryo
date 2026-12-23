@@ -43,7 +43,7 @@ func File.open(path: []const u8, mode: FileMode) Self uses {Failure[IoError]} {
     allocator := mem.HeapAlloc{};
     cs := CString.from_slice(path) |> allocator catch Failure[mem.AllocationError].raise(err) => Failure.raise(IoError.AllocationFailed);
     var error_code: ffi.c_int = 0;
-    handle := ryo_io_open(cs.as_ptr(), mode_code, &error_code);
+    handle := ryo_rt_open(cs.as_ptr(), mode_code, &error_code);
     cs.drop() |> allocator;
     if handle < 0 {
         Failure.raise(IoError.OsError(i32(error_code)));
@@ -60,7 +60,7 @@ func File.close(self: *Self) uses {Failure[IoError]} {
     }
 
     var error_code: ffi.c_int = 0;
-    if ryo_io_close(handle, &error_code) != 0 {
+    if ryo_rt_close(handle, &error_code) != 0 {
         Failure.raise(IoError.OsError(i32(error_code)));
     }
     self.readable = false;

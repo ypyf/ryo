@@ -134,8 +134,8 @@ for the implemented boundary and its supported shim paths.
 
 ## Runtime and Output
 
-- The runtime implements `ryo_alloc`, `ryo_release`,
-  `ryo_panic_abort`, `ryo_write_stdout`, wall-clock time, and the floating-point
+- The runtime implements `ryo_rt_alloc`, `ryo_rt_release`,
+  `ryo_rt_abort`, `ryo_rt_write_stdout`, wall-clock time, and the floating-point
   print formatters. HeapAlloc calls allocation and release through ordinary
   private external declarations. Print and panic lowering use their specified
   compiler-runtime entry points.
