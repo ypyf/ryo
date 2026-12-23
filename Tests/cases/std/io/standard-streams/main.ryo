@@ -1,0 +1,21 @@
+import "std/fmt";
+import "std/io";
+
+func read_from_reader(buffer: []u8) usize uses {io.Reader} {
+    return io.Reader.read(buffer);
+}
+
+func main() {
+    fmt.print("standard output\n");
+    fmt.eprint("standard error\n");
+}
+
+test "standard streams use separate operating-system handles" {
+    io.Writer.write("stdout handler\n") |> io.Stdout{} catch _ => 0;
+    io.Writer.write("stderr handler\n") |> io.Stderr{} catch _ => 0;
+}
+
+// RUN: compile
+// RUN: test
+// STDOUT-CONTAINS: "stdout handler"
+// STDERR-CONTAINS: "stderr handler"

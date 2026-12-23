@@ -5,7 +5,6 @@
 #include <array>
 #include <bit>
 #include <cerrno>
-#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -17,12 +16,13 @@
 #    ifndef NOMINMAX
 #        define NOMINMAX
 #    endif
-#    include <fcntl.h>
-#    include <io.h>
 #    include <windows.h>
 #elif defined(__APPLE__) || defined(__linux__)
 #    include <ctime>
+#    include <fcntl.h>
 #    include <sys/mman.h>
+#    include <sys/stat.h>
+#    include <sys/types.h>
 #    include <unistd.h>
 #else
 #    error "Unsupported Ryo runtime platform"
@@ -1067,8 +1067,6 @@ extern "C" void ryo_memset_zero_bytes(void *destination, std::uint64_t byte_coun
     std::memset(destination, 0, static_cast<std::size_t>(byte_count));
 }
 
-extern "C" int ryo_last_os_error(void) { return errno; }
-
 extern "C" [[noreturn]] void ryo_panic_abort(void) { std::abort(); }
 
 extern "C" unsigned __int128 ryo_f128_add(unsigned __int128 left, unsigned __int128 right)
@@ -1172,21 +1170,237 @@ extern "C" std::int64_t ryo_time_unix_nanos()
 
 extern "C" bool ryo_write_stdout(const void *bytes, std::uint64_t length)
 {
-    if (length == 0)
-        return true;
-    const auto *data = static_cast<const unsigned char *>(bytes);
+    auto *data = static_cast<const std::byte *>(bytes);
+    while (length != 0) {
+        std::int32_t error = 0;
+        const auto written = ryo_io_write(1, data, length, &error);
+        if (written <= 0)
+            return false;
+        data += written;
+        length -= static_cast<std::uint64_t>(written);
+    }
+    return true;
+}
+
+extern "C" std::intptr_t ryo_io_open(const char *path, std::uint32_t mode, std::int32_t *error)
+{
+    if (error != nullptr)
+        *error = 0;
+    if (path == nullptr) {
 #if defined(_WIN32)
-    if (_setmode(1, _O_BINARY) == -1)
-        return false;
-    const auto count = static_cast<unsigned int>(std::min<std::uint64_t>(
-        length, static_cast<std::uint64_t>(std::numeric_limits<int>::max())));
-    const auto written = _write(1, data, count);
+        if (error != nullptr)
+            *error = static_cast<std::int32_t>(ERROR_INVALID_PARAMETER);
 #else
-    if (std::signal(SIGPIPE, SIG_IGN) == SIG_ERR)
-        return false;
-    const auto count = static_cast<std::size_t>(std::min<std::uint64_t>(
-        length, static_cast<std::uint64_t>(std::numeric_limits<ssize_t>::max())));
-    const auto written = write(1, data, count);
+        if (error != nullptr)
+            *error = EINVAL;
 #endif
-    return written >= 0 && static_cast<std::uint64_t>(written) == length;
+        return -1;
+    }
+#if defined(_WIN32)
+    DWORD access = 0;
+    DWORD creation = OPEN_EXISTING;
+    switch (mode) {
+    case 0:
+        access = GENERIC_READ;
+        break;
+    case 1:
+        access = GENERIC_WRITE;
+        creation = CREATE_ALWAYS;
+        break;
+    case 2:
+        access = FILE_APPEND_DATA;
+        creation = OPEN_ALWAYS;
+        break;
+    case 3:
+        access = GENERIC_READ | GENERIC_WRITE;
+        creation = CREATE_ALWAYS;
+        break;
+    case 4:
+        access = GENERIC_READ | FILE_APPEND_DATA;
+        creation = OPEN_ALWAYS;
+        break;
+    default:
+        if (error != nullptr)
+            *error = static_cast<std::int32_t>(ERROR_INVALID_PARAMETER);
+        return -1;
+    }
+    std::array<wchar_t, 32768> wide_path { };
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide_path.data(),
+            static_cast<int>(wide_path.size()))
+        == 0) {
+        if (error != nullptr)
+            *error = static_cast<std::int32_t>(GetLastError());
+        return -1;
+    }
+    const auto handle = CreateFileW(wide_path.data(), access,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, creation,
+        FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        if (error != nullptr)
+            *error = static_cast<std::int32_t>(GetLastError());
+        return -1;
+    }
+    return reinterpret_cast<std::intptr_t>(handle);
+#else
+    int flags = 0;
+    switch (mode) {
+    case 0:
+        flags = O_RDONLY;
+        break;
+    case 1:
+        flags = O_WRONLY | O_CREAT | O_TRUNC;
+        break;
+    case 2:
+        flags = O_WRONLY | O_CREAT | O_APPEND;
+        break;
+    case 3:
+        flags = O_RDWR | O_CREAT | O_TRUNC;
+        break;
+    case 4:
+        flags = O_RDWR | O_CREAT | O_APPEND;
+        break;
+    default:
+        if (error != nullptr)
+            *error = EINVAL;
+        return -1;
+    }
+#    if defined(O_CLOEXEC)
+    flags |= O_CLOEXEC;
+#    endif
+    auto handle = ::open(path, flags, 0666);
+    while (handle < 0 && errno == EINTR)
+        handle = ::open(path, flags, 0666);
+    if (handle < 0) {
+        if (error != nullptr)
+            *error = errno;
+        return -1;
+    }
+    if (handle <= 2) {
+        auto promoted = ::fcntl(handle, F_DUPFD_CLOEXEC, 3);
+        while (promoted < 0 && errno == EINTR)
+            promoted = ::fcntl(handle, F_DUPFD_CLOEXEC, 3);
+        const auto open_error = errno;
+        static_cast<void>(::close(handle));
+        if (promoted < 0) {
+            if (error != nullptr)
+                *error = open_error;
+            return -1;
+        }
+        return promoted;
+    }
+    return handle;
+#endif
+}
+
+extern "C" std::int64_t ryo_io_read(
+    std::intptr_t handle, void *buffer, std::uint64_t length, std::int32_t *error)
+{
+    if (error != nullptr)
+        *error = 0;
+    if (length == 0)
+        return 0;
+#if defined(_WIN32)
+    HANDLE native = nullptr;
+    switch (handle) {
+    case 0:
+        native = GetStdHandle(STD_INPUT_HANDLE);
+        break;
+    case 1:
+        native = GetStdHandle(STD_OUTPUT_HANDLE);
+        break;
+    case 2:
+        native = GetStdHandle(STD_ERROR_HANDLE);
+        break;
+    default:
+        native = reinterpret_cast<HANDLE>(handle);
+        break;
+    }
+    DWORD count = 0;
+    const auto requested
+        = static_cast<DWORD>(std::min<std::uint64_t>(length, std::numeric_limits<DWORD>::max()));
+    if (!ReadFile(native, buffer, requested, &count, nullptr)) {
+        if (error != nullptr)
+            *error = static_cast<std::int32_t>(GetLastError());
+        return -1;
+    }
+    return static_cast<std::int64_t>(count);
+#else
+    const auto requested = static_cast<std::size_t>(
+        std::min<std::uint64_t>(length, static_cast<std::uint64_t>(SSIZE_MAX)));
+    auto count = ::read(static_cast<int>(handle), buffer, requested);
+    while (count < 0 && errno == EINTR)
+        count = ::read(static_cast<int>(handle), buffer, requested);
+    if (count < 0 && error != nullptr)
+        *error = errno;
+    return static_cast<std::int64_t>(count);
+#endif
+}
+
+extern "C" std::int64_t ryo_io_write(
+    std::intptr_t handle, const void *buffer, std::uint64_t length, std::int32_t *error)
+{
+    if (error != nullptr)
+        *error = 0;
+    if (length == 0)
+        return 0;
+#if defined(_WIN32)
+    HANDLE native = nullptr;
+    switch (handle) {
+    case 0:
+        native = GetStdHandle(STD_INPUT_HANDLE);
+        break;
+    case 1:
+        native = GetStdHandle(STD_OUTPUT_HANDLE);
+        break;
+    case 2:
+        native = GetStdHandle(STD_ERROR_HANDLE);
+        break;
+    default:
+        native = reinterpret_cast<HANDLE>(handle);
+        break;
+    }
+    DWORD count = 0;
+    const auto requested
+        = static_cast<DWORD>(std::min<std::uint64_t>(length, std::numeric_limits<DWORD>::max()));
+    if (!WriteFile(native, buffer, requested, &count, nullptr)) {
+        if (error != nullptr)
+            *error = static_cast<std::int32_t>(GetLastError());
+        return -1;
+    }
+    return static_cast<std::int64_t>(count);
+#else
+    const auto requested = static_cast<std::size_t>(
+        std::min<std::uint64_t>(length, static_cast<std::uint64_t>(SSIZE_MAX)));
+    auto count = ::write(static_cast<int>(handle), buffer, requested);
+    while (count < 0 && errno == EINTR)
+        count = ::write(static_cast<int>(handle), buffer, requested);
+    if (count < 0 && error != nullptr)
+        *error = errno;
+    return static_cast<std::int64_t>(count);
+#endif
+}
+
+extern "C" std::int32_t ryo_io_close(std::intptr_t handle, std::int32_t *error)
+{
+    if (error != nullptr)
+        *error = 0;
+#if defined(_WIN32)
+    if (handle >= 0 && handle <= 2) {
+        if (error != nullptr)
+            *error = static_cast<std::int32_t>(ERROR_INVALID_HANDLE);
+        return -1;
+    }
+    if (!CloseHandle(reinterpret_cast<HANDLE>(handle))) {
+        if (error != nullptr)
+            *error = static_cast<std::int32_t>(GetLastError());
+        return -1;
+    }
+#else
+    if (::close(static_cast<int>(handle)) != 0) {
+        if (error != nullptr)
+            *error = errno;
+        return -1;
+    }
+#endif
+    return 0;
 }

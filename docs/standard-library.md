@@ -231,53 +231,55 @@ array `args`, use `meta.len(typeof(args))`; its element values are not evaluated
 
 ```ryo
 type Writer effect {
-    write_all(bytes: []const u8);
+    write(bytes: []const u8) usize;
 }
 ```
 
-Resuming a write means every byte was written. A handler may instead abandon
-the handled computation on failure; already written bytes need not be rolled
-back. The handler must not retain the input slice after the operation completes.
-Writing does not imply flushing or durable storage. Error handling is determined
-by the selected handler, independently of the effect's operation signature.
+`write` returns the number of bytes accepted by that call, from zero through the
+input length. A handler may also abandon the handled computation by raising a
+typed failure. Already written bytes need not be rolled back. The handler must
+not retain the input slice after the operation completes. Writing does not imply
+flushing or durable storage.
 
-`Console` implements `Writer` and sends each byte slice to standard output.
-It adds no newline and does not report write failures:
+`Stdin` implements `Reader`. `Stdout` and `Stderr` implement `Writer` and write
+to their respective process streams. Reads may return a short buffer, including
+zero bytes at end of file. Each write performs one operating-system write and
+returns its byte count. An operating-system error raises
+`effects.Failure[IoError]`. Standard streams are unbuffered by the runtime, so
+flushing them is unnecessary. `File.flush` is also a no-op after checking that
+the file is open and writable. It does not request durable storage.
 
 ```ryo
 import "std/io";
 
-type Console struct {}
-io.Writer.write_all("ready") |> &io.Console{};
+count := io.Writer.write("ready\n") |> io.Stdout{};
+io.Writer.write("warning\n") |> io.Stderr{};
 ```
 
 `FixedBuffer` is a non-owning writer into caller-provided byte storage:
 
 ```ryo
-type BufferError enum {
-    BufferTooSmall,
-}
-
 func FixedBuffer.new(data: []u8) Self;
 func FixedBuffer.written(self: Self) []const u8;
 ```
 
-`FixedBuffer.new` uses caller-provided storage. A write succeeds only when all
-bytes fit. Insufficient capacity raises
-`effects.Failure[BufferError]` with `BufferError.BufferTooSmall`. This abandons
-the remaining computation and preserves bytes written by earlier successful
-operations. Callers can observe or recover from the failure with `catch`. The
-writer operation and `fmt.format` do not return `Result`.
+`FixedBuffer.new` uses caller-provided storage. A write copies as many bytes as
+fit and returns that count. It returns zero when no capacity remains.
 `written` returns a read-only view of the initialized prefix. Mutation of the
 buffer or its storage invalidates the view. The buffer does not own or extend
 the storage lifetime and performs no allocation.
 
-`Reader` provides input through the current handler, and `File` implements both
-`Reader` and `Writer` for file input and output.
+`File` implements both `Reader` and `Writer` for file input and output.
+
+The runtime represents streams with opaque native handles and does not buffer
+IO. Standard streams use
+reserved handles for stdin, stdout, and stderr. File opening, reads, writes,
+flushing, and closing use the host operating system's file APIs. The public
+`File` type does not expose C `FILE` objects or platform handle representation.
 
 ```ryo
-type IOError enum {
-    OSError(i32),
+type IoError enum {
+    OsError(i32),
     Closed,
     NotReadable,
     NotWritable,
@@ -289,51 +291,62 @@ type Reader effect {
 }
 
 type FileMode enum { Read, Write, Append, ReadWrite, ReadAppend }
-func File.open(path: []const u8, mode: FileMode) Self uses {effects.Failure[IOError]};
-func File.close(self: *Self) uses {effects.Failure[IOError]};
-func File.flush(self: *Self) uses {effects.Failure[IOError]};
+func File.open(path: []const u8, mode: FileMode) Self uses {effects.Failure[IoError]};
+func File.close(self: *Self) uses {effects.Failure[IoError]};
+func File.flush(self: *Self) uses {effects.Failure[IoError]};
 ```
 
 `Read` opens an existing file for reading. `Write` creates or truncates a file,
 and `Append` creates a file if needed and appends writes. `ReadWrite` creates or
 truncates a file for both operations. `ReadAppend` creates a file if needed,
 allows reads, and appends writes. A failed open or stream operation raises
-`Failure[IOError]`. Opening can raise `AllocationFailed` if the path cannot be
+`Failure[IoError]`. Opening can raise `AllocationFailed` if the path cannot be
 prepared. `Reader.read` returns up to the requested
-number of bytes, including a short read at end-of-file. `Writer.write_all`
-continues until all bytes are written or raises an error. `close` is a no-op
-for an already closed file. A file does not close automatically when its value
-leaves scope, so callers should use `defer file.close()` where
-appropriate and handle the declared failure effect.
+number of bytes, including a short read at end-of-file. `Writer.write` returns
+the byte count from one operating-system write. Callers that need complete
+output can issue further writes for the remaining slice. `close` is a no-op for
+an already closed file. A file does not close automatically when its value
+leaves scope, so callers should use `defer file.close()` where appropriate and
+handle the declared failure effect.
 
 ## `std/fmt`
 
 This module provides compile-time parsed format strings and allocation-free
 formatting through `io.Writer`. For `format`, callers install `io.FixedBuffer`
-or their own writer handler with `|>`. `fmt.print` selects console output:
+or their own writer handler with `|>`. `fmt.print` selects standard output and
+`fmt.eprint` selects standard error. Formatting through a custom writer may
+raise `Failure[fmt.FormatError]` when a write makes no progress. `fmt.print` and
+`fmt.eprint` may also raise `Failure[io.IoError]` for operating-system errors:
 
 ```ryo
+import { Failure } from "std/effects";
+
+type FormatError struct {}
+
 type Display interface {
-    write(self) uses {io.Writer};
+    write(self) uses {io.Writer, Failure[FormatError]};
 }
 
 const parse(N: usize, S: [N]u8): Spec[N];
-func format[N: usize, T: Display](const fmt: [N]u8, args: ...T) uses {io.Writer};
+func format[N: usize, T: Display](const fmt: [N]u8, args: ...T)
+    uses {io.Writer, Failure[FormatError]};
 func print[N: usize, T: Display](const template: [N]u8, args: ...T);
+func eprint[N: usize, T: Display](const template: [N]u8, args: ...T);
 ```
 
 ```ryo
+import { Failure } from "std/effects";
 import "std/fmt";
 import "std/io";
 
 var storage: [64]u8;
 var out = io.FixedBuffer.new(storage[..]);
-type FormatStatus enum { Complete, Failed(io.BufferError), }
+type FormatStatus enum { Complete, Failed, }
 status := {
     fmt.format("name={}, age={}", "Alice", i32(20));
     FormatStatus.Complete;
 } |> &out catch {
-    effects.Failure[io.BufferError].raise(err) => FormatStatus.Failed(err)
+    Failure[fmt.FormatError].raise(_) => FormatStatus.Failed
 };
 ```
 
@@ -341,6 +354,7 @@ status := {
 import "std/fmt";
 
 fmt.print("name={}, age={}", "Alice", i32(20));
+fmt.eprint("warning: {}", "low disk space");
 ```
 
 `parse` validates a compile-time byte-array format string. A literal or another
@@ -353,23 +367,25 @@ The number of placeholders is bounded only by the format string's length.
 for example `fmt.format("name={}, age={}", "Alice", i32(20))`.
 
 `format` writes the format's literal bytes and each argument's `Display`
-output, in placeholder order, through the writer. Arguments are supplied as a
+output, in placeholder order, through the writer. It retries short writes and
+raises `Failure[FormatError]` if a writer returns zero before all output is
+written. Arguments are supplied as a
 constrained type pack, so their types are checked at compile time and different
 formattable types may be mixed. Malformed format strings and too few or too
 many arguments are compile-time errors reported through `compile_error`.
 Calling `parse` directly also rejects malformed strings at compile time.
 Nested formatting uses the current writer binding; an inner `|>` can select
 another destination. `format` returns `()` on normal completion. A writer may
-raise a typed error such as `Failure[E]`; callers can handle it with `catch`,
-and output written before the error is not rolled back. `format` and the
-built-in `Display` instances expose `io.Writer` and do not allocate. Custom
+raise another typed error such as `Failure[E]`; callers can handle it with
+`catch`, and output written before the error is not rolled back. `format` and
+the built-in `Display` instances expose `io.Writer` and do not allocate. Custom
 handlers and instances determine their own storage requirements.
 
-`fmt.print` formats through `io.Console`, so callers do not need to install a
-writer handler. It writes to standard output without adding a newline. Its
-arguments use `Display`, unlike the language's built-in `print`, which uses
-structural debug formatting. The built-in `print` can also be supplied directly
-as the byte-writing handler for `fmt.format`.
+`fmt.print` formats through `io.Stdout`, and `fmt.eprint` formats through
+`io.Stderr`, so callers do not need to install a writer handler. Neither adds a
+newline. Their arguments use `Display`, unlike the language's built-in `print`,
+which uses structural debug formatting. The built-in `print` is not used by
+the standard IO or formatting library.
 
 `Display` instances are provided for `bool`, every built-in integer type,
 `[]const u8`, `[]u8`, `[N]u8`, and `String`. Floating-point types, aggregate

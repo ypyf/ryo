@@ -4,7 +4,7 @@ import "std/io";
 import "std/mem";
 import "std/string";
 
-func run() u64 uses {mem.Alloc, Failure[string.StringError]} {
+func run() u64 uses {mem.Alloc, Failure[string.StringError], Failure[fmt.FormatError]} {
     var payload = string.String.new();
     var repeat: usize = 0;
     while repeat < 2 {
@@ -34,8 +34,11 @@ func run() u64 uses {mem.Alloc, Failure[string.StringError]} {
 }
 
 func main() {
-    fmt.print("{}\n", run()) |> mem.HeapAlloc{}
-        catch Failure[string.StringError].raise(_) => {
-            fmt.print("string failure\n");
+    fmt.print("{}\n", run()) |> mem.HeapAlloc{} catch {
+        Failure[string.StringError].raise(_) => {
+            fmt.print("string failure\n") catch _ => ();
+        },
+        Failure[fmt.FormatError].raise(_) => (),
+        Failure[io.IoError].raise(_) => (),
     };
 }

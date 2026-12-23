@@ -23,8 +23,8 @@ func main() {
             }
             key += 1;
         }
-        fmt.print("{}\n", total);
+        fmt.print("{}\n", total) catch _ => ();
     } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => {
-        fmt.print("allocation failure\n");
+        fmt.print("allocation failure\n") catch _ => ();
     };
 }

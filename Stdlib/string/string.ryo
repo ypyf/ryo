@@ -340,9 +340,10 @@ func String.drop(self: *Self) uses {mem.Alloc} {
 }
 
 instance io.Writer for String {
-    func write_all(self: *Self, bytes: []const u8)
+    func write(self: *Self, bytes: []const u8) usize
         uses {mem.Alloc, Failure[StringError]} {
         self.append_validated(bytes);
+        return bytes.len;
     }
 }
 

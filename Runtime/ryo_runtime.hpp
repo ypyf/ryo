@@ -11,7 +11,17 @@ void ryo_memcpy_bytes(void *destination, const void *source, std::uint64_t byte_
 void ryo_memset_zero_bytes(void *destination, std::uint64_t byte_count);
 std::int64_t ryo_time_unix_nanos();
 bool ryo_write_stdout(const void *bytes, std::uint64_t length);
-int ryo_last_os_error(void);
+// Handles 0, 1, and 2 identify stdin, stdout, and stderr. Other handles are
+// returned by open and remain opaque to Ryo programs.
+// Open modes match std/io.FileMode declaration order: read, write, append,
+// read-write, and read-append.
+std::intptr_t ryo_io_open(const char *path, std::uint32_t mode, std::int32_t *error);
+// Read and write return a byte count or -1, with the platform error in `error`.
+std::int64_t ryo_io_read(
+    std::intptr_t handle, void *buffer, std::uint64_t length, std::int32_t *error);
+std::int64_t ryo_io_write(
+    std::intptr_t handle, const void *buffer, std::uint64_t length, std::int32_t *error);
+std::int32_t ryo_io_close(std::intptr_t handle, std::int32_t *error);
 [[noreturn]] void ryo_panic_abort(void);
 unsigned __int128 ryo_f128_add(unsigned __int128 left, unsigned __int128 right);
 unsigned __int128 ryo_f128_subtract(unsigned __int128 left, unsigned __int128 right);

@@ -1,16 +1,48 @@
 import "std/mem";
+import "std/ffi";
 import { Failure } from "std/effects";
+
+private extern "C" func ryo_io_open(path: *const ffi.c_char, mode: ffi.c_uint, error_code: *ffi.c_int) ffi.c_intptr_t;
+private extern "C" func ryo_io_read(handle: ffi.c_intptr_t, buffer: *ffi.c_void, length: ffi.c_size_t, error_code: *ffi.c_int) ffi.c_ptrdiff_t;
+private extern "C" func ryo_io_write(handle: ffi.c_intptr_t, buffer: *const ffi.c_void, length: ffi.c_size_t, error_code: *ffi.c_int) ffi.c_ptrdiff_t;
+private extern "C" func ryo_io_close(handle: ffi.c_intptr_t, error_code: *ffi.c_int) ffi.c_int;
+
+type IoError enum {
+    OsError(i32),
+    Closed,
+    NotReadable,
+    NotWritable,
+    AllocationFailed,
+}
 
 type Reader effect {
     read(buffer: []u8) usize;
 }
 
 type Writer effect {
-    write_all(bytes: []const u8);
+    write(bytes: []const u8) usize;
 }
 
-type BufferError enum {
-    BufferTooSmall,
+private const stdin_handle: isize = 0;
+private const stdout_handle: isize = 1;
+private const stderr_handle: isize = 2;
+
+private func read_handle(handle: isize, buffer: []u8) usize uses {Failure[IoError]} {
+    var error_code: ffi.c_int = 0;
+    count := ryo_io_read(handle, ptr_cast[*ffi.c_void](buffer.ptr), buffer.len, &error_code);
+    if count < 0 {
+        Failure.raise(IoError.OsError(i32(error_code)));
+    }
+    return usize(count);
+}
+
+private func write_handle(handle: isize, bytes: []const u8) usize uses {Failure[IoError]} {
+    var error_code: ffi.c_int = 0;
+    count := ryo_io_write(handle, ptr_cast[*const ffi.c_void](bytes.ptr), bytes.len, &error_code);
+    if count < 0 {
+        Failure.raise(IoError.OsError(i32(error_code)));
+    }
+    return usize(count);
 }
 
 type FixedBuffer struct {
@@ -27,20 +59,38 @@ func FixedBuffer.written(self: Self) []const u8 {
 }
 
 instance Writer for FixedBuffer {
-    control write_all(self: *Self, bytes: []const u8) uses {Failure[BufferError]} {
-        if bytes.len > self.data.len - self.used {
-            Failure[BufferError].raise(BufferError.BufferTooSmall);
+    func write(self: *Self, bytes: []const u8) usize {
+        remaining := self.data.len - self.used;
+        var count = bytes.len;
+        if count > remaining {
+            count = remaining;
         }
-        mem.copy(self.data[self.used..], bytes);
-        self.used += bytes.len;
-        resume();
+        if count > 0 {
+            mem.copy(self.data[self.used..self.used + count], bytes[..count]);
+        }
+        self.used += count;
+        return count;
     }
 }
 
-type Console struct {}
+type Stdin struct {}
+type Stdout struct {}
+type Stderr struct {}
 
-instance Writer for Console {
-    func write_all(self: *Console, bytes: []const u8) {
-        print(bytes);
+instance Reader for Stdin {
+    func read(self: Stdin, buffer: []u8) usize uses {Failure[IoError]} {
+        return read_handle(stdin_handle, buffer);
+    }
+}
+
+instance Writer for Stdout {
+    func write(self: Stdout, bytes: []const u8) usize uses {Failure[IoError]} {
+        return write_handle(stdout_handle, bytes);
+    }
+}
+
+instance Writer for Stderr {
+    func write(self: Stderr, bytes: []const u8) usize uses {Failure[IoError]} {
+        return write_handle(stderr_handle, bytes);
     }
 }

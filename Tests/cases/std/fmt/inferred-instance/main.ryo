@@ -1,16 +1,17 @@
 import "std/io";
-import { Display, print } from "std/fmt";
+import { Display, FormatError, print } from "std/fmt";
+import { Failure } from "std/effects";
 
 type A i32;
 
 instance Display for A {
-    func write(self: A) uses {io.Writer} {
+    func write(self: A) uses {io.Writer, Failure[FormatError]} {
         Display.write(i32(self));
     }
 }
 
 test "delegate Display to i32" {
-    print("value={}", A(-42));
+    print("value={}", A(-42)) catch _ => ();
 }
 
 // RUN: test

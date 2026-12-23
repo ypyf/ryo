@@ -1,13 +1,23 @@
 import "std/fmt";
 import "std/io";
+import { Failure } from "std/effects";
 
 type Point struct {
     x: i32,
     y: i32,
 }
 
+func formatted_point() uses {io.Writer} {
+    fmt.format("position: {}\n", Point{x: 3, y: 4}) catch Failure[fmt.FormatError].raise(_) => ();
+}
+
+func print_counted(bytes: []const u8) usize {
+    print(bytes);
+    return bytes.len;
+}
+
 instance fmt.Display for Point {
-    func write(self: Point) uses {io.Writer} {
+    func write(self: Point) uses {io.Writer, Failure[fmt.FormatError]} {
         fmt.Display.write("(");
         fmt.Display.write(self.x);
         fmt.Display.write(", ");
@@ -61,8 +71,8 @@ test "the built-in print function uses an expected function type" {
     print_integer(73);
 }
 
-test "built-in print handles formatting output" {
-    fmt.format("position: {}\n", Point{x: 3, y: 4}) |> print;
+test "function writer handlers can delegate to built-in print" {
+    formatted_point() |> print_counted;
 }
 
 // RUN: test

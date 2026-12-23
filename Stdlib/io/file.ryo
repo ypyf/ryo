@@ -1,29 +1,7 @@
-import "std/ffi";
 import "std/mem";
+import "std/ffi";
 import { Failure } from "std/effects";
 import { CString } from "std/ffi/cstring";
-
-type FILE unknown;
-
-private extern "C" func fopen(path: *const ffi.c_char, mode: *const ffi.c_char) *FILE;
-private extern "C" func fclose(stream: *FILE) ffi.c_int;
-private extern "C" func ftell(stream: *FILE) ffi.c_long;
-private extern "C" func fseek(stream: *FILE, offset: ffi.c_long, origin: ffi.c_int) ffi.c_int;
-private extern "C" func fread(buffer: *ffi.c_void, size: ffi.c_size_t, count: ffi.c_size_t, stream: *FILE) ffi.c_size_t;
-private extern "C" func fwrite(buffer: *const ffi.c_void, size: ffi.c_size_t, count: ffi.c_size_t, stream: *FILE) ffi.c_size_t;
-private extern "C" func fflush(stream: *FILE) ffi.c_int;
-private extern "C" func feof(stream: *FILE) ffi.c_int;
-private extern "C" func ferror(stream: *FILE) ffi.c_int;
-private extern "C" func clearerr(stream: *FILE);
-private extern "C" func ryo_last_os_error() ffi.c_int;
-
-type IOError enum {
-    OSError(i32),
-    Closed,
-    NotReadable,
-    NotWritable,
-    AllocationFailed,
-}
 
 type FileMode enum {
     Read,
@@ -34,105 +12,90 @@ type FileMode enum {
 }
 
 type File struct {
-    handle: *FILE,
+    handle: isize,
     readable: bool,
     writable: bool,
 }
 
-func File.open(path: []const u8, mode: FileMode) Self uses {Failure[IOError]} {
-    mode_text := c"rb";
+func File.open(path: []const u8, mode: FileMode) Self uses {Failure[IoError]} {
+    var mode_code: u32 = 0;
     readable := true;
     writable := false;
     switch mode {
     case FileMode.Read:
     case FileMode.Write:
-        mode_text = c"wb";
+        mode_code = 1;
         readable = false;
         writable = true;
     case FileMode.Append:
-        mode_text = c"ab";
+        mode_code = 2;
         readable = false;
         writable = true;
     case FileMode.ReadWrite:
-        mode_text = c"w+b";
+        mode_code = 3;
         readable = true;
         writable = true;
     case FileMode.ReadAppend:
-        mode_text = c"a+b";
+        mode_code = 4;
         readable = true;
         writable = true;
     }
     allocator := mem.HeapAlloc{};
-    cs := CString.from_slice(path) |> allocator catch Failure[mem.AllocationError].raise(err) => Failure.raise(IOError.AllocationFailed);
-    handle := fopen(cs.as_ptr(), mode_text);
+    cs := CString.from_slice(path) |> allocator catch Failure[mem.AllocationError].raise(err) => Failure.raise(IoError.AllocationFailed);
+    var error_code: ffi.c_int = 0;
+    handle := ryo_io_open(cs.as_ptr(), mode_code, &error_code);
     cs.drop() |> allocator;
-    if handle == nil {
-        Failure.raise(IOError.OSError(ryo_last_os_error()));
+    if handle < 0 {
+        Failure.raise(IoError.OsError(i32(error_code)));
     }
     return File{handle: handle, readable: readable, writable: writable};
 }
 
-func File.close(self: *Self) uses {Failure[IOError]} {
+func File.close(self: *Self) uses {Failure[IoError]} {
     handle := self.handle;
-    self.handle = nil;
+    self.handle = -1;
 
-    if handle == nil {
+    if handle < 0 {
         return;
     }
 
-    if fclose(handle) != 0 {
-        Failure.raise(IOError.OSError(ryo_last_os_error()));
+    var error_code: ffi.c_int = 0;
+    if ryo_io_close(handle, &error_code) != 0 {
+        Failure.raise(IoError.OsError(i32(error_code)));
     }
     self.readable = false;
     self.writable = false;
 }
 
-func File.flush(self: *Self) uses {Failure[IOError]} {
-    if self.handle == nil {
-        Failure.raise(IOError.Closed);
+func File.flush(self: *Self) uses {Failure[IoError]} {
+    if self.handle < 0 {
+        Failure.raise(IoError.Closed);
     }
     if !self.writable {
-        Failure.raise(IOError.NotWritable);
-    }
-    if fflush(self.handle) != 0 {
-        Failure.raise(IOError.OSError(ryo_last_os_error()));
+        Failure.raise(IoError.NotWritable);
     }
 }
 
 instance Reader for File {
-    func read(self: Self, buffer: []u8) usize uses {Failure[IOError]} {
-        if self.handle == nil {
-            Failure.raise(IOError.Closed);
+    func read(self: Self, buffer: []u8) usize uses {Failure[IoError]} {
+        if self.handle < 0 {
+            Failure.raise(IoError.Closed);
         }
         if !self.readable {
-            Failure.raise(IOError.NotReadable);
+            Failure.raise(IoError.NotReadable);
         }
-        n := fread(buffer.ptr, 1, buffer.len, self.handle);
-        if n < buffer.len {
-            if ferror(self.handle) != 0 {
-                Failure.raise(IOError.OSError(ryo_last_os_error()));
-            }
-        }
-        return n;
+        return read_handle(self.handle, buffer);
     }
 }
 
 instance Writer for File {
-    func write_all(self: Self, bytes: []const u8) uses {Failure[IOError]} {
-        if self.handle == nil {
-            Failure.raise(IOError.Closed);
+    func write(self: Self, bytes: []const u8) usize uses {Failure[IoError]} {
+        if self.handle < 0 {
+            Failure.raise(IoError.Closed);
         }
         if !self.writable {
-            Failure.raise(IOError.NotWritable);
+            Failure.raise(IoError.NotWritable);
         }
-        var offset: usize = 0;
-        while offset < bytes.len {
-            remaining := bytes[offset..];
-            n := fwrite(remaining.ptr, 1, remaining.len, self.handle);
-            if n == 0 {
-                Failure.raise(IOError.OSError(ryo_last_os_error()));
-            }
-            offset += n;
-        }
+        return write_handle(self.handle, bytes);
     }
 }

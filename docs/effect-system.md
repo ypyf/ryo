@@ -10,7 +10,7 @@ there is no separate error row.
 
 ```ryo
 type Writer effect {
-    write(bytes: []const u8);
+    write(bytes: []const u8) usize;
 }
 
 func emit(text: []const u8) uses {Writer} {
@@ -174,7 +174,7 @@ import { Failure } from "std/effects";
 type BufferError enum { Full, }
 type WriteStatus enum { Complete, Failed(BufferError), }
 type Buffer struct { data: []u8 }
-type Writer effect { write(bytes: []const u8); }
+type Writer effect { write(bytes: []const u8) usize; }
 
 func emit(text: []const u8) uses {Writer} {
     Writer.write(text);
@@ -187,7 +187,7 @@ instance Writer for Buffer {
         if bytes.len > self.data.len {
             Failure[BufferError].raise(BufferError.Full);
         }
-        resume();
+        resume(bytes.len);
     }
 }
 

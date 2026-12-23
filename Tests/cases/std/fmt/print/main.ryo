@@ -5,24 +5,28 @@ func main() {
     fmt.print("hello, {} {}", "Ryo", i32(42));
 }
 
-test "format writes a literal to the console" {
+test "format writes a literal to its installed writer" {
     var storage: [8]u8;
     var out = io.FixedBuffer.new(storage[..]);
     fmt.format("!") |> &out catch { _ => () };
     if out.written() != "!" { panic(); }
 }
 
-test "print writes a literal to the console" {
-    fmt.print("!");
+test "print writes a literal to standard output" {
+    fmt.print("!") catch _ => ();
 }
 
-test "print formats mixed Display arguments to the console" {
-    fmt.print("hello, {} {}", "Ryo", i32(42));
+test "print formats mixed Display arguments to standard output" {
+    fmt.print("hello, {} {}", "Ryo", i32(42)) catch _ => ();
+}
+
+test "eprint writes formatted output to standard error" {
+    fmt.eprint("error: {}", i32(42)) catch _ => ();
 }
 
 test "library print does not shadow the intrinsic" {
     print("intrinsic output");
-    fmt.print("library output");
+    fmt.print("library output") catch _ => ();
 }
 
 // RUN: compile --emit=llvm-ir --opt-level=0
@@ -32,3 +36,4 @@ test "library print does not shadow the intrinsic" {
 // STDOUT-CONTAINS: "hello, Ryo 42"
 // STDOUT-CONTAINS: "intrinsic output"
 // STDOUT-CONTAINS: "library output"
+// STDERR-CONTAINS: "error: 42"

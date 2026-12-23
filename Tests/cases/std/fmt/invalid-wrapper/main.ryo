@@ -1,12 +1,13 @@
 import "std/fmt";
 import "std/io";
+import { Failure } from "std/effects";
 
 type Sink struct {}
 instance io.Writer for Sink {
-    func write_all(self: Self, bytes: []const u8) {}
+    func write(self: Self, bytes: []const u8) usize { return bytes.len; }
 }
 
-func render[N: usize](const pattern: [N]u8, value: i32) uses {io.Writer} {
+func render[N: usize](const pattern: [N]u8, value: i32) uses {io.Writer, Failure[fmt.FormatError]} {
     fmt.format(pattern, value);
 }
 func main() {
@@ -15,4 +16,4 @@ func main() {
 // RUN: build
 // EXIT: 1
 // STDERR-CONTAINS: "format: too few arguments"
-// STDERR-REGEX: "main.ryo:10:.*note: while instantiating function"
+// STDERR-REGEX: "main.ryo:11:.*note: while instantiating function"

@@ -2,32 +2,36 @@ import "std/io";
 import "std/testing";
 
 func write_two_and_return_success() bool uses {io.Writer} {
-    io.Writer.write_all("a");
-    io.Writer.write_all("b");
-    return true;
+    first := io.Writer.write("a");
+    second := io.Writer.write("b");
+    return first == 1 && second == 1;
 }
 
-test "FixedBuffer accepts empty and exact writes and reports overflow" {
-    var storage: [3]u8;
+test "FixedBuffer reports complete and partial write counts" {
+    var storage: [4]u8;
     var out = io.FixedBuffer.new(storage[..]);
 
-    io.Writer.write_all("") |> &out catch { _ => () };
+    empty := io.Writer.write("") |> &out;
+    testing.expect_eq(0, empty);
     testing.expect(out.written() == "");
 
-    io.Writer.write_all("abc") |> &out catch { _ => () };
+    complete := io.Writer.write("abc") |> &out;
+    testing.expect_eq(3, complete);
     testing.expect(out.written() == "abc");
 
-    io.Writer.write_all("d") |> &out catch { _ => () };
-    testing.expect(out.written() == "abc");
+    partial := io.Writer.write("de") |> &out;
+    testing.expect_eq(1, partial);
+    testing.expect(out.written() == "abcd");
 
-    io.Writer.write_all("") |> &out catch { _ => () };
-    testing.expect(out.written() == "abc");
+    no_space := io.Writer.write("x") |> &out;
+    testing.expect_eq(0, no_space);
+    testing.expect(out.written() == "abcd");
 }
 
-test "write failure abandons the remaining handled computation" {
+test "FixedBuffer returns zero when no capacity remains" {
     var storage: [1]u8;
     var out = io.FixedBuffer.new(storage[..]);
-    success := write_two_and_return_success() |> &out catch { _ => false };
+    success := write_two_and_return_success() |> &out;
     testing.expect(!success);
     testing.expect(out.written() == "a");
 }
