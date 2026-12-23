@@ -1,4 +1,4 @@
-"""Reproducible native benchmark for Rust, Go, and Ryo.
+"""Reproducible native benchmark for Rust, Go, Odin, and Ryo.
 
 Compilation and executable runtime are reported separately. Runtime numbers
 discard warm-up launches and report the median, minimum, and maximum of repeated
@@ -30,6 +30,9 @@ class RuntimeMeasurement:
     median_ms: float
     min_ms: float
     max_ms: float
+
+
+LANGUAGES = ("Rust", "Go", "Odin", "Ryo")
 
 CASES = (
     BenchmarkCase("fibonacci(25)", "fibonacci-25", "75025"),
@@ -98,7 +101,8 @@ def measure_compile(command: list[str]) -> float:
 
 
 def compile_case(
-    case: BenchmarkCase, directory: Path, rustc: Path | None, go: Path | None, ryo: Path
+    case: BenchmarkCase, directory: Path, rustc: Path | None, go: Path | None,
+    odin: Path | None, ryo: Path,
 ) -> dict[str, tuple[Path, float]]:
     result: dict[str, tuple[Path, float]] = {}
     case_id = "".join(character if character.isalnum() else "_" for character in case.name)
@@ -131,6 +135,14 @@ def compile_case(
             str(go), "build", "-o", str(go_binary), str(go_file),
         ])
         result["Go"] = (go_binary, go_compile)
+
+    if odin is not None:
+        odin_file = source_dir / "main.odin"
+        odin_binary = directory / f"{case_id}_odin"
+        odin_compile = measure_compile([
+            str(odin), "build", str(odin_file), "-file", "-o:speed", f"-out:{odin_binary}",
+        ])
+        result["Odin"] = (odin_binary, odin_compile)
     return result
 
 
@@ -142,7 +154,8 @@ def parse_arguments() -> argparse.Namespace:
         "--case", action="append", choices=[case.name for case in CASES],
         help="run only this case, repeat the option to select several cases",
     )
-    parser.add_argument("--skip-go", action="store_true", help="benchmark Rust and Ryo only")
+    parser.add_argument("--skip-go", action="store_true", help="skip Go benchmarks")
+    parser.add_argument("--skip-odin", action="store_true", help="skip Odin benchmarks")
     return parser.parse_args()
 
 
@@ -159,31 +172,31 @@ def main() -> None:
         rustc = None
     go = None if args.skip_go else resolve_tool("GO_BIN", "go")
     if go is not None and not (go.is_file() or shutil.which(str(go))):
-        print("warning: go was not found, continuing with Rust and Ryo")
+        print("warning: go was not found, continuing without Go")
         go = None
+    odin = None if args.skip_odin else resolve_tool("ODIN_BIN", "odin")
+    if odin is not None and not (odin.is_file() or shutil.which(str(odin))):
+        print("warning: odin was not found, continuing without Odin")
+        odin = None
 
     selected = set(args.case or [case.name for case in CASES])
     cases = [case for case in CASES if case.name in selected]
-    print("=== Native benchmark: Rust (-O), Go, and Ryo (--release) ===")
+    print("=== Native benchmark: Rust (-O), Go, Odin (-o:speed), and Ryo (--release) ===")
     print(f"Ryo compiler : {ryo}")
     print(f"Rust compiler: {rustc or 'unavailable'}")
     print(f"Go compiler  : {go or 'unavailable'}")
+    print(f"Odin compiler: {odin or 'unavailable'}")
     print(f"Runs        : {args.runs} (+ {args.warmups} warm-up)\n")
 
     with tempfile.TemporaryDirectory(prefix="ryo_benchmark_") as temporary:
         directory = Path(temporary)
         for case in cases:
             print(f"--- {case.name} ---")
-            artifacts = compile_case(case, directory, rustc, go, ryo)
-            commands = {"Ryo": [str(artifacts["Ryo"][0])]}
-            if "Rust" in artifacts:
-                commands["Rust"] = [str(artifacts["Rust"][0])]
-            if "Go" in artifacts:
-                commands["Go"] = [str(artifacts["Go"][0])]
+            artifacts = compile_case(case, directory, rustc, go, odin, ryo)
             measurements = {
-                language: measure_runtime(commands[language], args.runs, args.warmups)
-                for language in ("Rust", "Go", "Ryo")
-                if language in commands
+                language: measure_runtime([str(artifacts[language][0])], args.runs, args.warmups)
+                for language in LANGUAGES
+                if language in artifacts
             }
             outputs = {language: value[1] for language, value in measurements.items()}
             if len(set(outputs.values())) != 1:
@@ -193,7 +206,7 @@ def main() -> None:
                     f"{case.name}: expected {case.expected_output!r}, got {outputs!r}"
                 )
             print("Output      : " + " | ".join(f"{k}={v!r}" for k, v in outputs.items()))
-            for language in ("Rust", "Go", "Ryo"):
+            for language in LANGUAGES:
                 if language in artifacts and artifacts[language][1]:
                     print(f"{language + ' compile':14}: {artifacts[language][1]:9.2f} ms")
                 if language in measurements:
