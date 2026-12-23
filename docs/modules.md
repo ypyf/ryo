@@ -54,9 +54,10 @@ working directory. Unless `--target-dir` is supplied, the compiler places final
 executables in `target/debug` or `target/release` below the project root. Debug
 builds use O0 by default and release builds use O3. Intermediate files are kept
 below the same mode directory and are further separated by target triple and
-optimization level. The default project-owned build directory records its
-project identity and cannot be reused by a different project. An explicit
-`--target-dir` is treated as a caller-managed shared build root.
+optimization level. Existing build directories can be reused by a different
+project or after moving or renaming a project. Each compilation replaces
+generated artifacts at its selected output paths and preserves other files.
+An explicit `--target-dir` selects a caller-managed shared build root.
 
 The project name from `ryo.toml` is used for the default executable name. In
 standalone mode, the project directory name is used instead. A module imported

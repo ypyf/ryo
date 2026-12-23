@@ -463,36 +463,6 @@ struct ProjectMetadata {
     return target_directory / executable_name(std::move(project_name), project_directory);
 }
 
-[[nodiscard]] std::optional<std::string> build_identity(const path &mode_directory)
-{
-    std::ifstream input(mode_directory / ".ryo-build");
-    if (!input)
-        return std::nullopt;
-    std::string root;
-    std::string name;
-    if (!std::getline(input, root) || !std::getline(input, name))
-        return std::nullopt;
-    return root + "\n" + name;
-}
-
-[[nodiscard]] bool reserve_build_identity(const path &mode_directory, const path &project_root,
-    std::string_view project_name, std::string &message)
-{
-    const auto identity = project_root.generic_string() + "\n" + std::string(project_name);
-    if (const auto existing = build_identity(mode_directory); existing && *existing != identity) {
-        message = "build directory belongs to another project: " + mode_directory.string();
-        return false;
-    }
-    std::ofstream output(mode_directory / ".ryo-build", std::ios::trunc);
-    if (!output) {
-        message
-            = "cannot write build directory metadata: " + (mode_directory / ".ryo-build").string();
-        return false;
-    }
-    output << identity;
-    return true;
-}
-
 [[nodiscard]] std::optional<std::string> run_tool(std::string_view name,
     std::vector<std::string> storage, const path &diagnostic_file, std::string_view phase,
     std::string *output = nullptr)
@@ -1153,13 +1123,6 @@ CompileResult Driver::compile(const CompileOptions &options)
         result.diagnostics.push_back(
             error("cannot create build directory: " + ec.message(), mode_directory));
         return result;
-    }
-    if (options.target_directory.empty()) {
-        std::string build_message;
-        if (!reserve_build_identity(mode_directory, root, project_metadata.name, build_message)) {
-            result.diagnostics.push_back(error(std::move(build_message), mode_directory));
-            return result;
-        }
     }
     const auto target_directory = mode_directory / target_directory_name(triple)
         / ("O" + std::to_string(static_cast<int>(options.opt_level)));
