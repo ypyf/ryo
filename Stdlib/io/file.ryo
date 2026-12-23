@@ -2,6 +2,7 @@ import "std/mem";
 import "std/ffi";
 import { Failure } from "std/effects";
 import { CString } from "std/ffi/cstring";
+import { ryo_rt_open, ryo_rt_close } from "std/runtime";
 
 type FileMode enum {
     Read,

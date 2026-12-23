@@ -1,4 +1,5 @@
 import "std/ffi";
+import { ryo_rt_unix_nanos } from "std/runtime";
 
 type Timestamp struct {
     private nanos: i64,
@@ -17,8 +18,6 @@ type WallClock effect {
 }
 
 type SystemTime struct {}
-
-private extern "C" func ryo_rt_unix_nanos() ffi.c_longlong;
 
 instance WallClock for SystemTime {
     func now(self: Self) Timestamp {

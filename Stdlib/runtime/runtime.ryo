@@ -1,0 +1,17 @@
+import "std/ffi";
+
+// memory management
+extern "C" func ryo_rt_alloc(size: ffi.c_size_t, alignment: ffi.c_size_t) *ffi.c_void;
+extern "C" func ryo_rt_release(pointer: *ffi.c_void);
+extern "C" func ryo_rt_memmove(destination: *ffi.c_void, source: *const ffi.c_void, byte_count: ffi.c_size_t);
+extern "C" func ryo_rt_memcpy(destination: *ffi.c_void, source: *const ffi.c_void, byte_count: ffi.c_size_t);
+extern "C" func ryo_rt_memset_zero(destination: *ffi.c_void, byte_count: ffi.c_size_t);
+
+// file i/o
+extern "C" func ryo_rt_open(path: *const ffi.c_char, mode: ffi.c_uint, error_code: *ffi.c_int) ffi.c_intptr_t;
+extern "C" func ryo_rt_read(handle: ffi.c_intptr_t, buffer: *ffi.c_void, length: ffi.c_size_t, error_code: *ffi.c_int) ffi.c_ptrdiff_t;
+extern "C" func ryo_rt_write(handle: ffi.c_intptr_t, buffer: *const ffi.c_void, length: ffi.c_size_t, error_code: *ffi.c_int) ffi.c_ptrdiff_t;
+extern "C" func ryo_rt_close(handle: ffi.c_intptr_t, error_code: *ffi.c_int) ffi.c_int;
+
+// time
+extern "C" func ryo_rt_unix_nanos() ffi.c_longlong;

@@ -20,17 +20,23 @@ The runtime exports the following C ABI symbols:
 ryo_rt_alloc(byte_count: u64, alignment: u64) -> ptr
 ryo_rt_release(pointer: ptr) -> ()
 ryo_rt_memmove(destination: ptr, source: ptr, byte_count: u64) -> ()
+ryo_rt_memcpy(destination: ptr, source: ptr, byte_count: u64) -> ()
 ryo_rt_memset_zero(destination: ptr, byte_count: u64) -> ()
 ryo_rt_abort() -> Never
 ryo_rt_write_stdout(bytes: ptr, length: u64) -> bool
+ryo_rt_open(path: ptr, mode: u32, error_code: ptr) -> isize
+ryo_rt_read(handle: isize, buffer: ptr, length: u64, error_code: ptr) -> i64
+ryo_rt_write(handle: isize, buffer: ptr, length: u64, error_code: ptr) -> i64
+ryo_rt_close(handle: isize, error_code: ptr) -> i32
 ryo_rt_unix_nanos() -> i64
 ryo_rt_format_f32(value: f32, output: ptr, capacity: u64) -> u64
 ryo_rt_format_f64(value: f64, output: ptr, capacity: u64) -> u64
 ryo_rt_format_f128(bits: u128, output: ptr, capacity: u64) -> u64
 ```
 
-`u64` and `i64` are unsigned and signed 64-bit integers. `ptr` is a target native
-pointer. `Never` indicates a function that does not return. These symbols are compiler-runtime
+`u64` and `i64` are unsigned and signed 64-bit integers. `isize` is a signed
+pointer-width integer and `ptr` is a target native pointer. `Never` indicates
+a function that does not return. These symbols are compiler-runtime
 interfaces with a version-specific ABI. Source and standard-library code may
 refer to native symbols through matching `extern "C" func` declarations, as defined
 in [External Functions](external-functions.md). The compiler also emits calls
@@ -53,7 +59,14 @@ That table owns the internal symbol names, generated call signatures, and
 target-specific ABI details. Sharing the FFI representation at the source
 boundary does not turn the private runtime ABI into a public or stable API.
 
-The standard library uses a private external declaration for `ryo_rt_memmove`.
+The `std/runtime` module declares the native functions used by the standard
+library. These declarations are grouped in one module so `std/mem`, `std/io`,
+and `std/time` share the same source-level ABI declarations. The module is a
+low-level binding layer. User code should normally use those higher-level
+modules. The C ABI signatures remain toolchain-specific and are not a stable
+external API.
+
+The standard library uses `ryo_rt_memmove` for byte movement.
 For a zero byte count it returns without accessing either pointer. For a nonzero
 count, the source and destination must each designate a valid byte range of that
 size. The ranges may overlap; the runtime delegates to the target C runtime's
@@ -62,15 +75,19 @@ operation relies on its documented slice and size preconditions and supplies
 the byte count. This helper does not validate either range, allocate, inspect
 element types, or retain either pointer.
 
-The standard library uses a private external declaration for
-`ryo_rt_memset_zero`. For a zero byte count it returns without accessing the
-destination. For a nonzero count, the destination must designate a valid byte
+`ryo_rt_memcpy` has the same byte-range preconditions, with the additional
+requirement that the source and destination ranges do not overlap. It also
+returns without accessing either pointer when the byte count is zero.
+
+The standard library uses `ryo_rt_memset_zero` to clear byte ranges. For a zero
+byte count it returns without accessing the destination. For a nonzero count,
+the destination must designate a valid byte
 range of that size. The operation sets each byte in the range to zero.
 
-The standard library HeapAlloc handler uses private external declarations for
-allocation and release. Its `usize` operands have the runtime's 64-bit width
-on the supported targets. Handler dispatch remains an ordinary Alloc effect
-operation; only the selected handler implementation makes the native call.
+The standard library HeapAlloc handler uses `ryo_rt_alloc` and `ryo_rt_release`.
+Its `usize` operands have the runtime's 64-bit width on the supported targets.
+Handler dispatch remains an ordinary Alloc effect operation; only the selected
+handler implementation makes the native call.
 
 The `ryo_format_f*` functions are private compiler-generated calls used by
 `print`; they are not source-level APIs. They write the formatted bytes into
@@ -163,9 +180,9 @@ immediately, with the same cleanup behavior as `ryo_rt_abort`.
 
 The operation performs no heap allocation and guarantees neither monotonicity
 nor nanosecond resolution. The `std/time` implementation of `WallClock.now()`
-for `SystemTime` calls this symbol through a private external declaration and
+for `SystemTime` imports this symbol from `std/runtime` and
 wraps its result in a `Timestamp`. Extracting nanoseconds from that value makes
-no native call. The compiler needs no time-specific intrinsic or dispatch rule.
+no native call.
 
 ## C++ Dependencies
 

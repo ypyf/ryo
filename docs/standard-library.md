@@ -11,6 +11,16 @@ Provides C scalar aliases with collision-resistant names such as
 The complete alias list, target mappings, and boundary rules are in
 [C Interoperability](c-interop.md#c-scalar-types).
 
+## `std/runtime`
+
+This module declares the low-level C ABI functions provided by the Ryo
+runtime. The native bindings are shared by `std/mem`, `std/io`, and
+`std/time`.
+The module is an implementation binding layer for the standard library.
+Application code should use the higher-level memory, I/O, and time APIs.
+Runtime symbol behavior, platform requirements, and ABI constraints are
+documented in [Ryo Runtime](runtime.md).
+
 ## `std/ffi/cstring`
 
 This module exports an owning, NUL-terminated byte string for C interoperation.
