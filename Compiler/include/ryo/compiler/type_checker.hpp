@@ -164,6 +164,7 @@ private:
         const Expr *expression = nullptr;
         std::size_t file = 0;
         std::optional<HIRType> entry;
+        SemanticState state = SemanticState::Valid;
         bool addressable = false;
         bool read_only = false;
         bool catches_errors = false;

@@ -1,0 +1,11 @@
+type Writer effect { write(value: i32); }
+func emit() uses {Writer} { Writer.write(1); }
+
+func main() {
+    emit() |> missing |> (v) -> ();
+}
+
+// RUN: build
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "unresolved name `missing`"

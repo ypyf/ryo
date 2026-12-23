@@ -8278,6 +8278,8 @@ std::optional<HIRType> TypeChecker::infer_handle(const Expr &expression, const H
             scope->closure = resolve_alias(*type).kind == HIRType::Kind::Function;
             scope->addressable = is_location(*expression.handler);
             scope->read_only = is_read_only(*expression.handler);
+        } else {
+            scope->state = SemanticState::Poisoned;
         }
     }
     auto &checked = facts_.handler_selections[&expression];
@@ -8290,10 +8292,12 @@ std::optional<HIRType> TypeChecker::infer_handle(const Expr &expression, const H
     scope->types = facts_.checked_type_expressions;
     handler_scopes_.push_back(scope);
 
+    bool valid = scope->state == SemanticState::Valid;
     std::optional<HIRType> result;
     if (!expression.children.empty()) {
         const auto body_result = infer_expression(*expression.children.front(),
             expression.handler ? nullptr : expected, ExpectedTypeDiagnosticOwner::Caller);
+        valid &= body_result.has_value();
         if (body_result.has_value() && body_result->kind != HIRType::Kind::Never)
             result = body_result;
         else if (expected != nullptr)
@@ -8304,6 +8308,7 @@ std::optional<HIRType> TypeChecker::infer_handle(const Expr &expression, const H
     } else {
         scopes_.emplace_back();
         const auto body_result = check_handler_body(expression.body, expected);
+        valid &= body_result.has_value();
         if (expected != nullptr) {
             result = *expected;
             if (body_result.has_value() && body_result->kind != HIRType::Kind::Never
@@ -8365,9 +8370,10 @@ std::optional<HIRType> TypeChecker::infer_handle(const Expr &expression, const H
         check_handler_dispatches(scope.get());
         const auto &handler = *expression.handler;
         if (!scope->matched || !result) {
-            report(current_file_, "no matching single function operation for closure handler",
-                handler.span);
-            return result;
+            if (valid)
+                report(current_file_, "no matching single function operation for closure handler",
+                    handler.span);
+            return std::nullopt;
         }
         if (handler.kind == Expr::Kind::FunctionLiteral) {
             auto *outer = std::exchange(adapting_closure_, &handler);
@@ -8405,7 +8411,7 @@ std::optional<HIRType> TypeChecker::infer_handle(const Expr &expression, const H
             { *scope->matched, { { op.name, effect_dispatches_.size(), false, receiver } } });
         effect_dispatches_.push_back(std::move(dispatch));
     }
-    return result;
+    return valid ? result : std::nullopt;
 }
 
 std::optional<HIRType> TypeChecker::infer_catch(const Expr &expression, const HIRType *expected)
@@ -10871,6 +10877,11 @@ std::optional<TypeChecker::HandlerSelection> TypeChecker::select_handler(
     if (declaration == nullptr)
         return std::nullopt;
     for (auto &handler_scope : std::views::reverse(handler_scopes_)) {
+        // A failed provider may handle any ordinary effect. Its body's
+        // requirements cannot establish an unhandled effect or an outer match.
+        // Error effects are handled exclusively by catch clauses.
+        if (handler_scope->state == SemanticState::Poisoned && !declaration->is_error)
+            return HandlerSelection { };
         if (!handler_scope->entry)
             continue;
         if (handler_scope->closure) {

@@ -1,0 +1,14 @@
+type Writer effect { write(value: i32); }
+func emit() uses {Writer} { Writer.write(1); }
+
+func limited() uses {} {
+    emit() |> missing;
+    emit();
+}
+func main() { limited(); }
+
+// RUN: build
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 2
+// STDERR-CONTAINS: "unresolved name `missing`"
+// STDERR-CONTAINS: "effect `Writer` exceeds uses bound"

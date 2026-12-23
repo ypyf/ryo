@@ -1,0 +1,18 @@
+type Writer effect { write(value: i32); }
+func emit() uses {Writer} { Writer.write(1); }
+type Mode enum { Write }
+type Output struct {}
+instance Writer for Output {
+    func write(self: Output, value: i32) {}
+}
+func open(mode: Mode) Output { return Output{}; }
+
+func main() {
+    file := open(Mode.Unknown);
+    emit() |> file;
+}
+
+// RUN: build
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "unknown qualified variant"

@@ -1,0 +1,12 @@
+type Fault error { raise(); }
+
+func limited() uses {} {
+    Fault.raise() |> missing;
+}
+func main() { limited(); }
+
+// RUN: build
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 2
+// STDERR-CONTAINS: "unresolved name `missing`"
+// STDERR-CONTAINS: "effect `Fault` exceeds uses bound"

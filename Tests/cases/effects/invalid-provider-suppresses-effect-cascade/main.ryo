@@ -1,0 +1,30 @@
+import "std/iter";
+
+type Mode enum { Write }
+type OpenError error { failed(); }
+type Writer effect { write(value: u32); }
+type Sink struct {}
+
+func Sink.open(mode: Mode) Self uses {OpenError} {
+    return Sink{};
+}
+
+instance Writer for Sink {
+    func write(self: Self, value: u32) {}
+}
+
+func main() {
+    sink := Sink.open(Mode.WriteAppend) catch _ => {
+        return;
+    };
+    values := [_]u32{1, 2, 3};
+    values.iterate()
+        |> (value) -> iter.Yield.emit(value * 2)
+        |> (value) -> Writer.write(value)
+        |> sink;
+}
+
+// RUN: build
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "unknown qualified variant"

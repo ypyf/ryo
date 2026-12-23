@@ -1377,8 +1377,17 @@ compiler recovery, the declaration remains bound in its lexical scope, but its
 value and inferred type are unavailable. Uses depending on that failure do not
 produce additional unknown-name or dependent type diagnostics. Independent
 errors, duplicate declarations, and normal shadowing are still checked.
+
+When a handler provider's type is unavailable because of an earlier error,
+ordinary effect requirements that reach that handler have indeterminate
+coverage. They do not produce dependent unhandled-effect or `uses`-bound
+diagnostics. Requirements outside that handler, effects of evaluating its
+provider, and error effects handled exclusively by `catch` remain subject to
+normal checking. A provider with a known type retains normal handler selection
+even when it does not implement the required effect.
+
 Recovery does not make the program valid or assign runtime behavior to invalid
-expressions; semantic errors prevent lowering and code generation.
+expressions. Semantic errors prevent lowering and code generation.
 
 ## Related specifications
 

@@ -1,0 +1,14 @@
+type Writer effect { write(value: i32); }
+func emit() uses {Writer} { Writer.write(1); }
+type Other effect { run(); }
+
+func main() {
+    emit() |> missing;
+    Other.run();
+}
+
+// RUN: build
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 2
+// STDERR-CONTAINS: "unresolved name `missing`"
+// STDERR-CONTAINS: "entry `main` leaves effect `Other` unhandled"

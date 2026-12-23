@@ -1,0 +1,18 @@
+type Writer effect { write(value: i32); }
+func emit() uses {Writer} { Writer.write(1); }
+type Other effect { run(); }
+
+type Output struct {}
+func make() Output uses {Other} {
+    Other.run();
+    return Output{};
+}
+func main() {
+    emit() |> (make(), missing);
+}
+
+// RUN: build
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 2
+// STDERR-CONTAINS: "unresolved name `missing`"
+// STDERR-CONTAINS: "entry `main` leaves effect `Other` unhandled"

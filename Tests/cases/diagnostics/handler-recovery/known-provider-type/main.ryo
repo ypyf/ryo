@@ -1,0 +1,11 @@
+type Writer effect { write(value: i32); }
+func emit() uses {Writer} { Writer.write(1); }
+
+func main() {
+    emit() |> 1;
+}
+
+// RUN: build
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "entry `main` leaves effect `Writer` unhandled"
