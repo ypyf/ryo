@@ -1,11 +1,10 @@
 import "std/io";
-import { Display, FormatError, print } from "std/fmt";
-import { Failure } from "std/effects";
+import { Display, print } from "std/fmt";
 
 type A i32;
 
 instance Display for A {
-    func write(self: A) uses {io.Writer, Failure[FormatError]} {
+    func write(self: A) uses {io.Writer} {
         i32(self).write();
     }
 }

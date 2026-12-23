@@ -12,15 +12,29 @@ type IoError enum {
     Closed,
     NotReadable,
     NotWritable,
+    WriteZero,
     AllocationFailed,
 }
 
 type Reader effect {
+    /// Reads up to buffer.len bytes.
+    ///
+    /// Returns the number of bytes read. For a non-empty buffer, a return value
+    /// of 0 indicates end-of-file (EOF). An empty buffer returns 0 without
+    /// determining EOF. The returned count never exceeds buffer.len.
+    ///
+    /// If an error occurs, the handler raises a typed failure.
     read(buffer: []u8) usize;
 }
 
 type Writer effect {
+    /// Writes up to bytes.len bytes and returns the accepted byte count.
+    /// A writer may raise a typed failure.
     write(bytes: []const u8) usize;
+
+    /// Writes the entire slice, retrying partial writes.
+    /// If the handler cannot make progress, it raises a typed failure.
+    write_all(bytes: []const u8);
 }
 
 private const stdin_handle: isize = 0;
@@ -45,6 +59,17 @@ private func write_handle(handle: isize, bytes: []const u8) usize uses {Failure[
     return usize(count);
 }
 
+private func write_all_handle(handle: isize, bytes: []const u8) uses {Failure[IoError]} {
+    var offset: usize = 0;
+    while offset < bytes.len {
+        count := write_handle(handle, bytes[offset..]);
+        if count == 0 {
+            Failure.raise(IoError.WriteZero);
+        }
+        offset += count;
+    }
+}
+
 type FixedBuffer struct {
     private data: []u8,
     private used: usize,
@@ -58,18 +83,33 @@ func FixedBuffer.written(self: Self) []const u8 {
     return self.data[..self.used];
 }
 
+private func write_fixed_buffer(self: *FixedBuffer, bytes: []const u8) usize {
+    remaining := self.data.len - self.used;
+    var count = bytes.len;
+    if count > remaining {
+        count = remaining;
+    }
+    if count > 0 {
+        mem.copy(self.data[self.used..self.used + count], bytes[..count]);
+    }
+    self.used += count;
+    return count;
+}
+
 instance Writer for FixedBuffer {
     func write(self: *Self, bytes: []const u8) usize {
-        remaining := self.data.len - self.used;
-        var count = bytes.len;
-        if count > remaining {
-            count = remaining;
+        return write_fixed_buffer(self, bytes);
+    }
+
+    func write_all(self: *Self, bytes: []const u8) uses {Failure[IoError]} {
+        var offset: usize = 0;
+        while offset < bytes.len {
+            count := write_fixed_buffer(self, bytes[offset..]);
+            if count == 0 {
+                Failure.raise(IoError.WriteZero);
+            }
+            offset += count;
         }
-        if count > 0 {
-            mem.copy(self.data[self.used..self.used + count], bytes[..count]);
-        }
-        self.used += count;
-        return count;
     }
 }
 
@@ -87,10 +127,18 @@ instance Writer for Stdout {
     func write(self: Stdout, bytes: []const u8) usize uses {Failure[IoError]} {
         return write_handle(stdout_handle, bytes);
     }
+
+    func write_all(self: Stdout, bytes: []const u8) uses {Failure[IoError]} {
+        write_all_handle(stdout_handle, bytes);
+    }
 }
 
 instance Writer for Stderr {
     func write(self: Stderr, bytes: []const u8) usize uses {Failure[IoError]} {
         return write_handle(stderr_handle, bytes);
+    }
+
+    func write_all(self: Stderr, bytes: []const u8) uses {Failure[IoError]} {
+        write_all_handle(stderr_handle, bytes);
     }
 }

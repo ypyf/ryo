@@ -1,6 +1,6 @@
 import "std/fmt";
 import "std/io";
-import { Failure } from "std/effects";
+import "std/testing";
 
 type Point struct {
     x: i32,
@@ -8,21 +8,31 @@ type Point struct {
 }
 
 func formatted_point() uses {io.Writer} {
-    fmt.format("position: {}\n", Point{x: 3, y: 4}) catch Failure[fmt.FormatError].raise(_) => ();
-}
-
-func print_counted(bytes: []const u8) usize {
-    print(bytes);
-    return bytes.len;
+    fmt.format("position: {}\n", Point{x: 3, y: 4});
 }
 
 instance fmt.Display for Point {
-    func write(self: Point) uses {io.Writer, Failure[fmt.FormatError]} {
+    func write(self: Point) uses {io.Writer} {
         fmt.Display.write("(");
         fmt.Display.write(self.x);
         fmt.Display.write(", ");
         fmt.Display.write(self.y);
         fmt.Display.write(")");
+    }
+}
+
+type PrintWriter struct { count: usize }
+
+instance io.Writer for PrintWriter {
+    func write(self: *Self, bytes: []const u8) usize {
+        self.count += bytes.len;
+        print(bytes);
+        return bytes.len;
+    }
+
+    func write_all(self: *Self, bytes: []const u8) {
+        self.count += bytes.len;
+        print(bytes);
     }
 }
 
@@ -71,8 +81,10 @@ test "the built-in print function uses an expected function type" {
     print_integer(73);
 }
 
-test "function writer handlers can delegate to built-in print" {
-    formatted_point() |> print_counted;
+test "writer instances handle formatted output" {
+    var output = PrintWriter{count: 0};
+    formatted_point() |> &output;
+    testing.expect_eq(17, output.count);
 }
 
 // RUN: test

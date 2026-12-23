@@ -232,22 +232,29 @@ array `args`, use `meta.len(typeof(args))`; its element values are not evaluated
 ```ryo
 type Writer effect {
     write(bytes: []const u8) usize;
+    write_all(bytes: []const u8);
 }
 ```
 
 `write` returns the number of bytes accepted by that call, from zero through the
 input length. A handler may also abandon the handled computation by raising a
 typed failure. Already written bytes need not be rolled back. The handler must
-not retain the input slice after the operation completes. Writing does not imply
-flushing or durable storage.
+not retain the input slice after the operation completes. `write_all` completes
+the entire slice, retrying partial writes. If a write makes no progress before
+the slice is complete, the handler raises a typed failure. Writing does not
+imply flushing or durable storage.
 
-`Stdin` implements `Reader`. `Stdout` and `Stderr` implement `Writer` and write
-to their respective process streams. Reads may return a short buffer, including
-zero bytes at end of file. Each write performs one operating-system write and
-returns its byte count. An operating-system error raises
-`effects.Failure[IoError]`. Standard streams are unbuffered by the runtime, so
-flushing them is unnecessary. `File.flush` is also a no-op after checking that
-the file is open and writable. It does not request durable storage.
+`Reader.read` returns the number of bytes read, from zero through the supplied
+buffer length. For a non-empty buffer, a zero return indicates end-of-file
+(EOF). An empty buffer returns zero without determining EOF. A read error raises
+a typed failure. `Stdin` implements `Reader`. `Stdout` and `Stderr`
+implement `Writer` and write to their respective process streams. `write`
+performs one operating-system write and returns its byte count. `write_all`
+retries until all bytes are written or raises `Failure[IoError]`, including
+`IoError.WriteZero` if the operation makes no progress. Standard streams are
+unbuffered by the runtime, so flushing them is unnecessary. `File.flush` is
+also a no-op after checking that the file is open and writable. It does not
+request durable storage.
 
 ```ryo
 import "std/io";
@@ -265,6 +272,8 @@ func FixedBuffer.written(self: Self) []const u8;
 
 `FixedBuffer.new` uses caller-provided storage. A write copies as many bytes as
 fit and returns that count. It returns zero when no capacity remains.
+`write_all` raises `Failure[IoError]` if the buffer fills before the whole slice
+is accepted, and the bytes already copied remain in the buffer.
 `written` returns a read-only view of the initialized prefix. Mutation of the
 buffer or its storage invalidates the view. The buffer does not own or extend
 the storage lifetime and performs no allocation.
@@ -283,6 +292,7 @@ type IoError enum {
     Closed,
     NotReadable,
     NotWritable,
+    WriteZero,
     AllocationFailed,
 }
 
@@ -301,11 +311,14 @@ and `Append` creates a file if needed and appends writes. `ReadWrite` creates or
 truncates a file for both operations. `ReadAppend` creates a file if needed,
 allows reads, and appends writes. A failed open or stream operation raises
 `Failure[IoError]`. Opening can raise `AllocationFailed` if the path cannot be
-prepared. `Reader.read` returns up to the requested
-number of bytes, including a short read at end-of-file. `Writer.write` returns
-the byte count from one operating-system write. Callers that need complete
-output can issue further writes for the remaining slice. `close` is a no-op for
-an already closed file. A file does not close automatically when its value
+prepared. `Reader.read` returns up to the requested number of bytes, including
+a short read. For a non-empty buffer, a zero return indicates EOF. An empty
+buffer returns zero without determining EOF. A successful count never exceeds
+the buffer length. Read failures raise `Failure[IoError]`. `Writer.write`
+returns the byte count from one operating-system write. `Writer.write_all`
+retries partial writes and raises `Failure[IoError]` with `IoError.WriteZero`
+if no bytes can be written while input remains. `close` is a no-op for an
+already closed file. A file does not close automatically when its value
 leaves scope, so callers should use `defer file.close()` where appropriate and
 handle the declared failure effect.
 
@@ -313,23 +326,22 @@ handle the declared failure effect.
 
 This module provides compile-time parsed format strings and allocation-free
 formatting through `io.Writer`. For `format`, callers install `io.FixedBuffer`
-or their own writer handler with `|>`. `fmt.print` selects standard output and
-`fmt.eprint` selects standard error. Formatting through a custom writer may
-raise `Failure[fmt.FormatError]` when a write makes no progress. `fmt.print` and
-`fmt.eprint` may also raise `Failure[io.IoError]` for operating-system errors:
+or a value with an `io.Writer` instance through `|>`. `fmt.print` selects
+standard output and `fmt.eprint` selects standard error. Formatting through a custom writer
+propagates failures from its `write_all` operation.
+`fmt.print` and `fmt.eprint` may raise `Failure[io.IoError]` for operating-system
+errors:
 
 ```ryo
 import { Failure } from "std/effects";
 
-type FormatError struct {}
-
 type Display interface {
-    write(self) uses {io.Writer, Failure[FormatError]};
+    write(self) uses {io.Writer};
 }
 
 const parse(N: usize, S: [N]u8): Spec[N];
 func format[N: usize, T: Display](const fmt: [N]u8, args: ...T)
-    uses {io.Writer, Failure[FormatError]};
+    uses {io.Writer};
 func print[N: usize, T: Display](const template: [N]u8, args: ...T);
 func eprint[N: usize, T: Display](const template: [N]u8, args: ...T);
 ```
@@ -346,7 +358,7 @@ status := {
     fmt.format("name={}, age={}", "Alice", i32(20));
     FormatStatus.Complete;
 } |> &out catch {
-    Failure[fmt.FormatError].raise(_) => FormatStatus.Failed
+    Failure[io.IoError].raise(_) => FormatStatus.Failed
 };
 ```
 
@@ -367,19 +379,18 @@ The number of placeholders is bounded only by the format string's length.
 for example `fmt.format("name={}, age={}", "Alice", i32(20))`.
 
 `format` writes the format's literal bytes and each argument's `Display`
-output, in placeholder order, through the writer. It retries short writes and
-raises `Failure[FormatError]` if a writer returns zero before all output is
-written. Arguments are supplied as a
-constrained type pack, so their types are checked at compile time and different
-formattable types may be mixed. Malformed format strings and too few or too
-many arguments are compile-time errors reported through `compile_error`.
+output, in placeholder order, through `Writer.write_all`. Arguments are
+supplied as a constrained type pack, so their types are checked at compile time
+and different formattable types may be mixed. Malformed format strings and too
+few or too many arguments are compile-time errors reported through `compile_error`.
 Calling `parse` directly also rejects malformed strings at compile time.
 Nested formatting uses the current writer binding; an inner `|>` can select
 another destination. `format` returns `()` on normal completion. A writer may
 raise another typed error such as `Failure[E]`; callers can handle it with
 `catch`, and output written before the error is not rolled back. `format` and
 the built-in `Display` instances expose `io.Writer` and do not allocate. Custom
-handlers and instances determine their own storage requirements.
+handlers and instances determine their own storage requirements and failure
+types.
 
 `fmt.print` formats through `io.Stdout`, and `fmt.eprint` formats through
 `io.Stderr`, so callers do not need to install a writer handler. Neither adds a

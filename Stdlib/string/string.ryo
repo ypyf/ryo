@@ -345,6 +345,11 @@ instance io.Writer for String {
         self.append_validated(bytes);
         return bytes.len;
     }
+
+    func write_all(self: *Self, bytes: []const u8)
+        uses {mem.Alloc, Failure[StringError]} {
+        self.append_validated(bytes);
+    }
 }
 
 instance ops.Eq[Self] for String {

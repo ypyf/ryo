@@ -1,11 +1,10 @@
 import "std/fmt";
 import "std/io";
-import { Failure } from "std/effects";
 import "std/testing";
 
 type Point struct { x: i32, y: i32 }
 instance fmt.Display for Point {
-    func write(self: Point) uses {io.Writer, Failure[fmt.FormatError]} { fmt.Display.write(self.x); }
+    func write(self: Point) uses {io.Writer} { fmt.Display.write(self.x); }
 }
 type Printable = fmt.Display;
 func keep[T: Printable](value: T) T {

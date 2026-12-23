@@ -1,0 +1,86 @@
+import "std/io";
+import "std/testing";
+import { Failure } from "std/effects";
+
+type MemoryReader struct {
+    bytes: []const u8,
+    position: usize,
+}
+
+instance io.Reader for MemoryReader {
+    func read(self: *Self, buffer: []u8) usize {
+        if buffer.len == 0 {
+            return 0;
+        }
+
+        remaining := self.bytes.len - self.position;
+        count := buffer.len;
+        if count > remaining {
+            count = remaining;
+        }
+
+        var index: usize = 0;
+        while index < count {
+            buffer[index] = self.bytes[self.position + index];
+            index += 1;
+        }
+        self.position += count;
+        return count;
+    }
+}
+
+test "Reader reports short reads and EOF without native IO" {
+    var source = MemoryReader{bytes: "abc", position: 0};
+    var buffer: [2]u8;
+
+    empty := io.Reader.read(buffer[0..0]) |> &source;
+    testing.expect_eq(0, empty);
+
+    first := io.Reader.read(buffer[..]) |> &source;
+    testing.expect_eq(2, first);
+    testing.expect(buffer[0] == 'a' && buffer[1] == 'b');
+
+    second := io.Reader.read(buffer[..]) |> &source;
+    testing.expect_eq(1, second);
+    testing.expect(buffer[0] == 'c');
+
+    eof := io.Reader.read(buffer[..]) |> &source;
+    testing.expect_eq(0, eof);
+}
+
+type FailingReader struct {}
+
+instance io.Reader for FailingReader {
+    control read(self: *Self, buffer: []u8) uses {Failure[io.IoError]} {
+        Failure[io.IoError].raise(io.IoError.OsError(5));
+    }
+}
+
+type ErrorObservation struct {
+    code: i32,
+    matched: bool,
+}
+
+func observe_reader_error(observation: *ErrorObservation, err: io.IoError) usize {
+    switch err {
+    case io.IoError.OsError(code):
+        observation.code = code;
+        observation.matched = true;
+    case _:
+        observation.matched = false;
+    }
+    return 0;
+}
+
+test "Reader reports failures through a typed effect" {
+    var reader = FailingReader{};
+    var buffer: [1]u8;
+    var observation = ErrorObservation{code: 0, matched: false};
+    count := io.Reader.read(buffer[..]) |> &reader catch Failure[io.IoError].raise(err) =>
+        observe_reader_error(&observation, err);
+    testing.expect_eq(0, count);
+    testing.expect(observation.matched);
+    testing.expect_eq(5, observation.code);
+}
+
+// RUN: test

@@ -98,4 +98,14 @@ instance Writer for File {
         }
         return write_handle(self.handle, bytes);
     }
+
+    func write_all(self: Self, bytes: []const u8) uses {Failure[IoError]} {
+        if self.handle < 0 {
+            Failure.raise(IoError.Closed);
+        }
+        if !self.writable {
+            Failure.raise(IoError.NotWritable);
+        }
+        write_all_handle(self.handle, bytes);
+    }
 }

@@ -1,7 +1,8 @@
 import "std/io";
 import "std/testing";
+import { Failure } from "std/effects";
 
-func write_two_and_return_success() bool uses {io.Writer} {
+func write_two_and_return_success() bool uses {io.Writer, Failure[io.IoError]} {
     first := io.Writer.write("a");
     second := io.Writer.write("b");
     return first == 1 && second == 1;
@@ -11,19 +12,19 @@ test "FixedBuffer reports complete and partial write counts" {
     var storage: [4]u8;
     var out = io.FixedBuffer.new(storage[..]);
 
-    empty := io.Writer.write("") |> &out;
+    empty := io.Writer.write("") |> &out catch Failure[io.IoError].raise(_) => usize(999);
     testing.expect_eq(0, empty);
     testing.expect(out.written() == "");
 
-    complete := io.Writer.write("abc") |> &out;
+    complete := io.Writer.write("abc") |> &out catch Failure[io.IoError].raise(_) => usize(999);
     testing.expect_eq(3, complete);
     testing.expect(out.written() == "abc");
 
-    partial := io.Writer.write("de") |> &out;
+    partial := io.Writer.write("de") |> &out catch Failure[io.IoError].raise(_) => usize(999);
     testing.expect_eq(1, partial);
     testing.expect(out.written() == "abcd");
 
-    no_space := io.Writer.write("x") |> &out;
+    no_space := io.Writer.write("x") |> &out catch Failure[io.IoError].raise(_) => usize(999);
     testing.expect_eq(0, no_space);
     testing.expect(out.written() == "abcd");
 }
@@ -31,7 +32,27 @@ test "FixedBuffer reports complete and partial write counts" {
 test "FixedBuffer returns zero when no capacity remains" {
     var storage: [1]u8;
     var out = io.FixedBuffer.new(storage[..]);
-    success := write_two_and_return_success() |> &out;
+    success := write_two_and_return_success() |> &out catch Failure[io.IoError].raise(_) => true;
     testing.expect(!success);
     testing.expect(out.written() == "a");
+}
+
+test "FixedBuffer write_all retries partial writes and raises on no progress" {
+    var storage: [4]u8;
+    var out = io.FixedBuffer.new(storage[..]);
+    var failed = false;
+    io.Writer.write_all("abc") |> &out catch Failure[io.IoError].raise(_) => { failed = true; };
+    testing.expect(!failed);
+    testing.expect(out.written() == "abc");
+
+    io.Writer.write_all("de") |> &out catch Failure[io.IoError].raise(err) => {
+        switch err {
+        case io.IoError.WriteZero:
+            failed = true;
+        case _:
+            failed = false;
+        }
+    };
+    testing.expect(failed);
+    testing.expect(out.written() == "abcd");
 }

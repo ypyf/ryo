@@ -4,6 +4,7 @@ import "std/io";
 type Sink struct {}
 instance io.Writer for Sink {
     func write(self: Self, bytes: []const u8) usize { return bytes.len; }
+    func write_all(self: Self, bytes: []const u8) {}
 }
 
 const invalid = "{:x}";

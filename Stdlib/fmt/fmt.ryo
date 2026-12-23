@@ -2,24 +2,15 @@ import "std/io";
 import { String } from "std/string";
 import { Failure } from "std/effects";
 
-type FormatError struct {}
-
 type Display interface {
-    write(self) uses {io.Writer, Failure[FormatError]};
+    write(self) uses {io.Writer};
 }
 
-private func write_bytes(bytes: []const u8) uses {io.Writer, Failure[FormatError]} {
-    var offset: usize = 0;
-    while offset < bytes.len {
-        count := io.Writer.write(bytes[offset..]);
-        if count == 0 {
-            Failure.raise(FormatError{});
-        }
-        offset += count;
-    }
+private func write_bytes(bytes: []const u8) uses {io.Writer} {
+    io.Writer.write_all(bytes);
 }
 
-private func append_unsigned(value: u64) uses {io.Writer, Failure[FormatError]} {
+private func append_unsigned(value: u64) uses {io.Writer} {
     var digits: [20]u8;
     var index: usize = 20;
     var remaining = value;
@@ -35,7 +26,7 @@ private func append_unsigned(value: u64) uses {io.Writer, Failure[FormatError]} 
     write_bytes(digits[index..20]);
 }
 
-private func append_signed(value: i64) uses {io.Writer, Failure[FormatError]} {
+private func append_signed(value: i64) uses {io.Writer} {
     if value < 0 {
         write_bytes("-");
         append_unsigned(u64(-(value + 1)) + 1);
@@ -45,7 +36,7 @@ private func append_signed(value: i64) uses {io.Writer, Failure[FormatError]} {
 }
 
 instance Display for bool {
-    func write(self: bool) uses {io.Writer, Failure[FormatError]} {
+    func write(self: bool) uses {io.Writer} {
         if self {
             write_bytes("true");
             return;
@@ -55,85 +46,85 @@ instance Display for bool {
 }
 
 instance Display for i8 {
-    func write(self: i8) uses {io.Writer, Failure[FormatError]} {
+    func write(self: i8) uses {io.Writer} {
         append_signed(i64(self));
     }
 }
 
 instance Display for i16 {
-    func write(self: i16) uses {io.Writer, Failure[FormatError]} {
+    func write(self: i16) uses {io.Writer} {
         append_signed(i64(self));
     }
 }
 
 instance Display for i32 {
-    func write(self: i32) uses {io.Writer, Failure[FormatError]} {
+    func write(self: i32) uses {io.Writer} {
         append_signed(i64(self));
     }
 }
 
 instance Display for i64 {
-    func write(self: i64) uses {io.Writer, Failure[FormatError]} {
+    func write(self: i64) uses {io.Writer} {
         append_signed(self);
     }
 }
 
 instance Display for isize {
-    func write(self: isize) uses {io.Writer, Failure[FormatError]} {
+    func write(self: isize) uses {io.Writer} {
         append_signed(i64(self));
     }
 }
 
 instance Display for u8 {
-    func write(self: u8) uses {io.Writer, Failure[FormatError]} {
+    func write(self: u8) uses {io.Writer} {
         append_unsigned(u64(self));
     }
 }
 
 instance Display for u16 {
-    func write(self: u16) uses {io.Writer, Failure[FormatError]} {
+    func write(self: u16) uses {io.Writer} {
         append_unsigned(u64(self));
     }
 }
 
 instance Display for u32 {
-    func write(self: u32) uses {io.Writer, Failure[FormatError]} {
+    func write(self: u32) uses {io.Writer} {
         append_unsigned(u64(self));
     }
 }
 
 instance Display for u64 {
-    func write(self: u64) uses {io.Writer, Failure[FormatError]} {
+    func write(self: u64) uses {io.Writer} {
         append_unsigned(self);
     }
 }
 
 instance Display for usize {
-    func write(self: usize) uses {io.Writer, Failure[FormatError]} {
+    func write(self: usize) uses {io.Writer} {
         append_unsigned(u64(self));
     }
 }
 
 instance Display for []const u8 {
-    func write(self: []const u8) uses {io.Writer, Failure[FormatError]} {
+    func write(self: []const u8) uses {io.Writer} {
         write_bytes(self);
     }
 }
 
 instance Display for []u8 {
-    func write(self: []u8) uses {io.Writer, Failure[FormatError]} {
+    func write(self: []u8) uses {io.Writer} {
         write_bytes(self);
     }
 }
 
 instance[N: usize] Display for [N]u8 {
-    func write(self: [N]u8) uses {io.Writer, Failure[FormatError]} {
+    func write(self: [N]u8) uses {io.Writer} {
         write_bytes(self[..]);
     }
 }
 
 instance Display for String {
-    func write(self: String) uses {io.Writer, Failure[FormatError]} {
+    func write(self: String) uses {io.Writer} {
         write_bytes(self.as_bytes());
     }
 }
@@ -218,7 +209,7 @@ private const count_types(...T): usize = {
     return count;
 };
 
-func format[N: usize, T: Display](const fmt: [N]u8, args: ...T) uses {io.Writer, Failure[FormatError]} {
+func format[N: usize, T: Display](const fmt: [N]u8, args: ...T) uses {io.Writer} {
     const spec = checked_parse(fmt, count_types(...T));
     var slot: usize = 0;
     var position: usize = 0;
@@ -232,10 +223,10 @@ func format[N: usize, T: Display](const fmt: [N]u8, args: ...T) uses {io.Writer,
     write_bytes(spec.text[position..position + spec.trailing]);
 }
 
-func print[N: usize, T: Display](const template: [N]u8, args: ...T) {
+func print[N: usize, T: Display](const template: [N]u8, args: ...T) uses {Failure[io.IoError]} {
     format(template, ...args) |> io.Stdout{};
 }
 
-func eprint[N: usize, T: Display](const template: [N]u8, args: ...T) {
+func eprint[N: usize, T: Display](const template: [N]u8, args: ...T) uses {Failure[io.IoError]} {
     format(template, ...args) |> io.Stderr{};
 }

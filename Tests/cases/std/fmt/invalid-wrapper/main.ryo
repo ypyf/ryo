@@ -1,13 +1,13 @@
 import "std/fmt";
 import "std/io";
-import { Failure } from "std/effects";
 
 type Sink struct {}
 instance io.Writer for Sink {
     func write(self: Self, bytes: []const u8) usize { return bytes.len; }
+    func write_all(self: Self, bytes: []const u8) {}
 }
 
-func render[N: usize](const pattern: [N]u8, value: i32) uses {io.Writer, Failure[fmt.FormatError]} {
+func render[N: usize](const pattern: [N]u8, value: i32) uses {io.Writer} {
     fmt.format(pattern, value);
 }
 func main() {
