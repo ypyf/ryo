@@ -1944,6 +1944,8 @@ void LlvmBackend::propagate_length_fact(const MirInstruction &instruction)
             return std::nullopt;
         return constant->getZExtValue();
     };
+    // Length facts stay attached to pure SSA slice constructions. Values read
+    // from mutable slots deliberately do not inherit a fact.
     std::optional<std::uint64_t> length;
     if (instruction.opcode == MirOpcode::Constant && semantic_type(instruction.type) != nullptr
         && semantic_type(instruction.type)->kind == HIRType::Kind::Slice) {
@@ -1954,31 +1956,6 @@ void LlvmBackend::propagate_length_fact(const MirInstruction &instruction)
                         length = constant->getZExtValue();
             }
         }
-    } else if (instruction.opcode == MirOpcode::Read && instruction.variant.has_value()
-        && !instruction.slots.empty()) {
-        auto found = known_slot_lengths_.find(instruction.slots.front());
-        if (found == known_slot_lengths_.end()) {
-            const auto &source = current_mir_->slots[instruction.slots.front()];
-            found = std::ranges::find_if(known_slot_lengths_, [&](const auto &entry) {
-                const auto &root = current_mir_->slots[entry.first];
-                return root.root_kind == source.root_kind
-                    && root.root_declaration == source.root_declaration && root.projections.empty();
-            });
-        }
-        if (found != known_slot_lengths_.end())
-            length = found->second;
-    } else if (instruction.opcode == MirOpcode::Read && !instruction.slots.empty()) {
-        auto found = known_slot_lengths_.find(instruction.slots.front());
-        if (found == known_slot_lengths_.end()) {
-            const auto &source = current_mir_->slots[instruction.slots.front()];
-            found = std::ranges::find_if(known_slot_lengths_, [&](const auto &entry) {
-                const auto &root = current_mir_->slots[entry.first];
-                return root.root_kind == source.root_kind
-                    && root.root_declaration == source.root_declaration && root.projections.empty();
-            });
-        }
-        if (found != known_slot_lengths_.end())
-            length = found->second;
     } else if (instruction.opcode == MirOpcode::ArrayToSlice) {
         if (!instruction.operands.empty()) {
             const auto *source = semantic_type(value_type_ids_.at(instruction.operands.front()));
@@ -3682,11 +3659,6 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
     case MirOpcode::Initialize:
     case MirOpcode::Assign:
         if (instruction.destination.has_value() && !instruction.operands.empty()) {
-            if (const auto found = known_lengths_.find(instruction.operands.back());
-                found != known_lengths_.end())
-                known_slot_lengths_[*instruction.destination] = found->second;
-            else
-                known_slot_lengths_.erase(*instruction.destination);
             const auto &destination_slot = current_mir_->slots[instruction.destination.value()];
             if (is_zero_sized(destination_slot.type))
                 break;
@@ -3988,7 +3960,6 @@ void LlvmBackend::lower_function(const MirFunction &function)
     value_slots_.clear();
     value_type_ids_.clear();
     known_lengths_.clear();
-    known_slot_lengths_.clear();
     slots_.clear();
     blocks_.clear();
     current_points_.clear();

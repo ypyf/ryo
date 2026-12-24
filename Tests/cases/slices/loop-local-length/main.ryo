@@ -1,0 +1,23 @@
+import "std/testing";
+
+test "loop local slice length remains stable" {
+    var source: []const u8 = "";
+    var index: usize = 0;
+
+    while index < 1 {
+        var argument: []const u8 = "file.txt";
+        index += 1;
+
+        testing.expect_eq(8, argument.len);
+        if argument.len == 8 {
+            source = argument;
+            testing.expect_eq(8, source.len);
+        }
+    }
+
+    testing.expect_eq(8, source.len);
+    testing.expect_eq('f', source[0]);
+}
+
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3

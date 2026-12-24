@@ -296,8 +296,6 @@ private:
 
     std::unordered_map<ValueId, std::uint64_t> known_lengths_;
 
-    std::unordered_map<SlotId, std::uint64_t> known_slot_lengths_;
-
     std::unordered_map<SlotId, Value *> slots_;
 
     std::unordered_map<BlockId, BasicBlock *> blocks_;
