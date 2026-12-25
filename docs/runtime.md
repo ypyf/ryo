@@ -23,11 +23,14 @@ ryo_rt_memmove(destination: ptr, source: ptr, byte_count: u64) -> ()
 ryo_rt_memcpy(destination: ptr, source: ptr, byte_count: u64) -> ()
 ryo_rt_memset_zero(destination: ptr, byte_count: u64) -> ()
 ryo_rt_abort() -> Never
+ryo_rt_abort_at(source: ptr, length: u64) -> Never
+ryo_rt_trace_enter(frame: ptr) -> ()
+ryo_rt_trace_leave(frame: ptr) -> ()
 ryo_rt_open(path: ptr, mode: u32, error_code: ptr) -> isize
 ryo_rt_read(handle: isize, buffer: ptr, length: u64, error_code: ptr) -> i64
 ryo_rt_write(handle: isize, buffer: ptr, length: u64, error_code: ptr) -> i64
 ryo_rt_close(handle: isize, error_code: ptr) -> i32
-ryo_rt_error_trace_push(bytes: ptr, length: u64) -> ()
+ryo_rt_error_trace_start(bytes: ptr, length: u64) -> ()
 ryo_rt_error_trace_write_stderr() -> ()
 ryo_rt_error_trace_clear() -> ()
 ryo_rt_unix_nanos() -> i64
@@ -169,18 +172,73 @@ failure.
 
 ## Error trace ABI
 
-The compiler uses the three `ryo_rt_error_trace_*` symbols for debug-build
-error propagation. `ryo_rt_error_trace_push` records one source location as a
-byte sequence. `ryo_rt_error_trace_write_stderr` writes the recorded locations
-to standard error as lines prefixed with `  at ` and then clears the trace.
-`ryo_rt_error_trace_clear` discards the current trace when a matching catch
-handles the error.
+`ryo_rt_error_trace_start` records the error's immutable source origin and
+captures the active call stack before unwinding. The compiler emits it at the
+raising operation, including in profiles without debug information.
+Propagation through tagged results does not append frames or change the origin.
+`ryo_rt_error_trace_write_stderr` prints the saved origin and stack using the
+shared [failure report layout](panic-and-diagnostics.md#3-failure-report-layout),
+then clears that error's record. `ryo_rt_error_trace_clear` discards a handled
+error when a source catch is entered. The generated entry catch prints the
+record before clearing it. These are private compiler-runtime operations.
 
-The trace is per thread, has a capacity of 64 locations, and stores at most
-512 bytes per location. A location equal to the immediately preceding entry is
-stored once. These limits keep error reporting allocation-free. The trace ABI
-is private to compiler-generated code and is not a source-level effect or
-public library interface.
+Error snapshots are per thread. Each snapshot stores an origin byte span and up
+to 64 compact stack entries. Source entries reference compiler-owned immutable
+location descriptors. Both descriptors and their text have static lifetime,
+so capture does not copy source strings or retain pointers into returned stack
+frames. Source text is not truncated. Native entries store only the captured
+instruction address. Recursive frames are preserved even when their source
+locations are equal.
+
+Two thread-local snapshot slots cover the first pending error and one nested
+error without allocation. Deeper nesting uses slots in page-sized mappings
+obtained through the existing runtime OS allocation helpers. A mapping holds
+as many complete snapshots as fit after its aligned header. Pending snapshots
+form a stack, leaving outer snapshots in place. Clearing an inner error restores
+the outer snapshot by switching a pointer, without copying either snapshot.
+An empty overflow mapping is immediately released. There is no fixed nesting
+limit beyond available memory. Mapping failure follows the runtime's fatal
+allocation-failure behavior. This storage uses neither `malloc` nor `free` and
+adds no C++ library linkage. A fatal panic can reuse the first thread-local
+slot because it cannot return to a pending error.
+
+Active source frames use a separate private record.
+`ryo_rt_trace_enter` links a stack-allocated `RyoRuntimeTraceFrame` for the
+current generated function and `ryo_rt_trace_leave` unlinks it before return.
+The record contains the previous record, an optional immutable
+`RyoRuntimeSourceLocation`, and the native frame address. A null location marks
+compiler-generated glue and suppresses that frame, including the synthetic
+call into `main` at its declaration span. Actual source calls are retained.
+
+On macOS and Linux both error snapshots and panic reports walk native unwind
+tables. Reporting resolves stored native addresses with `dladdr` for frames
+without Ryo source metadata. The compiler
+enables unwind tables for runtime objects. Native unwinding skips the trace
+capture helpers. Panic traces retain the terminating `ryo_rt_abort` or
+`ryo_rt_abort_at` entry. Error traces exclude `ryo_rt_error_trace_start`, which
+is diagnostic instrumentation rather than an error operation. At most 64
+caller activations are visited, subject to the snapshot entry limit above.
+Targets without native unwind support retain available Ryo source records and
+omit unresolved native frames.
+
+Code without retained debug information does not register source frames.
+Static source origins remain available independently of `debug` and `strip`.
+`ryo_rt_abort_at` receives the panic site's immutable UTF-8 `file:line:column`
+bytes and length on the failure path. Both abort entry points write
+`Panic: execution aborted`, print the shared trace layout, and invoke the
+platform abort mechanism. A native abort without a supplied source origin
+prints its available stack directly.
+
+Symbol lookup uses the instruction preceding a return PC so a call at the end
+of a function resolves to that function. Native frames show the absolute
+instruction address in hexadecimal, padded to the target pointer width.
+A resolved symbol is followed by the decimal byte offset from its entry.
+Lookup is best effort, with only the instruction address when no symbol is
+available. Symbols are resolved at report time, so unloading or replacing a
+native library between capture and reporting can affect symbol resolution.
+Native frame descriptions use a 512-byte formatting buffer at report time.
+Linux links the runtime with `libdl`. Diagnostics use C and platform APIs
+without adding C++ library linkage.
 
 ## Floating-Point Formatting
 

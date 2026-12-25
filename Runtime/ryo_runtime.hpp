@@ -2,15 +2,29 @@
 
 #include <cstdint>
 
+// Private source-stack ABI. Location descriptors and their bytes have static lifetime.
+struct RyoRuntimeSourceLocation {
+    const char *bytes;
+    std::uint64_t length;
+};
+
+struct RyoRuntimeTraceFrame {
+    RyoRuntimeTraceFrame *previous;
+    const RyoRuntimeSourceLocation *location;
+    void *address;
+};
+
 // Private compiler/runtime ABI. Declarations must match the generated native calls.
 extern "C" {
+void ryo_rt_trace_enter(RyoRuntimeTraceFrame *frame);
+void ryo_rt_trace_leave(const RyoRuntimeTraceFrame *frame);
 void *ryo_rt_alloc(std::uint64_t size, std::uint64_t alignment);
 void ryo_rt_release(void *pointer);
 void ryo_rt_memmove(void *destination, const void *source, std::uint64_t byte_count);
 void ryo_rt_memcpy(void *destination, const void *source, std::uint64_t byte_count);
 void ryo_rt_memset_zero(void *destination, std::uint64_t byte_count);
 std::int64_t ryo_rt_unix_nanos();
-void ryo_rt_error_trace_push(const void *bytes, std::uint64_t length);
+void ryo_rt_error_trace_start(const void *bytes, std::uint64_t length);
 void ryo_rt_error_trace_write_stderr(void);
 void ryo_rt_error_trace_clear(void);
 // Handles 0, 1, and 2 identify stdin, stdout, and stderr. Other handles are
@@ -25,6 +39,7 @@ std::int64_t ryo_rt_write(
     std::intptr_t handle, const void *buffer, std::uint64_t length, std::int32_t *error);
 std::int32_t ryo_rt_close(std::intptr_t handle, std::int32_t *error);
 [[noreturn]] void ryo_rt_abort(void);
+[[noreturn]] void ryo_rt_abort_at(const void *source, std::uint64_t length);
 unsigned __int128 ryo_rt_f128_add(unsigned __int128 left, unsigned __int128 right);
 unsigned __int128 ryo_rt_f128_subtract(unsigned __int128 left, unsigned __int128 right);
 unsigned __int128 ryo_rt_f128_multiply(unsigned __int128 left, unsigned __int128 right);

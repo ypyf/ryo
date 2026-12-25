@@ -322,6 +322,25 @@ invariants, and LLVM verification protects target IR. These gates distinguish
 user-facing source errors from internal compiler invariant failures; they do
 not duplicate language-level checking.
 
+The driver resolves source spans to cached file, line, and byte-column records
+before MIR transformations. Generated operations retain their original spans.
+The backend consumes these records for LLVM line tables and panic locations.
+When the selected profile retains debug information, each native activation
+also registers a stack-local record with the runtime. Continuations reuse the
+original MIR source mapping. Generated wrappers have null source records and
+are hidden during reporting. The runtime owns thread-local linkage, native
+unwinding, and best-effort symbol lookup. No source-stack records are generated
+when profile settings disable or strip debug information. Error lowering emits
+one origin-and-stack capture at each raising operation and consumes the saved
+snapshot at catches. Tagged-result propagation never manufactures stack frames.
+The runtime snapshots the active chain before error unwinding and preserves
+outer snapshots across nested errors handled during cleanup. Snapshots retain
+static source descriptors and raw native instruction addresses. Nested capture
+uses two inline thread-local slots and OS-mapped overflow pages, with pointer
+restoration when an error is handled. Static origins
+remain available independently of source-stack instrumentation. Error and panic
+reports share the layout in [Panic and Diagnostics](panic-and-diagnostics.md).
+
 MIR control-flow analysis includes catch, unwinding, and handler completion
 edges. Dominance queries use immediate dominators computed in reverse
 postorder and intervals in the resulting tree. Unreachable blocks dominate

@@ -1,0 +1,4 @@
+name = "error-direct-main"
+
+[profile.release]
+debug = true

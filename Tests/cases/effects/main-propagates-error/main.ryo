@@ -15,13 +15,11 @@ func main() {
 // RUN: execute
 // EXIT: 1
 // STDOUT-EXACT: "42"
-// STDERR-CONTAINS: "unhandled error: StartupError.failed"
-// STDERR-CONTAINS: "call stack:"
-// STDERR-CONTAINS: "at main.ryo:4:5"
-// STDERR-CONTAINS: "at main.ryo:11:5"
+// STDERR-CONTAINS: "Unhandled error: StartupError.failed"
+// STDERR-EXACT: "Unhandled error: StartupError.failed\n  at main.ryo:4:5\n\nStack trace:\n  at main.ryo:4:5\n  at main.ryo:11:5\n"
 // RUN: build --release
 // RUN: execute
 // EXIT: 1
 // STDOUT-EXACT: "42"
-// STDERR-CONTAINS: "unhandled error: StartupError.failed"
-// STDERR-ABSENT: "call stack:"
+// STDERR-CONTAINS: "Unhandled error: StartupError.failed"
+// STDERR-CONTAINS: "\n  at main.ryo:4:5\n"

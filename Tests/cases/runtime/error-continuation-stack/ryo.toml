@@ -1,0 +1,4 @@
+name = "error-continuation-stack"
+
+[profile.release]
+debug = true

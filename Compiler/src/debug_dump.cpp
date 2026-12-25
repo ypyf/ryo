@@ -54,8 +54,8 @@ const char *opcode_text(MirOpcode opcode)
     switch (opcode) {
     case MirOpcode::CallerLocation:
         return "caller-location";
-    case MirOpcode::ErrorTracePush:
-        return "error-trace-push";
+    case MirOpcode::ErrorTraceStart:
+        return "error-trace-start";
     case MirOpcode::ErrorTracePrint:
         return "error-trace-print";
     case MirOpcode::ErrorTraceClear:

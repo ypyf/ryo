@@ -1,0 +1,4 @@
+name = "error-deep-cleanup-stack"
+
+[profile.release]
+debug = true

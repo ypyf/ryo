@@ -24,7 +24,7 @@ enum class OptLevel {
 };
 
 enum class BuildMode {
-    Debug,
+    Dev,
     Release,
 };
 
@@ -35,7 +35,7 @@ struct CompileOptions {
     std::filesystem::path target_directory = { };
     std::filesystem::path output = { };
     EmitKind emit = EmitKind::Executable;
-    BuildMode build_mode = BuildMode::Debug;
+    BuildMode build_mode = BuildMode::Dev;
     bool build_mode_explicit = false;
     bool check_unsafe = false;
     bool test_mode = false;

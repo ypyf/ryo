@@ -39,8 +39,7 @@ test "release codegen units preserve cross-unit calls and global initialization"
 // RUN: test --release --codegen-units=1
 // RUN: test --release --opt-level=0
 // RUN: test
-// RUN: test --debug
 // RUN: build --release
 // RUN: execute
 // RUN: compile --release
-// RUN: compile --debug
+// RUN: compile

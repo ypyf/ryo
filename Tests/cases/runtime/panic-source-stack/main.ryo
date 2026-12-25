@@ -1,0 +1,16 @@
+func leaf() { panic(); }
+func middle() { leaf(); }
+func main() { middle(); }
+
+// RUN: build
+// RUN: execute
+// EXIT: failure
+// STDERR-REGEX: "\\APanic: execution aborted\n  at main\\.ryo:1:15\n(?:\nStack trace:\n  at 0x[0-9a-f]{16}(?: ryo_rt_abort_at \\+ [0-9]+)?\n  at main\\.ryo:1:15\n)?  at main\\.ryo:2:17\n  at main\\.ryo:3:15\n\\Z"
+// RUN: build --release
+// RUN: execute
+// EXIT: failure
+// STDERR-REGEX: "\\APanic: execution aborted\n  at main\\.ryo:1:15\n"
+// RUN: compile --release --emit=llvm-ir
+// ARTIFACT-ABSENT: "call void @ryo_rt_trace_enter"
+// ARTIFACT-ABSENT: "call void @ryo_rt_trace_leave"
+// ARTIFACT-ABSENT: "source.trace.frame"

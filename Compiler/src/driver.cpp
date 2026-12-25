@@ -90,12 +90,16 @@ struct NativeDependency {
     std::unordered_set<std::string> fields;
 };
 
+enum class StripMode { None, DebugInfo, Symbols };
+
 struct ProjectMetadata {
     struct BuildProfile {
         std::optional<OptLevel> opt_level;
         std::optional<unsigned> codegen_units;
+        std::optional<bool> debug;
+        StripMode strip = StripMode::None;
         std::unordered_set<std::string> fields;
-    } debug_profile, release_profile, test_profile;
+    } dev_profile, release_profile, test_profile;
     std::string name;
     std::optional<std::string> version;
     std::vector<NativeDependency> native_dependencies;
@@ -194,14 +198,14 @@ struct ProjectMetadata {
                 active_native.reset();
                 active_profile = nullptr;
                 root_table = false;
-                if (table == "profile.debug" || table == "profile.release"
+                if (table == "profile.dev" || table == "profile.release"
                     || table == "profile.test") {
                     if (!profile_tables.emplace(table).second) {
                         message = "duplicate build profile table `" + std::string(table) + "`";
                         return std::nullopt;
                     }
-                    if (table == "profile.debug")
-                        active_profile = &metadata.debug_profile;
+                    if (table == "profile.dev")
+                        active_profile = &metadata.dev_profile;
                     else if (table == "profile.release")
                         active_profile = &metadata.release_profile;
                     else
@@ -275,11 +279,11 @@ struct ProjectMetadata {
                         else if (key == "frameworks")
                             dependency.frameworks = *array;
                     } else if (active_profile) {
-                        if (key != "opt-level" && key != "codegen-units") {
+                        if (key != "opt-level" && key != "codegen-units" && key != "debug"
+                            && key != "strip") {
                             message = "unsupported field `" + std::string(key)
                                 + "` in build profile in ryo.toml; supported fields are "
-                                  "`opt-level` "
-                                  "and `codegen-units`";
+                                  "`opt-level`, `codegen-units`, `debug`, and `strip`";
                             return std::nullopt;
                         }
                         if (!active_profile->fields.emplace(key).second) {
@@ -287,28 +291,50 @@ struct ProjectMetadata {
                                 + "` field in build profile in ryo.toml";
                             return std::nullopt;
                         }
-                        unsigned parsed_value = 0;
-                        const auto parsed = std::from_chars(
-                            value.data(), value.data() + value.size(), parsed_value);
-                        if (parsed.ec != std::errc { }
-                            || parsed.ptr != value.data() + value.size()) {
-                            message = "`" + std::string(key)
-                                + "` in a build profile must be an integer";
-                            return std::nullopt;
-                        }
-                        if (key == "opt-level") {
-                            if (parsed_value > 3) {
-                                message = "`opt-level` in a build profile must be between 0 and 3";
+                        if (key == "debug") {
+                            if (value != "true" && value != "false") {
+                                message = "`debug` in a build profile must be a boolean";
                                 return std::nullopt;
                             }
-                            active_profile->opt_level = static_cast<OptLevel>(parsed_value);
+                            active_profile->debug = value == "true";
+                        } else if (key == "strip") {
+                            if (value == "false" || value == "\"none\"")
+                                active_profile->strip = StripMode::None;
+                            else if (value == "\"debuginfo\"")
+                                active_profile->strip = StripMode::DebugInfo;
+                            else if (value == "true" || value == "\"symbols\"")
+                                active_profile->strip = StripMode::Symbols;
+                            else {
+                                message = "`strip` in a build profile must be a boolean or "
+                                          "one of \"none\", \"debuginfo\", or \"symbols\"";
+                                return std::nullopt;
+                            }
                         } else {
-                            if (parsed_value == 0 || parsed_value > 256) {
-                                message = "`codegen-units` in a build profile must be between 1 "
-                                          "and 256";
+                            unsigned parsed_value = 0;
+                            const auto parsed = std::from_chars(
+                                value.data(), value.data() + value.size(), parsed_value);
+                            if (parsed.ec != std::errc { }
+                                || parsed.ptr != value.data() + value.size()) {
+                                message = "`" + std::string(key)
+                                    + "` in a build profile must be an integer";
                                 return std::nullopt;
                             }
-                            active_profile->codegen_units = parsed_value;
+                            if (key == "opt-level") {
+                                if (parsed_value > 3) {
+                                    message
+                                        = "`opt-level` in a build profile must be between 0 and 3";
+                                    return std::nullopt;
+                                }
+                                active_profile->opt_level = static_cast<OptLevel>(parsed_value);
+                            } else {
+                                if (parsed_value == 0 || parsed_value > 256) {
+                                    message
+                                        = "`codegen-units` in a build profile must be between 1 "
+                                          "and 256";
+                                    return std::nullopt;
+                                }
+                                active_profile->codegen_units = parsed_value;
+                            }
                         }
                     } else if (root_table && (key == "name" || key == "version")) {
                         const bool is_name = key == "name";
@@ -573,7 +599,7 @@ struct ProjectMetadata {
 #ifdef __APPLE__
 [[nodiscard]] std::optional<std::string> link_macos(const llvm::Triple &target,
     const std::vector<path> &objects, const path &runtime, const path &output,
-    const path &directory)
+    const path &directory, StripMode strip)
 {
     const auto diagnostic_file = directory / "link.stderr";
     std::string sdk;
@@ -594,6 +620,10 @@ struct ProjectMetadata {
     std::vector<std::string> arguments { "--sdk", "macosx", "ld", "-arch",
         target.getArch() == llvm::Triple::aarch64 ? "arm64" : "x86_64", "-platform_version",
         "macos", minimum.getAsString(), sdk_version, "-syslibroot", sdk };
+    if (strip != StripMode::None)
+        arguments.emplace_back("-S");
+    if (strip == StripMode::Symbols)
+        arguments.emplace_back("-x");
     for (const auto &object : objects)
         arguments.push_back(object.string());
     arguments.insert(arguments.end(), { runtime.string(), "-lSystem", "-o", output.string() });
@@ -721,10 +751,10 @@ CompileResult Driver::compile(const CompileOptions &options)
         }
         project_metadata = std::move(*parsed_metadata);
     }
-    const auto use_test_profile = options.test_mode && !options.build_mode_explicit
-        && options.build_mode == BuildMode::Debug;
+    const auto use_test_profile
+        = options.test_mode && !options.build_mode_explicit && options.build_mode == BuildMode::Dev;
     const auto &selected_profile = use_test_profile ? project_metadata.test_profile
-        : options.build_mode == BuildMode::Debug    ? project_metadata.debug_profile
+        : options.build_mode == BuildMode::Dev      ? project_metadata.dev_profile
                                                     : project_metadata.release_profile;
     auto effective_opt_level = options.opt_level;
     auto effective_codegen_units = options.codegen_units;
@@ -732,6 +762,9 @@ CompileResult Driver::compile(const CompileOptions &options)
         effective_opt_level = *selected_profile.opt_level;
     if (!options.codegen_units_explicit && selected_profile.codegen_units)
         effective_codegen_units = *selected_profile.codegen_units;
+    const auto effective_debug
+        = selected_profile.debug.value_or(options.build_mode == BuildMode::Dev)
+        && selected_profile.strip == StripMode::None;
     ModuleBindings module_bindings;
     std::map<std::string, path> module_directories { { "", root } };
     std::map<std::string, std::vector<std::string>> module_edges;
@@ -1038,33 +1071,63 @@ CompileResult Driver::compile(const CompileOptions &options)
         return result;
 
     auto mir = MirBuilder::lower(*hir_verification.verified);
-    mir.debug_errors = options.build_mode == BuildMode::Debug;
-    if (options.test_mode || mir.debug_errors) {
+    mir.debug_info = effective_debug;
+    {
         const auto base = std::filesystem::current_path(ec);
         if (ec) {
             result.diagnostics.push_back(
                 error("cannot determine current directory: " + ec.message()));
             return result;
         }
+        mir.source_directory = path_text(base);
+        std::vector<std::vector<std::size_t>> line_offsets(files.size());
+        std::vector<std::string> source_paths(files.size());
+        const auto set_location = [&](const SourceSpan &span) -> const std::string & {
+            static const std::string empty;
+            if (span.file_index >= files.size() || span.begin_offset >= span.end_offset)
+                return empty;
+            const auto key = std::pair { span.file_index, span.begin_offset };
+            auto [entry, inserted] = mir.source_locations.try_emplace(key);
+            if (!inserted)
+                return entry->second.text;
+            auto &offsets = line_offsets[span.file_index];
+            const auto &source = *source_texts[span.file_index];
+            if (offsets.empty()) {
+                offsets.push_back(0);
+                for (std::size_t index = 0; index < source.size(); ++index)
+                    if (source[index] == '\n')
+                        offsets.push_back(index + 1);
+                auto relative = files[span.file_index].lexically_relative(base);
+                source_paths[span.file_index]
+                    = path_text(relative.empty() ? files[span.file_index] : relative);
+            }
+            const auto offset = std::min(span.begin_offset, source.size());
+            const auto line = std::upper_bound(offsets.begin(), offsets.end(), offset);
+            auto &location = entry->second;
+            location.file = source_paths[span.file_index];
+            location.line = static_cast<unsigned>(line - offsets.begin());
+            location.column = static_cast<unsigned>(offset - *std::prev(line) + 1);
+            location.text = location.file + ":" + std::to_string(location.line) + ":"
+                + std::to_string(location.column);
+            return location.text;
+        };
         for (auto &function : mir.functions)
-            for (auto &block : function.blocks)
+            for (auto &block : function.blocks) {
                 for (auto &instruction : block.instructions) {
-                    if (instruction.opcode != MirOpcode::Call
-                        && instruction.opcode != MirOpcode::Perform)
-                        continue;
                     const auto &span = instruction.span;
-                    if (span.file_index >= files.size())
-                        continue;
-                    Diagnostic location;
-                    location.source = source_texts[span.file_index];
-                    location.span = span;
-                    set_source_location(location);
-                    auto relative = files[span.file_index].lexically_relative(base);
-                    if (relative.empty())
-                        relative = files[span.file_index];
-                    instruction.source_location = path_text(relative) + ":"
-                        + std::to_string(location.line) + ":" + std::to_string(location.column);
+                    set_location(span);
+                    if ((options.test_mode || mir.debug_info)
+                        && (instruction.opcode == MirOpcode::Call
+                            || instruction.opcode == MirOpcode::Perform))
+                        instruction.source_location = set_location(span);
                 }
+                if (block.terminator
+                    && (mir.debug_info || block.terminator->kind == MirTerminatorKind::Panic
+                        || block.terminator->kind == MirTerminatorKind::Abort)) {
+                    const auto &span = block.terminator->span;
+                    set_location(span);
+                }
+            }
     }
     const auto wants_stage = [&](MirDumpStage stage) {
         if (!options.emit_mir_requested)
@@ -1192,7 +1255,7 @@ CompileResult Driver::compile(const CompileOptions &options)
         : (options.target_directory.is_absolute() ? options.target_directory
                                                   : root / options.target_directory);
     const auto mode_directory
-        = target_root / (options.build_mode == BuildMode::Debug ? "debug" : "release");
+        = target_root / (options.build_mode == BuildMode::Dev ? "debug" : "release");
     if (!std::filesystem::create_directories(mode_directory, ec) && ec) {
         result.diagnostics.push_back(
             error("cannot create build directory: " + ec.message(), mode_directory));
@@ -1278,11 +1341,13 @@ CompileResult Driver::compile(const CompileOptions &options)
                 "-O" + std::to_string(static_cast<int>(effective_opt_level)),
                 "-fno-exceptions",
                 "-fno-rtti",
+                "-funwind-tables",
                 "-c",
                 runtime_source_path->string(),
                 "-o",
                 runtime->string(),
             });
+        runtime_command.emplace_back(effective_debug ? "-g" : "-g0");
         if (const auto diagnostic = run_clang(std::move(runtime_command),
                 target_directory / "runtime.stderr", "runtime compilation");
             diagnostic.has_value()) {
@@ -1300,6 +1365,21 @@ CompileResult Driver::compile(const CompileOptions &options)
         return result;
     }
     auto link_command = target_arguments;
+    if (effective_debug)
+        link_command.emplace_back("-g");
+    if (selected_profile.strip != StripMode::None) {
+        if (c_target.isMacOSX()) {
+            link_command.emplace_back("-Wl,-S");
+            if (selected_profile.strip == StripMode::Symbols)
+                link_command.emplace_back("-Wl,-x");
+        } else if (c_target.isOSWindows()) {
+            link_command.emplace_back("-Wl,/DEBUG:NONE");
+        } else {
+            link_command.emplace_back(selected_profile.strip == StripMode::Symbols
+                    ? "-Wl,--strip-all"
+                    : "-Wl,--strip-debug");
+        }
+    }
     for (const auto &object : object_paths)
         link_command.push_back(object.string());
     link_command.insert(link_command.end(), { "-o", output.string() });
@@ -1359,8 +1439,8 @@ CompileResult Driver::compile(const CompileOptions &options)
         && configured_library_directories.empty() && configured_c_args.empty()
         && configured_link_args.empty() && configured_libraries.empty()
         && configured_frameworks.empty()) {
-        if (const auto diagnostic
-            = link_macos(c_target, object_paths, *runtime, output, target_directory)) {
+        if (const auto diagnostic = link_macos(c_target, object_paths, *runtime, output,
+                target_directory, selected_profile.strip)) {
             result.diagnostics.push_back(error(*diagnostic, output));
             return result;
         }
@@ -1375,7 +1455,8 @@ CompileResult Driver::compile(const CompileOptions &options)
         auto command = target_arguments;
         command.insert(command.end(),
             { "-x", "c", "-std=c11", "-O" + std::to_string(static_cast<int>(effective_opt_level)),
-                "-c", source.string(), "-o", object.string() });
+                "-funwind-tables", "-c", source.string(), "-o", object.string() });
+        command.emplace_back(effective_debug ? "-g" : "-g0");
         for (const auto &directory : configured_include_directories)
             command.push_back("-I" + directory.string());
         command.insert(command.end(), configured_c_args.begin(), configured_c_args.end());
@@ -1402,6 +1483,8 @@ CompileResult Driver::compile(const CompileOptions &options)
         link_command.push_back(framework);
     }
     link_command.push_back(runtime->string());
+    if (c_target.isOSLinux())
+        link_command.emplace_back("-ldl");
     if (const auto diagnostic
         = run_clang(std::move(link_command), target_directory / "link.stderr", "linker");
         diagnostic.has_value()) {

@@ -2,6 +2,7 @@
 
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/Constants.h>
+#include <llvm/IR/DIBuilder.h>
 #include <llvm/IR/DataLayout.h>
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Function.h>
@@ -223,6 +224,11 @@ private:
 
     StructType *diagnostic_metadata_type();
     Constant *source_metadata(const std::string &source);
+    const std::string &source_location(SourceSpan span) const;
+    void trace_source_location(SourceSpan span);
+    AllocaInst *source_trace_frame(Function *function);
+    void instrument_source_traces();
+    void emit_panic();
     Value *diagnostic_metadata(const MirInstruction &instruction);
     void begin_diagnostic_output();
     void finish_diagnostic_output();
@@ -256,6 +262,8 @@ private:
     IRBuilder<> builder_;
 
     std::unique_ptr<TargetMachine> target_machine_;
+    std::unique_ptr<DIBuilder> debug_builder_;
+    std::unordered_map<std::string, DIFile *> debug_files_;
 
     OptLevel opt_level_ = OptLevel::O3;
     bool check_unsafe_ = false;
@@ -296,6 +304,7 @@ private:
     std::unordered_map<std::uint64_t, Function *> print_functions_;
 
     std::unordered_map<std::string, Constant *> source_metadata_;
+    std::unordered_map<Function *, AllocaInst *> source_trace_frames_;
     Value *caller_metadata_ = nullptr;
 
     Value *print_buffer_ = nullptr;
@@ -317,6 +326,7 @@ private:
     std::unordered_map<BlockId, BasicBlock *> blocks_;
 
     Function *current_function_ = nullptr;
+    SourceSpan current_source_span_ { };
 
     const MirFunction *current_mir_ = nullptr;
 

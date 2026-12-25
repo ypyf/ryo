@@ -426,7 +426,7 @@ enum class MirOpcode {
     HandleEnd,
     Resume,
     Print,
-    ErrorTracePush,
+    ErrorTraceStart,
     ErrorTracePrint,
     ErrorTraceClear,
     Unary,
@@ -616,7 +616,17 @@ struct MirProgram {
     std::vector<MirFunction> functions;
     std::vector<ObjectLifetime> lifetimes;
     bool test_mode = false;
-    bool debug_errors = false;
+    bool debug_info = false;
+    std::string source_directory;
+    // Diagnostic text is established by the driver, keyed by source file and
+    // byte offset so generated checks can reuse the original source mapping.
+    struct SourceLocation {
+        std::string file;
+        unsigned line = 0;
+        unsigned column = 0;
+        std::string text;
+    };
+    std::map<std::pair<std::size_t, std::size_t>, SourceLocation> source_locations;
     struct ErrorResult {
         TypeId value;
         DeclarationId success;

@@ -51,29 +51,54 @@ compiler runs in standalone mode with the same project root and import rules.
 
 Build outputs belong to the selected project, rather than to the process
 working directory. Unless `--target-dir` is supplied, the compiler places final
-executables in `target/debug` or `target/release` below the project root. Debug
+executables in `target/debug` or `target/release` below the project root. Dev
 and test builds use O0 with 256 codegen units by default. Release builds use O3
 and split the LLVM module into 16 independently optimized codegen units, which
 are processed in parallel. A project can set defaults in `ryo.toml`:
 
 ```toml
-[profile.debug]
+[profile.dev]
 opt-level = 0
 codegen-units = 256
+debug = true
+strip = "none"
 
 [profile.test]
 opt-level = 0
 codegen-units = 256
+debug = true
+strip = "none"
 
 [profile.release]
 opt-level = 3
 codegen-units = 16
+debug = false
+strip = "none"
 ```
 
 `opt-level` accepts 0 through 3. `codegen-units` accepts 1 through 256. The
-`test` command selects the test profile unless `--debug` or `--release` is
-specified. The corresponding CLI options override profile settings. More units
+`build`, `compile`, and `run` commands select `dev` by default. `test` selects
+the test profile. `--release` selects the release profile for any of these
+commands. There is no `--debug` option. The corresponding CLI options override
+profile settings. More units
 can reduce compile time while limiting optimization across unit boundaries.
+
+The `debug` and `strip` defaults are part of Ryo's profile contract. The `dev`,
+`test`, and `release` profiles use the names and defaults shown above. The dev and test artifact directory
+remains `target/debug`. `debug` accepts a
+boolean. When enabled, the backend emits function names and source line tables
+and records source calls for panic and error reports. Variable and type debug
+information is not currently emitted. `strip` accepts `"none"`, `"debuginfo"`,
+or `"symbols"`. `false` aliases `"none"` and `true` aliases `"symbols"`.
+Both stripping modes discard generated debug information and disable source
+call records. `"symbols"` also strips removable native symbols from the linked
+executable. Exported ABI symbols needed by the target remain available.
+These settings do not change the optimization level. Enabling `debug` adds
+source-stack maintenance during normal execution, including when explicitly
+enabled in the release profile. The default release profile has no such
+maintenance. Explicit panic-site diagnostic text remains available independently
+of debug information. `compile` retains object symbols required for linking.
+
 Intermediate files are kept below the same mode directory and are further
 separated by target triple and effective optimization level. Existing build
 directories can be reused by a different project or after moving or renaming a

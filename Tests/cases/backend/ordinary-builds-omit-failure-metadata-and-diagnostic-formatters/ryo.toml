@@ -1,0 +1,4 @@
+name = "ordinary-build-metadata"
+
+[profile.dev]
+debug = false

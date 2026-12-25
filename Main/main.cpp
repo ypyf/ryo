@@ -65,10 +65,9 @@ void print_help(std::ostream &output)
               "  -L <path>              Native library search directory (repeatable)\n"
               "  -l <name>              Link a native library (repeatable)\n"
               "  --framework=<name>     Link a macOS framework (repeatable)\n"
-              "  --debug                 Use the debug profile (defaults to O0, 256 units)\n"
-              "  --release               Use the release profile (defaults to O3, 16 units)\n"
+              "  --release               Select release instead of the default dev profile\n"
               "  --opt-level=<0|1|2|3> Override the selected profile's optimization level\n"
-              "  --codegen-units=<N>     Parallel LLVM codegen units (default: 256 debug/test, 16 "
+              "  --codegen-units=<N>     Parallel LLVM codegen units (default: 256 dev/test, 16 "
               "release)\n"
               "  --const-depth=<N>     Compile-time evaluation depth (default "
            << ryo::compiler::limits::default_constant_evaluation_depth
@@ -151,16 +150,13 @@ ParseResult parse_command_line(int argc, char **argv)
             result.command.compile.check_unsafe = true;
             continue;
         }
-        if (argument == "--debug" || argument == "--release") {
-            result.command.compile.build_mode
-                = argument == "--debug" ? BuildMode::Debug : BuildMode::Release;
+        if (argument == "--release") {
+            result.command.compile.build_mode = BuildMode::Release;
             result.command.compile.build_mode_explicit = true;
             if (!result.command.compile.opt_level_explicit)
-                result.command.compile.opt_level = argument == "--debug"
-                    ? ryo::compiler::OptLevel::O0
-                    : ryo::compiler::OptLevel::O3;
+                result.command.compile.opt_level = ryo::compiler::OptLevel::O3;
             if (!result.command.compile.codegen_units_explicit)
-                result.command.compile.codegen_units = argument == "--debug" ? 256U : 16U;
+                result.command.compile.codegen_units = 16U;
             continue;
         }
         if (argument == "--emit-hir") {

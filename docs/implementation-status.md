@@ -148,6 +148,18 @@ for the implemented boundary and its supported shim paths.
   write helper on a best-effort basis. HeapAlloc calls allocation and release
   through ordinary private external declarations. Print, panic, and unhandled
   error lowering use their specified compiler-runtime entry points.
+- Panic and unhandled-error reports share an origin and call-stack layout.
+  Error stacks are captured at the raising operation and survive unwinding,
+  including nested errors caught during deferred cleanup. Compact snapshots
+  use static source references and native addresses, two thread-local slots,
+  and OS-mapped pages for deeper nesting. Restoration copies no snapshots and
+  storage has no `malloc` or `free` dependency. Propagation sites
+  do not become stack frames. Profiles with retained debug information emit
+  function names and source line tables. Traces map active Ryo frames to source
+  locations and hide generated glue. macOS and Linux retain real runtime and
+  native frames, resolving symbols when available. Default release builds omit
+  source-stack registration and preserve static failure origins on the failure
+  path. See [Panic and Diagnostics](panic-and-diagnostics.md).
 - macOS builds install AArch64 and x86-64 runtime archives with a macOS 15
   deployment minimum. Pure Ryo executable builds on macOS use Apple's linker
   through `xcrun`; C sources and custom native configurations use Clang.

@@ -1,0 +1,26 @@
+type Fault error { failed(); }
+type Step effect { next(); }
+type Handler struct {}
+instance Step for Handler {
+    control next(self: Self) { return resume(); }
+}
+func run() uses {Step, Fault} {
+    Step.next();
+    Fault.failed();
+}
+func main() { run() |> Handler{}; }
+
+// RUN: build
+// RUN: execute
+// EXIT: 1
+// STDERR-EXACT: "Unhandled error: Fault.failed\n  at main.ryo:9:5\n\nStack trace:\n  at main.ryo:9:5\n  at main.ryo:11:15\n"
+
+// RUN: build --opt-level=3 --codegen-units=1
+// RUN: execute
+// EXIT: 1
+// STDERR-EXACT: "Unhandled error: Fault.failed\n  at main.ryo:9:5\n\nStack trace:\n  at main.ryo:9:5\n  at main.ryo:11:15\n"
+
+// RUN: build --release
+// RUN: execute
+// EXIT: 1
+// STDERR-EXACT: "Unhandled error: Fault.failed\n  at main.ryo:9:5\n\nStack trace:\n  at main.ryo:9:5\n  at main.ryo:11:15\n"

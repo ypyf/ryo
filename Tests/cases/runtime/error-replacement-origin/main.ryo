@@ -1,0 +1,21 @@
+type Fault error { original(); replacement(); }
+func original() { Fault.original(); }
+func fail() {
+    original() catch _ => Fault.replacement();
+}
+func main() { fail(); }
+
+// RUN: build
+// RUN: execute
+// EXIT: 1
+// STDERR-EXACT: "Unhandled error: Fault.replacement\n  at main.ryo:4:27\n\nStack trace:\n  at main.ryo:4:27\n  at main.ryo:6:15\n"
+
+// RUN: build --opt-level=3 --codegen-units=1
+// RUN: execute
+// EXIT: 1
+// STDERR-EXACT: "Unhandled error: Fault.replacement\n  at main.ryo:4:27\n\nStack trace:\n  at main.ryo:4:27\n  at main.ryo:6:15\n"
+
+// RUN: build --release
+// RUN: execute
+// EXIT: 1
+// STDERR-EXACT: "Unhandled error: Fault.replacement\n  at main.ryo:4:27\n\nStack trace:\n  at main.ryo:4:27\n  at main.ryo:6:15\n"

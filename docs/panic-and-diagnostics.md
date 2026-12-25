@@ -27,27 +27,76 @@ The compiler represents `panic()` as a MIR terminator with no normal successor.
 
 The generated process entry catches every error effect that escapes the root
 `main`, regardless of the error effect type. It writes
-`unhandled error: <Effect>.<operation>` to standard error, performs the normal
+`Unhandled error: <Effect>.<operation>` to standard error, performs the normal
 defer cleanup, and exits with status `1`. An error handled by a source `catch`
 does not reach this report.
 
-Debug builds also record the source locations visited while the error moves
-through calls and print them after the heading `call stack:`. The locations are
-reported in propagation order. Release builds omit this source propagation
-trace. The trace is bounded by the private runtime ABI limits described in
-[Runtime](runtime.md#error-trace-abi).
-
 The report does not depend on the standard library `Failure` type. Any source
 error effect that escapes the entry boundary uses the same process-entry
-behavior.
+behavior. Its title is `Unhandled error: <Effect>.<operation>`.
 
-## 3. Runtime panic output
+## 3. Failure report layout
 
-When `ryo_rt_abort` handles a panic, it writes `runtime panic` to standard
-error and terminates the process. On macOS and Linux it also writes a native
-call stack using the platform backtrace facilities. Other targets write the
-panic heading without a native stack trace when those facilities are not
-available. A runtime panic is distinct from an unhandled source error effect.
+Errors and panics share one trace layout. The first line describes the failure.
+An available origin follows as `  at file:line:column`. The origin is the source
+operation that raised the error or invoked the built-in `panic()`, including a
+checked operation that panics. It is independent of the runtime call stack.
+The current `panic()` accepts no message and uses the title
+`Panic: execution aborted`.
+
+The runtime captures the active call stack when the failure occurs. Error
+snapshots survive unwinding and defer execution until a source catch handles
+the error or the process entry reports it. The stack is never reconstructed
+from error propagation sites. Repeated recursive activations remain distinct.
+A replacement error raised by a catch starts a new origin and stack.
+A nested error handled during deferred cleanup preserves the pending outer
+error's snapshot.
+
+The origin and stack have separate responsibilities and are never deduplicated.
+After the origin, the report prints a blank line and `Stack trace`, followed by
+the full captured chain. A location may appear both as the origin and as a stack
+frame. Repeated recursive activations also remain separate. Both error kinds
+use this rule. Empty sections are omitted when no stack can be captured.
+
+```text
+Unhandled error: IoError.failed
+  at std/io/file.ryo:50:9
+
+Stack trace:
+  at std/io/file.ryo:50:9
+  at app/main.ryo:18:5
+```
+
+Real runtime abort entry points remain visible in panic stacks.
+
+```text
+Panic: execution aborted
+  at app/main.ryo:18:5
+
+Stack trace:
+  at 0x00000001001d0c1c ryo_rt_abort_at + 16
+  at app/main.ryo:18:5
+```
+
+A stack frame with Ryo source metadata is printed as
+`  at file:line:column`. A frame without that metadata is printed as
+`  at 0xADDRESS symbol + offset` when the platform can resolve its symbol.
+The absolute instruction address is hexadecimal and padded to the target
+pointer width. The byte offset from the function entry is decimal. Standard
+library frames and real native frames are retained. Compiler-generated
+continuations and entry wrappers with no source-level activation are hidden,
+as are diagnostic capture and printing helpers. The generated call into the
+root `main` never adds its declaration as a caller frame. Real calls inside
+`main`, including recursive calls, retain their ordinary frames.
+
+Profiles with `debug = true` and `strip = "none"` maintain source records for
+active calls. Other profiles retain static origin information and use native
+symbols or instruction addresses for callers where supported. Default release
+execution has no source-stack maintenance overhead. Error stack capture runs
+only on the error path, and panic capture runs only when execution aborts.
+A panic terminates immediately without running source-level defers.
+Trace capacity and platform limitations are specified in
+[Runtime](runtime.md#error-trace-abi).
 
 ## 4. Diagnostic Records
 

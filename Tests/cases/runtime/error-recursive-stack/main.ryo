@@ -1,0 +1,21 @@
+type Fault error { failed(); }
+func recurse(depth: u32) {
+    if depth == 0 { Fault.failed(); }
+    recurse(depth - 1);
+}
+func main() { recurse(2); }
+
+// RUN: build
+// RUN: execute
+// EXIT: 1
+// STDERR-EXACT: "Unhandled error: Fault.failed\n  at main.ryo:3:21\n\nStack trace:\n  at main.ryo:3:21\n  at main.ryo:4:5\n  at main.ryo:4:5\n  at main.ryo:6:15\n"
+
+// RUN: build --opt-level=3 --codegen-units=1
+// RUN: execute
+// EXIT: 1
+// STDERR-EXACT: "Unhandled error: Fault.failed\n  at main.ryo:3:21\n\nStack trace:\n  at main.ryo:3:21\n  at main.ryo:4:5\n  at main.ryo:4:5\n  at main.ryo:6:15\n"
+
+// RUN: build --release
+// RUN: execute
+// EXIT: 1
+// STDERR-EXACT: "Unhandled error: Fault.failed\n  at main.ryo:3:21\n\nStack trace:\n  at main.ryo:3:21\n  at main.ryo:4:5\n  at main.ryo:4:5\n  at main.ryo:6:15\n"

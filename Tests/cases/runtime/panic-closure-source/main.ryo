@@ -1,0 +1,15 @@
+func invoke(f: func()) { f(); }
+func main() { invoke(() -> { panic(); }); }
+
+// RUN: build
+// RUN: execute
+// EXIT: failure
+// STDERR-REGEX: "\\APanic: execution aborted\n  at main\\.ryo:2:30\n(?:\nStack trace:\n  at 0x[0-9a-f]{16}(?: ryo_rt_abort_at \\+ [0-9]+)?\n  at main\\.ryo:2:30\n)?  at main\\.ryo:1:26\n  at main\\.ryo:2:15\n\\Z"
+// RUN: build --opt-level=3 --codegen-units=1
+// RUN: execute
+// EXIT: failure
+// STDERR-REGEX: "\\APanic: execution aborted\n  at main\\.ryo:2:30\n(?:\nStack trace:\n  at 0x[0-9a-f]{16}(?: ryo_rt_abort_at \\+ [0-9]+)?\n  at main\\.ryo:2:30\n)?  at main\\.ryo:1:26\n  at main\\.ryo:2:15\n\\Z"
+// RUN: build --release
+// RUN: execute
+// EXIT: failure
+// STDERR-REGEX: "\\APanic: execution aborted\n  at main\\.ryo:2:30\n"

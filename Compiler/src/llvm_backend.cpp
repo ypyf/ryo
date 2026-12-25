@@ -3,6 +3,7 @@
 
 #include <llvm/ADT/APFloat.h>
 #include <llvm/ADT/SmallVector.h>
+#include <llvm/BinaryFormat/Dwarf.h>
 #include <llvm/Bitcode/BitcodeReader.h>
 #include <llvm/Bitcode/BitcodeWriter.h>
 #include <llvm/IR/MDBuilder.h>
@@ -234,6 +235,20 @@ LlvmBackendResult LlvmBackend::lower()
 {
     if (target_machine_ == nullptr)
         return result_;
+    if (program_.debug_info) {
+        debug_builder_ = std::make_unique<DIBuilder>(module_);
+        module_.addModuleFlag(Module::Warning, "Debug Info Version", DEBUG_METADATA_VERSION);
+        if (module_.getTargetTriple().isOSWindows())
+            module_.addModuleFlag(Module::Warning, "CodeView", 1);
+        else
+            module_.addModuleFlag(Module::Warning, "Dwarf Version", 4);
+        const auto filename = program_.source_locations.empty()
+            ? "ryo"
+            : program_.source_locations.begin()->second.file;
+        auto *file = debug_builder_->createFile(filename, program_.source_directory);
+        debug_builder_->createCompileUnit(dwarf::DW_LANG_C, file, "Ryo", opt_level_ != OptLevel::O0,
+            "", 0, "", DICompileUnit::LineTablesOnly);
+    }
     initialize_effect_dispatch();
     declare_runtime();
     for (const auto &declaration : program_.declarations) {
@@ -266,6 +281,16 @@ LlvmBackendResult LlvmBackend::lower()
             lower_continuation(function);
     declare_global_initializer();
     declare_program_entry();
+    instrument_source_traces();
+    if (debug_builder_) {
+        for (auto &function : module_)
+            if (auto *scope = function.getSubprogram())
+                for (auto &block : function)
+                    for (auto &instruction : block)
+                        if (!instruction.getDebugLoc())
+                            instruction.setDebugLoc(DILocation::get(context_, 0, 0, scope));
+        debug_builder_->finalize();
+    }
     annotate_runtime_attributes();
 
     std::string verification;
@@ -1327,13 +1352,24 @@ void LlvmBackend::declare_runtime()
     panic_function->addFnAttr(Attribute::NoReturn);
     panic_function->addFnAttr(Attribute::NoUnwind);
     panic_function->addFnAttr(Attribute::Cold);
+    auto panic_at = module_.getOrInsertFunction("ryo_rt_abort_at",
+        FunctionType::get(Type::getVoidTy(context_), { ptr, Type::getInt64Ty(context_) }, false));
+    auto *panic_at_function = dyn_cast<Function>(panic_at.getCallee());
+    panic_at_function->addFnAttr(Attribute::NoReturn);
+    panic_at_function->addFnAttr(Attribute::NoUnwind);
+    panic_at_function->addFnAttr(Attribute::Cold);
+    for (const auto *name : { "ryo_rt_trace_enter", "ryo_rt_trace_leave" }) {
+        auto trace = module_.getOrInsertFunction(
+            name, FunctionType::get(Type::getVoidTy(context_), { ptr }, false));
+        dyn_cast<Function>(trace.getCallee())->addFnAttr(Attribute::NoUnwind);
+    }
     auto write = module_.getOrInsertFunction("ryo_rt_write",
         FunctionType::get(Type::getInt64Ty(context_),
             { IntegerType::get(context_, module_.getDataLayout().getPointerSizeInBits()), ptr,
                 Type::getInt64Ty(context_), PointerType::get(context_, 0) },
             false));
     dyn_cast<Function>(write.getCallee())->addFnAttr(Attribute::NoUnwind);
-    module_.getOrInsertFunction("ryo_rt_error_trace_push",
+    module_.getOrInsertFunction("ryo_rt_error_trace_start",
         FunctionType::get(Type::getVoidTy(context_), { ptr, Type::getInt64Ty(context_) }, false));
     module_.getOrInsertFunction("ryo_rt_error_trace_write_stderr",
         FunctionType::get(Type::getVoidTy(context_), { }, false));
@@ -1986,7 +2022,7 @@ Value *LlvmBackend::slot_address(SlotId id)
                         = BasicBlock::Create(context_, "array.index.panic", current_function_);
                     builder_.CreateCondBr(in_bounds, access, failure);
                     builder_.SetInsertPoint(failure);
-                    builder_.CreateCall(module_.getFunction("ryo_rt_abort"));
+                    emit_panic();
                     builder_.CreateUnreachable();
                     builder_.SetInsertPoint(access);
                 } else {
@@ -2031,7 +2067,7 @@ Value *LlvmBackend::slot_address(SlotId id)
                     = BasicBlock::Create(context_, "slice.index.panic", current_function_);
                 builder_.CreateCondBr(in_bounds, access, failure);
                 builder_.SetInsertPoint(failure);
-                builder_.CreateCall(module_.getFunction("ryo_rt_abort"));
+                emit_panic();
                 builder_.CreateUnreachable();
                 builder_.SetInsertPoint(access);
             } else {
@@ -2500,6 +2536,7 @@ Function *LlvmBackend::print_function(TypeId type, bool nested)
     auto *previous_position = print_position_;
     auto *previous_failed = print_failed_;
     current_function_ = function;
+    builder_.SetCurrentDebugLocation(DebugLoc());
     builder_.SetInsertPoint(BasicBlock::Create(context_, "entry", function));
     auto argument = function->arg_begin();
     auto *data = &*argument++;
@@ -2719,6 +2756,113 @@ Constant *LlvmBackend::source_metadata(const std::string &source)
     return found->second;
 }
 
+const std::string &LlvmBackend::source_location(SourceSpan span) const
+{
+    static const std::string empty;
+    const auto found = program_.source_locations.find({ span.file_index, span.begin_offset });
+    return found == program_.source_locations.end() ? empty : found->second.text;
+}
+
+AllocaInst *LlvmBackend::source_trace_frame(Function *function)
+{
+    auto [entry, inserted] = source_trace_frames_.try_emplace(function, nullptr);
+    if (inserted) {
+        auto *pointer = PointerType::getUnqual(context_);
+        IRBuilder<> builder(&function->getEntryBlock(), function->getEntryBlock().begin());
+        entry->second = builder.CreateAlloca(
+            StructType::get(pointer, pointer, pointer), nullptr, "source.trace.frame");
+    }
+    return entry->second;
+}
+
+void LlvmBackend::trace_source_location(SourceSpan span)
+{
+    builder_.SetCurrentDebugLocation(DebugLoc());
+    if (!program_.debug_info || current_mir_ == nullptr)
+        return;
+    switch (current_mir_->role) {
+    case FunctionRole::Entry:
+    case FunctionRole::EntryBody:
+    case FunctionRole::TestEntry:
+    case FunctionRole::TestBody:
+        return;
+    default:
+        break;
+    }
+    const auto &source = source_location(span);
+    if (source.empty())
+        return;
+    const auto &location = program_.source_locations.at({ span.file_index, span.begin_offset });
+    auto *function = builder_.GetInsertBlock()->getParent();
+    auto [file, inserted] = debug_files_.try_emplace(location.file, nullptr);
+    if (inserted)
+        file->second = debug_builder_->createFile(location.file, program_.source_directory);
+    auto *scope = function->getSubprogram();
+    if (scope == nullptr) {
+        auto flags = DISubprogram::SPFlagDefinition;
+        if (opt_level_ != OptLevel::O0)
+            flags |= DISubprogram::SPFlagOptimized;
+        scope = debug_builder_->createFunction(file->second, current_mir_->name,
+            function->getName(), file->second, location.line,
+            debug_builder_->createSubroutineType(debug_builder_->getOrCreateTypeArray({ })),
+            location.line, DINode::FlagZero, flags);
+        function->setSubprogram(scope);
+    }
+    DILocalScope *source_scope = scope;
+    if (scope->getFile() != file->second)
+        source_scope = debug_builder_->createLexicalBlockFile(scope, file->second);
+    builder_.SetCurrentDebugLocation(
+        DILocation::get(context_, location.line, location.column, source_scope));
+    auto *frame = source_trace_frame(builder_.GetInsertBlock()->getParent());
+    builder_.CreateStore(
+        source_metadata(source), builder_.CreateStructGEP(frame->getAllocatedType(), frame, 1));
+}
+
+void LlvmBackend::instrument_source_traces()
+{
+    if (!program_.debug_info)
+        return;
+    auto *pointer = PointerType::getUnqual(context_);
+    for (auto &function : module_) {
+        if (function.isDeclaration())
+            continue;
+        auto *frame = source_trace_frame(&function);
+        auto position = function.getEntryBlock().begin();
+        while (position != function.getEntryBlock().end() && isa<AllocaInst>(*position))
+            ++position;
+        IRBuilder<> builder(&function.getEntryBlock(), position);
+        builder.CreateStore(ConstantPointerNull::get(pointer),
+            builder.CreateStructGEP(frame->getAllocatedType(), frame, 1));
+        Value *address = ConstantPointerNull::get(pointer);
+        if (!module_.getTargetTriple().isOSWindows()) {
+            function.addFnAttr("frame-pointer", "all");
+            function.setUWTableKind(UWTableKind::Default);
+            auto *frame_address
+                = Intrinsic::getOrInsertDeclaration(&module_, Intrinsic::frameaddress, { pointer });
+            address = builder.CreateCall(frame_address, { builder.getInt32(0) });
+        }
+        builder.CreateStore(address, builder.CreateStructGEP(frame->getAllocatedType(), frame, 2));
+        builder.CreateCall(module_.getFunction("ryo_rt_trace_enter"), { frame });
+        for (auto &block : function)
+            if (auto *returned = dyn_cast<ReturnInst>(block.getTerminator())) {
+                IRBuilder<> exit(returned);
+                exit.CreateCall(module_.getFunction("ryo_rt_trace_leave"), { frame });
+            }
+    }
+}
+
+void LlvmBackend::emit_panic()
+{
+    const auto &source = source_location(current_source_span_);
+    if (source.empty()) {
+        builder_.CreateCall(module_.getFunction("ryo_rt_abort"));
+    } else {
+        auto *location = builder_.CreateGlobalString(source, "panic.source.location");
+        builder_.CreateCall(
+            module_.getFunction("ryo_rt_abort_at"), { location, builder_.getInt64(source.size()) });
+    }
+}
+
 void LlvmBackend::begin_diagnostic_output()
 {
     print_buffer_
@@ -2746,6 +2890,8 @@ void LlvmBackend::finish_diagnostic_output()
 
 void LlvmBackend::lower_instruction(const MirInstruction &instruction)
 {
+    current_source_span_ = instruction.span;
+    trace_source_location(instruction.span);
     Value *result = nullptr;
     const auto operand = [&](std::size_t index) -> Value * {
         const auto id = instruction.operands[index];
@@ -2757,10 +2903,11 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
     case MirOpcode::CallerLocation:
         result = builder_.CreateLoad(diagnostic_metadata_type(), diagnostic_metadata(instruction));
         break;
-    case MirOpcode::ErrorTracePush: {
-        auto *data = builder_.CreateGlobalString(instruction.text, "error.trace.location");
-        builder_.CreateCall(module_.getFunction("ryo_rt_error_trace_push"),
-            { data, builder_.getInt64(instruction.text.size()) });
+    case MirOpcode::ErrorTraceStart: {
+        const auto &source = source_location(instruction.span);
+        auto *data = builder_.CreateGlobalString(source, "error.trace.location");
+        builder_.CreateCall(module_.getFunction("ryo_rt_error_trace_start"),
+            { data, builder_.getInt64(source.size()) });
         break;
     }
     case MirOpcode::ErrorTracePrint:
@@ -2953,7 +3100,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                     builder_.CreateICmpSLT(right, ConstantInt::get(right->getType(), 0)), failed,
                     ready);
                 builder_.SetInsertPoint(failed);
-                builder_.CreateCall(module_.getFunction("ryo_rt_abort"));
+                emit_panic();
                 builder_.CreateUnreachable();
                 builder_.SetInsertPoint(ready);
             }
@@ -2985,7 +3132,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             builder_.CreateCondBr(
                 builder_.CreateICmpEQ(right, ConstantInt::get(right->getType(), 0)), failed, ready);
             builder_.SetInsertPoint(failed);
-            builder_.CreateCall(module_.getFunction("ryo_rt_abort"));
+            emit_panic();
             builder_.CreateUnreachable();
             builder_.SetInsertPoint(ready);
             if (signed_integer) {
@@ -3163,7 +3310,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             auto *done = BasicBlock::Create(context_, "float.to.integer.done", current_function_);
             builder_.CreateCondBr(in_range, convert, failed);
             builder_.SetInsertPoint(failed);
-            builder_.CreateCall(module_.getFunction("ryo_rt_abort"));
+            emit_panic();
             builder_.CreateUnreachable();
             builder_.SetInsertPoint(convert);
             auto *converted = is_signed ? builder_.CreateFPToSI(truncated, target)
@@ -3204,7 +3351,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             auto *failure = BasicBlock::Create(context_, "range.invalid", current_function_);
             builder_.CreateCondBr(valid, access, failure);
             builder_.SetInsertPoint(failure);
-            builder_.CreateCall(module_.getFunction("ryo_rt_abort"));
+            emit_panic();
             builder_.CreateUnreachable();
             builder_.SetInsertPoint(access);
         } else {
@@ -3625,7 +3772,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                                       ConstantPointerNull::get(PointerType::getUnqual(context_))),
                 missing, invoke);
             builder_.SetInsertPoint(missing);
-            builder_.CreateCall(module_.getFunction("ryo_rt_abort"));
+            emit_panic();
             builder_.CreateUnreachable();
             builder_.SetInsertPoint(invoke);
             auto *entry_pointer = builder_.CreateInBoundsGEP(effect_dispatch_context_type_, context,
@@ -3714,7 +3861,7 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             };
             const auto point = current_points_.find(instruction.id);
             if (point == current_points_.end()) {
-                builder_.CreateCall(module_.getFunction("ryo_rt_abort"));
+                emit_panic();
                 builder_.CreateUnreachable();
                 builder_.SetInsertPoint(resume);
                 break;
@@ -4015,6 +4162,8 @@ BasicBlock *LlvmBackend::continuation_edge(const MirEdge &edge)
 
 void LlvmBackend::lower_terminator(const MirTerminator &terminator)
 {
+    current_source_span_ = terminator.span;
+    trace_source_location(terminator.span);
     switch (terminator.kind) {
     case MirTerminatorKind::Unwind: {
         auto *pointer = PointerType::getUnqual(context_);
@@ -4222,7 +4371,7 @@ void LlvmBackend::lower_terminator(const MirTerminator &terminator)
         break;
     case MirTerminatorKind::Panic:
     case MirTerminatorKind::Abort:
-        builder_.CreateCall(module_.getFunction("ryo_rt_abort"));
+        emit_panic();
         builder_.CreateUnreachable();
         break;
     case MirTerminatorKind::Unreachable:
@@ -4233,9 +4382,11 @@ void LlvmBackend::lower_terminator(const MirTerminator &terminator)
 
 void LlvmBackend::lower_function(const MirFunction &function)
 {
+    builder_.SetCurrentDebugLocation(DebugLoc());
     if (function.external_symbol.has_value())
         return;
     current_mir_ = &function;
+    current_source_span_ = { };
     current_function_ = functions_.at(function.id);
     const auto &abi = function_abis_.at(function.id);
     const auto hidden_offset = abi.has_sret ? 1U : 0U;
@@ -4437,8 +4588,10 @@ void LlvmBackend::lower_function(const MirFunction &function)
 
 void LlvmBackend::lower_continuation(const MirFunction &function)
 {
+    builder_.SetCurrentDebugLocation(DebugLoc());
     auto *callback = continuation_functions_.at(function.id);
     current_mir_ = &function;
+    current_source_span_ = { };
     current_function_ = callback;
     current_sret_ = nullptr;
     lowering_continuation_ = true;

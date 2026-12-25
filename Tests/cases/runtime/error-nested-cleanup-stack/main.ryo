@@ -1,0 +1,23 @@
+type Fault error { original(); cleanup(); }
+func nested_fail() { Fault.cleanup(); }
+func cleanup() { nested_fail() catch _ => (); }
+func fail() {
+    defer cleanup();
+    Fault.original();
+}
+func main() { fail(); }
+
+// RUN: build
+// RUN: execute
+// EXIT: 1
+// STDERR-EXACT: "Unhandled error: Fault.original\n  at main.ryo:6:5\n\nStack trace:\n  at main.ryo:6:5\n  at main.ryo:8:15\n"
+
+// RUN: build --opt-level=3 --codegen-units=1
+// RUN: execute
+// EXIT: 1
+// STDERR-EXACT: "Unhandled error: Fault.original\n  at main.ryo:6:5\n\nStack trace:\n  at main.ryo:6:5\n  at main.ryo:8:15\n"
+
+// RUN: build --release
+// RUN: execute
+// EXIT: 1
+// STDERR-EXACT: "Unhandled error: Fault.original\n  at main.ryo:6:5\n\nStack trace:\n  at main.ryo:6:5\n  at main.ryo:8:15\n"

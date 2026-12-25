@@ -1,0 +1,4 @@
+name = "error-recursive-stack"
+
+[profile.release]
+debug = true

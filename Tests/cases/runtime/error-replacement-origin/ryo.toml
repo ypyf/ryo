@@ -1,0 +1,4 @@
+name = "error-replacement-origin"
+
+[profile.release]
+debug = true

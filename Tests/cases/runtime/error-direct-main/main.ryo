@@ -1,0 +1,19 @@
+type Fault error { failed(); }
+func main() {
+    Fault.failed();
+}
+
+// RUN: build
+// RUN: execute
+// EXIT: 1
+// STDERR-EXACT: "Unhandled error: Fault.failed\n  at main.ryo:3:5\n\nStack trace:\n  at main.ryo:3:5\n"
+
+// RUN: build --opt-level=3 --codegen-units=1
+// RUN: execute
+// EXIT: 1
+// STDERR-EXACT: "Unhandled error: Fault.failed\n  at main.ryo:3:5\n\nStack trace:\n  at main.ryo:3:5\n"
+
+// RUN: build --release
+// RUN: execute
+// EXIT: 1
+// STDERR-EXACT: "Unhandled error: Fault.failed\n  at main.ryo:3:5\n\nStack trace:\n  at main.ryo:3:5\n"

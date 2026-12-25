@@ -14,7 +14,7 @@ if(APPLE)
             OUTPUT_NAME ryo_runtime
             ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/${directory}")
         target_compile_options(ryo_runtime_${profile} PRIVATE
-            -mmacosx-version-min=15.0 -O2 -fno-exceptions -fno-rtti)
+            -mmacosx-version-min=15.0 -O2 -fno-exceptions -fno-rtti -funwind-tables)
         add_dependencies(ryo_runtime ryo_runtime_${profile})
         install(TARGETS ryo_runtime_${profile} ARCHIVE DESTINATION "${directory}")
     endforeach()

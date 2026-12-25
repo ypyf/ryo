@@ -4,11 +4,17 @@ add_test(NAME RyoTestRunner COMMAND Python3::Interpreter
 if(UNIX)
     add_test(NAME RyoDriverTarget COMMAND Python3::Interpreter
         "${CMAKE_CURRENT_SOURCE_DIR}/test_driver_target.py" "$<TARGET_FILE:ryo>")
+    add_test(NAME RyoPanicTrace COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_panic_trace.py" "$<TARGET_FILE:ryo>")
+    add_test(NAME RyoErrorTraceStorage COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_error_trace_storage.py" "$<TARGET_FILE:ryo>")
+    add_test(NAME RyoBuildProfiles COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_build_profiles.py" "$<TARGET_FILE:ryo>")
 endif()
 
 add_executable(RyoInternalTest main.cpp internal_test.cpp runtime_test.cpp
     ../Runtime/ryo_runtime.cpp)
-target_link_libraries(RyoInternalTest PRIVATE project_options compiler::compiler)
+target_link_libraries(RyoInternalTest PRIVATE project_options compiler::compiler ${CMAKE_DL_LIBS})
 target_compile_definitions(RyoInternalTest PRIVATE
     RYO_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
     $<$<BOOL:${ENABLE_NO_EXCEPTIONS}>:DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS>)

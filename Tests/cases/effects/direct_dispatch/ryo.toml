@@ -1,0 +1,4 @@
+name = "direct-dispatch"
+
+[profile.dev]
+debug = false

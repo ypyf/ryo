@@ -1,0 +1,4 @@
+name = "continuation-frame-liveness"
+
+[profile.dev]
+debug = false

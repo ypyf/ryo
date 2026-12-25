@@ -5,11 +5,14 @@
 #include <array>
 #include <bit>
 #include <cerrno>
+#include <cinttypes>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <new>
 #include <optional>
 
 #if defined(_WIN32)
@@ -19,12 +22,13 @@
 #    include <windows.h>
 #elif defined(__APPLE__) || defined(__linux__)
 #    include <ctime>
-#    include <execinfo.h>
+#    include <dlfcn.h>
 #    include <fcntl.h>
 #    include <sys/mman.h>
 #    include <sys/stat.h>
 #    include <sys/types.h>
 #    include <unistd.h>
+#    include <unwind.h>
 #else
 #    error "Unsupported Ryo runtime platform"
 #endif
@@ -57,13 +61,164 @@ constexpr std::size_t small_slab_blocks = 1024;
 thread_local std::array<SmallFreeBlock *, small_bucket_count> small_free_lists { };
 thread_local std::array<bool, small_bucket_count> small_slab_initialized { };
 constexpr std::size_t error_trace_capacity = 64;
-constexpr std::size_t error_trace_location_capacity = 512;
 struct ErrorTraceEntry {
-    char text[error_trace_location_capacity] { };
-    std::size_t length = 0;
+    // Source descriptors are static. Native entries keep only the unwind PC.
+    const RyoRuntimeSourceLocation *source;
+    std::uintptr_t pc;
 };
-thread_local ErrorTraceEntry error_trace[error_trace_capacity] { };
-thread_local std::size_t error_trace_size = 0;
+struct ErrorTracePage;
+struct ErrorTrace {
+    RyoRuntimeSourceLocation origin;
+    ErrorTraceEntry stack[error_trace_capacity];
+    std::size_t size;
+    ErrorTrace *previous;
+    ErrorTracePage *page;
+};
+struct alignas(ErrorTrace) ErrorTracePage {
+    ErrorTracePage *previous;
+    std::size_t mapped_size;
+    std::size_t used;
+};
+thread_local ErrorTrace inline_error_traces[2] { };
+thread_local ErrorTrace *error_trace = nullptr;
+thread_local ErrorTracePage *error_trace_page = nullptr;
+thread_local RyoRuntimeTraceFrame *source_trace = nullptr;
+
+void write_trace_location(const void *bytes, std::uint64_t length)
+{
+    static constexpr char prefix[] = "  at ";
+    static constexpr char newline[] = "\n";
+    ryo_rt_write(2, prefix, sizeof(prefix) - 1, nullptr);
+    ryo_rt_write(2, bytes, length, nullptr);
+    ryo_rt_write(2, newline, sizeof(newline) - 1, nullptr);
+}
+
+void capture_trace_frame(ErrorTrace &snapshot, ErrorTraceEntry entry)
+{
+    if (snapshot.size < error_trace_capacity)
+        snapshot.stack[snapshot.size++] = entry;
+}
+
+#if defined(__APPLE__) || defined(__linux__)
+struct StackTrace {
+    ErrorTrace &snapshot;
+    void *boundary = nullptr;
+    std::size_t frames = 0;
+    bool started = false;
+    bool pending = false;
+    void *address = nullptr;
+    std::uintptr_t pc = 0;
+    bool include_boundary = true;
+};
+
+void write_native_frame(std::uintptr_t pc)
+{
+    Dl_info symbol { };
+    char text[512];
+    // Unwind PCs point after the call. Look up the preceding instruction so
+    // a call at the end of a function is not attributed to the next symbol.
+    const auto length = dladdr(reinterpret_cast<void *>(pc - 1), &symbol) && symbol.dli_sname
+        ? ::snprintf(text, sizeof(text), "0x%0*" PRIxPTR " %s + %" PRIuPTR,
+              static_cast<int>(sizeof(pc) * 2), pc, symbol.dli_sname,
+              pc - reinterpret_cast<std::uintptr_t>(symbol.dli_saddr))
+        : ::snprintf(text, sizeof(text), "0x%0*" PRIxPTR, static_cast<int>(sizeof(pc) * 2), pc);
+    if (length > 0)
+        write_trace_location(text,
+            static_cast<std::size_t>(length) < sizeof(text) ? static_cast<std::size_t>(length)
+                                                            : sizeof(text) - 1);
+}
+
+void capture_stack_frame(const StackTrace &trace, bool source_frame)
+{
+    bool registered = false;
+    if (source_frame)
+        for (auto *frame = source_trace; frame != nullptr; frame = frame->previous) {
+            if (frame->address != trace.address)
+                continue;
+            registered = true;
+            // Null locations hide compiler-generated glue. Inlined records can
+            // share one native frame and retain their logical source order.
+            if (frame->location != nullptr)
+                capture_trace_frame(trace.snapshot, { frame->location, 0 });
+        }
+    if (registered)
+        return;
+    capture_trace_frame(trace.snapshot, { nullptr, trace.pc });
+}
+
+_Unwind_Reason_Code visit_stack_frame(_Unwind_Context *context, void *data)
+{
+    auto &trace = *static_cast<StackTrace *>(data);
+    const auto pc = static_cast<std::uintptr_t>(_Unwind_GetIP(context));
+#    if defined(__aarch64__) || defined(__arm64__)
+    auto *address = reinterpret_cast<void *>(_Unwind_GetGR(context, 29));
+#    elif defined(__x86_64__)
+    auto *address = reinterpret_cast<void *>(_Unwind_GetGR(context, 6));
+#    endif
+    if (!trace.started) {
+        if (address == trace.boundary) {
+            trace.started = true;
+            if (trace.include_boundary)
+                capture_trace_frame(trace.snapshot, { nullptr, pc });
+        }
+        return _URC_NO_REASON;
+    }
+    // A native callee that omits its frame pointer inherits its caller's
+    // register. Delay matching until the next frame to avoid attributing that
+    // native call to the Ryo caller's source location.
+    if (trace.pending)
+        capture_stack_frame(trace, trace.address != address);
+    trace.pending = false;
+    if (pc == 0 || trace.frames++ >= 64)
+        return _URC_END_OF_STACK;
+    trace.address = address;
+    trace.pc = pc;
+    trace.pending = true;
+    return _URC_NO_REASON;
+}
+#endif
+
+void write_diagnostic_trace(const ErrorTrace &snapshot)
+{
+    if (snapshot.origin.length != 0)
+        write_trace_location(snapshot.origin.bytes, snapshot.origin.length);
+    if (snapshot.size != 0) {
+        const char *heading = snapshot.origin.length == 0 ? "Stack trace:\n" : "\nStack trace:\n";
+        ryo_rt_write(2, heading, ::strlen(heading), nullptr);
+        for (std::size_t index = 0; index < snapshot.size; ++index) {
+            const auto &entry = snapshot.stack[index];
+            if (entry.source != nullptr)
+                write_trace_location(entry.source->bytes, entry.source->length);
+#if defined(__APPLE__) || defined(__linux__)
+            else
+                write_native_frame(entry.pc);
+#endif
+        }
+    }
+}
+
+[[noreturn]] void abort_with_diagnostics(const char *source, std::uint64_t length, void *boundary)
+{
+    static constexpr char message[] = "Panic: execution aborted\n";
+    ryo_rt_write(2, message, sizeof(message) - 1, nullptr);
+    // Panic cannot return, so it can reuse the first inline snapshot.
+    auto &snapshot = inline_error_traces[0];
+    snapshot.size = 0;
+    snapshot.origin = { source, length };
+#if defined(__APPLE__) || defined(__linux__)
+    StackTrace trace { .snapshot = snapshot, .boundary = boundary };
+    _Unwind_Backtrace(visit_stack_frame, &trace);
+    if (trace.pending)
+        capture_stack_frame(trace, true);
+#else
+    (void)boundary;
+    for (auto *frame = source_trace; frame != nullptr; frame = frame->previous)
+        if (frame->location != nullptr)
+            capture_trace_frame(snapshot, { frame->location, 0 });
+#endif
+    write_diagnostic_trace(snapshot);
+    ::abort();
+}
 
 std::size_t os_page_size()
 {
@@ -103,6 +258,51 @@ std::size_t page_round_up(std::uint64_t size)
     if (size > std::numeric_limits<std::size_t>::max() - page + 1)
         allocation_failure();
     return (static_cast<std::size_t>(size) + page - 1) / page * page;
+}
+
+ErrorTrace *push_error_trace(const void *bytes, std::uint64_t length)
+{
+    ErrorTrace *snapshot;
+    ErrorTracePage *page = nullptr;
+    if (error_trace == nullptr) {
+        snapshot = &inline_error_traces[0];
+    } else if (error_trace == &inline_error_traces[0]) {
+        snapshot = &inline_error_traces[1];
+    } else {
+        // Page slots and pending snapshots are both managed in LIFO order.
+        page = error_trace_page;
+        if (page == nullptr
+            || page->used == (page->mapped_size - sizeof(ErrorTracePage)) / sizeof(ErrorTrace)) {
+            const auto size = page_round_up(sizeof(ErrorTracePage) + sizeof(ErrorTrace));
+            auto *memory = os_reserve(size);
+            if (memory == nullptr)
+                allocation_failure();
+            page = ::new (memory) ErrorTracePage { error_trace_page, size, 0 };
+            error_trace_page = page;
+        }
+        auto *memory
+            = reinterpret_cast<unsigned char *>(page + 1) + page->used * sizeof(ErrorTrace);
+        snapshot = ::new (memory) ErrorTrace;
+        ++page->used;
+    }
+    snapshot->origin = { static_cast<const char *>(bytes), length };
+    snapshot->size = 0;
+    snapshot->previous = error_trace;
+    snapshot->page = page;
+    error_trace = snapshot;
+    return snapshot;
+}
+
+void pop_error_trace()
+{
+    if (error_trace == nullptr)
+        return;
+    auto *page = error_trace->page;
+    error_trace = error_trace->previous;
+    if (page != nullptr && --page->used == 0) {
+        error_trace_page = page->previous;
+        os_release(page, page->mapped_size);
+    }
 }
 
 std::size_t small_bucket(std::uint64_t size)
@@ -1076,22 +1276,33 @@ extern "C" void ryo_rt_memset_zero(void *destination, std::uint64_t byte_count)
     std::memset(destination, 0, static_cast<std::size_t>(byte_count));
 }
 
+extern "C" void ryo_rt_trace_enter(RyoRuntimeTraceFrame *frame)
+{
+    frame->previous = source_trace;
+    source_trace = frame;
+}
+
+extern "C" void ryo_rt_trace_leave(const RyoRuntimeTraceFrame *frame)
+{
+    source_trace = frame->previous;
+}
+
 extern "C" [[noreturn]] void ryo_rt_abort(void)
 {
 #if defined(__APPLE__) || defined(__linux__)
-    constexpr int maximum_frames = 64;
-    void *frames[maximum_frames];
-    const auto count = backtrace(frames, maximum_frames);
-    static constexpr char message[] = "runtime panic\ncall stack:\n";
-    std::int32_t error = 0;
-    ryo_rt_write(2, message, sizeof(message) - 1, &error);
-    backtrace_symbols_fd(frames, count, 2);
+    abort_with_diagnostics(nullptr, 0, __builtin_frame_address(0));
 #else
-    static constexpr char message[] = "runtime panic\n";
-    std::int32_t error = 0;
-    ryo_rt_write(2, message, sizeof(message) - 1, &error);
+    abort_with_diagnostics(nullptr, 0, nullptr);
 #endif
-    std::abort();
+}
+
+extern "C" [[noreturn]] void ryo_rt_abort_at(const void *source, std::uint64_t length)
+{
+#if defined(__APPLE__) || defined(__linux__)
+    abort_with_diagnostics(static_cast<const char *>(source), length, __builtin_frame_address(0));
+#else
+    abort_with_diagnostics(static_cast<const char *>(source), length, nullptr);
+#endif
 }
 
 extern "C" unsigned __int128 ryo_rt_f128_add(unsigned __int128 left, unsigned __int128 right)
@@ -1193,36 +1404,31 @@ extern "C" std::int64_t ryo_rt_unix_nanos()
     return *value;
 }
 
-extern "C" void ryo_rt_error_trace_push(const void *bytes, std::uint64_t length)
+extern "C" void ryo_rt_error_trace_start(const void *bytes, std::uint64_t length)
 {
-    if (error_trace_size >= error_trace_capacity)
-        return;
-    const auto entry_length = length < error_trace_location_capacity
-        ? static_cast<std::size_t>(length)
-        : error_trace_location_capacity;
-    if (error_trace_size != 0 && error_trace[error_trace_size - 1].length == entry_length
-        && ::memcmp(error_trace[error_trace_size - 1].text, bytes, entry_length) == 0)
-        return;
-    auto &entry = error_trace[error_trace_size++];
-    entry.length = entry_length;
-    ::memcpy(entry.text, bytes, entry.length);
+    auto *snapshot = push_error_trace(bytes, length);
+#if defined(__APPLE__) || defined(__linux__)
+    StackTrace trace {
+        .snapshot = *snapshot, .boundary = __builtin_frame_address(0), .include_boundary = false
+    };
+    _Unwind_Backtrace(visit_stack_frame, &trace);
+    if (trace.pending)
+        capture_stack_frame(trace, true);
+#else
+    for (auto *frame = source_trace; frame != nullptr; frame = frame->previous)
+        if (frame->location != nullptr)
+            capture_trace_frame(*snapshot, { frame->location, 0 });
+#endif
 }
 
 extern "C" void ryo_rt_error_trace_write_stderr(void)
 {
-    static constexpr char prefix[] = "  at ";
-    static constexpr char newline[] = "\n";
-    for (std::size_t index = 0; index < error_trace_size; ++index) {
-        const auto &location = error_trace[index];
-        std::int32_t error = 0;
-        ryo_rt_write(2, prefix, sizeof(prefix) - 1, &error);
-        ryo_rt_write(2, location.text, location.length, &error);
-        ryo_rt_write(2, newline, sizeof(newline) - 1, &error);
-    }
-    error_trace_size = 0;
+    if (error_trace != nullptr)
+        write_diagnostic_trace(*error_trace);
+    ryo_rt_error_trace_clear();
 }
 
-extern "C" void ryo_rt_error_trace_clear(void) { error_trace_size = 0; }
+extern "C" void ryo_rt_error_trace_clear(void) { pop_error_trace(); }
 
 extern "C" std::intptr_t ryo_rt_open(const char *path, std::uint32_t mode, std::int32_t *error)
 {

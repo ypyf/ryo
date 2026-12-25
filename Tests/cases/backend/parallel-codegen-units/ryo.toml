@@ -1,6 +1,6 @@
 name = "parallel-codegen-units"
 
-[profile.debug]
+[profile.dev]
 opt-level = 0
 codegen-units = 2
 
