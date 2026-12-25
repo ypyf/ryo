@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <format>
 #include <fstream>
 #include <map>
@@ -90,6 +91,11 @@ struct NativeDependency {
 };
 
 struct ProjectMetadata {
+    struct BuildProfile {
+        std::optional<OptLevel> opt_level;
+        std::optional<unsigned> codegen_units;
+        std::unordered_set<std::string> fields;
+    } debug_profile, release_profile, test_profile;
     std::string name;
     std::optional<std::string> version;
     std::vector<NativeDependency> native_dependencies;
@@ -173,8 +179,10 @@ struct ProjectMetadata {
     bool name_seen = false;
     bool version_seen = false;
     std::optional<std::size_t> active_native;
+    ProjectMetadata::BuildProfile *active_profile = nullptr;
     bool root_table = true;
     std::unordered_set<std::string> native_names;
+    std::unordered_set<std::string> profile_tables;
     std::size_t offset = 0;
     while (offset <= contents.size()) {
         const auto end = contents.find('\n', offset);
@@ -184,8 +192,21 @@ struct ProjectMetadata {
             if (line.front() == '[' && line.back() == ']') {
                 const auto table = trim(line.substr(1, line.size() - 2));
                 active_native.reset();
+                active_profile = nullptr;
                 root_table = false;
-                if (table.starts_with("native.")) {
+                if (table == "profile.debug" || table == "profile.release"
+                    || table == "profile.test") {
+                    if (!profile_tables.emplace(table).second) {
+                        message = "duplicate build profile table `" + std::string(table) + "`";
+                        return std::nullopt;
+                    }
+                    if (table == "profile.debug")
+                        active_profile = &metadata.debug_profile;
+                    else if (table == "profile.release")
+                        active_profile = &metadata.release_profile;
+                    else
+                        active_profile = &metadata.test_profile;
+                } else if (table.starts_with("native.")) {
                     const auto name = table.substr(7);
                     if (name.empty() || name.find('.') != std::string_view::npos
                         || !std::ranges::all_of(name, [](unsigned char character) {
@@ -253,6 +274,42 @@ struct ProjectMetadata {
                             dependency.libraries = *array;
                         else if (key == "frameworks")
                             dependency.frameworks = *array;
+                    } else if (active_profile) {
+                        if (key != "opt-level" && key != "codegen-units") {
+                            message = "unsupported field `" + std::string(key)
+                                + "` in build profile in ryo.toml; supported fields are "
+                                  "`opt-level` "
+                                  "and `codegen-units`";
+                            return std::nullopt;
+                        }
+                        if (!active_profile->fields.emplace(key).second) {
+                            message = "duplicate `" + std::string(key)
+                                + "` field in build profile in ryo.toml";
+                            return std::nullopt;
+                        }
+                        unsigned parsed_value = 0;
+                        const auto parsed = std::from_chars(
+                            value.data(), value.data() + value.size(), parsed_value);
+                        if (parsed.ec != std::errc { }
+                            || parsed.ptr != value.data() + value.size()) {
+                            message = "`" + std::string(key)
+                                + "` in a build profile must be an integer";
+                            return std::nullopt;
+                        }
+                        if (key == "opt-level") {
+                            if (parsed_value > 3) {
+                                message = "`opt-level` in a build profile must be between 0 and 3";
+                                return std::nullopt;
+                            }
+                            active_profile->opt_level = static_cast<OptLevel>(parsed_value);
+                        } else {
+                            if (parsed_value == 0 || parsed_value > 256) {
+                                message = "`codegen-units` in a build profile must be between 1 "
+                                          "and 256";
+                                return std::nullopt;
+                            }
+                            active_profile->codegen_units = parsed_value;
+                        }
                     } else if (root_table && (key == "name" || key == "version")) {
                         const bool is_name = key == "name";
                         auto &seen = is_name ? name_seen : version_seen;
@@ -514,8 +571,9 @@ struct ProjectMetadata {
 }
 
 #ifdef __APPLE__
-[[nodiscard]] std::optional<std::string> link_macos(const llvm::Triple &target, const path &object,
-    const path &runtime, const path &output, const path &directory)
+[[nodiscard]] std::optional<std::string> link_macos(const llvm::Triple &target,
+    const std::vector<path> &objects, const path &runtime, const path &output,
+    const path &directory)
 {
     const auto diagnostic_file = directory / "link.stderr";
     std::string sdk;
@@ -533,12 +591,14 @@ struct ProjectMetadata {
     target.getMacOSXVersion(minimum);
     if (minimum < llvm::VersionTuple(15, 0))
         minimum = llvm::VersionTuple(15, 0);
-    return run_tool("/usr/bin/xcrun",
-        { "--sdk", "macosx", "ld", "-arch",
-            target.getArch() == llvm::Triple::aarch64 ? "arm64" : "x86_64", "-platform_version",
-            "macos", minimum.getAsString(), sdk_version, "-syslibroot", sdk, object.string(),
-            runtime.string(), "-lSystem", "-o", output.string() },
-        diagnostic_file, "macOS linker (requires Xcode or Command Line Tools)");
+    std::vector<std::string> arguments { "--sdk", "macosx", "ld", "-arch",
+        target.getArch() == llvm::Triple::aarch64 ? "arm64" : "x86_64", "-platform_version",
+        "macos", minimum.getAsString(), sdk_version, "-syslibroot", sdk };
+    for (const auto &object : objects)
+        arguments.push_back(object.string());
+    arguments.insert(arguments.end(), { runtime.string(), "-lSystem", "-o", output.string() });
+    return run_tool("/usr/bin/xcrun", std::move(arguments), diagnostic_file,
+        "macOS linker (requires Xcode or Command Line Tools)");
 }
 #endif
 
@@ -661,6 +721,17 @@ CompileResult Driver::compile(const CompileOptions &options)
         }
         project_metadata = std::move(*parsed_metadata);
     }
+    const auto use_test_profile = options.test_mode && !options.build_mode_explicit
+        && options.build_mode == BuildMode::Debug;
+    const auto &selected_profile = use_test_profile ? project_metadata.test_profile
+        : options.build_mode == BuildMode::Debug    ? project_metadata.debug_profile
+                                                    : project_metadata.release_profile;
+    auto effective_opt_level = options.opt_level;
+    auto effective_codegen_units = options.codegen_units;
+    if (!options.opt_level_explicit && selected_profile.opt_level)
+        effective_opt_level = *selected_profile.opt_level;
+    if (!options.codegen_units_explicit && selected_profile.codegen_units)
+        effective_codegen_units = *selected_profile.codegen_units;
     ModuleBindings module_bindings;
     std::map<std::string, path> module_directories { { "", root } };
     std::map<std::string, std::vector<std::string>> module_edges;
@@ -1088,7 +1159,9 @@ CompileResult Driver::compile(const CompileOptions &options)
 
     emit_stage(MirDumpStage::Verified);
 
-    auto backend = LlvmBackend { mir, triple, options.opt_level, options.check_unsafe };
+    auto backend = LlvmBackend { mir, triple, effective_opt_level, options.check_unsafe,
+        options.emit == EmitKind::LlvmIr, effective_codegen_units,
+        options.emit == EmitKind::Object };
     const auto llvm = backend.lower();
     for (const auto &diagnostic : llvm.diagnostics) {
         result.diagnostics.push_back(attach_source(diagnostic, root, nullptr));
@@ -1125,7 +1198,7 @@ CompileResult Driver::compile(const CompileOptions &options)
         return result;
     }
     const auto target_directory = mode_directory / target_directory_name(triple)
-        / ("O" + std::to_string(static_cast<int>(options.opt_level)));
+        / ("O" + std::to_string(static_cast<int>(effective_opt_level)));
     if (!std::filesystem::create_directories(target_directory, ec) && ec) {
         result.diagnostics.push_back(
             error("cannot create target directory: " + ec.message(), target_directory));
@@ -1180,7 +1253,9 @@ CompileResult Driver::compile(const CompileOptions &options)
             return result;
         }
     }
-    if (const auto diagnostic = backend.emit_object(object_path); diagnostic.has_value()) {
+    std::vector<path> object_paths;
+    if (const auto diagnostic = backend.emit_objects(object_path, object_paths);
+        diagnostic.has_value()) {
         result.diagnostics.push_back(error(*diagnostic, object_path));
         return result;
     }
@@ -1199,7 +1274,7 @@ CompileResult Driver::compile(const CompileOptions &options)
                 "-x",
                 "c++",
                 "-std=c++23",
-                "-O" + std::to_string(static_cast<int>(options.opt_level)),
+                "-O" + std::to_string(static_cast<int>(effective_opt_level)),
                 "-fno-exceptions",
                 "-fno-rtti",
                 "-c",
@@ -1224,12 +1299,9 @@ CompileResult Driver::compile(const CompileOptions &options)
         return result;
     }
     auto link_command = target_arguments;
-    link_command.insert(link_command.end(),
-        {
-            object_path.string(),
-            "-o",
-            output.string(),
-        });
+    for (const auto &object : object_paths)
+        link_command.push_back(object.string());
+    link_command.insert(link_command.end(), { "-o", output.string() });
     std::vector<path> configured_sources;
     std::vector<path> configured_objects;
     std::vector<path> configured_library_files;
@@ -1287,7 +1359,7 @@ CompileResult Driver::compile(const CompileOptions &options)
         && configured_link_args.empty() && configured_libraries.empty()
         && configured_frameworks.empty()) {
         if (const auto diagnostic
-            = link_macos(c_target, object_path, *runtime, output, target_directory)) {
+            = link_macos(c_target, object_paths, *runtime, output, target_directory)) {
             result.diagnostics.push_back(error(*diagnostic, output));
             return result;
         }
@@ -1301,7 +1373,7 @@ CompileResult Driver::compile(const CompileOptions &options)
         const auto object = target_directory / ("native-" + std::to_string(index) + ".o");
         auto command = target_arguments;
         command.insert(command.end(),
-            { "-x", "c", "-std=c11", "-O" + std::to_string(static_cast<int>(options.opt_level)),
+            { "-x", "c", "-std=c11", "-O" + std::to_string(static_cast<int>(effective_opt_level)),
                 "-c", source.string(), "-o", object.string() });
         for (const auto &directory : configured_include_directories)
             command.push_back("-I" + directory.string());

@@ -14,10 +14,24 @@ Xcode or Command Line Tools with a macOS SDK remain platform prerequisites.
 C source inputs and custom native configurations require an external Clang
 toolchain. The LLVM backend remains responsible only for target code generation.
 
+Each parallel codegen unit owns an independent LLVM context, module, and target
+machine. The optimizer and object emitter reuse those objects. Bitcode transfers
+partitions out of the original shared context before parallel optimization.
+Optimized units keep the complete LLVM pipeline for the selected optimization
+level. Explicit mem2reg promotion runs only at O0 because optimized pipelines
+already perform SROA and promotion.
+
 Linux and Windows target emission is available, but bundled runtime publication
 and native executable conformance remain future work. Their host builds retain
 the existing external toolchain workflow. Cross-target object or IR emission
 does not establish native executable support.
+
+When the selected target architecture and operating system match the running
+host, LLVM uses the detected host CPU for code generation. Targets for another
+architecture or operating system use LLVM's generic CPU model. Host-target
+artifacts may use instructions unavailable on older processors with the same
+architecture, so deployments that require a wider CPU baseline should select
+and validate an appropriate target configuration.
 
 ## Release validation
 

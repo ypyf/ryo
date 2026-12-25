@@ -1,0 +1,105 @@
+import "std/testing";
+
+type Mixed enum {
+    Empty,
+    Byte(u8),
+    Wide(u64),
+    Bytes([17]u8),
+    Ref(*i64),
+    Text([]const u8),
+    Real(f128)
+}
+
+type Nested struct { before: u8, value: Mixed, after: u8 }
+type Half enum { Number(u16), Bytes([3]u8) }
+type Word enum { Number(u32), Bytes([7]u8) }
+type Bytes enum { Flag(bool), Data([3]u8) }
+
+func relay[T](value: T) T { return value; }
+
+func inspect(value: Mixed) u64 {
+    switch value {
+    case Mixed.Empty: return 0;
+    case Mixed.Byte(number): return u64(number);
+    case Mixed.Wide(number): return number;
+    case Mixed.Bytes(bytes): return u64(bytes[0]) + u64(bytes[16]);
+    case Mixed.Ref(pointer): return u64(*pointer);
+    case Mixed.Text(text): return u64(text.len);
+    case Mixed.Real(number):
+        if number == 1.5 { return 15; }
+        return 0;
+    }
+}
+
+test "enum copies preserve active payloads and surrounding fields" {
+    testing.expect_eq(48, sizeof(Mixed));
+    testing.expect_eq(16, alignof(Mixed));
+    var number: i64 = 71;
+    var values = [_]Mixed{
+        Mixed.Byte(255), Mixed.Wide(18446744073709551600),
+        Mixed.Bytes([17]u8{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17}),
+        Mixed.Ref(&number), Mixed.Text("payload"), Mixed.Real(1.5), Mixed.Empty
+    };
+    expected := [_]u64{255, 18446744073709551600, 18, 71, 7, 15, 0};
+    var i: usize = 0;
+    while i < values.len {
+        var copy = relay(Nested{before: 31, value: relay(values[i]), after: 63});
+        testing.expect_eq(expected[i], inspect(copy.value));
+        copy.value = Mixed.Empty;
+        testing.expect_eq(0, inspect(copy.value));
+        testing.expect_eq(expected[i], inspect(values[i]));
+        testing.expect_eq(31, copy.before);
+        testing.expect_eq(63, copy.after);
+        i += 1;
+    }
+    number = 93;
+    testing.expect_eq(93, inspect(relay(values[3])));
+}
+
+test "enum copies retain partial final chunks at each alignment" {
+    testing.expect_eq(8, sizeof(Half));
+    testing.expect_eq(12, sizeof(Word));
+    testing.expect_eq(8, sizeof(Bytes));
+    half := relay(Half.Bytes([3]u8{1, 2, 255}));
+    switch half {
+    case Half.Bytes(bytes):
+        testing.expect_eq(1, bytes[0]);
+        testing.expect_eq(255, bytes[2]);
+    case Half.Number(_): testing.expect(false);
+    }
+    word := relay(Word.Bytes([7]u8{11, 12, 13, 14, 15, 16, 107}));
+    switch word {
+    case Word.Bytes(bytes):
+        testing.expect_eq(11, bytes[0]);
+        testing.expect_eq(107, bytes[6]);
+    case Word.Number(_): testing.expect(false);
+    }
+    bytes := relay(Bytes.Data([3]u8{3, 4, 129}));
+    switch bytes {
+    case Bytes.Data(data):
+        testing.expect_eq(3, data[0]);
+        testing.expect_eq(129, data[2]);
+    case Bytes.Flag(_): testing.expect(false);
+    }
+    if relay(Half.Number(65530)) case Half.Number(number) {
+        testing.expect_eq(65530, number);
+    } else {
+        testing.expect(false);
+    }
+    if relay(Word.Number(4294967290)) case Word.Number(number) {
+        testing.expect_eq(4294967290, number);
+    } else {
+        testing.expect(false);
+    }
+    if relay(Bytes.Flag(true)) case Bytes.Flag(flag) {
+        testing.expect(flag);
+    } else {
+        testing.expect(false);
+    }
+}
+
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3
+// RUN: test --opt-level=3 --codegen-units=1
+// RUN: test --emit=llvm-ir --opt-level=3 --target=x86_64-unknown-linux-gnu
+// RUN: test --emit=llvm-ir --opt-level=3 --target=x86_64-pc-windows-msvc

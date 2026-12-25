@@ -277,6 +277,12 @@ parameter, receiver, result, and generic signatures. The type checker owns
 effect inference and bounds. HIR stores the single `uses_bounds` row, and later
 lowering consumes that result without reinterpreting source syntax.
 
+Effect inference records dependencies when checking calls and function values.
+Subsequent iterations visit callees before callers and publish each checked row
+within the iteration. Recursive dependencies continue to a fixed point, and
+convergence compares against the rows at the start of the iteration. Dependency
+discovery uses resolved semantic targets and remains within type checking.
+
 Handlers and statically resolved operations are lowered to direct calls and
 explicit control flow. Pure calls and handlers that immediately resume carry
 no implicit effect context. A continuation is materialized only when non-tail

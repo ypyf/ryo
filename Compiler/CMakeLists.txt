@@ -1,9 +1,11 @@
 find_package(LLVM CONFIG REQUIRED)
+find_package(Threads REQUIRED)
 find_library(GMP_LIBRARY NAMES gmp REQUIRED)
 find_library(GMPXX_LIBRARY NAMES gmpxx REQUIRED)
 find_path(GMP_INCLUDE_DIR gmpxx.h REQUIRED)
 
-llvm_map_components_to_libnames(RYO_LLVM_LIBS Core Support Target MC AArch64 X86)
+llvm_map_components_to_libnames(RYO_LLVM_LIBS
+    BitReader BitWriter Core Linker Support Target TransformUtils MC AArch64 X86)
 
 add_library(compiler
     STATIC
@@ -40,6 +42,7 @@ add_library(compiler
 target_link_libraries(compiler
     PUBLIC
         project_options
+        Threads::Threads
         ${GMPXX_LIBRARY}
         ${GMP_LIBRARY}
         ${RYO_LLVM_LIBS}

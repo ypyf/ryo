@@ -3192,7 +3192,6 @@ private:
             const auto &checked = facts_->catch_scopes.at(&source);
             if (checked->bindings.empty())
                 return build_expression(*source.children.front(), expected_type);
-            const auto *outer_facts = facts_;
             for (const auto &binding : checked->bindings) {
                 const auto &dispatch = catch_dispatches_.at(binding.dispatch);
                 const auto &clause = *dispatch.clause;
@@ -3203,7 +3202,6 @@ private:
                 if (!clause.wildcard)
                     lowered.pattern.arguments = binding.operation_arguments;
                 scopes_.emplace_back();
-                facts_ = dispatch.body.get();
                 if (!clause.wildcard)
                     for (std::size_t index = 0; index < dispatch.parameter_types.size(); ++index) {
                         const auto &name = dispatch.parameter_names[index];
@@ -3229,7 +3227,6 @@ private:
                     lowered.body = block.id;
                     program_.expressions.push_back(std::move(block));
                 }
-                facts_ = outer_facts;
                 scopes_.pop_back();
                 typed.catch_clauses.push_back(std::move(lowered));
             }
@@ -4455,8 +4452,23 @@ static std::vector<TypeId> suspending_effects(const HIRTypeTable &types, const H
     return effects;
 }
 
+static bool has_suspending_effects(const HIRTypeTable &types, const std::vector<TypeId> &effects)
+{
+    // A function can still need a continuation for effects handled inside it.
+    // Callers need one only when the callee's public row can escape outward.
+    return std::ranges::any_of(effects, [&](TypeId effect) {
+        return effect < types.records.size()
+            && types.records[types.resolve_alias(effect)].effect_kind
+            == HIRType::EffectKind::Ordinary;
+    });
+}
+
 void analyze_mir_continuations(MirProgram &program)
 {
+    std::unordered_map<FunctionId, const MirFunction *> functions;
+    functions.reserve(program.functions.size());
+    for (const auto &function : program.functions)
+        functions.emplace(function.id, &function);
     std::unordered_map<FunctionId, std::unordered_map<NodeId, std::vector<TypeId>>>
         indirect_effects;
     for (const auto &function : program.functions) {
@@ -4497,8 +4509,12 @@ void analyze_mir_continuations(MirProgram &program)
             for (const auto &block : function.blocks)
                 for (const auto &instruction : block.instructions)
                     if (instruction.opcode == MirOpcode::Call && instruction.callee.has_value()
-                        && suspending_functions.contains(*instruction.callee))
-                        functions_changed |= suspending_functions.insert(function.id).second;
+                        && suspending_functions.contains(*instruction.callee)) {
+                        const auto callee = functions.find(*instruction.callee);
+                        if (callee != functions.end()
+                            && has_suspending_effects(program.types, callee->second->effect_bounds))
+                            functions_changed |= suspending_functions.insert(function.id).second;
+                    }
         }
     }
     for (auto &function : program.functions) {
@@ -4549,8 +4565,12 @@ void analyze_mir_continuations(MirProgram &program)
                 || (instruction.opcode == MirOpcode::HandleEnd
                     && suspending_functions.contains(function.id)))
                 return true;
-            return instruction.opcode == MirOpcode::Call && instruction.callee.has_value()
-                && suspending_functions.contains(*instruction.callee);
+            if (instruction.opcode != MirOpcode::Call || !instruction.callee.has_value()
+                || !suspending_functions.contains(*instruction.callee))
+                return false;
+            const auto callee = functions.find(*instruction.callee);
+            return callee != functions.end()
+                && has_suspending_effects(program.types, callee->second->effect_bounds);
         };
         BlockId next_block = 0;
         EdgeId next_edge = 0;
@@ -4767,7 +4787,7 @@ void analyze_mir_continuations(MirProgram &program)
                     const auto definition = definitions.find(value);
                     if (definition == definitions.end())
                         continue;
-                    if (!flow.dominators.at(block.id).contains(definition->second.first))
+                    if (!flow.dominates(definition->second.first, block.id))
                         continue;
                     if (definition->second.first == block.id
                         && definition->second.second != std::numeric_limits<std::size_t>::max()
@@ -6310,35 +6330,43 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
             }
         }
 
+        // Data-flow analysis requires the structural identities checked above.
+        if (!result.valid())
+            return result;
         const MirControlFlow flow(function);
         const auto &reachable = flow.reachable;
         // Compiler-created temporaries must be initialized before their addresses
         // are exposed. Source locals may be read while uninitialized in default
         // mode; that is source-level undefined behavior, not a MIR structural error.
-        std::unordered_set<SlotId> owned_roots;
+        // Slot IDs are dense after structural verification. Word-sized sets
+        // avoid allocating a hash entry for every slot in every CFG block.
+        using SlotSet = std::vector<std::uint64_t>;
+        const auto words = (function.slots.size() + 63) / 64;
+        const auto contains = [](const SlotSet &state, SlotId id) {
+            return (state[id / 64] & (std::uint64_t { 1 } << (id % 64))) != 0;
+        };
+        const auto insert
+            = [](SlotSet &state, SlotId id) { state[id / 64] |= std::uint64_t { 1 } << (id % 64); };
+        SlotSet owned_roots(words);
         for (const auto &slot : function.slots)
             if (slot.root_kind != LocationRootKind::Indirect
                 && slot.root_kind != LocationRootKind::Global && slot.projections.empty())
-                owned_roots.insert(slot.id);
-        std::unordered_map<BlockId, std::unordered_set<SlotId>> initialized_in;
-        std::unordered_map<BlockId, std::unordered_set<SlotId>> initialized_out;
-        const std::unordered_set<SlotId> initialized_parameters(
-            function.parameter_slots.begin(), function.parameter_slots.end());
-        for (const auto &block : function.blocks) {
-            initialized_in[block.id] = block.id == 0 ? initialized_parameters : owned_roots;
-            initialized_out[block.id] = owned_roots;
-        }
-        const auto add_writes = [&](const MirBlock &block, std::unordered_set<SlotId> state) {
-            for (const auto &instruction : block.instructions)
-                if (instruction.destination.has_value()
-                    && owned_roots.contains(*instruction.destination))
-                    state.insert(*instruction.destination);
-            return state;
-        };
+                insert(owned_roots, slot.id);
+        SlotSet initialized_parameters(words);
+        for (const auto slot : function.parameter_slots)
+            insert(initialized_parameters, slot);
+        std::vector<SlotSet> initialized_in(function.blocks.size(), owned_roots);
+        std::vector<SlotSet> initialized_out(function.blocks.size(), owned_roots);
+        std::vector<SlotSet> writes(function.blocks.size(), SlotSet(words));
+        for (std::size_t index = 0; index < function.blocks.size(); ++index)
+            for (const auto &instruction : function.blocks[index].instructions)
+                if (instruction.destination && contains(owned_roots, *instruction.destination))
+                    insert(writes[index], *instruction.destination);
         bool initialization_changed = true;
         while (initialization_changed) {
             initialization_changed = false;
-            for (const auto &block : function.blocks) {
+            for (std::size_t index = 0; index < function.blocks.size(); ++index) {
+                const auto &block = function.blocks[index];
                 if (!reachable.contains(block.id))
                     continue;
                 auto incoming = block.id == 0 ? initialized_parameters : owned_roots;
@@ -6346,30 +6374,34 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                     for (const auto predecessor : flow.predecessors.at(block.id)) {
                         if (!reachable.contains(predecessor))
                             continue;
-                        const auto &state = initialized_out[predecessor];
-                        std::erase_if(incoming, [&](SlotId id) { return !state.contains(id); });
+                        const auto &state = initialized_out[block_indices.at(predecessor)];
+                        for (std::size_t word = 0; word < words; ++word)
+                            incoming[word] &= state[word];
                     }
-                const auto outgoing = add_writes(block, incoming);
-                if (incoming != initialized_in[block.id] || outgoing != initialized_out[block.id]) {
-                    initialized_in[block.id] = std::move(incoming);
-                    initialized_out[block.id] = outgoing;
+                auto outgoing = incoming;
+                for (std::size_t word = 0; word < words; ++word)
+                    outgoing[word] |= writes[index][word];
+                if (incoming != initialized_in[index] || outgoing != initialized_out[index]) {
+                    initialized_in[index] = std::move(incoming);
+                    initialized_out[index] = std::move(outgoing);
                     initialization_changed = true;
                 }
             }
         }
-        for (const auto &block : function.blocks) {
+        for (std::size_t index = 0; index < function.blocks.size(); ++index) {
+            const auto &block = function.blocks[index];
             if (!reachable.contains(block.id))
                 continue;
-            auto state = initialized_in[block.id];
+            auto state = initialized_in[index];
             for (const auto &instruction : block.instructions) {
                 const auto require_initialized = [&](SlotId id) {
                     const auto &slot = function.slots[id];
                     const auto *root = root_slot(slot);
-                    if (root == nullptr || !owned_roots.contains(root->id))
+                    if (root == nullptr || !contains(owned_roots, root->id))
                         return;
                     const bool needs_initialization = root->root_kind == LocationRootKind::Temporary
                         && instruction.opcode == MirOpcode::AddressOf;
-                    if (needs_initialization && !state.contains(root->id))
+                    if (needs_initialization && !contains(state, root->id))
                         diagnose(function.id, block.id, instruction.span,
                             "MIR reads storage before definite initialization");
                 };
@@ -6377,8 +6409,8 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                     require_initialized(slot);
                 if (instruction.destination.has_value()) {
                     require_initialized(*instruction.destination);
-                    if (owned_roots.contains(*instruction.destination))
-                        state.insert(*instruction.destination);
+                    if (contains(owned_roots, *instruction.destination))
+                        insert(state, *instruction.destination);
                 }
             }
         }
@@ -6397,8 +6429,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                         function.id, use_block, span, "MIR value is used before its definition");
             } else {
                 const auto index = block_indices.find(use_block);
-                if (index == block_indices.end()
-                    || !flow.dominators.at(use_block).contains(def_block)) {
+                if (index == block_indices.end() || !flow.dominates(def_block, use_block)) {
                     diagnose(function.id, use_block, span,
                         "MIR value definition does not dominate its use");
                 }
@@ -6570,7 +6601,8 @@ MirVerificationResult verify_mir_analysis(
                     } else if (instruction.opcode == MirOpcode::Call
                         && instruction.callee.has_value()) {
                         const auto callee = functions.find(*instruction.callee);
-                        if (callee != functions.end() && callee->second->has_continuation)
+                        if (callee != functions.end() && callee->second->has_continuation
+                            && has_suspending_effects(program.types, callee->second->effect_bounds))
                             expected_suspensions.emplace(
                                 instruction.id, callee->second->effect_bounds);
                     }

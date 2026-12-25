@@ -312,8 +312,33 @@ private:
         SemanticMethod signature;
         std::optional<HIRInterfaceCall> interface_call;
     };
+    struct MethodCandidateKey {
+        TypeId target = 0;
+        std::optional<TypeId> interface;
+        ModuleId module = invalid_module;
+        std::string name;
+
+        friend bool operator==(const MethodCandidateKey &, const MethodCandidateKey &) = default;
+    };
+    struct MethodCandidateKeyHash {
+        std::size_t operator()(const MethodCandidateKey &key) const noexcept
+        {
+            std::size_t result = std::hash<TypeId> { }(key.target);
+            result ^= std::hash<ModuleId> { }(key.module) + 0x9e3779b9U + (result << 6U)
+                + (result >> 2U);
+            if (key.interface)
+                result ^= std::hash<TypeId> { }(*key.interface) + 0x9e3779b9U + (result << 6U)
+                    + (result >> 2U);
+            result ^= std::hash<std::string> { }(key.name) + 0x9e3779b9U + (result << 6U)
+                + (result >> 2U);
+            return result;
+        }
+    };
     std::vector<MethodSelection> method_candidates(const HIRType &input, std::string_view name,
         std::optional<HIRType> interface = std::nullopt) const;
+    mutable std::unordered_map<MethodCandidateKey, std::vector<MethodSelection>,
+        MethodCandidateKeyHash>
+        method_candidate_cache_;
     bool instance_visible(const InterfaceInstance &instance) const;
     std::optional<HIRType> check_method_call(const Expr &call, const Expr &selector,
         const MethodSelection &method, const std::vector<const Expr *> &arguments,
@@ -490,8 +515,10 @@ private:
     const VarRef *lookup_global(const Expr &expression) const;
     std::optional<HIRType> check_global(const VarRef &global);
     void check_globals();
-    [[nodiscard]] bool block_can_fall_through(const std::vector<StmtPtr> &statements);
-    [[nodiscard]] bool statement_can_fall_through(const Stmt &statement);
+    [[nodiscard]] bool block_can_fall_through(
+        const std::vector<StmtPtr> &statements, const CheckedExpressions &facts) const;
+    [[nodiscard]] bool statement_can_fall_through(
+        const Stmt &statement, const CheckedExpressions &facts) const;
     void add_local(const std::string &name, const HIRType &type);
     void add_function_parameter(const Parameter &parameter, const FuncDecl &function);
     void add_poisoned_local(const std::string &name);
@@ -576,6 +603,7 @@ private:
     std::size_t function_instance(const FuncDecl &function, std::size_t arity);
     std::vector<GenericArgument> function_instance_arguments(
         const FuncDecl &function, const std::vector<GenericArgument> &arguments) const;
+    [[nodiscard]] static CheckedExpressions body_environment(const CheckedExpressions &outer);
     void check_function_instances(const CheckedExpressions &baseline);
     HIRType signature_type(const TypeExpr &syntax) const;
     HIRType signature_type(const ConstraintExpr &syntax) const;
@@ -622,6 +650,7 @@ private:
     std::unordered_map<const ImportDecl *, ModuleId> import_modules_;
     bool test_mode_ = false;
     SourceBindings symbols_;
+    std::vector<SymbolId> self_parameters_;
     mutable HIRTypeTable type_table_;
     // Core declarations are compiler-owned and are available without a module
     // import. They participate in ordinary type lookup just like source
@@ -669,6 +698,7 @@ private:
     SourceSpan active_span_;
     std::unordered_map<const FuncDecl *, EffectRequirements> direct_effects_;
     std::unordered_map<const FuncDecl *, EffectRequirements> inferred_effects_;
+    std::unordered_map<const FuncDecl *, std::vector<const FuncDecl *>> effect_dependencies_;
     std::unordered_map<const FuncDecl *, VariadicEffects> direct_variadic_effects_;
     std::unordered_map<const FuncDecl *, VariadicEffects> inferred_variadic_effects_;
     std::vector<HandlerSelection> handler_checks_;

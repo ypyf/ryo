@@ -47,9 +47,12 @@ struct LlvmBackendResult {
 class LlvmBackend {
 public:
     explicit LlvmBackend(const MirProgram &program, std::string requested_triple,
-        OptLevel opt_level, bool check_unsafe = false);
+        OptLevel opt_level, bool check_unsafe = false, bool retain_module_text = false,
+        unsigned codegen_units = 1, bool single_object = true);
     LlvmBackendResult lower();
     [[nodiscard]] std::optional<std::string> emit_object(const std::filesystem::path &path);
+    [[nodiscard]] std::optional<std::string> emit_objects(
+        const std::filesystem::path &path, std::vector<std::filesystem::path> &object_paths);
 
 private:
     enum class ABIKind { Direct, ByVal, SRet, Coerce, Indirect, Ignore };
@@ -256,6 +259,19 @@ private:
 
     OptLevel opt_level_ = OptLevel::O3;
     bool check_unsafe_ = false;
+    bool retain_module_text_ = false;
+    unsigned codegen_units_ = 1;
+    bool single_object_ = true;
+    std::string target_cpu_;
+    std::string target_features_;
+    struct CodegenUnit {
+        // Each worker owns its context. Destroy the module before its context.
+        std::unique_ptr<LLVMContext> context;
+        std::unique_ptr<TargetMachine> target;
+        std::unique_ptr<Module> module;
+    };
+    std::vector<CodegenUnit> optimized_codegen_units_;
+    std::unique_ptr<Module> optimized_module_;
 
     LlvmBackendResult result_;
 
@@ -317,6 +333,7 @@ private:
     Value *suspension_status_ = nullptr;
 
     bool lowering_continuation_ = false;
+    Value *continuation_initial_ = nullptr;
 
     std::unordered_map<FunctionId, Function *> continuation_functions_;
 

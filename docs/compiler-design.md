@@ -50,6 +50,14 @@ facts before HIR construction. Instance matching and overlap checks use local
 type graphs. Only fully matched arguments may escape a probe, with their type
 identities translated back to the caller’s graph.
 
+After declaration syntax binding, the checker indexes the bound `Self`
+parameter identities. Method checking uses that index with the shared type
+substitution implementation, which can replace several parameters with one
+type without allocating a binding entry for each parameter. Substitution
+results remain local to one operation so different owners and changing type
+definitions cannot reuse stale results. While scopes are still being bound,
+`Self` substitution reads the current scopes.
+
 ## Parsing and name resolution boundaries
 
 The parser may normalize only forms whose meaning follows from local grammar.
@@ -85,6 +93,15 @@ HIR keeps block expressions and catch clauses inside their enclosing function.
 A catch clause carries its checked error pattern, pattern bindings, and body.
 Type checking records each block's result, including `never`, independently
 of the catch expression's result. HIR lowering preserves that checked type.
+Catch clause expression facts belong to the enclosing checked body. Dispatch
+records identify the clause and its pattern parameters without copying that
+body's accumulated facts. HIR lowering reads clauses in the same checked
+context as the protected expression, including each variadic instance or
+compile-time expansion iteration. Separately checked expansion bodies and
+variadic instances inherit only the declaration, parameter, and constant
+environment, keeping their expression results independent. Fallthrough analysis
+reads each iteration's facts by const reference.
+
 Outer variables retain their original declarations and storage. A clause
 introduces a lexical scope and shares the enclosing callable and loop targets.
 Closures retain their ordinary capture and callable-boundary rules.
@@ -300,6 +317,14 @@ construct that caused them. HIR and MIR verification protect representation
 invariants, and LLVM verification protects target IR. These gates distinguish
 user-facing source errors from internal compiler invariant failures; they do
 not duplicate language-level checking.
+
+MIR control-flow analysis includes catch, unwinding, and handler completion
+edges. Dominance queries use immediate dominators computed in reverse
+postorder and intervals in the resulting tree. Unreachable blocks dominate
+only themselves. Definite initialization intersects word-sized slot bitsets
+over reachable predecessors after structural verification establishes dense
+slot identities. These analyses are rebuilt after transformations so each
+verification gate checks the current program.
 
 ## Closure contracts
 

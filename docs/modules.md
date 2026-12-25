@@ -52,11 +52,33 @@ compiler runs in standalone mode with the same project root and import rules.
 Build outputs belong to the selected project, rather than to the process
 working directory. Unless `--target-dir` is supplied, the compiler places final
 executables in `target/debug` or `target/release` below the project root. Debug
-builds use O0 by default and release builds use O3. Intermediate files are kept
-below the same mode directory and are further separated by target triple and
-optimization level. Existing build directories can be reused by a different
-project or after moving or renaming a project. Each compilation replaces
-generated artifacts at its selected output paths and preserves other files.
+and test builds use O0 with 256 codegen units by default. Release builds use O3
+and split the LLVM module into 16 independently optimized codegen units, which
+are processed in parallel. A project can set defaults in `ryo.toml`:
+
+```toml
+[profile.debug]
+opt-level = 0
+codegen-units = 256
+
+[profile.test]
+opt-level = 0
+codegen-units = 256
+
+[profile.release]
+opt-level = 3
+codegen-units = 16
+```
+
+`opt-level` accepts 0 through 3. `codegen-units` accepts 1 through 256. The
+`test` command selects the test profile unless `--debug` or `--release` is
+specified. The corresponding CLI options override profile settings. More units
+can reduce compile time while limiting optimization across unit boundaries.
+Intermediate files are kept below the same mode directory and are further
+separated by target triple and effective optimization level. Existing build
+directories can be reused by a different project or after moving or renaming a
+project. Each compilation replaces generated artifacts at its selected output
+paths and preserves other files.
 An explicit `--target-dir` selects a caller-managed shared build root.
 
 The project name from `ryo.toml` is used for the default executable name. In

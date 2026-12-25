@@ -36,9 +36,13 @@ struct CompileOptions {
     std::filesystem::path output = { };
     EmitKind emit = EmitKind::Executable;
     BuildMode build_mode = BuildMode::Debug;
+    bool build_mode_explicit = false;
     bool check_unsafe = false;
     bool test_mode = false;
     OptLevel opt_level = OptLevel::O0;
+    unsigned codegen_units = 256;
+    bool opt_level_explicit = false;
+    bool codegen_units_explicit = false;
     ConstantEvaluationLimits constant_limits = { };
     std::string target_triple = { };
     std::filesystem::path sysroot = { };

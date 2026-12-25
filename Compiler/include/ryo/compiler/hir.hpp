@@ -5,6 +5,7 @@
 #include <deque>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <tuple>
 #include <variant>
@@ -224,6 +225,14 @@ public:
     }
     TypeSubstitution(HIRTypeTable &types, const std::vector<SymbolId> &parameters,
         const std::vector<GenericArgument> &arguments);
+    // Replace each listed parameter with the same type. The parameter storage
+    // must outlive this substitution operation.
+    TypeSubstitution(HIRTypeTable &types, std::span<const SymbolId> parameters, TypeId replacement)
+        : types_(types)
+        , replaced_parameters_(parameters)
+        , replacement_type_(replacement)
+    {
+    }
     TypeId apply(TypeId source);
     HIRType apply(const HIRType &type);
     GenericArgument argument(const GenericArgument &source);
@@ -232,6 +241,8 @@ public:
 private:
     HIRTypeTable &types_;
     GenericBindings bindings_;
+    std::span<const SymbolId> replaced_parameters_;
+    TypeId replacement_type_ = 0;
     std::unordered_map<TypeId, TypeId> results_;
     bool defer_constant_applications_ = false;
 };

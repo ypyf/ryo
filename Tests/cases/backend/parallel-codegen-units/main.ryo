@@ -1,0 +1,46 @@
+import "std/testing";
+
+var initializer_calls: i64 = 0;
+
+func make_shared_value() i64 {
+    initializer_calls += 1;
+    return 41;
+}
+
+var shared_value: i64 = make_shared_value();
+
+func first_stage() i64 {
+    return shared_value;
+}
+
+func second_stage() i64 {
+    return first_stage() + 1;
+}
+
+func third_stage() i64 {
+    return second_stage() + 1;
+}
+
+func fourth_stage() i64 {
+    return third_stage() + 1;
+}
+
+func main() {
+    testing.expect_eq(1, initializer_calls);
+    testing.expect_eq(44, fourth_stage());
+}
+
+test "release codegen units preserve cross-unit calls and global initialization" {
+    testing.expect_eq(1, initializer_calls);
+    testing.expect_eq(44, fourth_stage());
+}
+
+// RUN: test --release
+// RUN: test --release --codegen-units=1
+// RUN: test --release --opt-level=0
+// RUN: test
+// RUN: test --debug
+// RUN: build --release
+// RUN: execute
+// RUN: compile --release
+// RUN: compile --debug

@@ -82,6 +82,11 @@ Repository test organization and execution are documented in
   generated instances to 4096, with an instantiation chain in diagnostics.
 - Target-selected internal ABI classification for AArch64, x86-64 SysV, and x86-64 Windows, including direct aggregates, `byval`, and `sret` returns.
 - Enum layout with a discriminant and aligned payload storage.
+  Opaque payload storage uses integer chunks up to eight bytes wide, with a
+  chunk size that divides the payload alignment. Rounding the payload to these
+  chunks consumes its existing tail padding and preserves size, alignment, and
+  payload offset. This avoids byte-wise expansion of aggregate copies in LLVM
+  SROA. Compiler-generated error results retain their typed payload fields.
 - `print(value)` lowers through HIR, MIR, LLVM, and the stdout writer; it formats values structurally and returns `()`.
 
 - Test reports include paths relative to the compiler invocation directory,
@@ -306,6 +311,12 @@ optimize as expected.
 The continuation-frame liveness optimization is covered by
 `Tests/cases/backend/continuation-frame-liveness`. The following optimization
 candidates remain unimplemented.
+
+Continuation-capable functions now use one LLVM body for both the initial call
+and later resumption. The ordinary ABI entry initializes the frame and forwards
+to the continuation callback, while a null result pointer selects the initial
+path in that callback. This avoids lowering the complete MIR body twice and
+keeps the existing frame, handler, and unwind contracts.
 
 - **Effect-free ABI and calls:** omit hidden effect-context and completion-state
   parameters and associated call plumbing for functions proven effect-free.

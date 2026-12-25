@@ -1,0 +1,46 @@
+import "std/testing";
+
+type Ask[T] effect { value() T; }
+type Answer struct { number: i32 }
+
+instance Ask[i32] for Answer {
+    func value(self: Answer) i32 { return self.number; }
+}
+
+func head() i32 { return middle(); }
+func middle() i32 { return tail(); }
+func tail() i32 { return Ask[i32].value(); }
+
+func captured() i32 {
+    var action = tail;
+    return action();
+}
+
+func generic_head[T]() T { return generic_tail[T](); }
+func generic_tail[T]() T { return Ask[T].value(); }
+
+func left(depth: i32) i32 {
+    if depth == 0 { return head(); }
+    return right(depth - 1);
+}
+func right(depth: i32) i32 {
+    if depth == 0 { return captured(); }
+    return left(depth - 1);
+}
+
+func handled() i32 { return head() |> Answer{number: 23}; }
+
+test "effect dependencies include function values and generic calls" {
+    testing.expect_eq(41, head() |> Answer{number: 41});
+    testing.expect_eq(42, captured() |> Answer{number: 42});
+    testing.expect_eq(43, generic_head[i32]() |> Answer{number: 43});
+}
+
+test "recursive effect dependencies converge and local handlers keep effects local" {
+    testing.expect_eq(44, left(5) |> Answer{number: 44});
+    testing.expect_eq(45, right(5) |> Answer{number: 45});
+    testing.expect_eq(23, handled());
+}
+
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3

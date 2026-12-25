@@ -2,16 +2,26 @@
 #include <ryo/compiler/llvm_backend.hpp>
 
 #include <llvm/ADT/APFloat.h>
+#include <llvm/ADT/SmallVector.h>
+#include <llvm/Bitcode/BitcodeReader.h>
+#include <llvm/Bitcode/BitcodeWriter.h>
 #include <llvm/IR/MDBuilder.h>
+#include <llvm/Linker/Linker.h>
 #include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/FileSystem.h>
+#include <llvm/Support/MathExtras.h>
+#include <llvm/Support/MemoryBuffer.h>
+#include <llvm/TargetParser/Host.h>
 #include <llvm/Transforms/Utils/Mem2Reg.h>
 #include <llvm/Transforms/Utils/ModuleUtils.h>
+#include <llvm/Transforms/Utils/SplitModule.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cmath>
 #include <limits>
+#include <thread>
 
 namespace ryo::compiler {
 
@@ -21,15 +31,141 @@ namespace {
 
 constexpr auto print_buffer_capacity = limits::llvm_print_buffer_capacity;
 
+[[nodiscard]] CodeGenOptLevel codegen_opt_level(OptLevel level)
+{
+    switch (level) {
+    case OptLevel::O0:
+        return CodeGenOptLevel::None;
+    case OptLevel::O1:
+        return CodeGenOptLevel::Less;
+    case OptLevel::O2:
+        return CodeGenOptLevel::Default;
+    case OptLevel::O3:
+        return CodeGenOptLevel::Aggressive;
+    }
+    return CodeGenOptLevel::Aggressive;
 }
 
-LlvmBackend::LlvmBackend(
-    const MirProgram &program, std::string requested_triple, OptLevel opt_level, bool check_unsafe)
+[[nodiscard]] OptimizationLevel optimization_level(OptLevel level)
+{
+    switch (level) {
+    case OptLevel::O0:
+        return OptimizationLevel::O0;
+    case OptLevel::O1:
+        return OptimizationLevel::O1;
+    case OptLevel::O2:
+        return OptimizationLevel::O2;
+    case OptLevel::O3:
+        return OptimizationLevel::O3;
+    }
+    return OptimizationLevel::O3;
+}
+
+[[nodiscard]] std::optional<std::string> optimize_module(
+    Module &module, TargetMachine &target_machine, OptLevel opt_level)
+{
+    std::string verification;
+    raw_string_ostream diagnostics(verification);
+    if (verifyModule(module, &diagnostics)) {
+        diagnostics.flush();
+        return "LLVM module verification failed: " + verification;
+    }
+
+    PassBuilder passes(&target_machine);
+    LoopAnalysisManager loops;
+    FunctionAnalysisManager functions;
+    CGSCCAnalysisManager call_graph;
+    ModuleAnalysisManager modules;
+    passes.registerLoopAnalyses(loops);
+    passes.registerFunctionAnalyses(functions);
+    passes.registerCGSCCAnalyses(call_graph);
+    passes.registerModuleAnalyses(modules);
+    passes.crossRegisterProxies(loops, functions, call_graph, modules);
+
+    const auto level = optimization_level(opt_level);
+    // Optimized pipelines already run SROA and mem2reg. Running the promotion
+    // pass before them duplicates that work across the whole module. O0 still
+    // needs the small promotion pass for storage-free values.
+    if (level == OptimizationLevel::O0) {
+        ModulePassManager representation;
+        representation.addPass(createModuleToFunctionPassAdaptor(PromotePass()));
+        representation.run(module, modules);
+    }
+    auto pipeline = level == OptimizationLevel::O0 ? passes.buildO0DefaultPipeline(level)
+                                                   : passes.buildPerModuleDefaultPipeline(level);
+    pipeline.run(module, modules);
+
+    verification.clear();
+    if (verifyModule(module, &diagnostics)) {
+        diagnostics.flush();
+        return "optimized LLVM module verification failed: " + verification;
+    }
+    return std::nullopt;
+}
+
+template<typename Function> void run_parallel(std::size_t count, Function &&function)
+{
+    if (count < 2) {
+        if (count == 1)
+            function(0);
+        return;
+    }
+    const auto hardware_threads = std::max(1U, std::thread::hardware_concurrency());
+    const auto worker_count = std::min<std::size_t>(count, hardware_threads);
+    std::atomic_size_t next { 0 };
+    std::vector<std::thread> workers;
+    workers.reserve(worker_count);
+    for (std::size_t worker = 0; worker < worker_count; ++worker) {
+        workers.emplace_back([&] {
+            while (true) {
+                const auto index = next.fetch_add(1, std::memory_order_relaxed);
+                if (index >= count)
+                    break;
+                function(index);
+            }
+        });
+    }
+    for (auto &worker : workers)
+        worker.join();
+}
+
+[[nodiscard]] std::unique_ptr<TargetMachine> create_target_machine(
+    const Triple &triple, StringRef cpu, StringRef features, OptLevel level, std::string &error)
+{
+    const auto *target = TargetRegistry::lookupTarget(triple, error);
+    if (target == nullptr)
+        return nullptr;
+    return std::unique_ptr<TargetMachine>(target->createTargetMachine(triple, cpu, features,
+        TargetOptions { }, std::nullopt, std::nullopt, codegen_opt_level(level)));
+}
+
+[[nodiscard]] std::string serialize_module(Module &module)
+{
+    SmallVector<char, 0> bytes;
+    raw_svector_ostream output(bytes);
+    WriteBitcodeToFile(module, output);
+    return { bytes.begin(), bytes.end() };
+}
+
+[[nodiscard]] Expected<std::unique_ptr<Module>> parse_module(
+    StringRef bitcode, LLVMContext &context)
+{
+    return parseBitcodeFile(MemoryBufferRef(bitcode, "ryo.codegen-unit"), context);
+}
+
+}
+
+LlvmBackend::LlvmBackend(const MirProgram &program, std::string requested_triple,
+    OptLevel opt_level, bool check_unsafe, bool retain_module_text, unsigned codegen_units,
+    bool single_object)
     : program_(program)
     , module_("ryo", context_)
     , builder_(context_)
     , opt_level_(opt_level)
     , check_unsafe_(check_unsafe)
+    , retain_module_text_(retain_module_text)
+    , codegen_units_(std::max(1U, codegen_units))
+    , single_object_(single_object)
 {
     const auto triple
         = requested_triple.empty() ? sys::getDefaultTargetTriple() : std::move(requested_triple);
@@ -68,21 +204,23 @@ LlvmBackend::LlvmBackend(
             DiagnosticPhase::Backend, "unknown LLVM target `" + triple + "`: " + error);
         return;
     }
-    const auto codegen_level = [&] {
-        switch (opt_level_) {
-        case OptLevel::O0:
-            return CodeGenOptLevel::None;
-        case OptLevel::O1:
-            return CodeGenOptLevel::Less;
-        case OptLevel::O2:
-            return CodeGenOptLevel::Default;
-        case OptLevel::O3:
-            return CodeGenOptLevel::Aggressive;
-        }
-        return CodeGenOptLevel::Aggressive;
-    }();
-    target_machine_.reset(target->createTargetMachine(
-        llvm_triple, "generic", "", TargetOptions { }, std::nullopt, std::nullopt, codegen_level));
+    // The default target is the current host.  Supplying the host CPU lets LLVM
+    // select the matching scheduling model and instruction set instead of
+    // falling back to the deliberately conservative generic model.  Keep
+    // explicit cross targets generic because host features would be invalid for
+    // those targets.
+    const Triple host_triple(sys::getProcessTriple());
+    const bool is_host_target = llvm_triple.getArch() == host_triple.getArch()
+        && llvm_triple.getOS() == host_triple.getOS();
+    auto cpu = StringRef("generic");
+    if (is_host_target) {
+        const auto host_cpu = sys::getHostCPUName();
+        if (!host_cpu.empty())
+            cpu = host_cpu;
+    }
+    target_cpu_ = cpu.str();
+    target_machine_.reset(target->createTargetMachine(llvm_triple, cpu, "", TargetOptions { },
+        std::nullopt, std::nullopt, codegen_opt_level(opt_level_)));
     if (target_machine_ == nullptr) {
         result_.diagnostics.emplace_back(
             DiagnosticPhase::Backend, "LLVM cannot create target machine for `" + triple + "`");
@@ -139,50 +277,96 @@ LlvmBackendResult LlvmBackend::lower()
         return result_;
     }
 
-    PassBuilder passes(target_machine_.get());
-    LoopAnalysisManager loops;
-    FunctionAnalysisManager functions;
-    CGSCCAnalysisManager call_graph;
-    ModuleAnalysisManager modules;
-    passes.registerLoopAnalyses(loops);
-    passes.registerFunctionAnalyses(functions);
-    passes.registerCGSCCAnalyses(call_graph);
-    passes.registerModuleAnalyses(modules);
-    passes.crossRegisterProxies(loops, functions, call_graph, modules);
-    const auto level = [&] {
-        switch (opt_level_) {
-        case OptLevel::O0:
-            return OptimizationLevel::O0;
-        case OptLevel::O1:
-            return OptimizationLevel::O1;
-        case OptLevel::O2:
-            return OptimizationLevel::O2;
-        case OptLevel::O3:
-            return OptimizationLevel::O3;
+    const auto definition_count = static_cast<unsigned>(std::ranges::count_if(
+        module_, [](const Function &function) { return !function.isDeclaration(); }));
+    const auto unit_count = std::min(codegen_units_, definition_count);
+    if (!retain_module_text_ && unit_count > 1) {
+        std::vector<std::string> unoptimized_units;
+        unoptimized_units.reserve(unit_count);
+        SplitModule(
+            module_, unit_count,
+            [&](std::unique_ptr<Module> partition) {
+                unoptimized_units.push_back(serialize_module(*partition));
+            },
+            false);
+
+        optimized_codegen_units_.resize(unoptimized_units.size());
+        std::vector<std::string> unit_errors(unoptimized_units.size());
+        const Triple target_triple(module_.getTargetTriple());
+        run_parallel(unoptimized_units.size(), [&](std::size_t index) {
+            auto unit_context = std::make_unique<LLVMContext>();
+            auto parsed = parse_module(unoptimized_units[index], *unit_context);
+            if (!parsed) {
+                unit_errors[index]
+                    = "cannot read split LLVM module: " + toString(parsed.takeError());
+                return;
+            }
+            auto unit = std::move(*parsed);
+            std::string target_error;
+            auto unit_target = create_target_machine(
+                target_triple, target_cpu_, target_features_, opt_level_, target_error);
+            if (!unit_target) {
+                unit_errors[index] = "LLVM cannot create codegen target: " + target_error;
+                return;
+            }
+            if (const auto diagnostic = optimize_module(*unit, *unit_target, opt_level_)) {
+                unit_errors[index] = *diagnostic;
+                return;
+            }
+            optimized_codegen_units_[index]
+                = { std::move(unit_context), std::move(unit_target), std::move(unit) };
+        });
+        for (std::size_t index = 0; index < unit_errors.size(); ++index) {
+            if (!unit_errors[index].empty()) {
+                result_.diagnostics.emplace_back(DiagnosticPhase::Backend,
+                    "codegen unit " + std::to_string(index) + ": " + unit_errors[index]);
+            }
         }
-        return OptimizationLevel::O3;
-    }();
-    // Storage-free values use SSA even at O0. Promotion only accepts allocas
-    // whose addresses are not observed; real objects and ABI buffers remain.
-    ModulePassManager representation;
-    representation.addPass(createModuleToFunctionPassAdaptor(PromotePass()));
-    representation.run(module_, modules);
-    auto pipeline = level == OptimizationLevel::O0 ? passes.buildO0DefaultPipeline(level)
-                                                   : passes.buildPerModuleDefaultPipeline(level);
-    pipeline.run(module_, modules);
-    verification.clear();
-    if (verifyModule(module_, &diagnostics)) {
-        diagnostics.flush();
-        result_.diagnostics.emplace_back(
-            DiagnosticPhase::Backend, "optimized LLVM module verification failed: " + verification);
+        if (!result_.diagnostics.empty())
+            return result_;
+
+        if (single_object_) {
+            auto combined = std::make_unique<Module>("ryo", context_);
+            combined->setTargetTriple(module_.getTargetTriple());
+            combined->setDataLayout(module_.getDataLayout());
+            for (const auto &unit : optimized_codegen_units_) {
+                auto parsed = parse_module(serialize_module(*unit.module), context_);
+                if (!parsed) {
+                    result_.diagnostics.emplace_back(DiagnosticPhase::Backend,
+                        "cannot read optimized codegen unit: " + toString(parsed.takeError()));
+                    return result_;
+                }
+                if (Linker::linkModules(*combined, std::move(*parsed))) {
+                    result_.diagnostics.emplace_back(
+                        DiagnosticPhase::Backend, "cannot combine optimized codegen units");
+                    return result_;
+                }
+            }
+            verification.clear();
+            if (verifyModule(*combined, &diagnostics)) {
+                diagnostics.flush();
+                result_.diagnostics.emplace_back(DiagnosticPhase::Backend,
+                    "combined LLVM module verification failed: " + verification);
+                return result_;
+            }
+            optimized_module_ = std::move(combined);
+            optimized_codegen_units_.clear();
+        }
         return result_;
     }
 
-    std::string text;
-    raw_string_ostream output(text);
-    module_.print(output, nullptr);
-    output.flush();
-    result_.module = std::move(text);
+    if (const auto diagnostic = optimize_module(module_, *target_machine_, opt_level_)) {
+        result_.diagnostics.emplace_back(DiagnosticPhase::Backend, *diagnostic);
+        return result_;
+    }
+
+    if (retain_module_text_) {
+        std::string text;
+        raw_string_ostream output(text);
+        module_.print(output, nullptr);
+        output.flush();
+        result_.module = std::move(text);
+    }
     return result_;
 }
 
@@ -346,9 +530,6 @@ std::optional<std::string> LlvmBackend::emit_object(const std::filesystem::path 
     if (target_machine_ == nullptr) {
         return std::string("cannot emit an object file without a valid target");
     }
-    if (result_.module.empty()) {
-        return std::string("cannot emit an object file before LLVM lowering");
-    }
     std::error_code error;
     raw_fd_ostream output(path.string(), error, sys::fs::OF_None);
     if (error)
@@ -358,10 +539,55 @@ std::optional<std::string> LlvmBackend::emit_object(const std::filesystem::path 
             passes, output, nullptr, CodeGenFileType::ObjectFile)) {
         return std::string("LLVM target cannot emit an object file");
     }
-    passes.run(module_);
+    passes.run(optimized_module_ ? *optimized_module_ : module_);
     output.flush();
     if (output.has_error())
         return "failed while writing object file `" + path.string() + "`";
+    return std::nullopt;
+}
+
+std::optional<std::string> LlvmBackend::emit_objects(
+    const std::filesystem::path &path, std::vector<std::filesystem::path> &object_paths)
+{
+    if (optimized_codegen_units_.empty() || single_object_) {
+        if (const auto diagnostic = emit_object(path))
+            return diagnostic;
+        object_paths.push_back(path);
+        return std::nullopt;
+    }
+
+    object_paths.reserve(optimized_codegen_units_.size());
+    for (std::size_t index = 0; index < optimized_codegen_units_.size(); ++index) {
+        auto filename
+            = path.stem().string() + ".cgu-" + std::to_string(index) + path.extension().string();
+        object_paths.push_back(path.parent_path() / filename);
+    }
+    std::vector<std::string> unit_errors(object_paths.size());
+    run_parallel(optimized_codegen_units_.size(), [&](std::size_t index) {
+        auto &unit = optimized_codegen_units_[index];
+        std::error_code file_error;
+        raw_fd_ostream output(object_paths[index].string(), file_error, sys::fs::OF_None);
+        if (file_error) {
+            unit_errors[index] = "cannot write object file `" + object_paths[index].string()
+                + "`: " + file_error.message();
+            return;
+        }
+        legacy::PassManager passes;
+        if (unit.target->addPassesToEmitFile(
+                passes, output, nullptr, CodeGenFileType::ObjectFile)) {
+            unit_errors[index] = "LLVM target cannot emit an object file";
+            return;
+        }
+        passes.run(*unit.module);
+        output.flush();
+        if (output.has_error())
+            unit_errors[index]
+                = "LLVM failed while writing object file `" + object_paths[index].string() + "`";
+    });
+    for (std::size_t index = 0; index < unit_errors.size(); ++index) {
+        if (!unit_errors[index].empty())
+            return "codegen unit " + std::to_string(index) + ": " + unit_errors[index];
+    }
     return std::nullopt;
 }
 
@@ -930,10 +1156,19 @@ Type *LlvmBackend::storage_type(TypeId id)
                     }
                 }
             }
+            // Byte arrays make SROA split aggregate copies into individual bytes.
+            // Chunks divide the payload alignment, so rounding to whole chunks
+            // only consumes existing tail padding and preserves the layout.
+            const auto chunk_size = std::min<std::uint64_t>(payload_align, 8);
+            auto *chunk_type = IntegerType::get(context_, static_cast<unsigned>(chunk_size * 8));
             auto *payload_storage = StructType::get(context_,
                 { ArrayType::get(alignment_type, 0),
-                    ArrayType::get(Type::getInt8Ty(context_), payload_size) },
+                    ArrayType::get(chunk_type, divideCeil(payload_size, chunk_size)) },
                 false);
+            assert(module_.getDataLayout().getTypeAllocSize(payload_storage).getFixedValue()
+                == alignTo(payload_size, payload_align));
+            assert(
+                module_.getDataLayout().getABITypeAlign(payload_storage).value() == payload_align);
             enum_type->setBody({ Type::getInt32Ty(context_), payload_storage }, false);
             EnumLayout layout;
             layout.storage = enum_type;
@@ -1552,6 +1787,12 @@ Function *LlvmBackend::declare_continuation(const MirFunction &function)
             && root->root_kind != LocationRootKind::Indirect)
             live_slot_set.insert(root->id);
     };
+    // The shared body also executes the initial invocation. Parameters and
+    // closure captures are bound by the ABI entry before entering that body.
+    for (const auto slot : function.parameter_slots)
+        add_cleanup_slot(slot);
+    for (const auto slot : function.captures)
+        add_cleanup_slot(slot);
     for (const auto &cleanup : function.cleanups) {
         add_cleanup_slot(cleanup.pending);
         for (const auto slot : cleanup.arguments)
@@ -3227,7 +3468,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             const auto scope = instruction.handler_scope.value_or(instruction.id);
             auto *context = builder_.CreateLoad(
                 PointerType::getUnqual(context_), handle_context_slots_.at(scope));
-            auto *matches = builder_.CreateICmpEQ(context, current_function_->getArg(3));
+            auto *matches = builder_.CreateAnd(builder_.CreateNot(continuation_initial_),
+                builder_.CreateICmpEQ(context, current_function_->getArg(3)));
             auto *complete
                 = BasicBlock::Create(context_, "continuation.handle.complete", current_function_);
             auto *proceed
@@ -3488,7 +3730,8 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             builder_.CreateBr(suspend);
             builder_.SetInsertPoint(suspend);
             if (lowering_continuation_) {
-                auto *same_scope = builder_.CreateICmpEQ(scope, current_function_->getArg(3));
+                auto *same_scope = builder_.CreateAnd(builder_.CreateNot(continuation_initial_),
+                    builder_.CreateICmpEQ(scope, current_function_->getArg(3)));
                 auto *replace = BasicBlock::Create(
                     context_, "effect.replace.continuation", current_function_);
                 auto *forward
@@ -3745,9 +3988,9 @@ void LlvmBackend::lower_terminator(const MirTerminator &terminator)
         builder_.CreateStore(target, builder_.CreateStructGEP(status_type, suspension_status_, 1));
         if (lowering_continuation_) {
             auto *result = builder_.CreateLoad(pointer, slots_.at(*current_mir_->unwind_result));
-            auto *matches
-                = builder_.CreateAnd(builder_.CreateICmpEQ(target, current_function_->getArg(3)),
-                    builder_.CreateICmpNE(result, ConstantPointerNull::get(pointer)));
+            auto *matches = builder_.CreateAnd(builder_.CreateNot(continuation_initial_),
+                builder_.CreateAnd(builder_.CreateICmpEQ(target, current_function_->getArg(3)),
+                    builder_.CreateICmpNE(result, ConstantPointerNull::get(pointer))));
             auto *complete = BasicBlock::Create(context_, "cleanup.complete", current_function_);
             auto *forward = BasicBlock::Create(context_, "cleanup.forward", current_function_);
             builder_.CreateCondBr(matches, complete, forward);
@@ -3783,6 +4026,16 @@ void LlvmBackend::lower_terminator(const MirTerminator &terminator)
                     returned);
             else
                 builder_.CreateStore(undef(returned_type), returned);
+            auto *initial_return
+                = BasicBlock::Create(context_, "initial.return", current_function_);
+            auto *resumed_return
+                = BasicBlock::Create(context_, "resumed.return", current_function_);
+            builder_.CreateCondBr(continuation_initial_, initial_return, resumed_return);
+            builder_.SetInsertPoint(initial_return);
+            builder_.CreateStore(
+                builder_.CreateLoad(returned_type, returned), current_function_->getArg(2));
+            builder_.CreateRetVoid();
+            builder_.SetInsertPoint(resumed_return);
             auto *parent = load_parent(1);
             auto *has_parent = builder_.CreateICmpNE(parent, ConstantPointerNull::get(pointer));
             auto *forward = BasicBlock::Create(context_, "continuation.forward", current_function_);
@@ -3982,9 +4235,12 @@ void LlvmBackend::lower_function(const MirFunction &function)
         }
     saved_effect_contexts_.clear();
     active_effect_contexts_.clear();
-    for (const auto &block : function.blocks) {
-        blocks_[block.id]
-            = BasicBlock::Create(context_, "bb" + std::to_string(block.id), current_function_);
+    if (function.has_continuation) {
+        BasicBlock::Create(context_, "entry", current_function_);
+    } else {
+        for (const auto &block : function.blocks)
+            blocks_[block.id]
+                = BasicBlock::Create(context_, "bb" + std::to_string(block.id), current_function_);
     }
     create_slots(function);
     builder_.SetInsertPoint(&current_function_->getEntryBlock());
@@ -4057,15 +4313,15 @@ void LlvmBackend::lower_function(const MirFunction &function)
         }
         const auto &live_values = continuation_frame_values_.at(function.id);
         for (const auto &[id, type] : result_types) {
+            const auto found = std::lower_bound(live_values.begin(), live_values.end(), id);
+            if (found == live_values.end() || *found != id)
+                continue;
             value_type_ids_.emplace(id, type);
             auto *value_type = argument_type(type);
             auto *slot = create_alloca(value_type,
                 module_.getDataLayout().getABITypeAlign(value_type).value(),
                 "continuation.value." + std::to_string(id));
             value_slots_.emplace(id, slot);
-            const auto found = std::lower_bound(live_values.begin(), live_values.end(), id);
-            if (found == live_values.end() || *found != id)
-                continue;
             save_pointer(
                 5 + frame_slots.size() + static_cast<std::size_t>(found - live_values.begin()),
                 slot);
@@ -4077,6 +4333,39 @@ void LlvmBackend::lower_function(const MirFunction &function)
             save_pointer(handle_base + 4 * index + 2, handle_results_.at(scope));
             save_pointer(handle_base + 4 * index + 3, handle_context_slots_.at(scope));
         }
+        // Keep the frame and its captured storage alive in the ABI entry while
+        // the shared body executes, including nested resumptions.
+        auto *returned_type = argument_type(function.return_type);
+        auto *returned = create_alloca(returned_type,
+            module_.getDataLayout().getABITypeAlign(returned_type).value(), "initial.result");
+        auto *site_type = ArrayType::get(pointer, 2);
+        auto *site = create_alloca(
+            site_type, module_.getDataLayout().getABITypeAlign(pointer).value(), "initial.site");
+        builder_.CreateStore(continuation_frame_,
+            builder_.CreateInBoundsGEP(
+                site_type, site, { builder_.getInt32(0), builder_.getInt32(0) }));
+        builder_.CreateStore(ConstantPointerNull::get(pointer),
+            builder_.CreateInBoundsGEP(
+                site_type, site, { builder_.getInt32(0), builder_.getInt32(1) }));
+        builder_.CreateCall(continuation_functions_.at(function.id),
+            { site, ConstantPointerNull::get(pointer), returned,
+                ConstantPointerNull::get(pointer) });
+        if (current_sret_ != nullptr) {
+            builder_.CreateStore(builder_.CreateLoad(returned_type, returned), current_sret_);
+            builder_.CreateRetVoid();
+        } else if (current_function_->getReturnType()->isVoidTy()) {
+            builder_.CreateRetVoid();
+        } else {
+            builder_.CreateRet(coerce(
+                builder_.CreateLoad(returned_type, returned), current_function_->getReturnType()));
+        }
+        current_mir_ = nullptr;
+        current_function_ = nullptr;
+        current_sret_ = nullptr;
+        effect_context_slot_ = nullptr;
+        continuation_frame_ = nullptr;
+        suspension_status_ = nullptr;
+        return;
     } else {
         continuation_frame_ = nullptr;
     }
@@ -4176,6 +4465,12 @@ void LlvmBackend::lower_continuation(const MirFunction &function)
             }
     }
     const auto &live_values = continuation_frame_values_.at(function.id);
+    std::unordered_map<NodeId, const MirInstruction *> continuation_instructions;
+    continuation_instructions.reserve(function.continuation_points.size());
+    for (const auto &block : function.blocks)
+        for (const auto &instruction : block.instructions)
+            if (instruction.result.has_value())
+                continuation_instructions.emplace(instruction.id, &instruction);
     for (const auto &[id, type] : value_type_ids_) {
         const auto found = std::lower_bound(live_values.begin(), live_values.end(), id);
         if (found != live_values.end() && *found == id) {
@@ -4204,6 +4499,14 @@ void LlvmBackend::lower_continuation(const MirFunction &function)
         site_type, callback->getArg(0), { builder_.getInt32(0), builder_.getInt32(1) });
     auto *state_pointer = builder_.CreateLoad(pointer, state_field);
     auto *state = builder_.CreatePtrToInt(state_pointer, Type::getInt32Ty(context_));
+    // Resume arguments always point to result storage. A null argument marks
+    // the initial invocation and enters the same body through its normal entry.
+    continuation_initial_ = builder_.CreateICmpEQ(
+        callback->getArg(1), ConstantPointerNull::get(pointer), "initial.invocation");
+    auto *resume_dispatch = BasicBlock::Create(context_, "resume.dispatch", callback);
+    builder_.CreateCondBr(
+        continuation_initial_, blocks_.at(function.blocks.front().id), resume_dispatch);
+    builder_.SetInsertPoint(resume_dispatch);
     auto *invalid = BasicBlock::Create(context_, "invalid", callback);
     auto *dispatch = builder_.CreateSwitch(
         state, invalid, static_cast<unsigned>(function.continuation_points.size()));
@@ -4213,20 +4516,18 @@ void LlvmBackend::lower_continuation(const MirFunction &function)
         auto *start = BasicBlock::Create(context_, "resume.start", callback);
         dispatch->addCase(builder_.getInt32(point.resume_block), start);
         builder_.SetInsertPoint(start);
-        for (const auto &block : function.blocks)
-            for (const auto &instruction : block.instructions)
-                if (instruction.id == point.instruction && instruction.result.has_value()) {
-                    if (instruction.opcode == MirOpcode::HandleEnd) {
-                        const auto scope = instruction.handler_scope.value_or(instruction.id);
-                        builder_.CreateStore(
-                            builder_.CreateLoad(pointer, saved_effect_contexts_.at(scope)),
-                            effect_context_slot_);
-                    }
-                    auto *destination = value_slots_.at(*instruction.result);
-                    auto *type = argument_type(instruction.type);
-                    builder_.CreateStore(
-                        builder_.CreateLoad(type, callback->getArg(1)), destination);
-                }
+        const auto instruction = continuation_instructions.find(point.instruction);
+        if (instruction != continuation_instructions.end()) {
+            if (instruction->second->opcode == MirOpcode::HandleEnd) {
+                const auto scope
+                    = instruction->second->handler_scope.value_or(instruction->second->id);
+                builder_.CreateStore(builder_.CreateLoad(pointer, saved_effect_contexts_.at(scope)),
+                    effect_context_slot_);
+            }
+            auto *destination = value_slots_.at(*instruction->second->result);
+            auto *type = argument_type(instruction->second->type);
+            builder_.CreateStore(builder_.CreateLoad(type, callback->getArg(1)), destination);
+        }
         builder_.CreateBr(blocks_.at(point.resume_block));
     }
     for (const auto &block : function.blocks) {
@@ -4244,6 +4545,7 @@ void LlvmBackend::lower_continuation(const MirFunction &function)
     continuation_frame_ = nullptr;
     suspension_status_ = nullptr;
     lowering_continuation_ = false;
+    continuation_initial_ = nullptr;
 }
 
 void LlvmBackend::propagate_suspension()

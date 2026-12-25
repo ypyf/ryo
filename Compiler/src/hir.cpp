@@ -522,6 +522,11 @@ TypeId TypeSubstitution::apply(TypeId source)
     if (type.kind == HIRType::Kind::Inference)
         return source;
     if (type.parameter != 0) {
+        if (std::ranges::find(replaced_parameters_, type.parameter) != replaced_parameters_.end()) {
+            types_.complete_instance(replacement_type_);
+            results_.emplace(source, replacement_type_);
+            return replacement_type_;
+        }
         if (const auto found = bindings_.types.find(type.parameter);
             found != bindings_.types.end()) {
             types_.complete_instance(found->second);

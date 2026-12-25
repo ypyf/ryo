@@ -772,7 +772,6 @@ struct CheckedCatchDispatch {
     std::vector<std::string> parameter_names;
     std::vector<TypeId> parameter_types;
     const CatchClause *clause = nullptr;
-    std::shared_ptr<CheckedExpressions> body;
 };
 
 struct CheckedCatchBinding {
@@ -785,8 +784,8 @@ struct CheckedCatchBinding {
 
 struct CheckedCatchScope {
     std::vector<CheckedCatchBinding> bindings;
+    // Published after the body is checked, before late wildcard dispatches.
     const CatchClause *wildcard_clause = nullptr;
-    std::shared_ptr<CheckedExpressions> wildcard_body;
 };
 
 struct CheckedEffectDispatch {

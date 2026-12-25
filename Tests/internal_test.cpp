@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <fstream>
 #include <iterator>
+#include <random>
 #include <sstream>
 #include <string>
 
@@ -29,6 +30,243 @@ std::string read_fixture(const char *name)
 }
 
 } // namespace
+
+TEST_CASE("MIR dominance agrees with reachability after removing a block")
+{
+    using namespace ryo::compiler;
+    // A fixed seed keeps generated control-flow graphs reproducible.
+    // NOLINTNEXTLINE(cert-msc51-cpp)
+    std::mt19937 random(731);
+    for (unsigned trial = 0; trial < 96; ++trial) {
+        MirFunction function;
+        const auto count = 2 + trial % 23;
+        for (unsigned index = 0; index < count; ++index) {
+            MirBlock block;
+            block.id = index * 13;
+            block.terminator = MirTerminator { MirTerminatorKind::Branch };
+            for (unsigned target = 0; target < count; ++target)
+                if (random() % 7 == 0)
+                    block.terminator->successors.push_back({ .target = target * 13 });
+            function.blocks.push_back(std::move(block));
+        }
+        std::shuffle(function.blocks.begin(), function.blocks.end(), random);
+        const MirControlFlow flow(function);
+        CHECK(flow.reachable == flow.reachable_from(0));
+        for (const auto &removed : function.blocks) {
+            std::unordered_set<BlockId> remaining;
+            std::vector<BlockId> pending { 0 };
+            while (!pending.empty()) {
+                const auto id = pending.back();
+                pending.pop_back();
+                if (id == removed.id || !remaining.insert(id).second)
+                    continue;
+                for (const auto target : flow.successors.at(id))
+                    pending.push_back(target);
+            }
+            for (const auto &use : function.blocks) {
+                INFO(trial, " definition ", removed.id, " use ", use.id);
+                const bool expected = removed.id == use.id
+                    || (flow.reachable.contains(use.id) && !remaining.contains(use.id));
+                CHECK(flow.dominates(removed.id, use.id) == expected);
+            }
+        }
+        CHECK_FALSE(flow.dominates(9999, 0));
+        CHECK_FALSE(flow.dominates(9999, 9999));
+    }
+}
+
+TEST_CASE("MIR dominance handles long paths and unreachable cycles")
+{
+    using namespace ryo::compiler;
+    MirFunction function;
+    constexpr BlockId count = 4096;
+    for (BlockId id = 0; id < count; ++id) {
+        MirBlock block;
+        block.id = id;
+        block.terminator = MirTerminator { MirTerminatorKind::Branch };
+        if (id + 1 < count)
+            block.terminator->successors.push_back({ .target = id + 1 });
+        function.blocks.push_back(std::move(block));
+    }
+    function.blocks.back().terminator->successors.push_back({ .target = count / 2 });
+    function.blocks.push_back({ .id = count,
+        .terminator = MirTerminator { MirTerminatorKind::Branch, { }, { { .target = count } } } });
+    std::ranges::reverse(function.blocks);
+    const MirControlFlow flow(function);
+    CHECK(flow.reachable.size() == count);
+    CHECK(flow.dominates(0, count - 1));
+    CHECK(flow.dominates(count / 2, count - 1));
+    CHECK_FALSE(flow.dominates(count - 1, count / 2));
+    CHECK_FALSE(flow.dominates(0, count));
+    CHECK(flow.dominates(count, count));
+    function.blocks.clear();
+    CHECK_FALSE(MirControlFlow(function).dominates(0, 0));
+}
+
+TEST_CASE("MIR dominance includes catch unwinding and handler completion edges")
+{
+    using namespace ryo::compiler;
+    MirFunction function;
+    function.unwind_entry = 30;
+    function.blocks = {
+        { .id = 0,
+            .instructions = { { .opcode = MirOpcode::HandleBegin, .handler_scope = 42 } },
+            .terminator = MirTerminator { MirTerminatorKind::Branch, { }, { { .target = 10 } } } },
+        { .id = 10,
+            .instructions = { { .opcode = MirOpcode::Call },
+                { .opcode = MirOpcode::Catch,
+                    .catch_clauses = { { .pattern = { }, .target = 40 } } } },
+            .terminator = MirTerminator { MirTerminatorKind::Branch, { }, { { .target = 20 } } } },
+        { .id = 20,
+            .instructions = { { .opcode = MirOpcode::HandleEnd, .handler_scope = 42 } },
+            .terminator = MirTerminator { MirTerminatorKind::Return } },
+        { .id = 30, .terminator = MirTerminator { MirTerminatorKind::Unwind } },
+        { .id = 40,
+            .terminator = MirTerminator { MirTerminatorKind::Branch, { }, { { .target = 20 } } } },
+    };
+    const MirControlFlow flow(function);
+    CHECK(flow.reachable.size() == 5);
+    CHECK(flow.dominates(0, 20));
+    CHECK_FALSE(flow.dominates(10, 20));
+    CHECK(flow.dominates(10, 30));
+    CHECK(flow.dominates(10, 40));
+    CHECK_FALSE(flow.dominates(40, 20));
+}
+
+TEST_CASE("MIR definite initialization preserves joins loops and slot word boundaries")
+{
+    using namespace ryo::compiler;
+    for (const SlotId target : { 0U, 63U, 64U, 127U, 129U }) {
+        INFO("slot ", target);
+        MirProgram program;
+        program.types.records = {
+            { .kind = HIRType::Kind::Tuple, .id = 0 },
+            { .kind = HIRType::Kind::Named,
+                .name = "i32",
+                .id = 1,
+                .layout = TypeLayoutFacts { .scalar_bits = 32, .scalar_signed = true } },
+            { .kind = HIRType::Kind::Pointer,
+                .arguments = { GenericArgument { TypeId { 1 } } },
+                .id = 2 },
+            { .kind = HIRType::Kind::Named,
+                .name = "bool",
+                .id = 3,
+                .layout = TypeLayoutFacts { .scalar_bits = 1,
+                    .scalar_signed = false,
+                    .scalar_boolean = true } },
+        };
+        program.types.records[3].declaration_kind = TypeDecl::Kind::NewType;
+        MirFunction function;
+        function.return_type = 2;
+        function.scopes = { { 0, std::nullopt } };
+        for (SlotId id = 0; id < 130; ++id)
+            function.slots.push_back({ .id = id,
+                .root_kind = LocationRootKind::Temporary,
+                .root_declaration = id,
+                .type = 1 });
+        function.blocks = {
+            { .id = 0,
+                .instructions = {
+                    { .id = 0, .opcode = MirOpcode::Constant, .result = 0, .type = 1, .text = "7" },
+                    { .id = 1, .opcode = MirOpcode::Constant, .result = 1, .type = 3, .text = "true" },
+                },
+                .terminator = MirTerminator { MirTerminatorKind::ConditionalBranch,
+                    { 1 }, { { .id = 0, .target = 10, .kind = MirEdgeKind::True },
+                               { .id = 1, .target = 20, .kind = MirEdgeKind::False } } } },
+            { .id = 10,
+                .instructions = { { .id = 2, .opcode = MirOpcode::Initialize,
+                    .destination = target, .type = 1, .operands = { 0 } } },
+                .terminator = MirTerminator {
+                    MirTerminatorKind::Branch, { }, { { .id = 2, .target = 30 } } } },
+            { .id = 20,
+                .instructions = { { .id = 3, .opcode = MirOpcode::Initialize,
+                    .destination = target, .type = 1, .operands = { 0 } } },
+                .terminator = MirTerminator {
+                    MirTerminatorKind::Branch, { }, { { .id = 3, .target = 30 } } } },
+            { .id = 30,
+                .instructions = { { .id = 4, .opcode = MirOpcode::AddressOf,
+                    .result = 2, .type = 2, .slots = { target } } },
+                .terminator = MirTerminator { MirTerminatorKind::Return, { 2 } } },
+        };
+        for (unsigned scenario = 0; scenario < 6; ++scenario) {
+            INFO("scenario ", scenario);
+            auto candidate = function;
+            bool valid = true;
+            std::string expected;
+            switch (scenario) {
+            case 0: // Both branches initialize.
+                break;
+            case 1: // One branch leaves the temporary uninitialized.
+                candidate.blocks[2].instructions.clear();
+                valid = false;
+                expected = "before definite initialization";
+                break;
+            case 2: // The loop body cannot initialize a possibly zero-trip loop.
+                candidate.blocks[1].terminator->successors.front().target = 0;
+                candidate.blocks[2].instructions.clear();
+                valid = false;
+                expected = "before definite initialization";
+                break;
+            case 3: // Unreachable predecessors do not remove initialization.
+                candidate.blocks.push_back({ .id = 99,
+                    .terminator = MirTerminator {
+                        MirTerminatorKind::Branch, { }, { { .id = 4, .target = 30 } } } });
+                break;
+            case 4: // Parameters are initialized at entry.
+                candidate.slots[target].root_kind = LocationRootKind::Parameter;
+                candidate.parameter_slots = { target };
+                candidate.blocks[1].instructions.clear();
+                candidate.blocks[2].instructions.clear();
+                break;
+            case 5: // Structural errors precede data-flow analysis.
+                candidate.slots.back().id = 128;
+                valid = false;
+                break;
+            }
+            program.functions = { std::move(candidate) };
+            const auto checked = MirVerifier::verify(program);
+            for (const auto &diagnostic : checked.diagnostics)
+                CHECK_MESSAGE(!valid, diagnostic.message);
+            CHECK(checked.valid() == valid);
+            if (!expected.empty())
+                CHECK(std::ranges::any_of(checked.diagnostics, [&](const DiagnosticRecord &item) {
+                    return item.message.find(expected) != std::string::npos;
+                }));
+        }
+    }
+}
+
+TEST_CASE("effect inference propagates across long forward-reference chains")
+{
+    using namespace ryo::compiler;
+    std::string source = "type Ask effect { value() i32; }\n";
+    constexpr unsigned chain_length = 160;
+    for (unsigned index = 0; index < chain_length; ++index) {
+        source += "func step" + std::to_string(index) + "() i32 { return ";
+        source += index + 1 < chain_length ? "step" + std::to_string(index + 1) + "(); }\n"
+                                           : "Ask.value(); }\n";
+    }
+    source += "func main() { _ := step0() |> () -> 7; }\n";
+    auto parsed = parse(Lexer::lex(source).tokens);
+    REQUIRE(parsed.diagnostics.empty());
+    REQUIRE(parsed.source.has_value());
+    std::vector<SourceFile> files;
+    files.push_back(std::move(*parsed.source));
+    auto checked = TypeChecker { files }.check();
+    for (const auto &diagnostic : checked.diagnostics)
+        INFO(diagnostic.message);
+    REQUIRE(checked.diagnostics.empty());
+    unsigned checked_steps = 0;
+    for (const auto &function : checked.hir_program.functions) {
+        if (!function.name.starts_with("step"))
+            continue;
+        ++checked_steps;
+        REQUIRE(function.effect_bounds.size() == 1);
+        CHECK(checked.hir_program.types.records[function.effect_bounds.front()].name == "Ask");
+    }
+    CHECK(checked_steps == chain_length);
+    CHECK(verify_hir(checked.hir_program).valid());
+}
 
 TEST_CASE("catch clauses retain local storage and control flow in the enclosing function")
 {
@@ -385,6 +623,75 @@ TEST_CASE("effect contracts and lexical handler selection reach MIR")
         entry->instructions.front().handler_scope = 999;
         CHECK_FALSE(ryo::compiler::MirVerifier { }.verify(mir).valid());
     }
+}
+
+TEST_CASE("calls to internally handled effects do not create outward continuations")
+{
+    using namespace ryo::compiler;
+    const std::string source = R"(
+        type Ask effect { value() i64; }
+        type Answer struct { number: i64 }
+        instance Ask for Answer {
+            control value(handler: Answer) { return handler.number; }
+        }
+        func read() i64 uses {Ask} { return Ask.value(); }
+        func handled() i64 { return read() |> Answer{number: 42}; }
+        func caller() i64 { return handled(); }
+        func main() { var result = caller(); }
+    )";
+    auto parsed = parse(Lexer::lex(source).tokens);
+    for (const auto &diagnostic : parsed.diagnostics)
+        MESSAGE(diagnostic.message);
+    REQUIRE(parsed.source.has_value());
+    std::vector<SourceFile> files;
+    files.push_back(std::move(*parsed.source));
+    const auto checked = TypeChecker { files }.check();
+    for (const auto &diagnostic : checked.diagnostics)
+        MESSAGE(diagnostic.message);
+    REQUIRE(checked.diagnostics.empty());
+    const auto verified = verify_hir(checked.hir_program);
+    REQUIRE(verified.valid());
+    auto mir = MirBuilder::lower(*verified.verified);
+    analyze_mir_continuations(mir);
+    REQUIRE(MirVerifier::verify(mir).valid());
+
+    const auto function = [&](std::string_view name) -> const MirFunction * {
+        const auto found = std::ranges::find(mir.functions, name, &MirFunction::name);
+        return found == mir.functions.end() ? nullptr : &*found;
+    };
+    const auto *read = function("read");
+    const auto *handled = function("handled");
+    const auto *caller = function("caller");
+    REQUIRE(read != nullptr);
+    REQUIRE(handled != nullptr);
+    REQUIRE(caller != nullptr);
+    CHECK(read->has_continuation);
+    REQUIRE(read->effect_bounds.size() == 1);
+    CHECK(handled->has_continuation);
+    CHECK(handled->effect_bounds.empty());
+    bool handled_calls_read = false;
+    for (const auto &block : handled->blocks)
+        for (const auto &instruction : block.instructions)
+            if (instruction.opcode == MirOpcode::Call && instruction.callee == read->id)
+                handled_calls_read = std::ranges::any_of(
+                    handled->continuation_points, [&](const MirContinuationPoint &point) {
+                        return point.instruction == instruction.id;
+                    });
+    REQUIRE(handled_calls_read);
+    bool caller_calls_handled = false;
+    for (const auto &block : caller->blocks)
+        for (const auto &instruction : block.instructions)
+            if (instruction.opcode == MirOpcode::Call && instruction.callee == handled->id) {
+                caller_calls_handled = true;
+                CHECK_FALSE(std::ranges::any_of(
+                    caller->continuation_points, [&](const MirContinuationPoint &point) {
+                        return point.instruction == instruction.id;
+                    }));
+            }
+    CHECK(caller_calls_handled);
+    CHECK(caller->requires_effect_context);
+    CHECK_FALSE(caller->has_continuation);
+    CHECK(caller->continuation_points.empty());
 }
 
 TEST_CASE("type solver defers defaults until all equations are available")
@@ -954,6 +1261,48 @@ TEST_CASE("common type rewrites preserve every supported integer domain")
                     == common_term(types, x, common_term(types, y, z)));
             }
         }
+}
+
+TEST_CASE("shared type replacement preserves substitution semantics")
+{
+    using namespace ryo::compiler;
+    HIRTypeTable types;
+    HIRType type;
+    type.name = "item";
+    const auto item = types.intern(type);
+    type = { };
+    type.parameter = 11;
+    const auto first = types.intern(type);
+    type.parameter = 12;
+    const auto second = types.intern(type);
+    type.parameter = 13;
+    const auto unbound = types.intern(type);
+    const std::vector<SymbolId> parameters { 11, 12 };
+    GenericBindings bindings;
+    bindings.types = { { 11, item }, { 12, item } };
+    type = { };
+    type.kind = HIRType::Kind::Array;
+    type.arguments = { GenericArgument { first } };
+    type.array_length.emplace();
+    type.array_length->kind = ConstantExpression::Kind::Size;
+    type.array_length->type_operand = second;
+    const auto array = types.intern(type);
+    type = { };
+    type.kind = HIRType::Kind::Function;
+    type.arguments = { GenericArgument { types.pointer_type(first, true) },
+        GenericArgument { types.slice_type(second, true) }, GenericArgument { unbound },
+        GenericArgument { array } };
+    type.function_effects = { first, second };
+    const auto function = types.intern(type);
+    TypeSubstitution replacement(types, parameters, item);
+    CHECK(replacement.apply(function) == TypeSubstitution(types, bindings).apply(function));
+    CHECK(replacement.apply(first) == item);
+    CHECK(replacement.apply(second) == item);
+    CHECK(replacement.apply(unbound) == unbound);
+    CHECK(TypeSubstitution(types, std::span<const SymbolId> { }, item).apply(function) == function);
+    // A new owner must not reuse the preceding operation's memoized result.
+    CHECK(TypeSubstitution(types, parameters, unbound).apply(first) == unbound);
+    CHECK(types.validate().empty());
 }
 
 TEST_CASE("normalized constraints merge origins and preserve conversion direction")

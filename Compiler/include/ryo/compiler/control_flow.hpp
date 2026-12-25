@@ -2,8 +2,10 @@
 
 #include <ryo/compiler/ir.hpp>
 
+#include <cstddef>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace ryo::compiler {
 
@@ -14,11 +16,14 @@ class MirControlFlow {
 public:
     explicit MirControlFlow(const MirFunction &function);
     [[nodiscard]] std::unordered_set<BlockId> reachable_from(BlockId start) const;
+    [[nodiscard]] bool dominates(BlockId definition, BlockId use) const;
 
     std::unordered_map<BlockId, std::vector<BlockId>> predecessors;
     std::unordered_map<BlockId, std::vector<BlockId>> successors;
-    std::unordered_map<BlockId, std::unordered_set<BlockId>> dominators;
     std::unordered_set<BlockId> reachable;
+
+private:
+    std::unordered_map<BlockId, std::pair<std::size_t, std::size_t>> dominance_intervals_;
 };
 
 // Both MIR construction and error lowering use the same cleanup protocol.

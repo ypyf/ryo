@@ -1,0 +1,13 @@
+name = "parallel-codegen-units"
+
+[profile.debug]
+opt-level = 0
+codegen-units = 2
+
+[profile.test]
+opt-level = 0
+codegen-units = 3
+
+[profile.release]
+opt-level = 3
+codegen-units = 4

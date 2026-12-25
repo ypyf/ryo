@@ -65,9 +65,11 @@ void print_help(std::ostream &output)
               "  -L <path>              Native library search directory (repeatable)\n"
               "  -l <name>              Link a native library (repeatable)\n"
               "  --framework=<name>     Link a macOS framework (repeatable)\n"
-              "  --debug                 Use the debug build mode (default, O0)\n"
-              "  --release               Use the release build mode (O3)\n"
-              "  --opt-level=<0|1|2|3> LLVM optimization level (default follows build mode)\n"
+              "  --debug                 Use the debug profile (defaults to O0, 256 units)\n"
+              "  --release               Use the release profile (defaults to O3, 16 units)\n"
+              "  --opt-level=<0|1|2|3> Override the selected profile's optimization level\n"
+              "  --codegen-units=<N>     Parallel LLVM codegen units (default: 256 debug/test, 16 "
+              "release)\n"
               "  --const-depth=<N>     Compile-time evaluation depth (default "
            << ryo::compiler::limits::default_constant_evaluation_depth
            << ")\n"
@@ -152,8 +154,13 @@ ParseResult parse_command_line(int argc, char **argv)
         if (argument == "--debug" || argument == "--release") {
             result.command.compile.build_mode
                 = argument == "--debug" ? BuildMode::Debug : BuildMode::Release;
-            result.command.compile.opt_level
-                = argument == "--debug" ? ryo::compiler::OptLevel::O0 : ryo::compiler::OptLevel::O3;
+            result.command.compile.build_mode_explicit = true;
+            if (!result.command.compile.opt_level_explicit)
+                result.command.compile.opt_level = argument == "--debug"
+                    ? ryo::compiler::OptLevel::O0
+                    : ryo::compiler::OptLevel::O3;
+            if (!result.command.compile.codegen_units_explicit)
+                result.command.compile.codegen_units = argument == "--debug" ? 256U : 16U;
             continue;
         }
         if (argument == "--emit-hir") {
@@ -285,6 +292,7 @@ ParseResult parse_command_line(int argc, char **argv)
             }
             result.command.compile.opt_level
                 = static_cast<ryo::compiler::OptLevel>(value.front() - '0');
+            result.command.compile.opt_level_explicit = true;
             continue;
         }
         if (argument.starts_with("--target=")) {
@@ -293,6 +301,29 @@ ParseResult parse_command_line(int argc, char **argv)
                 result.error = "--target requires a target triple";
                 return result;
             }
+            continue;
+        }
+        if (argument == "--codegen-units" || argument.starts_with("--codegen-units=")) {
+            std::string_view value;
+            if (argument == "--codegen-units") {
+                if (index + 1 >= argc) {
+                    result.error
+                        = "--codegen-units requires a positive integer no greater than 256";
+                    return result;
+                }
+                value = argv[++index];
+            } else {
+                value = argument.substr(16);
+            }
+            unsigned units = 0;
+            const auto parsed = std::from_chars(value.data(), value.data() + value.size(), units);
+            if (parsed.ec != std::errc { } || parsed.ptr != value.data() + value.size()
+                || units == 0 || units > 256) {
+                result.error = "--codegen-units requires a positive integer no greater than 256";
+                return result;
+            }
+            result.command.compile.codegen_units = units;
+            result.command.compile.codegen_units_explicit = true;
             continue;
         }
         if (argument == "--runtime-library" || argument.starts_with("--runtime-library=")) {
