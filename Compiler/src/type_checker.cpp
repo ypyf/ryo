@@ -5230,10 +5230,14 @@ void TypeChecker::refresh_type_syntax(const TypeExpr &syntax)
         refresh_type_syntax(*syntax.element);
     for (const auto &argument : syntax.generic_arguments)
         refresh_generic_syntax(argument);
-    if (!syntax.omitted_array_length)
-        facts_.checked_type_expressions.insert_or_assign(&syntax,
-            type_table_.intern(TypeSubstitution(type_table_, effect_arguments_)
-                    .apply(resolve_type_syntax(syntax, current_file_, current_parameters()))));
+    if (!syntax.omitted_array_length) {
+        auto type = TypeSubstitution(type_table_, effect_arguments_)
+                        .apply(resolve_type_syntax(syntax, current_file_, current_parameters()));
+        if (current_function_ && current_function_->owner_target())
+            type = bind_self(type, type_of(*current_function_->owner_target()));
+        facts_.checked_type_expressions.insert_or_assign(
+            &syntax, type_table_.intern(std::move(type)));
+    }
 }
 
 void TypeChecker::refresh_generic_syntax(const GenericArgumentSyntax &syntax)

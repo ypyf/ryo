@@ -58,6 +58,10 @@ results remain local to one operation so different owners and changing type
 definitions cannot reuse stale results. While scopes are still being bound,
 `Self` substitution reads the current scopes.
 
+Method body type syntax applies both generic and `Self` substitutions before
+publishing checked types. Aggregate literal checking uses those types for its
+elements so contextual conversions cannot retain an unbound `Self` parameter.
+
 ## Parsing and name resolution boundaries
 
 The parser may normalize only forms whose meaning follows from local grammar.

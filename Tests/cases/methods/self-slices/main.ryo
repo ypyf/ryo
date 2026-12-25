@@ -1,0 +1,68 @@
+import "std/testing";
+
+type Packet[T] struct { value: T }
+
+func Packet.tail(values: *[3]Self) []Self {
+    var view: []Self = values[..];
+    return view[1..];
+}
+
+func Packet.readonly(values: []Self) []const Self {
+    var view: []const Self = values;
+    return view[..];
+}
+
+func Packet.from_pointer(pointer: *Self, length: usize) []Self {
+    return []Self(pointer, length);
+}
+
+func Packet.readonly_from_pointer(pointer: *const Self, length: usize) []const Self {
+    return []const Self(pointer, length);
+}
+
+func Packet.views(values: []Self) [2][]const Self {
+    return [2][]const Self{values, values[1..]};
+}
+
+func Packet.empty() []Self {
+    var view: []Self = nil;
+    return view;
+}
+
+test "generic methods resolve mutable and readonly Self slices" {
+    values := [3]Packet[i32]{
+        Packet[i32]{value: 7}, Packet[i32]{value: 9}, Packet[i32]{value: 11}
+    };
+    tail := Packet[i32].tail(&values);
+    testing.expect_eq(2, tail.len);
+    testing.expect_eq(9, tail[0].value);
+    tail[1].value = 13;
+    testing.expect_eq(13, values[2].value);
+    readonly := Packet[i32].readonly(tail);
+    testing.expect_eq(2, readonly.len);
+    testing.expect_eq(13, readonly[1].value);
+    constructed := Packet[i32].from_pointer(&values[0], 3);
+    testing.expect_eq(3, constructed.len);
+    constructed[0].value = 17;
+    const_read := Packet[i32].readonly_from_pointer(&values[0], 3);
+    testing.expect_eq(17, const_read[0].value);
+    views := Packet[i32].views(constructed);
+    testing.expect_eq(3, views[0].len);
+    testing.expect_eq(2, views[1].len);
+    testing.expect_eq(9, views[1][0].value);
+    testing.expect_eq(0, Packet[i32].empty().len);
+}
+
+test "Self slice construction keeps generic instances independent" {
+    values := [3]Packet[bool]{
+        Packet[bool]{value: true}, Packet[bool]{value: false}, Packet[bool]{value: true}
+    };
+    tail := Packet[bool].tail(&values);
+    testing.expect_eq(2, tail.len);
+    testing.expect_eq(false, tail[0].value);
+    testing.expect_eq(true, Packet[bool].readonly(tail)[1].value);
+    view := Packet[bool].from_pointer(&values[0], 3);
+    testing.expect_eq(true, view[0].value);
+    testing.expect_eq(false, view[1].value);
+    testing.expect_eq(0, Packet[bool].empty().len);
+}

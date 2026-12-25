@@ -1,0 +1,39 @@
+import "std/testing";
+
+type Packet[T] struct { value: T }
+
+func Packet.pair(self: Self, other: Self) [2]Self {
+    return [2]Self{self, other};
+}
+
+func Packet.inferred_pair(self: Self, other: Self) [2]Self {
+    values := [_]Self{self, other};
+    return values;
+}
+
+func Packet.nested(self: Self, other: Self) [2][2]Self {
+    return [2][2]Self{[2]Self{self, other}, [_]Self{other, self}};
+}
+
+test "generic methods resolve Self in fixed and inferred array literals" {
+    first := Packet[i32]{value: 7};
+    other := Packet[i32]{value: 9};
+    pair := first.pair(other);
+    testing.expect_eq(2, pair.len);
+    testing.expect_eq(7, pair[0].value);
+    testing.expect_eq(9, pair[1].value);
+    inferred := other.inferred_pair(first);
+    testing.expect_eq(9, inferred[0].value);
+    testing.expect_eq(7, inferred[1].value);
+    nested := first.nested(other);
+    testing.expect_eq(7, nested[0][0].value);
+    testing.expect_eq(9, nested[0][1].value);
+    testing.expect_eq(9, nested[1][0].value);
+    testing.expect_eq(7, nested[1][1].value);
+}
+
+test "Self array literals keep generic method instances independent" {
+    values := Packet[bool]{value: true}.pair(Packet[bool]{value: false});
+    testing.expect_eq(true, values[0].value);
+    testing.expect_eq(false, values[1].value);
+}
