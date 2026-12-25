@@ -34,6 +34,7 @@ ryo_rt_error_trace_start(bytes: ptr, length: u64) -> ()
 ryo_rt_error_trace_write_stderr() -> ()
 ryo_rt_error_trace_clear() -> ()
 ryo_rt_unix_nanos() -> i64
+ryo_rt_monotonic_nanos() -> u64
 ryo_rt_format_f32(value: f32, output: ptr, capacity: u64) -> u64
 ryo_rt_format_f64(value: f64, output: ptr, capacity: u64) -> u64
 ryo_rt_format_f128(bits: u128, output: ptr, capacity: u64) -> u64
@@ -249,7 +250,7 @@ and binary128 directly. Binary128 formatting does not depend on a host
 fixed-capacity stack storage; it does not allocate memory or depend on a
 floating-point `printf` implementation.
 
-## Wall-Clock Time
+## Wall-Clock and Monotonic Time
 
 `ryo_rt_unix_nanos` reads the platform's wall clock and returns nanoseconds
 since the Unix epoch:
@@ -273,9 +274,21 @@ immediately, with the same cleanup behavior as `ryo_rt_abort`.
 
 The operation performs no heap allocation and guarantees neither monotonicity
 nor nanosecond resolution. The `std/time` implementation of `WallClock.now()`
-for `SystemTime` imports this symbol from `std/runtime` and
+for `SystemClock` imports this symbol from `std/runtime` and
 wraps its result in a `Timestamp`. Extracting nanoseconds from that value makes
 no native call.
+
+`ryo_rt_monotonic_nanos` returns a nondecreasing nanosecond count from a
+monotonic platform clock. macOS and Linux use `clock_gettime(CLOCK_MONOTONIC)`.
+Windows uses `QueryPerformanceCounter` scaled by `QueryPerformanceFrequency`.
+The origin is platform-defined and the value is not a Unix timestamp. The
+operation performs no heap allocation. Overflow or an unavailable platform
+clock terminates execution with the runtime's fatal behavior.
+
+The `std/time` implementation of `MonotonicClock.now()` for `SystemClock`
+wraps this count in an `Instant`. `Instant` values can be ordered and their
+nanosecond counts subtracted to measure elapsed time. They must not be used as
+calendar timestamps or mixed with `Timestamp` values.
 
 ## C++ Dependencies
 

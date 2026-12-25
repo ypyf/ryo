@@ -24,6 +24,7 @@ void ryo_rt_memmove(void *destination, const void *source, std::uint64_t byte_co
 void ryo_rt_memcpy(void *destination, const void *source, std::uint64_t byte_count);
 void ryo_rt_memset_zero(void *destination, std::uint64_t byte_count);
 std::int64_t ryo_rt_unix_nanos();
+std::uint64_t ryo_rt_monotonic_nanos();
 void ryo_rt_error_trace_start(const void *bytes, std::uint64_t length);
 void ryo_rt_error_trace_write_stderr(void);
 void ryo_rt_error_trace_clear(void);

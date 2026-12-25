@@ -1,5 +1,5 @@
 import "std/ffi";
-import { ryo_rt_unix_nanos } from "std/runtime";
+import { ryo_rt_monotonic_nanos, ryo_rt_unix_nanos } from "std/runtime";
 
 type Timestamp struct {
     private nanos: i64,
@@ -13,14 +13,36 @@ func Timestamp.unix_nanos(self: Self) i64 uses {} {
     return self.nanos;
 }
 
+type Instant struct {
+    private nanos: u64,
+}
+
+func Instant.from_nanos(nanos: u64) Self uses {} {
+    return Self{nanos: nanos};
+}
+
+func Instant.as_nanos(self: Self) u64 uses {} {
+    return self.nanos;
+}
+
 type WallClock effect {
     now() Timestamp;
 }
 
-type SystemTime struct {}
+type SystemClock struct {}
 
-instance WallClock for SystemTime {
+instance WallClock for SystemClock {
     func now(self: Self) Timestamp {
         return Timestamp.from_unix_nanos(i64(ryo_rt_unix_nanos()));
+    }
+}
+
+type MonotonicClock effect {
+    now() Instant;
+}
+
+instance MonotonicClock for SystemClock {
+    func now(self: Self) Instant {
+        return Instant.from_nanos(u64(ryo_rt_monotonic_nanos()));
     }
 }

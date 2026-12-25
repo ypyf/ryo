@@ -604,17 +604,23 @@ tests. Cryptographic randomness requires a separate secure random source.
 
 ## `std/time`
 
-This module provides wall-clock Unix timestamps:
+This module provides wall-clock Unix timestamps and monotonic instants:
 
 ```ryo
 func Timestamp.from_unix_nanos(nanos: i64) Self uses {};
 func Timestamp.unix_nanos(self: Self) i64 uses {};
+func Instant.from_nanos(nanos: u64) Self uses {};
+func Instant.as_nanos(self: Self) u64 uses {};
 
 type WallClock effect {
     now() Timestamp;
 }
 
-type SystemTime struct {}
+type SystemClock struct {}
+
+type MonotonicClock effect {
+    now() Instant;
+}
 ```
 
 `Timestamp` is a time value containing signed nanoseconds since
@@ -626,16 +632,25 @@ functions perform no effects and require no installed clock. A timestamp can
 be copied and used after the handler installation ends; it captures no handler
 or continuation.
 
-`SystemTime` implements `WallClock.now()` by reading the system clock and
+`SystemClock` implements `WallClock.now()` by reading the system clock and
 returning a `Timestamp`. Nanoseconds specify the unit, not the clock's
 resolution. Successive readings may be equal or decrease when
 the system clock is adjusted; this clock is unsuitable for measuring elapsed
 time reliably.
 
-`SystemTime` must be installed explicitly. It requires no `Alloc` handler. If
+`SystemClock` must be installed explicitly. It requires no `Alloc` handler. If
 reading the clock fails or its timestamp cannot be represented in `i64`, the
 process terminates as with `panic()`. Custom `WallClock` handlers follow the
 ordinary effect and handler rules.
+
+`MonotonicClock` provides an `Instant` from a clock that does not move backward
+when the system wall clock is adjusted. `Instant.as_nanos()` returns an opaque
+nanosecond count from an unspecified clock origin. The count is suitable for
+ordering readings and calculating elapsed intervals. It must not be converted
+to a calendar date or compared with a `Timestamp`.
+
+`SystemClock` implements both `WallClock` and `MonotonicClock`. Its monotonic
+implementation uses the platform monotonic counter and does not allocate.
 
 A timestamp can initialize a pseudorandom generator:
 
@@ -644,7 +659,7 @@ import "std/time";
 import "std/random";
 
 func main() {
-    timestamp := time.WallClock.now() with time.SystemTime{};
+    timestamp := time.WallClock.now() with time.SystemClock{};
     seed := u64(timestamp.unix_nanos());
     rng := random.SplitMix64.new(seed);
 print(random.Random.next_u64() |> rng);

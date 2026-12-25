@@ -1404,6 +1404,32 @@ extern "C" std::int64_t ryo_rt_unix_nanos()
     return *value;
 }
 
+extern "C" std::uint64_t ryo_rt_monotonic_nanos()
+{
+#if defined(_WIN32)
+    LARGE_INTEGER counter { };
+    LARGE_INTEGER frequency { };
+    if (!QueryPerformanceCounter(&counter) || !QueryPerformanceFrequency(&frequency)
+        || counter.QuadPart < 0 || frequency.QuadPart <= 0)
+        std::abort();
+    using u128 = unsigned __int128;
+    const auto nanos
+        = static_cast<u128>(counter.QuadPart) * 1000000000 / static_cast<u128>(frequency.QuadPart);
+    if (nanos > std::numeric_limits<std::uint64_t>::max())
+        std::abort();
+    return static_cast<std::uint64_t>(nanos);
+#else
+    timespec time { };
+    if (clock_gettime(CLOCK_MONOTONIC, &time) != 0 || time.tv_sec < 0)
+        std::abort();
+    const auto value = ryo::runtime::monotonic_nanos(
+        static_cast<std::uint64_t>(time.tv_sec), static_cast<std::uint64_t>(time.tv_nsec));
+    if (!value)
+        std::abort();
+    return *value;
+#endif
+}
+
 extern "C" void ryo_rt_error_trace_start(const void *bytes, std::uint64_t length)
 {
     auto *snapshot = push_error_trace(bytes, length);

@@ -6,6 +6,16 @@
 
 namespace ryo::runtime {
 
+[[nodiscard]] inline std::optional<std::uint64_t> monotonic_nanos(
+    std::uint64_t seconds, std::uint64_t nanos)
+{
+    constexpr std::uint64_t billion = 1000000000;
+    constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
+    if (nanos >= billion || seconds > (maximum - nanos) / billion)
+        return std::nullopt;
+    return seconds * billion + nanos;
+}
+
 [[nodiscard]] inline std::optional<std::int64_t> unix_nanos(
     std::int64_t seconds, std::int64_t nanos)
 {

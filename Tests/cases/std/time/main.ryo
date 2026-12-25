@@ -63,8 +63,8 @@ test "a fixed clock reproduces the random sequence" {
     }
 }
 
-test "system time supplies nanosecond Unix seeds" {
-    timestamp := time.WallClock.now() |> time.SystemTime{};
+test "system clock supplies nanosecond Unix seeds" {
+    timestamp := time.WallClock.now() |> time.SystemClock{};
     nanos := timestamp.unix_nanos();
     // Broad bounds detect seconds/milliseconds or a foreign epoch. No
     // monotonicity or distinctness is required of successive wall-clock reads.
@@ -74,4 +74,26 @@ test "system time supplies nanosecond Unix seeds" {
     second := random.SplitMix64.new(u64(nanos));
     testing.expect_eq(random.Random.next_u64() |> first,
         random.Random.next_u64() |> second);
+}
+
+type FixedInstant struct { nanos: u64 }
+instance time.MonotonicClock for FixedInstant {
+    func now(self: Self) time.Instant {
+        return time.Instant.from_nanos(self.nanos);
+    }
+}
+
+func monotonic_value() u64 uses {time.MonotonicClock} {
+    return time.MonotonicClock.now().as_nanos();
+}
+
+test "monotonic clocks expose opaque instants" {
+    testing.expect_eq(42, monotonic_value() |> FixedInstant{nanos: 42});
+    testing.expect_eq(0, monotonic_value() |> FixedInstant{nanos: 0});
+}
+
+test "system clock provides a nondecreasing monotonic instant" {
+    first := time.MonotonicClock.now() |> time.SystemClock{};
+    second := time.MonotonicClock.now() |> time.SystemClock{};
+    testing.expect(second.as_nanos() >= first.as_nanos());
 }

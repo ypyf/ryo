@@ -7,6 +7,7 @@
 #include <limits>
 
 using ryo::runtime::filetime_unix_nanos;
+using ryo::runtime::monotonic_nanos;
 using ryo::runtime::unix_nanos;
 
 TEST_CASE("Unix nanoseconds preserve the epoch and signed range")
@@ -39,6 +40,16 @@ TEST_CASE("Windows FILETIME converts its epoch and checks nanosecond overflow")
     CHECK_FALSE(filetime_unix_nanos(epoch - 92233720368547759).has_value());
     CHECK_FALSE(filetime_unix_nanos(0).has_value());
     CHECK_FALSE(filetime_unix_nanos(~std::uint64_t(0)).has_value());
+}
+
+TEST_CASE("monotonic nanoseconds convert unsigned clock values safely")
+{
+    CHECK(monotonic_nanos(0, 0) == 0);
+    CHECK(monotonic_nanos(1, 123) == 1000000123);
+    CHECK(monotonic_nanos(std::numeric_limits<std::uint64_t>::max() / 1000000000, 0).has_value());
+    CHECK_FALSE(
+        monotonic_nanos(std::numeric_limits<std::uint64_t>::max() / 1000000000 + 1, 0).has_value());
+    CHECK_FALSE(monotonic_nanos(0, 1000000000).has_value());
 }
 
 TEST_CASE("binary128 arithmetic emits the chosen IEEE quiet NaN encoding")
