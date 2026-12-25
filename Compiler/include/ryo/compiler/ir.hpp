@@ -426,6 +426,9 @@ enum class MirOpcode {
     HandleEnd,
     Resume,
     Print,
+    ErrorTracePush,
+    ErrorTracePrint,
+    ErrorTraceClear,
     Unary,
     Binary,
     Convert,
@@ -470,6 +473,7 @@ struct MirInstruction {
     std::vector<MirCatchClause> catch_clauses = { };
     std::optional<NodeId> variant = std::nullopt;
     std::optional<TypeId> print_type = std::nullopt;
+    bool print_stderr = false;
     std::optional<HIRPropertyProjection> property_projection = std::nullopt;
     std::optional<BigInt> integer_value = std::nullopt;
     std::optional<std::vector<std::uint64_t>> floating_value = std::nullopt;
@@ -612,6 +616,7 @@ struct MirProgram {
     std::vector<MirFunction> functions;
     std::vector<ObjectLifetime> lifetimes;
     bool test_mode = false;
+    bool debug_errors = false;
     struct ErrorResult {
         TypeId value;
         DeclarationId success;

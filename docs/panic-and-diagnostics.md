@@ -23,7 +23,33 @@ runtime detects and owns the fault; otherwise it is undefined behavior.
 
 The compiler represents `panic()` as a MIR terminator with no normal successor.
 
-## 2. Diagnostic Records
+## 2. Unhandled error effects
+
+The generated process entry catches every error effect that escapes the root
+`main`, regardless of the error effect type. It writes
+`unhandled error: <Effect>.<operation>` to standard error, performs the normal
+defer cleanup, and exits with status `1`. An error handled by a source `catch`
+does not reach this report.
+
+Debug builds also record the source locations visited while the error moves
+through calls and print them after the heading `call stack:`. The locations are
+reported in propagation order. Release builds omit this source propagation
+trace. The trace is bounded by the private runtime ABI limits described in
+[Runtime](runtime.md#error-trace-abi).
+
+The report does not depend on the standard library `Failure` type. Any source
+error effect that escapes the entry boundary uses the same process-entry
+behavior.
+
+## 3. Runtime panic output
+
+When `ryo_rt_abort` handles a panic, it writes `runtime panic` to standard
+error and terminates the process. On macOS and Linux it also writes a native
+call stack using the platform backtrace facilities. Other targets write the
+panic heading without a native stack trace when those facilities are not
+available. A runtime panic is distinct from an unhandled source error effect.
+
+## 4. Diagnostic Records
 
 `diagnostic(message)` accepts a `[]const u8` expression. A diagnostic record
 contains the exact bytes of the evaluated slice. The record payload is
@@ -31,7 +57,7 @@ not formatted or interpolated.
 
 The diagnostic record definition does not specify storage, record ordering, lifetime, reporting, or compile-time removal.
 
-## 3. Compiler Diagnostics
+## 5. Compiler Diagnostics
 
 A compiler diagnostic contains a source file, line, column, severity,
 category, message, and source span when one exists. Notes may have their own

@@ -10,7 +10,9 @@ void ryo_rt_memmove(void *destination, const void *source, std::uint64_t byte_co
 void ryo_rt_memcpy(void *destination, const void *source, std::uint64_t byte_count);
 void ryo_rt_memset_zero(void *destination, std::uint64_t byte_count);
 std::int64_t ryo_rt_unix_nanos();
-bool ryo_rt_write_stdout(const void *bytes, std::uint64_t length);
+void ryo_rt_error_trace_push(const void *bytes, std::uint64_t length);
+void ryo_rt_error_trace_write_stderr(void);
+void ryo_rt_error_trace_clear(void);
 // Handles 0, 1, and 2 identify stdin, stdout, and stderr. Other handles are
 // returned by open and remain opaque to Ryo programs.
 // Open modes match std/io.FileMode declaration order: read, write, append,

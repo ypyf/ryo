@@ -1,0 +1,11 @@
+type Ask effect {
+    value() i32;
+}
+
+func main() uses {Ask} {
+    Ask.value();
+}
+
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "entry `main` leaves effect `Ask` unhandled"

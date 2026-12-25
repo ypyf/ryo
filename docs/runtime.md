@@ -3,7 +3,7 @@
 The Ryo runtime is the small platform-dependent support library linked into
 executables produced by the compiler. It provides process termination,
 allocation, release, byte-memory operations, wall-clock time, floating-point
-formatting, and standard-output primitives. It does not implement source-level
+formatting, and stream I/O primitives. It does not implement source-level
 type checking, value semantics, or language-level automatic cleanup.
 
 ## ABI
@@ -23,11 +23,13 @@ ryo_rt_memmove(destination: ptr, source: ptr, byte_count: u64) -> ()
 ryo_rt_memcpy(destination: ptr, source: ptr, byte_count: u64) -> ()
 ryo_rt_memset_zero(destination: ptr, byte_count: u64) -> ()
 ryo_rt_abort() -> Never
-ryo_rt_write_stdout(bytes: ptr, length: u64) -> bool
 ryo_rt_open(path: ptr, mode: u32, error_code: ptr) -> isize
 ryo_rt_read(handle: isize, buffer: ptr, length: u64, error_code: ptr) -> i64
 ryo_rt_write(handle: isize, buffer: ptr, length: u64, error_code: ptr) -> i64
 ryo_rt_close(handle: isize, error_code: ptr) -> i32
+ryo_rt_error_trace_push(bytes: ptr, length: u64) -> ()
+ryo_rt_error_trace_write_stderr() -> ()
+ryo_rt_error_trace_clear() -> ()
 ryo_rt_unix_nanos() -> i64
 ryo_rt_format_f32(value: f32, output: ptr, capacity: u64) -> u64
 ryo_rt_format_f64(value: f64, output: ptr, capacity: u64) -> u64
@@ -135,17 +137,50 @@ Stack exhaustion, invalid memory access, and operating-system termination are
 handled by the target platform unless the compiler-generated program reaches
 `ryo_rt_abort` first.
 
-## Standard Output
+## Stream I/O
 
-`ryo_rt_write_stdout` makes one write attempt to standard output for the supplied
-byte sequence. When `length == 0`, it returns `true` without accessing `bytes`.
-For a nonzero length, `bytes` must point to at least `length` readable bytes.
+`ryo_rt_read`, `ryo_rt_write`, and `ryo_rt_close` use an `isize` handle. Handles
+`0`, `1`, and `2` identify standard input, standard output, and standard error.
+Other handles are the opaque values returned by `ryo_rt_open`. The Windows
+implementation maps the three standard handles to the corresponding operating
+system handles. Unix implementations pass other handles to the C library as
+file descriptors.
 
-The runtime caps one platform write attempt at the largest count accepted by
-the target output API. It returns `true` only when the complete requested
-length is written by that attempt. It returns `false` for an interrupted,
-partial, or failed write. Bytes written before a partial or failed write remain
-observable. The function does not retry and does not append a terminator.
+`ryo_rt_write` returns the number of bytes accepted, or `-1` on failure. If
+`error_code` is non-null, the runtime initializes it to zero and stores the
+platform error when the call fails. A zero `length` returns zero without
+accessing `buffer`. For a nonzero length, `buffer` must designate the bytes
+needed by the requested write. The runtime limits one platform call to the
+largest count accepted by that platform and returns the count from that call.
+Unix retries a call interrupted by `EINTR`; it does not retry a short write.
+Windows performs one `WriteFile` call and also does not retry a short write.
+Bytes accepted before a short or failed write remain observable, and the
+runtime does not append a terminator.
+
+The source-level `std/io` handlers check the negative return value and convert
+the platform error to `IoError.OsError`. Their `write_all` helpers repeat
+short writes and raise `IoError.WriteZero` when a write makes no progress.
+Compiler-generated `print` buffering stops adding output after a short or
+failed buffer flush. The source-level `print` operation has no error result,
+so a write failure is not propagated to its caller. Compiler-generated test
+reports, unhandled-error reports, panic text, and error trace lines are also
+best-effort outputs and ignore their write result while reporting the original
+failure.
+
+## Error trace ABI
+
+The compiler uses the three `ryo_rt_error_trace_*` symbols for debug-build
+error propagation. `ryo_rt_error_trace_push` records one source location as a
+byte sequence. `ryo_rt_error_trace_write_stderr` writes the recorded locations
+to standard error as lines prefixed with `  at ` and then clears the trace.
+`ryo_rt_error_trace_clear` discards the current trace when a matching catch
+handles the error.
+
+The trace is per thread, has a capacity of 64 locations, and stores at most
+512 bytes per location. A location equal to the immediately preceding entry is
+stored once. These limits keep error reporting allocation-free. The trace ABI
+is private to compiler-generated code and is not a source-level effect or
+public library interface.
 
 ## Floating-Point Formatting
 

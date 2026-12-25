@@ -179,6 +179,7 @@ private:
     BlockId current_ = 0;
     SlotId error_slot_ = 0;
     SourceSpan span_;
+    std::string source_location_;
     ScopeId scope_ = 0;
     std::map<ValueId, TypeId> values_;
     struct Region {
@@ -363,6 +364,17 @@ private:
         block(current_).terminator = MirTerminator { MirTerminatorKind::Switch, { result },
             { normal_edge, error_edge }, span_ };
         current_ = failed;
+        if (owner_.program_.debug_errors && function_.role != FunctionRole::EntryBody
+            && function_.role != FunctionRole::TestBody && !source_location_.empty()) {
+            MirInstruction trace;
+            trace.id = next_instruction_++;
+            trace.scope = scope_;
+            trace.opcode = MirOpcode::ErrorTracePush;
+            trace.type = owner_.tuple({ });
+            trace.text = source_location_;
+            trace.span = span_;
+            block(current_).instructions.push_back(std::move(trace));
+        }
         store(error_slot_, payload(storage, owner_.error_type_, layout.error));
         branch(route(scopes));
         current_ = normal;
@@ -410,6 +422,16 @@ private:
     ValueId error(const MirInstruction &instruction)
     {
         const auto &operation = owner_.operation(instruction);
+        if (owner_.program_.debug_errors && !instruction.source_location.empty()) {
+            MirInstruction trace;
+            trace.id = next_instruction_++;
+            trace.scope = instruction.scope;
+            trace.opcode = MirOpcode::ErrorTracePush;
+            trace.type = owner_.tuple({ });
+            trace.text = instruction.source_location;
+            trace.span = instruction.span;
+            block(current_).instructions.push_back(std::move(trace));
+        }
         auto arguments = instruction.operands;
         if (owner_.program_.test_mode) {
             MirInstruction location;
@@ -650,9 +672,16 @@ void ErrorLowering::FunctionLowering::dispatch(
             if (!ErrorLowering::matches(operation, clause.pattern))
                 continue;
             cleanup(scopes[i]);
+            if (owner_.program_.debug_errors && function_.role != FunctionRole::Entry) {
+                MirInstruction clear;
+                clear.opcode = MirOpcode::ErrorTraceClear;
+                clear.type = owner_.tuple({ });
+                emit(std::move(clear));
+            }
             std::vector<ValueId> parameters;
             if (!block(clause.target).parameters.empty()
-                || function_.role == FunctionRole::TestEntry) {
+                || function_.role == FunctionRole::TestEntry
+                || function_.role == FunctionRole::Entry) {
                 const auto arguments = slot(operation.payload);
                 store(arguments, payload(error_slot_, operation.payload, operation.variant));
                 if (!block(clause.target).parameters.empty())
@@ -677,6 +706,29 @@ void ErrorLowering::FunctionLowering::dispatch(
                         LocationProjection::Kind::TupleElement,
                         static_cast<DeclarationId>(operation.parameters.size()))));
                     print(text("\n"));
+                } else if (function_.role == FunctionRole::Entry) {
+                    const auto print = [&](ValueId value, TypeId type) {
+                        emit({ .opcode = MirOpcode::Print,
+                            .type = owner_.tuple({ }),
+                            .operands = { value },
+                            .print_type = type,
+                            .print_stderr = true });
+                    };
+                    const auto text = [&](std::string value) {
+                        return emit({ .opcode = MirOpcode::Constant,
+                            .type = owner_.location_type_,
+                            .text = std::move(value) });
+                    };
+                    print(text("unhandled error: " + owner_.program_.types.display(operation.effect)
+                              + "." + operation.name + "\n"),
+                        owner_.location_type_);
+                    if (owner_.program_.debug_errors) {
+                        print(text("\ncall stack:\n"), owner_.location_type_);
+                        MirInstruction trace;
+                        trace.opcode = MirOpcode::ErrorTracePrint;
+                        trace.type = owner_.tuple({ });
+                        emit(std::move(trace));
+                    }
                 }
             }
             branch(clause.target, std::move(parameters));
@@ -780,6 +832,7 @@ void ErrorLowering::FunctionLowering::run()
         for (auto instruction : instructions) {
             span_ = instruction.span;
             scope_ = instruction.scope;
+            source_location_ = instruction.source_location;
             if (owner_.raises(instruction)) {
                 store(error_slot_, error(instruction));
                 branch(route(owner_.operation(instruction), instruction.handler_scopes));

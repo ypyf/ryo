@@ -4318,9 +4318,10 @@ void TypeChecker::validate_func_decl(const FuncDecl &function, std::size_t file_
         && (!function.parameters.empty() || !function.generic_parameters.empty()
             || function.external_symbol || function.export_symbol
             || (function.return_type
-                && !is_unit_type(resolve_alias(function_result_type(function))))
-            || function.uses.has_value())) {
-        report(file_index, "entry `main` must have signature `func main()` with no effect clause");
+                && !is_unit_type(resolve_alias(function_result_type(function)))))) {
+        report(file_index,
+            "entry `main` must have signature `func main()` with no parameters, "
+            "generic parameters, or non-unit result");
     }
 }
 
@@ -4999,7 +5000,11 @@ void TypeChecker::validate_effect_contracts()
                     inferred.uses.push_back(type_table_.intern(effect));
             }
             if (function == main_function_) {
-                for (const auto &effect : effects.uses) {
+                std::vector<TypeId> escaping_effects(
+                    direct_effects_[function].uses.begin(), direct_effects_[function].uses.end());
+                std::ranges::sort(escaping_effects);
+                for (const auto effect_id : escaping_effects) {
+                    const auto &effect = type_table_.records[effect_id];
                     const auto *declaration = effect.effect_declaration != 0
                         ? symbols_.effect_sources.at(effect.effect_declaration)
                         : nullptr;

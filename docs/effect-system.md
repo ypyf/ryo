@@ -330,9 +330,12 @@ ordinary calls, branches, and returns.
 ## Diagnostics and boundaries
 
 The process entry calls the root `main` under a generated wildcard `catch`.
-Normal completion returns exit status 0. An escaping error follows the usual
+The root `main` may declare an explicit `uses` upper bound, which is checked by
+the same rules as any other function. Normal completion returns exit status 0.
+An escaping error follows the usual
 [defer cleanup rules](defer.md) and returns status 1. Source calls to `main`,
-including recursive calls, propagate its inferred effects to their caller.
+including recursive calls, propagate its declared or inferred effects to their
+caller.
 
 Ordinary effects escaping the root `main` are compile-time errors. Global
 initializers and C exports must handle all effects, including errors.

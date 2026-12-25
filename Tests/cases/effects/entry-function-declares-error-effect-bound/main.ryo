@@ -1,0 +1,14 @@
+import { Failure } from "std/effects";
+import "std/fmt";
+import "std/io";
+
+type DeclaredOnly effect { value() i32; }
+
+func main() uses {DeclaredOnly, Failure[io.IoError]} {
+    fmt.print("main has an error effect bound\n");
+}
+
+// RUN: build
+// RUN: execute
+// EXIT: 0
+// STDOUT-EXACT: "main has an error effect bound\n"

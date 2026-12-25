@@ -1,9 +1,7 @@
-import { Failure } from "std/effects";
-
-type StartupError enum { Failed }
+type StartupError error { failed(message: []const u8); }
 
 func fail_at_startup() {
-    Failure[StartupError].raise(StartupError.Failed);
+    StartupError.failed("startup failed");
 }
 
 func panic() {}
@@ -17,3 +15,13 @@ func main() {
 // RUN: execute
 // EXIT: 1
 // STDOUT-EXACT: "42"
+// STDERR-CONTAINS: "unhandled error: StartupError.failed"
+// STDERR-CONTAINS: "call stack:"
+// STDERR-CONTAINS: "at main.ryo:4:5"
+// STDERR-CONTAINS: "at main.ryo:11:5"
+// RUN: build --release
+// RUN: execute
+// EXIT: 1
+// STDOUT-EXACT: "42"
+// STDERR-CONTAINS: "unhandled error: StartupError.failed"
+// STDERR-ABSENT: "call stack:"

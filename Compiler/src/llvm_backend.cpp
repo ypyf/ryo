@@ -1327,9 +1327,18 @@ void LlvmBackend::declare_runtime()
     panic_function->addFnAttr(Attribute::NoReturn);
     panic_function->addFnAttr(Attribute::NoUnwind);
     panic_function->addFnAttr(Attribute::Cold);
-    auto write = module_.getOrInsertFunction("ryo_rt_write_stdout",
-        FunctionType::get(Type::getInt1Ty(context_), { ptr, Type::getInt64Ty(context_) }, false));
+    auto write = module_.getOrInsertFunction("ryo_rt_write",
+        FunctionType::get(Type::getInt64Ty(context_),
+            { IntegerType::get(context_, module_.getDataLayout().getPointerSizeInBits()), ptr,
+                Type::getInt64Ty(context_), PointerType::get(context_, 0) },
+            false));
     dyn_cast<Function>(write.getCallee())->addFnAttr(Attribute::NoUnwind);
+    module_.getOrInsertFunction("ryo_rt_error_trace_push",
+        FunctionType::get(Type::getVoidTy(context_), { ptr, Type::getInt64Ty(context_) }, false));
+    module_.getOrInsertFunction("ryo_rt_error_trace_write_stderr",
+        FunctionType::get(Type::getVoidTy(context_), { }, false));
+    module_.getOrInsertFunction(
+        "ryo_rt_error_trace_clear", FunctionType::get(Type::getVoidTy(context_), { }, false));
 }
 
 void LlvmBackend::annotate_runtime_attributes()
@@ -1424,9 +1433,9 @@ void LlvmBackend::declare_program_entry()
         auto *status_type = StructType::get(Type::getInt1Ty(context_), pointer);
         auto *status = entry_builder.CreateAlloca(status_type, nullptr, "test.status");
         entry_builder.CreateStore(Constant::getNullValue(status_type), status);
-        auto write = module_.getOrInsertFunction("ryo_rt_write_stdout",
-            FunctionType::get(
-                Type::getInt1Ty(context_), { pointer, Type::getInt64Ty(context_) }, false));
+        auto write = module_.getFunction("ryo_rt_write");
+        auto *handle_type
+            = IntegerType::get(context_, module_.getDataLayout().getPointerSizeInBits());
         Value *all_passed = entry_builder.getTrue();
         for (const auto &test : program_.functions) {
             if (test.role != FunctionRole::TestEntry)
@@ -1460,7 +1469,10 @@ void LlvmBackend::declare_program_entry()
                 Constant *indices[] { entry_builder.getInt32(0), entry_builder.getInt32(0) };
                 auto *text
                     = ConstantExpr::getInBoundsGetElementPtr(data->getType(), global, indices);
-                entry_builder.CreateCall(write, { text, entry_builder.getInt64(message.size()) });
+                entry_builder.CreateCall(write,
+                    { ConstantInt::get(handle_type, 1), text,
+                        entry_builder.getInt64(message.size()),
+                        ConstantPointerNull::get(PointerType::get(context_, 0)) });
                 entry_builder.CreateBr(next_block);
             };
             emit_report(passed_block, "PASS ");
@@ -2305,9 +2317,11 @@ void LlvmBackend::emit_print_bytes(Value *data, Value *length)
         advance);
 
     builder_.SetInsertPoint(flush);
-    auto *written = builder_.CreateCall(module_.getFunction("ryo_rt_write_stdout"),
-        { print_buffer_, builder_.getInt64(print_buffer_capacity) });
-    builder_.CreateStore(builder_.CreateNot(written), print_failed_);
+    auto *written = builder_.CreateCall(module_.getFunction("ryo_rt_write"),
+        { builder_.getInt64(1), print_buffer_, builder_.getInt64(print_buffer_capacity),
+            ConstantPointerNull::get(PointerType::get(context_, 0)) });
+    builder_.CreateStore(
+        builder_.CreateICmpNE(written, builder_.getInt64(print_buffer_capacity)), print_failed_);
     builder_.CreateStore(builder_.getInt64(0), print_position_);
     builder_.CreateBr(advance);
 
@@ -2723,7 +2737,9 @@ void LlvmBackend::finish_diagnostic_output()
     builder_.CreateCondBr(
         builder_.CreateNot(builder_.CreateLoad(builder_.getInt1Ty(), print_failed_)), flush, done);
     builder_.SetInsertPoint(flush);
-    builder_.CreateCall(module_.getFunction("ryo_rt_write_stdout"), { print_buffer_, length });
+    builder_.CreateCall(module_.getFunction("ryo_rt_write"),
+        { builder_.getInt64(1), print_buffer_, length,
+            ConstantPointerNull::get(PointerType::get(context_, 0)) });
     builder_.CreateBr(done);
     builder_.SetInsertPoint(done);
 }
@@ -2740,6 +2756,18 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         llvm_unreachable("catch installations must be consumed by error lowering");
     case MirOpcode::CallerLocation:
         result = builder_.CreateLoad(diagnostic_metadata_type(), diagnostic_metadata(instruction));
+        break;
+    case MirOpcode::ErrorTracePush: {
+        auto *data = builder_.CreateGlobalString(instruction.text, "error.trace.location");
+        builder_.CreateCall(module_.getFunction("ryo_rt_error_trace_push"),
+            { data, builder_.getInt64(instruction.text.size()) });
+        break;
+    }
+    case MirOpcode::ErrorTracePrint:
+        builder_.CreateCall(module_.getFunction("ryo_rt_error_trace_write_stderr"));
+        break;
+    case MirOpcode::ErrorTraceClear:
+        builder_.CreateCall(module_.getFunction("ryo_rt_error_trace_clear"));
         break;
     case MirOpcode::CleanupEnter: {
         const auto &cleanup
@@ -3844,8 +3872,17 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
                         builder_.CreateNot(builder_.CreateLoad(builder_.getInt1Ty(), failed))),
                     flush, done);
                 builder_.SetInsertPoint(flush);
-                builder_.CreateCall(
-                    module_.getFunction("ryo_rt_write_stdout"), { buffer, remaining });
+                if (instruction.print_stderr) {
+                    auto *handle_type = IntegerType::get(
+                        context_, module_.getDataLayout().getPointerSizeInBits());
+                    builder_.CreateCall(module_.getFunction("ryo_rt_write"),
+                        { ConstantInt::get(handle_type, 2), buffer, remaining,
+                            ConstantPointerNull::get(PointerType::get(context_, 0)) });
+                } else {
+                    builder_.CreateCall(module_.getFunction("ryo_rt_write"),
+                        { builder_.getInt64(1), buffer, remaining,
+                            ConstantPointerNull::get(PointerType::get(context_, 0)) });
+                }
                 builder_.CreateBr(done);
                 builder_.SetInsertPoint(done);
                 builder_.CreateStackRestore(saved_stack);

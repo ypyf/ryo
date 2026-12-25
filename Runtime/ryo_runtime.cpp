@@ -19,6 +19,7 @@
 #    include <windows.h>
 #elif defined(__APPLE__) || defined(__linux__)
 #    include <ctime>
+#    include <execinfo.h>
 #    include <fcntl.h>
 #    include <sys/mman.h>
 #    include <sys/stat.h>
@@ -55,6 +56,14 @@ constexpr std::uint8_t uncached_allocation_bucket = 0xff;
 constexpr std::size_t small_slab_blocks = 1024;
 thread_local std::array<SmallFreeBlock *, small_bucket_count> small_free_lists { };
 thread_local std::array<bool, small_bucket_count> small_slab_initialized { };
+constexpr std::size_t error_trace_capacity = 64;
+constexpr std::size_t error_trace_location_capacity = 512;
+struct ErrorTraceEntry {
+    char text[error_trace_location_capacity] { };
+    std::size_t length = 0;
+};
+thread_local ErrorTraceEntry error_trace[error_trace_capacity] { };
+thread_local std::size_t error_trace_size = 0;
 
 std::size_t os_page_size()
 {
@@ -1067,7 +1076,23 @@ extern "C" void ryo_rt_memset_zero(void *destination, std::uint64_t byte_count)
     std::memset(destination, 0, static_cast<std::size_t>(byte_count));
 }
 
-extern "C" [[noreturn]] void ryo_rt_abort(void) { std::abort(); }
+extern "C" [[noreturn]] void ryo_rt_abort(void)
+{
+#if defined(__APPLE__) || defined(__linux__)
+    constexpr int maximum_frames = 64;
+    void *frames[maximum_frames];
+    const auto count = backtrace(frames, maximum_frames);
+    static constexpr char message[] = "runtime panic\ncall stack:\n";
+    std::int32_t error = 0;
+    ryo_rt_write(2, message, sizeof(message) - 1, &error);
+    backtrace_symbols_fd(frames, count, 2);
+#else
+    static constexpr char message[] = "runtime panic\n";
+    std::int32_t error = 0;
+    ryo_rt_write(2, message, sizeof(message) - 1, &error);
+#endif
+    std::abort();
+}
 
 extern "C" unsigned __int128 ryo_rt_f128_add(unsigned __int128 left, unsigned __int128 right)
 {
@@ -1168,19 +1193,36 @@ extern "C" std::int64_t ryo_rt_unix_nanos()
     return *value;
 }
 
-extern "C" bool ryo_rt_write_stdout(const void *bytes, std::uint64_t length)
+extern "C" void ryo_rt_error_trace_push(const void *bytes, std::uint64_t length)
 {
-    auto *data = static_cast<const std::byte *>(bytes);
-    while (length != 0) {
-        std::int32_t error = 0;
-        const auto written = ryo_rt_write(1, data, length, &error);
-        if (written <= 0)
-            return false;
-        data += written;
-        length -= static_cast<std::uint64_t>(written);
-    }
-    return true;
+    if (error_trace_size >= error_trace_capacity)
+        return;
+    const auto entry_length = length < error_trace_location_capacity
+        ? static_cast<std::size_t>(length)
+        : error_trace_location_capacity;
+    if (error_trace_size != 0 && error_trace[error_trace_size - 1].length == entry_length
+        && ::memcmp(error_trace[error_trace_size - 1].text, bytes, entry_length) == 0)
+        return;
+    auto &entry = error_trace[error_trace_size++];
+    entry.length = entry_length;
+    ::memcpy(entry.text, bytes, entry.length);
 }
+
+extern "C" void ryo_rt_error_trace_write_stderr(void)
+{
+    static constexpr char prefix[] = "  at ";
+    static constexpr char newline[] = "\n";
+    for (std::size_t index = 0; index < error_trace_size; ++index) {
+        const auto &location = error_trace[index];
+        std::int32_t error = 0;
+        ryo_rt_write(2, prefix, sizeof(prefix) - 1, &error);
+        ryo_rt_write(2, location.text, location.length, &error);
+        ryo_rt_write(2, newline, sizeof(newline) - 1, &error);
+    }
+    error_trace_size = 0;
+}
+
+extern "C" void ryo_rt_error_trace_clear(void) { error_trace_size = 0; }
 
 extern "C" std::intptr_t ryo_rt_open(const char *path, std::uint32_t mode, std::int32_t *error)
 {

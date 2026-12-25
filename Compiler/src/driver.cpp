@@ -1038,7 +1038,8 @@ CompileResult Driver::compile(const CompileOptions &options)
         return result;
 
     auto mir = MirBuilder::lower(*hir_verification.verified);
-    if (options.test_mode) {
+    mir.debug_errors = options.build_mode == BuildMode::Debug;
+    if (options.test_mode || mir.debug_errors) {
         const auto base = std::filesystem::current_path(ec);
         if (ec) {
             result.diagnostics.push_back(
