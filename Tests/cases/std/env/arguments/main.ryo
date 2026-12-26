@@ -1,0 +1,21 @@
+import "std/env";
+import "std/iter";
+import "std/testing";
+
+func check_arguments() bool {
+    var count: usize = 0;
+    var first_nonempty = false;
+    count_ptr := &count;
+    first_ptr := &first_nonempty;
+    env.args().iterate() |> (value) -> {
+        if *count_ptr == 0 {
+            *first_ptr = value.len > 0;
+        }
+        *count_ptr += 1;
+    };
+    return count >= 1 && first_nonempty;
+}
+
+test "env exposes command-line arguments through an iterator" {
+    testing.expect(check_arguments());
+}

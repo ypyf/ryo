@@ -23,8 +23,7 @@ ryo_rt_memmove(destination: ptr, source: ptr, byte_count: u64) -> ()
 ryo_rt_memcpy(destination: ptr, source: ptr, byte_count: u64) -> ()
 ryo_rt_memset_zero(destination: ptr, byte_count: u64) -> ()
 ryo_rt_process_init(argc: i32, argv: ptr) -> ()
-ryo_rt_process_argc() -> u64
-ryo_rt_process_arg(index: u64, length: ptr) -> ptr
+ryo_rt_process_args(count: ptr) -> ptr
 ryo_rt_process_exit(code: i32) -> Never
 ryo_rt_process_run(program: ptr, arguments: ptr, count: u64, error_code: ptr) -> i32
 ryo_rt_abort() -> Never
@@ -105,8 +104,10 @@ the destination must designate a valid byte
 range of that size. The operation sets each byte in the range to zero.
 
 The generated native `main` passes its host `argc` and `argv` to
-`ryo_rt_process_init`. The process accessors borrow those argument strings for
-the lifetime of the process. `ryo_rt_process_run` starts a child process,
+`ryo_rt_process_init`. `ryo_rt_process_args` returns the host argument pointer
+array and writes its element count to `count`. The returned array and its
+NUL-terminated strings are borrowed for the lifetime of the process.
+`ryo_rt_process_run` starts a child process,
 waits for it, and returns its exit status. Its argument array contains only the
 child arguments because the runtime supplies `argv[0]` from `program`.
 

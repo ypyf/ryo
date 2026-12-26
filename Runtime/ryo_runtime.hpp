@@ -31,8 +31,7 @@ void ryo_rt_memmove(void *destination, const void *source, std::uint64_t byte_co
 void ryo_rt_memcpy(void *destination, const void *source, std::uint64_t byte_count);
 void ryo_rt_memset_zero(void *destination, std::uint64_t byte_count);
 void ryo_rt_process_init(std::int32_t argc, const char *const *argv);
-std::uint64_t ryo_rt_process_argc(void);
-const char *ryo_rt_process_arg(std::uint64_t index, std::uint64_t *length);
+const char *const *ryo_rt_process_args(std::uint64_t *count);
 [[noreturn]] void ryo_rt_process_exit(std::int32_t code);
 std::int32_t ryo_rt_process_run(
     const char *program, const char *const *arguments, std::uint64_t count, std::int32_t *error);

@@ -814,15 +814,27 @@ func expect_eq[E: Eq[T], T](expected: E, actual: T) uses {effects.Failure[()]};
 Assertion behavior, equality requirements, failure metadata, and runner
 reporting are specified in [Testing](testing.md).
 
-## `std/process`
+## `std/env`
 
-`std/process` exposes the native argument vector captured by the generated
-program entry point:
+`std/env` exposes the native argument vector captured by the generated program
+entry point through the common `std/iter` traversal protocol:
 
 ```ryo
-func arg_count() usize;
-func arg(index: usize) option.Option[string.String]
-    uses {mem.Alloc, effects.Failure[string.StringError]};
+type Args struct { private values: []const *const ffi.c_char, }
+func args() Args;
+instance iter.Iterable[[]const u8] for Args;
+```
+
+`args()` starts at the executable name when the host supplies one. Each
+emitted byte slice borrows the corresponding native argument string and remains
+valid for the process lifetime. Traversing an `Args` value emits all arguments
+in order.
+
+## `std/process`
+
+`std/process` provides process termination and child-process execution:
+
+```ryo
 func exit(code: i32) noreturn;
 type ExitStatus struct { private value: i32, }
 func ExitStatus.code(self: Self) i32;
@@ -831,11 +843,10 @@ func run(program: []const u8, arguments: []const []const u8) ExitStatus
     uses {mem.Alloc, effects.Failure[ProcessError]};
 ```
 
-`arg(0)` is the executable name when the host supplies one. Each returned
-`String` owns an independent copy. `run` starts a child process with the given
-program and arguments, waits for it, and returns its exit status. Operating
-system failures raise `Failure[ProcessError]`; a child signal is represented by
-the conventional `128 + signal` status on POSIX.
+`run` starts a child process with the given program and arguments, waits for it,
+and returns its exit status. Operating system failures raise
+`Failure[ProcessError]`; a child signal is represented by the conventional
+`128 + signal` status on POSIX.
 
 ## `std/path`
 

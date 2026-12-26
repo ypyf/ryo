@@ -3,9 +3,7 @@ import "std/mem";
 import "std/limits";
 import "std/ffi/cstring";
 import "std/runtime";
-import "std/string";
 import { Failure } from "std/effects";
-import { Option, Option.Some, Option.None } from "std/option";
 
 type ProcessError enum {
     OsError(i32),
@@ -19,18 +17,6 @@ type ExitStatus struct {
 
 func ExitStatus.code(self: Self) i32 { return self.value; }
 func ExitStatus.success(self: Self) bool { return self.value == 0; }
-
-func arg_count() usize { return usize(runtime.ryo_rt_process_argc()); }
-
-func arg(index: usize) Option[string.String] uses {mem.Alloc, Failure[string.StringError]} {
-    var length: ffi.c_size_t = 0;
-    pointer := runtime.ryo_rt_process_arg(ffi.c_size_t(index), &length);
-    if pointer == nil {
-        return None;
-    }
-    bytes := []const u8(ptr_cast[*const u8](pointer), usize(length));
-    return Some(string.String.from_slice(bytes));
-}
 
 func exit(code: i32) noreturn { runtime.ryo_rt_process_exit(ffi.c_int(code)); }
 

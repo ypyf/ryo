@@ -1307,18 +1307,11 @@ extern "C" void ryo_rt_process_init(std::int32_t argc, const char *const *argv)
     process_arguments = argv;
 }
 
-extern "C" std::uint64_t ryo_rt_process_argc(void) { return process_argument_count; }
-
-extern "C" const char *ryo_rt_process_arg(std::uint64_t index, std::uint64_t *length)
+extern "C" const char *const *ryo_rt_process_args(std::uint64_t *count)
 {
-    if (length != nullptr)
-        *length = 0;
-    if (index >= process_argument_count || process_arguments == nullptr
-        || process_arguments[index] == nullptr)
-        return nullptr;
-    if (length != nullptr)
-        *length = std::strlen(process_arguments[index]);
-    return process_arguments[index];
+    if (count != nullptr)
+        *count = process_argument_count;
+    return process_arguments;
 }
 
 extern "C" [[noreturn]] void ryo_rt_process_exit(std::int32_t code) { std::exit(code); }
