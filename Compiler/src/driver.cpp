@@ -868,7 +868,7 @@ CompileResult Driver::compile(const CompileOptions &options)
                     target_file += ".ryo";
                     bool invalid_parent = static_cast<bool>(standard_ec);
                     auto current = *standard_library;
-                    const auto components = relative;
+                    const auto &components = relative;
                     auto component = components.begin();
                     for (; component != components.end(); ++component) {
                         current /= *component;

@@ -99,6 +99,15 @@ struct RyoRuntimeDirectory {
 #endif
 };
 
+void destroy_directory(RyoRuntimeDirectory *directory)
+{
+#if defined(_WIN32)
+    ryo_rt_release(directory->pattern);
+#endif
+    directory->~RyoRuntimeDirectory();
+    ryo_rt_release(directory);
+}
+
 void write_trace_location(const void *bytes, std::uint64_t length)
 {
     static constexpr char prefix[] = "  at ";
@@ -1878,13 +1887,13 @@ extern "C" std::intptr_t ryo_rt_dir_open(const char *path, std::int32_t *error)
     }
     auto *result = static_cast<RyoRuntimeDirectory *>(
         ryo_rt_alloc(sizeof(RyoRuntimeDirectory), alignof(RyoRuntimeDirectory)));
-    std::memset(result, 0, sizeof(RyoRuntimeDirectory));
+    ::new (static_cast<void *>(result)) RyoRuntimeDirectory { };
 #if defined(_WIN32)
     result->handle = INVALID_HANDLE_VALUE;
     result->first = true;
     std::size_t length = std::strlen(path);
     if (length > std::numeric_limits<std::size_t>::max() - 3) {
-        ryo_rt_release(result);
+        destroy_directory(result);
         if (error != nullptr)
             *error = ERROR_BUFFER_OVERFLOW;
         return -1;
@@ -1899,8 +1908,7 @@ extern "C" std::intptr_t ryo_rt_dir_open(const char *path, std::int32_t *error)
     if (result->handle == INVALID_HANDLE_VALUE) {
         if (error != nullptr)
             *error = static_cast<std::int32_t>(GetLastError());
-        ryo_rt_release(result->pattern);
-        ryo_rt_release(result);
+        destroy_directory(result);
         return -1;
     }
 #else
@@ -1908,7 +1916,7 @@ extern "C" std::intptr_t ryo_rt_dir_open(const char *path, std::int32_t *error)
     if (result->directory == nullptr) {
         if (error != nullptr)
             *error = errno;
-        ryo_rt_release(result);
+        destroy_directory(result);
         return -1;
     }
 #endif
@@ -2001,20 +2009,18 @@ extern "C" std::int32_t ryo_rt_dir_close(std::intptr_t handle, std::int32_t *err
     if (directory->handle != INVALID_HANDLE_VALUE && !FindClose(directory->handle)) {
         if (error != nullptr)
             *error = static_cast<std::int32_t>(GetLastError());
-        ryo_rt_release(directory->pattern);
-        ryo_rt_release(directory);
+        destroy_directory(directory);
         return -1;
     }
-    ryo_rt_release(directory->pattern);
 #else
     if (directory->directory != nullptr && ::closedir(directory->directory) != 0) {
         if (error != nullptr)
             *error = errno;
-        ryo_rt_release(directory);
+        destroy_directory(directory);
         return -1;
     }
 #endif
-    ryo_rt_release(directory);
+    destroy_directory(directory);
     return 0;
 }
 
