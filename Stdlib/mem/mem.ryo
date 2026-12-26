@@ -1,6 +1,6 @@
 import "std/ffi";
 import { Failure } from "std/effects";
-import { Result, Result.Ok, Result.Err } from "std/result";
+import { Option, Option.Some, Option.None } from "std/option";
 import {
     ryo_rt_alloc,
     ryo_rt_release,
@@ -29,14 +29,14 @@ instance Alloc for HeapAlloc {
     }
 }
 
-private func checked_mul(a: usize, b: usize) Result[usize, ()] {
+private func checked_mul(a: usize, b: usize) Option[usize] {
     if b == 0 {
-        return Ok(0);
+        return Some(0);
     }
     if a > (~usize(0) / b) {
-        return Err(());
+        return None;
     }
-    return Ok(a * b);
+    return Some(a * b);
 }
 
 func alloc[T](count: usize) []T uses {Alloc, Failure[AllocationError]} {
@@ -49,10 +49,10 @@ func alloc[T](count: usize) []T uses {Alloc, Failure[AllocationError]} {
     }
     product := checked_mul(element_size, count);
     switch product {
-    case Ok(byte_count):
+    case Some(byte_count):
         pointer := Alloc.alloc(byte_count, alignof(T));
         return []T(ptr_cast[*T](pointer), count);
-    case Err(_):
+    case None:
         Failure.raise(AllocationError.Overflow);
     }
 }
