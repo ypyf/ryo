@@ -11,7 +11,7 @@ func trigger() uses {Failure[i32]} {
 }
 
 func main() {
-    trigger() catch Failure[typeof(make(1))].raise(err) => ();
+    trigger() catch Failure.raise(err) => ();
 }
 
 // RUN: build

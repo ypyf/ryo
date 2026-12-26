@@ -2,7 +2,7 @@ import "std/testing";
 import "std/effects";
 func inner() uses {effects.Failure[()]} {
     testing.expect(false) catch {
-        effects.Failure[()].raise(_) => (),
+        effects.Failure.raise(_) => (),
     };
     testing.expect_eq(i64(-1), i64(2));
 }
@@ -27,7 +27,7 @@ test "forward" {
 }
 test "recovered" {
     testing.expect_eq(i64(1), i64(2)) catch {
-        effects.Failure[()].raise(_) => (),
+        effects.Failure.raise(_) => (),
     };
     testing.expect(false);
 }

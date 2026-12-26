@@ -1,0 +1,14 @@
+import "std/effects";
+import "std/testing";
+
+func fail() uses {effects.Failure[i32]} {
+    effects.Failure[i32].raise(42);
+}
+
+test "catch infers the protected error effect arguments" {
+    fail() catch effects.Failure.raise(value) => testing.expect_eq(i32(42), value);
+}
+
+test "catch can omit inferred effect arguments with a wildcard payload" {
+    fail() catch effects.Failure.raise(_) => testing.expect(true);
+}

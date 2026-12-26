@@ -73,10 +73,10 @@ test "error unwinding runs inner cleanup before catch" {
 }
 
 test "generic errors retain their distinct payload types" {
-    actual := generic[i64](42) catch Generic[i64].raise(value) => value;
+    actual := generic[i64](42) catch Generic.raise(value) => value;
     testing.expect_eq(42, actual);
     text := generic[[]const u8]("abc")
-        catch Generic[[]const u8].raise(value) => value;
+        catch Generic.raise(value) => value;
     testing.expect_eq(3, text.len);
 }
 

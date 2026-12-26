@@ -8501,6 +8501,13 @@ std::optional<HIRType> TypeChecker::infer_catch(const Expr &expression, const HI
         std::vector<TypeId> parameter_types;
     };
 
+    struct DeferredClause {
+        const CatchClause *syntax = nullptr;
+        const EffectDecl *declaration = nullptr;
+        const InterfaceMethod *operation = nullptr;
+        std::vector<GenericArgument> operation_arguments;
+    };
+
     const auto resolve_arguments = [&](const std::vector<GenericArgumentSyntax> &syntax) {
         std::vector<GenericArgument> arguments;
         arguments.reserve(syntax.size());
@@ -8538,6 +8545,7 @@ std::optional<HIRType> TypeChecker::infer_catch(const Expr &expression, const HI
     };
 
     std::vector<PendingClause> pending;
+    std::vector<DeferredClause> deferred;
     std::unordered_map<TypeId, std::unordered_set<std::string>> covered_operations;
     auto scope = std::make_shared<HandlerScope>();
     scope->expression = &expression;
@@ -8552,6 +8560,52 @@ std::optional<HIRType> TypeChecker::infer_catch(const Expr &expression, const HI
     checked_scope->wildcard_clause = nullptr;
     scope->checked_catch = checked_scope;
     scope->parameters = active_generic_parameters_;
+
+    const auto append_pending = [&](const CatchClause &clause, const EffectDecl *declaration,
+                                    const InterfaceMethod *operation, HIRType effect_type,
+                                    std::vector<GenericArgument> operation_arguments) {
+        const auto &effect_ids = symbols_.parameters.at(declaration);
+        const auto &operation_ids = symbols_.parameters.at(operation);
+        GenericBindings bindings;
+        for (std::size_t i = 0; i < effect_ids.size(); ++i)
+            bindings.bind(effect_ids[i], effect_type.arguments[i]);
+        for (std::size_t i = 0; i < operation_ids.size(); ++i)
+            bindings.bind(operation_ids[i], operation_arguments[i]);
+        TypeSubstitution substitution(type_table_, std::move(bindings));
+
+        PendingClause entry;
+        entry.syntax = &clause;
+        entry.effect = std::move(effect_type);
+        entry.declaration = declaration;
+        entry.operation = operation;
+        entry.operation_arguments = std::move(operation_arguments);
+        entry.parameter_names.reserve(operation->parameters.size());
+        entry.parameter_types.reserve(operation->parameters.size());
+        const auto &call = *clause.operation;
+        for (std::size_t i = 0; i < operation->parameters.size(); ++i) {
+            const auto &pattern = *call.children[i + 1];
+            std::string binding;
+            if (pattern.kind == Expr::Kind::Name && pattern.value != "_")
+                binding = pattern.value;
+            else if (pattern.kind != Expr::Kind::Name) {
+                report(
+                    current_file_, "catch operation arguments must be names or `_`", pattern.span);
+                binding.clear();
+            }
+            entry.parameter_names.push_back(std::move(binding));
+            entry.parameter_types.push_back(
+                type_table_.intern(substitution.apply(type_of(operation->parameters[i].type))));
+        }
+
+        const auto effect_id = type_table_.intern(entry.effect);
+        const auto operation_key = std::pair { effect_id, operation->name };
+        if (!scope->caught_operations.insert(operation_key).second)
+            report(current_file_,
+                "duplicate catch clause for error operation `" + operation->name + "`",
+                clause.span);
+        covered_operations[effect_id].insert(operation->name);
+        pending.push_back(std::move(entry));
+    };
 
     bool wildcard_seen = false;
     for (const auto &clause_ptr : expression.catch_clauses) {
@@ -8604,26 +8658,18 @@ std::optional<HIRType> TypeChecker::infer_catch(const Expr &expression, const HI
 
         const auto &effect_ids = symbols_.parameters.at(effect->declaration);
         auto effect_arguments = resolve_arguments(callee.children.front()->generic_arguments);
-        check_generic_arguments(effect_ids, effect_arguments, clause.span);
-        if (effect_arguments.size() != effect_ids.size())
-            continue;
-        auto effect_type = named_type(effect->declaration->name);
-        effect_type.effect_declaration = symbols_.id(effect->declaration);
-        effect_type.effect_kind = HIRType::EffectKind::Error;
-        effect_type.arguments = effect_arguments;
+        const bool infer_effect_arguments = effect_arguments.empty() && !effect_ids.empty();
+        if (!infer_effect_arguments) {
+            check_generic_arguments(effect_ids, effect_arguments, clause.span);
+            if (effect_arguments.size() != effect_ids.size())
+                continue;
+        }
 
         const auto &operation_ids = symbols_.parameters.at(operation);
         auto operation_arguments = resolve_arguments(callee_syntax.generic_arguments);
         check_generic_arguments(operation_ids, operation_arguments, clause.span);
         if (operation_arguments.size() != operation_ids.size())
             continue;
-
-        GenericBindings bindings;
-        for (std::size_t i = 0; i < effect_ids.size(); ++i)
-            bindings.bind(effect_ids[i], effect_arguments[i]);
-        for (std::size_t i = 0; i < operation_ids.size(); ++i)
-            bindings.bind(operation_ids[i], operation_arguments[i]);
-        TypeSubstitution substitution(type_table_, std::move(bindings));
 
         if (call.children.size() - 1 != operation->parameters.size()) {
             report(current_file_, "catch operation pattern has the wrong number of arguments",
@@ -8637,37 +8683,19 @@ std::optional<HIRType> TypeChecker::infer_catch(const Expr &expression, const HI
             continue;
         }
 
-        PendingClause entry;
-        entry.syntax = &clause;
-        entry.effect = std::move(effect_type);
-        entry.declaration = effect->declaration;
-        entry.operation = operation;
-        entry.operation_arguments = std::move(operation_arguments);
-        entry.parameter_names.reserve(operation->parameters.size());
-        entry.parameter_types.reserve(operation->parameters.size());
-        for (std::size_t i = 0; i < operation->parameters.size(); ++i) {
-            const auto &pattern = *call.children[i + 1];
-            std::string binding;
-            if (pattern.kind == Expr::Kind::Name && pattern.value != "_")
-                binding = pattern.value;
-            else if (pattern.kind != Expr::Kind::Name) {
-                report(
-                    current_file_, "catch operation arguments must be names or `_`", pattern.span);
-                binding.clear();
-            }
-            entry.parameter_names.push_back(std::move(binding));
-            entry.parameter_types.push_back(
-                type_table_.intern(substitution.apply(type_of(operation->parameters[i].type))));
+        if (infer_effect_arguments) {
+            scope->deferred_catch_operations.emplace_back(effect->declaration, operation->name);
+            deferred.push_back(
+                { &clause, effect->declaration, operation, std::move(operation_arguments) });
+            continue;
         }
 
-        const auto effect_id = type_table_.intern(entry.effect);
-        const auto operation_key = std::pair { effect_id, operation->name };
-        if (!scope->caught_operations.insert(operation_key).second)
-            report(current_file_,
-                "duplicate catch clause for error operation `" + operation->name + "`",
-                clause.span);
-        covered_operations[effect_id].insert(operation->name);
-        pending.push_back(std::move(entry));
+        auto effect_type = named_type(effect->declaration->name);
+        effect_type.effect_declaration = symbols_.id(effect->declaration);
+        effect_type.effect_kind = HIRType::EffectKind::Error;
+        effect_type.arguments = std::move(effect_arguments);
+        append_pending(clause, effect->declaration, operation, std::move(effect_type),
+            std::move(operation_arguments));
     }
 
     for (const auto &[effect_id, names] : covered_operations) {
@@ -8681,6 +8709,36 @@ std::optional<HIRType> TypeChecker::infer_catch(const Expr &expression, const HI
     auto protected_type = infer_expression(
         *expression.children.front(), expected, ExpectedTypeDiagnosticOwner::Caller);
     handler_scopes_.pop_back();
+
+    for (const auto &clause : deferred) {
+        std::vector<TypeId> candidates;
+        const auto declaration_id = symbols_.id(clause.declaration);
+        for (const auto effect_id : scope->encountered_errors) {
+            const auto &effect = type_table_.records[effect_id];
+            if (effect.effect_declaration == declaration_id)
+                candidates.push_back(effect_id);
+        }
+        if (candidates.empty()) {
+            report(current_file_, "cannot infer generic arguments for catch clause",
+                clause.syntax->span);
+            continue;
+        }
+        if (candidates.size() != 1) {
+            report(
+                current_file_, "ambiguous generic arguments for catch clause", clause.syntax->span);
+            continue;
+        }
+        append_pending(*clause.syntax, clause.declaration, clause.operation,
+            type_table_.records[candidates.front()], clause.operation_arguments);
+    }
+
+    for (const auto &[effect_id, names] : covered_operations) {
+        const auto &effect_type = type_table_.records[effect_id];
+        const auto *declaration = symbols_.effect_sources.at(effect_type.effect_declaration);
+        if (names.size() == declaration->operations.size()
+            && !std::ranges::contains(scope->caught_errors, effect_id))
+            scope->caught_errors.push_back(effect_id);
+    }
 
     if (scope->catches_errors) {
         const auto wildcard = std::ranges::find_if(expression.catch_clauses,
@@ -11089,7 +11147,17 @@ void TypeChecker::require_effect(const HIRType &effect, SourceSpan span,
                     || handler_scope->catch_all_errors
                     || (operation
                         && handler_scope->caught_operations.contains({ effect_id, *operation }));
-                if (!caught)
+                const bool deferred_declaration
+                    = std::ranges::any_of(handler_scope->deferred_catch_operations,
+                        [&](const auto &entry) { return entry.first == declaration; });
+                const bool deferred = operation
+                    ? std::ranges::contains(handler_scope->deferred_catch_operations,
+                          std::pair { declaration, *operation })
+                    : deferred_declaration && declaration->operations.size() == 1;
+                if (!operation && deferred_declaration
+                    && !std::ranges::contains(handler_scope->encountered_errors, effect_id))
+                    handler_scope->encountered_errors.push_back(effect_id);
+                if (!caught && !deferred)
                     continue;
                 if (handler_scope->catch_all_errors)
                     for (const auto &operation : declaration->operations)

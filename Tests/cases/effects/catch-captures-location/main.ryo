@@ -13,7 +13,7 @@ func maybe_fail(fail: bool) i32 uses {effects.Failure[Error]} {
 func recover(fail: bool) i32 {
     var value: i32 = 40;
     return maybe_fail(fail) catch {
-        effects.Failure[Error].raise(_) => {
+        effects.Failure.raise(_) => {
             value += 2;
             return value;
         }

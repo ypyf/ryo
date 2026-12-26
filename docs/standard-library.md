@@ -406,7 +406,7 @@ status := {
     fmt.format("name={}, age={}", "Alice", i32(20));
     FormatStatus.Complete;
 } |> &out catch {
-    Failure[io.IoError].raise(_) => FormatStatus.Failed
+    Failure.raise(_) => FormatStatus.Failed
 };
 ```
 

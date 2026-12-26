@@ -69,6 +69,13 @@ results when they complete normally. A clause that raises another error
 contributes an error path to this calculation. A statement block's final
 expression supplies its result; otherwise normal completion produces `()`.
 
+For a generic error effect, a catch operation may omit the effect's generic
+arguments. The compiler infers them from the concrete error effects required by
+the protected expression. Inference succeeds when exactly one matching effect
+type is required. If no matching effect or more than one matching instantiation
+is available, the compiler reports an inference diagnostic. Generic arguments
+declared by the operation itself follow the ordinary operation-call rules.
+
 A clause block shares its enclosing callable and loop boundaries. An explicit
 `return` exits that callable and must match its result type. `break` exits the
 nearest enclosing loop or tuple expansion, and `continue` advances it. Both
@@ -200,7 +207,7 @@ func main() {
     var storage: [2]u8;
     var buffer = Buffer{data: storage[..]};
     status := write_message() |> &buffer catch {
-        Failure[BufferError].raise(err) => WriteStatus.Failed(err)
+        Failure.raise(err) => WriteStatus.Failed(err)
     };
 }
 ```

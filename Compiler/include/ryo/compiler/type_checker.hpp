@@ -172,6 +172,7 @@ private:
         bool catch_all_errors = false;
         std::vector<TypeId> caught_errors;
         std::set<std::pair<TypeId, std::string>> caught_operations;
+        std::vector<std::pair<const EffectDecl *, std::string>> deferred_catch_operations;
         std::vector<TypeId> encountered_errors;
         std::shared_ptr<CheckedCatchScope> checked_catch;
         std::shared_ptr<CheckedHandlerScope> checked;

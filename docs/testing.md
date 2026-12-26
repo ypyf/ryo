@@ -29,7 +29,7 @@ the runner. Their initialization follows
 [Global variables](semantic.md#global-variables).
 
 The runner wraps each test entry in a generated `catch` for
-`std/effects.Failure[()]`. A failure that reaches this boundary marks the test
+`std/effects.Failure` with a unit payload. A failure that reaches this boundary marks the test
 unsuccessful. This boundary is part of test execution, not a special rule for
 individual assertion calls. Other effects remain subject to the ordinary
 effect contracts and handler rules. A test that reaches the end of its block
@@ -111,7 +111,8 @@ handler that recovers from a failure produces no automatic test report.
 
 ## Failure Handling
 
-For each test entry, the runner generates a `catch` for `Failure[()]`. If an
+For each test entry, the runner generates a `catch` for `Failure` with a unit
+payload. If an
 assertion failure reaches this boundary, it records the test as failed. The
 failed computation does not resume.
 

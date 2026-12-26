@@ -21,7 +21,7 @@ func make_value(fail: bool) Value uses {Allocate, effects.Failure[SourceError]} 
 
 func convert_error(fail: bool) Value uses {effects.Failure[TargetError]} {
     return make_value(fail) |> Handler{} catch {
-        effects.Failure[SourceError].raise(err) => {
+        effects.Failure.raise(err) => {
             effects.Failure[TargetError].raise(TargetError.Invalid);
         }
     };
@@ -29,12 +29,12 @@ func convert_error(fail: bool) Value uses {effects.Failure[TargetError]} {
 
 test "error operations propagate through catch without a unit result" {
     value := convert_error(false) catch {
-        effects.Failure[TargetError].raise(_) => Value{number: 0}
+        effects.Failure.raise(_) => Value{number: 0}
     };
     testing.expect_eq(42, value.number);
 
     propagated := convert_error(true) catch {
-        effects.Failure[TargetError].raise(_) => Value{number: -1}
+        effects.Failure.raise(_) => Value{number: -1}
     };
     testing.expect_eq(-1, propagated.number);
 }

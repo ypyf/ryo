@@ -109,11 +109,11 @@ private func HashMap.find_slot(self: Self, key: K) (usize, bool, u8) {
 
 private func HashMap.allocate_arrays(capacity: usize) (*K, *V, *u8) uses {mem.Alloc, Failure[mem.AllocationError]} {
     keys := mem.alloc[K](capacity);
-    values := mem.alloc[V](capacity) catch Failure[mem.AllocationError].raise(err) => {
+    values := mem.alloc[V](capacity) catch Failure.raise(err) => {
         mem.free(keys);
         Failure.raise(err);
     };
-    states := mem.alloc[u8](capacity) catch Failure[mem.AllocationError].raise(err) => {
+    states := mem.alloc[u8](capacity) catch Failure.raise(err) => {
         mem.free(values);
         mem.free(keys);
         Failure.raise(err);

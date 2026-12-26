@@ -111,14 +111,14 @@ func String.new() Self {
 func String.from_slice(bytes: []const u8) Self uses {mem.Alloc, Failure[StringError]} {
     // Copies raw bytes without validating UTF-8. Callers that need validated
     // text must establish that contract before using this constructor.
-    v := vec.Vec[u8].from_slice(bytes) catch Failure[mem.AllocationError].raise(_) => Failure.raise(StringError.AllocationError);
+    v := vec.Vec[u8].from_slice(bytes) catch Failure.raise(_) => Failure.raise(StringError.AllocationError);
     return Self{storage: v};
 }
 
 func String.from_validated_slice(bytes: []const u8) Self uses {mem.Alloc, Failure[StringError]} {
     // Kept as an explicit fast-path name for callers that already validated
     // their bytes. Like from_slice, it copies without checking UTF-8.
-    v := vec.Vec[u8].from_slice(bytes) catch Failure[mem.AllocationError].raise(_) => Failure.raise(StringError.AllocationError);
+    v := vec.Vec[u8].from_slice(bytes) catch Failure.raise(_) => Failure.raise(StringError.AllocationError);
     return Self{storage: v};
 }
 
@@ -130,14 +130,14 @@ func String.from_slices(parts: ...[]const u8) Self uses {mem.Alloc, Failure[Stri
 func String.from_validated_slices(parts: ...[]const u8) Self uses {mem.Alloc, Failure[StringError]} {
     // Kept as an explicit fast-path name. The bytes are copied as-is.
     v := vec.Vec[u8].from_slices(...parts)
-        catch Failure[mem.AllocationError].raise(_) => Failure.raise(StringError.AllocationError);
+        catch Failure.raise(_) => Failure.raise(StringError.AllocationError);
     return Self{storage: v};
 }
 
 func String.repeat(bytes: []const u8, count: usize) Self uses {mem.Alloc, Failure[StringError]} {
     // Repeats raw bytes without validating UTF-8.
     v := vec.Vec[u8].repeat(bytes, count)
-        catch Failure[mem.AllocationError].raise(_) => Failure.raise(StringError.AllocationError);
+        catch Failure.raise(_) => Failure.raise(StringError.AllocationError);
     return Self{storage: v};
 }
 
@@ -155,7 +155,7 @@ func String.is_empty(self: Self) bool {
 
 func String.reserve(self: *Self, additional: usize) uses {mem.Alloc, Failure[StringError]} {
     self.storage.reserve(additional)
-        catch Failure[mem.AllocationError].raise(_) =>
+        catch Failure.raise(_) =>
             Failure.raise(StringError.AllocationError);
 }
 
@@ -286,11 +286,11 @@ func String.is_ascii(self: Self) bool {
 
 func String.chars(self: Self) []u32 uses {mem.Alloc, Failure[StringError]} {
     bytes := self.as_bytes();
-    buffer := mem.alloc[u32](bytes.len) catch Failure[mem.AllocationError].raise(_) => Failure.raise(StringError.AllocationError);
+    buffer := mem.alloc[u32](bytes.len) catch Failure.raise(_) => Failure.raise(StringError.AllocationError);
     var byte_index: usize = 0;
     var char_index: usize = 0;
     while byte_index < bytes.len {
-        step := decode_utf8(bytes, byte_index) catch Failure[StringError].raise(err) => {
+        step := decode_utf8(bytes, byte_index) catch Failure.raise(err) => {
             mem.free(buffer);
             Failure.raise(err);
         };
@@ -326,7 +326,7 @@ func String.append(self: *Self, suffix: []const u8) uses {mem.Alloc, Failure[Str
 }
 
 private func String.append_validated(self: *Self, suffix: []const u8) uses {mem.Alloc, Failure[StringError]} {
-    self.storage.append(suffix) catch Failure[mem.AllocationError].raise(_) => {
+    self.storage.append(suffix) catch Failure.raise(_) => {
             Failure.raise(StringError.AllocationError);
     };
 }

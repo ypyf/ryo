@@ -28,10 +28,10 @@ type Dir struct {
 
 func open(path: []const u8) Dir uses {mem.Alloc, Failure[FsError]} {
     cs := cstring.CString.from_slice(path)
-        catch Failure[mem.AllocationError].raise(_) => Failure.raise(FsError.AllocationFailed);
+        catch Failure.raise(_) => Failure.raise(FsError.AllocationFailed);
     defer cs.drop();
     buffer := mem.alloc[u8](4096)
-        catch Failure[mem.AllocationError].raise(_) => Failure.raise(FsError.AllocationFailed);
+        catch Failure.raise(_) => Failure.raise(FsError.AllocationFailed);
     var error_code: ffi.c_int = 0;
     handle := runtime.ryo_rt_dir_open(cs.as_ptr(), &error_code);
     if handle < 0 {
@@ -55,7 +55,7 @@ func Dir.next(self: *Self) Option[DirEntry]
         Failure.raise(FsError.OsError(i32(error_code)));
     }
     name := string.String.from_slice(self.buffer[..usize(length)])
-        catch Failure[string.StringError].raise(_) => Failure.raise(FsError.AllocationFailed);
+        catch Failure.raise(_) => Failure.raise(FsError.AllocationFailed);
     return Some(DirEntry{name: name, kind: u8(kind)});
 }
 
@@ -73,7 +73,7 @@ func Dir.close(self: *Self) uses {mem.Alloc, Failure[FsError]} {
 
 func kind(path: []const u8) i32 uses {mem.Alloc, Failure[FsError]} {
     cs := cstring.CString.from_slice(path)
-        catch Failure[mem.AllocationError].raise(_) => Failure.raise(FsError.AllocationFailed);
+        catch Failure.raise(_) => Failure.raise(FsError.AllocationFailed);
     defer cs.drop();
     var error_code: ffi.c_int = 0;
     result := runtime.ryo_rt_path_kind(cs.as_ptr(), &error_code);
@@ -87,7 +87,7 @@ func is_dir(path: []const u8) bool uses {mem.Alloc, Failure[FsError]} { return k
 
 func create_dir(path: []const u8) uses {mem.Alloc, Failure[FsError]} {
     cs := cstring.CString.from_slice(path)
-        catch Failure[mem.AllocationError].raise(_) => Failure.raise(FsError.AllocationFailed);
+        catch Failure.raise(_) => Failure.raise(FsError.AllocationFailed);
     defer cs.drop();
     var error_code: ffi.c_int = 0;
     if runtime.ryo_rt_mkdir(cs.as_ptr(), &error_code) != 0 {
@@ -97,7 +97,7 @@ func create_dir(path: []const u8) uses {mem.Alloc, Failure[FsError]} {
 
 func remove(path: []const u8) uses {mem.Alloc, Failure[FsError]} {
     cs := cstring.CString.from_slice(path)
-        catch Failure[mem.AllocationError].raise(_) => Failure.raise(FsError.AllocationFailed);
+        catch Failure.raise(_) => Failure.raise(FsError.AllocationFailed);
     defer cs.drop();
     var error_code: ffi.c_int = 0;
     if runtime.ryo_rt_remove(cs.as_ptr(), &error_code) != 0 {
@@ -107,10 +107,10 @@ func remove(path: []const u8) uses {mem.Alloc, Failure[FsError]} {
 
 func rename(source_path: []const u8, destination_path: []const u8) uses {mem.Alloc, Failure[FsError]} {
     source := cstring.CString.from_slice(source_path)
-        catch Failure[mem.AllocationError].raise(_) => Failure.raise(FsError.AllocationFailed);
+        catch Failure.raise(_) => Failure.raise(FsError.AllocationFailed);
     defer source.drop();
     destination := cstring.CString.from_slice(destination_path)
-        catch Failure[mem.AllocationError].raise(_) => Failure.raise(FsError.AllocationFailed);
+        catch Failure.raise(_) => Failure.raise(FsError.AllocationFailed);
     defer destination.drop();
     var error_code: ffi.c_int = 0;
     if runtime.ryo_rt_rename(source.as_ptr(), destination.as_ptr(), &error_code) != 0 {

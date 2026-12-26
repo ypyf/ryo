@@ -38,10 +38,10 @@ func opaque() i32 { return indirect(actual) |> Sink[i32]{}; }
 
 func fail() i32 { Fault[i32].raise(9); }
 func translated() i32 {
-    return fail() catch Fault[i32].raise(value) => Fault[i64].raise(i64(value));
+    return fail() catch Fault.raise(value) => Fault[i64].raise(i64(value));
 }
 func caught() i32 {
-    return translated() catch Fault[i64].raise(value) => i32(value);
+    return translated() catch Fault.raise(value) => i32(value);
 }
 func fallible_read() i32 { return read[i32]() |> FallibleSource{value: -1}; }
 
@@ -59,7 +59,7 @@ func indirect_complete(action: func () i32 uses {ChoiceFault}) i32 {
 }
 func sibling_catches() i32 {
     return fail() catch {
-        Fault[i32].raise(value) => Fault[i64].raise(i64(value)),
+        Fault.raise(value) => Fault[i64].raise(i64(value)),
         Fault[i64].raise(_) => 0,
     };
 }
@@ -70,9 +70,9 @@ func main() {
     forwarded(i64(7), 2) |> Sink[i64]{};
     opaque();
     caught();
-    fallible_read() catch Fault[i32].raise(value) => value;
+    fallible_read() catch Fault.raise(value) => value;
     partial() catch ChoiceFault.second() => 2;
     indirect_partial(second) catch _ => 2;
     indirect_complete(second);
-    sibling_catches() catch Fault[i64].raise(value) => i32(value);
+    sibling_catches() catch Fault.raise(value) => i32(value);
 }

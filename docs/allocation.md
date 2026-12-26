@@ -74,7 +74,7 @@ func try_buffer(count: usize) bool {
         buffer := mem.alloc[u64](count);
         mem.free(buffer);
         true;
-    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => false;
+    } |> mem.HeapAlloc{} catch Failure.raise(_) => false;
 }
 ```
 

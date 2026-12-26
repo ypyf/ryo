@@ -37,6 +37,6 @@ test "a protected block resolves explicit generic arguments in its statements" {
         value = identity[i32](42);
         fail();
         value = 0;
-    } catch Failure[FailureType].raise(_) => ();
+    } catch Failure.raise(_) => ();
     testing.expect_eq(42, value);
 }

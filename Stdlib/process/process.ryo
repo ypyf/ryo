@@ -44,17 +44,17 @@ private func checked_pointer_count(count: usize) usize uses {Failure[ProcessErro
 func run(program: []const u8, arguments: []const []const u8) ExitStatus
     uses {mem.Alloc, Failure[ProcessError]} {
     program_string := cstring.CString.from_slice(program)
-        catch Failure[mem.AllocationError].raise(_) => Failure.raise(ProcessError.AllocationFailed);
+        catch Failure.raise(_) => Failure.raise(ProcessError.AllocationFailed);
     defer program_string.drop();
 
     pointer_count := checked_pointer_count(arguments.len);
     strings := mem.alloc[cstring.CString](arguments.len)
-        catch Failure[mem.AllocationError].raise(_) => {
+        catch Failure.raise(_) => {
             Failure.raise(ProcessError.AllocationFailed);
         };
     defer mem.free(strings);
     pointers := mem.alloc[*const ffi.c_char](pointer_count)
-        catch Failure[mem.AllocationError].raise(_) => {
+        catch Failure.raise(_) => {
             Failure.raise(ProcessError.AllocationFailed);
         };
     defer mem.free(pointers);
@@ -62,7 +62,7 @@ func run(program: []const u8, arguments: []const []const u8) ExitStatus
     var initialized: usize = 0;
     while initialized < arguments.len {
         strings[initialized] = cstring.CString.from_slice(arguments[initialized])
-            catch Failure[mem.AllocationError].raise(_) => {
+            catch Failure.raise(_) => {
                 var cleanup: usize = 0;
                 while cleanup < initialized {
                     strings[cleanup].drop();
