@@ -694,7 +694,8 @@ void lower_test_declarations(std::vector<SourceFile> &sources, const std::vector
             if (test.name.has_value() && !test.name->empty())
                 display_name += " " + *test.name;
 
-            FuncDecl body_function;
+            source.declarations.emplace_back();
+            auto &body_function = source.declarations.back().value.emplace<FuncDecl>();
             body_function.is_private = true;
             body_function.role = FunctionRole::TestBody;
             body_function.name = "$test.body";
@@ -703,7 +704,6 @@ void lower_test_declarations(std::vector<SourceFile> &sources, const std::vector
                 = std::vector<TypeExpr> { generated_test_failure_effect(test.span, effects_alias) };
             body_function.span = test.span;
             body_function.test_origin = TestOrigin { std::move(display_name) };
-            source.declarations.push_back(TopDecl { std::move(body_function) });
         }
         source.tests.clear();
     }
