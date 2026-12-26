@@ -76,6 +76,8 @@ add_subdirectory(Compiler)
 add_subdirectory(Main)
 
 add_custom_target(ryo_stdlib ALL
+    COMMAND ${CMAKE_COMMAND} -E rm -rf "${CMAKE_BINARY_DIR}/share/std"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/share/std"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_CURRENT_SOURCE_DIR}/Stdlib" "${CMAKE_BINARY_DIR}/share/std"
     COMMENT "Updating bundled standard library")
