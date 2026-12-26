@@ -84,8 +84,8 @@ profile settings. More units
 can reduce compile time while limiting optimization across unit boundaries.
 
 The `debug` and `strip` defaults are part of Ryo's profile contract. The `dev`,
-`test`, and `release` profiles use the names and defaults shown above. The dev and test artifact directory
-remains `target/debug`. `debug` accepts a
+`test`, and `release` profiles use the names and defaults shown above. The dev
+and test artifact directory remains `target/debug`. `debug` accepts a
 boolean. When enabled, the backend emits function names and source line tables
 and records source calls for panic and error reports. Variable and type debug
 information is not currently emitted. `strip` accepts `"none"`, `"debuginfo"`,
