@@ -32,9 +32,19 @@ void ryo_rt_memcpy(void *destination, const void *source, std::uint64_t byte_cou
 void ryo_rt_memset_zero(void *destination, std::uint64_t byte_count);
 void ryo_rt_process_init(std::int32_t argc, const char *const *argv);
 const char *const *ryo_rt_process_args(std::uint64_t *count);
+std::int32_t ryo_rt_process_spawn(const char *program, const char *const *arguments,
+    std::uint64_t count, const char *const *environment, std::uint64_t environment_count,
+    const char *working_directory, std::uint32_t stdin_mode,
+    std::uint32_t stdout_mode, std::uint32_t stderr_mode, std::intptr_t *handle,
+    std::intptr_t *stdin_handle, std::intptr_t *stdout_handle, std::intptr_t *stderr_handle,
+    std::int32_t *error);
+std::int32_t ryo_rt_process_wait(
+    std::intptr_t handle, std::int32_t *kind, std::int32_t *code, std::int32_t *error);
+std::int32_t ryo_rt_process_try_wait(std::intptr_t handle, std::uint8_t *exited,
+    std::int32_t *kind, std::int32_t *code, std::int32_t *error);
+std::int32_t ryo_rt_process_kill(std::intptr_t handle, std::int32_t *error);
+std::int32_t ryo_rt_process_detach(std::intptr_t handle, std::int32_t *error);
 [[noreturn]] void ryo_rt_process_exit(std::int32_t code);
-std::int32_t ryo_rt_process_run(
-    const char *program, const char *const *arguments, std::uint64_t count, std::int32_t *error);
 std::int64_t ryo_rt_unix_nanos();
 std::uint64_t ryo_rt_monotonic_nanos();
 void ryo_rt_sleep_nanos(std::uint64_t nanos);

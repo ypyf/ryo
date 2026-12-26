@@ -6,13 +6,17 @@ import { Failure } from "std/effects";
 
 func check_path() bool {
     return {
-        joined := path.join("root", "file.txt");
+        root := path.Path.from_slice("root");
+        defer root.drop();
+        file := path.Path.from_slice("file.txt");
+        defer file.drop();
+        joined := root.join(file);
         defer joined.drop();
-        base := path.basename(joined.as_bytes());
+        base := joined.basename();
         defer base.drop();
-        extension := path.extension(joined.as_bytes());
+        extension := joined.extension();
         defer extension.drop();
-        directory := path.dirname(joined.as_bytes());
+        directory := joined.dirname();
         defer directory.drop();
         testing.expect_eq("root/file.txt", joined.as_bytes());
         testing.expect_eq("file.txt", base.as_bytes());
@@ -23,3 +27,15 @@ func check_path() bool {
 }
 
 test "path helpers preserve path components" { testing.expect(check_path()); }
+
+test "Path owns and composes path text" {
+    {
+        path_value := path.Path.from_slice("root");
+        defer path_value.drop();
+        file := path.Path.from_slice("file.txt");
+        defer file.drop();
+        joined := path_value.join(file);
+        defer joined.drop();
+        testing.expect_eq("root/file.txt", joined.as_bytes());
+    } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);
+}

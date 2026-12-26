@@ -24,8 +24,17 @@ ryo_rt_memcpy(destination: ptr, source: ptr, byte_count: u64) -> ()
 ryo_rt_memset_zero(destination: ptr, byte_count: u64) -> ()
 ryo_rt_process_init(argc: i32, argv: ptr) -> ()
 ryo_rt_process_args(count: ptr) -> ptr
+ryo_rt_process_spawn(program: ptr, arguments: ptr, count: u64,
+                     environment: ptr, environment_count: u64,
+                     working_directory: ptr, stdin_mode: u32,
+                     stdout_mode: u32, stderr_mode: u32,
+                     handle: ptr, stdin_handle: ptr, stdout_handle: ptr,
+                     stderr_handle: ptr, error_code: ptr) -> i32
+ryo_rt_process_wait(handle: isize, kind: ptr, code: ptr, error_code: ptr) -> i32
+ryo_rt_process_try_wait(handle: isize, exited: ptr, kind: ptr, code: ptr, error_code: ptr) -> i32
+ryo_rt_process_kill(handle: isize, error_code: ptr) -> i32
+ryo_rt_process_detach(handle: isize, error_code: ptr) -> i32
 ryo_rt_process_exit(code: i32) -> Never
-ryo_rt_process_run(program: ptr, arguments: ptr, count: u64, error_code: ptr) -> i32
 ryo_rt_abort() -> Never
 ryo_rt_abort_at(source: ptr, length: u64) -> Never
 ryo_rt_trace_enter(frame: ptr) -> ()
@@ -107,9 +116,17 @@ The generated native `main` passes its host `argc` and `argv` to
 `ryo_rt_process_init`. `ryo_rt_process_args` returns the host argument pointer
 array and writes its element count to `count`. The returned array and its
 NUL-terminated strings are borrowed for the lifetime of the process.
-`ryo_rt_process_run` starts a child process,
-waits for it, and returns its exit status. Its argument array contains only the
-child arguments because the runtime supplies `argv[0]` from `program`.
+`ryo_rt_process_spawn` starts a child process and returns an opaque process
+handle. The argument array contains only child arguments because the runtime
+supplies `argv[0]` from `program`. `ryo_rt_process_wait` consumes the handle
+and writes an exit kind and value. `ryo_rt_process_try_wait` reports whether
+the child has exited without blocking. `ryo_rt_process_kill` requests forced
+termination. `ryo_rt_process_detach` releases the native handle where the
+platform supports safe detachment and returns an error otherwise.
+The standard stream mode values are `0` for inherit, `1` for the null device,
+and `2` for a pipe. Pipe handle outputs are set to `-1` when the corresponding
+mode is not a pipe. Exit kind `0` means a normal exit, `1` means termination by
+a signal, and `2` means an unavailable status.
 
 The standard library HeapAlloc handler uses `ryo_rt_alloc` and `ryo_rt_release`.
 Its `usize` operands have the runtime's 64-bit width on the supported targets.

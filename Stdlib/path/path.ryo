@@ -2,59 +2,93 @@ import "std/mem";
 import "std/string";
 import { Failure } from "std/effects";
 
-private func is_separator(byte: u8) bool { return byte == u8('/') || byte == u8('\\'); }
-
-func is_absolute(path: []const u8) bool {
-    if path.len == 0 { return false; }
-    if is_separator(path[0]) { return true; }
-    return path.len >= 3 && path[1] == u8(':') && is_separator(path[2]);
+type Path struct {
+    private value: string.String,
 }
 
-func join(left: []const u8, right: []const u8) string.String
+func Path.from_slice(bytes: []const u8) Self
     uses {mem.Alloc, Failure[string.StringError]} {
-    if right.len == 0 { return string.String.from_slice(left); }
-    if left.len == 0 || is_absolute(right) { return string.String.from_slice(right); }
-    if is_separator(left[left.len - 1]) {
-        return string.String.from_slices(left, right);
-    }
-    return string.String.from_slices(left, "/", right);
+    return Self{value: string.String.from_slice(bytes)};
 }
 
-func basename(path: []const u8) string.String
+func Path.as_bytes(self: Self) []const u8 {
+    return self.value.as_bytes();
+}
+
+func Path.is_empty(self: Self) bool {
+    return self.value.is_empty();
+}
+
+func Path.drop(self: *Self) uses {mem.Alloc} {
+    self.value.drop();
+}
+
+func Path.is_absolute(self: Self) bool {
+    return is_absolute_bytes(self.as_bytes());
+}
+
+func Path.join(self: Self, right: Self) Self
     uses {mem.Alloc, Failure[string.StringError]} {
-    if path.len == 0 { return string.String.from_slice(""); }
-    var end = path.len;
-    while end > 0 && is_separator(path[end - 1]) { end -= 1; }
-    if end == 0 { return string.String.from_slice(path[..1]); }
+    return Self{value: join_bytes(self.as_bytes(), right.as_bytes())};
+}
+
+func Path.basename(self: Self) Self
+    uses {mem.Alloc, Failure[string.StringError]} {
+    bytes := self.as_bytes();
+    if bytes.len == 0 { return Self{value: string.String.from_slice("")}; }
+    var end = bytes.len;
+    while end > 0 && is_separator(bytes[end - 1]) { end -= 1; }
+    if end == 0 { return Self{value: string.String.from_slice(bytes[..1])}; }
     var start = end;
-    while start > 0 && !is_separator(path[start - 1]) { start -= 1; }
-    return string.String.from_slice(path[start..end]);
+    while start > 0 && !is_separator(bytes[start - 1]) { start -= 1; }
+    return Self{value: string.String.from_slice(bytes[start..end])};
 }
 
-func dirname(path: []const u8) string.String
+func Path.dirname(self: Self) Self
     uses {mem.Alloc, Failure[string.StringError]} {
-    if path.len == 0 { return string.String.from_slice("."); }
-    var end = path.len;
-    while end > 1 && is_separator(path[end - 1]) { end -= 1; }
+    bytes := self.as_bytes();
+    if bytes.len == 0 { return Self{value: string.String.from_slice(".")}; }
+    var end = bytes.len;
+    while end > 1 && is_separator(bytes[end - 1]) { end -= 1; }
     var index = end;
-    while index > 0 && !is_separator(path[index - 1]) { index -= 1; }
-    if index == 0 { return string.String.from_slice("."); }
-    while index > 1 && is_separator(path[index - 1]) { index -= 1; }
-    return string.String.from_slice(path[..index]);
+    while index > 0 && !is_separator(bytes[index - 1]) { index -= 1; }
+    if index == 0 { return Self{value: string.String.from_slice(".")}; }
+    while index > 1 && is_separator(bytes[index - 1]) { index -= 1; }
+    return Self{value: string.String.from_slice(bytes[..index])};
 }
 
-func extension(path: []const u8) string.String
+func Path.extension(self: Self) Self
     uses {mem.Alloc, Failure[string.StringError]} {
-    name := basename(path);
+    name := self.basename();
     defer name.drop();
     bytes := name.as_bytes();
     var index = bytes.len;
     while index > 0 {
         index -= 1;
         if bytes[index] == u8('.') {
-            if index == 0 { return string.String.from_slice(""); }
-            return string.String.from_slice(bytes[index + 1..]);
+            if index == 0 { return Self{value: string.String.from_slice("")}; }
+            return Self{value: string.String.from_slice(bytes[index + 1..])};
         }
     }
-    return string.String.from_slice("");
+    return Self{value: string.String.from_slice("")};
+}
+
+private func join_bytes(left: []const u8, right: []const u8) string.String
+    uses {mem.Alloc, Failure[string.StringError]} {
+    if right.len == 0 { return string.String.from_slice(left); }
+    if left.len == 0 || is_absolute_bytes(right) { return string.String.from_slice(right); }
+    if is_separator(left[left.len - 1]) {
+        return string.String.from_slices(left, right);
+    }
+    return string.String.from_slices(left, "/", right);
+}
+
+private func is_separator(byte: u8) bool {
+    return byte == u8('/') || byte == u8('\\');
+}
+
+private func is_absolute_bytes(path: []const u8) bool {
+    if path.len == 0 { return false; }
+    if is_separator(path[0]) { return true; }
+    return path.len >= 3 && path[1] == u8(':') && is_separator(path[2]);
 }

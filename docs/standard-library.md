@@ -832,32 +832,73 @@ in order.
 
 ## `std/process`
 
-`std/process` provides process termination and child-process execution:
+`std/process` separates process capability from command configuration. `Process`
+is a lexically handled effect, so an operating-system backend and a test
+backend can implement the same operations:
 
 ```ryo
+type Process effect {
+    spawn(config: ProcessConfig) ProcessHandle;
+    wait(handle: ProcessHandle) RawExitStatus;
+    try_wait(handle: ProcessHandle) Option[RawExitStatus];
+    kill(handle: ProcessHandle);
+    detach(handle: ProcessHandle);
+    exit(code: i32) noreturn;
+}
+
+type OsProcess struct {}
+type Command struct { /* configuration fields are private */ }
+type Child struct { /* process handle and cached status are private */ }
+
+func Command.init(program: []const u8) Command;
+func Command.arg(self: *Self, value: []const u8);
+func Command.env(self: *Self, name: []const u8, value: []const u8);
+func Command.current_dir(self: *Self, value: []const u8);
+func Command.spawn(self: *Self) Child uses {Process};
+func Command.status(self: *Self) ExitStatus uses {Process};
+func Command.output(self: *Self) Output uses {Process, mem.Alloc, effects.Failure[ProcessError]};
+func Child.wait(self: *Self) ExitStatus uses {Process};
+func Child.try_wait(self: *Self) Option[ExitStatus] uses {Process};
+func Child.kill(self: *Self) uses {Process};
+func Child.detach(self: *Self) uses {Process};
 func exit(code: i32) noreturn;
-type ExitStatus struct { private value: i32, }
-func ExitStatus.code(self: Self) i32;
+type ExitKind enum { Exited(i32), Signaled(i32), Unknown, }
+type ExitStatus struct { private kind: ExitKind, }
 func ExitStatus.success(self: Self) bool;
-func run(program: []const u8, arguments: []const []const u8) ExitStatus
-    uses {mem.Alloc, effects.Failure[ProcessError]};
+func ExitStatus.code(self: Self) Option[i32];
+func ExitStatus.signal(self: Self) Option[i32];
+type Output struct { stdout: vec.Vec[u8], stderr: vec.Vec[u8], status: ExitStatus, }
 ```
 
-`run` starts a child process with the given program and arguments, waits for it,
-and returns its exit status. Operating system failures raise
-`Failure[ProcessError]`; a child signal is represented by the conventional
-`128 + signal` status on POSIX.
+`Command` only stores configuration. `spawn` is the first operation that can
+create an operating-system process. `Child.wait` caches its result, and later
+waits return the cached status. `try_wait` returns `None` while the child is
+running. A nonzero exit code is ordinary process data and does not become a
+`Failure[ProcessError]`. Operating-system failures are mapped by `OsProcess` to
+`Failure[ProcessError]`. The native backend supports inherited, null-device,
+and manually consumed `Piped` standard streams. `detach` is currently unsupported on POSIX because it must include
+a reliable background reaper rather than leave a zombie process. `output` is
+reserved for the same pipe implementation and currently raises
+`Failure[ProcessError]` with `Unsupported`.
+The Windows backend currently rejects environment overrides until its native
+environment block builder is added.
 
 ## `std/path`
 
-`std/path` provides allocation-owning path helpers over UTF-8 byte slices:
+`std/path` provides an owning `Path` value and allocation-owning path helpers
+over UTF-8 byte slices:
 
 ```ryo
-func is_absolute(path: []const u8) bool;
-func join(left: []const u8, right: []const u8) string.String;
-func basename(path: []const u8) string.String;
-func dirname(path: []const u8) string.String;
-func extension(path: []const u8) string.String;
+type Path struct { private value: string.String, }
+func Path.from_slice(bytes: []const u8) Path;
+func Path.as_bytes(self: Self) []const u8;
+func Path.is_empty(self: Self) bool;
+func Path.is_absolute(self: Self) bool;
+func Path.join(self: Self, right: Self) Path;
+func Path.basename(self: Self) Path;
+func Path.dirname(self: Self) Path;
+func Path.extension(self: Self) Path;
+func Path.drop(self: *Self);
 ```
 
 The helpers copy their results into `String` values and use `/` when joining

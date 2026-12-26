@@ -20,6 +20,7 @@
 #    endif
 #    include <windows.h>
 #elif defined(__APPLE__) || defined(__linux__)
+#    include <csignal>
 #    include <ctime>
 #    include <dirent.h>
 #    include <dlfcn.h>
@@ -1314,24 +1315,72 @@ extern "C" const char *const *ryo_rt_process_args(std::uint64_t *count)
     return process_arguments;
 }
 
-extern "C" [[noreturn]] void ryo_rt_process_exit(std::int32_t code) { std::exit(code); }
+namespace {
 
-extern "C" std::int32_t ryo_rt_process_run(
-    const char *program, const char *const *arguments, std::uint64_t count, std::int32_t *error)
+void set_process_status(int status, std::int32_t *kind, std::int32_t *code)
+{
+    if (kind != nullptr)
+        *kind = 2;
+    if (code != nullptr)
+        *code = 0;
+#if defined(_WIN32)
+    if (kind != nullptr)
+        *kind = 0;
+    if (code != nullptr)
+        *code = status;
+#else
+    if (WIFEXITED(status)) {
+        if (kind != nullptr)
+            *kind = 0;
+        if (code != nullptr)
+            *code = WEXITSTATUS(status);
+    } else if (WIFSIGNALED(status)) {
+        if (kind != nullptr)
+            *kind = 1;
+        if (code != nullptr)
+            *code = WTERMSIG(status);
+    }
+#endif
+}
+
+void set_process_error(std::int32_t *error, std::int32_t value)
 {
     if (error != nullptr)
-        *error = 0;
-    if (program == nullptr || (count != 0 && arguments == nullptr)) {
+        *error = value;
+}
+
+}
+
+extern "C" std::int32_t ryo_rt_process_spawn(const char *program, const char *const *arguments,
+    std::uint64_t count, const char *const *environment, std::uint64_t environment_count,
+    const char *working_directory, std::uint32_t stdin_mode,
+    std::uint32_t stdout_mode, std::uint32_t stderr_mode, std::intptr_t *handle,
+    std::intptr_t *stdin_handle, std::intptr_t *stdout_handle, std::intptr_t *stderr_handle,
+    std::int32_t *error)
+{
+    set_process_error(error, 0);
+    if (handle != nullptr)
+        *handle = -1;
+    if (stdin_handle != nullptr)
+        *stdin_handle = -1;
+    if (stdout_handle != nullptr)
+        *stdout_handle = -1;
+    if (stderr_handle != nullptr)
+        *stderr_handle = -1;
+    if (program == nullptr || (count != 0 && arguments == nullptr)
+        || (environment_count != 0 && environment == nullptr)) {
 #if defined(_WIN32)
-        if (error != nullptr)
-            *error = static_cast<std::int32_t>(ERROR_INVALID_PARAMETER);
+        set_process_error(error, static_cast<std::int32_t>(ERROR_INVALID_PARAMETER));
 #else
-        if (error != nullptr)
-            *error = EINVAL;
+        set_process_error(error, EINVAL);
 #endif
         return -1;
     }
 #if defined(_WIN32)
+    if (environment_count != 0) {
+        set_process_error(error, ERROR_NOT_SUPPORTED);
+        return -1;
+    }
     std::size_t command_length = std::strlen(program) + 3;
     for (std::uint64_t index = 0; index < count; ++index)
         command_length += (arguments[index] == nullptr ? 0 : std::strlen(arguments[index])) + 3;
@@ -1354,30 +1403,112 @@ extern "C" std::int32_t ryo_rt_process_run(
     command[offset] = '\0';
     STARTUPINFOA startup { };
     startup.cb = sizeof(startup);
+    HANDLE null_handle = INVALID_HANDLE_VALUE;
+    HANDLE child_stdin = INVALID_HANDLE_VALUE;
+    HANDLE child_stdout = INVALID_HANDLE_VALUE;
+    HANDLE child_stderr = INVALID_HANDLE_VALUE;
+    HANDLE parent_stdin = INVALID_HANDLE_VALUE;
+    HANDLE parent_stdout = INVALID_HANDLE_VALUE;
+    HANDLE parent_stderr = INVALID_HANDLE_VALUE;
+    SECURITY_ATTRIBUTES security { sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE };
     PROCESS_INFORMATION process { };
-    if (!CreateProcessA(
-            nullptr, command, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process)) {
-        if (error != nullptr)
-            *error = static_cast<std::int32_t>(GetLastError());
-        ryo_rt_release(command);
-        return -1;
+    BOOL created = FALSE;
+    if (stdin_mode != 0 || stdout_mode != 0 || stderr_mode != 0) {
+        startup.dwFlags |= STARTF_USESTDHANDLES;
+        startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        startup.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+        startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
     }
+    if (stdin_mode == 2 && !CreatePipe(&parent_stdin, &child_stdin, &security, 0))
+        goto windows_spawn_failed;
+    if (stdout_mode == 2 && !CreatePipe(&child_stdout, &parent_stdout, &security, 0))
+        goto windows_spawn_failed;
+    if (stderr_mode == 2 && !CreatePipe(&child_stderr, &parent_stderr, &security, 0))
+        goto windows_spawn_failed;
+    if (stdin_mode == 2)
+        SetHandleInformation(parent_stdin, HANDLE_FLAG_INHERIT, 0);
+    if (stdout_mode == 2)
+        SetHandleInformation(parent_stdout, HANDLE_FLAG_INHERIT, 0);
+    if (stderr_mode == 2)
+        SetHandleInformation(parent_stderr, HANDLE_FLAG_INHERIT, 0);
+    if (stdin_mode == 1 || stdout_mode == 1 || stderr_mode == 1) {
+        null_handle = CreateFileA("NUL", GENERIC_READ | GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, &security, OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (null_handle == INVALID_HANDLE_VALUE) {
+            set_process_error(error, static_cast<std::int32_t>(GetLastError()));
+            ryo_rt_release(command);
+            return -1;
+        }
+        startup.hStdInput = stdin_mode == 1 ? null_handle : GetStdHandle(STD_INPUT_HANDLE);
+        startup.hStdOutput = stdout_mode == 1 ? null_handle : GetStdHandle(STD_OUTPUT_HANDLE);
+        startup.hStdError = stderr_mode == 1 ? null_handle : GetStdHandle(STD_ERROR_HANDLE);
+    }
+    if (stdin_mode == 2) {
+        startup.hStdInput = child_stdin;
+    }
+    if (stdout_mode == 2) {
+        startup.hStdOutput = child_stdout;
+    }
+    if (stderr_mode == 2) {
+        startup.hStdError = child_stderr;
+    }
+    created = CreateProcessA(nullptr, command, nullptr, nullptr,
+        stdin_mode != 0 || stdout_mode != 0 || stderr_mode != 0, 0, nullptr,
+        (working_directory != nullptr && working_directory[0] != '\0') ? working_directory
+                                                                       : nullptr,
+        &startup, &process);
     ryo_rt_release(command);
-    WaitForSingleObject(process.hProcess, INFINITE);
-    DWORD exit_code = 1;
-    const bool got_code = GetExitCodeProcess(process.hProcess, &exit_code) != 0;
-    CloseHandle(process.hThread);
-    CloseHandle(process.hProcess);
-    if (!got_code) {
-        if (error != nullptr)
-            *error = static_cast<std::int32_t>(GetLastError());
+    if (null_handle != INVALID_HANDLE_VALUE)
+        CloseHandle(null_handle);
+    if (child_stdin != INVALID_HANDLE_VALUE)
+        CloseHandle(child_stdin);
+    if (child_stdout != INVALID_HANDLE_VALUE)
+        CloseHandle(child_stdout);
+    if (child_stderr != INVALID_HANDLE_VALUE)
+        CloseHandle(child_stderr);
+    if (!created) {
+        set_process_error(error, static_cast<std::int32_t>(GetLastError()));
+        if (parent_stdin != INVALID_HANDLE_VALUE)
+            CloseHandle(parent_stdin);
+        if (parent_stdout != INVALID_HANDLE_VALUE)
+            CloseHandle(parent_stdout);
+        if (parent_stderr != INVALID_HANDLE_VALUE)
+            CloseHandle(parent_stderr);
         return -1;
     }
-    return static_cast<std::int32_t>(exit_code);
+    CloseHandle(process.hThread);
+    if (handle != nullptr)
+        *handle = reinterpret_cast<std::intptr_t>(process.hProcess);
+    else
+        CloseHandle(process.hProcess);
+    if (stdin_handle != nullptr && stdin_mode == 2)
+        *stdin_handle = reinterpret_cast<std::intptr_t>(parent_stdin);
+    if (stdout_handle != nullptr && stdout_mode == 2)
+        *stdout_handle = reinterpret_cast<std::intptr_t>(parent_stdout);
+    if (stderr_handle != nullptr && stderr_mode == 2)
+        *stderr_handle = reinterpret_cast<std::intptr_t>(parent_stderr);
+    return 0;
+
+windows_spawn_failed:
+    set_process_error(error, static_cast<std::int32_t>(GetLastError()));
+    if (parent_stdin != INVALID_HANDLE_VALUE)
+        CloseHandle(parent_stdin);
+    if (parent_stdout != INVALID_HANDLE_VALUE)
+        CloseHandle(parent_stdout);
+    if (parent_stderr != INVALID_HANDLE_VALUE)
+        CloseHandle(parent_stderr);
+    if (child_stdin != INVALID_HANDLE_VALUE)
+        CloseHandle(child_stdin);
+    if (child_stdout != INVALID_HANDLE_VALUE)
+        CloseHandle(child_stdout);
+    if (child_stderr != INVALID_HANDLE_VALUE)
+        CloseHandle(child_stderr);
+    ryo_rt_release(command);
+    return -1;
 #else
     if (count > (std::numeric_limits<std::size_t>::max() / sizeof(char *)) - 2) {
-        if (error != nullptr)
-            *error = EOVERFLOW;
+        set_process_error(error, EOVERFLOW);
         return -1;
     }
     auto **argv = static_cast<char **>(ryo_rt_alloc((count + 2) * sizeof(char *), alignof(char *)));
@@ -1385,33 +1516,236 @@ extern "C" std::int32_t ryo_rt_process_run(
     for (std::uint64_t index = 0; index < count; ++index)
         argv[index + 1] = const_cast<char *>(arguments[index]);
     argv[count + 1] = nullptr;
-    const auto child = ::fork();
+    int child_stdin = -1;
+    int child_stdout = -1;
+    int child_stderr = -1;
+    int parent_stdin = -1;
+    int parent_stdout = -1;
+    int parent_stderr = -1;
+    pid_t child = -1;
+    if (stdin_mode == 2) {
+        int pipe_fds[2];
+        if (::pipe(pipe_fds) != 0)
+            goto posix_spawn_failed;
+        child_stdin = pipe_fds[0];
+        parent_stdin = pipe_fds[1];
+    }
+    if (stdout_mode == 2) {
+        int pipe_fds[2];
+        if (::pipe(pipe_fds) != 0)
+            goto posix_spawn_failed;
+        parent_stdout = pipe_fds[0];
+        child_stdout = pipe_fds[1];
+    }
+    if (stderr_mode == 2) {
+        int pipe_fds[2];
+        if (::pipe(pipe_fds) != 0)
+            goto posix_spawn_failed;
+        parent_stderr = pipe_fds[0];
+        child_stderr = pipe_fds[1];
+    }
+    child = ::fork();
     if (child < 0) {
-        if (error != nullptr)
-            *error = errno;
-        ryo_rt_release(argv);
-        return -1;
+        set_process_error(error, errno);
+        goto posix_spawn_failed;
     }
     if (child == 0) {
+        if (child_stdin >= 0) {
+            ::dup2(child_stdin, STDIN_FILENO);
+            ::close(child_stdin);
+            ::close(parent_stdin);
+        }
+        if (child_stdout >= 0) {
+            ::dup2(child_stdout, STDOUT_FILENO);
+            ::close(child_stdout);
+            ::close(parent_stdout);
+        }
+        if (child_stderr >= 0) {
+            ::dup2(child_stderr, STDERR_FILENO);
+            ::close(child_stderr);
+            ::close(parent_stderr);
+        }
+        if (stdin_mode == 1 || stdout_mode == 1 || stderr_mode == 1) {
+            const int input = stdin_mode == 1 ? ::open("/dev/null", O_RDONLY) : -1;
+            const int output = stdout_mode == 1 ? ::open("/dev/null", O_WRONLY) : -1;
+            const int diagnostic = stderr_mode == 1 ? ::open("/dev/null", O_WRONLY) : -1;
+            if ((stdin_mode == 1 && input < 0) || (stdout_mode == 1 && output < 0)
+                || (stderr_mode == 1 && diagnostic < 0))
+                ::_exit(127);
+            if (input >= 0)
+                ::dup2(input, STDIN_FILENO);
+            if (output >= 0)
+                ::dup2(output, STDOUT_FILENO);
+            if (diagnostic >= 0)
+                ::dup2(diagnostic, STDERR_FILENO);
+            if (input >= 0)
+                ::close(input);
+            if (output >= 0)
+                ::close(output);
+            if (diagnostic >= 0)
+                ::close(diagnostic);
+        }
+        if (working_directory != nullptr && working_directory[0] != '\0')
+            ::chdir(working_directory);
+        for (std::uint64_t index = 0; index < environment_count; ++index) {
+            const char *entry = environment[index];
+            const char *separator = entry == nullptr ? nullptr : std::strchr(entry, '=');
+            if (separator == nullptr || separator == entry)
+                ::_exit(127);
+            if (::putenv(const_cast<char *>(entry)) != 0)
+                ::_exit(127);
+        }
         ::execvp(program, argv);
         ::_exit(127);
     }
     ryo_rt_release(argv);
-    int status = 0;
-    while (::waitpid(child, &status, 0) < 0) {
-        if (errno != EINTR) {
-            if (error != nullptr)
-                *error = errno;
-            return -1;
-        }
-    }
-    if (WIFEXITED(status))
-        return static_cast<std::int32_t>(WEXITSTATUS(status));
-    if (WIFSIGNALED(status))
-        return static_cast<std::int32_t>(128 + WTERMSIG(status));
-    return 1;
+    if (child_stdin >= 0)
+        ::close(child_stdin);
+    if (child_stdout >= 0)
+        ::close(child_stdout);
+    if (child_stderr >= 0)
+        ::close(child_stderr);
+    if (handle != nullptr)
+        *handle = static_cast<std::intptr_t>(child);
+    if (stdin_handle != nullptr)
+        *stdin_handle = static_cast<std::intptr_t>(parent_stdin);
+    if (stdout_handle != nullptr)
+        *stdout_handle = static_cast<std::intptr_t>(parent_stdout);
+    if (stderr_handle != nullptr)
+        *stderr_handle = static_cast<std::intptr_t>(parent_stderr);
+    return 0;
+
+posix_spawn_failed:
+    if (child_stdin >= 0)
+        ::close(child_stdin);
+    if (child_stdout >= 0)
+        ::close(child_stdout);
+    if (child_stderr >= 0)
+        ::close(child_stderr);
+    if (parent_stdin >= 0)
+        ::close(parent_stdin);
+    if (parent_stdout >= 0)
+        ::close(parent_stdout);
+    if (parent_stderr >= 0)
+        ::close(parent_stderr);
+    if (argv != nullptr)
+        ryo_rt_release(argv);
+    if (error != nullptr && *error == 0)
+        *error = errno;
+    return -1;
 #endif
 }
+
+extern "C" std::int32_t ryo_rt_process_wait(
+    std::intptr_t handle, std::int32_t *kind, std::int32_t *code, std::int32_t *error)
+{
+    set_process_error(error, 0);
+#if defined(_WIN32)
+    const auto process = reinterpret_cast<HANDLE>(handle);
+    if (process == nullptr || WaitForSingleObject(process, INFINITE) != WAIT_OBJECT_0) {
+        set_process_error(error, static_cast<std::int32_t>(GetLastError()));
+        return -1;
+    }
+    DWORD status = 0;
+    if (!GetExitCodeProcess(process, &status)) {
+        set_process_error(error, static_cast<std::int32_t>(GetLastError()));
+        CloseHandle(process);
+        return -1;
+    }
+    CloseHandle(process);
+    set_process_status(static_cast<std::int32_t>(status), kind, code);
+    return 0;
+#else
+    int status = 0;
+    pid_t result = 0;
+    do {
+        result = ::waitpid(static_cast<pid_t>(handle), &status, 0);
+    } while (result < 0 && errno == EINTR);
+    if (result < 0) {
+        set_process_error(error, errno);
+        return -1;
+    }
+    set_process_status(status, kind, code);
+    return 0;
+#endif
+}
+
+extern "C" std::int32_t ryo_rt_process_try_wait(std::intptr_t handle, std::uint8_t *exited,
+    std::int32_t *kind, std::int32_t *code, std::int32_t *error)
+{
+    set_process_error(error, 0);
+    if (exited != nullptr)
+        *exited = 0;
+#if defined(_WIN32)
+    const auto process = reinterpret_cast<HANDLE>(handle);
+    const DWORD wait = process == nullptr ? WAIT_FAILED : WaitForSingleObject(process, 0);
+    if (wait == WAIT_TIMEOUT)
+        return 0;
+    if (wait != WAIT_OBJECT_0) {
+        set_process_error(error, static_cast<std::int32_t>(GetLastError()));
+        return -1;
+    }
+    DWORD status = 0;
+    if (!GetExitCodeProcess(process, &status)) {
+        set_process_error(error, static_cast<std::int32_t>(GetLastError()));
+        CloseHandle(process);
+        return -1;
+    }
+    CloseHandle(process);
+    if (exited != nullptr)
+        *exited = 1;
+    set_process_status(static_cast<std::int32_t>(status), kind, code);
+    return 0;
+#else
+    int status = 0;
+    const pid_t result = ::waitpid(static_cast<pid_t>(handle), &status, WNOHANG);
+    if (result == 0)
+        return 0;
+    if (result < 0) {
+        set_process_error(error, errno);
+        return -1;
+    }
+    if (exited != nullptr)
+        *exited = 1;
+    set_process_status(status, kind, code);
+    return 0;
+#endif
+}
+
+extern "C" std::int32_t ryo_rt_process_kill(std::intptr_t handle, std::int32_t *error)
+{
+    set_process_error(error, 0);
+#if defined(_WIN32)
+    if (!TerminateProcess(reinterpret_cast<HANDLE>(handle), 1)) {
+        set_process_error(error, static_cast<std::int32_t>(GetLastError()));
+        return -1;
+    }
+#else
+    if (::kill(static_cast<pid_t>(handle), SIGKILL) != 0) {
+        set_process_error(error, errno);
+        return -1;
+    }
+#endif
+    return 0;
+}
+
+extern "C" std::int32_t ryo_rt_process_detach(std::intptr_t handle, std::int32_t *error)
+{
+    set_process_error(error, 0);
+#if defined(_WIN32)
+    if (!CloseHandle(reinterpret_cast<HANDLE>(handle))) {
+        set_process_error(error, static_cast<std::int32_t>(GetLastError()));
+        return -1;
+    }
+    return 0;
+#else
+    (void)handle;
+    set_process_error(error, ENOTSUP);
+    return -1;
+#endif
+}
+
+extern "C" [[noreturn]] void ryo_rt_process_exit(std::int32_t code) { std::exit(code); }
 
 extern "C" void ryo_rt_trace_enter(RyoRuntimeTraceFrame *frame)
 {

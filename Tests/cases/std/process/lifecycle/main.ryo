@@ -1,0 +1,109 @@
+import "std/effects";
+import "std/io";
+import "std/mem";
+import "std/option";
+import "std/option";
+import "std/process";
+import "std/string";
+import "std/testing";
+import { Failure } from "std/effects";
+
+type MockProcess struct {}
+
+instance process.Process for MockProcess {
+    func spawn(self: Self, config: process.ProcessConfig) process.ProcessHandle {
+        return process.ProcessHandle.from_id(17);
+    }
+
+    func wait(self: Self, handle: process.ProcessHandle) process.RawExitStatus {
+        return process.RawExitStatus.exited(0);
+    }
+
+    func try_wait(self: Self, handle: process.ProcessHandle)
+        option.Option[process.RawExitStatus] {
+        return option.Option.Some(process.RawExitStatus.exited(0));
+    }
+
+    func kill(self: Self, handle: process.ProcessHandle) {}
+    func detach(self: Self, handle: process.ProcessHandle) {}
+    func exit(self: Self, code: i32) noreturn { panic(); }
+}
+
+func check_process_lifecycle() bool {
+    return {
+        command := process.Command.init("/usr/bin/true");
+        command.arg("--");
+        status := command.status() |> process.OsProcess{};
+        command.drop();
+        return status.success();
+    } |> mem.HeapAlloc{} catch {
+        Failure[process.ProcessError].raise(_) => false,
+        Failure[string.StringError].raise(_) => false,
+        Failure[mem.AllocationError].raise(_) => false,
+    };
+}
+
+test "process effect spawns and waits for a child" {
+    testing.expect(check_process_lifecycle());
+}
+
+func check_mock_process() bool {
+    return {
+        command := process.Command.init("ignored");
+        status := command.status() |> MockProcess{};
+        command.drop();
+        return status.success();
+    } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => false;
+}
+
+test "process commands accept a lexical mock backend" {
+    testing.expect(check_mock_process());
+}
+
+func check_piped_output() bool {
+    return {
+        command := process.Command.init("/usr/bin/printf");
+        command.arg("hello");
+        command.stdout(process.Stdio.Piped);
+        var child = command.spawn() |> process.OsProcess{};
+        var buffer: [8]u8;
+        var count: usize = 0;
+        if child.stdout() case option.Option.Some(stream) {
+            count = io.Reader.read(buffer[..]) |> &stream;
+            stream.close();
+        }
+        status := child.wait() |> process.OsProcess{};
+        command.drop();
+        return count == 5 && buffer[0] == 'h' && buffer[1] == 'e' && buffer[2] == 'l'
+            && buffer[3] == 'l' && buffer[4] == 'o' && status.success();
+    } |> mem.HeapAlloc{} catch {
+        Failure[process.ProcessError].raise(_) => false,
+        Failure[string.StringError].raise(_) => false,
+        Failure[mem.AllocationError].raise(_) => false,
+        Failure[io.IoError].raise(_) => false,
+    };
+}
+
+test "piped child output implements io.Reader" {
+    testing.expect(check_piped_output());
+}
+
+func check_process_environment() bool {
+    return {
+        command := process.Command.init("/bin/sh");
+        command.arg("-c");
+        command.arg("test \"$RYO_PROCESS_TEST\" = ok");
+        command.env("RYO_PROCESS_TEST", "ok");
+        status := command.status() |> process.OsProcess{};
+        command.drop();
+        return status.success();
+    } |> mem.HeapAlloc{} catch {
+        Failure[process.ProcessError].raise(_) => false,
+        Failure[string.StringError].raise(_) => false,
+        Failure[mem.AllocationError].raise(_) => false,
+    };
+}
+
+test "process command passes environment overrides" {
+    testing.expect(check_process_environment());
+}
