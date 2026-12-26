@@ -269,7 +269,7 @@ private:
             const auto root = pending.back();
             pending.pop_back();
             if (const auto found = contents_.find(root); found != contents_.end())
-                for (const auto next : found->second)
+                for (const auto &next : found->second)
                     if (roots.insert(next).second)
                         pending.push_back(next);
         }
@@ -303,7 +303,7 @@ private:
     {
         if (!diagnosing_)
             return;
-        for (const auto root : reachable(references)) {
+        for (const auto &root : reachable(references)) {
             if (closures_only_
                 && (root.first != RootKind::Temporary
                     || program_.expressions[root.second].kind
@@ -324,7 +324,7 @@ private:
     void capture(const References &references, SourceSpan span)
     {
         merge(captured_, references);
-        for (const auto root : references)
+        for (const auto &root : references)
             capture_sites_.try_emplace(root, span);
         require_lifetime(references, std::nullopt, span);
     }
@@ -334,7 +334,7 @@ private:
         if (!contains_references(type))
             return { };
         References result;
-        for (const auto root : locations) {
+        for (const auto &root : locations) {
             if (root.first == RootKind::Parameter || root.first == RootKind::External)
                 result.insert(root);
             merge(result, contents_[root]);
@@ -345,7 +345,7 @@ private:
     void store(const References &locations, const References &value, SourceSpan span)
     {
         // Copies retain the lifetime dependencies of their referenced storage.
-        for (const auto root : locations) {
+        for (const auto &root : locations) {
             require_lifetime(value, object_lifetime(root), span);
             changed_ |= merge(contents_[root], value);
             if (root.first == RootKind::Parameter || root.first == RootKind::External)
@@ -612,10 +612,10 @@ private:
         for (const auto &[root, span] : capture_sites_)
             require_lifetime({ root }, std::nullopt, span);
         Summary result;
-        for (const auto root : reachable(captured_))
+        for (const auto &root : reachable(captured_))
             if (root.first == RootKind::Parameter)
                 result.captured.insert(root.second);
-        for (const auto root : reachable(returned_)) {
+        for (const auto &root : reachable(returned_)) {
             if (root.first == RootKind::Parameter)
                 result.returned.insert(root.second);
             if (root.first == RootKind::Local

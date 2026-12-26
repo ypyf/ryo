@@ -894,7 +894,7 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_block(
                 }
                 elements.emplace();
                 for (const auto &element : iterable->elements)
-                    elements->emplace_back(GenericArgument { *element });
+                    elements->emplace_back(*element);
             }
             for (const auto &element : *elements) {
                 if (!charge_constant_work(1, statement.span))
