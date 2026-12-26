@@ -54,7 +54,7 @@ TEST_CASE("monotonic nanoseconds convert unsigned clock values safely")
 
 TEST_CASE("binary128 arithmetic emits the chosen IEEE quiet NaN encoding")
 {
-    using u128 = unsigned __int128;
+    using u128 = ryo::runtime::RyoRuntimeU128;
     constexpr auto quiet_nan = u128 { 0x7fff800000000000ULL } << 64;
     constexpr auto infinity = u128 { 0x7fff } << 112;
     constexpr auto signaling_nan = infinity | 1;

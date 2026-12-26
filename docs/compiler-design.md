@@ -142,6 +142,13 @@ and resource accounting. The source-level rules for generic constants and
 constant expressions are specified in [Generic Constants](generic-constants.md)
 and [Constants](constants.md).
 
+Compile-time integers and exact rational floating-point values use the GMP C
+API. Internal RAII owners pair initialization with cleanup and deep-copy GMP
+storage when a value is copied for mutation. GMP types stay inside the numeric
+implementation. The compiler builds with C++ exceptions disabled and does not
+depend on the GMP C++ wrapper library. Materialized floating-point values use
+LLVM `APFloat` for IEEE rounding and operations.
+
 Recursive evaluation must keep host stack frames small enough to reach the
 supported evaluation-depth limit in debug builds. Large syntax dispatchers can
 reserve stack space for temporaries in mutually exclusive branches even when

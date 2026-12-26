@@ -2,6 +2,13 @@
 
 #include <cstdint>
 
+// GCC and Clang provide the 128-bit integer extension used by the software
+// binary128 implementation. Naming the extension type once keeps -Wpedantic
+// builds usable while preserving the native ABI.
+namespace ryo::runtime {
+__extension__ using RyoRuntimeU128 = unsigned __int128;
+}
+
 // Private source-stack ABI. Location descriptors and their bytes have static lifetime.
 struct RyoRuntimeSourceLocation {
     const char *bytes;
@@ -42,21 +49,27 @@ std::int64_t ryo_rt_write(
 std::int32_t ryo_rt_close(std::intptr_t handle, std::int32_t *error);
 [[noreturn]] void ryo_rt_abort(void);
 [[noreturn]] void ryo_rt_abort_at(const void *source, std::uint64_t length);
-unsigned __int128 ryo_rt_f128_add(unsigned __int128 left, unsigned __int128 right);
-unsigned __int128 ryo_rt_f128_subtract(unsigned __int128 left, unsigned __int128 right);
-unsigned __int128 ryo_rt_f128_multiply(unsigned __int128 left, unsigned __int128 right);
-unsigned __int128 ryo_rt_f128_divide(unsigned __int128 left, unsigned __int128 right);
-unsigned __int128 ryo_rt_f128_remainder(unsigned __int128 left, unsigned __int128 right);
-int ryo_rt_f128_compare(unsigned __int128 left, unsigned __int128 right);
-unsigned __int128 ryo_rt_f128_from_i64(std::int64_t value);
-unsigned __int128 ryo_rt_f128_from_u64(std::uint64_t value);
-unsigned __int128 ryo_rt_f128_from_f32(float value);
-unsigned __int128 ryo_rt_f128_from_f64(double value);
-float ryo_rt_f128_to_f32(unsigned __int128 value);
-double ryo_rt_f128_to_f64(unsigned __int128 value);
+ryo::runtime::RyoRuntimeU128 ryo_rt_f128_add(
+    ryo::runtime::RyoRuntimeU128 left, ryo::runtime::RyoRuntimeU128 right);
+ryo::runtime::RyoRuntimeU128 ryo_rt_f128_subtract(
+    ryo::runtime::RyoRuntimeU128 left, ryo::runtime::RyoRuntimeU128 right);
+ryo::runtime::RyoRuntimeU128 ryo_rt_f128_multiply(
+    ryo::runtime::RyoRuntimeU128 left, ryo::runtime::RyoRuntimeU128 right);
+ryo::runtime::RyoRuntimeU128 ryo_rt_f128_divide(
+    ryo::runtime::RyoRuntimeU128 left, ryo::runtime::RyoRuntimeU128 right);
+ryo::runtime::RyoRuntimeU128 ryo_rt_f128_remainder(
+    ryo::runtime::RyoRuntimeU128 left, ryo::runtime::RyoRuntimeU128 right);
+int ryo_rt_f128_compare(ryo::runtime::RyoRuntimeU128 left, ryo::runtime::RyoRuntimeU128 right);
+ryo::runtime::RyoRuntimeU128 ryo_rt_f128_from_i64(std::int64_t value);
+ryo::runtime::RyoRuntimeU128 ryo_rt_f128_from_u64(std::uint64_t value);
+ryo::runtime::RyoRuntimeU128 ryo_rt_f128_from_f32(float value);
+ryo::runtime::RyoRuntimeU128 ryo_rt_f128_from_f64(double value);
+float ryo_rt_f128_to_f32(ryo::runtime::RyoRuntimeU128 value);
+double ryo_rt_f128_to_f64(ryo::runtime::RyoRuntimeU128 value);
 std::uint64_t ryo_rt_f128_to_integer(
-    unsigned __int128 value, std::uint32_t width, std::uint8_t is_signed);
+    ryo::runtime::RyoRuntimeU128 value, std::uint32_t width, std::uint8_t is_signed);
 std::uint64_t ryo_rt_format_f32(float value, char *output, std::uint64_t capacity);
 std::uint64_t ryo_rt_format_f64(double value, char *output, std::uint64_t capacity);
-std::uint64_t ryo_rt_format_f128(unsigned __int128 value, char *output, std::uint64_t capacity);
+std::uint64_t ryo_rt_format_f128(
+    ryo::runtime::RyoRuntimeU128 value, char *output, std::uint64_t capacity);
 }

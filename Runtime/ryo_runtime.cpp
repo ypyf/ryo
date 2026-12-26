@@ -317,7 +317,8 @@ std::size_t small_bucket(std::uint64_t size)
     return bucket;
 }
 
-using u128 = unsigned __int128;
+using u128 = ryo::runtime::RyoRuntimeU128;
+__extension__ using i128 = __int128;
 
 constexpr unsigned f128_fraction_bits = 112;
 constexpr unsigned f128_precision = 113;
@@ -1031,7 +1032,7 @@ u128 decimal_to_binary(const DecimalBig &coefficient, int decimal_scale, bool ne
         = static_cast<int>(coefficient.decimal_digits()) - 1 + decimal_scale;
     constexpr std::int64_t log2_ten_numerator = 3321928094887362LL;
     constexpr std::int64_t log2_ten_denominator = 1000000000000000LL;
-    const auto approximate = static_cast<__int128>(decimal_exponent) * log2_ten_numerator;
+    const auto approximate = static_cast<i128>(decimal_exponent) * log2_ten_numerator;
     auto exponent = approximate >= 0
         ? static_cast<int>(approximate / log2_ten_denominator)
         : -static_cast<int>((-approximate + log2_ten_denominator - 1) / log2_ten_denominator);
@@ -1304,64 +1305,46 @@ extern "C" [[noreturn]] void ryo_rt_abort_at(const void *source, std::uint64_t l
 #endif
 }
 
-extern "C" unsigned __int128 ryo_rt_f128_add(unsigned __int128 left, unsigned __int128 right)
-{
-    return f128_add(left, right);
-}
+extern "C" u128 ryo_rt_f128_add(u128 left, u128 right) { return f128_add(left, right); }
 
-extern "C" unsigned __int128 ryo_rt_f128_subtract(unsigned __int128 left, unsigned __int128 right)
-{
-    return f128_subtract(left, right);
-}
+extern "C" u128 ryo_rt_f128_subtract(u128 left, u128 right) { return f128_subtract(left, right); }
 
-extern "C" unsigned __int128 ryo_rt_f128_multiply(unsigned __int128 left, unsigned __int128 right)
-{
-    return f128_multiply(left, right);
-}
+extern "C" u128 ryo_rt_f128_multiply(u128 left, u128 right) { return f128_multiply(left, right); }
 
-extern "C" unsigned __int128 ryo_rt_f128_divide(unsigned __int128 left, unsigned __int128 right)
-{
-    return f128_divide(left, right);
-}
+extern "C" u128 ryo_rt_f128_divide(u128 left, u128 right) { return f128_divide(left, right); }
 
-extern "C" unsigned __int128 ryo_rt_f128_remainder(unsigned __int128 left, unsigned __int128 right)
-{
-    return f128_remainder(left, right);
-}
+extern "C" u128 ryo_rt_f128_remainder(u128 left, u128 right) { return f128_remainder(left, right); }
 
-extern "C" int ryo_rt_f128_compare(unsigned __int128 left, unsigned __int128 right)
-{
-    return f128_compare(left, right);
-}
+extern "C" int ryo_rt_f128_compare(u128 left, u128 right) { return f128_compare(left, right); }
 
-extern "C" unsigned __int128 ryo_rt_f128_from_i64(std::int64_t value)
+extern "C" u128 ryo_rt_f128_from_i64(std::int64_t value)
 {
     const auto bits = static_cast<std::uint64_t>(value);
     const auto magnitude = value < 0 ? std::uint64_t { 0 } - bits : bits;
     return f128_from_integer(magnitude, value < 0);
 }
 
-extern "C" unsigned __int128 ryo_rt_f128_from_u64(std::uint64_t value)
+extern "C" u128 ryo_rt_f128_from_u64(std::uint64_t value)
 {
     return f128_from_integer(value, false);
 }
 
-extern "C" unsigned __int128 ryo_rt_f128_from_f32(float value)
+extern "C" u128 ryo_rt_f128_from_f32(float value)
 {
     return float_to_f128(decode_float_input(value));
 }
 
-extern "C" unsigned __int128 ryo_rt_f128_from_f64(double value)
+extern "C" u128 ryo_rt_f128_from_f64(double value)
 {
     return float_to_f128(decode_double_input(value));
 }
 
-extern "C" float ryo_rt_f128_to_f32(unsigned __int128 value) { return f128_to_float(value); }
+extern "C" float ryo_rt_f128_to_f32(u128 value) { return f128_to_float(value); }
 
-extern "C" double ryo_rt_f128_to_f64(unsigned __int128 value) { return f128_to_double(value); }
+extern "C" double ryo_rt_f128_to_f64(u128 value) { return f128_to_double(value); }
 
 extern "C" std::uint64_t ryo_rt_f128_to_integer(
-    unsigned __int128 value, std::uint32_t width, std::uint8_t is_signed)
+    u128 value, std::uint32_t width, std::uint8_t is_signed)
 {
     const auto result = f128_to_integer(value, width, is_signed != 0);
     if (!result)
@@ -1379,8 +1362,7 @@ extern "C" std::uint64_t ryo_rt_format_f64(double value, char *output, std::uint
     return format_binary(std::bit_cast<std::uint64_t>(value), 53, 11, 1023, 17, output, capacity);
 }
 
-extern "C" std::uint64_t ryo_rt_format_f128(
-    unsigned __int128 value, char *output, std::uint64_t capacity)
+extern "C" std::uint64_t ryo_rt_format_f128(u128 value, char *output, std::uint64_t capacity)
 {
     return format_binary(value, f128_precision, 15, f128_bias, 36, output, capacity);
 }
@@ -1411,7 +1393,6 @@ extern "C" std::uint64_t ryo_rt_monotonic_nanos()
     if (!QueryPerformanceCounter(&counter) || !QueryPerformanceFrequency(&frequency)
         || counter.QuadPart < 0 || frequency.QuadPart <= 0)
         std::abort();
-    using u128 = unsigned __int128;
     const auto nanos
         = static_cast<u128>(counter.QuadPart) * 1000000000 / static_cast<u128>(frequency.QuadPart);
     if (nanos > std::numeric_limits<std::uint64_t>::max())
@@ -1640,8 +1621,8 @@ extern "C" std::int64_t ryo_rt_read(
     }
     return static_cast<std::int64_t>(count);
 #else
-    const auto requested = static_cast<std::size_t>(
-        std::min<std::uint64_t>(length, static_cast<std::uint64_t>(SSIZE_MAX)));
+    const auto requested = static_cast<std::size_t>(std::min<std::uint64_t>(
+        length, static_cast<std::uint64_t>(std::numeric_limits<ssize_t>::max())));
     auto count = ::read(static_cast<int>(handle), buffer, requested);
     while (count < 0 && errno == EINTR)
         count = ::read(static_cast<int>(handle), buffer, requested);
@@ -1684,8 +1665,8 @@ extern "C" std::int64_t ryo_rt_write(
     }
     return static_cast<std::int64_t>(count);
 #else
-    const auto requested = static_cast<std::size_t>(
-        std::min<std::uint64_t>(length, static_cast<std::uint64_t>(SSIZE_MAX)));
+    const auto requested = static_cast<std::size_t>(std::min<std::uint64_t>(
+        length, static_cast<std::uint64_t>(std::numeric_limits<ssize_t>::max())));
     auto count = ::write(static_cast<int>(handle), buffer, requested);
     while (count < 0 && errno == EINTR)
         count = ::write(static_cast<int>(handle), buffer, requested);

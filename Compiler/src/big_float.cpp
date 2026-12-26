@@ -1,11 +1,13 @@
 #include <algorithm>
 #include <charconv>
-#include <gmpxx.h>
+#include <cstdlib>
 #include <llvm/ADT/APFloat.h>
 #include <llvm/ADT/APSInt.h>
 #include <llvm/ADT/SmallString.h>
 #include <llvm/Support/Error.h>
 #include <ryo/compiler/big_float.hpp>
+
+#include "gmp_raii.hpp"
 
 namespace ryo::compiler {
 namespace {
@@ -18,11 +20,10 @@ const llvm::fltSemantics &semantics(unsigned bits)
     return llvm::APFloat::IEEEquad();
 }
 constexpr auto rounding = llvm::APFloat::rmNearestTiesToEven;
-mpz_class integer_value(const BigInt &n) { return mpz_class(n.decimal()); }
 }
 
 struct BigFloat::Impl {
-    mpq_class exact;
+    detail::Mpq exact;
     bool negative_zero = false;
     unsigned bits = 0;
     llvm::APFloat ieee { llvm::APFloat::IEEEsingle() };
@@ -39,7 +40,8 @@ BigFloat::BigFloat(std::shared_ptr<const Impl> value)
 BigFloat::BigFloat(const BigInt &n)
 {
     auto value = std::make_shared<Impl>();
-    value->exact = integer_value(n);
+    const auto text = n.decimal();
+    mpz_set_str(mpq_numref(value->exact.get()), text.c_str(), 10);
     value_ = std::move(value);
 }
 unsigned BigFloat::format() const { return value_->bits; }
@@ -85,14 +87,20 @@ std::optional<BigFloat> BigFloat::parse(std::string_view spelling)
     // Bound exact evaluation resources, never silently bound precision.
     if (exponent < -1000000 || exponent > 1000000)
         return std::nullopt;
-    mpz_class significand;
-    if (mpz_set_str(significand.get_mpz_t(), digits.c_str(), hex ? 16 : 10))
+    detail::Mpz significand;
+    if (mpz_set_str(significand.get(), digits.c_str(), hex ? 16 : 10))
         return std::nullopt;
-    mpz_class scale;
-    mpz_ui_pow_ui(scale.get_mpz_t(), hex ? 2 : 10, static_cast<unsigned>(std::abs(exponent)));
+    detail::Mpz scale;
+    mpz_ui_pow_ui(scale.get(), hex ? 2 : 10, static_cast<unsigned>(std::abs(exponent)));
     auto value = std::make_shared<Impl>();
-    value->exact = exponent < 0 ? mpq_class(significand, scale) : mpq_class(significand * scale);
-    value->exact.canonicalize();
+    if (exponent < 0) {
+        mpq_set_num(value->exact.get(), significand.get());
+        mpq_set_den(value->exact.get(), scale.get());
+        mpq_canonicalize(value->exact.get());
+    } else {
+        mpz_mul(significand.get(), significand.get(), scale.get());
+        mpq_set_z(value->exact.get(), significand.get());
+    }
     return BigFloat(std::move(value));
 }
 
@@ -105,38 +113,53 @@ BigFloat BigFloat::rounded(unsigned bits) const
         result->ieee.convert(semantics(bits), rounding, &loses);
         return BigFloat(std::move(result));
     }
-    const auto &q = value_->exact;
-    const bool negative = q < 0 || (q == 0 && value_->negative_zero);
-    mpz_class n = abs(q.get_num()), d = q.get_den();
-    int exponent = n == 0 ? 0
-                          : static_cast<int>(mpz_sizeinbase(n.get_mpz_t(), 2))
-            - static_cast<int>(mpz_sizeinbase(d.get_mpz_t(), 2));
-    if (n != 0 && (exponent >= 0 ? n < (d << exponent) : (n << -exponent) < d))
-        --exponent;
+    const auto *q = value_->exact.get();
+    const bool negative = mpq_sgn(q) < 0 || (mpq_sgn(q) == 0 && value_->negative_zero);
+    detail::Mpz n, d, shifted;
+    mpz_abs(n.get(), mpq_numref(q));
+    mpz_set(d.get(), mpq_denref(q));
+    int exponent = mpz_sgn(n.get()) == 0 ? 0
+                                         : static_cast<int>(mpz_sizeinbase(n.get(), 2))
+            - static_cast<int>(mpz_sizeinbase(d.get(), 2));
+    if (mpz_sgn(n.get()) != 0) {
+        if (exponent >= 0) {
+            mpz_mul_2exp(shifted.get(), d.get(), exponent);
+            if (mpz_cmp(n.get(), shifted.get()) < 0)
+                --exponent;
+        } else {
+            mpz_mul_2exp(shifted.get(), n.get(), -exponent);
+            if (mpz_cmp(shifted.get(), d.get()) < 0)
+                --exponent;
+        }
+    }
     const int precision = bits == 32 ? 24 : bits == 64 ? 53 : 113;
     const int minimum = bits == 32 ? -126 : bits == 64 ? -1022 : -16382;
     const int shift = precision - 1 - std::max(exponent, minimum);
     if (shift >= 0)
-        n <<= shift;
+        mpz_mul_2exp(n.get(), n.get(), shift);
     else
-        d <<= -shift;
-    mpz_class mantissa, remainder;
-    mpz_tdiv_qr(mantissa.get_mpz_t(), remainder.get_mpz_t(), n.get_mpz_t(), d.get_mpz_t());
-    if (remainder * 2 > d || (remainder * 2 == d && mpz_odd_p(mantissa.get_mpz_t())))
-        ++mantissa;
-    const auto spelling
-        = (negative ? "-0x" : "0x") + mantissa.get_str(16) + "p" + std::to_string(-shift);
+        mpz_mul_2exp(d.get(), d.get(), -shift);
+    detail::Mpz mantissa, remainder;
+    mpz_tdiv_qr(mantissa.get(), remainder.get(), n.get(), d.get());
+    mpz_mul_2exp(remainder.get(), remainder.get(), 1);
+    const auto halfway = mpz_cmp(remainder.get(), d.get());
+    if (halfway > 0 || (halfway == 0 && mpz_odd_p(mantissa.get())))
+        mpz_add_ui(mantissa.get(), mantissa.get(), 1);
+    const auto spelling = (negative ? "-0x" : "0x") + detail::mpz_string(mantissa.get(), 16) + "p"
+        + std::to_string(-shift);
     result->ieee = llvm::APFloat(semantics(bits));
     llvm::cantFail(result->ieee.convertFromString(spelling, rounding));
-    result->exact = 0;
+    mpq_set_ui(result->exact.get(), 0, 1);
     return BigFloat(std::move(result));
 }
 
 std::optional<BigInt> BigFloat::integer() const
 {
-    if (!format())
-        return BigInt::parse(
-            mpz_class(value_->exact.get_num() / value_->exact.get_den()).get_str());
+    if (!format()) {
+        detail::Mpz integer;
+        mpz_tdiv_q(integer.get(), mpq_numref(value_->exact.get()), mpq_denref(value_->exact.get()));
+        return BigInt::parse(detail::mpz_string(integer.get()));
+    }
     if (!value_->ieee.isFinite())
         return std::nullopt;
     llvm::APSInt integer(16496, false);
@@ -153,8 +176,8 @@ BigFloat BigFloat::negated() const
     if (format())
         result->ieee.changeSign();
     else {
-        result->exact = -result->exact;
-        if (result->exact == 0)
+        mpq_neg(result->exact.get(), result->exact.get());
+        if (mpq_sgn(result->exact.get()) == 0)
             result->negative_zero = !result->negative_zero;
     }
     return BigFloat(std::move(result));
@@ -180,35 +203,38 @@ std::optional<BigFloat> BigFloat::arithmetic(ScalarOperator op, const BigFloat &
             result->ieee.mod(b.value_->ieee);
         return BigFloat(std::move(result));
     }
-    const auto &a = value_->exact, &b = rhs.value_->exact;
-    if (op == ScalarOperator::Divide && b == 0)
+    const auto *a = value_->exact.get();
+    const auto *b = rhs.value_->exact.get();
+    if (op == ScalarOperator::Divide && mpq_sgn(b) == 0)
         return std::nullopt;
     auto result = std::make_shared<Impl>();
     if (op == ScalarOperator::Add)
-        result->exact = a + b;
+        mpq_add(result->exact.get(), a, b);
     if (op == ScalarOperator::Subtract)
-        result->exact = a - b;
+        mpq_sub(result->exact.get(), a, b);
     if (op == ScalarOperator::Multiply)
-        result->exact = a * b;
+        mpq_mul(result->exact.get(), a, b);
     if (op == ScalarOperator::Divide)
-        result->exact = a / b;
+        mpq_div(result->exact.get(), a, b);
     if (op == ScalarOperator::Remainder) {
-        if (b == 0)
+        if (mpq_sgn(b) == 0)
             return std::nullopt;
-        mpz_class quotient;
-        const mpz_class numerator = a.get_num() * b.get_den();
-        const mpz_class denominator = a.get_den() * b.get_num();
-        mpz_tdiv_q(quotient.get_mpz_t(), numerator.get_mpz_t(), denominator.get_mpz_t());
-        result->exact = a - mpq_class(quotient) * b;
+        detail::Mpz quotient, numerator, denominator;
+        mpz_mul(numerator.get(), mpq_numref(a), mpq_denref(b));
+        mpz_mul(denominator.get(), mpq_denref(a), mpq_numref(b));
+        mpz_tdiv_q(quotient.get(), numerator.get(), denominator.get());
+        mpq_set_z(result->exact.get(), quotient.get());
+        mpq_mul(result->exact.get(), result->exact.get(), b);
+        mpq_sub(result->exact.get(), a, result->exact.get());
     }
-    if (result->exact == 0) {
-        const bool sign_a = a < 0 || (a == 0 && value_->negative_zero);
-        const bool sign_b = b < 0 || (b == 0 && rhs.value_->negative_zero);
+    if (mpq_sgn(result->exact.get()) == 0) {
+        const bool sign_a = mpq_sgn(a) < 0 || (mpq_sgn(a) == 0 && value_->negative_zero);
+        const bool sign_b = mpq_sgn(b) < 0 || (mpq_sgn(b) == 0 && rhs.value_->negative_zero);
         result->negative_zero = op == ScalarOperator::Multiply || op == ScalarOperator::Divide
             ? sign_a != sign_b
-            : op == ScalarOperator::Remainder
-            ? sign_a
-            : a == 0 && b == 0 && sign_a && (op == ScalarOperator::Add ? sign_b : !sign_b);
+            : op == ScalarOperator::Remainder ? sign_a
+                                              : mpq_sgn(a) == 0 && mpq_sgn(b) == 0 && sign_a
+                && (op == ScalarOperator::Add ? sign_b : !sign_b);
     }
     return BigFloat(std::move(result));
 }
@@ -222,7 +248,7 @@ std::optional<int> BigFloat::compare(const BigFloat &rhs) const
             return std::nullopt;
         return c == llvm::APFloat::cmpLessThan ? -1 : c == llvm::APFloat::cmpGreaterThan ? 1 : 0;
     }
-    return cmp(value_->exact, rhs.value_->exact);
+    return mpq_cmp(value_->exact.get(), rhs.value_->exact.get());
 }
 
 std::vector<std::uint64_t> BigFloat::words() const
@@ -233,7 +259,7 @@ std::vector<std::uint64_t> BigFloat::words() const
 std::string BigFloat::canonical() const
 {
     if (!format())
-        return value_->exact.get_str() + (value_->negative_zero ? "-zero" : "");
+        return detail::mpq_string(value_->exact.get()) + (value_->negative_zero ? "-zero" : "");
     llvm::SmallString<40> text;
     value_->ieee.bitcastToAPInt().toString(text, 16, false);
     return std::to_string(format()) + ":" + std::string(text);

@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <random>
 #include <sstream>
 #include <string>
@@ -394,6 +395,154 @@ TEST_CASE("compile-time integers preserve arbitrary precision and conversion bit
     CHECK(value->decimal() == "18446744073709551616");
     CHECK_FALSE(value->fits_unsigned(64));
     CHECK(value->truncate(64).is_zero());
+}
+
+TEST_CASE("compile-time integers preserve signed arithmetic and bitwise operations")
+{
+    using ryo::compiler::BigInt;
+    for (std::int64_t a = -9; a <= 9; ++a) {
+        const BigInt left(a);
+        auto copy = left;
+        copy = copy + BigInt(0);
+        CHECK((-left).decimal() == std::to_string(-a));
+        CHECK((~left).decimal() == std::to_string(~a));
+        CHECK(left.left_shift(2).decimal() == std::to_string(a * 4));
+        const auto shifted = a >= 0 ? a / 4 : -((-a + 3) / 4);
+        CHECK(left.arithmetic_shift_right(2).decimal() == std::to_string(shifted));
+        for (std::int64_t b = -4; b <= 4; ++b) {
+            INFO(a, " and ", b);
+            const BigInt right(b);
+            CHECK((left + right).decimal() == std::to_string(a + b));
+            CHECK((left - right).decimal() == std::to_string(a - b));
+            CHECK((left * right).decimal() == std::to_string(a * b));
+            CHECK((left & right).decimal() == std::to_string(a & b));
+            CHECK((left | right).decimal() == std::to_string(a | b));
+            CHECK((left ^ right).decimal() == std::to_string(a ^ b));
+            CHECK((left == right) == (a == b));
+            CHECK((left != right) == (a != b));
+            CHECK((left < right) == (a < b));
+            CHECK((left <= right) == (a <= b));
+            CHECK((left > right) == (a > b));
+            CHECK((left >= right) == (a >= b));
+            if (b != 0) {
+                CHECK((left / right).decimal() == std::to_string(a / b));
+                CHECK((left % right).decimal() == std::to_string(a % b));
+            }
+        }
+        CHECK(copy.decimal() == std::to_string(a));
+    }
+}
+
+TEST_CASE("compile-time integer conversions preserve bounds and multiword representations")
+{
+    using ryo::compiler::BigInt;
+    const BigInt minimum(std::numeric_limits<std::int64_t>::min());
+    CHECK(minimum.decimal() == std::to_string(std::numeric_limits<std::int64_t>::min()));
+    CHECK(minimum.fits_signed(64));
+    CHECK_FALSE(minimum.fits_signed(63));
+    CHECK_FALSE(minimum.to_uint64().has_value());
+    CHECK(BigInt(127).fits_signed(8));
+    CHECK_FALSE(BigInt(128).fits_signed(8));
+    CHECK(BigInt(-128).fits_signed(8));
+    CHECK_FALSE(BigInt(-129).fits_signed(8));
+    CHECK(BigInt(255).fits_unsigned(8));
+    CHECK_FALSE(BigInt(256).fits_unsigned(8));
+    CHECK_FALSE(BigInt(-1).fits_unsigned(8));
+    CHECK_FALSE(BigInt().fits_signed(0));
+    CHECK_FALSE(BigInt().fits_unsigned(0));
+    CHECK(BigInt(255).to_unsigned_bounded(255) == 255);
+    CHECK_FALSE(BigInt(256).to_unsigned_bounded(255).has_value());
+    CHECK_FALSE(BigInt(-1).to_unsigned_bounded(255).has_value());
+    const auto maximum = BigInt::parse(std::to_string(std::numeric_limits<std::uint64_t>::max()));
+    REQUIRE(maximum.has_value());
+    CHECK(maximum->to_uint64() == std::numeric_limits<std::uint64_t>::max());
+    CHECK_FALSE((*maximum + BigInt(1)).to_uint64().has_value());
+    CHECK(BigInt(-129).truncate(8, true) == BigInt(127));
+    CHECK(BigInt(128).truncate(8, true) == BigInt(-128));
+    CHECK(BigInt(-1).truncate(8) == BigInt(255));
+    CHECK(BigInt(-1).truncate(0).is_zero());
+    CHECK(BigInt(-1).words(0).empty());
+    const std::vector<std::uint64_t> negative_words { std::numeric_limits<std::uint64_t>::max(),
+        1 };
+    CHECK(BigInt(-1).words(65) == negative_words);
+    const std::vector<std::uint64_t> positive_words { 1, 0, 1 };
+    CHECK((BigInt(1).left_shift(128) + BigInt(1)).words(129) == positive_words);
+    for (const auto *literal : { "", "___", "0x", "0b2", "invalid" })
+        CHECK_FALSE(BigInt::parse(literal).has_value());
+}
+
+TEST_CASE("compile-time rational arithmetic preserves exact values and input copies")
+{
+    using namespace ryo::compiler;
+    const auto a = BigFloat::parse("5.5");
+    const auto b = BigFloat::parse("2.25");
+    REQUIRE(a.has_value());
+    REQUIRE(b.has_value());
+    auto copy = *a;
+    copy = copy.negated().negated();
+    const auto add = a->arithmetic(ScalarOperator::Add, *b);
+    const auto subtract = a->arithmetic(ScalarOperator::Subtract, *b);
+    const auto multiply = a->arithmetic(ScalarOperator::Multiply, *b);
+    const auto divide = a->arithmetic(ScalarOperator::Divide, *b);
+    const auto remainder = a->arithmetic(ScalarOperator::Remainder, *b);
+    const auto negative_remainder = a->negated().arithmetic(ScalarOperator::Remainder, *b);
+    REQUIRE(add.has_value());
+    REQUIRE(subtract.has_value());
+    REQUIRE(multiply.has_value());
+    REQUIRE(divide.has_value());
+    REQUIRE(remainder.has_value());
+    REQUIRE(negative_remainder.has_value());
+    CHECK(add->canonical() == "31/4");
+    CHECK(subtract->canonical() == "13/4");
+    CHECK(multiply->canonical() == "99/8");
+    CHECK(divide->canonical() == "22/9");
+    CHECK(remainder->canonical() == "1");
+    CHECK(negative_remainder->canonical() == "-1");
+    CHECK(a->compare(*b) > 0);
+    CHECK(b->compare(*a) < 0);
+    CHECK(a->compare(copy) == 0);
+    CHECK(a->integer() == BigInt(5));
+    CHECK(a->negated().integer() == BigInt(-5));
+    CHECK_FALSE(a->arithmetic(ScalarOperator::Divide, BigFloat()).has_value());
+    CHECK_FALSE(a->arithmetic(ScalarOperator::Remainder, BigFloat()).has_value());
+    CHECK(a->rounded(32).integer() == BigInt(5));
+    CHECK(copy.canonical() == "11/2");
+    CHECK(a->canonical() == "11/2");
+    CHECK(b->canonical() == "9/4");
+    CHECK(BigFloat(BigInt(-42)).canonical() == "-42");
+    for (const auto *literal : { "invalid", "1e+", "1e1000001" })
+        CHECK_FALSE(BigFloat::parse(literal).has_value());
+}
+
+TEST_CASE("compile-time rational rounding preserves ties subnormals and signed zero")
+{
+    using namespace ryo::compiler;
+    struct Case {
+        const char *literal;
+        std::uint64_t encoding;
+    };
+    for (const auto &[literal, encoding] : { Case { "0x1.000001p0", 0x3f800000 },
+             Case { "0x1.000003p0", 0x3f800002 }, Case { "0x1p-149", 1 }, Case { "0x1p-150", 0 },
+             Case { "0x3p-150", 2 }, Case { "0x1p128", 0x7f800000 } }) {
+        INFO(literal);
+        const auto exact = BigFloat::parse(literal);
+        REQUIRE(exact.has_value());
+        const std::vector<std::uint64_t> expected { encoding };
+        CHECK(exact->rounded(32).words() == expected);
+        CHECK(exact->format() == 0);
+    }
+    const BigFloat zero;
+    const auto negative_zero = zero.negated();
+    const std::vector<std::uint64_t> negative_encoding { 0x80000000 };
+    CHECK(negative_zero.rounded(32).words() == negative_encoding);
+    const auto product = zero.arithmetic(ScalarOperator::Multiply, BigFloat(BigInt(-1)));
+    REQUIRE(product.has_value());
+    CHECK(product->rounded(32).words() == negative_encoding);
+    const auto sum = negative_zero.arithmetic(ScalarOperator::Add, negative_zero);
+    REQUIRE(sum.has_value());
+    CHECK(sum->rounded(32).words() == negative_encoding);
+    CHECK(zero.canonical() == "0");
+    CHECK(negative_zero.negated().canonical() == "0");
 }
 
 TEST_CASE("numeric literals accept digit separators")
