@@ -12,7 +12,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
-#include <new>
 #include <optional>
 
 #if defined(_WIN32)
@@ -1427,6 +1426,48 @@ extern "C" std::uint64_t ryo_rt_monotonic_nanos()
     if (!value)
         std::abort();
     return *value;
+#endif
+}
+
+extern "C" void ryo_rt_sleep_nanos(std::uint64_t nanos)
+{
+#if defined(_WIN32)
+    constexpr std::uint64_t nanos_per_millisecond = 1000000;
+    constexpr auto maximum_milliseconds = std::numeric_limits<DWORD>::max();
+    while (nanos != 0) {
+        auto milliseconds = nanos / nanos_per_millisecond;
+        if (nanos % nanos_per_millisecond != 0)
+            ++milliseconds;
+        if (milliseconds > maximum_milliseconds)
+            milliseconds = maximum_milliseconds;
+        ::Sleep(static_cast<DWORD>(milliseconds));
+        const auto slept = milliseconds * nanos_per_millisecond;
+        if (slept >= nanos)
+            return;
+        nanos -= slept;
+    }
+#else
+    constexpr std::uint64_t nanos_per_second = 1000000000;
+    const auto time_t_maximum = static_cast<std::uint64_t>(std::numeric_limits<time_t>::max());
+    const auto maximum_seconds
+        = time_t_maximum < std::numeric_limits<std::uint64_t>::max() / nanos_per_second
+        ? time_t_maximum
+        : std::numeric_limits<std::uint64_t>::max() / nanos_per_second;
+    while (nanos != 0) {
+        auto seconds = nanos / nanos_per_second;
+        if (seconds > maximum_seconds)
+            seconds = maximum_seconds;
+        auto chunk = seconds * nanos_per_second;
+        if (seconds < maximum_seconds)
+            chunk += nanos % nanos_per_second;
+        timespec request { static_cast<time_t>(seconds),
+            static_cast<long>(chunk % nanos_per_second) };
+        while (::nanosleep(&request, &request) != 0) {
+            if (errno != EINTR)
+                std::abort();
+        }
+        nanos -= chunk;
+    }
 #endif
 }
 

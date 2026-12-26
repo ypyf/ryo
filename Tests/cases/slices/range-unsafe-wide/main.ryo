@@ -1,4 +1,5 @@
-test { data := [3]i32{1, 2, 3}; print(data[u64(18446744073709551615)..].len); }
+import "std/limits";
+test { data := [3]i32{1, 2, 3}; print(data[limits.max(u64)..].len); }
 
 // RUN: test --check-unsafe --opt-level=0
 // EXIT: failure

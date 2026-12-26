@@ -1,0 +1,14 @@
+import "std/limits";
+import "std/testing";
+
+test "generic integer limits use the selected type" {
+    testing.expect(limits.max(u8) > limits.min(u8));
+    testing.expect(limits.max(u16) > limits.min(u16));
+    testing.expect(limits.max(u32) > limits.min(u32));
+    testing.expect(limits.max(u64) > limits.min(u64));
+    testing.expect(limits.max(i8) == -limits.min(i8) - 1);
+    testing.expect(limits.max(i16) == -limits.min(i16) - 1);
+    testing.expect(limits.max(i32) == -limits.min(i32) - 1);
+    testing.expect(limits.max(i64) == -limits.min(i64) - 1);
+    testing.expect_eq(u64(0), limits.min(u64));
+}

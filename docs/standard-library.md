@@ -21,6 +21,37 @@ Application code should use the higher-level memory, I/O, and time APIs.
 Runtime symbol behavior, platform requirements, and ABI constraints are
 documented in [Ryo Runtime](runtime.md).
 
+## `std/types`
+
+This module provides compile-time type predicates:
+
+```ryo
+const is_signed(T): bool;
+const is_unsigned(T): bool;
+const is_integer(T): bool;
+const is_array(T): bool;
+const is_slice(T): bool;
+const is_pointer(T): bool;
+```
+
+The integer predicates recognize the built-in signed and unsigned integer
+types. The aggregate predicates recognize arrays, slices, and writable pointer
+types.
+
+## `std/limits`
+
+This module provides named integer bounds for code that must express exact
+representation limits:
+
+```ryo
+const max(T): T;
+const min(T): T;
+```
+
+The constants are derived from the selected integer type and avoid repeating
+large decimal literals. `max(T)` and `min(T)` return the bounds for either a
+signed or unsigned integer type. Unsigned types have a minimum of zero.
+
 ## `std/ffi/cstring`
 
 This module exports an owning, NUL-terminated byte string for C interoperation.
@@ -604,13 +635,38 @@ tests. Cryptographic randomness requires a separate secure random source.
 
 ## `std/time`
 
-This module provides wall-clock Unix timestamps and monotonic instants:
+This module provides durations, wall-clock Unix timestamps, monotonic instants,
+and sleeping:
 
 ```ryo
-func Timestamp.from_unix_nanos(nanos: i64) Self uses {};
-func Timestamp.unix_nanos(self: Self) i64 uses {};
-func Instant.from_nanos(nanos: u64) Self uses {};
-func Instant.as_nanos(self: Self) u64 uses {};
+type Duration struct { private nanos: u64, }
+func Duration.from_nanos(value: u64) Self;
+func Duration.from_micros(value: u64) Self;
+func Duration.from_millis(value: u64) Self;
+func Duration.from_secs(value: u64) Self;
+func Duration.as_nanos(self: Self) u64;
+func Duration.as_micros(self: Self) u64;
+func Duration.as_millis(self: Self) u64;
+func Duration.as_secs(self: Self) u64;
+func Duration.checked_add(self: Self, other: Self) Option[Duration];
+func Duration.checked_sub(self: Self, other: Self) Option[Duration];
+func Duration.less_than(self: Self, other: Self) bool;
+
+type Instant struct { private nanos: u64, }
+func Instant.from_nanos(value: u64) Self;
+func Instant.as_nanos(self: Self) u64;
+func Instant.duration_since(self: Self, earlier: Self) Duration;
+func Instant.checked_duration_since(self: Self, earlier: Self) Option[Duration];
+func Instant.checked_add(self: Self, duration: Duration) Option[Instant];
+func Instant.is_before(self: Self, other: Self) bool;
+
+type Timestamp struct { private unix_nanos: i64, }
+func Timestamp.from_unix_nanos(value: i64) Self;
+func Timestamp.as_unix_nanos(self: Self) i64;
+func Timestamp.duration_since(self: Self, earlier: Self) Duration;
+func Timestamp.checked_duration_since(self: Self, earlier: Self) Option[Duration];
+func Timestamp.checked_add(self: Self, duration: Duration) Option[Timestamp];
+func Timestamp.is_before(self: Self, other: Self) bool;
 
 type WallClock effect {
     now() Timestamp;
@@ -621,36 +677,52 @@ type SystemClock struct {}
 type MonotonicClock effect {
     now() Instant;
 }
+
+type Sleep effect {
+    sleep(duration: Duration);
+}
 ```
 
-`Timestamp` is a time value containing signed nanoseconds since
-1970-01-01 00:00:00 UTC, using the platform's
-Unix time convention without a separate representation for leap seconds.
-`from_unix_nanos` accepts every `i64` value; negative values denote times before
-the epoch. `unix_nanos()` returns the stored value exactly. These ordinary
-functions perform no effects and require no installed clock. A timestamp can
-be copied and used after the handler installation ends; it captures no handler
-or continuation.
+All three representations use nanoseconds as their unit. This specifies the
+API unit and does not promise nanosecond hardware precision. `Duration` stores a
+nonnegative length and its maximum is about 584 years. Unit conversion
+constructors panic on multiplication overflow. The `as_micros`, `as_millis`,
+and `as_secs` accessors discard the fractional part. Checked arithmetic returns
+`Option` instead of using integer wraparound. `Duration`, `Instant`, and
+`Timestamp` implement `std/ops.Eq` by comparing their stored nanosecond values.
 
-`SystemClock` implements `WallClock.now()` by reading the system clock and
-returning a `Timestamp`. Nanoseconds specify the unit, not the clock's
-resolution. Successive readings may be equal or decrease when
-the system clock is adjusted; this clock is unsuitable for measuring elapsed
-time reliably.
+`Timestamp` stores signed nanoseconds since 1970-01-01 00:00:00 UTC under the
+POSIX time convention and does not represent leap seconds separately. It
+accepts times before the epoch. The `i64` representation limits the supported
+range to approximately 1677 through 2262. `as_unix_nanos()` returns the exact
+stored value.
+
+`Instant` stores a monotonic reading. Its origin has no calendar meaning and it
+cannot be converted to a `Timestamp`. `duration_since` returns the elapsed
+duration and saturates to zero when the readings are in reverse order.
+`checked_duration_since` returns `None` for that case. `checked_add` returns
+`None` on overflow. Applications must compare instants from the same monotonic
+clock domain.
+
+`Timestamp.duration_since` has the same saturating-to-zero behavior, while
+`Timestamp.checked_duration_since` preserves the reverse-order indication.
+
+`SystemClock` implements `WallClock`, `MonotonicClock`, and `Sleep`. Its
+monotonic readings share one clock domain within a process, do not decrease,
+and may be equal. The system wall clock can move forward or backward when
+adjusted, so elapsed time must use `MonotonicClock`.
 
 `SystemClock` must be installed explicitly. It requires no `Alloc` handler. If
 reading the clock fails or its timestamp cannot be represented in `i64`, the
 process terminates as with `panic()`. Custom `WallClock` handlers follow the
 ordinary effect and handler rules.
 
-`MonotonicClock` provides an `Instant` from a clock that does not move backward
-when the system wall clock is adjusted. `Instant.as_nanos()` returns an opaque
-nanosecond count from an unspecified clock origin. The count is suitable for
-ordering readings and calculating elapsed intervals. It must not be converted
-to a calendar date or compared with a `Timestamp`.
-
-`SystemClock` implements both `WallClock` and `MonotonicClock`. Its monotonic
-implementation uses the platform monotonic counter and does not allocate.
+`Sleep.sleep(duration)` blocks the current execution thread until at least the
+requested duration has elapsed and may return later. A zero duration completes
+immediately and does not promise to yield the thread. Interrupted system calls
+are retried internally. Long waits may be split into multiple platform calls.
+If the platform clock or wait facility fails, the implementation calls
+`panic()`. Monotonic clock behavior during system suspend is platform-defined.
 
 A timestamp can initialize a pseudorandom generator:
 
@@ -660,7 +732,7 @@ import "std/random";
 
 func main() {
     timestamp := time.WallClock.now() with time.SystemClock{};
-    seed := u64(timestamp.unix_nanos());
+    seed := u64(timestamp.as_unix_nanos());
     rng := random.SplitMix64.new(seed);
 print(random.Random.next_u64() |> rng);
 }

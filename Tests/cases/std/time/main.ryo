@@ -1,6 +1,8 @@
 import "std/time";
 import "std/random";
 import "std/testing";
+import "std/limits";
+import { Option.Some, Option.None } from "std/option";
 
 type FixedTime struct { nanos: i64 }
 instance time.WallClock for FixedTime {
@@ -11,19 +13,19 @@ instance time.WallClock for FixedTime {
 
 func seed() u64 uses {time.WallClock} {
     timestamp := time.WallClock.now();
-    return u64(timestamp.unix_nanos());
+    return u64(timestamp.as_unix_nanos());
 }
 
 func round_trip(nanos: i64) i64 uses {} {
     timestamp := time.Timestamp.from_unix_nanos(nanos);
-    return timestamp.unix_nanos();
+    return timestamp.as_unix_nanos();
 }
 
 test "timestamp conversion preserves the full signed range without a clock" {
     testing.expect_eq(0, round_trip(0));
     testing.expect_eq(-1, round_trip(-1));
-    testing.expect_eq(-9223372036854775808, round_trip(-9223372036854775808));
-    testing.expect_eq(9223372036854775807, round_trip(9223372036854775807));
+    testing.expect_eq(limits.min(i64), round_trip(limits.min(i64)));
+    testing.expect_eq(limits.max(i64), round_trip(limits.max(i64)));
 }
 
 type CountingClock struct { calls: i64 }
@@ -39,16 +41,16 @@ test "captured timestamps outlive installation and never read the clock again" {
     first := time.WallClock.now() |> clock;
     copy := first;
     second := time.WallClock.now() |> clock;
-    testing.expect_eq(1, first.unix_nanos());
-    testing.expect_eq(1, first.unix_nanos());
-    testing.expect_eq(1, copy.unix_nanos());
-    testing.expect_eq(2, second.unix_nanos());
+    testing.expect_eq(1, first.as_unix_nanos());
+    testing.expect_eq(1, first.as_unix_nanos());
+    testing.expect_eq(1, copy.as_unix_nanos());
+    testing.expect_eq(2, second.as_unix_nanos());
     testing.expect_eq(2, clock.calls);
 }
 
 test "wall clocks support epoch and pre-epoch seeds" {
     testing.expect_eq(0, seed() |> FixedTime{nanos: 0});
-    testing.expect_eq(~u64(0), seed() |> FixedTime{nanos: -1});
+    testing.expect_eq(limits.max(u64), seed() |> FixedTime{nanos: -1});
     testing.expect_eq(42, seed() |> FixedTime{nanos: 42});
 }
 
@@ -65,7 +67,7 @@ test "a fixed clock reproduces the random sequence" {
 
 test "system clock supplies nanosecond Unix seeds" {
     timestamp := time.WallClock.now() |> time.SystemClock{};
-    nanos := timestamp.unix_nanos();
+    nanos := timestamp.as_unix_nanos();
     // Broad bounds detect seconds/milliseconds or a foreign epoch. No
     // monotonicity or distinctness is required of successive wall-clock reads.
     testing.expect(nanos >= 1577836800000000000); // 2020-01-01
@@ -96,4 +98,60 @@ test "system clock provides a nondecreasing monotonic instant" {
     first := time.MonotonicClock.now() |> time.SystemClock{};
     second := time.MonotonicClock.now() |> time.SystemClock{};
     testing.expect(second.as_nanos() >= first.as_nanos());
+}
+
+test "durations convert units and use checked arithmetic" {
+    duration := time.Duration.from_secs(2);
+    testing.expect_eq(2000000000, duration.as_nanos());
+    testing.expect_eq(2000000, duration.as_micros());
+    testing.expect_eq(2000, duration.as_millis());
+    testing.expect_eq(2, duration.as_secs());
+    testing.expect(duration.less_than(time.Duration.from_secs(3)));
+    switch duration.checked_add(time.Duration.from_millis(1)) {
+    case Some(value): testing.expect_eq(time.Duration.from_millis(2001), value);
+    case None: testing.expect(false);
+    }
+    switch duration.checked_sub(time.Duration.from_secs(3)) {
+    case Some(_): testing.expect(false);
+    case None: {}
+    }
+}
+
+test "instant and timestamp arithmetic rejects reverse or overflowing ranges" {
+    first := time.Instant.from_nanos(10);
+    second := time.Instant.from_nanos(20);
+    switch second.checked_duration_since(first) {
+    case Some(value): testing.expect_eq(time.Duration.from_nanos(10), value);
+    case None: testing.expect(false);
+    }
+    switch first.checked_duration_since(second) {
+    case Some(_): testing.expect(false);
+    case None: {}
+    }
+    zero_instant_duration := first.duration_since(second);
+    testing.expect_eq(0, zero_instant_duration.as_nanos());
+    switch first.checked_add(time.Duration.from_nanos(20)) {
+    case Some(value): testing.expect_eq(time.Instant.from_nanos(30), value);
+    case None: testing.expect(false);
+    }
+    testing.expect(first.is_before(second));
+
+    before_epoch := time.Timestamp.from_unix_nanos(-5);
+    after_epoch := time.Timestamp.from_unix_nanos(5);
+    switch after_epoch.checked_duration_since(before_epoch) {
+    case Some(value): testing.expect_eq(time.Duration.from_nanos(10), value);
+    case None: testing.expect(false);
+    }
+    switch before_epoch.checked_duration_since(after_epoch) {
+    case Some(_): testing.expect(false);
+    case None: {}
+    }
+    zero_timestamp_duration := before_epoch.duration_since(after_epoch);
+    testing.expect_eq(0, zero_timestamp_duration.as_nanos());
+    testing.expect_eq(5, after_epoch.as_unix_nanos());
+    testing.expect(after_epoch.is_before(time.Timestamp.from_unix_nanos(6)));
+}
+
+test "zero sleep completes through the system clock handler" {
+    { time.Sleep.sleep(time.Duration.from_nanos(0)); } |> time.SystemClock{};
 }

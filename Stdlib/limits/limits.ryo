@@ -1,0 +1,15 @@
+import "std/types";
+
+const max(T): T = {
+    if types.is_unsigned(T) { return ~T(0); }
+    if types.is_signed(T) {
+        return T((~u64(0)) >> (65 - sizeof(T) * 8));
+    }
+    compile_error("max requires an integer type");
+};
+
+const min(T): T = {
+    if types.is_unsigned(T) { return T(0); }
+    if types.is_signed(T) { return -max(T) - T(1); }
+    compile_error("min requires an integer type");
+};

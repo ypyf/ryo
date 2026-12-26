@@ -1,28 +1,156 @@
-import "std/ffi";
-import { ryo_rt_monotonic_nanos, ryo_rt_unix_nanos } from "std/runtime";
+import { Eq } from "std/ops";
+import { Option, Option.Some, Option.None } from "std/option";
+import "std/limits";
+import {
+    ryo_rt_monotonic_nanos,
+    ryo_rt_sleep_nanos,
+    ryo_rt_unix_nanos,
+} from "std/runtime";
 
-type Timestamp struct {
-    private nanos: i64,
+type Duration struct {
+    private nanos: u64,
 }
 
-func Timestamp.from_unix_nanos(nanos: i64) Self uses {} {
-    return Self{nanos: nanos};
+func Duration.from_nanos(value: u64) Self {
+    return Self{nanos: value};
 }
 
-func Timestamp.unix_nanos(self: Self) i64 uses {} {
-    return self.nanos;
+func Duration.from_micros(value: u64) Self {
+    if value > (limits.max(u64) / 1000) { panic(); }
+    return Self{nanos: value * 1000};
+}
+
+func Duration.from_millis(value: u64) Self {
+    if value > (limits.max(u64) / 1000000) { panic(); }
+    return Self{nanos: value * 1000000};
+}
+
+func Duration.from_secs(value: u64) Self {
+    if value > (limits.max(u64) / 1000000000) { panic(); }
+    return Self{nanos: value * 1000000000};
+}
+
+func Duration.as_nanos(self: Self) u64 { return self.nanos; }
+func Duration.as_micros(self: Self) u64 { return self.nanos / 1000; }
+func Duration.as_millis(self: Self) u64 { return self.nanos / 1000000; }
+func Duration.as_secs(self: Self) u64 { return self.nanos / 1000000000; }
+
+func Duration.checked_add(self: Self, other: Self) Option[Duration] {
+    if self.nanos > limits.max(u64) - other.nanos { return None; }
+    return Some(Self{nanos: self.nanos + other.nanos});
+}
+
+func Duration.checked_sub(self: Self, other: Self) Option[Duration] {
+    if self.nanos < other.nanos { return None; }
+    return Some(Self{nanos: self.nanos - other.nanos});
+}
+
+func Duration.less_than(self: Self, other: Self) bool {
+    return self.nanos < other.nanos;
+}
+
+instance Eq[Self] for Duration {
+    func eq(self: Self, other: Self) bool {
+        return self.nanos == other.nanos;
+    }
 }
 
 type Instant struct {
     private nanos: u64,
 }
 
-func Instant.from_nanos(nanos: u64) Self uses {} {
-    return Self{nanos: nanos};
+func Instant.from_nanos(value: u64) Self {
+    return Self{nanos: value};
 }
 
-func Instant.as_nanos(self: Self) u64 uses {} {
+func Instant.as_nanos(self: Self) u64 {
     return self.nanos;
+}
+
+func Instant.checked_duration_since(self: Self, earlier: Self) Option[Duration] {
+    if self.nanos < earlier.nanos { return None; }
+    return Some(Duration.from_nanos(self.nanos - earlier.nanos));
+}
+
+func Instant.duration_since(self: Self, earlier: Self) Duration {
+    switch self.checked_duration_since(earlier) {
+    case Some(duration): return duration;
+    case None: return Duration.from_nanos(0);
+    }
+}
+
+func Instant.checked_add(self: Self, duration: Duration) Option[Instant] {
+    if self.nanos > limits.max(u64) - duration.as_nanos() { return None; }
+    return Some(Self{nanos: self.nanos + duration.as_nanos()});
+}
+
+func Instant.is_before(self: Self, other: Self) bool {
+    return self.nanos < other.nanos;
+}
+
+instance Eq[Self] for Instant {
+    func eq(self: Self, other: Self) bool {
+        return self.nanos == other.nanos;
+    }
+}
+
+type Timestamp struct {
+    private unix_nanos: i64,
+}
+
+func Timestamp.from_unix_nanos(value: i64) Self {
+    return Self{unix_nanos: value};
+}
+
+func Timestamp.as_unix_nanos(self: Self) i64 {
+    return self.unix_nanos;
+}
+
+func Timestamp.checked_duration_since(self: Self, earlier: Self) Option[Duration] {
+    if self.unix_nanos < earlier.unix_nanos { return None; }
+    if earlier.unix_nanos < 0 && self.unix_nanos >= 0 {
+        earlier_magnitude := u64(~earlier.unix_nanos) + 1;
+        return Some(Duration.from_nanos(u64(self.unix_nanos) + earlier_magnitude));
+    }
+    return Some(Duration.from_nanos(u64(self.unix_nanos - earlier.unix_nanos)));
+}
+
+func Timestamp.duration_since(self: Self, earlier: Self) Duration {
+    switch self.checked_duration_since(earlier) {
+    case Some(duration): return duration;
+    case None: return Duration.from_nanos(0);
+    }
+}
+
+func Timestamp.checked_add(self: Self, duration: Duration) Option[Timestamp] {
+    amount := duration.as_nanos();
+    if self.unix_nanos >= 0 {
+        if amount > u64(limits.max(i64)) - u64(self.unix_nanos) { return None; }
+        return Some(Self{unix_nanos: self.unix_nanos + i64(amount)});
+    }
+
+    magnitude := u64(~self.unix_nanos) + 1;
+    if amount < magnitude {
+        remaining := magnitude - amount;
+        if remaining == u64(limits.max(i64)) + 1 {
+            return Some(Self{unix_nanos: limits.min(i64)});
+        }
+        return Some(Self{unix_nanos: -i64(remaining)});
+    }
+
+    positive := amount - magnitude;
+    if positive > u64(limits.max(i64)) { return None; }
+    return Some(Self{unix_nanos: i64(positive)});
+}
+
+func Timestamp.is_before(self: Self, other: Self) bool {
+    return self.unix_nanos < other.unix_nanos;
+}
+
+instance Eq[Self] for Timestamp {
+    func eq(self: Self, other: Self) bool {
+        return self.unix_nanos == other.unix_nanos;
+    }
 }
 
 type WallClock effect {
@@ -44,5 +172,15 @@ type MonotonicClock effect {
 instance MonotonicClock for SystemClock {
     func now(self: Self) Instant {
         return Instant.from_nanos(u64(ryo_rt_monotonic_nanos()));
+    }
+}
+
+type Sleep effect {
+    sleep(duration: Duration);
+}
+
+instance Sleep for SystemClock {
+    func sleep(self: Self, duration: Duration) {
+        ryo_rt_sleep_nanos(duration.as_nanos());
     }
 }

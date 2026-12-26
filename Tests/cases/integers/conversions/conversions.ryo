@@ -1,4 +1,5 @@
 import "std/testing";
+import "std/limits";
 
 func add_constant[T, N: u8](value: T) T {
     return value + N;
@@ -110,7 +111,7 @@ test "nested common types carry literal and call context" {
     testing.expect_eq(i64(-1), signed);
     var unsigned: u32 = 4294967295;
     testing.expect_eq(i64(4294967294), signed + unsigned);
-    var maximum: u64 = 18446744073709551615;
+    var maximum: u64 = limits.max(u64);
     testing.expect(maximum > u8(255));
     testing.expect_eq(u64(0), maximum + u8(1));
 }

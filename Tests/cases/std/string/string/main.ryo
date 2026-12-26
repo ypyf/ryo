@@ -3,6 +3,7 @@ import "std/mem";
 import "std/ops";
 import "std/option";
 import "std/string";
+import "std/limits";
 import "std/testing";
 import { Failure } from "std/effects";
 
@@ -176,7 +177,7 @@ test "String byte operations handle empty and absent matches" {
         } else { testing.expect(false); }
         if text.byte_at(11) case option.Option.None {} else { testing.expect(false); }
         if empty.byte_at(0) case option.Option.None {} else { testing.expect(false); }
-        if text.byte_at(~usize(0)) case option.Option.None {} else { testing.expect(false); }
+        if text.byte_at(limits.max(usize)) case option.Option.None {} else { testing.expect(false); }
     } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);
 }
 
@@ -209,7 +210,7 @@ test "String substrings and stripped results own independent copies" {
         testing.expect(removed.is_empty());
         expect_error(() -> text.substring(4, 1), string.StringError.InvalidRange);
         expect_error(() -> text.substring(0, 7), string.StringError.InvalidRange);
-        expect_error(() -> text.substring(~usize(0), ~usize(0)), string.StringError.InvalidRange);
+        expect_error(() -> text.substring(limits.max(usize), limits.max(usize)), string.StringError.InvalidRange);
         expect_error(() -> text.strip_prefix(missing), string.StringError.NotFound);
         expect_error(() -> text.strip_suffix(missing), string.StringError.NotFound);
         unicode := string.String.from_slice("é");

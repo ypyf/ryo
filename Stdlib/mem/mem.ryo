@@ -1,4 +1,5 @@
 import "std/ffi";
+import "std/limits";
 import { Failure } from "std/effects";
 import { Option, Option.Some, Option.None } from "std/option";
 import {
@@ -33,7 +34,7 @@ private func checked_mul(a: usize, b: usize) Option[usize] {
     if b == 0 {
         return Some(0);
     }
-    if a > (~usize(0) / b) {
+    if a > (limits.max(usize) / b) {
         return None;
     }
     return Some(a * b);

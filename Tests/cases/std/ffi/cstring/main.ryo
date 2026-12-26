@@ -1,6 +1,7 @@
 import "std/ffi";
 import "std/ffi/cstring";
 import "std/mem";
+import "std/limits";
 import "std/testing";
 import { Failure } from "std/effects";
 
@@ -52,7 +53,7 @@ test "CString preserves embedded NUL bytes in its byte view" {
 
 test "CString rejects a length that cannot include its terminator" {
     {
-        _ := cstring.CString.from_slice([]const u8(nil, ~usize(0)));
+        _ := cstring.CString.from_slice([]const u8(nil, limits.max(usize)));
         testing.expect(false);
     } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(err) => {
         if err case mem.AllocationError.Overflow {} else { testing.expect(false); }

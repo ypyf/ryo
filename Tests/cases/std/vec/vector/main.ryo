@@ -2,6 +2,7 @@ import "std/mem";
 import "std/option";
 import "std/testing";
 import "std/vec";
+import "std/limits";
 import { Failure } from "std/effects";
 
 type Marker struct {}
@@ -106,7 +107,7 @@ test "Vec handles zero-sized elements and allocation overflow" {
         var values = vec.Vec[i32].new();
         defer values.drop();
         {
-            values.reserve(~usize(0));
+            values.reserve(limits.max(usize));
             testing.expect(false);
         } catch Failure[mem.AllocationError].raise(err) => {
             if err case mem.AllocationError.Overflow {} else { testing.expect(false); }
@@ -121,13 +122,13 @@ test "Vec handles zero-sized elements and allocation overflow" {
         values.push(7);
         capacity := values.capacity();
         {
-            values.reserve(~usize(0));
+            values.reserve(limits.max(usize));
             testing.expect(false);
         } catch Failure[mem.AllocationError].raise(err) => {
             if err case mem.AllocationError.Overflow {} else { testing.expect(false); }
         };
         {
-            values.append([]const i32(nil, ~usize(0)));
+            values.append([]const i32(nil, limits.max(usize)));
             testing.expect(false);
         } catch Failure[mem.AllocationError].raise(err) => {
             if err case mem.AllocationError.Overflow {} else { testing.expect(false); }

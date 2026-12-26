@@ -2,6 +2,7 @@ import { Failure } from "std/effects";
 import "std/hash";
 import "std/iter";
 import "std/mem";
+import "std/limits";
 import { Option, Option.Some, Option.None } from "std/option";
 
 type Entry[K, V] struct {
@@ -165,7 +166,7 @@ private func HashMap.rehash(self: *Self, new_capacity: usize) uses {mem.Alloc, F
 }
 
 func HashMap.reserve(self: *Self, additional: usize) uses {mem.Alloc, Failure[mem.AllocationError]} {
-    if additional > ~usize(0) - self.length {
+    if additional > limits.max(usize) - self.length {
         Failure.raise(mem.AllocationError.Overflow);
     }
 
@@ -180,7 +181,7 @@ func HashMap.reserve(self: *Self, additional: usize) uses {mem.Alloc, Failure[me
         new_capacity = self.cap;
     }
     while required > HashMap[K, V].load_limit(new_capacity) {
-        if new_capacity > ~usize(0) / 2 {
+        if new_capacity > limits.max(usize) / 2 {
             Failure.raise(mem.AllocationError.Overflow);
         }
         new_capacity *= 2;

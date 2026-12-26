@@ -35,6 +35,7 @@ ryo_rt_error_trace_write_stderr() -> ()
 ryo_rt_error_trace_clear() -> ()
 ryo_rt_unix_nanos() -> i64
 ryo_rt_monotonic_nanos() -> u64
+ryo_rt_sleep_nanos(nanos: u64) -> ()
 ryo_rt_format_f32(value: f32, output: ptr, capacity: u64) -> u64
 ryo_rt_format_f64(value: f64, output: ptr, capacity: u64) -> u64
 ryo_rt_format_f128(bits: u128, output: ptr, capacity: u64) -> u64
@@ -285,9 +286,17 @@ The origin is platform-defined and the value is not a Unix timestamp. The
 operation performs no heap allocation. Overflow or an unavailable platform
 clock terminates execution with the runtime's fatal behavior.
 
+`ryo_rt_sleep_nanos` blocks the current thread for at least the requested
+nanoseconds. A zero value returns immediately. Unix targets use `nanosleep` and
+retry when interrupted. Windows targets use `Sleep` in bounded millisecond
+chunks, rounding a nonzero submillisecond request upward. Large waits are split
+into multiple calls. An unexpected platform error terminates execution with
+the runtime's fatal behavior. Whether the monotonic clock advances during
+system suspend is platform-defined.
+
 The `std/time` implementation of `MonotonicClock.now()` for `SystemClock`
 wraps this count in an `Instant`. `Instant` values can be ordered and their
-nanosecond counts subtracted to measure elapsed time. They must not be used as
+elapsed interval is represented by `Duration`. They must not be used as
 calendar timestamps or mixed with `Timestamp` values.
 
 ## C++ Dependencies

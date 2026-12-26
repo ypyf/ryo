@@ -1,0 +1,15 @@
+import "std/testing";
+import "std/types";
+
+test "type predicates classify built-in types" {
+    testing.expect(types.is_signed(i64));
+    testing.expect(!types.is_signed(u64));
+    testing.expect(types.is_unsigned(usize));
+    testing.expect(!types.is_unsigned(isize));
+    testing.expect(types.is_integer(i32));
+    testing.expect(types.is_integer(u32));
+    testing.expect(!types.is_integer(bool));
+    testing.expect(types.is_array([3]u8));
+    testing.expect(types.is_slice([]u8));
+    testing.expect(types.is_pointer(*u8));
+}

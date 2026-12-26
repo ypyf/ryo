@@ -16,3 +16,4 @@ extern "C" func ryo_rt_close(handle: ffi.c_intptr_t, error_code: *ffi.c_int) ffi
 // time
 extern "C" func ryo_rt_unix_nanos() ffi.c_longlong;
 extern "C" func ryo_rt_monotonic_nanos() ffi.c_ulonglong;
+extern "C" func ryo_rt_sleep_nanos(nanos: ffi.c_ulonglong);

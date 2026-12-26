@@ -1,5 +1,6 @@
 import "std/mem";
 import "std/iter";
+import "std/limits";
 import { Failure } from "std/effects";
 import { Option, Option.Some, Option.None } from "std/option";
 
@@ -22,7 +23,7 @@ func Vec.from_slice(items: []const T) Self uses {mem.Alloc, Failure[mem.Allocati
 func Vec.from_slices(parts: ...[]const T) Self uses {mem.Alloc, Failure[mem.AllocationError]} {
     var total: usize = 0;
     ...parts |part| {
-        if part.len > ~usize(0) - total {
+        if part.len > limits.max(usize) - total {
             Failure.raise(mem.AllocationError.Overflow);
         }
         total += part.len;
@@ -44,7 +45,7 @@ func Vec.repeat(items: []const T, count: usize) Self
     if items.len == 0 || count == 0 {
         return Self{data: nil, length: 0, cap: 0};
     }
-    if count > ~usize(0) / items.len {
+    if count > limits.max(usize) / items.len {
         Failure.raise(mem.AllocationError.Overflow);
     }
 
@@ -93,7 +94,7 @@ private func Vec.ensure_capacity_and_append(self: *Self, required: usize, append
     var new_capacity = self.cap;
     if new_capacity == 0 { new_capacity = 8; }
     while new_capacity < required {
-        if new_capacity > ~usize(0) / 2 {
+        if new_capacity > limits.max(usize) / 2 {
             new_capacity = required;
         } else {
             new_capacity *= 2;
@@ -115,14 +116,14 @@ private func Vec.ensure_capacity_and_append(self: *Self, required: usize, append
 }
 
 func Vec.reserve(self: *Self, additional: usize) uses {mem.Alloc, Failure[mem.AllocationError]} {
-    if additional > ~usize(0) - self.length {
+    if additional > limits.max(usize) - self.length {
         Failure.raise(mem.AllocationError.Overflow);
     }
     Vec[T].ensure_capacity_and_append(self, self.length + additional, nil);
 }
 
 func Vec.append(self: *Self, items: []const T) uses {mem.Alloc, Failure[mem.AllocationError]} {
-    if items.len > ~usize(0) - self.length {
+    if items.len > limits.max(usize) - self.length {
         Failure.raise(mem.AllocationError.Overflow);
     }
     Vec[T].ensure_capacity_and_append(self, self.length + items.len, items);

@@ -1,6 +1,7 @@
 
 import "std/ffi";
 import "std/mem";
+import "std/limits";
 import { Failure } from "std/effects";
 
 type CString struct {
@@ -8,7 +9,7 @@ type CString struct {
 }
 
 func CString.from_slice(bytes: []const u8) Self uses {mem.Alloc, Failure[mem.AllocationError]} {
-    if bytes.len == ~usize(0) {
+    if bytes.len == limits.max(usize) {
         Failure.raise(mem.AllocationError.Overflow);
     }
     buffer := mem.alloc[u8](bytes.len + 1);

@@ -4,6 +4,7 @@ import "std/io";
 import "std/mem";
 import "std/string";
 import "std/testing";
+import "std/limits";
 
 const greeting = "hello, {}!";
 
@@ -153,7 +154,7 @@ test "format writes placeholders, literals, and escaped braces" {
 test "integer Display covers zero and signed/unsigned limits" {
     var storage: [128]u8;
     var out = io.FixedBuffer.new(storage[..]);
-    fmt.format("{} {} {}", u64(18446744073709551615), i64(-9223372036854775807 - 1), u8(0))
+    fmt.format("{} {} {}", limits.max(u64), limits.min(i64), u8(0))
         |> &out catch Failure[io.IoError].raise(_) => testing.expect(false);
     testing.expect(
         out.written() == "18446744073709551615 -9223372036854775808 0");
@@ -198,7 +199,7 @@ test "decimal Display preserves leading pairs and decimal boundaries" {
         power *= 10;
     }
     expect_decimal(10001000100010001);
-    expect_decimal(18446744073709551615);
+    expect_decimal(limits.max(u64));
 }
 
 test "String writer supports nested Display and reserved output reuse" {
@@ -210,7 +211,7 @@ test "String writer supports nested Display and reserved output reuse" {
         testing.expect_eq("prefix:(-2, 7):10001:true", text.as_bytes());
         pointer := text.as_bytes().ptr;
         text.clear();
-        fmt.format("{}:{}", u64(0), i64(-9223372036854775807 - 1)) |> &text catch Failure[string.StringError].raise(_) => testing.expect(false);
+        fmt.format("{}:{}", u64(0), limits.min(i64)) |> &text catch Failure[string.StringError].raise(_) => testing.expect(false);
         testing.expect_eq("0:-9223372036854775808", text.as_bytes());
         testing.expect(text.as_bytes().ptr == pointer);
     } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);

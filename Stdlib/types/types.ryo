@@ -1,0 +1,11 @@
+const is_signed(T): bool =
+    T is i8 || T is i16 || T is i32 || T is i64 || T is isize;
+
+const is_unsigned(T): bool =
+    T is u8 || T is u16 || T is u32 || T is u64 || T is usize;
+
+const is_integer(T): bool = is_signed(T) || is_unsigned(T);
+
+const is_array(T): bool = T is [N]U;
+const is_slice(T): bool = T is []U;
+const is_pointer(T): bool = T is *U;
