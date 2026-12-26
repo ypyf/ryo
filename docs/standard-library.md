@@ -293,9 +293,9 @@ implement `Writer` and write to their respective process streams. `write`
 performs one operating-system write and returns its byte count. `write_all`
 retries until all bytes are written or raises `Failure[IoError]`, including
 `IoError.WriteZero` if the operation makes no progress. Standard streams are
-unbuffered by the runtime, so flushing them is unnecessary. `File.flush` is
-also a no-op after checking that the file is open and writable. It does not
-request durable storage.
+unbuffered by the runtime, so flushing them is unnecessary. `File.flush`
+requests the host flush operation after checking that the file is open and
+writable. The operating system may still retain data in lower layers.
 
 ```ryo
 import "std/io";
@@ -362,6 +362,13 @@ if no bytes can be written while input remains. `close` is a no-op for an
 already closed file. A file does not close automatically when its value
 leaves scope, so callers should use `defer file.close()` where appropriate and
 handle the declared failure effect.
+
+`BufferedReader` and `BufferedWriter` provide explicit buffering around an
+opaque native handle. A reader fills its private byte buffer and exposes
+`read` and `read_line`. A writer batches writes until its buffer is full or
+`flush` is called. Both types own their buffers and require an explicit
+`drop`; `BufferedWriter.flush` must be called before `drop` when buffered bytes
+must be delivered.
 
 ## `std/fmt`
 
@@ -552,7 +559,7 @@ with equal contents and element types produce equal hash values.
 `DefaultHasher` is intended for ordinary hash-table use. It is not
 collision-resistant and is unsuitable for security-sensitive hashing.
 
-## `std/hashmap`
+## `std/collections/hashmap`
 
 `HashMap[K, V]` stores one value per key. Keys must implement
 [`hash.Hash`](#stdhash) and support equality with other keys of the same type.
@@ -762,6 +769,12 @@ func alloc[T](count: usize) []T uses {Alloc, effects.Failure[AllocationError]};
 func free[T](items: []T) uses {Alloc};
 func zero_bytes(bytes: []u8);
 func copy[T](destination: []T, source: []const T) usize;
+type Arena struct { ... }
+func Arena.new(chunk_size: usize) Self;
+func Arena.alloc[T](self: *Self, count: usize) []T
+    uses {Alloc, effects.Failure[AllocationError]};
+func Arena.reset(self: *Self);
+func Arena.drop(self: *Self) uses {Alloc};
 ```
 
 `zero_bytes` sets every byte in its slice to zero. An empty slice performs no
@@ -781,6 +794,13 @@ specified in [Allocation](allocation.md). The native ABI and runtime failure
 behavior are specified in [Runtime](runtime.md#allocation). Slice construction
 and pointer validity are specified in [Pointers and Slices](pointers-and-slices.md).
 
+`Arena` allocates linked chunks and serves typed slices from the current chunk.
+Each chunk is aligned for the first type placed in it. A request with a larger
+alignment starts a new chunk. `reset` keeps chunks for reuse and invalidates
+all slices returned before the reset. `drop` releases every chunk. Arena
+allocation never individually frees an item, so it is intended for values with
+a shared lifetime.
+
 ## `std/testing`
 
 Assertions use `std.effects.Failure[()]`. This module exports two assertion
@@ -793,6 +813,100 @@ func expect_eq[E: Eq[T], T](expected: E, actual: T) uses {effects.Failure[()]};
 
 Assertion behavior, equality requirements, failure metadata, and runner
 reporting are specified in [Testing](testing.md).
+
+## `std/process`
+
+`std/process` exposes the native argument vector captured by the generated
+program entry point:
+
+```ryo
+func arg_count() usize;
+func arg(index: usize) option.Option[string.String]
+    uses {mem.Alloc, effects.Failure[string.StringError]};
+func exit(code: i32) noreturn;
+type ExitStatus struct { private value: i32, }
+func ExitStatus.code(self: Self) i32;
+func ExitStatus.success(self: Self) bool;
+func run(program: []const u8, arguments: []const []const u8) ExitStatus
+    uses {mem.Alloc, effects.Failure[ProcessError]};
+```
+
+`arg(0)` is the executable name when the host supplies one. Each returned
+`String` owns an independent copy. `run` starts a child process with the given
+program and arguments, waits for it, and returns its exit status. Operating
+system failures raise `Failure[ProcessError]`; a child signal is represented by
+the conventional `128 + signal` status on POSIX.
+
+## `std/path`
+
+`std/path` provides allocation-owning path helpers over UTF-8 byte slices:
+
+```ryo
+func is_absolute(path: []const u8) bool;
+func join(left: []const u8, right: []const u8) string.String;
+func basename(path: []const u8) string.String;
+func dirname(path: []const u8) string.String;
+func extension(path: []const u8) string.String;
+```
+
+The helpers copy their results into `String` values and use `/` when joining
+relative components. Both `/` and `\\` are recognized as separators.
+
+## `std/fs`
+
+`std/fs` wraps directory and basic filesystem operations without exposing
+platform handles:
+
+```ryo
+func open(path: []const u8) Dir uses {mem.Alloc, effects.Failure[FsError]};
+func Dir.next(self: *Self) option.Option[DirEntry]
+    uses {mem.Alloc, effects.Failure[FsError]};
+func Dir.close(self: *Self) uses {mem.Alloc, effects.Failure[FsError]};
+func exists(path: []const u8) bool;
+func is_file(path: []const u8) bool;
+func is_dir(path: []const u8) bool;
+func create_dir(path: []const u8);
+func remove(path: []const u8);
+func rename(source: []const u8, destination: []const u8);
+```
+
+Directory entries own their `String` names. Callers release each name and close
+the directory explicitly. `exists` returns false for a missing path and
+propagates other operating-system failures.
+
+## `std/collections/hashset`
+
+`HashSet[K]` is an open-addressed set built on `std/collections/hashmap`:
+
+```ryo
+func HashSet.new() Self;
+func HashSet.len(self: Self) usize;
+func HashSet.is_empty(self: Self) bool;
+func HashSet.contains(self: Self, key: K) bool;
+func HashSet.insert(self: *Self, key: K) bool;
+func HashSet.remove(self: *Self, key: K) bool;
+func HashSet.clear(self: *Self);
+func HashSet.drop(self: *Self) uses {mem.Alloc};
+```
+
+Keys must implement `hash.Hash`. `insert` and `remove` report whether the set
+changed, and allocation failures use `Failure[mem.AllocationError]`.
+
+## `std/algo`
+
+The `timsort` and `stable_sort` functions in `std/algo` perform stable in-place
+sorting:
+
+```ryo
+func timsort[T](items: []T, less: func (T, T) bool)
+    uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+func stable_sort[T](items: []T, less: func (T, T) bool)
+    uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+```
+
+The implementation extends short runs with insertion sort and merges them with
+the left item selected on comparator equality, preserving input order for
+equivalent values.
 
 ## Module Availability
 

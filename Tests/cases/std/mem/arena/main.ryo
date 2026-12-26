@@ -1,0 +1,22 @@
+import "std/mem";
+import "std/testing";
+import { Failure } from "std/effects";
+
+func check_arena() bool {
+    return {
+        arena := mem.Arena.new(32);
+        defer arena.drop();
+        first := arena.alloc[u64](2);
+        first[0] = 11;
+        first[1] = 31;
+        second := arena.alloc[u32](3);
+        second[0] = 7;
+        arena.reset();
+        reused := arena.alloc[u64](1);
+        reused[0] = first[0] + first[1];
+        testing.expect_eq(42, reused[0]);
+        true;
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => false;
+}
+
+test "Arena reuses chunks after reset" { testing.expect(check_arena()); }

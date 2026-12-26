@@ -1,0 +1,86 @@
+import "std/mem";
+import "std/limits";
+import { Failure } from "std/effects";
+
+private func insertion_sort[T](items: []T, start: usize, end: usize,
+    less: func (T, T) bool) {
+    var index = start + 1;
+    while index < end {
+        value := items[index];
+        var position = index;
+        while position > start && less(value, items[position - 1]) {
+            items[position] = items[position - 1];
+            position -= 1;
+        }
+        items[position] = value;
+        index += 1;
+    }
+}
+
+private func merge_runs[T](items: []T, scratch: []T, left: usize, middle: usize, right: usize,
+    less: func (T, T) bool) {
+    var first = left;
+    var second = middle;
+    var output = left;
+    while first < middle && second < right {
+        if less(items[second], items[first]) {
+            scratch[output] = items[second];
+            second += 1;
+        } else {
+            scratch[output] = items[first];
+            first += 1;
+        }
+        output += 1;
+    }
+    while first < middle {
+        scratch[output] = items[first];
+        first += 1;
+        output += 1;
+    }
+    while second < right {
+        scratch[output] = items[second];
+        second += 1;
+        output += 1;
+    }
+    mem.copy_nonoverlap(items[left..right], scratch[left..right]);
+}
+
+// Stable Timsort. Natural runs are extended to 32 elements with insertion sort,
+// then merged bottom-up while always taking the left item first on equality.
+func timsort[T](items: []T, less: func (T, T) bool)
+    uses {mem.Alloc, Failure[mem.AllocationError]} {
+    if items.len < 2 { return; }
+    scratch := mem.alloc[T](items.len);
+    defer mem.free(scratch);
+
+    var min_run: usize = 32;
+    if items.len < min_run { min_run = items.len; }
+    var start: usize = 0;
+    while start < items.len {
+        end := start + min_run;
+        if end > items.len { end = items.len; }
+        insertion_sort(items, start, end, less);
+        start = end;
+    }
+
+    var width: usize = min_run;
+    while width < items.len {
+        var left: usize = 0;
+        while left < items.len {
+            middle := left + width;
+            if middle >= items.len { break; }
+            right := middle + width;
+            if right > items.len { right = items.len; }
+            merge_runs(items, scratch, left, middle, right, less);
+            if left > limits.max(usize) - width * 2 { left = items.len; }
+            else { left += width * 2; }
+        }
+        if width > limits.max(usize) / 2 { break; }
+        width *= 2;
+    }
+}
+
+func stable_sort[T](items: []T, less: func (T, T) bool)
+    uses {mem.Alloc, Failure[mem.AllocationError]} {
+    timsort(items, less);
+}

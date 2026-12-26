@@ -1,0 +1,34 @@
+import "std/hash";
+import "std/collections/hashmap";
+import "std/mem";
+import { Failure } from "std/effects";
+import { Option.Some, Option.None } from "std/option";
+
+type HashSet[K: hash.Hash] struct {
+    private entries: hashmap.HashMap[K, ()],
+}
+
+func HashSet.new() Self { return Self{entries: hashmap.HashMap[K, ()].new()}; }
+func HashSet.len(self: Self) usize { return self.entries.len(); }
+func HashSet.is_empty(self: Self) bool { return self.entries.is_empty(); }
+func HashSet.contains(self: Self, key: K) bool { return self.entries.contains_key(key); }
+
+func HashSet.insert(self: *Self, key: K) bool
+    uses {mem.Alloc, Failure[mem.AllocationError]} {
+    previous := self.entries.insert(key, ());
+    switch previous {
+    case Some(_): return false;
+    case None: return true;
+    }
+}
+
+func HashSet.remove(self: *Self, key: K) bool {
+    previous := self.entries.remove(key);
+    switch previous {
+    case Some(_): return true;
+    case None: return false;
+    }
+}
+
+func HashSet.clear(self: *Self) { self.entries.clear(); }
+func HashSet.drop(self: *Self) uses {mem.Alloc} { self.entries.drop(); }

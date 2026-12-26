@@ -1,0 +1,18 @@
+import "std/io";
+import "std/mem";
+import "std/testing";
+import { Failure } from "std/effects";
+
+func check_buffered_writer() bool {
+    return {
+        writer := io.BufferedWriter.new(1, 8);
+        writer.write("buffered");
+        writer.flush();
+        writer.drop();
+        true;
+    } |> mem.HeapAlloc{} catch _ => false;
+}
+
+test "BufferedWriter flushes its private buffer" {
+    testing.expect(check_buffered_writer());
+}

@@ -16,6 +16,7 @@
 #include <charconv>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <sstream>
 #include <string_view>
@@ -394,6 +395,13 @@ struct ProjectMetadata {
 [[nodiscard]] std::vector<path> source_files(const path &directory, std::error_code &ec)
 {
     std::vector<path> files;
+    std::error_code single_status_error;
+    const auto single_status = std::filesystem::symlink_status(directory, single_status_error);
+    if (!single_status_error && std::filesystem::is_regular_file(single_status)
+        && is_source_file(directory)) {
+        files.push_back(directory);
+        return files;
+    }
     for (const auto &entry : std::filesystem::directory_iterator(directory, ec)) {
         if (ec) {
             return { };
@@ -854,22 +862,43 @@ CompileResult Driver::compile(const CompileOptions &options)
                     std::error_code standard_ec;
                     const auto standard_root
                         = std::filesystem::canonical(*standard_library, standard_ec);
-                    auto target = *standard_library / path(normalized->substr(4));
-                    bool invalid_entry = static_cast<bool>(standard_ec);
+                    const auto relative = path(normalized->substr(4));
+                    const auto target_directory = *standard_library / relative;
+                    auto target_file = target_directory;
+                    target_file += ".ryo";
+                    bool invalid_parent = static_cast<bool>(standard_ec);
                     auto current = *standard_library;
-                    for (const auto &component : path(normalized->substr(4))) {
-                        current /= component;
+                    const auto components = relative;
+                    auto component = components.begin();
+                    for (; component != components.end(); ++component) {
+                        current /= *component;
+                        const bool final_component = std::next(component) == components.end();
+                        if (final_component)
+                            break;
                         const auto status = std::filesystem::symlink_status(current, standard_ec);
                         if (standard_ec || std::filesystem::is_symlink(status)
                             || !std::filesystem::is_directory(status)) {
-                            invalid_entry = true;
+                            invalid_parent = true;
                             break;
                         }
                     }
-                    const auto resolved = invalid_entry
-                        ? path { }
-                        : std::filesystem::canonical(target, standard_ec);
-                    if (invalid_entry || standard_ec
+                    std::error_code directory_status_error;
+                    std::error_code file_status_error;
+                    const auto directory_status
+                        = std::filesystem::symlink_status(target_directory, directory_status_error);
+                    const auto file_status
+                        = std::filesystem::symlink_status(target_file, file_status_error);
+                    const bool directory_entry = !invalid_parent && !directory_status_error
+                        && std::filesystem::is_directory(directory_status)
+                        && !std::filesystem::is_symlink(directory_status);
+                    const bool file_entry = !invalid_parent && !file_status_error
+                        && std::filesystem::is_regular_file(file_status)
+                        && !std::filesystem::is_symlink(file_status) && is_source_file(target_file);
+                    const auto target = directory_entry ? target_directory : target_file;
+                    const auto resolved = directory_entry || file_entry
+                        ? std::filesystem::canonical(target, standard_ec)
+                        : path { };
+                    if ((!directory_entry && !file_entry) || standard_ec
                         || std::mismatch(standard_root.begin(), standard_root.end(),
                                resolved.begin(), resolved.end())
                                 .first
@@ -897,26 +926,45 @@ CompileResult Driver::compile(const CompileOptions &options)
                     continue;
                 }
                 const auto &target_key = *normalized;
-                auto target = root / path(target_key);
+                const auto relative = path(target_key);
+                auto target = root / relative;
+                auto target_file = target;
+                target_file += ".ryo";
                 auto current = root;
-                bool invalid_entry = false;
-                for (const auto &component : path(target_key)) {
-                    current /= component;
+                bool invalid_parent = false;
+                auto component = relative.begin();
+                for (; component != relative.end(); ++component) {
+                    current /= *component;
+                    if (std::next(component) == relative.end())
+                        break;
                     const auto status = std::filesystem::symlink_status(current, ec);
                     if (ec || std::filesystem::is_symlink(status)
                         || !std::filesystem::is_directory(status)) {
-                        invalid_entry = true;
+                        invalid_parent = true;
                         break;
                     }
                 }
-                if (invalid_entry || !std::filesystem::is_directory(target, ec) || ec) {
-                    result.diagnostics.push_back(
-                        error("module path is not a safe directory beneath the root: `" + target_key
-                                + "`",
-                            file, 0, 0, source_text, import.span));
+                std::error_code directory_status_error;
+                std::error_code file_status_error;
+                const auto directory_status
+                    = std::filesystem::symlink_status(target, directory_status_error);
+                const auto file_status
+                    = std::filesystem::symlink_status(target_file, file_status_error);
+                const bool directory_entry = !invalid_parent && !directory_status_error
+                    && std::filesystem::is_directory(directory_status)
+                    && !std::filesystem::is_symlink(directory_status);
+                const bool file_entry = !invalid_parent && !file_status_error
+                    && std::filesystem::is_regular_file(file_status)
+                    && !std::filesystem::is_symlink(file_status) && is_source_file(target_file);
+                if (!directory_entry && !file_entry) {
+                    result.diagnostics.push_back(error(
+                        "module path is not a safe source beneath the root: `" + target_key + "`",
+                        file, 0, 0, source_text, import.span));
                     ec.clear();
                     continue;
                 }
+                if (file_entry)
+                    target = target_file;
                 const auto resolved = std::filesystem::canonical(target, ec);
                 if (ec
                     || std::mismatch(root.begin(), root.end(), resolved.begin(), resolved.end())

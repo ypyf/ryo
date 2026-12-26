@@ -1,0 +1,89 @@
+import "std/ffi";
+import "std/mem";
+import "std/limits";
+import "std/ffi/cstring";
+import "std/runtime";
+import "std/string";
+import { Failure } from "std/effects";
+import { Option, Option.Some, Option.None } from "std/option";
+
+type ProcessError enum {
+    OsError(i32),
+    AllocationFailed,
+    Overflow,
+}
+
+type ExitStatus struct {
+    private value: i32,
+}
+
+func ExitStatus.code(self: Self) i32 { return self.value; }
+func ExitStatus.success(self: Self) bool { return self.value == 0; }
+
+func arg_count() usize { return usize(runtime.ryo_rt_process_argc()); }
+
+func arg(index: usize) Option[string.String] uses {mem.Alloc, Failure[string.StringError]} {
+    var length: ffi.c_size_t = 0;
+    pointer := runtime.ryo_rt_process_arg(ffi.c_size_t(index), &length);
+    if pointer == nil {
+        return None;
+    }
+    bytes := []const u8(ptr_cast[*const u8](pointer), usize(length));
+    return Some(string.String.from_slice(bytes));
+}
+
+func exit(code: i32) noreturn { runtime.ryo_rt_process_exit(ffi.c_int(code)); }
+
+private func checked_pointer_count(count: usize) usize uses {Failure[ProcessError]} {
+    if count > limits.max(usize) / sizeof(*const ffi.c_char) - 1 {
+        Failure.raise(ProcessError.Overflow);
+    }
+    return count + 1;
+}
+
+func run(program: []const u8, arguments: []const []const u8) ExitStatus
+    uses {mem.Alloc, Failure[ProcessError]} {
+    program_string := cstring.CString.from_slice(program)
+        catch Failure[mem.AllocationError].raise(_) => Failure.raise(ProcessError.AllocationFailed);
+    defer program_string.drop();
+
+    pointer_count := checked_pointer_count(arguments.len);
+    strings := mem.alloc[cstring.CString](arguments.len)
+        catch Failure[mem.AllocationError].raise(_) => {
+            Failure.raise(ProcessError.AllocationFailed);
+        };
+    defer mem.free(strings);
+    pointers := mem.alloc[*const ffi.c_char](pointer_count)
+        catch Failure[mem.AllocationError].raise(_) => {
+            Failure.raise(ProcessError.AllocationFailed);
+        };
+    defer mem.free(pointers);
+
+    var initialized: usize = 0;
+    while initialized < arguments.len {
+        strings[initialized] = cstring.CString.from_slice(arguments[initialized])
+            catch Failure[mem.AllocationError].raise(_) => {
+                var cleanup: usize = 0;
+                while cleanup < initialized {
+                    strings[cleanup].drop();
+                    cleanup += 1;
+                }
+                Failure.raise(ProcessError.AllocationFailed);
+            };
+        pointers[initialized] = strings[initialized].as_ptr();
+        initialized += 1;
+    }
+
+    var error_code: ffi.c_int = 0;
+    status := runtime.ryo_rt_process_run(program_string.as_ptr(), pointers.ptr,
+        ffi.c_size_t(arguments.len), &error_code);
+    var cleanup: usize = 0;
+    while cleanup < initialized {
+        strings[cleanup].drop();
+        cleanup += 1;
+    }
+    if status < 0 {
+        Failure.raise(ProcessError.OsError(i32(error_code)));
+    }
+    return ExitStatus{value: i32(status)};
+}

@@ -1,7 +1,7 @@
 import "std/mem";
 import "std/ffi";
 import { Failure } from "std/effects";
-import { ryo_rt_read, ryo_rt_write } from "std/runtime";
+import { ryo_rt_read, ryo_rt_write, ryo_rt_flush } from "std/runtime";
 
 type IoError enum {
     OsError(i32),
@@ -112,6 +112,112 @@ instance Writer for FixedBuffer {
 type Stdin struct {}
 type Stdout struct {}
 type Stderr struct {}
+
+type BufferedReader struct {
+    private handle: isize,
+    private data: []u8,
+    private position: usize,
+    private end: usize,
+}
+
+func BufferedReader.new(handle: isize, capacity: usize) Self
+    uses {mem.Alloc, Failure[mem.AllocationError]} {
+    var size = capacity;
+    if size == 0 { size = 4096; }
+    buffer := mem.alloc[u8](size);
+    return Self{handle: handle, data: buffer, position: 0, end: 0};
+}
+
+func BufferedReader.read(self: *Self, output: []u8) usize uses {Failure[IoError]} {
+    var written: usize = 0;
+    while written < output.len {
+        if self.position == self.end {
+            self.end = read_handle(self.handle, self.data);
+            self.position = 0;
+            if self.end == 0 { return written; }
+        }
+        available := self.end - self.position;
+        count := output.len - written;
+        if count > available { count = available; }
+        mem.copy(output[written..written + count], self.data[self.position..self.position + count]);
+        self.position += count;
+        written += count;
+    }
+    return written;
+}
+
+func BufferedReader.read_line(self: *Self, output: []u8) usize uses {Failure[IoError]} {
+    var written: usize = 0;
+    while written < output.len {
+        if self.position == self.end {
+            self.end = read_handle(self.handle, self.data);
+            self.position = 0;
+            if self.end == 0 { return written; }
+        }
+        output[written] = self.data[self.position];
+        self.position += 1;
+        written += 1;
+        if output[written - 1] == u8('\n') { return written; }
+    }
+    return written;
+}
+
+func BufferedReader.drop(self: *Self) uses {mem.Alloc} { mem.free(self.data); self.data = nil; }
+
+type BufferedWriter struct {
+    private handle: isize,
+    private data: []u8,
+    private used: usize,
+}
+
+func BufferedWriter.new(handle: isize, capacity: usize) Self
+    uses {mem.Alloc, Failure[mem.AllocationError]} {
+    var size = capacity;
+    if size == 0 { size = 4096; }
+    buffer := mem.alloc[u8](size);
+    return Self{handle: handle, data: buffer, used: 0};
+}
+
+func BufferedWriter.flush(self: *Self) uses {Failure[IoError]} {
+    if self.used > 0 {
+        write_all_handle(self.handle, self.data[..self.used]);
+        self.used = 0;
+    }
+    var error_code: ffi.c_int = 0;
+    if ryo_rt_flush(self.handle, &error_code) != 0 {
+        Failure.raise(IoError.OsError(i32(error_code)));
+    }
+}
+
+func BufferedWriter.write(self: *Self, bytes: []const u8) usize uses {Failure[IoError]} {
+    var offset: usize = 0;
+    while offset < bytes.len {
+        if self.used == self.data.len { self.flush(); }
+        count := bytes.len - offset;
+        remaining := self.data.len - self.used;
+        if count > remaining { count = remaining; }
+        mem.copy(self.data[self.used..self.used + count], bytes[offset..offset + count]);
+        self.used += count;
+        offset += count;
+    }
+    return bytes.len;
+}
+
+func BufferedWriter.write_all(self: *Self, bytes: []const u8) uses {Failure[IoError]} {
+    self.write(bytes);
+}
+
+func BufferedWriter.drop(self: *Self) uses {mem.Alloc} { mem.free(self.data); self.data = nil; self.used = 0; }
+
+instance Writer for BufferedWriter {
+    func write(self: *Self, bytes: []const u8) usize uses {Failure[IoError]} {
+        return BufferedWriter.write(self, bytes);
+    }
+
+    func write_all(self: *Self, bytes: []const u8) uses {Failure[IoError]} {
+        BufferedWriter.write_all(self, bytes);
+    }
+}
 
 instance Reader for Stdin {
     func read(self: Stdin, buffer: []u8) usize uses {Failure[IoError]} {

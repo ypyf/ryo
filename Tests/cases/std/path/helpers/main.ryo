@@ -1,0 +1,25 @@
+import "std/path";
+import "std/mem";
+import "std/string";
+import "std/testing";
+import { Failure } from "std/effects";
+
+func check_path() bool {
+    return {
+        joined := path.join("root", "file.txt");
+        defer joined.drop();
+        base := path.basename(joined.as_bytes());
+        defer base.drop();
+        extension := path.extension(joined.as_bytes());
+        defer extension.drop();
+        directory := path.dirname(joined.as_bytes());
+        defer directory.drop();
+        testing.expect_eq("root/file.txt", joined.as_bytes());
+        testing.expect_eq("file.txt", base.as_bytes());
+        testing.expect_eq("txt", extension.as_bytes());
+        testing.expect_eq("root", directory.as_bytes());
+        true;
+    } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => false;
+}
+
+test "path helpers preserve path components" { testing.expect(check_path()); }

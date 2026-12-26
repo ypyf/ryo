@@ -6,12 +6,28 @@ extern "C" func ryo_rt_release(pointer: *ffi.c_void);
 extern "C" func ryo_rt_memmove(destination: *ffi.c_void, source: *const ffi.c_void, byte_count: ffi.c_size_t);
 extern "C" func ryo_rt_memcpy(destination: *ffi.c_void, source: *const ffi.c_void, byte_count: ffi.c_size_t);
 extern "C" func ryo_rt_memset_zero(destination: *ffi.c_void, byte_count: ffi.c_size_t);
+extern "C" func ryo_rt_process_init(argc: ffi.c_int, argv: *const *const ffi.c_char);
+extern "C" func ryo_rt_process_argc() ffi.c_size_t;
+extern "C" func ryo_rt_process_arg(index: ffi.c_size_t, length: *ffi.c_size_t) *const ffi.c_char;
+extern "C" func ryo_rt_process_exit(code: ffi.c_int) noreturn;
+extern "C" func ryo_rt_process_run(program: *const ffi.c_char, arguments: *const *const ffi.c_char,
+    count: ffi.c_size_t, error_code: *ffi.c_int) ffi.c_int;
 
 // file i/o
 extern "C" func ryo_rt_open(path: *const ffi.c_char, mode: ffi.c_uint, error_code: *ffi.c_int) ffi.c_intptr_t;
 extern "C" func ryo_rt_read(handle: ffi.c_intptr_t, buffer: *ffi.c_void, length: ffi.c_size_t, error_code: *ffi.c_int) ffi.c_ptrdiff_t;
 extern "C" func ryo_rt_write(handle: ffi.c_intptr_t, buffer: *const ffi.c_void, length: ffi.c_size_t, error_code: *ffi.c_int) ffi.c_ptrdiff_t;
 extern "C" func ryo_rt_close(handle: ffi.c_intptr_t, error_code: *ffi.c_int) ffi.c_int;
+extern "C" func ryo_rt_flush(handle: ffi.c_intptr_t, error_code: *ffi.c_int) ffi.c_int;
+extern "C" func ryo_rt_dir_open(path: *const ffi.c_char, error_code: *ffi.c_int) ffi.c_intptr_t;
+extern "C" func ryo_rt_dir_next(handle: ffi.c_intptr_t, name: *ffi.c_char, capacity: ffi.c_size_t,
+    kind: *ffi.c_uchar, length: *ffi.c_size_t, error_code: *ffi.c_int) ffi.c_int;
+extern "C" func ryo_rt_dir_close(handle: ffi.c_intptr_t, error_code: *ffi.c_int) ffi.c_int;
+extern "C" func ryo_rt_path_kind(path: *const ffi.c_char, error_code: *ffi.c_int) ffi.c_int;
+extern "C" func ryo_rt_mkdir(path: *const ffi.c_char, error_code: *ffi.c_int) ffi.c_int;
+extern "C" func ryo_rt_remove(path: *const ffi.c_char, error_code: *ffi.c_int) ffi.c_int;
+extern "C" func ryo_rt_rename(source_path: *const ffi.c_char, destination_path: *const ffi.c_char,
+    error_code: *ffi.c_int) ffi.c_int;
 
 // time
 extern "C" func ryo_rt_unix_nanos() ffi.c_longlong;

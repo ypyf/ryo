@@ -2,7 +2,7 @@ import "std/mem";
 import "std/ffi";
 import { Failure } from "std/effects";
 import { CString } from "std/ffi/cstring";
-import { ryo_rt_open, ryo_rt_close } from "std/runtime";
+import { ryo_rt_open, ryo_rt_close, ryo_rt_flush } from "std/runtime";
 
 type FileMode enum {
     Read,
@@ -74,6 +74,10 @@ func File.flush(self: *Self) uses {Failure[IoError]} {
     }
     if !self.writable {
         Failure.raise(IoError.NotWritable);
+    }
+    var error_code: ffi.c_int = 0;
+    if ryo_rt_flush(self.handle, &error_code) != 0 {
+        Failure.raise(IoError.OsError(i32(error_code)));
     }
 }
 

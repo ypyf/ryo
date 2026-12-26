@@ -22,6 +22,11 @@ ryo_rt_release(pointer: ptr) -> ()
 ryo_rt_memmove(destination: ptr, source: ptr, byte_count: u64) -> ()
 ryo_rt_memcpy(destination: ptr, source: ptr, byte_count: u64) -> ()
 ryo_rt_memset_zero(destination: ptr, byte_count: u64) -> ()
+ryo_rt_process_init(argc: i32, argv: ptr) -> ()
+ryo_rt_process_argc() -> u64
+ryo_rt_process_arg(index: u64, length: ptr) -> ptr
+ryo_rt_process_exit(code: i32) -> Never
+ryo_rt_process_run(program: ptr, arguments: ptr, count: u64, error_code: ptr) -> i32
 ryo_rt_abort() -> Never
 ryo_rt_abort_at(source: ptr, length: u64) -> Never
 ryo_rt_trace_enter(frame: ptr) -> ()
@@ -30,6 +35,14 @@ ryo_rt_open(path: ptr, mode: u32, error_code: ptr) -> isize
 ryo_rt_read(handle: isize, buffer: ptr, length: u64, error_code: ptr) -> i64
 ryo_rt_write(handle: isize, buffer: ptr, length: u64, error_code: ptr) -> i64
 ryo_rt_close(handle: isize, error_code: ptr) -> i32
+ryo_rt_flush(handle: isize, error_code: ptr) -> i32
+ryo_rt_dir_open(path: ptr, error_code: ptr) -> isize
+ryo_rt_dir_next(handle: isize, name: ptr, capacity: u64, kind: ptr, length: ptr, error_code: ptr) -> i32
+ryo_rt_dir_close(handle: isize, error_code: ptr) -> i32
+ryo_rt_path_kind(path: ptr, error_code: ptr) -> i32
+ryo_rt_mkdir(path: ptr, error_code: ptr) -> i32
+ryo_rt_remove(path: ptr, error_code: ptr) -> i32
+ryo_rt_rename(source: ptr, destination: ptr, error_code: ptr) -> i32
 ryo_rt_error_trace_start(bytes: ptr, length: u64) -> ()
 ryo_rt_error_trace_write_stderr() -> ()
 ryo_rt_error_trace_clear() -> ()
@@ -91,6 +104,12 @@ byte count it returns without accessing the destination. For a nonzero count,
 the destination must designate a valid byte
 range of that size. The operation sets each byte in the range to zero.
 
+The generated native `main` passes its host `argc` and `argv` to
+`ryo_rt_process_init`. The process accessors borrow those argument strings for
+the lifetime of the process. `ryo_rt_process_run` starts a child process,
+waits for it, and returns its exit status. Its argument array contains only the
+child arguments because the runtime supplies `argv[0]` from `program`.
+
 The standard library HeapAlloc handler uses `ryo_rt_alloc` and `ryo_rt_release`.
 Its `usize` operands have the runtime's 64-bit width on the supported targets.
 Handler dispatch remains an ordinary Alloc effect operation; only the selected
@@ -150,6 +169,13 @@ Other handles are the opaque values returned by `ryo_rt_open`. The Windows
 implementation maps the three standard handles to the corresponding operating
 system handles. Unix implementations pass other handles to the C library as
 file descriptors.
+
+`ryo_rt_flush` requests the platform flush operation for a handle. Directory
+handles are opaque values returned by `ryo_rt_dir_open`; `ryo_rt_dir_next`
+returns one UTF-8 entry name and a kind value of 1 for directories, 2 for
+regular files, and 3 for other entries. A zero return indicates end of
+directory. `ryo_rt_path_kind` returns 0 for a missing path, 1 for a regular
+file, 2 for a directory, and 3 for another existing kind.
 
 `ryo_rt_write` returns the number of bytes accepted, or `-1` on failure. If
 `error_code` is non-null, the runtime initializes it to zero and stores the

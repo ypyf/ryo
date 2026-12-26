@@ -1,4 +1,4 @@
-import "std/hashmap";
+import "std/collections/hashmap";
 import "std/limits";
 import "std/mem";
 import "std/testing";

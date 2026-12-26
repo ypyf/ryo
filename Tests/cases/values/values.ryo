@@ -55,10 +55,10 @@ test "untyped string equality compares bytes and length" {
 // RUN: test --opt-level=0
 // RUN: test --opt-level=3
 // RUN: test --emit=llvm-ir --opt-level=0 --target=x86_64-unknown-linux-gnu
-// ARTIFACT-CONTAINS: "@main()"
+// ARTIFACT-CONTAINS: "@main(i32"
 // ARTIFACT-ABSENT: "enum.equal.dispatch"
 // RUN: test --emit=llvm-ir --opt-level=0 --target=x86_64-pc-windows-msvc
-// ARTIFACT-CONTAINS: "@main()"
+// ARTIFACT-CONTAINS: "@main(i32"
 // ARTIFACT-ABSENT: "enum.equal.dispatch"
 
 instance Eq[Empty] for Empty {

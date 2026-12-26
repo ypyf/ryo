@@ -1,0 +1,25 @@
+import "std/fs";
+import "std/mem";
+import "std/option";
+import "std/testing";
+import { Failure } from "std/effects";
+
+func check_directory() bool {
+    return {
+        directory := fs.open(".");
+        var found = false;
+        while !found {
+            entry := directory.next();
+            if entry case option.Option.Some(value) {
+                value.name.drop();
+                found = true;
+            } else {
+                break;
+            }
+        }
+        directory.close();
+        found;
+    } |> mem.HeapAlloc{} catch _ => false;
+}
+
+test "directory iteration returns entries" { testing.expect(check_directory()); }

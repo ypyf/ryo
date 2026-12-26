@@ -1,0 +1,119 @@
+import "std/ffi";
+import "std/mem";
+import "std/ffi/cstring";
+import "std/runtime";
+import "std/string";
+import { Failure } from "std/effects";
+import { Option, Option.Some, Option.None } from "std/option";
+
+type FsError enum {
+    OsError(i32),
+    AllocationFailed,
+    NameTooLong,
+}
+
+type DirEntry struct {
+    name: string.String,
+    kind: u8,
+}
+
+func DirEntry.is_dir(self: Self) bool { return self.kind == 1; }
+func DirEntry.is_file(self: Self) bool { return self.kind == 2; }
+
+type Dir struct {
+    private handle: isize,
+    private buffer: []u8,
+    private closed: bool,
+}
+
+func open(path: []const u8) Dir uses {mem.Alloc, Failure[FsError]} {
+    cs := cstring.CString.from_slice(path)
+        catch Failure[mem.AllocationError].raise(_) => Failure.raise(FsError.AllocationFailed);
+    defer cs.drop();
+    buffer := mem.alloc[u8](4096)
+        catch Failure[mem.AllocationError].raise(_) => Failure.raise(FsError.AllocationFailed);
+    var error_code: ffi.c_int = 0;
+    handle := runtime.ryo_rt_dir_open(cs.as_ptr(), &error_code);
+    if handle < 0 {
+        mem.free(buffer);
+        Failure.raise(FsError.OsError(i32(error_code)));
+    }
+    return Dir{handle: handle, buffer: buffer, closed: false};
+}
+
+func Dir.next(self: *Self) Option[DirEntry]
+    uses {mem.Alloc, Failure[FsError]} {
+    if self.closed { return None; }
+    var kind: ffi.c_uchar = 0;
+    var length: ffi.c_size_t = 0;
+    var error_code: ffi.c_int = 0;
+    result := runtime.ryo_rt_dir_next(self.handle, ptr_cast[*ffi.c_char](self.buffer.ptr),
+        ffi.c_size_t(self.buffer.len), &kind, &length, &error_code);
+    if result == 0 { return None; }
+    if result < 0 {
+        if i32(error_code) == 34 { Failure.raise(FsError.NameTooLong); }
+        Failure.raise(FsError.OsError(i32(error_code)));
+    }
+    name := string.String.from_slice(self.buffer[..usize(length)])
+        catch Failure[string.StringError].raise(_) => Failure.raise(FsError.AllocationFailed);
+    return Some(DirEntry{name: name, kind: u8(kind)});
+}
+
+func Dir.close(self: *Self) uses {mem.Alloc, Failure[FsError]} {
+    if self.closed { return; }
+    var error_code: ffi.c_int = 0;
+    if runtime.ryo_rt_dir_close(self.handle, &error_code) != 0 {
+        Failure.raise(FsError.OsError(i32(error_code)));
+    }
+    self.closed = true;
+    self.handle = -1;
+    mem.free(self.buffer);
+    self.buffer = nil;
+}
+
+func kind(path: []const u8) i32 uses {mem.Alloc, Failure[FsError]} {
+    cs := cstring.CString.from_slice(path)
+        catch Failure[mem.AllocationError].raise(_) => Failure.raise(FsError.AllocationFailed);
+    defer cs.drop();
+    var error_code: ffi.c_int = 0;
+    result := runtime.ryo_rt_path_kind(cs.as_ptr(), &error_code);
+    if result < 0 { Failure.raise(FsError.OsError(i32(error_code))); }
+    return i32(result);
+}
+
+func exists(path: []const u8) bool uses {mem.Alloc, Failure[FsError]} { return kind(path) != 0; }
+func is_file(path: []const u8) bool uses {mem.Alloc, Failure[FsError]} { return kind(path) == 1; }
+func is_dir(path: []const u8) bool uses {mem.Alloc, Failure[FsError]} { return kind(path) == 2; }
+
+func create_dir(path: []const u8) uses {mem.Alloc, Failure[FsError]} {
+    cs := cstring.CString.from_slice(path)
+        catch Failure[mem.AllocationError].raise(_) => Failure.raise(FsError.AllocationFailed);
+    defer cs.drop();
+    var error_code: ffi.c_int = 0;
+    if runtime.ryo_rt_mkdir(cs.as_ptr(), &error_code) != 0 {
+        Failure.raise(FsError.OsError(i32(error_code)));
+    }
+}
+
+func remove(path: []const u8) uses {mem.Alloc, Failure[FsError]} {
+    cs := cstring.CString.from_slice(path)
+        catch Failure[mem.AllocationError].raise(_) => Failure.raise(FsError.AllocationFailed);
+    defer cs.drop();
+    var error_code: ffi.c_int = 0;
+    if runtime.ryo_rt_remove(cs.as_ptr(), &error_code) != 0 {
+        Failure.raise(FsError.OsError(i32(error_code)));
+    }
+}
+
+func rename(source_path: []const u8, destination_path: []const u8) uses {mem.Alloc, Failure[FsError]} {
+    source := cstring.CString.from_slice(source_path)
+        catch Failure[mem.AllocationError].raise(_) => Failure.raise(FsError.AllocationFailed);
+    defer source.drop();
+    destination := cstring.CString.from_slice(destination_path)
+        catch Failure[mem.AllocationError].raise(_) => Failure.raise(FsError.AllocationFailed);
+    defer destination.drop();
+    var error_code: ffi.c_int = 0;
+    if runtime.ryo_rt_rename(source.as_ptr(), destination.as_ptr(), &error_code) != 0 {
+        Failure.raise(FsError.OsError(i32(error_code)));
+    }
+}

@@ -1,5 +1,5 @@
 import "std/iter";
-import "std/hashmap";
+import "std/collections/hashmap";
 import "std/mem";
 import "std/string";
 import "std/testing";

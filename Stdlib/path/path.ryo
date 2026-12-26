@@ -1,0 +1,60 @@
+import "std/mem";
+import "std/string";
+import { Failure } from "std/effects";
+
+private func is_separator(byte: u8) bool { return byte == u8('/') || byte == u8('\\'); }
+
+func is_absolute(path: []const u8) bool {
+    if path.len == 0 { return false; }
+    if is_separator(path[0]) { return true; }
+    return path.len >= 3 && path[1] == u8(':') && is_separator(path[2]);
+}
+
+func join(left: []const u8, right: []const u8) string.String
+    uses {mem.Alloc, Failure[string.StringError]} {
+    if right.len == 0 { return string.String.from_slice(left); }
+    if left.len == 0 || is_absolute(right) { return string.String.from_slice(right); }
+    if is_separator(left[left.len - 1]) {
+        return string.String.from_slices(left, right);
+    }
+    return string.String.from_slices(left, "/", right);
+}
+
+func basename(path: []const u8) string.String
+    uses {mem.Alloc, Failure[string.StringError]} {
+    if path.len == 0 { return string.String.from_slice(""); }
+    var end = path.len;
+    while end > 0 && is_separator(path[end - 1]) { end -= 1; }
+    if end == 0 { return string.String.from_slice(path[..1]); }
+    var start = end;
+    while start > 0 && !is_separator(path[start - 1]) { start -= 1; }
+    return string.String.from_slice(path[start..end]);
+}
+
+func dirname(path: []const u8) string.String
+    uses {mem.Alloc, Failure[string.StringError]} {
+    if path.len == 0 { return string.String.from_slice("."); }
+    var end = path.len;
+    while end > 1 && is_separator(path[end - 1]) { end -= 1; }
+    var index = end;
+    while index > 0 && !is_separator(path[index - 1]) { index -= 1; }
+    if index == 0 { return string.String.from_slice("."); }
+    while index > 1 && is_separator(path[index - 1]) { index -= 1; }
+    return string.String.from_slice(path[..index]);
+}
+
+func extension(path: []const u8) string.String
+    uses {mem.Alloc, Failure[string.StringError]} {
+    name := basename(path);
+    defer name.drop();
+    bytes := name.as_bytes();
+    var index = bytes.len;
+    while index > 0 {
+        index -= 1;
+        if bytes[index] == u8('.') {
+            if index == 0 { return string.String.from_slice(""); }
+            return string.String.from_slice(bytes[index + 1..]);
+        }
+    }
+    return string.String.from_slice("");
+}

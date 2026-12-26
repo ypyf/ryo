@@ -30,6 +30,12 @@ void ryo_rt_release(void *pointer);
 void ryo_rt_memmove(void *destination, const void *source, std::uint64_t byte_count);
 void ryo_rt_memcpy(void *destination, const void *source, std::uint64_t byte_count);
 void ryo_rt_memset_zero(void *destination, std::uint64_t byte_count);
+void ryo_rt_process_init(std::int32_t argc, const char *const *argv);
+std::uint64_t ryo_rt_process_argc(void);
+const char *ryo_rt_process_arg(std::uint64_t index, std::uint64_t *length);
+[[noreturn]] void ryo_rt_process_exit(std::int32_t code);
+std::int32_t ryo_rt_process_run(
+    const char *program, const char *const *arguments, std::uint64_t count, std::int32_t *error);
 std::int64_t ryo_rt_unix_nanos();
 std::uint64_t ryo_rt_monotonic_nanos();
 void ryo_rt_sleep_nanos(std::uint64_t nanos);
@@ -47,6 +53,15 @@ std::int64_t ryo_rt_read(
 std::int64_t ryo_rt_write(
     std::intptr_t handle, const void *buffer, std::uint64_t length, std::int32_t *error);
 std::int32_t ryo_rt_close(std::intptr_t handle, std::int32_t *error);
+std::int32_t ryo_rt_flush(std::intptr_t handle, std::int32_t *error);
+std::intptr_t ryo_rt_dir_open(const char *path, std::int32_t *error);
+std::int32_t ryo_rt_dir_next(std::intptr_t handle, char *name, std::uint64_t capacity,
+    std::uint8_t *kind, std::uint64_t *length, std::int32_t *error);
+std::int32_t ryo_rt_dir_close(std::intptr_t handle, std::int32_t *error);
+std::int32_t ryo_rt_path_kind(const char *path, std::int32_t *error);
+std::int32_t ryo_rt_mkdir(const char *path, std::int32_t *error);
+std::int32_t ryo_rt_remove(const char *path, std::int32_t *error);
+std::int32_t ryo_rt_rename(const char *from, const char *to, std::int32_t *error);
 [[noreturn]] void ryo_rt_abort(void);
 [[noreturn]] void ryo_rt_abort_at(const void *source, std::uint64_t length);
 ryo::runtime::RyoRuntimeU128 ryo_rt_f128_add(

@@ -21,11 +21,13 @@
 #    include <windows.h>
 #elif defined(__APPLE__) || defined(__linux__)
 #    include <ctime>
+#    include <dirent.h>
 #    include <dlfcn.h>
 #    include <fcntl.h>
 #    include <sys/mman.h>
 #    include <sys/stat.h>
 #    include <sys/types.h>
+#    include <sys/wait.h>
 #    include <unistd.h>
 #    include <unwind.h>
 #else
@@ -82,6 +84,20 @@ thread_local ErrorTrace inline_error_traces[2] { };
 thread_local ErrorTrace *error_trace = nullptr;
 thread_local ErrorTracePage *error_trace_page = nullptr;
 thread_local RyoRuntimeTraceFrame *source_trace = nullptr;
+
+const char *const *process_arguments = nullptr;
+std::uint64_t process_argument_count = 0;
+
+struct RyoRuntimeDirectory {
+#if defined(_WIN32)
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    WIN32_FIND_DATAA data { };
+    bool first = true;
+    char *pattern = nullptr;
+#else
+    DIR *directory = nullptr;
+#endif
+};
 
 void write_trace_location(const void *bytes, std::uint64_t length)
 {
@@ -1276,6 +1292,125 @@ extern "C" void ryo_rt_memset_zero(void *destination, std::uint64_t byte_count)
     std::memset(destination, 0, static_cast<std::size_t>(byte_count));
 }
 
+extern "C" void ryo_rt_process_init(std::int32_t argc, const char *const *argv)
+{
+    process_argument_count = argc > 0 ? static_cast<std::uint64_t>(argc) : 0;
+    process_arguments = argv;
+}
+
+extern "C" std::uint64_t ryo_rt_process_argc(void) { return process_argument_count; }
+
+extern "C" const char *ryo_rt_process_arg(std::uint64_t index, std::uint64_t *length)
+{
+    if (length != nullptr)
+        *length = 0;
+    if (index >= process_argument_count || process_arguments == nullptr
+        || process_arguments[index] == nullptr)
+        return nullptr;
+    if (length != nullptr)
+        *length = std::strlen(process_arguments[index]);
+    return process_arguments[index];
+}
+
+extern "C" [[noreturn]] void ryo_rt_process_exit(std::int32_t code) { std::exit(code); }
+
+extern "C" std::int32_t ryo_rt_process_run(
+    const char *program, const char *const *arguments, std::uint64_t count, std::int32_t *error)
+{
+    if (error != nullptr)
+        *error = 0;
+    if (program == nullptr || (count != 0 && arguments == nullptr)) {
+#if defined(_WIN32)
+        if (error != nullptr)
+            *error = static_cast<std::int32_t>(ERROR_INVALID_PARAMETER);
+#else
+        if (error != nullptr)
+            *error = EINVAL;
+#endif
+        return -1;
+    }
+#if defined(_WIN32)
+    std::size_t command_length = std::strlen(program) + 3;
+    for (std::uint64_t index = 0; index < count; ++index)
+        command_length += (arguments[index] == nullptr ? 0 : std::strlen(arguments[index])) + 3;
+    auto *command = static_cast<char *>(ryo_rt_alloc(command_length, alignof(char)));
+    std::size_t offset = 0;
+    const auto append_argument = [&](const char *value) {
+        command[offset++] = '"';
+        if (value != nullptr)
+            while (*value != '\0') {
+                if (*value == '"' || *value == '\\')
+                    command[offset++] = '\\';
+                command[offset++] = *value++;
+            }
+        command[offset++] = '"';
+        command[offset++] = ' ';
+    };
+    append_argument(program);
+    for (std::uint64_t index = 0; index < count; ++index)
+        append_argument(arguments[index]);
+    command[offset] = '\0';
+    STARTUPINFOA startup { };
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process { };
+    if (!CreateProcessA(
+            nullptr, command, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process)) {
+        if (error != nullptr)
+            *error = static_cast<std::int32_t>(GetLastError());
+        ryo_rt_release(command);
+        return -1;
+    }
+    ryo_rt_release(command);
+    WaitForSingleObject(process.hProcess, INFINITE);
+    DWORD exit_code = 1;
+    const bool got_code = GetExitCodeProcess(process.hProcess, &exit_code) != 0;
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    if (!got_code) {
+        if (error != nullptr)
+            *error = static_cast<std::int32_t>(GetLastError());
+        return -1;
+    }
+    return static_cast<std::int32_t>(exit_code);
+#else
+    if (count > (std::numeric_limits<std::size_t>::max() / sizeof(char *)) - 2) {
+        if (error != nullptr)
+            *error = EOVERFLOW;
+        return -1;
+    }
+    auto **argv = static_cast<char **>(ryo_rt_alloc((count + 2) * sizeof(char *), alignof(char *)));
+    argv[0] = const_cast<char *>(program);
+    for (std::uint64_t index = 0; index < count; ++index)
+        argv[index + 1] = const_cast<char *>(arguments[index]);
+    argv[count + 1] = nullptr;
+    const auto child = ::fork();
+    if (child < 0) {
+        if (error != nullptr)
+            *error = errno;
+        ryo_rt_release(argv);
+        return -1;
+    }
+    if (child == 0) {
+        ::execvp(program, argv);
+        ::_exit(127);
+    }
+    ryo_rt_release(argv);
+    int status = 0;
+    while (::waitpid(child, &status, 0) < 0) {
+        if (errno != EINTR) {
+            if (error != nullptr)
+                *error = errno;
+            return -1;
+        }
+    }
+    if (WIFEXITED(status))
+        return static_cast<std::int32_t>(WEXITSTATUS(status));
+    if (WIFSIGNALED(status))
+        return static_cast<std::int32_t>(128 + WTERMSIG(status));
+    return 1;
+#endif
+}
+
 extern "C" void ryo_rt_trace_enter(RyoRuntimeTraceFrame *frame)
 {
     frame->previous = source_trace;
@@ -1699,4 +1834,280 @@ extern "C" std::int32_t ryo_rt_close(std::intptr_t handle, std::int32_t *error)
     }
 #endif
     return 0;
+}
+
+extern "C" std::int32_t ryo_rt_flush(std::intptr_t handle, std::int32_t *error)
+{
+    if (error != nullptr)
+        *error = 0;
+    if (handle >= 0 && handle <= 2)
+        return 0;
+#if defined(_WIN32)
+    HANDLE native = handle <= 2 ? GetStdHandle(handle == 0 ? STD_INPUT_HANDLE
+                                          : handle == 1    ? STD_OUTPUT_HANDLE
+                                                           : STD_ERROR_HANDLE)
+                                : reinterpret_cast<HANDLE>(handle);
+    if (!FlushFileBuffers(native)) {
+        if (error != nullptr)
+            *error = static_cast<std::int32_t>(GetLastError());
+        return -1;
+    }
+#else
+    if (::fsync(static_cast<int>(handle)) != 0) {
+        if (error != nullptr)
+            *error = errno;
+        return -1;
+    }
+#endif
+    return 0;
+}
+
+extern "C" std::intptr_t ryo_rt_dir_open(const char *path, std::int32_t *error)
+{
+    if (error != nullptr)
+        *error = 0;
+    if (path == nullptr) {
+#if defined(_WIN32)
+        if (error != nullptr)
+            *error = ERROR_INVALID_PARAMETER;
+#else
+        if (error != nullptr)
+            *error = EINVAL;
+#endif
+        return -1;
+    }
+    auto *result = static_cast<RyoRuntimeDirectory *>(
+        ryo_rt_alloc(sizeof(RyoRuntimeDirectory), alignof(RyoRuntimeDirectory)));
+    std::memset(result, 0, sizeof(RyoRuntimeDirectory));
+#if defined(_WIN32)
+    result->handle = INVALID_HANDLE_VALUE;
+    result->first = true;
+    std::size_t length = std::strlen(path);
+    if (length > std::numeric_limits<std::size_t>::max() - 3) {
+        ryo_rt_release(result);
+        if (error != nullptr)
+            *error = ERROR_BUFFER_OVERFLOW;
+        return -1;
+    }
+    result->pattern = static_cast<char *>(ryo_rt_alloc(length + 3, alignof(char)));
+    std::memcpy(result->pattern, path, length);
+    if (length != 0 && result->pattern[length - 1] != '\\' && result->pattern[length - 1] != '/')
+        result->pattern[length++] = '\\';
+    result->pattern[length++] = '*';
+    result->pattern[length] = '\0';
+    result->handle = FindFirstFileA(result->pattern, &result->data);
+    if (result->handle == INVALID_HANDLE_VALUE) {
+        if (error != nullptr)
+            *error = static_cast<std::int32_t>(GetLastError());
+        ryo_rt_release(result->pattern);
+        ryo_rt_release(result);
+        return -1;
+    }
+#else
+    result->directory = ::opendir(path);
+    if (result->directory == nullptr) {
+        if (error != nullptr)
+            *error = errno;
+        ryo_rt_release(result);
+        return -1;
+    }
+#endif
+    return reinterpret_cast<std::intptr_t>(result);
+}
+
+extern "C" std::int32_t ryo_rt_dir_next(std::intptr_t handle, char *name, std::uint64_t capacity,
+    std::uint8_t *kind, std::uint64_t *length, std::int32_t *error)
+{
+    if (error != nullptr)
+        *error = 0;
+    if (length != nullptr)
+        *length = 0;
+    if (kind != nullptr)
+        *kind = 0;
+    auto *directory = reinterpret_cast<RyoRuntimeDirectory *>(handle);
+    if (directory == nullptr || name == nullptr || capacity == 0) {
+#if defined(_WIN32)
+        if (error != nullptr)
+            *error = ERROR_INVALID_PARAMETER;
+#else
+        if (error != nullptr)
+            *error = EINVAL;
+#endif
+        return -1;
+    }
+#if defined(_WIN32)
+    for (;;) {
+        if (!directory->first) {
+            if (!FindNextFileA(directory->handle, &directory->data)) {
+                if (GetLastError() == ERROR_NO_MORE_FILES)
+                    return 0;
+                if (error != nullptr)
+                    *error = static_cast<std::int32_t>(GetLastError());
+                return -1;
+            }
+        }
+        directory->first = false;
+        const char *entry = directory->data.cFileName;
+        if (std::strcmp(entry, ".") == 0 || std::strcmp(entry, "..") == 0)
+            continue;
+        const auto entry_length = std::strlen(entry);
+        if (entry_length >= capacity) {
+            if (error != nullptr)
+                *error = ERROR_INSUFFICIENT_BUFFER;
+            return -1;
+        }
+        std::memcpy(name, entry, entry_length + 1);
+        if (length != nullptr)
+            *length = entry_length;
+        if (kind != nullptr)
+            *kind = (directory->data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ? 1 : 2;
+        return 1;
+    }
+#else
+    for (;;) {
+        errno = 0;
+        auto *entry = ::readdir(directory->directory);
+        if (entry == nullptr) {
+            if (errno != 0 && error != nullptr)
+                *error = errno;
+            return errno == 0 ? 0 : -1;
+        }
+        if (std::strcmp(entry->d_name, ".") == 0 || std::strcmp(entry->d_name, "..") == 0)
+            continue;
+        const auto entry_length = std::strlen(entry->d_name);
+        if (entry_length >= capacity) {
+            if (error != nullptr)
+                *error = ERANGE;
+            return -1;
+        }
+        std::memcpy(name, entry->d_name, entry_length + 1);
+        if (length != nullptr)
+            *length = entry_length;
+        if (kind != nullptr)
+            *kind = entry->d_type == DT_DIR ? 1 : entry->d_type == DT_REG ? 2 : 3;
+        return 1;
+    }
+#endif
+}
+
+extern "C" std::int32_t ryo_rt_dir_close(std::intptr_t handle, std::int32_t *error)
+{
+    if (error != nullptr)
+        *error = 0;
+    auto *directory = reinterpret_cast<RyoRuntimeDirectory *>(handle);
+    if (directory == nullptr)
+        return 0;
+#if defined(_WIN32)
+    if (directory->handle != INVALID_HANDLE_VALUE && !FindClose(directory->handle)) {
+        if (error != nullptr)
+            *error = static_cast<std::int32_t>(GetLastError());
+        ryo_rt_release(directory->pattern);
+        ryo_rt_release(directory);
+        return -1;
+    }
+    ryo_rt_release(directory->pattern);
+#else
+    if (directory->directory != nullptr && ::closedir(directory->directory) != 0) {
+        if (error != nullptr)
+            *error = errno;
+        ryo_rt_release(directory);
+        return -1;
+    }
+#endif
+    ryo_rt_release(directory);
+    return 0;
+}
+
+extern "C" std::int32_t ryo_rt_path_kind(const char *path, std::int32_t *error)
+{
+    if (error != nullptr)
+        *error = 0;
+    if (path == nullptr) {
+#if defined(_WIN32)
+        if (error != nullptr)
+            *error = ERROR_INVALID_PARAMETER;
+#else
+        if (error != nullptr)
+            *error = EINVAL;
+#endif
+        return -1;
+    }
+#if defined(_WIN32)
+    const auto attributes = GetFileAttributesA(path);
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        if (error != nullptr)
+            *error = static_cast<std::int32_t>(GetLastError());
+        return 0;
+    }
+    return (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ? 2 : 1;
+#else
+    struct stat info { };
+    if (::stat(path, &info) != 0) {
+        if (errno == ENOENT || errno == ENOTDIR)
+            return 0;
+        if (error != nullptr)
+            *error = errno;
+        return -1;
+    }
+    if (S_ISDIR(info.st_mode))
+        return 2;
+    if (S_ISREG(info.st_mode))
+        return 1;
+    return 3;
+#endif
+}
+
+extern "C" std::int32_t ryo_rt_mkdir(const char *path, std::int32_t *error)
+{
+    if (error != nullptr)
+        *error = 0;
+#if defined(_WIN32)
+    const auto result = CreateDirectoryA(path, nullptr);
+    if (!result && error != nullptr)
+        *error = static_cast<std::int32_t>(GetLastError());
+#else
+    const auto result = ::mkdir(path, 0777);
+    if (result != 0 && error != nullptr)
+        *error = errno;
+    return result == 0 ? 0 : -1;
+#endif
+#if defined(_WIN32)
+    return result ? 0 : -1;
+#endif
+}
+
+extern "C" std::int32_t ryo_rt_remove(const char *path, std::int32_t *error)
+{
+    if (error != nullptr)
+        *error = 0;
+#if defined(_WIN32)
+    const auto attributes = GetFileAttributesA(path);
+    const auto result
+        = (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+        ? RemoveDirectoryA(path)
+        : DeleteFileA(path);
+    if (!result && error != nullptr)
+        *error = static_cast<std::int32_t>(GetLastError());
+#else
+    const auto result = std::remove(path);
+    if (result != 0 && error != nullptr)
+        *error = errno;
+#endif
+    return result == 0 ? 0 : -1;
+}
+
+extern "C" std::int32_t ryo_rt_rename(const char *from, const char *to, std::int32_t *error)
+{
+    if (error != nullptr)
+        *error = 0;
+#if defined(_WIN32)
+    const auto result = MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING);
+    if (!result && error != nullptr)
+        *error = static_cast<std::int32_t>(GetLastError());
+#else
+    const auto result = std::rename(from, to);
+    if (result != 0 && error != nullptr)
+        *error = errno;
+#endif
+    return result == 0 ? 0 : -1;
 }

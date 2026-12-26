@@ -1,0 +1,22 @@
+import "std/process";
+import "std/mem";
+import "std/string";
+import "std/option";
+import "std/testing";
+import { Failure } from "std/effects";
+
+func check_arguments() bool {
+    return {
+        testing.expect(process.arg_count() >= 1);
+        argument := process.arg(0);
+        if argument case option.Option.Some(value) {
+            testing.expect(value.len() > 0);
+            value.drop();
+        } else {
+            testing.expect(false);
+        }
+        true;
+    } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => false;
+}
+
+test "process exposes the native argument vector" { testing.expect(check_arguments()); }

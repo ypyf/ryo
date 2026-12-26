@@ -1,6 +1,6 @@
 import { Failure } from "std/effects";
 import "std/fmt";
-import "std/hashmap";
+import "std/collections/hashmap";
 import "std/mem";
 import "std/option";
 

@@ -30,6 +30,110 @@ instance Alloc for HeapAlloc {
     }
 }
 
+type ArenaChunk struct {
+    data: *u8,
+    capacity: usize,
+    used: usize,
+    alignment: usize,
+    next: *ArenaChunk,
+}
+
+type Arena struct {
+    private first: *ArenaChunk,
+    private current: *ArenaChunk,
+    private chunk_size: usize,
+}
+
+func Arena.new(chunk_size: usize) Self {
+    size := chunk_size;
+    if size < 4096 { size = 4096; }
+    return Self{first: nil, current: nil, chunk_size: size};
+}
+
+private func align_offset(offset: usize, alignment: usize) Option[usize] {
+    if alignment == 0 || (alignment & (alignment - 1)) != 0 { return None; }
+    padding := (alignment - (offset & (alignment - 1))) & (alignment - 1);
+    if offset > limits.max(usize) - padding { return None; }
+    return Some(offset + padding);
+}
+
+private func Arena.add_chunk(self: *Self, capacity: usize, alignment: usize)
+    uses {Alloc, Failure[AllocationError]} {
+    data := Alloc.alloc(capacity, alignment);
+    node := alloc[ArenaChunk](1);
+    node[0] = ArenaChunk{
+        data: data,
+        capacity: capacity,
+        used: 0,
+        alignment: alignment,
+        next: nil,
+    };
+    if self.first == nil { self.first = node.ptr; }
+    if self.current != nil { self.current.next = node.ptr; }
+    self.current = node.ptr;
+}
+
+func Arena.alloc[T](self: *Self, count: usize) []T
+    uses {Alloc, Failure[AllocationError]} {
+    if count == 0 { return nil; }
+    if sizeof(T) != 0 && count > limits.max(usize) / sizeof(T) {
+        Failure.raise(AllocationError.Overflow);
+    }
+    byte_count := count * sizeof(T);
+    alignment := alignof(T);
+    chunk := self.current;
+    var offset: usize = 0;
+    if chunk != nil && chunk.alignment >= alignment {
+        switch align_offset(chunk.used, alignment) {
+        case Some(value): offset = value;
+        case None: offset = chunk.capacity;
+        }
+        if offset <= chunk.capacity && byte_count <= chunk.capacity - offset {
+            chunk.used = offset + byte_count;
+            bytes := []u8(chunk.data, chunk.capacity);
+            return []T(ptr_cast[*T](&bytes[offset]), count);
+        }
+    }
+
+    capacity := self.chunk_size;
+    required := byte_count;
+    if required > limits.max(usize) - alignment + 1 {
+        Failure.raise(AllocationError.Overflow);
+    }
+    required += alignment - 1;
+    if capacity < required { capacity = required; }
+    Arena.add_chunk(self, capacity, alignment);
+    chunk = self.current;
+    switch align_offset(chunk.used, alignment) {
+    case Some(value): offset = value;
+    case None: Failure.raise(AllocationError.Overflow);
+    }
+    chunk.used = offset + byte_count;
+    bytes := []u8(chunk.data, chunk.capacity);
+    return []T(ptr_cast[*T](&bytes[offset]), count);
+}
+
+func Arena.reset(self: *Self) {
+    var chunk = self.first;
+    while chunk != nil {
+        chunk.used = 0;
+        chunk = chunk.next;
+    }
+    self.current = self.first;
+}
+
+func Arena.drop(self: *Self) uses {Alloc} {
+    var chunk = self.first;
+    while chunk != nil {
+        next := chunk.next;
+        Alloc.free(chunk.data);
+        free([]ArenaChunk(chunk, 1));
+        chunk = next;
+    }
+    self.first = nil;
+    self.current = nil;
+}
+
 private func checked_mul(a: usize, b: usize) Option[usize] {
     if b == 0 {
         return Some(0);

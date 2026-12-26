@@ -1,0 +1,20 @@
+import "std/collections/hashset";
+import "std/mem";
+import "std/testing";
+import { Failure } from "std/effects";
+
+func check_set() bool uses {Failure[()]} {
+    return {
+        set := hashset.HashSet[i32].new();
+        defer set.drop();
+        testing.expect(set.insert(7));
+        testing.expect(!set.insert(7));
+        testing.expect(set.contains(7));
+        testing.expect_eq(1, set.len());
+        testing.expect(set.remove(7));
+        testing.expect(!set.contains(7));
+        true;
+    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => false;
+}
+
+test "HashSet inserts and removes unique keys" { testing.expect(check_set()); }

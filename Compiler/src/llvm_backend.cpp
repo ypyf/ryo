@@ -1461,11 +1461,16 @@ Value *LlvmBackend::entry_call(
 void LlvmBackend::declare_program_entry()
 {
     if (program_.test_mode) {
-        auto *entry_type = FunctionType::get(Type::getInt32Ty(context_), { }, false);
+        auto *pointer = PointerType::getUnqual(context_);
+        auto *entry_type = FunctionType::get(
+            Type::getInt32Ty(context_), { Type::getInt32Ty(context_), pointer }, false);
         auto *entry = Function::Create(entry_type, GlobalValue::ExternalLinkage, "main", module_);
         auto *block = BasicBlock::Create(context_, "entry", entry);
         IRBuilder<> entry_builder(block);
-        auto *pointer = PointerType::getUnqual(context_);
+        auto process_init = module_.getOrInsertFunction("ryo_rt_process_init",
+            FunctionType::get(
+                Type::getVoidTy(context_), { Type::getInt32Ty(context_), pointer }, false));
+        entry_builder.CreateCall(process_init, { entry->getArg(0), entry->getArg(1) });
         auto *status_type = StructType::get(Type::getInt1Ty(context_), pointer);
         auto *status = entry_builder.CreateAlloca(status_type, nullptr, "test.status");
         entry_builder.CreateStore(Constant::getNullValue(status_type), status);
@@ -1528,13 +1533,18 @@ void LlvmBackend::declare_program_entry()
             DiagnosticPhase::Backend, "compilation unit has no `main` function");
         return;
     }
-    auto *entry_type = FunctionType::get(Type::getInt32Ty(context_), { }, false);
+    auto *pointer = PointerType::getUnqual(context_);
+    auto *entry_type = FunctionType::get(
+        Type::getInt32Ty(context_), { Type::getInt32Ty(context_), pointer }, false);
     auto *entry = Function::Create(entry_type, GlobalValue::ExternalLinkage, "main", module_);
     auto *block = BasicBlock::Create(context_, "entry", entry);
     IRBuilder<> entry_builder(block);
+    auto process_init = module_.getOrInsertFunction("ryo_rt_process_init",
+        FunctionType::get(
+            Type::getVoidTy(context_), { Type::getInt32Ty(context_), pointer }, false));
+    entry_builder.CreateCall(process_init, { entry->getArg(0), entry->getArg(1) });
     std::vector<Value *> arguments;
     if (function_abis_.at(found->id).effect_context) {
-        auto *pointer = PointerType::getUnqual(context_);
         auto *status_type = StructType::get(Type::getInt1Ty(context_), pointer);
         auto *status = entry_builder.CreateAlloca(status_type);
         entry_builder.CreateStore(Constant::getNullValue(status_type), status);
