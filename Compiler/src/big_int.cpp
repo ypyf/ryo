@@ -2,6 +2,7 @@
 
 #include <gmpxx.h>
 
+#include <algorithm>
 #include <limits>
 #include <utility>
 
@@ -36,6 +37,9 @@ std::optional<BigInt> BigInt::parse(std::string_view literal)
     if (digits.empty() || digits.size() > std::numeric_limits<std::size_t>::max() - 1)
         return std::nullopt;
     std::string text { digits };
+    text.erase(std::remove(text.begin(), text.end(), '_'), text.end());
+    if (text.empty())
+        return std::nullopt;
     mpz_class parsed;
     if (parsed.set_str(text, base) != 0)
         return std::nullopt;

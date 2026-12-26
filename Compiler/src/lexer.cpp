@@ -269,10 +269,21 @@ LexResult Lexer::lex(std::string_view source)
                     : base == 2   ? c == '0' || c == '1'
                                   : std::isdigit(c) != 0;
             };
-            const auto first = position;
-            while (digit(position))
-                advance(source[position]);
-            if (position == first)
+            const auto scan_digits = [&] {
+                bool found_digit = false;
+                while (position < source.size()) {
+                    if (digit(position)) {
+                        found_digit = true;
+                        advance(source[position]);
+                    } else if (source[position] == '_') {
+                        advance(source[position]);
+                    } else {
+                        break;
+                    }
+                }
+                return found_digit;
+            };
+            if (!scan_digits())
                 result.diagnostics.emplace_back(
                     token_line, token_column, "numeric literal requires a digit");
             bool floating = false;
@@ -280,8 +291,7 @@ LexResult Lexer::lex(std::string_view source)
                 && digit(position + 1)) {
                 floating = true;
                 advance(source[position]);
-                while (digit(position))
-                    advance(source[position]);
+                scan_digits();
             }
             const bool exponent = position < source.size()
                 && (base == 16
@@ -293,11 +303,7 @@ LexResult Lexer::lex(std::string_view source)
                 if (position < source.size()
                     && (source[position] == '+' || source[position] == '-'))
                     advance(source[position]);
-                const auto start_exponent = position;
-                while (position < source.size()
-                    && std::isdigit(static_cast<unsigned char>(source[position])))
-                    advance(source[position]);
-                if (position == start_exponent)
+                if (!scan_digits())
                     result.diagnostics.emplace_back(
                         token_line, token_column, "floating-point exponent requires a digit");
             } else if (floating && base == 16) {

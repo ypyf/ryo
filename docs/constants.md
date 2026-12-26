@@ -209,15 +209,18 @@ components still need a type context.
 An integer literal has one of these forms:
 
 ```text
-decimal       ::= digit { digit }
-hexadecimal   ::= "0x" hex_digit { hex_digit }
-binary        ::= "0b" ("0" | "1") { "0" | "1" }
+decimal       ::= digit { digit | "_" }
+hexadecimal   ::= "0x" { "_" } hex_digit { hex_digit | "_" }
+binary        ::= "0b" { "_" } ("0" | "1") { "0" | "1" | "_" }
 ```
 
 The prefixes are lowercase and are part of the literal syntax. The digits are
-case-insensitive only for hexadecimal digits. A literal has no source-level
-width or signedness suffix. Its mathematical value is the value represented by
-its digits; the base does not affect later type selection.
+case-insensitive only for hexadecimal digits. `_` is a digit separator and is
+removed before the mathematical value is evaluated. It may be repeated or
+appear at the end of a digit sequence. A prefixed sequence still requires at
+least one digit. A literal has no source-level width or signedness suffix. Its
+mathematical value is the value represented by its digits; the base does not
+affect later type selection.
 
 The lexer accepts the literal's digit sequence without imposing a primitive
 range. Semantic analysis parses it as an exact nonnegative integer. A malformed

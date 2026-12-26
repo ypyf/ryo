@@ -100,11 +100,15 @@ Floating-point literals use a decimal point or exponent, for example `1.5`,
 required on both sides of a written decimal point: `.5` and `1.` are not
 floating-point literals. A point followed by no digit remains a separate `.`
 token; this preserves selectors and `...`. A recognized exponent marker must
-be followed by its optional sign and at least one digit. Neither integer nor
-floating-point literals accept digit separators or type suffixes. A leading
-sign is a unary operator, not part of the literal. `NaN` and infinity have no
-dedicated literal spellings. `f32`, `f64`, and `f128` use ordinary named-type
-syntax, as defined in [Floating-Point Types](floating-point.md).
+be followed by its optional sign and at least one digit, with `_` allowed
+before or between those digits. Integer and floating-point digit sequences
+accept `_` after their first digit, including consecutive and trailing
+separators. The same rule applies after a base prefix, so `0x_ff` and
+`0b1010_0011` are valid. The required digit in a prefixed sequence or exponent
+cannot be omitted, so `0x_` and `1e_` remain errors. Type suffixes are not
+supported. A leading sign is a unary operator, not part of the literal. `NaN`
+and infinity have no dedicated literal spellings. `f32`, `f64`, and `f128` use
+ordinary named-type syntax, as defined in [Floating-Point Types](floating-point.md).
 
 Comments use `//` or `/* ... */`; block comments do not nest.
 

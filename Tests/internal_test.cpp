@@ -1,3 +1,4 @@
+#include <ryo/compiler/big_float.hpp>
 #include <ryo/compiler/big_int.hpp>
 #include <ryo/compiler/control_flow.hpp>
 #include <ryo/compiler/driver.hpp>
@@ -393,6 +394,53 @@ TEST_CASE("compile-time integers preserve arbitrary precision and conversion bit
     CHECK(value->decimal() == "18446744073709551616");
     CHECK_FALSE(value->fits_unsigned(64));
     CHECK(value->truncate(64).is_zero());
+}
+
+TEST_CASE("numeric literals accept digit separators")
+{
+    using namespace ryo::compiler;
+    const auto lexed = Lexer::lex("1_000 0xff_ff 0b1010_0011 1.234_567 1e1_0 "
+                                  "0x_1.8p+1_0");
+    REQUIRE(lexed.diagnostics.empty());
+    REQUIRE(lexed.tokens.size() == 7);
+    CHECK(lexed.tokens[0].kind == TokenKind::Integer);
+    CHECK(lexed.tokens[1].kind == TokenKind::Integer);
+    CHECK(lexed.tokens[2].kind == TokenKind::Integer);
+    CHECK(lexed.tokens[3].kind == TokenKind::Floating);
+    CHECK(lexed.tokens[4].kind == TokenKind::Floating);
+    CHECK(lexed.tokens[5].kind == TokenKind::Floating);
+    const auto decimal = BigInt::parse("1__000_");
+    const auto hexadecimal = BigInt::parse("0x_ff_ff");
+    const auto binary = BigInt::parse("0b1010_0011");
+    REQUIRE(decimal.has_value());
+    REQUIRE(hexadecimal.has_value());
+    REQUIRE(binary.has_value());
+    CHECK(decimal->decimal() == "1000");
+    CHECK(hexadecimal->decimal() == "65535");
+    CHECK(binary->decimal() == "163");
+    const auto decimal_fraction = BigFloat::parse("1.234_567");
+    const auto plain_fraction = BigFloat::parse("1.234567");
+    const auto decimal_exponent = BigFloat::parse("1e1_0");
+    const auto plain_exponent = BigFloat::parse("1e10");
+    const auto hexadecimal_float = BigFloat::parse("0x_1.8p+1_0");
+    const auto plain_hexadecimal_float = BigFloat::parse("0x1.8p+10");
+    REQUIRE(decimal_fraction.has_value());
+    REQUIRE(plain_fraction.has_value());
+    REQUIRE(decimal_exponent.has_value());
+    REQUIRE(plain_exponent.has_value());
+    REQUIRE(hexadecimal_float.has_value());
+    REQUIRE(plain_hexadecimal_float.has_value());
+    CHECK(*decimal_fraction == *plain_fraction);
+    CHECK(*decimal_exponent == *plain_exponent);
+    CHECK(*hexadecimal_float == *plain_hexadecimal_float);
+}
+
+TEST_CASE("numeric separators still require digits")
+{
+    for (const auto *source : { "0x_", "0b_", "1e_", "1e+_" }) {
+        const auto lexed = ryo::compiler::Lexer::lex(source);
+        REQUIRE(lexed.diagnostics.size() == 1);
+    }
 }
 
 TEST_CASE("character literals reject malformed UTF-8 source bytes")

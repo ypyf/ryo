@@ -1,0 +1,10 @@
+import "std/testing";
+
+test "numeric literals accept digit separators" {
+    testing.expect_eq(1_000_000, 1000000);
+    testing.expect_eq(0xff_ff, 65535);
+    testing.expect_eq(0b1010_0011, 163);
+    testing.expect_eq(f64(1.234_567), f64(1.234567));
+    testing.expect_eq(f64(1e1_0), f64(1e10));
+    testing.expect_eq(f64(0x_1.8p+1_0), f64(1536));
+}

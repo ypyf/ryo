@@ -63,11 +63,7 @@ jobs:
           -DCMAKE_BUILD_TYPE=Release
           -DLLVM_DIR="$LLVM_DIR"
 
-      - name: Check C++ formatting
-        run: |
-          files=$(find Compiler Main Runtime Tests -type f \( -name '*.cpp' -o -name '*.hpp' \))
-          clang-format --dry-run --Werror $files
-
+      # Formatting is checked in the macOS job with the canonical Homebrew LLVM toolchain.
       - name: Build
         run: cmake --build build/Release --parallel
 

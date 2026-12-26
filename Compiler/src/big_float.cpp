@@ -56,6 +56,14 @@ bool BigFloat::integer_is_exactly_representable(const BigInt &value, unsigned bi
 
 std::optional<BigFloat> BigFloat::parse(std::string_view spelling)
 {
+    std::string normalized;
+    if (spelling.find('_') != std::string_view::npos) {
+        normalized.reserve(spelling.size());
+        for (const auto character : spelling)
+            if (character != '_')
+                normalized.push_back(character);
+        spelling = normalized;
+    }
     const bool hex = spelling.starts_with("0x");
     if (hex)
         spelling.remove_prefix(2);
