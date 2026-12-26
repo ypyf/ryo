@@ -519,7 +519,7 @@ private:
         const std::vector<StmtPtr> &statements, const CheckedExpressions &facts) const;
     [[nodiscard]] bool statement_can_fall_through(
         const Stmt &statement, const CheckedExpressions &facts) const;
-    void add_local(const std::string &name, const HIRType &type);
+    void add_local(const std::string &name, const HIRType &type, bool read_only = false);
     void add_function_parameter(const Parameter &parameter, const FuncDecl &function);
     void add_poisoned_local(const std::string &name);
     void check_condition(const Expr &expression);
@@ -540,6 +540,7 @@ private:
         const std::vector<GenericArgumentSyntax> &generic_syntax = { });
     [[nodiscard]] bool is_local_name(const std::string &name) const;
     [[nodiscard]] bool is_location(const Expr &expression) const;
+    [[nodiscard]] bool is_read_only_binding(const Expr &expression) const;
     [[nodiscard]] bool is_read_only(const Expr &expression) const;
     [[nodiscard]] const TypeRef *lookup_conversion_type(
         const Expr &call, std::size_t file_index) const;

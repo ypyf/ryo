@@ -352,7 +352,7 @@ private:
                 return false;
             }
         }
-        if (at("var") || at("const")) {
+        if (at("var") || at("let") || at("const")) {
             auto declaration = parse_binding(is_private, true);
             if (!declaration)
                 return false;
@@ -473,7 +473,10 @@ private:
             source.declarations.push_back(TopDecl { std::move(*function) });
             return true;
         }
-        report("expected type, func, var, const, instance, or test declaration");
+        if (is_value_name_token(current()) && at_next(":="))
+            report("`:=` declarations are only allowed at local scope");
+        else
+            report("expected type, func, var, let, const, instance, or test declaration");
         return false;
     }
 
@@ -1345,7 +1348,9 @@ private:
     std::optional<VarDecl> parse_binding(bool is_private = false, bool module_scope = false)
     {
         const auto start = current();
-        const auto kind = consume("const") ? VarDecl::Kind::Const : VarDecl::Kind::Var;
+        const auto kind = consume("const") ? VarDecl::Kind::Const
+            : consume("let")               ? VarDecl::Kind::Let
+                                           : VarDecl::Kind::Var;
         if (kind == VarDecl::Kind::Var)
             consume("var");
         auto name = take_name(true);
@@ -1420,9 +1425,10 @@ private:
             report("binding requires a type annotation or initializer");
             return std::nullopt;
         }
-        if (kind == VarDecl::Kind::Const) {
+        if (kind != VarDecl::Kind::Var) {
             if (!declaration.expression && !declaration.body) {
-                report("const declaration requires an initializer");
+                report(kind == VarDecl::Kind::Const ? "const declaration requires an initializer"
+                                                    : "let declaration requires an initializer");
                 return std::nullopt;
             }
         }
@@ -1552,7 +1558,7 @@ private:
             statement->span = span_from(start);
             return statement;
         }
-        if (at("var") || at("const")) {
+        if (at("var") || at("let") || at("const")) {
             auto declaration = parse_binding();
             if (!declaration)
                 return std::nullopt;

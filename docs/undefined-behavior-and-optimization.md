@@ -60,12 +60,14 @@ access an inactive payload.
 ### 2.2 Local Initialization
 
 `var name: Type` creates a local with storage and a known type, but leaves its
-value uninitialized. `var name = expression` initializes the local only after
+value uninitialized. `var name = expression` and `let name = expression`
+initialize the local only after
 the initializer completes normally. The alternate spelling
 `name := expression` has the same initialization behavior because it is
 defined to be equivalent to that form.
 `var name: Type = expression` also initializes the local after its initializer
-completes normally.
+completes normally. `let` requires an initializer and prevents later
+assignment, while `var` and `:=` remain mutable.
 Assignment to a whole local initializes it only after the destination and
 right-hand side have been evaluated and the write occurs. For a structure
 local, assigning one field initializes

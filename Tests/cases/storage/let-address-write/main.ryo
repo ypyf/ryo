@@ -1,0 +1,5 @@
+test { let value = 1; let pointer = &value; *pointer = 2; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "read-only"

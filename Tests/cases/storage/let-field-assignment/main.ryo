@@ -1,0 +1,6 @@
+type Cell struct { value: i32, }
+test { let cell = Cell{value: 1}; cell.value = 2; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "read-only"

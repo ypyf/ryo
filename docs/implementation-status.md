@@ -25,8 +25,8 @@ Repository test organization and execution are documented in
   Tests cover loop exits, nested handlers, resumption, interrupted cleanup,
   argument evaluation, and panic. Function-value calls remain subject to the
   compiler's ordinary indirect-call implementation coverage.
-- Module-level `var` declarations with inferred or explicit types, shared mutable
-  storage, address-taking, private visibility, and qualified or named imports.
+- Module-level `var` and `let` declarations with inferred or explicit types, shared mutable or
+  read-only storage, address-taking, private visibility, and qualified or named imports.
   Initializers support ordinary calls and handled effects. Regression coverage
   includes startup, forward references, direct initialization cycles, aggregate
   storage, and access across nested blocks and modules. Initialization semantics

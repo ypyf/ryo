@@ -1,0 +1,82 @@
+import "std/testing";
+import "state";
+import { initial } from "state";
+
+var calls: i32 = 0;
+let global_value = next();
+private let global_copy: i32 = global_value;
+
+func next() i32 {
+    calls += 1;
+    return calls;
+}
+
+type Cell struct { value: i32, }
+func Cell.read(self: *const Self) i32 { return self.value; }
+
+func identity[T](value: T) T { return value; }
+func snapshot[T](value: T) T {
+    let saved = value;
+    return saved;
+}
+
+const sum(N: usize): usize = {
+    var result: usize = 0;
+    var index: usize = 0;
+    while index < N {
+        let item = index + 1;
+        result += item;
+        index += 1;
+    }
+    return result;
+};
+
+test "let uses runtime initialization and preserves global identity" {
+    testing.expect_eq(1, calls);
+    testing.expect_eq(1, global_value);
+    testing.expect_eq(1, global_copy);
+    testing.expect(&initial == &state.initial);
+    testing.expect_eq(42, initial);
+    testing.expect_eq(42, state.copy);
+}
+
+test "let infers ordinary types and supports shadowing and captures" {
+    let first = next();
+    let second: i64 = i64(first) + 1;
+    testing.expect_eq(first + 1, i32(second));
+    testing.expect_eq(4, sizeof(typeof(first)));
+    testing.expect_eq(first, identity(first));
+    let read = (): i32 -> { return first; };
+    testing.expect_eq(first, read());
+    {
+        let first = first + 10;
+        testing.expect_eq(i32(second) + 9, first);
+    }
+    testing.expect_eq(first, snapshot(first));
+    testing.expect_eq(10, sum(4));
+}
+
+test "let provides read-only aggregate locations and preserves pointer capabilities" {
+    let cell = Cell{value: 7};
+    let address: *const Cell = &cell;
+    testing.expect_eq(7, address.value);
+    testing.expect_eq(7, cell.read());
+    let values: [_]i32 = [_]i32{2, 3};
+    let view: []const i32 = &values;
+    testing.expect_eq(3, view[1]);
+    let inferred_view = values[0..2];
+    testing.expect_eq(2, inferred_view[0]);
+    var writable: [2]i32 = [2]i32{0, 0};
+    let pointer = &writable[0];
+    *pointer = 5;
+    let slice: []i32 = &writable;
+    slice[1] = 6;
+    testing.expect_eq(5, writable[0]);
+    testing.expect_eq(6, writable[1]);
+    var copy = values;
+    copy[0] = 9;
+    testing.expect_eq(2, values[0]);
+    local := 1;
+    local += 1;
+    testing.expect_eq(2, local);
+}

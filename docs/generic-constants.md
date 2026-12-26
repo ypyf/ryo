@@ -231,7 +231,7 @@ must satisfy its signature and every requirement of its selected computation.
 
 ## Statements and local bindings
 
-The permitted statements are local `var`, `:=`, `const`, assignment,
+The permitted statements are local `var`, `:=`, `let`, `const`, assignment,
 compound assignment, nested blocks, `if`/`else`, `if case`, `switch`, `while`,
 tuple expansion, `break`, `continue`, `return`, and constant expression statements
 (including `compile_error(message)`). Tuple expansion follows the
@@ -254,8 +254,9 @@ charged to the shared computation budget even for an empty body or an
 unconditional `continue`, so nonterminating loops fail with a resource-limit
 diagnostic. Sequential iterations do not increase generic evaluation depth.
 
-`var` and `const` retain their existing binding semantics. A variable has a
-concrete type, mutable value, ordinary defaulting, and lexical scope. During
+`var`, `let`, and `const` retain their ordinary binding semantics. A `let`
+frame variable requires an initializer and cannot be reassigned. Variables have
+concrete types, ordinary defaulting, and lexical scope. During
 compile-time execution its value is held in the evaluation frame. That storage
 does not make reads of the variable into ordinary constant expressions.
 A variable initializer accepts every supported constant-expression form and

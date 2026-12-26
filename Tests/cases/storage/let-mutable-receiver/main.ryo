@@ -1,0 +1,7 @@
+type Cell struct { value: i32, }
+func Cell.set(self: *Self) { self.value = 2; }
+test { let cell = Cell{value: 1}; cell.set(); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "read-only receiver"

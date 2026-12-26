@@ -65,7 +65,7 @@ declaration is ill-typed. The marker is invalid without an initializer because
 there is no value from which to determine the length. This is direct length
 matching; the compiler does not solve an arithmetic equation backward.
 
-The inferred-length form is limited to array literals and initialized `var`
+The inferred-length form is limited to array literals and initialized `var` or `let`
 declarations. Array types in fields, parameters, results, generic
 arguments, aliases, and other type positions require an explicit length.
 

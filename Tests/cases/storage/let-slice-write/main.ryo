@@ -1,0 +1,5 @@
+test { let values = [2]i32{1, 2}; let view = values[0..2]; view[0] = 3; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "read-only"

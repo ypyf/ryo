@@ -1,0 +1,5 @@
+value := 1;
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "only allowed at local scope"

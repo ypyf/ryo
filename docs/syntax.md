@@ -15,13 +15,13 @@ named_import ::= "import" "{" import_item { "," import_item } [ "," ] "}" "from"
 import_item ::= import_name [ "as" identifier ]
 import_name ::= identifier { "." identifier }
 top_decl   ::= [ "private" ] ( type_decl | function_decl | extern_func_decl | c_export_decl | method_decl )
-             | [ "private" ] ( const_decl | generic_const_decl | var_decl ) ";"
+             | [ "private" ] ( const_decl | generic_const_decl | var_decl | let_decl ) ";"
              | instance_decl | test_decl
 test_decl  ::= "test" [ identifier | string_lit ] block
 ```
 
 `private` may precede a type (including an interface, effect, or error
-declaration), an ordinary or extern function, a method, a module-level `var` or
+declaration), an ordinary or extern function, a method, a module-level `var`, `let`, or
 `const` binding, a structure field, or a member inside an interface, effect, or
 error declaration. Instance declarations inherit visibility from their
 interface and target type and cannot be marked `private`. Enum variants cannot
@@ -116,7 +116,7 @@ Reserved keywords are:
 
 ```text
 import as from private type struct enum interface instance for effect error func if else while break continue switch case test catch
-return var true false nil mut const control resume uses Self extern defer noreturn void unknown is
+return var let true false nil mut const control resume uses Self extern defer noreturn void unknown is
 ```
 
 `export` is a contextual declaration marker, not a reserved lexer keyword.
@@ -154,6 +154,7 @@ implementations, external declarations, exports, and function types.
 
 ```ryo
 var count: usize = 10;
+let initial: usize = count;
 const limit: usize = 100;
 type Item struct { value: u8 }
 func read(value: u8) u8 { return value; }
@@ -163,7 +164,7 @@ type NativePredicate = extern "C" func(u8) bool;
 ```
 
 Generic bounds use the same separator, as in `T: Reader` and `N: usize`.
-Inferred declarations (`var x = value`, `const x = value`, and `x := value`)
+Inferred declarations (`var x = value`, `let x = value`, `const x = value`, and `x := value`)
 have no type annotation. Type constructors, unnamed parameter types, enum
 payload types, and type definitions are not value annotations: `[N]T`,
 `func(T) U`, `Some(T)`, `type ID u64;`, and `type Alias = u64;` retain those
@@ -209,7 +210,7 @@ constructor; it is not a standalone value type or a variable declaration
 modifier. For example, `[N]*const T` is an array of read-only pointers.
 
 `[_]T` is an inferred-length array form, not a distinct array type. It is
-permitted in an array literal and in a `var` declaration with an initializer.
+permitted in an array literal and in a `var` or `let` declaration with an initializer.
 In a type pattern, `[_]T` instead matches a fixed-size array of any length and
 does not capture that length. In both forms, `_` is syntax rather than an
 identifier. Other type positions require an explicit length expression.
@@ -589,6 +590,7 @@ defined in [Generic Constants](generic-constants.md).
 block              ::= "{" { statement } "}"
 statement          ::= local_decl ";"
                      | var_decl ";"
+                     | let_decl ";"
                      | const_decl ";"
                      | assignment ";"
                      | expression ";"
@@ -603,6 +605,7 @@ statement          ::= local_decl ";"
                      | return_stmt ";"
 defer_stmt         ::= "defer" expression ";"
 const_decl         ::= "const" identifier [ ":" type_expr ] "=" expression
+let_decl           ::= "let" identifier [ ":" ( type_expr | interface_composition | inferred_array_type ) ] "=" expression
 local_decl         ::= identifier ":=" expression
 var_decl           ::= "var" identifier ":" ( type_expr | interface_composition ) [ "=" expression ]
                      | "var" identifier "=" expression
@@ -623,6 +626,14 @@ enum_pattern       ::= enum_variant_ref
 enum_variant_ref   ::= named_type "." identifier | identifier
 type_pattern       ::= type_expr
 ```
+
+`name := expression` declares a local mutable variable with an inferred type.
+It is not permitted at module scope. `var` declares a mutable variable with
+an optional type annotation under the existing initialization rules. `let`
+declares an immutable variable and requires an initializer, with an optional
+type annotation. Both `var` and `let` are permitted at module and local scope.
+`const` declares a compile-time constant, including generic constants under
+[Generic Constants](#34-generic-constants).
 
 A standalone block introduces a lexical scope and ends at its closing `}`.
 `defer` requires a call expression after removing grouping parentheses. Name
@@ -654,16 +665,17 @@ compile-time value binding at module level or in a statement block. The initiali
 constant-expression, and typing rules are defined in
 [Constants](constants.md#compile-time-value-bindings).
 
-`var` declarations are permitted at module level and in statement blocks.
-Their position determines whether they declare global or local storage;
+`var` and `let` declarations are permitted at module level and in statement
+blocks. Their position determines whether they declare global or local storage;
 [Global variables](semantic.md#global-variables) defines global storage and
 initialization.
 
-`var name = expression` is the standard inferred variable declaration. Its type
+`var name = expression` is the standard inferred mutable declaration. `let name =
+expression` is the corresponding immutable declaration. Each type
 is inferred from the initializer under the ordinary inference and defaulting
 rules. Inside a statement block, `name := expression` is an alternate spelling
-defined to be equivalent to `var name = expression`; its meaning is the meaning
-of that declaration.
+defined to be equivalent to `var name = expression`; it is only available for
+local mutable variables.
 `var name: Type = expression` declares a variable
 with an explicit type and initializer. In a local declaration, the complete
 annotation may instead constrain the inferred type, as in

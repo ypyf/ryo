@@ -342,7 +342,7 @@ std::optional<ConstantExpression> TypeChecker::generic_constant_contract(const V
                         : local.expression              ? anchor(*local.expression, anchor)
                                                         : std::nullopt;
                     if (contract) {
-                        if (local.kind == VarDecl::Kind::Var)
+                        if (local.kind != VarDecl::Kind::Const)
                             contract = from_type(constant_type(*contract));
                         locals.insert_or_assign(local.name, *contract);
                     }
@@ -709,7 +709,8 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_block(
                     value = ConstantExpression::aggregate_value(id, std::move(elements));
                 }
             }
-            scopes_.back().emplace(local.name, LocalBinding { id, std::nullopt, false, nullptr });
+            scopes_.back().emplace(local.name,
+                LocalBinding { id, std::nullopt, local.kind == VarDecl::Kind::Let, nullptr });
             constant_frames_.back().emplace(
                 local.name, ConstantFrameBinding { std::move(value), id });
             break;

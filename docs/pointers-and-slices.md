@@ -51,10 +51,10 @@ storage observed through a read-only view.
 `items.ptr` has type `*const T` and points to the elements. Reassigning `items`
 replaces the descriptor under ordinary variable rules.
 
-A typed `const` binding is an addressable read-only location. Taking its address
+A `let` variable or typed `const` binding is an addressable read-only location. Taking its address
 produces `*const T`, and repeated address-taking refers to the same object for
 the binding's lifetime. Addressable fields and array elements of a const
-aggregate remain read-only. Untyped `const` bindings have no location because
+aggregate remain read-only. The same applies to a `let` aggregate. Untyped `const` bindings have no location because
 they have no concrete type; they cannot be addressed. Ordinary reads of typed
 constants still use their compile-time values.
 

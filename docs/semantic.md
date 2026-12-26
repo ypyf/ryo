@@ -528,6 +528,23 @@ bindings and targets that are private, absent, or not exported are compile-time
 errors. Complete lookup and import-graph rules
 are specified in [Modules](modules.md#imports).
 
+### Variable declarations
+
+`var` and local `:=` declarations introduce mutable variables. `let` introduces
+an immutable variable with a required initializer. The initializer is evaluated
+once when the declaration executes and follows ordinary type inference and
+conversion rules. An immutable variable retains an ordinary runtime type and
+storage location. Its initializer does not make its name a constant expression.
+Only `const` introduces a compile-time constant binding.
+
+An immutable variable cannot be reassigned, including through compound
+assignment. Its aggregate fields and array elements are read-only locations,
+and taking their addresses produces read-only pointers. Reading a pointer or
+slice value retains its declared pointee or element access capability, so
+`let` does not make referenced storage read-only. Pointer-receiver calls and
+array-to-slice conversions respect these location capabilities. Lexical scope,
+shadowing, lifetime, and capture rules otherwise apply unchanged.
+
 ### Global variables
 
 A `var` declaration at module level declares one mutable storage location for
@@ -535,7 +552,9 @@ that module binding, with program lifetime. Functions, test blocks, qualified
 imports, and named imports refer to the same location. Ordinary type inference,
 assignment, copying, and addressability rules apply. A global participates in
 the module declaration namespace and may be `private`; local bindings shadow it.
-Typed module-level `const` bindings remain compile-time values and also have
+A module-level `let` has the same storage lifetime and runtime initialization
+order, with read-only access after initialization. Typed module-level `const`
+bindings remain compile-time values and also have
 read-only locations when their addresses are taken, with program lifetime.
 Untyped constants have no addressable location; the distinction is specified in
 [Constants](constants.md#compile-time-value-bindings).
@@ -815,12 +834,13 @@ result type depends on the value. The call must provide `foo[7](&x)`. By
 contrast, `func first[N: usize, T](xs: [N]T) T` can infer both parameters from
 an argument of type `[3]i32`, producing `N = 3` and `T = i32`.
 
-A local `var x: I = expr` whose complete annotation resolves to an interface,
-constraint alias, or interface composition requires an initializer. Infer its
-type as for `var x = expr`, then check that the inferred type satisfies every
+A local `var x: I = expr` or `let x: I = expr` whose complete annotation
+resolves to an interface, constraint alias, or interface composition requires
+an initializer. Infer its type as for the corresponding inferred declaration,
+then check that the inferred type satisfies every
 constituent of `I` at the declaration. The variable retains that concrete type
-for member access and subsequent assignments. This rule excludes globals,
-constants, and nested annotations.
+for member access and subsequent reads. A `var` retains its existing assignment
+capability. This rule excludes globals, constants, and nested annotations.
 
 A direct function parameter annotation that resolves to an interface, constraint
 alias, or interface composition introduces a fresh, inferred type parameter with

@@ -164,6 +164,7 @@ struct CharacterValue {
         "defer",
         "const",
         "var",
+        "let",
         "true",
         "false",
         "nil",

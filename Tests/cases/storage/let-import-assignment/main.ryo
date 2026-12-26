@@ -1,0 +1,9 @@
+import "state";
+import { value } from "state";
+
+test { state.value = 2; value += 1; }
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 2
+// STDERR-CONTAINS: "read-only"

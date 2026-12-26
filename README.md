@@ -50,7 +50,7 @@ instance fmt.Display for Point {
 }
 
 func main() {
-    values := [_]Point {
+    let values = [_]Point {
         Point{x: 1, y: 2},
         Point{x: 3, y: 4},
         Point{x: 5, y: 6},

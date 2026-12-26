@@ -119,6 +119,7 @@ const count = 100;
 var narrow: u8 = count;
 var wide: i64 = count;
 var inferred = count;       // i32
+let fixed = count;          // i32, runtime and immutable
 const next = count + 1;      // untyped integer constant
 const large = 2147483648;    // no defaulting at the binding
 ```
@@ -536,11 +537,13 @@ does not search for a wider format when the value overflows `f64`.
 var a = "aaa"; // no target type supplied; defaults to [3]u8
 ```
 
-Defaulting applies to inferred local and module-level `var` declarations and
+Defaulting applies to inferred local and module-level `var` and `let` declarations and
 otherwise unconstrained generic call arguments. With `func identity[T](value: T) T`, `identity(10)`
 infers `T = i32`, `identity(0.5)` infers `T = f64`, `identity(true)` infers `T = bool`, and `identity("hello")`
 infers `T = [5]u8`. A function call produces its declared typed result,
-not an untyped constant. `var x = expression` and `x := expression` use the same rules.
+not an untyped constant. `var x = expression`, `let x = expression`, and `x := expression` use the same
+inference and defaulting rules. The first and third forms are mutable, while
+`let` is immutable.
 
 A parameter `value: [N]u8` can infer `N` from an untyped string argument,
 including zero-length and multibyte strings. A parameter `value: []const u8`

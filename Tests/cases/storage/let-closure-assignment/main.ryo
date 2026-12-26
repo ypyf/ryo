@@ -1,0 +1,5 @@
+test { let value = 1; let change = () -> { value += 1; }; change(); }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "read-only"

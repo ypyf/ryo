@@ -1,0 +1,6 @@
+let value = 1;
+test { value = 2; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "read-only"

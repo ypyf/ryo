@@ -86,6 +86,8 @@ public:
         for (const auto &capture : function_.captures) {
             const auto slot
                 = make_slot(LocationRootKind::Parameter, capture.declaration, capture.type);
+            if (const auto *source = declaration(capture.declaration))
+                mir_.slots[slot].read_only = source->read_only;
             slots_by_declaration_.emplace(capture.declaration, slot);
             mir_.captures.push_back(slot);
         }
@@ -1924,15 +1926,15 @@ private:
             current_file_ = file;
             for (const auto &top : files_[file].declarations) {
                 if (const auto *global = std::get_if<VarDecl>(&top.value); global
-                    && (global->kind == VarDecl::Kind::Var
+                    && (global->kind != VarDecl::Kind::Const
                         || facts_->constant_binding_types.contains(global))) {
                     const auto &binding = *global;
-                    const auto type = register_type(global->kind == VarDecl::Kind::Var
+                    const auto type = register_type(global->kind != VarDecl::Kind::Const
                             ? facts_->global_types.at(global)
                             : facts_->constant_binding_types.at(global));
                     global_declarations_.emplace(global,
                         add_declaration(HIRDeclarationKind::Global, binding.name, type,
-                            std::nullopt, binding.span, global->kind == VarDecl::Kind::Const));
+                            std::nullopt, binding.span, global->kind != VarDecl::Kind::Var));
                 } else if (const auto *type = std::get_if<TypeDecl>(&top.value)) {
                     HIRType declared_type;
                     declared_type.kind = HIRType::Kind::Named;
@@ -2422,7 +2424,8 @@ private:
                     ? register_type(facts_->checked_type_expressions.at(&*variable->declared_type))
                     : program_.expressions[*typed.expression].type;
                 const auto declaration = add_declaration(HIRDeclarationKind::Local, variable->name,
-                    type, current_function_declaration_, source->span, materialized_const);
+                    type, current_function_declaration_, source->span,
+                    variable->kind != VarDecl::Kind::Var);
                 scopes_.back().insert_or_assign(variable->name, declaration);
                 typed.binding = HIRParameter { declaration, variable->name, type,
                     { current_file_, source->span.begin_offset, source->span.end_offset } };

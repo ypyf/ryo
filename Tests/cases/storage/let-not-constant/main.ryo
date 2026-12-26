@@ -1,0 +1,5 @@
+test { let value = 1; const copy = value; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "constant"

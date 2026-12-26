@@ -1,0 +1,7 @@
+const invalid(N: usize): usize = { let value = N; value += 1; return value; };
+const result = invalid(1);
+test {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "mutable local variable"

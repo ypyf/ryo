@@ -1863,7 +1863,7 @@ bool TypeChecker::match_type_pattern(const TypeExpr &pattern, const HIRType &can
                     if (expression.kind == Expr::Kind::Name)
                         if (const auto *local = local_binding(expression.value);
                             local && !local->constant) {
-                            report(file, "a mutable local cannot determine a type pattern",
+                            report(file, "a runtime local cannot determine a type pattern",
                                 expression.span);
                             return false;
                         }
@@ -1905,7 +1905,7 @@ bool TypeChecker::match_type_pattern(const TypeExpr &pattern, const HIRType &can
                     if (const auto *local = local_binding(length.value);
                         local && !local->constant) {
                         report(
-                            file, "a mutable local cannot determine a type pattern", length.span);
+                            file, "a runtime local cannot determine a type pattern", length.span);
                         return false;
                     }
                 const auto saved_execution = std::exchange(executing_constant_, false);
@@ -5090,7 +5090,7 @@ const TypeChecker::VarRef *TypeChecker::lookup_variable(
 const TypeChecker::VarRef *TypeChecker::lookup_global(const Expr &expression) const
 {
     const auto *variable = lookup_variable(expression, current_file_);
-    return variable && variable->declaration->kind == VarDecl::Kind::Var ? variable : nullptr;
+    return variable && variable->declaration->kind != VarDecl::Kind::Const ? variable : nullptr;
 }
 
 std::optional<HIRType> TypeChecker::check_global(const VarRef &global)
@@ -5161,7 +5161,7 @@ void TypeChecker::check_globals()
             if (module_key(file) == module)
                 for (const auto &top : files_[file].declarations)
                     if (const auto *global = std::get_if<VarDecl>(&top.value);
-                        global && global->kind == VarDecl::Kind::Var)
+                        global && global->kind != VarDecl::Kind::Const)
                         check_global(VarRef { global, file });
     };
     for (const auto module : file_modules_)
@@ -5430,7 +5430,7 @@ void TypeChecker::check_statement(const Stmt &statement)
             const auto checkpoint = diagnostics_.checkpoint();
             const auto type = check_variable(declaration);
             if (type && !diagnostics_.changed_since(checkpoint))
-                add_local(declaration.name, *type);
+                add_local(declaration.name, *type, declaration.kind == VarDecl::Kind::Let);
             else
                 add_poisoned_local(declaration.name);
         }
@@ -5444,7 +5444,7 @@ void TypeChecker::check_statement(const Stmt &statement)
             if (type) {
                 const auto &target = *statement.expression;
                 if (target.kind == Expr::Kind::Name && is_local_name(target.value)
-                    && local_binding(target.value)->read_only) {
+                    && local_binding(target.value)->constant) {
                     report(current_file_, DiagnosticCode::AssignmentTargetDeclaredConst,
                         target.span, { target.value });
                 } else if (const auto *constant = lookup_constant_binding(target)) {
@@ -5468,7 +5468,7 @@ void TypeChecker::check_statement(const Stmt &statement)
         if (left) {
             const auto &target = *statement.expression;
             if (target.kind == Expr::Kind::Name && is_local_name(target.value)
-                && local_binding(target.value)->read_only) {
+                && local_binding(target.value)->constant) {
                 report(current_file_, DiagnosticCode::AssignmentTargetDeclaredConst, target.span,
                     { target.value });
             } else if (const auto *constant = lookup_constant_binding(target)) {
@@ -5752,10 +5752,11 @@ void TypeChecker::check_statement(const Stmt &statement)
     return true;
 }
 
-void TypeChecker::add_local(const std::string &name, const HIRType &type)
+void TypeChecker::add_local(const std::string &name, const HIRType &type, bool read_only)
 {
     if (!scopes_.back()
-            .emplace(name, LocalBinding { type_table_.intern(type), std::nullopt, false, nullptr })
+            .emplace(
+                name, LocalBinding { type_table_.intern(type), std::nullopt, read_only, nullptr })
             .second) {
         report(current_file_, "duplicate local name `" + name + "`");
     }
@@ -6130,9 +6131,7 @@ public:
                                 ? std::nullopt
                                 : std::optional { solution.resolve(found->second) };
                         },
-                        [&](const Expr &value) {
-                            return checker_.constant_location_root(value) != nullptr;
-                        });
+                        [&](const Expr &value) { return checker_.is_read_only_binding(value); });
                     if (!access)
                         continue;
                     read_only = *access;
@@ -6214,9 +6213,7 @@ public:
                                 ? std::nullopt
                                 : std::optional { solution.resolve(found->second) };
                         },
-                        [&](const Expr &value) {
-                            return checker_.constant_location_root(value) != nullptr;
-                        });
+                        [&](const Expr &value) { return checker_.is_read_only_binding(value); });
                     if (!read_only)
                         continue;
                     solver_.equate(nodes_.at(node), pointer(solution.resolve(child), *read_only),
@@ -9134,6 +9131,16 @@ bool TypeChecker::is_local_name(const std::string &name) const
         == HIRValueCategory::Location;
 }
 
+bool TypeChecker::is_read_only_binding(const Expr &expression) const
+{
+    if (expression.kind == Expr::Kind::Name)
+        if (const auto *local = local_binding(expression.value))
+            return local->read_only;
+    if (const auto *global = lookup_global(expression))
+        return global->declaration->kind == VarDecl::Kind::Let;
+    return constant_location_root(expression) != nullptr;
+}
+
 bool TypeChecker::is_read_only(const Expr &expression) const
 {
     return read_only_location(
@@ -9143,7 +9150,7 @@ bool TypeChecker::is_read_only(const Expr &expression) const
             return found == facts_.expression_types.end() ? std::nullopt
                                                           : std::optional { found->second };
         },
-        [&](const Expr &node) { return constant_location_root(node) != nullptr; })
+        [&](const Expr &node) { return is_read_only_binding(node); })
         .value_or(false);
 }
 

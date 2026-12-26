@@ -1,0 +1,5 @@
+test { let value: i32; }
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "let declaration requires an initializer"

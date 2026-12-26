@@ -226,7 +226,7 @@ struct SwitchCase {
 };
 
 struct VarDecl {
-    enum class Kind { Var, Const } kind = Kind::Var;
+    enum class Kind { Var, Let, Const } kind = Kind::Var;
     bool is_private = false;
     std::string name;
     std::optional<ConstraintExpr> declared_type;
