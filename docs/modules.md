@@ -527,3 +527,15 @@ tool. `pkg_config` and `link` are not supported fields. Use command-line linker
 options or explicit project arrays instead. There is no automatic discovery,
 version resolution, or package download. See
 [C Interoperability](c-interop.md#declarations-and-linking).
+
+## Conditional and virtual modules
+
+Module-level `compile_if` branches contribute imports and declarations only
+when selected. The compiler evaluates their conditions with the semantic
+constant evaluator before loading newly selected imports. Inactive imports
+have no filesystem requirements and introduce no module dependency edges.
+
+`std/sys` is a reserved virtual standard module supplied by the compiler.
+`std/target` is a physical standard module containing target identifier enums.
+Their interfaces are specified in
+[Conditional Compilation](conditional-compilation.md).

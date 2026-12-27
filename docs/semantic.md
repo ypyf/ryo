@@ -113,6 +113,39 @@ dependence when the generic declaration is specialized. Calls inside a query
 are checked for type correctness, but their runtime effects are not required
 because the operand is unevaluated.
 
+## Conditional compilation
+
+`compile_if` selects a branch using a compile-time `bool` constant. Conditions
+may use ordinary constants, generic constants, and compilation environment
+constants. Runtime parameters and runtime variable reads are invalid, including
+mutable execution-frame variables inside a generic constant body. Generic value
+parameter types retain their existing restrictions.
+
+Conditions are considered in source order until one is true. The corresponding
+branch is selected, or the final `else` branch when all conditions are false.
+With no matching branch and no `else`, the construct contributes nothing.
+Conditions after a selected branch are unevaluated. All branches must parse,
+and only selected branch contents participate in name resolution, type checking,
+constraint generation, effect inference, and lowering.
+
+At module scope, selected imports and declarations belong to the enclosing
+source file and module under the ordinary import and visibility rules. Selected
+imports alone cause module loading. Nested conditional declarations follow the
+same rules. Constants used by a condition must become available independently
+of that condition's own selection. An unresolved or cyclic selection dependency
+is a compilation error.
+
+At local scope, each selected branch introduces a lexical block scope. Selected
+`return`, `break`, and `continue` statements participate in the enclosing
+function and loop control flow. No runtime condition or unselected operation is
+emitted. A condition dependent on function generic arguments is selected during
+frontend specialization. Its selected body is checked with the instance's
+bindings. Generic callers that forward these arguments are specialized through
+the same mechanism.
+
+The syntax is defined in [Syntax](syntax.md). Compilation environment values are
+specified in [Conditional Compilation](conditional-compilation.md).
+
 ## Compile-time type predicates
 
 `A is B` produces a typed `bool` constant by testing type identity or matching

@@ -1,0 +1,58 @@
+// Standard target identifiers. Compilation environment values are provided by std/sys.
+
+type Arch enum {
+    X86,
+    X86_64,
+    Arm,
+    Arm64,
+    Riscv32,
+    Riscv64,
+    Wasm32,
+    Wasm64,
+    Unknown,
+}
+
+type Os enum {
+    Windows,
+    Linux,
+    Macos,
+    Ios,
+    Android,
+    Freebsd,
+    Openbsd,
+    Netbsd,
+    Wasi,
+    Unknown,
+}
+
+type Abi enum {
+    Gnu,
+    Musl,
+    Msvc,
+    Mingw,
+    Itanium,
+    Darwin,
+    Eabi,
+    Eabihf,
+    Gnueabi,
+    Gnueabihf,
+    Android,
+    Wasi,
+    None,
+    Unknown,
+}
+
+type Vendor enum {
+    Apple,
+    Pc,
+    Ibm,
+    Nvidia,
+    Amd,
+    Intel,
+    Qualcomm,
+    Samsung,
+    Mediatek,
+    Broadcom,
+    Sifive,
+    Unknown,
+}

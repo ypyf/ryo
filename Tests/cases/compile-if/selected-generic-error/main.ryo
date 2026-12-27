@@ -1,0 +1,8 @@
+func invalid[B: bool]() {
+    compile_if B { missing(); }
+}
+func main() { invalid[true](); }
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "missing"

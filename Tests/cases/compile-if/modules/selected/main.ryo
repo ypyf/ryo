@@ -1,0 +1,2 @@
+compile_if true { const enabled = true; }
+compile_if enabled { func value() i32 { return 29; } }

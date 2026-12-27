@@ -1,0 +1,6 @@
+func invalid[N: usize]() { compile_if N {} }
+func main() {}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "type bool"

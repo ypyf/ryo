@@ -1,0 +1,40 @@
+import "std/sys";
+import "std/testing";
+
+compile_if sys.target.os == "linux" {
+    const selected_value: i32 = 11;
+    compile_if false { import "linux-unselected-check"; }
+} else if sys.target.os == "windows" {
+    const selected_value: i32 = 22;
+    compile_if false { import "windows-unselected-check"; }
+} else if sys.target.os == "macos" && sys.target.arch == "arm64" {
+    const selected_value: i32 = 33;
+    compile_if false { import "macos-unselected-check"; }
+} else {
+    const selected_value: i32 = 44;
+    compile_if false { import "fallback-unselected-check"; }
+}
+
+func selected() i32 { return selected_value; }
+func main() { selected(); }
+
+test "explicit target branch is selected" {
+    compile_if sys.target.os == "linux" {
+        testing.expect(selected() == 11);
+    } else if sys.target.os == "windows" {
+        testing.expect(selected() == 22);
+    } else if sys.target.os == "macos" && sys.target.arch == "arm64" {
+        testing.expect(selected() == 33);
+    } else {
+        testing.expect(selected() == 44);
+    }
+}
+
+// RUN: compile --emit=llvm-ir --opt-level=0 --target=x86_64-unknown-linux-gnu
+// ARTIFACT-CONTAINS: "ret i32 11"
+// RUN: compile --emit=llvm-ir --opt-level=0 --target=x86_64-pc-windows-msvc
+// ARTIFACT-CONTAINS: "ret i32 22"
+// RUN: compile --emit=llvm-ir --opt-level=0 --target=aarch64-apple-macosx
+// ARTIFACT-CONTAINS: "ret i32 33"
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3

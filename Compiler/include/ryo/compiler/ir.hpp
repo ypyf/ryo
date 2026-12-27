@@ -11,6 +11,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -757,6 +758,8 @@ struct CheckedExpressions {
     std::unordered_map<const VarDecl *, ConstantExpression> constant_binding_values;
     std::unordered_map<const Expr *, ScalarOperator> scalar_operators;
     std::unordered_map<const Stmt *, ScalarOperator> assignment_operators;
+    std::unordered_map<const Stmt *, bool> compile_if_selections;
+    std::unordered_set<const FuncDecl *> deferred_functions;
     std::unordered_map<const Expr *, TypeId> expression_types;
     std::unordered_map<const std::vector<StmtPtr> *, TypeId> block_types;
     std::unordered_map<const Expr *, std::optional<ConstantExpression>> constant_expressions;
@@ -823,6 +826,7 @@ struct CheckedFunctionInstance {
     std::size_t file = 0;
     std::size_t arity = 0;
     GenericBindings bindings;
+    std::vector<GenericArgument> specialization_arguments;
     VariadicEffects variadic_effects;
     std::vector<GenericParameter> parameters;
     CheckedExpressions body;

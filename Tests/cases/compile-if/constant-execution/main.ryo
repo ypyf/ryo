@@ -1,0 +1,14 @@
+import "std/testing";
+const choose(flag: bool): i32 = {
+    compile_if flag { return 53; } else { return 59; }
+};
+compile_if choose(true) == 53 && choose(false) == 59 {
+    const selected: i32 = 61;
+} else { const rejected = missing; }
+
+test "generic constant execution uses conditional compilation" {
+    testing.expect(selected == 61);
+}
+
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3

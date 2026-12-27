@@ -1,0 +1,55 @@
+import "std/sys" as environment;
+import { target as platform } from "std/sys";
+import { Arch, Os, Abi, Vendor } from "std/target";
+import "std/testing";
+
+const matches(N: usize, value: [N]u8): bool = value == "windows";
+
+compile_if false {
+    import "unavailable";
+    const invalid = missing_name;
+    func selected_value() i32 { return 0; }
+} else if matches("linux!!") {
+    import "also-unavailable";
+} else if platform.pointer_width == 64 && environment.target.endianness == "little" {
+    import "selected" as dependency;
+    func selected_value() i32 { return dependency.value(); }
+    compile_if choice {
+        type Chosen struct { value: i32, }
+        const chosen: i32 = 17;
+    } else {
+        const wrong = missing_name;
+    }
+    test "selected branch contributes tests and declarations" {
+        testing.expect(chosen == 17);
+    }
+} else {
+    const rejected = missing_name;
+}
+
+func read(value: Chosen) i32 { return value.value; }
+
+compile_if true {
+    type Read interface { read(self) i32; }
+    type Item struct {}
+    instance Read for Item {
+        func read(self: Self) i32 { return 23; }
+    }
+}
+
+test "conditional imports declarations instances and enums" {
+    testing.expect(selected_value() == 29);
+    testing.expect(read(Chosen{value: 31}) == 31);
+    testing.expect(Item{}.read() == 23);
+    let architecture: Arch = Arch.Arm64;
+    let operating_system: Os = Os.Linux;
+    let abi: Abi = Abi.Gnu;
+    let vendor: Vendor = Vendor.Unknown;
+    switch architecture { case Arch.Arm64: {} case _: { testing.expect(false); } }
+    switch operating_system { case Os.Linux: {} case _: { testing.expect(false); } }
+    switch abi { case Abi.Gnu: {} case _: { testing.expect(false); } }
+    switch vendor { case Vendor.Unknown: {} case _: { testing.expect(false); } }
+}
+
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3

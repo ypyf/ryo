@@ -1,0 +1,5 @@
+compile_if sys.target.os == "linux" { func main() {} }
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "sys"

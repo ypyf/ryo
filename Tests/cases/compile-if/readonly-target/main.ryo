@@ -1,0 +1,5 @@
+import "std/sys";
+func main() { sys.target.pointer_width = 32; }
+
+// RUN: compile
+// EXIT: 1

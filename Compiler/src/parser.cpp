@@ -233,69 +233,139 @@ private:
     {
         SourceFile source;
         while (at("import")) {
-            const auto start = current();
-            consume("import");
-            ImportDecl import;
-            import.span = span_from(start);
-            if (consume("{")) {
-                import.kind = ImportDecl::Kind::Symbols;
-                if (at("}")) {
-                    report("expected imported name");
-                    return std::nullopt;
-                }
-                while (true) {
-                    const auto item_start = current();
-                    auto first = take_name(true);
-                    if (!first.has_value())
-                        return std::nullopt;
-                    ImportItem item { { std::move(*first) }, std::nullopt, span_from(item_start) };
-                    while (consume(".")) {
-                        auto member = take_name(true);
-                        if (!member.has_value())
-                            return std::nullopt;
-                        item.path.push_back(std::move(*member));
-                    }
-                    if (consume("as")) {
-                        auto alias = take_name(true);
-                        if (!alias.has_value())
-                            return std::nullopt;
-                        item.alias = std::move(*alias);
-                    }
-                    import.items.push_back(std::move(item));
-                    if (!consume(","))
-                        break;
-                    if (at("}"))
-                        break;
-                }
-                if (!expect("}"))
-                    return std::nullopt;
-                if (!expect("from"))
-                    return std::nullopt;
-            }
-            if (!at(TokenKind::String)) {
-                report("expected import path string");
+            auto import = parse_import_decl();
+            if (!import)
                 return std::nullopt;
-            }
-            auto path = current().decoded_string;
-            ++position_;
-            import.path = std::move(path);
-            if (import.kind == ImportDecl::Kind::Module && consume("as")) {
-                auto alias = take_name(true);
-                if (!alias.has_value())
-                    return std::nullopt;
-                import.module_alias = std::move(*alias);
-            }
-            if (!expect(";"))
-                return std::nullopt;
-            source.imports.push_back(std::move(import));
+            source.imports.push_back(std::move(*import));
         }
 
         while (!at_end()) {
+            if (at("compile_if")) {
+                auto conditional = parse_compile_if_decl();
+                if (!conditional)
+                    return std::nullopt;
+                source.compile_ifs.push_back(std::move(*conditional));
+                continue;
+            }
             if (!parse_top_decl(source)) {
                 return std::nullopt;
             }
         }
         return source;
+    }
+
+    std::optional<ImportDecl> parse_import_decl()
+    {
+        const auto start = current();
+        consume("import");
+        ImportDecl import;
+        import.span = span_from(start);
+        if (consume("{")) {
+            import.kind = ImportDecl::Kind::Symbols;
+            if (at("}")) {
+                report("expected imported name");
+                return std::nullopt;
+            }
+            while (true) {
+                const auto item_start = current();
+                auto first = take_name(true);
+                if (!first)
+                    return std::nullopt;
+                ImportItem item { { std::move(*first) }, std::nullopt, span_from(item_start) };
+                while (consume(".")) {
+                    auto member = take_name(true);
+                    if (!member)
+                        return std::nullopt;
+                    item.path.push_back(std::move(*member));
+                }
+                if (consume("as")) {
+                    auto alias = take_name(true);
+                    if (!alias)
+                        return std::nullopt;
+                    item.alias = std::move(*alias);
+                }
+                import.items.push_back(std::move(item));
+                if (!consume(","))
+                    break;
+                if (at("}"))
+                    break;
+            }
+            if (!expect("}") || !expect("from"))
+                return std::nullopt;
+        }
+        if (!at(TokenKind::String)) {
+            report("expected import path string");
+            return std::nullopt;
+        }
+        import.path = current().decoded_string;
+        ++position_;
+        if (import.kind == ImportDecl::Kind::Module && consume("as")) {
+            auto alias = take_name(true);
+            if (!alias)
+                return std::nullopt;
+            import.module_alias = std::move(*alias);
+        }
+        if (!expect(";"))
+            return std::nullopt;
+        import.span = span_from(start);
+        return import;
+    }
+
+    std::optional<CompileIfDecl> parse_compile_if_decl()
+    {
+        const auto start = current();
+        consume("compile_if");
+        CompileIfDecl conditional;
+        const auto parse_body = [&]() -> std::optional<CompileIfDecl::Branch> {
+            if (!expect("{"))
+                return std::nullopt;
+            SourceFile fragment;
+            while (!at("}") && !at_end()) {
+                if (at("import")) {
+                    auto import = parse_import_decl();
+                    if (!import)
+                        return std::nullopt;
+                    fragment.imports.push_back(std::move(*import));
+                } else if (at("compile_if")) {
+                    auto nested = parse_compile_if_decl();
+                    if (!nested)
+                        return std::nullopt;
+                    fragment.compile_ifs.push_back(std::move(*nested));
+                } else if (!parse_top_decl(fragment)) {
+                    return std::nullopt;
+                }
+            }
+            if (!expect("}"))
+                return std::nullopt;
+            CompileIfDecl::Branch branch;
+            branch.imports = std::move(fragment.imports);
+            branch.declarations = std::move(fragment.declarations);
+            branch.tests = std::move(fragment.tests);
+            branch.instances = std::move(fragment.instances);
+            branch.compile_ifs = std::move(fragment.compile_ifs);
+            return branch;
+        };
+        while (true) {
+            auto condition = parse_condition_expression();
+            if (!condition)
+                return std::nullopt;
+            auto branch = parse_body();
+            if (!branch)
+                return std::nullopt;
+            branch->condition = std::move(condition);
+            conditional.branches.push_back(std::move(*branch));
+            if (!consume("else"))
+                break;
+            if (consume("if"))
+                continue;
+            auto fallback = parse_body();
+            if (!fallback)
+                return std::nullopt;
+            conditional.fallback = std::move(*fallback);
+            break;
+        }
+        conditional.span = span_from(start);
+        return conditional;
     }
 
     bool parse_top_decl(SourceFile &source)
@@ -1441,6 +1511,8 @@ private:
 
     std::optional<StmtPtr> parse_statement()
     {
+        if (at("compile_if"))
+            return parse_if_statement(true);
         if (at("...")) {
             const auto start = current();
             consume("...");
@@ -1618,14 +1690,14 @@ private:
         return lookahead(1).lexeme == lexeme;
     }
 
-    std::optional<StmtPtr> parse_if_statement()
+    std::optional<StmtPtr> parse_if_statement(bool compile_time = false)
     {
         const auto start = current();
-        expect("if");
+        expect(compile_time && at("compile_if") ? "compile_if" : "if");
         auto statement = std::make_shared<Stmt>();
-        statement->kind = Stmt::Kind::If;
+        statement->kind = compile_time ? Stmt::Kind::CompileIf : Stmt::Kind::If;
         statement->expression = parse_condition_expression();
-        const bool has_pattern = consume("case");
+        const bool has_pattern = !compile_time && consume("case");
         if (has_pattern) {
             statement->pattern = parse_enum_pattern();
         }
@@ -1636,7 +1708,7 @@ private:
         statement->body = std::move(*body);
         if (consume("else")) {
             if (at("if")) {
-                auto nested = parse_if_statement();
+                auto nested = parse_if_statement(compile_time);
                 if (!nested.has_value()) {
                     return std::nullopt;
                 }

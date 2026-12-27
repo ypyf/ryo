@@ -450,6 +450,7 @@ HIRTypeTable TypeChecker::checked_types(SourceBindings &symbols)
         ids(dispatch.parameter_types);
     }
     for (auto &instance : function_instances_) {
+        arguments(instance.specialization_arguments);
         ids(instance.bindings.types | values);
         for (auto &v : instance.bindings.constants | values)
             v = constant(v);
@@ -469,6 +470,74 @@ HIRTypeTable TypeChecker::checked_types(SourceBindings &symbols)
     if (import.imported_inference())
         report(0, "type cannot be inferred");
     return checked;
+}
+
+CompileConditionResult TypeChecker::select_compile_conditions(
+    const std::vector<std::pair<std::size_t, const CompileIfDecl *>> &conditions)
+{
+    type_table_.constant_application
+        = [this](HIRTypeTable &, const ConstantExpression &application) {
+              return specialize_constant_application(application);
+          };
+    collect_declarations();
+    validate_imports();
+    bind_type_syntax();
+    // The declaration view may still refer to declarations in pending branches.
+    // Keep diagnostics from the provisional declaration view. The loader retries
+    // unresolved conditions as selected branches add declarations and imports.
+    // It publishes failures only when selection can no longer make progress.
+    CompileConditionResult result;
+    result.diagnostics = diagnostics_.take();
+    for (const auto &[file, conditional] : conditions) {
+        current_file_ = file;
+        std::optional<std::size_t> selected = conditional->branches.size();
+        for (std::size_t branch = 0; branch < conditional->branches.size(); ++branch) {
+            const auto condition
+                = check_compile_condition(*conditional->branches[branch].condition);
+            if (!condition) {
+                selected.reset();
+                break;
+            }
+            if (*condition) {
+                selected = branch;
+                break;
+            }
+        }
+        result.selections.push_back(selected);
+    }
+    auto diagnostics = diagnostics_.take();
+    result.diagnostics.insert(result.diagnostics.end(),
+        std::make_move_iterator(diagnostics.begin()), std::make_move_iterator(diagnostics.end()));
+    return result;
+}
+
+std::optional<bool> TypeChecker::check_compile_condition(const Expr &expression)
+{
+    const auto count = diagnostics_.size();
+    auto value = check_const_binding(expression, std::nullopt, current_file_, current_parameters());
+    if (value)
+        *value = TypeSubstitution(type_table_, effect_arguments_).constant(*value);
+    if (diagnostics_.size() != count)
+        return std::nullopt;
+    if (value && constant_primitive(constant_type(*value)) != bool_type_) {
+        report(current_file_, "compile_if condition must have type bool", expression.span);
+        return std::nullopt;
+    }
+    if (value && value->dependent() && current_function_ && !active_generic_parameters_.empty()) {
+        conditional_functions_.insert(current_function_);
+        facts_.deferred_functions.insert(current_function_);
+        return std::nullopt;
+    }
+    if (value) {
+        const auto scalar = evaluate(*value);
+        if (scalar && std::holds_alternative<bool>(*scalar)
+            && constant_primitive(constant_type(*value)) == bool_type_)
+            return std::get<bool>(*scalar);
+    }
+    if (diagnostics_.size() == count)
+        report(current_file_, "compile_if condition must be a compile-time boolean constant",
+            expression.span);
+    return std::nullopt;
 }
 
 TypeCheckResult TypeChecker::check(bool check_unsafe)
@@ -552,7 +621,7 @@ TypeCheckResult TypeChecker::check(bool check_unsafe)
             else {
                 constant_values_.insert_or_assign(binding.declaration, std::move(value));
                 const auto &checked = *constant_values_.at(binding.declaration);
-                if (checked.is_typed()) {
+                if (checked.is_typed() && !files_[binding.file_index].is_virtual) {
                     facts_.constant_binding_types.insert_or_assign(
                         binding.declaration, type_table_.intern(constant_type(checked)));
                     facts_.constant_binding_values.insert_or_assign(binding.declaration, checked);
@@ -4683,6 +4752,7 @@ void TypeChecker::validate_function_bodies()
         solved_call_arguments_.clear();
         solved_method_arguments_.clear();
 
+        const auto conditional_count = conditional_functions_.size();
         const auto instance_count = function_instances_.size();
         std::vector<InferredEffectBounds> previous_instance_effects;
         std::vector<VariadicEffects> previous_variadic_effects;
@@ -4733,7 +4803,8 @@ void TypeChecker::validate_function_bodies()
                            .body.inferred_function_effect_bounds[function_instances_[i].function];
         const bool stable_variadic_effects = direct_variadic_effects_ == previous_variadic_rows;
         inferred_variadic_effects_ = direct_variadic_effects_;
-        if (next_effects == previous_effects && stable_instances && stable_variadic_effects) {
+        if (next_effects == previous_effects && stable_instances && stable_variadic_effects
+            && conditional_count == conditional_functions_.size()) {
             inferred_effects_ = std::move(next_effects);
             break;
         }
@@ -4754,6 +4825,7 @@ void TypeChecker::validate_function_bodies()
                 }
         }
     }
+    facts_.deferred_functions = conditional_functions_;
     signature_facts_ = nullptr;
 }
 
@@ -4768,10 +4840,12 @@ HIRType TypeChecker::signature_type(const ConstraintExpr &syntax) const
     return type_table_.records[facts.checked_type_expressions.at(&syntax)];
 }
 
-std::size_t TypeChecker::function_instance(const FuncDecl &function, std::size_t arity)
+std::size_t TypeChecker::function_instance(
+    const FuncDecl &function, std::size_t arity, const std::vector<GenericArgument> &arguments)
 {
     for (std::size_t i = 0; i < function_instances_.size(); ++i)
-        if (function_instances_[i].function == &function && function_instances_[i].arity == arity)
+        if (function_instances_[i].function == &function && function_instances_[i].arity == arity
+            && function_instances_[i].specialization_arguments == arguments)
             return i;
     if (function_instances_.size() >= limits::maximum_generic_instances) {
         report(current_file_,
@@ -4784,9 +4858,16 @@ std::size_t TypeChecker::function_instance(const FuncDecl &function, std::size_t
     instance.function = &function;
     instance.file = function_sources_.at(symbols_.functions.at(&function)).file_index;
     instance.arity = arity;
+    instance.specialization_arguments = arguments;
     const auto &ids = symbols_.parameters.at(&function);
     instance.parameters.reserve(ids.size() + arity);
+    if (!arguments.empty()) {
+        for (std::size_t index = 0; index < ids.size(); ++index)
+            instance.bindings.bind(ids[index], arguments[index]);
+    }
     for (const auto id : ids) {
+        if (!arguments.empty())
+            continue;
         const auto parameter = symbols_.generic_parameters.at(id);
         if (!parameter.variadic) {
             instance.parameters.push_back(parameter);
@@ -5223,6 +5304,7 @@ void TypeChecker::check_globals()
 
 void TypeChecker::check_function(const FuncDecl &function, std::size_t file_index)
 {
+    const auto initial_diagnostics = diagnostics_.size();
     current_file_ = file_index;
     selector_resolutions_.clear();
     current_function_ = &function;
@@ -5244,7 +5326,9 @@ void TypeChecker::check_function(const FuncDecl &function, std::size_t file_inde
     check_handler_dispatches();
     handler_checks_.clear();
     const auto result_type = resolve_alias(function_result_type(function));
-    if (!is_unit_type(result_type) && block_can_fall_through(function.body, facts_)) {
+    if (diagnostics_.size() == initial_diagnostics && !is_unit_type(result_type)
+        && !(conditional_functions_.contains(&function) && !active_generic_parameters_.empty())
+        && block_can_fall_through(function.body, facts_)) {
         report(current_file_,
             function.return_type.has_value() && function.return_type->kind == TypeExpr::Kind::Never
                 ? "noreturn function may complete normally"
@@ -5570,6 +5654,14 @@ void TypeChecker::check_statement(const Stmt &statement)
     case Stmt::Kind::Expression:
         infer_expression(*statement.expression);
         break;
+    case Stmt::Kind::CompileIf: {
+        const auto condition = check_compile_condition(*statement.expression);
+        if (condition) {
+            facts_.compile_if_selections[&statement] = *condition;
+            check_block(*condition ? statement.body : statement.else_body, true);
+        }
+        break;
+    }
     case Stmt::Kind::If:
         if (statement.pattern.has_value()) {
             check_if_case(statement);
@@ -5684,6 +5776,12 @@ void TypeChecker::check_statement(const Stmt &statement)
     case Stmt::Kind::Break:
     case Stmt::Kind::Continue:
         return false;
+    case Stmt::Kind::CompileIf: {
+        const auto selected = facts.compile_if_selections.find(&statement);
+        return selected == facts.compile_if_selections.end()
+            || block_can_fall_through(
+                selected->second ? statement.body : statement.else_body, facts);
+    }
     case Stmt::Kind::If:
         return statement.else_body.empty() || block_can_fall_through(statement.body, facts)
             || block_can_fall_through(statement.else_body, facts);
@@ -5757,6 +5855,14 @@ void TypeChecker::check_statement(const Stmt &statement)
                     return true;
                 if (node->kind == Stmt::Kind::While
                     || node->kind == Stmt::Kind::CompileTimeExpansion) {
+                    falls_through = statement_can_fall_through(*node, checked);
+                    continue;
+                }
+                if (node->kind == Stmt::Kind::CompileIf) {
+                    if (const auto selection = checked.compile_if_selections.find(node.get());
+                        selection != checked.compile_if_selections.end()
+                        && self(selection->second ? node->body : node->else_body, checked, self))
+                        return true;
                     falls_through = statement_can_fall_through(*node, checked);
                     continue;
                 }
@@ -8108,6 +8214,8 @@ std::optional<HIRType> TypeChecker::check_expression(
         } else {
             check_block(expression.body, false);
             if (!is_unit_type(type_table_.records[result_type])
+                && !(facts_.deferred_functions.contains(current_function_)
+                    && !active_generic_parameters_.empty())
                 && block_can_fall_through(expression.body, facts_))
                 report(current_file_, "function literal must return a value", expression.span);
         }
@@ -11581,6 +11689,28 @@ std::optional<HIRType> TypeChecker::check_function_call(const Expr &call, const 
         const auto arity = pack->second.element_types.size();
         facts_.function_instances[&call] = { function_instance(function, arity),
             function_instance_arguments(function, generic_arguments) };
+    }
+    if (conditional_functions_.contains(&function)
+        && generic_arguments.size() == parameter_ids.size()) {
+        const auto concrete = [&](const GenericArgument &argument, const auto &self) -> bool {
+            if (argument.is_pack())
+                return std::ranges::all_of(argument.pack(),
+                    [&](const GenericArgument &element) { return self(element, self); });
+            return argument.is_type()
+                ? !TypeAnalysis(type_table_).inspect(argument.type_id()).dependent
+                : !argument.constant().dependent();
+        };
+        if (std::ranges::all_of(generic_arguments,
+                [&](const GenericArgument &argument) { return concrete(argument, concrete); })) {
+            const auto pack = facts_.variadic_calls.find(&call);
+            const auto arity
+                = pack == facts_.variadic_calls.end() ? 0 : pack->second.element_types.size();
+            facts_.function_instances[&call]
+                = { function_instance(function, arity, generic_arguments), { } };
+        } else if (current_function_) {
+            conditional_functions_.insert(current_function_);
+            facts_.deferred_functions.insert(current_function_);
+        }
     }
     auto result = substitution.apply(
         function.return_type ? signature_type(*function.return_type) : unit_type());

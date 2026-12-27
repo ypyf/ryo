@@ -368,3 +368,30 @@ value snapshots.
 Internal function values and external C function pointers have distinct ABIs.
 Effect optimization must account for indirect function requirements before
 removing a handler scope. Closure storage is documented in [Closure storage](runtime.md#closure-storage).
+
+## Conditional compilation and module loading
+
+The parser preserves module conditional branches and local `CompileIf`
+statements, including inactive syntax. The loader builds selected module views
+while retaining the parsed branch trees. It loads unconditional dependencies,
+then asks `TypeChecker::select_compile_conditions` for semantic decisions.
+Selection reuses constant binding checks, generic constant application,
+substitution, and Boolean evaluation. Successful decisions add declarations and
+imports to the selected view. Unresolved conditions are retried after progress,
+and their diagnostics are published when no further progress is possible.
+Provisional declaration diagnostics are retained with the failed conditions.
+The completed view undergoes the ordinary full semantic check.
+
+Local branch selections are stored in `CheckedExpressions`, separately for each
+checked function instance and compile-time expansion iteration. The checker
+establishes scope, effects, constraints, and control flow for selected statements.
+Dependent function bodies and their generic callers use frontend instances keyed
+by declaration, variadic arity, and concrete generic arguments. HIR construction
+consumes established selections as scoped blocks. It performs no source-level
+condition evaluation or checking of inactive statements.
+
+The loader recognizes the reserved `std/sys` identity and supplies its interface
+from the same selected LLVM target triple used for compilation. Virtual-module
+constants are inline compile-time values and have no runtime storage or
+initializer. Physical `std/target` declarations follow normal module loading
+and semantic checking.

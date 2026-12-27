@@ -1,0 +1,8 @@
+func run(flag: bool) {
+    compile_if flag {}
+}
+func main() { run(true); }
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "constant expression"

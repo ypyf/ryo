@@ -1014,3 +1014,11 @@ equivalent values.
 
 An unavailable `std/...` module is a compile-time error. Standard library
 public declarations follow the same module and visibility rules as user modules.
+
+## `std/sys` and `std/target`
+
+`std/sys` provides read-only compilation target constants through `sys.target`.
+It is a compiler-generated virtual module available without a standard library
+source installation. `std/target` is a physical module defining the `Arch`, `Os`,
+`Abi`, and `Vendor` enums. Their complete interfaces and identifiers are defined
+in [Conditional Compilation](conditional-compilation.md).

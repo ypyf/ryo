@@ -1,0 +1,35 @@
+import "std/testing";
+func select[B: bool]() i32 {
+    compile_if B { return 1; } else { return 2; }
+}
+func wrapper[B: bool]() i32 { return select[B](); }
+func typed[T](value: T) i32 {
+    compile_if T is i32 { return value; } else { return 3; }
+}
+test "generic branches" {
+    testing.expect(typed(i32(7)) == 7);
+    testing.expect(typed(true) == 3);
+    testing.expect(select[true]() == 1);
+    testing.expect(select[false]() == 2);
+    testing.expect(wrapper[true]() == 1);
+    testing.expect(wrapper[false]() == 2);
+}
+
+func width[N: usize]() i32 {
+    compile_if N == 0 { return 10; } else if N == 1 { return 20; } else { return 30; }
+}
+
+func constant_parameter(const enabled: bool) i32 {
+    compile_if enabled { return 43; } else { return 47; }
+}
+
+test "integer and implicit constant parameter instances" {
+    testing.expect(width[0]() == 10);
+    testing.expect(width[1]() == 20);
+    testing.expect(width[2]() == 30);
+    testing.expect(constant_parameter(true) == 43);
+    testing.expect(constant_parameter(false) == 47);
+}
+
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3

@@ -103,7 +103,10 @@ const VarDecl *TypeChecker::constant_location_root(const Expr &expression) const
             ? binding->constant_declaration
             : nullptr;
     }
-    if (const auto *binding = lookup_constant_binding(expression)) {
+    if (const auto *variable = lookup_variable(expression, current_file_); variable
+        && variable->declaration->kind == VarDecl::Kind::Const
+        && !files_[variable->file_index].is_virtual) {
+        const auto *binding = variable->declaration;
         const auto value = constant_values_.find(binding);
         if (value != constant_values_.end() && value->second && value->second->is_typed())
             return binding;

@@ -1,0 +1,31 @@
+import "std/testing";
+import "std/sys";
+
+func selected() i32 {
+    compile_if false { missing_function(); } else if true {
+        compile_if sys.target.pointer_width == 64 { return 41; } else { unavailable(); }
+    } else { return missing(); }
+}
+
+test "local selection scopes return and loop control" {
+    const enabled = true;
+    var sum: i32 = 0;
+    var count: i32 = 0;
+    while count < 3 {
+        count += 1;
+        compile_if enabled {
+            let value: i32 = selected();
+            sum += value;
+            continue;
+        } else { missing_function(); }
+        sum += 1000;
+    }
+    compile_if false { unavailable(); }
+    let value: i32 = 7;
+    testing.expect(sum == 123);
+    testing.expect(value == 7);
+    compile_if true { let value: bool = true; testing.expect(value); }
+}
+
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3

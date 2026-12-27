@@ -1,0 +1,8 @@
+func main() {
+    compile_if true { let value: i32 = 1; }
+    let invalid: i32 = value;
+}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "value"

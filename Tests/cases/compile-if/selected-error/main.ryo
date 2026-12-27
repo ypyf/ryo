@@ -1,0 +1,5 @@
+compile_if true { func main() { missing(); } }
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "missing"

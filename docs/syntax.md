@@ -5,6 +5,7 @@ This document is the formal syntax definition of Ryo. It uses Extended Backus-Na
 ## 1. Compilation Units
 
 A source file contains zero or more imports followed by top-level declarations.
+Conditional declarations may contain further imports and declarations.
 Module and import semantics are defined in [Modules](modules.md).
 
 ```ebnf
@@ -16,8 +17,12 @@ import_item ::= import_name [ "as" identifier ]
 import_name ::= identifier { "." identifier }
 top_decl   ::= [ "private" ] ( type_decl | function_decl | extern_func_decl | c_export_decl | method_decl )
              | [ "private" ] ( const_decl | generic_const_decl | var_decl | let_decl ) ";"
-             | instance_decl | test_decl
+             | instance_decl | test_decl | compile_if_decl
 test_decl  ::= "test" [ identifier | string_lit ] block
+compile_if_decl ::= "compile_if" expression declaration_block
+                    { "else" "if" expression declaration_block }
+                    [ "else" declaration_block ]
+declaration_block ::= "{" { import_decl ";" | top_decl } "}"
 ```
 
 `private` may precede a type (including an interface, effect, or error
@@ -115,7 +120,7 @@ Comments use `//` or `/* ... */`; block comments do not nest.
 Reserved keywords are:
 
 ```text
-import as from private type struct enum interface instance for effect error func if else while break continue switch case test catch
+import as from private type struct enum interface instance for effect error func if compile_if else while break continue switch case test catch
 return var let true false nil mut const control resume uses Self extern defer noreturn void unknown is
 ```
 
@@ -605,6 +610,7 @@ statement          ::= local_decl ";"
                      | defer_stmt
                      | block
                      | if_stmt
+                     | compile_if_stmt
                      | while_stmt
                      | compile_time_expansion
                      | switch_stmt
@@ -623,6 +629,8 @@ assign_op          ::= "=" | "+=" | "-=" | "*=" | "/=" | "%="
                      | "&=" | "|=" | "^=" | "<<=" | ">>="
 if_stmt            ::= "if" expression [ "case" enum_pattern ] block
                        [ "else" ( if_stmt | block ) ]
+compile_if_stmt    ::= "compile_if" expression block
+                       { "else" "if" expression block } [ "else" block ]
 while_stmt         ::= "while" expression block
 compile_time_expansion ::= "..." expression "|" expansion_binding "|" block
 expansion_binding  ::= identifier | "_"

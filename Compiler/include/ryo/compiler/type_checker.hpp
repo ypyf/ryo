@@ -31,12 +31,20 @@ void resolve_object_lifetimes(HIRProgram &program);
 [[nodiscard]] std::vector<DiagnosticRecord> check_object_lifetimes(
     const HIRProgram &program, bool closures_only = false);
 
+struct CompileConditionResult {
+    std::vector<std::optional<std::size_t>> selections;
+    std::vector<DiagnosticRecord> diagnostics;
+};
+
 class TypeChecker {
 public:
     explicit TypeChecker(const std::vector<SourceFile> &files, ModuleBindings imports = { },
         bool test_mode = false, bool c_long_32 = false, bool c_char_unsigned = false,
         ConstantEvaluationLimits constant_limits = { });
     [[nodiscard]] TypeCheckResult check(bool check_unsafe = false);
+    // Module loading requests semantic decisions before loading selected imports.
+    [[nodiscard]] CompileConditionResult select_compile_conditions(
+        const std::vector<std::pair<std::size_t, const CompileIfDecl *>> &conditions);
 
 private:
     HIRTypeTable checked_types(SourceBindings &symbols);
@@ -524,6 +532,7 @@ private:
     void add_function_parameter(const Parameter &parameter, const FuncDecl &function);
     void add_poisoned_local(const std::string &name);
     void check_condition(const Expr &expression);
+    std::optional<bool> check_compile_condition(const Expr &expression);
     void check_if_case(const Stmt &statement);
     [[nodiscard]] std::optional<EnumPatternInfo> check_enum_pattern(const EnumPattern &pattern,
         const HIRType &inspected, const TypeDecl &enum_type, std::string_view context);
@@ -602,7 +611,9 @@ private:
         const std::vector<const Expr *> &arguments,
         const std::vector<GenericArgument> &generic_arguments = { },
         std::optional<std::pair<const Expr *, HIRType>> implicit_first = std::nullopt);
-    std::size_t function_instance(const FuncDecl &function, std::size_t arity);
+    std::size_t function_instance(const FuncDecl &function, std::size_t arity,
+        const std::vector<GenericArgument> &arguments = { });
+    std::unordered_set<const FuncDecl *> conditional_functions_;
     std::vector<GenericArgument> function_instance_arguments(
         const FuncDecl &function, const std::vector<GenericArgument> &arguments) const;
     [[nodiscard]] static CheckedExpressions body_environment(const CheckedExpressions &outer);

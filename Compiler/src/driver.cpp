@@ -482,6 +482,176 @@ struct ProjectMetadata {
     return triple;
 }
 
+struct CompileTargetInfo {
+    std::string os;
+    std::string arch;
+    std::string abi;
+    std::string vendor;
+    std::string endianness;
+    unsigned pointer_width = 0;
+};
+
+[[nodiscard]] CompileTargetInfo compile_target_info(const llvm::Triple &target)
+{
+    auto arch = target.getArchName().str();
+    switch (target.getArch()) {
+    case llvm::Triple::x86:
+        arch = "x86";
+        break;
+    case llvm::Triple::x86_64:
+        arch = "x86_64";
+        break;
+    case llvm::Triple::aarch64:
+    case llvm::Triple::aarch64_be:
+        arch = "arm64";
+        break;
+    case llvm::Triple::arm:
+    case llvm::Triple::armeb:
+    case llvm::Triple::thumb:
+    case llvm::Triple::thumbeb:
+        arch = "arm";
+        break;
+    default:
+        break;
+    }
+    auto os = target.getOSName().str();
+    switch (target.getOS()) {
+    case llvm::Triple::Win32:
+        os = "windows";
+        break;
+    case llvm::Triple::Darwin:
+    case llvm::Triple::MacOSX:
+        os = "macos";
+        break;
+    case llvm::Triple::IOS:
+        os = "ios";
+        break;
+    case llvm::Triple::Linux:
+        os = target.isAndroid() ? "android" : "linux";
+        break;
+    case llvm::Triple::FreeBSD:
+        os = "freebsd";
+        break;
+    case llvm::Triple::OpenBSD:
+        os = "openbsd";
+        break;
+    case llvm::Triple::NetBSD:
+        os = "netbsd";
+        break;
+    case llvm::Triple::WASI:
+        os = "wasi";
+        break;
+    default:
+        break;
+    }
+    auto vendor = target.getVendorName().str();
+    auto abi = target.getEnvironmentName().str();
+    if (target.getEnvironment() == llvm::Triple::MSVC)
+        abi = "msvc";
+    else if (target.isAndroid())
+        abi = "android";
+    else if (target.isWindowsGNUEnvironment())
+        abi = "mingw";
+    else if (abi.empty() && target.isOSDarwin())
+        abi = "darwin";
+    else if (abi.empty() && target.getOS() == llvm::Triple::WASI)
+        abi = "wasi";
+    else if (abi.empty() && target.getOSName() == "none")
+        abi = "none";
+    // Preserve extension identifiers instead of substituting another platform.
+    const auto normalize = [](std::string &identifier) {
+        if (identifier.empty())
+            identifier = "unknown";
+        for (auto &character : identifier)
+            character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+    };
+    normalize(os);
+    normalize(arch);
+    normalize(abi);
+    normalize(vendor);
+    return { std::move(os), std::move(arch), std::move(abi), std::move(vendor),
+        target.getArch() == llvm::Triple::UnknownArch ? "unknown"
+            : target.isLittleEndian()                 ? "little"
+                                                      : "big",
+        target.getArchPointerBitWidth() };
+}
+
+[[nodiscard]] TypeExpr generated_byte_slice_type(SourceSpan span)
+{
+    TypeExpr byte;
+    byte.kind = TypeExpr::Kind::Named;
+    byte.name = "u8";
+    byte.span = span;
+    TypeExpr slice;
+    slice.kind = TypeExpr::Kind::Slice;
+    slice.element = std::make_shared<TypeExpr>(std::move(byte));
+    slice.read_only = true;
+    slice.span = span;
+    return slice;
+}
+
+[[nodiscard]] ExprPtr generated_sys_string(std::string value, SourceSpan span)
+{
+    auto expression = std::make_shared<Expr>();
+    expression->kind = Expr::Kind::String;
+    expression->value = std::move(value);
+    expression->span = span;
+    return expression;
+}
+
+[[nodiscard]] SourceFile generated_sys_module(const CompileTargetInfo &target)
+{
+    SourceFile source;
+    source.module_path = "std/sys";
+    source.is_virtual = true;
+    source.is_root_module = false;
+    const SourceSpan span { 0, 0, 0 };
+    TypeDecl target_type;
+    target_type.name = "Target";
+    for (const auto name : { "os", "arch", "abi", "vendor", "endianness" })
+        target_type.fields.push_back(
+            FieldDecl { false, name, generated_byte_slice_type(span), span });
+    TypeExpr width;
+    width.kind = TypeExpr::Kind::Named;
+    width.name = "usize";
+    width.span = span;
+    target_type.fields.push_back(FieldDecl { false, "pointer_width", std::move(width), span });
+    source.declarations.push_back(TopDecl { std::move(target_type) });
+
+    VarDecl target_value;
+    target_value.kind = VarDecl::Kind::Const;
+    target_value.name = "target";
+    ConstraintExpr target_constraint;
+    TypeExpr target_name;
+    target_name.kind = TypeExpr::Kind::Named;
+    target_name.name = "Target";
+    target_name.span = span;
+    target_constraint.terms.push_back(std::move(target_name));
+    target_constraint.span = span;
+    target_value.declared_type = std::move(target_constraint);
+    auto literal = std::make_shared<Expr>();
+    literal->kind = Expr::Kind::StructLiteral;
+    literal->value = "Target";
+    literal->span = span;
+    for (const auto &[name, value] : std::vector<std::pair<std::string, std::string>> {
+             { "os", target.os }, { "arch", target.arch }, { "abi", target.abi },
+             { "vendor", target.vendor }, { "endianness", target.endianness } }) {
+        literal->names.push_back(name);
+        literal->children.push_back(generated_sys_string(value, span));
+    }
+    auto width_value = std::make_shared<Expr>();
+    width_value->kind = Expr::Kind::Integer;
+    width_value->value = std::to_string(target.pointer_width);
+    width_value->integer_value = BigInt(static_cast<std::int64_t>(target.pointer_width));
+    width_value->span = span;
+    literal->names.emplace_back("pointer_width");
+    literal->children.push_back(std::move(width_value));
+    target_value.expression = std::move(literal);
+    target_value.span = span;
+    source.declarations.push_back(TopDecl { std::move(target_value) });
+    return source;
+}
+
 [[nodiscard]] std::string target_directory_name(std::string triple)
 {
     for (auto &character : triple) {
@@ -773,16 +943,265 @@ CompileResult Driver::compile(const CompileOptions &options)
     const auto effective_debug
         = selected_profile.debug.value_or(options.build_mode == BuildMode::Dev)
         && selected_profile.strip == StripMode::None;
+    const auto triple = selected_target(options);
+    const llvm::Triple c_target(triple);
+    const auto compile_target = compile_target_info(c_target);
     ModuleBindings module_bindings;
     std::map<std::string, path> module_directories { { "", root } };
     std::map<std::string, std::vector<std::string>> module_edges;
     std::unordered_set<std::string> scanned_modules;
     const auto standard_library = standard_library_directory();
+    std::unordered_map<std::string, std::string> resolved_imports;
+    const auto register_imports = [&](SourceFile &source, const path &file,
+                                      const std::shared_ptr<const std::string> &source_text,
+                                      const std::string &module_key, std::size_t first_import = 0) {
+        if (options.test_mode && !source.tests.empty() && module_key != "std/testing"
+            && std::ranges::none_of(source.imports, [](const ImportDecl &import) {
+                   return import.kind == ImportDecl::Kind::Module && import.path == "std/testing";
+               })) {
+            ImportDecl testing_import;
+            testing_import.path = "std/testing";
+            testing_import.module_alias = "__RyoTesting";
+            testing_import.span = source.tests.front().span;
+            source.imports.push_back(std::move(testing_import));
+        }
+        if (options.test_mode && !source.tests.empty() && module_key != "std/effects"
+            && std::ranges::none_of(source.imports, [](const ImportDecl &import) {
+                   return import.kind == ImportDecl::Kind::Module && import.path == "std/effects";
+               })) {
+            ImportDecl effects_import;
+            effects_import.path = "std/effects";
+            effects_import.module_alias = "__RyoEffects";
+            effects_import.span = source.tests.front().span;
+            source.imports.push_back(std::move(effects_import));
+        }
+
+        for (auto &import : std::span(source.imports).subspan(first_import)) {
+            if (import.path == "std/sys") {
+                resolved_imports.emplace(import.path, "std/sys");
+                module_edges[module_key].emplace_back("std/sys");
+                continue;
+            }
+            if (import.path == "std" || import.path.starts_with("std/")) {
+                const auto normalized = validate_local_module_path(import.path);
+                if (!standard_library.has_value() || !normalized.has_value()
+                    || *normalized == "std") {
+                    result.diagnostics.push_back(
+                        error("standard library module is not provided by this toolchain: `"
+                                + import.path + "`",
+                            file, 0, 0, source_text, import.span));
+                    continue;
+                }
+                std::error_code standard_ec;
+                const auto standard_root
+                    = std::filesystem::canonical(*standard_library, standard_ec);
+                const auto relative = path(normalized->substr(4));
+                const auto target_directory = *standard_library / relative;
+                auto target_file = target_directory;
+                target_file += ".ryo";
+                bool invalid_parent = static_cast<bool>(standard_ec);
+                auto current = *standard_library;
+                const auto &components = relative;
+                auto component = components.begin();
+                for (; component != components.end(); ++component) {
+                    current /= *component;
+                    const bool final_component = std::next(component) == components.end();
+                    if (final_component)
+                        break;
+                    const auto status = std::filesystem::symlink_status(current, standard_ec);
+                    if (standard_ec || std::filesystem::is_symlink(status)
+                        || !std::filesystem::is_directory(status)) {
+                        invalid_parent = true;
+                        break;
+                    }
+                }
+                std::error_code directory_status_error;
+                std::error_code file_status_error;
+                const auto directory_status
+                    = std::filesystem::symlink_status(target_directory, directory_status_error);
+                const auto file_status
+                    = std::filesystem::symlink_status(target_file, file_status_error);
+                const bool directory_entry = !invalid_parent && !directory_status_error
+                    && std::filesystem::is_directory(directory_status)
+                    && !std::filesystem::is_symlink(directory_status);
+                const bool file_entry = !invalid_parent && !file_status_error
+                    && std::filesystem::is_regular_file(file_status)
+                    && !std::filesystem::is_symlink(file_status) && is_source_file(target_file);
+                const auto target = directory_entry ? target_directory : target_file;
+                const auto resolved = directory_entry || file_entry
+                    ? std::filesystem::canonical(target, standard_ec)
+                    : path { };
+                if ((!directory_entry && !file_entry) || standard_ec
+                    || std::mismatch(standard_root.begin(), standard_root.end(), resolved.begin(),
+                           resolved.end())
+                            .first
+                        != standard_root.end()) {
+                    result.diagnostics.push_back(
+                        error("standard library module is not provided by this toolchain: `"
+                                + import.path + "`",
+                            file, 0, 0, source_text, import.span));
+                    continue;
+                }
+                const auto &actual_key = *normalized;
+                resolved_imports.emplace(import.path, actual_key);
+                module_edges[module_key].push_back(actual_key);
+                const auto [found, inserted] = module_directories.emplace(actual_key, resolved);
+                if (!inserted && found->second != resolved)
+                    result.diagnostics.push_back(error("module path resolves inconsistently", file,
+                        0, 0, source_text, import.span));
+                continue;
+            }
+            const auto normalized = validate_local_module_path(import.path);
+            if (!normalized.has_value()) {
+                result.diagnostics.push_back(
+                    error("invalid module import path `" + import.path + "`", file, 0, 0,
+                        source_text, import.span));
+                continue;
+            }
+            const auto &target_key = *normalized;
+            const auto relative = path(target_key);
+            auto target = root / relative;
+            auto target_file = target;
+            target_file += ".ryo";
+            auto current = root;
+            bool invalid_parent = false;
+            auto component = relative.begin();
+            for (; component != relative.end(); ++component) {
+                current /= *component;
+                if (std::next(component) == relative.end())
+                    break;
+                const auto status = std::filesystem::symlink_status(current, ec);
+                if (ec || std::filesystem::is_symlink(status)
+                    || !std::filesystem::is_directory(status)) {
+                    invalid_parent = true;
+                    break;
+                }
+            }
+            std::error_code directory_status_error;
+            std::error_code file_status_error;
+            const auto directory_status
+                = std::filesystem::symlink_status(target, directory_status_error);
+            const auto file_status
+                = std::filesystem::symlink_status(target_file, file_status_error);
+            const bool directory_entry = !invalid_parent && !directory_status_error
+                && std::filesystem::is_directory(directory_status)
+                && !std::filesystem::is_symlink(directory_status);
+            const bool file_entry = !invalid_parent && !file_status_error
+                && std::filesystem::is_regular_file(file_status)
+                && !std::filesystem::is_symlink(file_status) && is_source_file(target_file);
+            if (!directory_entry && !file_entry) {
+                result.diagnostics.push_back(
+                    error("module path is not a safe source beneath the root: `" + target_key + "`",
+                        file, 0, 0, source_text, import.span));
+                ec.clear();
+                continue;
+            }
+            if (file_entry)
+                target = target_file;
+            const auto resolved = std::filesystem::canonical(target, ec);
+            if (ec
+                || std::mismatch(root.begin(), root.end(), resolved.begin(), resolved.end()).first
+                    != root.end()) {
+                result.diagnostics.push_back(error("module path escapes the root module directory",
+                    file, 0, 0, source_text, import.span));
+                ec.clear();
+                continue;
+            }
+            const auto actual_key = resolved.lexically_relative(root).generic_string();
+            resolved_imports.emplace(import.path, actual_key);
+            module_edges[module_key].push_back(actual_key);
+            const auto [found, inserted] = module_directories.emplace(actual_key, resolved);
+            if (!inserted && found->second != resolved) {
+                result.diagnostics.push_back(error(
+                    "module path resolves inconsistently", file, 0, 0, source_text, import.span));
+            }
+        }
+    };
+    const auto rebuild_module_bindings = [&] {
+        module_bindings.clear();
+        for (const auto &source : parsed_files)
+            for (const auto &import : source.imports)
+                if (const auto found = resolved_imports.find(import.path);
+                    found != resolved_imports.end())
+                    module_bindings.emplace(&import, found->second);
+    };
+    bool sys_module_loaded = false;
+    struct PendingCompileIf {
+        std::size_t file;
+        CompileIfDecl syntax;
+    };
+    std::vector<PendingCompileIf> pending_compile_ifs;
     while (true) {
         const auto module = std::find_if(module_directories.begin(), module_directories.end(),
             [&](const auto &entry) { return !scanned_modules.contains(entry.first); });
-        if (module == module_directories.end())
-            break;
+        if (module == module_directories.end()) {
+            if (!sys_module_loaded && resolved_imports.contains("std/sys")) {
+                auto sys = generated_sys_module(compile_target);
+                sys.file_index = parsed_files.size();
+                parsed_files.push_back(std::move(sys));
+                files.emplace_back("<std/sys>");
+                source_texts.push_back(std::make_shared<const std::string>(""));
+                sys_module_loaded = true;
+            }
+            if (!result.diagnostics.empty() || pending_compile_ifs.empty())
+                break;
+            rebuild_module_bindings();
+            std::vector<std::pair<std::size_t, const CompileIfDecl *>> conditions;
+            conditions.reserve(pending_compile_ifs.size());
+            for (const auto &pending : pending_compile_ifs)
+                conditions.emplace_back(pending.file, &pending.syntax);
+            TypeChecker checker(parsed_files, module_bindings, options.test_mode,
+                c_target.isOSWindows(),
+                c_target.isOSLinux() && c_target.getArch() == llvm::Triple::aarch64,
+                options.constant_limits);
+            auto selection = checker.select_compile_conditions(conditions);
+            bool progress = false;
+            std::vector<PendingCompileIf> remaining;
+            for (std::size_t index = 0; index < pending_compile_ifs.size(); ++index) {
+                auto pending = std::move(pending_compile_ifs[index]);
+                if (!selection.selections[index]) {
+                    remaining.push_back(std::move(pending));
+                    continue;
+                }
+                progress = true;
+                const auto &conditional = pending.syntax;
+                const auto branch_index = *selection.selections[index];
+                const auto *branch = branch_index < conditional.branches.size()
+                    ? &conditional.branches[branch_index]
+                    : &conditional.fallback;
+                auto &source = parsed_files[pending.file];
+                const auto first = source.declarations.size();
+                source.declarations.insert(source.declarations.end(), branch->declarations.begin(),
+                    branch->declarations.end());
+                // Instance ranges belong to the selected source view. Clone their
+                // metadata so the parsed syntax remains unchanged.
+                for (const auto &instance : branch->instances) {
+                    auto selected = std::make_shared<InstanceSyntax>(*instance);
+                    selected->first_member += first;
+                    for (std::size_t member = selected->first_member;
+                        member < selected->first_member + selected->member_count; ++member)
+                        std::get<FuncDecl>(source.declarations[member].value).instance = selected;
+                    source.instances.push_back(std::move(selected));
+                }
+                const auto first_import = source.imports.size();
+                source.imports.insert(
+                    source.imports.end(), branch->imports.begin(), branch->imports.end());
+                source.tests.insert(source.tests.end(), branch->tests.begin(), branch->tests.end());
+                for (const auto &nested : branch->compile_ifs)
+                    remaining.push_back({ pending.file, nested });
+                register_imports(source, files[pending.file], source_texts[pending.file],
+                    source.module_path, first_import);
+            }
+            pending_compile_ifs = std::move(remaining);
+            if (!progress) {
+                for (const auto &diagnostic : selection.diagnostics)
+                    result.diagnostics.push_back(
+                        attach_source(diagnostic, files[diagnostic.span.file_index],
+                            source_texts[diagnostic.span.file_index]));
+                break;
+            }
+            continue;
+        }
         const auto module_key = module->first;
         scanned_modules.insert(module_key);
         auto module_files = source_files(module->second, ec);
@@ -825,176 +1244,21 @@ CompileResult Driver::compile(const CompileOptions &options)
             parsed.source->module_path = module_key;
             parsed.source->is_root_module = module_key.empty();
             files.push_back(file);
-            if (options.test_mode && !parsed.source->tests.empty() && module_key != "std/testing"
-                && std::ranges::none_of(parsed.source->imports, [](const ImportDecl &import) {
-                       return import.kind == ImportDecl::Kind::Module
-                           && import.path == "std/testing";
-                   })) {
-                ImportDecl testing_import;
-                testing_import.path = "std/testing";
-                testing_import.module_alias = "__RyoTesting";
-                testing_import.span = parsed.source->tests.front().span;
-                parsed.source->imports.push_back(std::move(testing_import));
-            }
-            if (options.test_mode && !parsed.source->tests.empty() && module_key != "std/effects"
-                && std::ranges::none_of(parsed.source->imports, [](const ImportDecl &import) {
-                       return import.kind == ImportDecl::Kind::Module
-                           && import.path == "std/effects";
-                   })) {
-                ImportDecl effects_import;
-                effects_import.path = "std/effects";
-                effects_import.module_alias = "__RyoEffects";
-                effects_import.span = parsed.source->tests.front().span;
-                parsed.source->imports.push_back(std::move(effects_import));
-            }
-
-            for (auto &import : parsed.source->imports) {
-                if (import.path == "std" || import.path.starts_with("std/")) {
-                    const auto normalized = validate_local_module_path(import.path);
-                    if (!standard_library.has_value() || !normalized.has_value()
-                        || *normalized == "std") {
-                        result.diagnostics.push_back(
-                            error("standard library module is not provided by this toolchain: `"
-                                    + import.path + "`",
-                                file, 0, 0, source_text, import.span));
-                        continue;
-                    }
-                    std::error_code standard_ec;
-                    const auto standard_root
-                        = std::filesystem::canonical(*standard_library, standard_ec);
-                    const auto relative = path(normalized->substr(4));
-                    const auto target_directory = *standard_library / relative;
-                    auto target_file = target_directory;
-                    target_file += ".ryo";
-                    bool invalid_parent = static_cast<bool>(standard_ec);
-                    auto current = *standard_library;
-                    const auto &components = relative;
-                    auto component = components.begin();
-                    for (; component != components.end(); ++component) {
-                        current /= *component;
-                        const bool final_component = std::next(component) == components.end();
-                        if (final_component)
-                            break;
-                        const auto status = std::filesystem::symlink_status(current, standard_ec);
-                        if (standard_ec || std::filesystem::is_symlink(status)
-                            || !std::filesystem::is_directory(status)) {
-                            invalid_parent = true;
-                            break;
-                        }
-                    }
-                    std::error_code directory_status_error;
-                    std::error_code file_status_error;
-                    const auto directory_status
-                        = std::filesystem::symlink_status(target_directory, directory_status_error);
-                    const auto file_status
-                        = std::filesystem::symlink_status(target_file, file_status_error);
-                    const bool directory_entry = !invalid_parent && !directory_status_error
-                        && std::filesystem::is_directory(directory_status)
-                        && !std::filesystem::is_symlink(directory_status);
-                    const bool file_entry = !invalid_parent && !file_status_error
-                        && std::filesystem::is_regular_file(file_status)
-                        && !std::filesystem::is_symlink(file_status) && is_source_file(target_file);
-                    const auto target = directory_entry ? target_directory : target_file;
-                    const auto resolved = directory_entry || file_entry
-                        ? std::filesystem::canonical(target, standard_ec)
-                        : path { };
-                    if ((!directory_entry && !file_entry) || standard_ec
-                        || std::mismatch(standard_root.begin(), standard_root.end(),
-                               resolved.begin(), resolved.end())
-                                .first
-                            != standard_root.end()) {
-                        result.diagnostics.push_back(
-                            error("standard library module is not provided by this toolchain: `"
-                                    + import.path + "`",
-                                file, 0, 0, source_text, import.span));
-                        continue;
-                    }
-                    const auto &actual_key = *normalized;
-                    module_bindings.emplace(&import, actual_key);
-                    module_edges[module_key].push_back(actual_key);
-                    const auto [found, inserted] = module_directories.emplace(actual_key, resolved);
-                    if (!inserted && found->second != resolved)
-                        result.diagnostics.push_back(error("module path resolves inconsistently",
-                            file, 0, 0, source_text, import.span));
-                    continue;
-                }
-                const auto normalized = validate_local_module_path(import.path);
-                if (!normalized.has_value()) {
-                    result.diagnostics.push_back(
-                        error("invalid module import path `" + import.path + "`", file, 0, 0,
-                            source_text, import.span));
-                    continue;
-                }
-                const auto &target_key = *normalized;
-                const auto relative = path(target_key);
-                auto target = root / relative;
-                auto target_file = target;
-                target_file += ".ryo";
-                auto current = root;
-                bool invalid_parent = false;
-                auto component = relative.begin();
-                for (; component != relative.end(); ++component) {
-                    current /= *component;
-                    if (std::next(component) == relative.end())
-                        break;
-                    const auto status = std::filesystem::symlink_status(current, ec);
-                    if (ec || std::filesystem::is_symlink(status)
-                        || !std::filesystem::is_directory(status)) {
-                        invalid_parent = true;
-                        break;
-                    }
-                }
-                std::error_code directory_status_error;
-                std::error_code file_status_error;
-                const auto directory_status
-                    = std::filesystem::symlink_status(target, directory_status_error);
-                const auto file_status
-                    = std::filesystem::symlink_status(target_file, file_status_error);
-                const bool directory_entry = !invalid_parent && !directory_status_error
-                    && std::filesystem::is_directory(directory_status)
-                    && !std::filesystem::is_symlink(directory_status);
-                const bool file_entry = !invalid_parent && !file_status_error
-                    && std::filesystem::is_regular_file(file_status)
-                    && !std::filesystem::is_symlink(file_status) && is_source_file(target_file);
-                if (!directory_entry && !file_entry) {
-                    result.diagnostics.push_back(error(
-                        "module path is not a safe source beneath the root: `" + target_key + "`",
-                        file, 0, 0, source_text, import.span));
-                    ec.clear();
-                    continue;
-                }
-                if (file_entry)
-                    target = target_file;
-                const auto resolved = std::filesystem::canonical(target, ec);
-                if (ec
-                    || std::mismatch(root.begin(), root.end(), resolved.begin(), resolved.end())
-                            .first
-                        != root.end()) {
-                    result.diagnostics.push_back(
-                        error("module path escapes the root module directory", file, 0, 0,
-                            source_text, import.span));
-                    ec.clear();
-                    continue;
-                }
-                const auto actual_key = resolved.lexically_relative(root).generic_string();
-                module_bindings.emplace(&import, actual_key);
-                module_edges[module_key].push_back(actual_key);
-                const auto [found, inserted] = module_directories.emplace(actual_key, resolved);
-                if (!inserted && found->second != resolved) {
-                    result.diagnostics.push_back(error("module path resolves inconsistently", file,
-                        0, 0, source_text, import.span));
-                }
-            }
+            register_imports(*parsed.source, file, source_text, module_key);
             parsed_module_files.emplace_back(std::move(*parsed.source), std::move(source_text));
         }
         for (auto &[source, text] : parsed_module_files) {
             source.file_index = parsed_files.size();
+            for (const auto &conditional : source.compile_ifs)
+                pending_compile_ifs.push_back({ source.file_index, conditional });
             parsed_files.push_back(std::move(source));
             source_texts.push_back(std::move(text));
         }
     }
     if (!result.diagnostics.empty())
         return result;
+
+    rebuild_module_bindings();
 
     for (auto &[module, edges] : module_edges) {
         static_cast<void>(module);
@@ -1094,8 +1358,6 @@ CompileResult Driver::compile(const CompileOptions &options)
     const auto located_diagnostic = [&](const DiagnosticRecord &record) {
         return locate_diagnostic(record, files, source_texts, root);
     };
-    const auto triple = selected_target(options);
-    const llvm::Triple c_target(triple);
     const auto semantic = TypeChecker { parsed_files, std::move(module_bindings), options.test_mode,
         c_target.isOSWindows(), c_target.isAArch64() && c_target.isOSLinux(),
         options.constant_limits }

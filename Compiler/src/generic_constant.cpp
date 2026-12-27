@@ -821,6 +821,16 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_block(
                 return result;
             break;
         }
+        case Stmt::Kind::CompileIf: {
+            const auto selected = check_compile_condition(*statement.expression);
+            if (selected) {
+                auto result
+                    = execute_constant_block(*selected ? statement.body : statement.else_body);
+                if (result.flow != ConstantBlockResult::Flow::Next)
+                    return result;
+            }
+            break;
+        }
         case Stmt::Kind::If: {
             if (!statement.pattern) {
                 auto saved_pending = std::exchange(pending_type_captures_, { });

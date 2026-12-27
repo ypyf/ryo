@@ -1550,7 +1550,7 @@ public:
             for (std::size_t index = 0; index < files_[file].declarations.size(); ++index) {
                 if (const auto *function
                     = std::get_if<FuncDecl>(&files_[file].declarations[index].value)) {
-                    if (!function->is_control
+                    if (!function->is_control && !facts_->deferred_functions.contains(function)
                         && !std::ranges::contains(function->generic_parameter_packs, true)
                         && (function->parameters.empty() || !function->parameters.back().variadic))
                         build_function(*function, function_ids_.at(function), file);
@@ -2366,6 +2366,18 @@ private:
         }
         std::vector<NodeId> result;
         for (const auto &source : statements) {
+            if (source->kind == Stmt::Kind::CompileIf) {
+                const auto selected = facts_->compile_if_selections.at(source.get());
+                HIRStatement block;
+                block.kind = HIRStatementKind::Block;
+                block.span = source->span;
+                block.span.file_index = current_file_;
+                block.body = build_statements(selected ? source->body : source->else_body, true);
+                block.id = static_cast<NodeId>(program_.statements.size());
+                result.push_back(block.id);
+                program_.statements.push_back(std::move(block));
+                continue;
+            }
             const bool materialized_const = source->declaration
                 && facts_->constant_binding_types.contains(&*source->declaration);
             if (source->declaration && source->declaration->kind == VarDecl::Kind::Const
@@ -4479,8 +4491,8 @@ static bool effect_has_deferred_operation(const HIRTypeTable &types, TypeId effe
 
 static bool has_deferred_effects(const HIRTypeTable &types, const std::vector<TypeId> &effects)
 {
-    return std::ranges::any_of(effects,
-        [&](TypeId effect) { return effect_has_deferred_operation(types, effect); });
+    return std::ranges::any_of(
+        effects, [&](TypeId effect) { return effect_has_deferred_operation(types, effect); });
 }
 
 static bool is_deferred_operation(
@@ -4489,8 +4501,8 @@ static bool is_deferred_operation(
     if (effect >= types.records.size())
         return false;
     const auto &record = types.records[types.resolve_alias(effect)];
-    const auto found = std::ranges::find(record.interface_methods, operation,
-        &HIRInterfaceMethod::name);
+    const auto found
+        = std::ranges::find(record.interface_methods, operation, &HIRInterfaceMethod::name);
     return found != record.interface_methods.end() && found->is_suspending;
 }
 
@@ -4552,8 +4564,8 @@ void analyze_mir_continuations(MirProgram &program)
     std::unordered_set<FunctionId> control_handlers;
     for (const auto &function : program.functions)
         if (std::ranges::any_of(function.blocks, [](const MirBlock &block) {
-                return std::ranges::any_of(block.instructions,
-                    [](const MirInstruction &instruction) {
+                return std::ranges::any_of(
+                    block.instructions, [](const MirInstruction &instruction) {
                         return instruction.opcode == MirOpcode::Resume;
                     });
             }))
@@ -4563,8 +4575,8 @@ void analyze_mir_continuations(MirProgram &program)
             for (const auto &instruction : block.instructions) {
                 if (instruction.opcode == MirOpcode::Perform && instruction.effect_type
                     && instruction.effect_operation
-                    && is_deferred_operation(program.types, *instruction.effect_type,
-                        *instruction.effect_operation)) {
+                    && is_deferred_operation(
+                        program.types, *instruction.effect_type, *instruction.effect_operation)) {
                     persistent_continuations.insert(function.id);
                 }
                 if (instruction.opcode == MirOpcode::IndirectCall
@@ -4578,8 +4590,8 @@ void analyze_mir_continuations(MirProgram &program)
                     for (const auto &binding : instruction.handler_bindings) {
                         for (const auto &operation : binding.operations) {
                             if (control_handlers.contains(operation.function)
-                                && is_deferred_operation(program.types, binding.effect_type,
-                                    operation.name)) {
+                                && is_deferred_operation(
+                                    program.types, binding.effect_type, operation.name)) {
                                 persistent_continuations.insert(function.id);
                                 persistent_continuations.insert(operation.function);
                             }
@@ -4587,8 +4599,7 @@ void analyze_mir_continuations(MirProgram &program)
                     }
                 }
                 if (instruction.interface_call
-                    && has_deferred_effects(
-                        program.types, instruction.interface_call->uses_bounds))
+                    && has_deferred_effects(program.types, instruction.interface_call->uses_bounds))
                     persistent_continuations.insert(function.id);
                 if (instruction.opcode == MirOpcode::Call && instruction.callee) {
                     const auto callee = functions.find(*instruction.callee);
@@ -4609,8 +4620,7 @@ void analyze_mir_continuations(MirProgram &program)
                 for (const auto &instruction : block.instructions) {
                     if (instruction.opcode == MirOpcode::Call && instruction.callee
                         && persistent_continuations.contains(*instruction.callee)) {
-                        functions_changed
-                            |= persistent_continuations.insert(function.id).second;
+                        functions_changed |= persistent_continuations.insert(function.id).second;
                     }
                 }
             }
@@ -4618,8 +4628,7 @@ void analyze_mir_continuations(MirProgram &program)
     }
     for (auto &function : program.functions) {
         function.has_continuation = suspending_functions.contains(function.id);
-        function.requires_persistent_continuation
-            = persistent_continuations.contains(function.id);
+        function.requires_persistent_continuation = persistent_continuations.contains(function.id);
         // Synchronous cleanups cannot enter this suspension-only dispatcher.
         if (!function.has_continuation && function.unwind_entry) {
             std::unordered_set<BlockId> normal_blocks;
