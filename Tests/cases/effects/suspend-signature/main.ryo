@@ -1,0 +1,22 @@
+import "std/testing";
+
+type Pause effect {
+    suspend wait() i32;
+}
+
+type Inline struct {}
+instance Pause for Inline {
+    func wait(self: Inline) i32 { return 7; }
+}
+
+type Controlled struct {}
+instance Pause for Controlled {
+    control wait(self: Controlled) { return resume(9); }
+}
+
+func read() i32 uses {Pause} { return Pause.wait(); }
+
+test "suspend operation signatures remain ordinary effect dispatch" {
+    testing.expect_eq(7, read() |> Inline{});
+    testing.expect_eq(9, read() |> Controlled{});
+}

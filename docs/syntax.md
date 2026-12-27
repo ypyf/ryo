@@ -267,7 +267,7 @@ method_spec     ::= identifier [ type_params ] "(" [ interface_parameter_list ] 
 interface_parameter_list ::= interface_self_parameter [ "," [ parameter_list ] ]
                            | parameter_list
 interface_self_parameter ::= "self" | "*" [ "const" ] "self"
-effect_operation ::= identifier [ type_params ]
+effect_operation ::= ["suspend"] identifier [ type_params ]
                      "(" [ parameter_list ] ")" [ return_type ] ";"
 embedded_interface ::= qualified_name [ "[" type_arg_list "]" ] ";"
 field_decl      ::= [ "private" ] identifier ":" type_expr
@@ -338,7 +338,15 @@ type Equal[Rhs] interface {
 type Ask effect {
     value() i64;
 }
+
+type Process effect {
+    suspend wait() bool;
+}
 ```
+
+The optional `suspend` modifier is permitted only on ordinary effect
+operations. Its invocation and continuation rules are defined in
+[Deferred Continuations for Effect Operations](continuation-runtime.md).
 
 ### 3.3 Functions and Methods
 

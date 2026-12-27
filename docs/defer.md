@@ -132,7 +132,9 @@ inactive selected binding.
 
 A pending registration is consumed immediately before invocation. Each dynamic
 registration starts at most once. Suspension retains the pending registrations
-of live scopes; resumption continues with that same state.
+of live scopes; resumption continues with that same state. A detached effect
+continuation preserves the same registrations and cleanup state, as specified
+in [Deferred Continuations for Effect Operations](continuation-runtime.md).
 
 | Deferred call outcome | Scope-exit behavior |
 | --- | --- |

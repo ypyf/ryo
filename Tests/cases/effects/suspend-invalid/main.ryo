@@ -1,0 +1,12 @@
+type InvalidNever effect {
+    suspend stop() noreturn;
+}
+
+type InvalidError error {
+    suspend fail();
+}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "a `suspend` operation cannot be an error operation or have result type `Never`"
+// DIAGNOSTIC-COUNT: 2

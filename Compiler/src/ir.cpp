@@ -1650,6 +1650,7 @@ private:
         for (const auto &operation : effect.operations) {
             HIRInterfaceMethod method;
             method.name = operation.name;
+            method.is_suspending = operation.is_suspending;
             method.span = operation.span;
             for (const auto id : symbols_.parameters.at(&operation)) {
                 auto parameter = symbols_.generic_parameters.at(id);
@@ -1986,6 +1987,7 @@ private:
                     for (const auto &method : type->interface_methods) {
                         HIRInterfaceMethod lowered_method;
                         lowered_method.name = method.name;
+                        lowered_method.is_suspending = method.is_suspending;
                         lowered_method.span = method.span;
                         for (const auto id : symbols_.parameters.at(&method))
                             lowered_method.generic_parameters.push_back(
@@ -4466,6 +4468,32 @@ static bool has_suspending_effects(const HIRTypeTable &types, const std::vector<
     });
 }
 
+static bool effect_has_deferred_operation(const HIRTypeTable &types, TypeId effect)
+{
+    if (effect >= types.records.size())
+        return false;
+    const auto &record = types.records[types.resolve_alias(effect)];
+    return std::ranges::any_of(record.interface_methods,
+        [](const HIRInterfaceMethod &method) { return method.is_suspending; });
+}
+
+static bool has_deferred_effects(const HIRTypeTable &types, const std::vector<TypeId> &effects)
+{
+    return std::ranges::any_of(effects,
+        [&](TypeId effect) { return effect_has_deferred_operation(types, effect); });
+}
+
+static bool is_deferred_operation(
+    const HIRTypeTable &types, TypeId effect, std::string_view operation)
+{
+    if (effect >= types.records.size())
+        return false;
+    const auto &record = types.records[types.resolve_alias(effect)];
+    const auto found = std::ranges::find(record.interface_methods, operation,
+        &HIRInterfaceMethod::name);
+    return found != record.interface_methods.end() && found->is_suspending;
+}
+
 void analyze_mir_continuations(MirProgram &program)
 {
     std::unordered_map<FunctionId, const MirFunction *> functions;
@@ -4520,8 +4548,78 @@ void analyze_mir_continuations(MirProgram &program)
                     }
         }
     }
+    std::unordered_set<FunctionId> persistent_continuations;
+    std::unordered_set<FunctionId> control_handlers;
+    for (const auto &function : program.functions)
+        if (std::ranges::any_of(function.blocks, [](const MirBlock &block) {
+                return std::ranges::any_of(block.instructions,
+                    [](const MirInstruction &instruction) {
+                        return instruction.opcode == MirOpcode::Resume;
+                    });
+            }))
+            control_handlers.insert(function.id);
+    for (const auto &function : program.functions) {
+        for (const auto &block : function.blocks) {
+            for (const auto &instruction : block.instructions) {
+                if (instruction.opcode == MirOpcode::Perform && instruction.effect_type
+                    && instruction.effect_operation
+                    && is_deferred_operation(program.types, *instruction.effect_type,
+                        *instruction.effect_operation)) {
+                    persistent_continuations.insert(function.id);
+                }
+                if (instruction.opcode == MirOpcode::IndirectCall
+                    && !instruction.operands.empty()) {
+                    const auto found = indirect_effects[function.id].find(instruction.id);
+                    if (found != indirect_effects[function.id].end()
+                        && has_deferred_effects(program.types, found->second))
+                        persistent_continuations.insert(function.id);
+                }
+                if (instruction.opcode == MirOpcode::HandleBegin) {
+                    for (const auto &binding : instruction.handler_bindings) {
+                        for (const auto &operation : binding.operations) {
+                            if (control_handlers.contains(operation.function)
+                                && is_deferred_operation(program.types, binding.effect_type,
+                                    operation.name)) {
+                                persistent_continuations.insert(function.id);
+                                persistent_continuations.insert(operation.function);
+                            }
+                        }
+                    }
+                }
+                if (instruction.interface_call
+                    && has_deferred_effects(
+                        program.types, instruction.interface_call->uses_bounds))
+                    persistent_continuations.insert(function.id);
+                if (instruction.opcode == MirOpcode::Call && instruction.callee) {
+                    const auto callee = functions.find(*instruction.callee);
+                    if (callee != functions.end()
+                        && has_deferred_effects(program.types, callee->second->effect_bounds))
+                        persistent_continuations.insert(function.id);
+                }
+            }
+        }
+    }
+    functions_changed = true;
+    while (functions_changed) {
+        functions_changed = false;
+        for (const auto &function : program.functions) {
+            if (persistent_continuations.contains(function.id))
+                continue;
+            for (const auto &block : function.blocks) {
+                for (const auto &instruction : block.instructions) {
+                    if (instruction.opcode == MirOpcode::Call && instruction.callee
+                        && persistent_continuations.contains(*instruction.callee)) {
+                        functions_changed
+                            |= persistent_continuations.insert(function.id).second;
+                    }
+                }
+            }
+        }
+    }
     for (auto &function : program.functions) {
         function.has_continuation = suspending_functions.contains(function.id);
+        function.requires_persistent_continuation
+            = persistent_continuations.contains(function.id);
         // Synchronous cleanups cannot enter this suspension-only dispatcher.
         if (!function.has_continuation && function.unwind_entry) {
             std::unordered_set<BlockId> normal_blocks;

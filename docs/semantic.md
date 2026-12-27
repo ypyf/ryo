@@ -1221,6 +1221,13 @@ continuation and supplies `value` as the result of the handled `body |> provider
 expression. A bare `return;` supplies `()` and is valid only when that handled
 expression has result type `()`.
 
+For an operation declared `suspend`, a control implementation may instead
+transfer the continuation through the private runtime ABI defined in
+[Deferred Continuations for Effect Operations](continuation-runtime.md). A
+successful transfer consumes the invocation and is not ordinary control-block
+completion or abandonment. The runtime later resumes or cancels the transferred
+continuation under that specification.
+
 Reaching the end of a `control` block also abandons the continuation. The block's
 normal result is supplied to the handled expression, using its final expression
 when present and `()` otherwise. This differs from an explicit `return` by

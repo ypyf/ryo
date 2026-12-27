@@ -170,7 +170,10 @@ func main() {
 `control` implementations can implement a `noreturn` operation and choose how
 to handle its continuation. Control-body completion and return typing are
 specified in [Effect control results](semantic.md#effect-control-results).
-The continuation is lexical, one-shot, and cannot escape its handler scope.
+Ordinary continuations are lexical and one-shot. A continuation for an
+operation declared `suspend` may be transferred to an execution provider under
+the lifetime, ownership, and one-shot rules in
+[Deferred Continuations for Effect Operations](continuation-runtime.md).
 
 An effect implementation can raise a typed error, which a caller can handle
 with `catch` and use to select a boundary result:

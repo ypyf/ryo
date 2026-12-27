@@ -21,6 +21,36 @@ Application code should use the higher-level memory, I/O, and time APIs.
 Runtime symbol behavior, platform requirements, and ABI constraints are
 documented in [Ryo Runtime](runtime.md).
 
+## `std/task`
+
+This module provides the opaque task bridge used by suspending domain effects.
+Domain modules declare their own typed effects and operation parameters. The
+task module does not define a universal request format or interpret domain
+payloads. `Task[T]` identifies a suspended logical operation and its typed
+result. It is independent of operating-system threads. A provider may drive
+tasks on a thread, but the task handle does not identify that thread or promise
+thread affinity.
+
+```ryo
+type Task[T] struct {
+    private id_value: u64,
+    private signature_value: u64,
+}
+func Task.id(self: Self) u64;
+func suspend_current[T]() T;
+func current_task[T]() Task[T];
+func complete[T](task: Task[T], value: T) bool;
+func cancel[T](task: Task[T]) bool;
+```
+
+`suspend_current` is called from a suspending effect control implementation.
+The provider submits `current_task()` to its driver, then calls
+`complete` with a value whose type matches the suspended operation. The
+`Task[T]` parameter and the compiler generated completion ABI preserve that
+result type through the runtime. A provider may call `cancel` to abandon the
+task. Cancellation runs the continuation's synchronous cleanup path. The task
+and its continuation storage are opaque to source code.
+
 ## `std/types`
 
 This module provides compile-time type predicates:
@@ -839,8 +869,9 @@ backend can implement the same operations:
 ```ryo
 type Process effect {
     spawn(config: ProcessConfig) ProcessHandle;
-    wait(handle: ProcessHandle) RawExitStatus;
-    try_wait(handle: ProcessHandle) Option[RawExitStatus];
+    wait(handle: ProcessHandle) ExitStatus;
+    try_wait(handle: ProcessHandle) Option[ExitStatus];
+    suspend wait_with_output(handle: ProcessHandle) Output;
     kill(handle: ProcessHandle);
     detach(handle: ProcessHandle);
     exit(code: i32) noreturn;
@@ -849,6 +880,8 @@ type Process effect {
 type OsProcess struct {}
 type Command struct { /* configuration fields are private */ }
 type Child struct { /* process handle and cached status are private */ }
+type Pipe struct { /* one standard stream endpoint, private state */ }
+func ProcessHandle.from_token(value: isize) ProcessHandle;
 
 func Command.init(program: []const u8) Command;
 func Command.arg(self: *Self, value: []const u8);
@@ -856,11 +889,19 @@ func Command.env(self: *Self, name: []const u8, value: []const u8);
 func Command.current_dir(self: *Self, value: []const u8);
 func Command.spawn(self: *Self) Child uses {Process};
 func Command.status(self: *Self) ExitStatus uses {Process};
-func Command.output(self: *Self) Output uses {Process, mem.Alloc, effects.Failure[ProcessError]};
+func Command.output(self: *Self) Output
+    uses {Process, mem.Alloc, effects.Failure[ProcessError], effects.Failure[mem.AllocationError]};
 func Child.wait(self: *Self) ExitStatus uses {Process};
 func Child.try_wait(self: *Self) Option[ExitStatus] uses {Process};
+func Child.wait_with_output(self: *Self) Output
+    uses {Process, mem.Alloc, effects.Failure[ProcessError], effects.Failure[mem.AllocationError]};
 func Child.kill(self: *Self) uses {Process};
 func Child.detach(self: *Self) uses {Process};
+func Child.stdin(self: *Self) *Pipe;
+func Child.stdout(self: *Self) *Pipe;
+func Child.stderr(self: *Self) *Pipe;
+func Pipe.is_open(self: *Self) bool;
+func Pipe.close(self: *Self) uses {effects.Failure[io.IoError]};
 func exit(code: i32) noreturn;
 type ExitKind enum { Exited(i32), Signaled(i32), Unknown, }
 type ExitStatus struct { private kind: ExitKind, }
@@ -871,17 +912,26 @@ type Output struct { stdout: vec.Vec[u8], stderr: vec.Vec[u8], status: ExitStatu
 ```
 
 `Command` only stores configuration. `spawn` is the first operation that can
-create an operating-system process. `Child.wait` caches its result, and later
-waits return the cached status. `try_wait` returns `None` while the child is
+create an operating-system process. `Child` owns the opaque process handle and
+its optional standard stream endpoints. `Child.wait` caches its result, and later
+waits return the cached status. `Child.wait_with_output` consumes its pipe
+endpoints, closes piped stdin, drains stdout and stderr concurrently, and caches
+the returned status. `try_wait` returns `None` while the child is
 running. A nonzero exit code is ordinary process data and does not become a
 `Failure[ProcessError]`. Operating-system failures are mapped by `OsProcess` to
 `Failure[ProcessError]`. The native backend supports inherited, null-device,
-and manually consumed `Piped` standard streams. `detach` is currently unsupported on POSIX because it must include
-a reliable background reaper rather than leave a zombie process. `output` is
-reserved for the same pipe implementation and currently raises
-`Failure[ProcessError]` with `Unsupported`.
-The Windows backend currently rejects environment overrides until its native
-environment block builder is added.
+and manually consumed `Piped` standard streams. `Process.wait_with_output` is a
+suspending typed operation for draining a child whose output streams are pipes.
+The operating-system provider drains both native streams concurrently until
+EOF, waits for process termination, converts its private task result into
+`Output`, and resumes the operation. `Command.output` forces stdin to the null
+device and stdout and stderr to pipes, then delegates through
+`Child.wait_with_output`. Concurrent draining prevents a child that writes
+heavily to both streams from deadlocking on a full pipe. `detach` is currently
+unsupported on POSIX because
+it must include a reliable background reaper rather than leave a zombie
+process. The Windows backend currently rejects environment overrides until its
+native environment block builder is added.
 
 ## `std/path`
 

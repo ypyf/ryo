@@ -224,17 +224,27 @@ records. A callback must handle all effects inside its own body; it cannot
 access a caller's lexical effect handlers through C. Suspension may not escape
 the wrapper. Panic terminates the process and does not unwind across C frames.
 
-Only synchronous calls on the Ryo execution thread are supported. Nested
-C/Ryo re-entry is permitted with independent invocation state. When a C API
-stores a callback and userdata, the userdata owner must keep it alive until
-the last callback returns; unregistering must establish that no invocation is
-in flight before the userdata is released. Function code lifetime does not
-extend userdata lifetime. APIs without userdata require a stateless export or
-an explicit C-owned adapter. Foreign-thread callbacks are unsupported and are
-not guarded by a runtime thread check. This boundary provides no ownership or
-concurrency management.
+For ordinary C imports and exports, only synchronous calls on the Ryo execution
+thread are supported. Nested C/Ryo re-entry is permitted with independent
+invocation state. When a C API stores a callback and userdata, the userdata
+owner must keep it alive until the last callback returns; unregistering must
+establish that no invocation is in flight before the userdata is released.
+Function code lifetime does not extend userdata lifetime. APIs without userdata
+require a stateless export or an explicit C-owned adapter. Foreign-thread
+invocations of ordinary Ryo C exports are unsupported and are not guarded by a
+runtime thread check. This boundary provides no ownership or concurrency
+management.
 
 C `longjmp` and C++ exceptions must not cross active Ryo frames.
+
+The private completion ABI for a detached continuation is a separate runtime
+boundary. It is the only permitted route for an asynchronous native callback to
+report completion to Ryo. It does not permit a C callback to retain a Ryo stack
+address or call `resume`. A native worker callback may post completion data to
+the provider's event queue. The provider-selected worker converts it and calls
+the private ABI, which does not execute Ryo code on the native callback stack;
+see
+[Deferred Continuations for Effect Operations](continuation-runtime.md#11-ffi-boundary).
 
 ## Variadic calls
 

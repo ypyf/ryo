@@ -35,6 +35,7 @@ struct HIRVariant {
 
 struct HIRInterfaceMethod {
     std::string name = { };
+    bool is_suspending = false;
     std::vector<GenericParameter> generic_parameters = { };
     ConstraintSet constraints = { };
     std::vector<TypeId> parameter_types = { };

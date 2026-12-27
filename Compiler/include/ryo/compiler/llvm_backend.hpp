@@ -149,7 +149,8 @@ private:
 
     static Value *undef(Type *type);
 
-    AllocaInst *create_alloca(Type *type, std::uint64_t alignment, const Twine &name);
+    Value *create_alloca(Type *type, std::uint64_t alignment, const Twine &name);
+    void leave_continuation_owner(bool release, bool keep);
 
     Value *coerce(Value *value, Type *expected);
 
@@ -339,6 +340,10 @@ private:
     Value *effect_context_slot_ = nullptr;
 
     Value *continuation_frame_ = nullptr;
+    Value *continuation_owner_ = nullptr;
+    Instruction *continuation_owner_anchor_ = nullptr;
+    Function *continuation_owner_function_ = nullptr;
+    std::uint64_t continuation_allocation_site_ = 0;
 
     Value *suspension_status_ = nullptr;
 

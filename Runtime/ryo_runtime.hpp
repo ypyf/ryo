@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 // GCC and Clang provide the 128-bit integer extension used by the software
@@ -21,12 +22,63 @@ struct RyoRuntimeTraceFrame {
     void *address;
 };
 
+struct RyoRuntimeSuspensionStatus {
+    bool suspended;
+    void *boundary;
+    bool cancelled;
+};
+
+static_assert(offsetof(RyoRuntimeSuspensionStatus, boundary) >= sizeof(bool));
+static_assert(offsetof(RyoRuntimeSuspensionStatus, cancelled)
+    == offsetof(RyoRuntimeSuspensionStatus, boundary) + sizeof(void *));
+
+// Compiler/runtime ABI for a suspended effect task. The layout is shared
+// by LLVM lowering and the runtime. Function pointers are represented as
+// opaque pointers so this remains a C ABI record.
+struct RyoRuntimeTaskInvocation {
+    void *continuation;
+    void *continuation_site;
+    void *scope;
+    void *result_storage;
+    void *handler_result;
+    RyoRuntimeSuspensionStatus *status;
+    void *outer_continuation;
+    void *outer_site;
+    void *metadata;
+    void *output_storage;
+    std::uint64_t result_size;
+    std::uint64_t result_alignment;
+    // Compiler-generated module-local signature of the statically checked type.
+    std::uint64_t result_signature;
+};
+
+static_assert(offsetof(RyoRuntimeTaskInvocation, result_size) == sizeof(void *) * 10);
+static_assert(offsetof(RyoRuntimeTaskInvocation, result_alignment)
+    == sizeof(void *) * 10 + sizeof(std::uint64_t));
+static_assert(offsetof(RyoRuntimeTaskInvocation, result_signature)
+    == sizeof(void *) * 10 + sizeof(std::uint64_t) * 2);
+
 // Private compiler/runtime ABI. Declarations must match the generated native calls.
 extern "C" {
 void ryo_rt_trace_enter(RyoRuntimeTraceFrame *frame);
 void ryo_rt_trace_leave(const RyoRuntimeTraceFrame *frame);
 void *ryo_rt_alloc(std::uint64_t size, std::uint64_t alignment);
 void ryo_rt_release(void *pointer);
+void *ryo_rt_continuation_owner_create(void);
+void *ryo_rt_continuation_owner_alloc(
+    void *owner, std::uint64_t site, std::uint64_t size, std::uint64_t alignment);
+void ryo_rt_continuation_owner_enter(void *owner);
+void ryo_rt_continuation_owner_leave(void *owner);
+void ryo_rt_continuation_owner_keep(void *owner);
+void ryo_rt_continuation_owner_release(void *owner);
+void *ryo_rt_task_invocation_set(void *invocation);
+void *ryo_rt_task_detach_current(void);
+std::uint64_t ryo_rt_task_current_id(void);
+std::uint64_t ryo_rt_task_current_signature(void);
+std::uint8_t ryo_rt_task_complete(
+    std::uint64_t request_id, const void *result, std::uint64_t result_size,
+    std::uint64_t result_alignment, std::uint64_t result_signature);
+std::uint8_t ryo_rt_task_cancel(std::uint64_t request_id);
 void ryo_rt_memmove(void *destination, const void *source, std::uint64_t byte_count);
 void ryo_rt_memcpy(void *destination, const void *source, std::uint64_t byte_count);
 void ryo_rt_memset_zero(void *destination, std::uint64_t byte_count);

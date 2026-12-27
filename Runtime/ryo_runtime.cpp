@@ -8,11 +8,12 @@
 #include <cinttypes>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cstdio>
 #include <limits>
 #include <optional>
+#include <atomic>
 
 #if defined(_WIN32)
 #    ifndef NOMINMAX
@@ -25,6 +26,7 @@
 #    include <dirent.h>
 #    include <dlfcn.h>
 #    include <fcntl.h>
+#    include <pthread.h>
 #    include <sys/mman.h>
 #    include <sys/stat.h>
 #    include <sys/types.h>
@@ -36,6 +38,14 @@
 #endif
 
 namespace {
+
+void *reap_detached_process(void *opaque)
+{
+    const auto pid = static_cast<pid_t>(reinterpret_cast<std::intptr_t>(opaque));
+    int status = 0;
+    while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
+    return nullptr;
+}
 
 [[noreturn]] void allocation_failure() { std::abort(); }
 
@@ -59,6 +69,21 @@ constexpr std::size_t small_bucket_count = 9;
 constexpr std::size_t small_bucket_limit = 256;
 constexpr std::uint8_t small_allocation_magic = 0xa5;
 constexpr std::uint8_t uncached_allocation_bucket = 0xff;
+
+struct RyoRuntimeContinuationAllocation {
+    std::uint64_t site;
+    std::uint64_t size;
+    std::uint64_t alignment;
+    void *storage;
+};
+
+struct RyoRuntimeContinuationOwner {
+    RyoRuntimeContinuationAllocation *allocations;
+    std::size_t capacity;
+    std::size_t size;
+    std::size_t active_calls;
+    bool release_requested;
+};
 constexpr std::size_t small_slab_blocks = 1024;
 thread_local std::array<SmallFreeBlock *, small_bucket_count> small_free_lists { };
 thread_local std::array<bool, small_bucket_count> small_slab_initialized { };
@@ -85,6 +110,88 @@ thread_local ErrorTrace inline_error_traces[2] { };
 thread_local ErrorTrace *error_trace = nullptr;
 thread_local ErrorTracePage *error_trace_page = nullptr;
 thread_local RyoRuntimeTraceFrame *source_trace = nullptr;
+
+struct TaskPending {
+    enum class State : std::uint8_t {
+        Suspended,
+        Resuming,
+        Completed,
+        Cancelling,
+        Cleaned,
+    };
+
+    void *invocation = nullptr;
+    std::uint64_t id = 0;
+    State state = State::Suspended;
+    TaskPending *next = nullptr;
+};
+
+std::atomic_flag task_lock = ATOMIC_FLAG_INIT;
+TaskPending *task_pending = nullptr;
+std::uint64_t task_next_id = 1;
+thread_local void *task_invocation = nullptr;
+thread_local std::uint64_t task_current_id = 0;
+thread_local std::uint64_t task_current_signature = 0;
+
+RyoRuntimeTaskInvocation *task_invocation_record(void *invocation)
+{
+    return static_cast<RyoRuntimeTaskInvocation *>(invocation);
+}
+
+void lock_task()
+{
+    while (task_lock.test_and_set(std::memory_order_acquire)) { }
+}
+
+void unlock_task() { task_lock.clear(std::memory_order_release); }
+
+TaskPending *claim_task(std::uint64_t id, TaskPending::State claimed_state)
+{
+    lock_task();
+    TaskPending **link = &task_pending;
+    while (*link != nullptr && (*link)->id != id)
+        link = &(*link)->next;
+    auto *pending = *link;
+    if (pending != nullptr && pending->state == TaskPending::State::Suspended) {
+        pending->state = claimed_state;
+        *link = pending->next;
+    } else {
+        pending = nullptr;
+    }
+    unlock_task();
+    return pending;
+}
+
+TaskPending *claim_completion_task(std::uint64_t id, std::uint64_t result_size,
+    std::uint64_t result_alignment, std::uint64_t result_signature)
+{
+    lock_task();
+    TaskPending **link = &task_pending;
+    while (*link != nullptr && (*link)->id != id)
+        link = &(*link)->next;
+    auto *pending = *link;
+    if (pending == nullptr || pending->state != TaskPending::State::Suspended) {
+        unlock_task();
+        return nullptr;
+    }
+    const auto *record = task_invocation_record(pending->invocation);
+    if (record->result_size != result_size || record->result_alignment != result_alignment
+        || record->result_signature != result_signature) {
+        unlock_task();
+        return nullptr;
+    }
+    pending->state = TaskPending::State::Resuming;
+    *link = pending->next;
+    unlock_task();
+    return pending;
+}
+
+void destroy_task(TaskPending *pending)
+{
+    if (pending == nullptr)
+        return;
+    ryo_rt_release(pending);
+}
 
 const char *const *process_arguments = nullptr;
 std::uint64_t process_argument_count = 0;
@@ -1263,6 +1370,205 @@ extern "C" void *ryo_rt_alloc(std::uint64_t size, std::uint64_t alignment)
     return reinterpret_cast<void *>(address);
 }
 
+extern "C" void *ryo_rt_continuation_owner_create()
+{
+    auto *owner = static_cast<RyoRuntimeContinuationOwner *>(
+        ryo_rt_alloc(sizeof(RyoRuntimeContinuationOwner), alignof(RyoRuntimeContinuationOwner)));
+    *owner = { nullptr, 0, 0, 0, false };
+    return owner;
+}
+
+extern "C" void *ryo_rt_continuation_owner_alloc(
+    void *opaque_owner, std::uint64_t site, std::uint64_t size, std::uint64_t alignment)
+{
+    auto *owner = static_cast<RyoRuntimeContinuationOwner *>(opaque_owner);
+    if (owner == nullptr || !valid_alignment(alignment))
+        allocation_failure();
+    if (owner->capacity == 0 || (owner->size + 1) * 4 >= owner->capacity * 3) {
+        const auto new_capacity = owner->capacity == 0 ? std::size_t { 8 } : owner->capacity * 2;
+        if (new_capacity < owner->capacity
+            || new_capacity > std::numeric_limits<std::size_t>::max()
+                    / sizeof(RyoRuntimeContinuationAllocation))
+            allocation_failure();
+        auto *allocations = static_cast<RyoRuntimeContinuationAllocation *>(
+            ryo_rt_alloc(new_capacity * sizeof(RyoRuntimeContinuationAllocation),
+                alignof(RyoRuntimeContinuationAllocation)));
+        std::memset(allocations, 0,
+            new_capacity * sizeof(RyoRuntimeContinuationAllocation));
+        for (std::size_t index = 0; index < owner->capacity; ++index) {
+            const auto &old = owner->allocations[index];
+            if (old.storage == nullptr)
+                continue;
+            auto slot = static_cast<std::size_t>(old.site) & (new_capacity - 1);
+            while (allocations[slot].storage != nullptr)
+                slot = (slot + 1) & (new_capacity - 1);
+            allocations[slot] = old;
+        }
+        ryo_rt_release(owner->allocations);
+        owner->allocations = allocations;
+        owner->capacity = new_capacity;
+    }
+
+    auto slot = static_cast<std::size_t>(site) & (owner->capacity - 1);
+    while (owner->allocations[slot].storage != nullptr) {
+        auto &existing = owner->allocations[slot];
+        if (existing.site == site) {
+            if (existing.size != size || existing.alignment != alignment)
+                allocation_failure();
+            return existing.storage;
+        }
+        slot = (slot + 1) & (owner->capacity - 1);
+    }
+    auto *storage = ryo_rt_alloc(size, alignment);
+    owner->allocations[slot] = { site, size, alignment, storage };
+    ++owner->size;
+    return storage;
+}
+
+extern "C" void ryo_rt_continuation_owner_enter(void *opaque_owner)
+{
+    auto *owner = static_cast<RyoRuntimeContinuationOwner *>(opaque_owner);
+    if (owner == nullptr || owner->active_calls == std::numeric_limits<std::size_t>::max())
+        allocation_failure();
+    ++owner->active_calls;
+}
+
+extern "C" void ryo_rt_continuation_owner_keep(void *opaque_owner)
+{
+    auto *owner = static_cast<RyoRuntimeContinuationOwner *>(opaque_owner);
+    if (owner != nullptr)
+        owner->release_requested = false;
+}
+
+extern "C" void ryo_rt_continuation_owner_release(void *opaque_owner)
+{
+    auto *owner = static_cast<RyoRuntimeContinuationOwner *>(opaque_owner);
+    if (owner == nullptr)
+        return;
+    owner->release_requested = true;
+    if (owner->active_calls != 0)
+        return;
+    for (std::size_t index = 0; index < owner->capacity; ++index)
+        ryo_rt_release(owner->allocations[index].storage);
+    ryo_rt_release(owner->allocations);
+    ryo_rt_release(owner);
+}
+
+extern "C" void ryo_rt_continuation_owner_leave(void *opaque_owner)
+{
+    auto *owner = static_cast<RyoRuntimeContinuationOwner *>(opaque_owner);
+    if (owner == nullptr || owner->active_calls == 0)
+        allocation_failure();
+    --owner->active_calls;
+    if (owner->active_calls == 0 && owner->release_requested)
+        ryo_rt_continuation_owner_release(owner);
+}
+
+extern "C" void *ryo_rt_task_invocation_set(void *invocation)
+{
+    auto *previous = task_invocation;
+    task_invocation = invocation;
+    task_current_id = 0;
+    task_current_signature = 0;
+    return previous;
+}
+
+extern "C" void *ryo_rt_task_detach_current()
+{
+    auto *invocation = task_invocation;
+    if (invocation == nullptr)
+        return nullptr;
+    auto *record = task_invocation_record(invocation);
+    auto *status = record->status;
+    if (status == nullptr || status->suspended)
+        return nullptr;
+    if (status->cancelled)
+        ryo_rt_abort();
+    auto *pending = static_cast<TaskPending *>(
+        ryo_rt_alloc(sizeof(TaskPending), alignof(TaskPending)));
+    pending->invocation = invocation;
+    pending->state = TaskPending::State::Suspended;
+    lock_task();
+    if (task_next_id == 0) {
+        unlock_task();
+        destroy_task(pending);
+        return nullptr;
+    }
+    pending->id = task_next_id++;
+    pending->next = task_pending;
+    task_pending = pending;
+    unlock_task();
+    status->suspended = true;
+    status->cancelled = false;
+    task_current_id = pending->id;
+    task_current_signature = record->result_signature;
+    return record->result_storage;
+}
+
+extern "C" std::uint64_t ryo_rt_task_current_id()
+{
+    return task_current_id;
+}
+
+extern "C" std::uint64_t ryo_rt_task_current_signature()
+{
+    return task_current_signature;
+}
+
+extern "C" std::uint8_t ryo_rt_task_complete(
+    std::uint64_t request_id, const void *result, std::uint64_t result_size,
+    std::uint64_t result_alignment, std::uint64_t result_signature)
+{
+    if (result == nullptr)
+        return 0;
+    const auto address = reinterpret_cast<std::uintptr_t>(result);
+    if (result_alignment == 0 || address % result_alignment != 0)
+        return 0;
+    auto *pending = claim_completion_task(
+        request_id, result_size, result_alignment, result_signature);
+    if (pending == nullptr)
+        return 0;
+    auto *record = task_invocation_record(pending->invocation);
+    std::memcpy(record->result_storage, result, static_cast<std::size_t>(result_size));
+    auto *status = record->status;
+    status->suspended = false;
+    status->cancelled = false;
+    if (task_invocation == pending->invocation) {
+        pending->state = TaskPending::State::Completed;
+        destroy_task(pending);
+        return 1;
+    }
+    using Continuation = void (*)(void *, void *, void *, void *, std::uint8_t);
+    auto callback = reinterpret_cast<Continuation>(record->continuation);
+    callback(record->continuation_site, record->result_storage,
+        record->output_storage, record->scope, 0);
+    pending->state = TaskPending::State::Completed;
+    destroy_task(pending);
+    return 1;
+}
+
+extern "C" std::uint8_t ryo_rt_task_cancel(std::uint64_t request_id)
+{
+    auto *pending = claim_task(request_id, TaskPending::State::Cancelling);
+    if (pending == nullptr)
+        return 0;
+    auto *record = task_invocation_record(pending->invocation);
+    if (record->status != nullptr)
+        record->status->cancelled = true;
+    using Continuation = void (*)(void *, void *, void *, void *, std::uint8_t);
+    auto callback = reinterpret_cast<Continuation>(record->continuation);
+    callback(record->continuation_site, record->result_storage,
+        record->output_storage, record->scope, 1);
+    pending->state = TaskPending::State::Cleaned;
+    auto *site = static_cast<void **>(record->continuation_site);
+    auto *frame = site == nullptr ? nullptr : static_cast<void *>(site[0]);
+    auto *frame_fields = static_cast<void **>(frame);
+    if (frame_fields != nullptr && frame_fields[5] != nullptr)
+        ryo_rt_continuation_owner_release(frame_fields[5]);
+    destroy_task(pending);
+    return 1;
+}
+
 extern "C" void ryo_rt_release(void *pointer)
 {
     if (pointer == nullptr)
@@ -1522,7 +1828,18 @@ windows_spawn_failed:
     int parent_stdin = -1;
     int parent_stdout = -1;
     int parent_stderr = -1;
+    int spawn_error_read = -1;
+    int spawn_error_write = -1;
+    int spawn_error_pipe[2] {};
+    int child_error = 0;
+    std::size_t child_error_bytes = 0;
     pid_t child = -1;
+    if (::pipe(spawn_error_pipe) != 0)
+        goto posix_spawn_failed;
+    spawn_error_read = spawn_error_pipe[0];
+    spawn_error_write = spawn_error_pipe[1];
+    if (::fcntl(spawn_error_write, F_SETFD, FD_CLOEXEC) != 0)
+        goto posix_spawn_failed;
     if (stdin_mode == 2) {
         int pipe_fds[2];
         if (::pipe(pipe_fds) != 0)
@@ -1550,6 +1867,7 @@ windows_spawn_failed:
         goto posix_spawn_failed;
     }
     if (child == 0) {
+        ::close(spawn_error_read);
         if (child_stdin >= 0) {
             ::dup2(child_stdin, STDIN_FILENO);
             ::close(child_stdin);
@@ -1570,8 +1888,11 @@ windows_spawn_failed:
             const int output = stdout_mode == 1 ? ::open("/dev/null", O_WRONLY) : -1;
             const int diagnostic = stderr_mode == 1 ? ::open("/dev/null", O_WRONLY) : -1;
             if ((stdin_mode == 1 && input < 0) || (stdout_mode == 1 && output < 0)
-                || (stderr_mode == 1 && diagnostic < 0))
+                || (stderr_mode == 1 && diagnostic < 0)) {
+                const int failure = errno;
+                (void)::write(spawn_error_write, &failure, sizeof(failure));
                 ::_exit(127);
+            }
             if (input >= 0)
                 ::dup2(input, STDIN_FILENO);
             if (output >= 0)
@@ -1585,18 +1906,52 @@ windows_spawn_failed:
             if (diagnostic >= 0)
                 ::close(diagnostic);
         }
-        if (working_directory != nullptr && working_directory[0] != '\0')
-            ::chdir(working_directory);
+        if (working_directory != nullptr && working_directory[0] != '\0'
+            && ::chdir(working_directory) != 0) {
+            const int failure = errno;
+            (void)::write(spawn_error_write, &failure, sizeof(failure));
+            ::_exit(127);
+        }
         for (std::uint64_t index = 0; index < environment_count; ++index) {
             const char *entry = environment[index];
             const char *separator = entry == nullptr ? nullptr : std::strchr(entry, '=');
-            if (separator == nullptr || separator == entry)
+            if (separator == nullptr || separator == entry) {
+                const int failure = EINVAL;
+                (void)::write(spawn_error_write, &failure, sizeof(failure));
                 ::_exit(127);
-            if (::putenv(const_cast<char *>(entry)) != 0)
+            }
+            if (::putenv(const_cast<char *>(entry)) != 0) {
+                const int failure = errno;
+                (void)::write(spawn_error_write, &failure, sizeof(failure));
                 ::_exit(127);
+            }
         }
         ::execvp(program, argv);
+        const int failure = errno;
+        (void)::write(spawn_error_write, &failure, sizeof(failure));
         ::_exit(127);
+    }
+    ::close(spawn_error_write);
+    spawn_error_write = -1;
+    while (child_error_bytes < sizeof(child_error)) {
+        const auto read_count = ::read(spawn_error_read,
+            reinterpret_cast<char *>(&child_error) + child_error_bytes,
+            sizeof(child_error) - child_error_bytes);
+        if (read_count > 0) {
+            child_error_bytes += static_cast<std::size_t>(read_count);
+        } else if (read_count < 0 && errno == EINTR) {
+            continue;
+        } else {
+            break;
+        }
+    }
+    ::close(spawn_error_read);
+    spawn_error_read = -1;
+    if (child_error_bytes != 0) {
+        int status = 0;
+        (void)::waitpid(child, &status, 0);
+        set_process_error(error, child_error);
+        goto posix_spawn_failed;
     }
     ryo_rt_release(argv);
     if (child_stdin >= 0)
@@ -1616,6 +1971,10 @@ windows_spawn_failed:
     return 0;
 
 posix_spawn_failed:
+    if (spawn_error_read >= 0)
+        ::close(spawn_error_read);
+    if (spawn_error_write >= 0)
+        ::close(spawn_error_write);
     if (child_stdin >= 0)
         ::close(child_stdin);
     if (child_stdout >= 0)
@@ -1656,6 +2015,10 @@ extern "C" std::int32_t ryo_rt_process_wait(
     set_process_status(static_cast<std::int32_t>(status), kind, code);
     return 0;
 #else
+    if (handle <= 0) {
+        set_process_error(error, EINVAL);
+        return -1;
+    }
     int status = 0;
     pid_t result = 0;
     do {
@@ -1697,6 +2060,10 @@ extern "C" std::int32_t ryo_rt_process_try_wait(std::intptr_t handle, std::uint8
     set_process_status(static_cast<std::int32_t>(status), kind, code);
     return 0;
 #else
+    if (handle <= 0) {
+        set_process_error(error, EINVAL);
+        return -1;
+    }
     int status = 0;
     const pid_t result = ::waitpid(static_cast<pid_t>(handle), &status, WNOHANG);
     if (result == 0)
@@ -1721,6 +2088,10 @@ extern "C" std::int32_t ryo_rt_process_kill(std::intptr_t handle, std::int32_t *
         return -1;
     }
 #else
+    if (handle <= 0) {
+        set_process_error(error, EINVAL);
+        return -1;
+    }
     if (::kill(static_cast<pid_t>(handle), SIGKILL) != 0) {
         set_process_error(error, errno);
         return -1;
@@ -1739,9 +2110,18 @@ extern "C" std::int32_t ryo_rt_process_detach(std::intptr_t handle, std::int32_t
     }
     return 0;
 #else
-    (void)handle;
-    set_process_error(error, ENOTSUP);
-    return -1;
+    if (handle <= 0) {
+        set_process_error(error, EINVAL);
+        return -1;
+    }
+    pthread_t thread;
+    if (pthread_create(&thread, nullptr, reap_detached_process,
+            reinterpret_cast<void *>(handle)) != 0) {
+        set_process_error(error, errno);
+        return -1;
+    }
+    pthread_detach(thread);
+    return 0;
 #endif
 }
 

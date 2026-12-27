@@ -275,6 +275,7 @@ struct FieldDecl {
 
 struct InterfaceMethod {
     bool is_private = false;
+    bool is_suspending = false;
     std::string name;
     std::vector<std::string> generic_parameters;
     std::vector<bool> generic_parameter_packs;

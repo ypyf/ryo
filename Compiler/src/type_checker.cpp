@@ -3811,6 +3811,13 @@ void TypeChecker::validate_effect_decl(const EffectDecl &effect, std::size_t fil
         if (!operations.insert(operation.name).second)
             report(
                 file_index, "duplicate effect operation `" + operation.name + "`", operation.span);
+        if (operation.is_suspending
+            && (effect.is_error
+                || (operation.return_type.has_value()
+                    && operation.return_type->kind == TypeExpr::Kind::Never)))
+            report(file_index,
+                "a `suspend` operation cannot be an error operation or have result type `Never`",
+                operation.span);
         auto signature_parameters = effect.parameters;
         signature_parameters.insert(signature_parameters.end(),
             operation.generic_parameters.begin(), operation.generic_parameters.end());

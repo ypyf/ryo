@@ -588,6 +588,7 @@ struct MirFunction {
     bool external_c_abi = false;
     bool c_variadic = false;
     bool has_continuation = false;
+    bool requires_persistent_continuation = false;
     bool requires_effect_context = false;
     std::vector<GenericParameter> generic_parameters;
     ConstraintSet constraints;

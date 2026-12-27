@@ -10,6 +10,116 @@ using ryo::runtime::filetime_unix_nanos;
 using ryo::runtime::monotonic_nanos;
 using ryo::runtime::unix_nanos;
 
+namespace {
+int task_callback_count = 0;
+void task_test_callback(void *, void *input, void *output, void *, std::uint8_t mode)
+{
+    if (mode != 0)
+        return;
+    ++task_callback_count;
+    *static_cast<std::uint32_t *>(output) = *static_cast<std::uint32_t *>(input) + 1;
+}
+}
+
+TEST_CASE("Task completion claims a detached invocation once")
+{
+    std::uint32_t result = 0;
+    std::uint32_t output = 0;
+    RyoRuntimeSuspensionStatus status { false, nullptr, false };
+    void *invocation[13] { };
+    invocation[0] = reinterpret_cast<void *>(task_test_callback);
+    invocation[3] = &result;
+    invocation[5] = &status;
+    invocation[9] = &output;
+    invocation[10] = reinterpret_cast<void *>(sizeof(result));
+    invocation[11] = reinterpret_cast<void *>(alignof(std::uint32_t));
+    invocation[12] = reinterpret_cast<void *>((sizeof(result) << 32) ^ alignof(std::uint32_t));
+    const auto previous = ryo_rt_task_invocation_set(invocation);
+    CHECK(ryo_rt_task_detach_current() == &result);
+    const auto request_id = ryo_rt_task_current_id();
+    ryo_rt_task_invocation_set(previous);
+    const std::uint32_t completed = 41;
+    CHECK(ryo_rt_task_complete(request_id, &completed, sizeof(completed),
+              alignof(std::uint32_t), ((sizeof(completed) << 32) ^ alignof(std::uint32_t)) + 1)
+        == 0);
+    CHECK(ryo_rt_task_complete(request_id, &completed, sizeof(completed),
+              alignof(std::uint32_t), (sizeof(completed) << 32) ^ alignof(std::uint32_t))
+        == 1);
+    CHECK(output == 42);
+    CHECK(task_callback_count == 1);
+    CHECK(ryo_rt_task_complete(request_id, &completed, sizeof(completed),
+              alignof(std::uint32_t), (sizeof(completed) << 32) ^ alignof(std::uint32_t))
+        == 0);
+    CHECK(ryo_rt_task_cancel(request_id) == 0);
+}
+
+TEST_CASE("Task cancellation rejects a later completion")
+{
+    std::uint32_t result = 0;
+    std::uint32_t output = 0;
+    RyoRuntimeSuspensionStatus status { false, nullptr, false };
+    void *frame[6] { };
+    void *site[2] { frame, nullptr };
+    void *invocation[13] { };
+    auto *owner = ryo_rt_continuation_owner_create();
+    frame[5] = owner;
+    invocation[0] = reinterpret_cast<void *>(task_test_callback);
+    invocation[1] = site;
+    invocation[3] = &result;
+    invocation[5] = &status;
+    invocation[9] = &output;
+    invocation[10] = reinterpret_cast<void *>(sizeof(result));
+    invocation[11] = reinterpret_cast<void *>(alignof(std::uint32_t));
+    invocation[12] = reinterpret_cast<void *>((sizeof(result) << 32) ^ alignof(std::uint32_t));
+    const auto previous = ryo_rt_task_invocation_set(invocation);
+    CHECK(ryo_rt_task_detach_current() == &result);
+    const auto request_id = ryo_rt_task_current_id();
+    ryo_rt_task_invocation_set(previous);
+    ryo_rt_continuation_owner_enter(owner);
+    ryo_rt_continuation_owner_keep(owner);
+    ryo_rt_continuation_owner_leave(owner);
+    CHECK(ryo_rt_task_cancel(request_id) == 1);
+    CHECK(status.cancelled);
+    const std::uint32_t completed = 7;
+    CHECK(ryo_rt_task_complete(request_id, &completed, sizeof(completed),
+              alignof(std::uint32_t), (sizeof(completed) << 32) ^ alignof(std::uint32_t))
+        == 0);
+    CHECK(task_callback_count == 1);
+}
+
+TEST_CASE("continuation owner reuses aligned persistent allocation sites")
+{
+    auto *owner = ryo_rt_continuation_owner_create();
+    auto *first = static_cast<std::uint64_t *>(ryo_rt_continuation_owner_alloc(
+        owner, 0x100000001ULL, sizeof(std::uint64_t), alignof(std::uint64_t)));
+    *first = 41;
+    auto *reused = static_cast<std::uint64_t *>(ryo_rt_continuation_owner_alloc(
+        owner, 0x100000001ULL, sizeof(std::uint64_t), alignof(std::uint64_t)));
+    auto *separate = static_cast<std::uint64_t *>(ryo_rt_continuation_owner_alloc(
+        owner, 0x100000002ULL, sizeof(std::uint64_t), alignof(std::uint64_t)));
+    CHECK(reused == first);
+    CHECK(separate != first);
+    CHECK(*reused == 41);
+    ryo_rt_continuation_owner_release(owner);
+}
+
+TEST_CASE("continuation owner defers release until active callbacks leave")
+{
+    auto *owner = ryo_rt_continuation_owner_create();
+    auto *storage = static_cast<std::uint64_t *>(ryo_rt_continuation_owner_alloc(
+        owner, 7, sizeof(std::uint64_t), alignof(std::uint64_t)));
+    ryo_rt_continuation_owner_enter(owner);
+    ryo_rt_continuation_owner_release(owner);
+    *storage = 93;
+    CHECK(*storage == 93);
+    ryo_rt_continuation_owner_keep(owner);
+    ryo_rt_continuation_owner_leave(owner);
+    CHECK(*storage == 93);
+    ryo_rt_continuation_owner_enter(owner);
+    ryo_rt_continuation_owner_release(owner);
+    ryo_rt_continuation_owner_leave(owner);
+}
+
 TEST_CASE("Unix nanoseconds preserve the epoch and signed range")
 {
     CHECK(unix_nanos(0, 0) == 0);

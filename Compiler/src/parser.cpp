@@ -517,6 +517,7 @@ private:
             const auto member_start = current();
             InterfaceMethod operation;
             operation.is_private = consume("private");
+            operation.is_suspending = consume("suspend");
             auto operation_name = take_name(true);
             if (!operation_name)
                 return std::nullopt;

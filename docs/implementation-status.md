@@ -270,6 +270,16 @@ masks the selected effect binding, preserving sibling effects and outer
 bindings. Continuations retain both the suspended computation and the
 handling boundary's completion route.
 
+Suspending effect operations are recognized in declarations and retained in
+HIR. The compiler rejects suspending error operations and operations with the
+`Never` result. `std/task` provides an opaque `Task` bridge for typed
+suspending effect controls. `suspend_current[T]` publishes the current
+continuation, `current_task()` obtains its opaque task handle, and
+`complete[T]` or `cancel` finish it. Completion and cancellation claim the task
+under a runtime lock, so stale and duplicate IDs are rejected. The
+compiler-generated invocation record carries the typed result size and the
+output storage needed by a resumed continuation.
+
 ### Effect row polymorphism
 
 Effect row polymorphism is specified but not implemented. In particular, the

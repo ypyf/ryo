@@ -2,7 +2,6 @@ import "std/effects";
 import "std/io";
 import "std/mem";
 import "std/option";
-import "std/option";
 import "std/process";
 import "std/string";
 import "std/testing";
@@ -12,16 +11,16 @@ type MockProcess struct {}
 
 instance process.Process for MockProcess {
     func spawn(self: Self, config: process.ProcessConfig) process.ProcessHandle {
-        return process.ProcessHandle.from_id(17);
+        return process.ProcessHandle.from_token(17);
     }
 
-    func wait(self: Self, handle: process.ProcessHandle) process.RawExitStatus {
-        return process.RawExitStatus.exited(0);
+    func wait(self: Self, handle: process.ProcessHandle) process.ExitStatus {
+        return process.ExitStatus.exited(0);
     }
 
     func try_wait(self: Self, handle: process.ProcessHandle)
-        option.Option[process.RawExitStatus] {
-        return option.Option.Some(process.RawExitStatus.exited(0));
+        option.Option[process.ExitStatus] {
+        return option.Option.Some(process.ExitStatus.exited(0));
     }
 
     func kill(self: Self, handle: process.ProcessHandle) {}
@@ -68,8 +67,9 @@ func check_piped_output() bool {
         var child = command.spawn() |> process.OsProcess{};
         var buffer: [8]u8;
         var count: usize = 0;
-        if child.stdout() case option.Option.Some(stream) {
-            count = io.Reader.read(buffer[..]) |> &stream;
+        stream := child.stdout();
+        if stream.is_open() {
+            count = io.Reader.read(buffer[..]) |> stream;
             stream.close();
         }
         status := child.wait() |> process.OsProcess{};
@@ -86,6 +86,56 @@ func check_piped_output() bool {
 
 test "piped child output implements io.Reader" {
     testing.expect(check_piped_output());
+}
+
+func check_wait_with_output() bool {
+    return {
+        command := process.Command.init("/bin/sh");
+        command.arg("-c");
+        command.arg("printf out; printf err >&2");
+        result := command.output() |> process.OsProcess{};
+        command.drop();
+        stdout := result.stdout.as_slice();
+        stderr := result.stderr.as_slice();
+        valid := stdout.len == 3 && stderr.len == 3
+            && stdout[0] == u8('o') && stdout[1] == u8('u') && stdout[2] == u8('t')
+            && stderr[0] == u8('e') && stderr[1] == u8('r') && stderr[2] == u8('r')
+            && result.status.success();
+        result.drop();
+        return valid;
+    } |> mem.HeapAlloc{} catch {
+        Failure[process.ProcessError].raise(_) => false,
+        Failure[string.StringError].raise(_) => false,
+        Failure[mem.AllocationError].raise(_) => false,
+        Failure[io.IoError].raise(_) => false,
+    };
+}
+
+test "wait_with_output is a synchronous process composition" {
+    testing.expect(check_wait_with_output());
+}
+
+func check_wait_with_output_drains_both_pipes() bool {
+    return {
+        command := process.Command.init("/bin/sh");
+        command.arg("-c");
+        command.arg("yes x 2>/dev/null | head -c 200000 & yes y 2>/dev/null | head -c 200000 >&2 & wait");
+        result := command.output() |> process.OsProcess{};
+        command.drop();
+        valid := result.stdout.as_slice().len == 200000
+            && result.stderr.as_slice().len == 200000 && result.status.success();
+        result.drop();
+        return valid;
+    } |> mem.HeapAlloc{} catch {
+        Failure[process.ProcessError].raise(_) => false,
+        Failure[string.StringError].raise(_) => false,
+        Failure[mem.AllocationError].raise(_) => false,
+        Failure[io.IoError].raise(_) => false,
+    };
+}
+
+test "wait_with_output drains both pipes without deadlocking" {
+    testing.expect(check_wait_with_output_drains_both_pipes());
 }
 
 func check_process_environment() bool {
@@ -106,4 +156,167 @@ func check_process_environment() bool {
 
 test "process command passes environment overrides" {
     testing.expect(check_process_environment());
+}
+
+func check_invalid_working_directory_fails() bool {
+    return {
+        command := process.Command.init("/usr/bin/true");
+        command.current_dir("/path/that/does/not/exist");
+        status := command.status() |> process.OsProcess{};
+        command.drop();
+        return false;
+    } |> mem.HeapAlloc{} catch {
+        Failure[process.ProcessError].raise(_) => true,
+        Failure[string.StringError].raise(_) => false,
+        Failure[mem.AllocationError].raise(_) => false,
+    };
+}
+
+test "invalid working directory makes the child fail" {
+    testing.expect(check_invalid_working_directory_fails());
+}
+
+func check_nonzero_exit_status() bool {
+    return {
+        command := process.Command.init("/bin/sh");
+        command.arg("-c");
+        command.arg("exit 7");
+        status := command.status() |> process.OsProcess{};
+        command.drop();
+        if status.code() case option.Option.Some(code) { return code == 7; }
+        return false;
+    } |> mem.HeapAlloc{} catch {
+        Failure[process.ProcessError].raise(_) => false,
+        Failure[string.StringError].raise(_) => false,
+        Failure[mem.AllocationError].raise(_) => false,
+    };
+}
+
+test "process reports nonzero exit status" {
+    testing.expect(check_nonzero_exit_status());
+}
+
+func check_pipe_round_trip() bool {
+    return {
+        command := process.Command.init("/bin/cat");
+        command.stdin(process.Stdio.Piped);
+        command.stdout(process.Stdio.Piped);
+        var child = command.spawn() |> process.OsProcess{};
+        writer := child.stdin();
+        io.Writer.write_all("hello from stdin") |> writer;
+        writer.close();
+        var buffer: [32]u8;
+        count := io.Reader.read(buffer[..]) |> child.stdout();
+        child.stdout().close();
+        status := child.wait() |> process.OsProcess{};
+        command.drop();
+        return status.success() && count == 16 && buffer[0] == u8('h')
+            && buffer[15] == u8('n');
+    } |> mem.HeapAlloc{} catch {
+        Failure[process.ProcessError].raise(_) => false,
+        Failure[string.StringError].raise(_) => false,
+        Failure[mem.AllocationError].raise(_) => false,
+        Failure[io.IoError].raise(_) => false,
+    };
+}
+
+test "stdin and stdout pipes round trip synchronously" {
+    testing.expect(check_pipe_round_trip());
+}
+
+func check_try_wait_then_kill() bool {
+    return {
+        command := process.Command.init("/bin/sh");
+        command.arg("-c");
+        command.arg("sleep 2");
+        var child = command.spawn() |> process.OsProcess{};
+        pending := child.try_wait() |> process.OsProcess{};
+        if pending case option.Option.Some(_) {
+            command.drop();
+            return false;
+        }
+        child.kill() |> process.OsProcess{};
+        status := child.wait() |> process.OsProcess{};
+        command.drop();
+        if status.signal() case option.Option.Some(signal) { return signal == 9; }
+        return false;
+    } |> mem.HeapAlloc{} catch {
+        Failure[process.ProcessError].raise(_) => false,
+        Failure[string.StringError].raise(_) => false,
+        Failure[mem.AllocationError].raise(_) => false,
+    };
+}
+
+test "try_wait reports pending and kill reports SIGKILL" {
+    testing.expect(check_try_wait_then_kill());
+}
+
+func check_missing_program_fails_child() bool {
+    return {
+        command := process.Command.init("/path/that/does/not/exist");
+        var child = command.spawn() |> process.OsProcess{};
+        status := child.wait() |> process.OsProcess{};
+        command.drop();
+        return false;
+    } |> mem.HeapAlloc{} catch {
+        Failure[process.ProcessError].raise(_) => true,
+        Failure[string.StringError].raise(_) => false,
+        Failure[mem.AllocationError].raise(_) => false,
+    };
+}
+
+test "missing program produces a failed child status" {
+    testing.expect(check_missing_program_fails_child());
+}
+
+func check_invalid_handle_rejected() bool {
+    return {
+        invalid := process.ProcessHandle.from_token(0);
+        process.Process.wait(invalid) |> process.OsProcess{};
+        return false;
+    } |> mem.HeapAlloc{} catch {
+        Failure[process.ProcessError].raise(_) => true,
+        Failure[mem.AllocationError].raise(_) => false,
+    };
+}
+
+test "invalid process handle is rejected" {
+    testing.expect(check_invalid_handle_rejected());
+}
+
+func check_child_wait_is_cached() bool {
+    return {
+        command := process.Command.init("/usr/bin/true");
+        var child = command.spawn() |> process.OsProcess{};
+        first := child.wait() |> process.OsProcess{};
+        second := child.wait() |> process.OsProcess{};
+        command.drop();
+        return first.success() && second.success();
+    } |> mem.HeapAlloc{} catch {
+        Failure[process.ProcessError].raise(_) => false,
+        Failure[string.StringError].raise(_) => false,
+        Failure[mem.AllocationError].raise(_) => false,
+    };
+}
+
+test "child wait can be called repeatedly through cached status" {
+    testing.expect(check_child_wait_is_cached());
+}
+
+func check_detach_releases_child() bool {
+    return {
+        command := process.Command.init("/usr/bin/true");
+        var child = command.spawn() |> process.OsProcess{};
+        child.detach() |> process.OsProcess{};
+        command.drop();
+        return true;
+    } |> mem.HeapAlloc{} catch {
+        Failure[process.ProcessError].raise(_) => false,
+        Failure[string.StringError].raise(_) => false,
+        Failure[mem.AllocationError].raise(_) => false,
+    };
+}
+
+test "detach releases the process without blocking the caller" {
+    testing.expect(check_detach_releases_child());
 }
