@@ -296,7 +296,10 @@ eligibility, and inserting a `const` cannot promote a variable into a
 constant-expression source.
 
 Aggregate locals support construction, reading, and whole-value assignment.
-In-place assignment to aggregate fields or elements is not permitted. Existing string and aggregate constant rules remain authoritative.
+In-place assignment to aggregate fields or elements is not permitted. During
+constant evaluation, fixed `[N]u8` values may compare with untyped strings by
+their bytes. Slices and arrays with other element types do not gain this
+operation. Existing string and aggregate constant rules remain authoritative.
 
 ## Allowed operations and storage
 

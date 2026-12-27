@@ -324,8 +324,11 @@ var inferred = "\xFF\0";                // [2]u8
 const fixed: []const u8 = "hello";         // typed slice constant
 ```
 
-The typed binding `fixed` uses slice operator rules. Only untyped byte
-constants participate in the constant concatenation and equality rules below.
+The typed binding `fixed` uses slice operator rules. Constant concatenation
+remains an operation on untyped byte constants. Equality also accepts a
+concrete fixed byte-array constant of type `[N]u8` against an untyped string
+when the string has the required length. The comparison uses the decoded byte
+sequences and does not extend to slices or other array element types.
 
 ## Constant Expressions
 
@@ -503,6 +506,10 @@ by length and byte content, with no Unicode normalization. Thus
 `"A" == "\x41"` and
 `"\xFF" == "\xff"` are true; `"a\0b" == "a\0c"` is false. String
 constant evaluation does not require a runtime allocation.
+
+During generic constant evaluation, a concrete `[N]u8` value parameter may be
+compared with an untyped string using the same byte comparison. The literal is
+accepted only when it is representable as the parameter's fixed array type.
 
 `+` concatenates two untyped string constants by appending the right operand's
 decoded bytes to the left operand's decoded bytes. Empty strings are identity

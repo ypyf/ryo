@@ -1157,9 +1157,6 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_operator_syntax(
         return std::nullopt;
     auto a = *left;
     auto b = *right;
-    if (a.kind == ConstantExpression::Kind::Aggregate
-        || b.kind == ConstantExpression::Kind::Aggregate)
-        return std::nullopt;
     const auto operation = resolve_scalar_operator(expression.syntax_operator);
     if (!charge_constant_operation(operation, a, b, expression.span))
         return std::nullopt;
@@ -1195,12 +1192,61 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_operator_syntax(
             result.float_type = bits;
         return result;
     }
+    // A fixed byte-array value parameter is represented as a typed string after
+    // generic substitution. Compare it by its bytes without invoking runtime
+    // equality instances. This is limited to [N]u8 constants and untyped strings.
+    if (operation == ScalarOperator::Equal || operation == ScalarOperator::NotEqual) {
+        const auto bytes = [&](const ConstantExpression &value) -> std::optional<std::string> {
+            if (value.kind == ConstantExpression::Kind::String
+                && (!value.is_typed()
+                    || type_table_.is_byte_array(
+                        type_table_.intern(resolve_alias(constant_type(value))))))
+                return value.bytes;
+            if (value.kind != ConstantExpression::Kind::Aggregate)
+                return std::nullopt;
+            const auto type = resolve_alias(constant_type(value));
+            if (!type_table_.is_byte_array(type_table_.intern(type)))
+                return std::nullopt;
+            std::string result;
+            result.reserve(value.elements.size());
+            for (const auto &element : value.elements) {
+                if (!element)
+                    return std::nullopt;
+                const auto byte = concrete_integer(*element);
+                const auto integer = byte ? byte->to_unsigned_bounded(255) : std::nullopt;
+                if (!integer)
+                    return std::nullopt;
+                result.push_back(static_cast<char>(*integer));
+            }
+            return result;
+        };
+        const auto left_bytes = bytes(a);
+        const auto right_bytes = bytes(b);
+        if (left_bytes && right_bytes && (a.is_typed() || b.is_typed())) {
+            if (a.is_typed() && b.is_typed()) {
+                if (a.result_type && b.result_type
+                    && !type_table_.equivalent(*a.result_type, *b.result_type))
+                    return std::nullopt;
+            } else {
+                const auto &typed = a.is_typed() ? a : b;
+                const auto &untyped = a.is_typed() ? b : a;
+                if (typed.result_type && !constant_matches_type(untyped, constant_type(typed)))
+                    return std::nullopt;
+            }
+            return ConstantExpression::boolean_value(operation == ScalarOperator::Equal
+                    ? *left_bytes == *right_bytes
+                    : *left_bytes != *right_bytes);
+        }
+    }
+    if (a.kind == ConstantExpression::Kind::Aggregate
+        || b.kind == ConstantExpression::Kind::Aggregate)
+        return std::nullopt;
     if (a.category() != b.category())
         return std::nullopt;
     if (a.category() == ConstantExpression::Category::String) {
-        if (a.is_typed() || b.is_typed())
-            return std::nullopt;
         if (operation != ScalarOperator::Add && !equality)
+            return std::nullopt;
+        if ((a.is_typed() || b.is_typed()) && !equality)
             return std::nullopt;
         return ConstantExpression::binary(operation, std::move(a), std::move(b));
     }

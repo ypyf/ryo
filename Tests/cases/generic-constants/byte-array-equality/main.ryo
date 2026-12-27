@@ -1,0 +1,19 @@
+import "std/testing";
+
+const matches(N: usize, value: [N]u8): bool = {
+    return value == "windows";
+};
+
+const differs(N: usize, value: [N]u8): bool = {
+    return value != "windows";
+};
+
+test "fixed byte generic constants compare with strings" {
+    testing.expect(matches("windows"));
+    testing.expect(!matches("linux!!"));
+    testing.expect(differs("linux!!"));
+    testing.expect(!differs("windows"));
+}
+
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3
