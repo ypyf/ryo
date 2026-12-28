@@ -1,0 +1,9 @@
+compile_if false {
+    compile_error("discarded branch diagnostic");
+} else {
+    func main() {}
+}
+
+// RUN: compile
+// EXIT: 0
+// STDERR-ABSENT: "discarded branch diagnostic"

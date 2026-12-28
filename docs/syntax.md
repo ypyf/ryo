@@ -4,12 +4,13 @@ This document is the formal syntax definition of Ryo. It uses Extended Backus-Na
 
 ## 1. Compilation Units
 
-A source file contains zero or more imports followed by top-level declarations.
-Conditional declarations may contain further imports and declarations.
+A source file contains zero or more imports followed by top-level items.
+Conditional declarations may contain further imports and top-level items.
 Module and import semantics are defined in [Modules](modules.md).
 
 ```ebnf
-source_file ::= { import_decl ";" } { top_decl }
+source_file ::= { import_decl ";" } { top_level_item }
+top_level_item ::= top_decl | compile_error_call ";"
 import_decl ::= qualified_import | named_import
 qualified_import ::= "import" string_lit [ "as" identifier ]
 named_import ::= "import" "{" import_item { "," import_item } [ "," ] "}" "from" string_lit
@@ -22,8 +23,12 @@ test_decl  ::= "test" [ identifier | string_lit ] block
 compile_if_decl ::= "compile_if" expression declaration_block
                     { "else" "if" expression declaration_block }
                     [ "else" declaration_block ]
-declaration_block ::= "{" { import_decl ";" | top_decl } "}"
+declaration_block ::= "{" { import_decl ";" | top_level_item } "}"
+compile_error_call ::= "compile_error" [ "[" type_arg_list "]" ] call_suffix
 ```
+
+Only `compile_error_call` is permitted as a top-level expression statement.
+Generic arguments and argument count are checked semantically.
 
 `private` may precede a type (including an interface, effect, or error
 declaration), an ordinary or extern function, a method, a module-level `var`, `let`, or

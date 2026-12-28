@@ -1,0 +1,9 @@
+compile_if true {
+    compile_error("selected branch diagnostic");
+} else {
+    func main() {}
+}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "selected branch diagnostic"

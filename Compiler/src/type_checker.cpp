@@ -563,6 +563,13 @@ TypeCheckResult TypeChecker::check(bool check_unsafe)
     bind_type_syntax();
     if (!diagnostics_.empty())
         return TypeCheckResult { diagnostics_.take(), { } };
+    for (const auto &file : files_) {
+        current_file_ = file.file_index;
+        for (const auto &expression : file.compile_errors)
+            execute_compile_error(*expression, current_file_, { });
+    }
+    if (!diagnostics_.empty())
+        return TypeCheckResult { diagnostics_.take(), { } };
     // Self bindings are fixed after syntax binding. Index their identities
     // once instead of searching every declaration at each method expression.
     for (const auto &[declaration, scope] : symbols_.scopes)

@@ -402,6 +402,7 @@ struct CompileIfDecl {
         std::vector<TestDecl> tests;
         std::vector<std::shared_ptr<InstanceSyntax>> instances;
         std::vector<CompileIfDecl> compile_ifs;
+        std::vector<ExprPtr> compile_errors;
     };
     std::vector<Branch> branches;
     Branch fallback;
@@ -418,6 +419,7 @@ struct SourceFile {
     std::vector<CompileIfDecl> compile_ifs;
     std::vector<TestDecl> tests;
     std::vector<std::shared_ptr<InstanceSyntax>> instances;
+    std::vector<ExprPtr> compile_errors;
 
     [[nodiscard]] std::span<const TopDecl> members(const InstanceSyntax &instance) const
     {

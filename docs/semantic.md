@@ -1473,6 +1473,10 @@ system and fails that evaluation. The message must evaluate to a string or a
 `[N]u8` constant. Discarded generic-constant branches and uninstantiated applications
 do not emit diagnostics. Evaluation notes identify the enclosing constant calls.
 
+At the top level, a `compile_error` call is evaluated during semantic checking.
+Calls in unselected top-level `compile_if` branches are discarded with those
+branches and do not report diagnostics.
+
 The call requires a constant-evaluation context. A function's `const` parameters
 do not make its ordinary statements execute at compile time; use a generic
 constant to validate them. This operation has no runtime implementation.

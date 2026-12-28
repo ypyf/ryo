@@ -247,11 +247,32 @@ private:
                 source.compile_ifs.push_back(std::move(*conditional));
                 continue;
             }
+            if (at("compile_error")) {
+                auto call = parse_top_level_compile_error();
+                if (!call)
+                    return std::nullopt;
+                source.compile_errors.push_back(std::move(call));
+                continue;
+            }
             if (!parse_top_decl(source)) {
                 return std::nullopt;
             }
         }
         return source;
+    }
+
+    ExprPtr parse_top_level_compile_error()
+    {
+        auto expression = parse_expression();
+        if (!expression || !expect(";"))
+            return { };
+        if (expression->kind != Expr::Kind::Call || expression->children.empty()
+            || expression->children.front()->reference().kind != Expr::Kind::Name
+            || expression->children.front()->reference().value != "compile_error") {
+            report("only a compile_error call is allowed as a top-level expression");
+            return { };
+        }
+        return expression;
     }
 
     std::optional<ImportDecl> parse_import_decl()
@@ -331,6 +352,11 @@ private:
                     if (!nested)
                         return std::nullopt;
                     fragment.compile_ifs.push_back(std::move(*nested));
+                } else if (at("compile_error")) {
+                    auto call = parse_top_level_compile_error();
+                    if (!call)
+                        return std::nullopt;
+                    fragment.compile_errors.push_back(std::move(call));
                 } else if (!parse_top_decl(fragment)) {
                     return std::nullopt;
                 }
@@ -343,6 +369,7 @@ private:
             branch.tests = std::move(fragment.tests);
             branch.instances = std::move(fragment.instances);
             branch.compile_ifs = std::move(fragment.compile_ifs);
+            branch.compile_errors = std::move(fragment.compile_errors);
             return branch;
         };
         while (true) {

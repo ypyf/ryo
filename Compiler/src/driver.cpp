@@ -158,11 +158,9 @@ struct BuildConfiguration {
 
     [[nodiscard]] bool empty() const
     {
-        return sources.empty() && objects.empty()
-            && library_files.empty() && include_directories.empty()
-            && library_directories.empty() && c_args.empty()
-            && link_args.empty() && libraries.empty()
-            && frameworks.empty();
+        return sources.empty() && objects.empty() && library_files.empty()
+            && include_directories.empty() && library_directories.empty() && c_args.empty()
+            && link_args.empty() && libraries.empty() && frameworks.empty();
     }
 };
 
@@ -237,8 +235,8 @@ struct BuildConfiguration {
     return result;
 }
 
-[[nodiscard]] bool parse_native_field(BuildDependency &dependency, std::string_view key,
-    std::string_view value, std::string &message)
+[[nodiscard]] bool parse_native_field(
+    BuildDependency &dependency, std::string_view key, std::string_view value, std::string &message)
 {
     static constexpr std::array path_fields {
         std::pair { "sources"sv, &BuildDependency::sources },
@@ -1219,6 +1217,8 @@ CompileResult compile_driver(const CompileOptions &options)
                 source.imports.insert(
                     source.imports.end(), branch->imports.begin(), branch->imports.end());
                 source.tests.insert(source.tests.end(), branch->tests.begin(), branch->tests.end());
+                source.compile_errors.insert(source.compile_errors.end(),
+                    branch->compile_errors.begin(), branch->compile_errors.end());
                 for (const auto &nested : branch->compile_ifs)
                     remaining.push_back({ pending.file, nested });
                 register_imports(source, files[pending.file], source_texts[pending.file],
