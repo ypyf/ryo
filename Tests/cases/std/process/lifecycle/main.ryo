@@ -30,7 +30,7 @@ instance process.Process for MockProcess {
 
 func check_process_lifecycle() bool {
     return {
-        command := process.Command.init("/usr/bin/true");
+        command := process.Command.new("/usr/bin/true");
         command.arg("--");
         status := command.status() |> process.OsProcess{};
         command.drop();
@@ -48,7 +48,7 @@ test "process effect spawns and waits for a child" {
 
 func check_mock_process() bool {
     return {
-        command := process.Command.init("ignored");
+        command := process.Command.new("ignored");
         status := command.status() |> MockProcess{};
         command.drop();
         return status.success();
@@ -61,7 +61,7 @@ test "process commands accept a lexical mock backend" {
 
 func check_piped_output() bool {
     return {
-        command := process.Command.init("/usr/bin/printf");
+        command := process.Command.new("/usr/bin/printf");
         command.arg("hello");
         command.stdout(process.Stdio.Piped);
         var child = command.spawn() |> process.OsProcess{};
@@ -90,7 +90,7 @@ test "piped child output implements io.Reader" {
 
 func check_wait_with_output() bool {
     return {
-        command := process.Command.init("/bin/sh");
+        command := process.Command.new("/bin/sh");
         command.arg("-c");
         command.arg("printf out; printf err >&2");
         result := command.output() |> process.OsProcess{};
@@ -117,7 +117,7 @@ test "wait_with_output is a synchronous process composition" {
 
 func check_wait_with_output_drains_both_pipes() bool {
     return {
-        command := process.Command.init("/bin/sh");
+        command := process.Command.new("/bin/sh");
         command.arg("-c");
         command.arg("yes x 2>/dev/null | head -c 200000 & yes y 2>/dev/null | head -c 200000 >&2 & wait");
         result := command.output() |> process.OsProcess{};
@@ -140,7 +140,7 @@ test "wait_with_output drains both pipes without deadlocking" {
 
 func check_process_environment() bool {
     return {
-        command := process.Command.init("/bin/sh");
+        command := process.Command.new("/bin/sh");
         command.arg("-c");
         command.arg("test \"$RYO_PROCESS_TEST\" = ok");
         command.env("RYO_PROCESS_TEST", "ok");
@@ -160,7 +160,7 @@ test "process command passes environment overrides" {
 
 func check_invalid_working_directory_fails() bool {
     return {
-        command := process.Command.init("/usr/bin/true");
+        command := process.Command.new("/usr/bin/true");
         command.current_dir("/path/that/does/not/exist");
         status := command.status() |> process.OsProcess{};
         command.drop();
@@ -178,7 +178,7 @@ test "invalid working directory makes the child fail" {
 
 func check_nonzero_exit_status() bool {
     return {
-        command := process.Command.init("/bin/sh");
+        command := process.Command.new("/bin/sh");
         command.arg("-c");
         command.arg("exit 7");
         status := command.status() |> process.OsProcess{};
@@ -198,7 +198,7 @@ test "process reports nonzero exit status" {
 
 func check_pipe_round_trip() bool {
     return {
-        command := process.Command.init("/bin/cat");
+        command := process.Command.new("/bin/cat");
         command.stdin(process.Stdio.Piped);
         command.stdout(process.Stdio.Piped);
         var child = command.spawn() |> process.OsProcess{};
@@ -226,7 +226,7 @@ test "stdin and stdout pipes round trip synchronously" {
 
 func check_try_wait_then_kill() bool {
     return {
-        command := process.Command.init("/bin/sh");
+        command := process.Command.new("/bin/sh");
         command.arg("-c");
         command.arg("sleep 2");
         var child = command.spawn() |> process.OsProcess{};
@@ -253,7 +253,7 @@ test "try_wait reports pending and kill reports SIGKILL" {
 
 func check_missing_program_fails_child() bool {
     return {
-        command := process.Command.init("/path/that/does/not/exist");
+        command := process.Command.new("/path/that/does/not/exist");
         var child = command.spawn() |> process.OsProcess{};
         status := child.wait() |> process.OsProcess{};
         command.drop();
@@ -286,7 +286,7 @@ test "invalid process handle is rejected" {
 
 func check_child_wait_is_cached() bool {
     return {
-        command := process.Command.init("/usr/bin/true");
+        command := process.Command.new("/usr/bin/true");
         var child = command.spawn() |> process.OsProcess{};
         first := child.wait() |> process.OsProcess{};
         second := child.wait() |> process.OsProcess{};
@@ -305,7 +305,7 @@ test "child wait can be called repeatedly through cached status" {
 
 func check_detach_releases_child() bool {
     return {
-        command := process.Command.init("/usr/bin/true");
+        command := process.Command.new("/usr/bin/true");
         var child = command.spawn() |> process.OsProcess{};
         child.detach() |> process.OsProcess{};
         command.drop();

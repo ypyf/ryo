@@ -11,15 +11,10 @@ Provides C scalar aliases with collision-resistant names such as
 The complete alias list, target mappings, and boundary rules are in
 [C Interoperability](c-interop.md#c-scalar-types).
 
-## `std/runtime`
-
-This module declares the low-level C ABI functions provided by the Ryo
-runtime. The native bindings are shared by `std/mem`, `std/io`, and
-`std/time`.
-The module is an implementation binding layer for the standard library.
-Application code should use the higher-level memory, I/O, and time APIs.
-Runtime symbol behavior, platform requirements, and ABI constraints are
-documented in [Ryo Runtime](runtime.md).
+Platform bindings are declared alongside their owning standard-library
+modules. `std/fs`, `std/io`, and `std/time` use conditional compilation to bind
+the system APIs for supported targets. Compiler-owned allocation, task,
+diagnostic, and numeric runtime entry points remain private runtime interfaces.
 
 ## `std/task`
 
@@ -349,13 +344,14 @@ is accepted, and the bytes already copied remain in the buffer.
 buffer or its storage invalidates the view. The buffer does not own or extend
 the storage lifetime and performs no allocation.
 
+`FileMode` selects read, write, append, read/write, or read/append access.
 `File` implements both `Reader` and `Writer` for file input and output.
 
-The runtime represents streams with opaque native handles and does not buffer
-IO. Standard streams use
-reserved handles for stdin, stdout, and stderr. File opening, reads, writes,
-flushing, and closing use the host operating system's file APIs. The public
-`File` type does not expose C `FILE` objects or platform handle representation.
+The module selects `std/io/platform/posix` on Linux and macOS or
+`std/io/platform/windows` on Windows at compile time. These modules implement
+file opening, reads, writes, flushing, closing, and standard stream handles
+with the host operating system's APIs. The public `File` API is shared across
+the platform modules.
 
 ```ryo
 type IoError enum {
@@ -881,9 +877,9 @@ type OsProcess struct {}
 type Command struct { /* configuration fields are private */ }
 type Child struct { /* process handle and cached status are private */ }
 type Pipe struct { /* one standard stream endpoint, private state */ }
-func ProcessHandle.from_token(value: isize) ProcessHandle;
+func ProcessHandle.from_token(value: i32) ProcessHandle;
 
-func Command.init(program: []const u8) Command;
+func Command.new(program: []const u8) Command;
 func Command.arg(self: *Self, value: []const u8);
 func Command.env(self: *Self, name: []const u8, value: []const u8);
 func Command.current_dir(self: *Self, value: []const u8);
@@ -919,19 +915,21 @@ endpoints, closes piped stdin, drains stdout and stderr concurrently, and caches
 the returned status. `try_wait` returns `None` while the child is
 running. A nonzero exit code is ordinary process data and does not become a
 `Failure[ProcessError]`. Operating-system failures are mapped by `OsProcess` to
-`Failure[ProcessError]`. The native backend supports inherited, null-device,
-and manually consumed `Piped` standard streams. `Process.wait_with_output` is a
+`Failure[ProcessError]`. The POSIX and Windows backends support inherited,
+null-device, and manually consumed `Piped` standard streams on Linux, macOS,
+and Windows. `std/process/process.ryo` calls the selected platform module
+directly and uses its result types without a second result layer.
+`Process.wait_with_output` is a
 suspending typed operation for draining a child whose output streams are pipes.
 The operating-system provider drains both native streams concurrently until
 EOF, waits for process termination, converts its private task result into
 `Output`, and resumes the operation. `Command.output` forces stdin to the null
 device and stdout and stderr to pipes, then delegates through
 `Child.wait_with_output`. Concurrent draining prevents a child that writes
-heavily to both streams from deadlocking on a full pipe. `detach` is currently
-unsupported on POSIX because
-it must include a reliable background reaper rather than leave a zombie
-process. The Windows backend currently rejects environment overrides until its
-native environment block builder is added.
+heavily to both streams from deadlocking on a full pipe. POSIX `detach` starts a
+background reaper so a detached child does not remain a zombie, and Windows
+uses a background wait thread. Other targets fail compilation through the
+module's conditional platform branch.
 
 ## `std/path`
 
@@ -964,13 +962,26 @@ func open(path: []const u8) Dir uses {mem.Alloc, effects.Failure[FsError]};
 func Dir.next(self: *Self) option.Option[DirEntry]
     uses {mem.Alloc, effects.Failure[FsError]};
 func Dir.close(self: *Self) uses {mem.Alloc, effects.Failure[FsError]};
-func exists(path: []const u8) bool;
-func is_file(path: []const u8) bool;
-func is_dir(path: []const u8) bool;
-func create_dir(path: []const u8);
-func remove(path: []const u8);
-func rename(source: []const u8, destination: []const u8);
+func kind(path: []const u8) PathKind
+    uses {mem.Alloc, effects.Failure[FsError]};
+func exists(path: []const u8) bool
+    uses {mem.Alloc, effects.Failure[FsError]};
+func is_file(path: []const u8) bool
+    uses {mem.Alloc, effects.Failure[FsError]};
+func is_dir(path: []const u8) bool
+    uses {mem.Alloc, effects.Failure[FsError]};
+func create_dir(path: []const u8) uses {mem.Alloc, effects.Failure[FsError]};
+func remove(path: []const u8) uses {mem.Alloc, effects.Failure[FsError]};
+func rename(source: []const u8, destination: []const u8)
+    uses {mem.Alloc, effects.Failure[FsError]};
 ```
+
+`EntryKind` identifies directory entries as directories, regular files, or
+other entries. `PathKind` is returned by `kind` and additionally distinguishes
+missing paths. `std/fs/platform/posix` supplies the Linux and macOS
+implementation, while `std/fs/platform/windows` supplies the Windows
+implementation. Compile-time selection keeps platform APIs out of the shared
+filesystem operations.
 
 Directory entries own their `String` names. Callers release each name and close
 the directory explicitly. `exists` returns false for a missing path and

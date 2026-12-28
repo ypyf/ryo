@@ -2,13 +2,13 @@ import "std/ffi";
 import "std/limits";
 import { Failure } from "std/effects";
 import { Option, Option.Some, Option.None } from "std/option";
-import {
-    ryo_rt_alloc,
-    ryo_rt_release,
-    ryo_rt_memset_zero,
-    ryo_rt_memmove,
-    ryo_rt_memcpy
-} from "std/runtime";
+extern "C" func ryo_rt_alloc(size: ffi.c_size_t, alignment: ffi.c_size_t) *ffi.c_void;
+extern "C" func ryo_rt_release(pointer: *ffi.c_void);
+extern "C" func memset(destination: *ffi.c_void, value: ffi.c_int, byte_count: ffi.c_size_t);
+extern "C" func memmove(destination: *ffi.c_void, source: *const ffi.c_void,
+    byte_count: ffi.c_size_t);
+extern "C" func memcpy(destination: *ffi.c_void, source: *const ffi.c_void,
+    byte_count: ffi.c_size_t);
 
 type Alloc effect {
     alloc(size: usize, alignment: usize) *u8;
@@ -176,7 +176,7 @@ func zero_bytes(bytes: []u8) {
     if bytes.len == 0 {
         return;
     }
-    ryo_rt_memset_zero(ptr_cast[*ffi.c_void](bytes.ptr), ffi.c_size_t(bytes.len));
+    memset(ptr_cast[*ffi.c_void](bytes.ptr), 0, ffi.c_size_t(bytes.len));
 }
 
 // Copies min(destination.len, source.len) elements from `source` to
@@ -195,7 +195,7 @@ func copy[T](destination: []T, source: []const T) usize {
         return count;
     }
     byte_count := count * sizeof(T);
-    ryo_rt_memmove(ptr_cast[*ffi.c_void](destination.ptr), ptr_cast[*const ffi.c_void](source.ptr),
+    memmove(ptr_cast[*ffi.c_void](destination.ptr), ptr_cast[*const ffi.c_void](source.ptr),
         ffi.c_size_t(byte_count));
     return count;
 }
@@ -216,7 +216,7 @@ func copy_nonoverlap[T](destination: []T, source: []const T) usize {
         return count;
     }
     byte_count := count * sizeof(T);
-    ryo_rt_memcpy(ptr_cast[*ffi.c_void](destination.ptr), ptr_cast[*const ffi.c_void](source.ptr),
+    memcpy(ptr_cast[*ffi.c_void](destination.ptr), ptr_cast[*const ffi.c_void](source.ptr),
         ffi.c_size_t(byte_count));
     return count;
 }

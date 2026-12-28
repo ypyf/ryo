@@ -1,7 +1,44 @@
 import "std/mem";
 import "std/ffi";
+import "std/limits";
+import "std/sys";
+import "std/io/types" as types;
 import { Failure } from "std/effects";
-import { ryo_rt_read, ryo_rt_write, ryo_rt_flush } from "std/runtime";
+
+type FileMode = types.FileMode;
+type StandardDescriptor = types.StandardDescriptor;
+
+compile_if sys.target.os == "windows" {
+    import "std/io/platform/windows" as platform;
+    private type FileDescriptor = ffi.c_uintptr_t;
+} else if sys.target.os == "linux" || sys.target.os == "macos" {
+    import "std/io/platform/posix" as platform;
+    private type FileDescriptor = ffi.c_int;
+} else {
+    compile_error("std/io requires a Windows, Linux, or macOS target");
+}
+
+type FileHandle struct { private value: FileDescriptor, }
+func FileHandle.from_raw(value: FileDescriptor) Self { return Self{value: value}; }
+private func FileHandle.closed() Self { return Self{value: platform.invalid_handle()}; }
+private func FileHandle.raw(self: Self) FileDescriptor { return self.value; }
+private func FileHandle.is_open(self: Self) bool {
+    return self.value != platform.invalid_handle();
+}
+
+private func standard_handle(descriptor: StandardDescriptor) FileHandle {
+    return FileHandle.from_raw(platform.standard_handle(descriptor));
+}
+private func open_handle(path: *const ffi.c_char, mode: FileMode, error_code: *ffi.c_int) FileHandle {
+    handle := platform.open(path, mode, error_code);
+    if handle == platform.invalid_handle() { return FileHandle.closed(); }
+    return FileHandle.from_raw(handle);
+}
+private func close_handle(handle: FileHandle, error_code: *ffi.c_int) i32 {
+    if !handle.is_open() { return 0; }
+    return platform.close(handle.raw(), error_code);
+}
+private func flush_handle(handle: FileHandle, error_code: *ffi.c_int) i32 { return platform.flush(handle.raw(), error_code); }
 
 type IoError enum {
     OsError(i32),
@@ -33,29 +70,29 @@ type Writer effect {
     write_all(bytes: []const u8);
 }
 
-private const stdin_handle: isize = 0;
-private const stdout_handle: isize = 1;
-private const stderr_handle: isize = 2;
+private func stdin_handle() FileHandle { return standard_handle(StandardDescriptor.Input); }
+private func stdout_handle() FileHandle { return standard_handle(StandardDescriptor.Output); }
+private func stderr_handle() FileHandle { return standard_handle(StandardDescriptor.Error); }
 
-private func read_handle(handle: isize, buffer: []u8) usize uses {Failure[IoError]} {
+private func read_handle(handle: FileHandle, buffer: []u8) usize uses {Failure[IoError]} {
     var error_code: ffi.c_int = 0;
-    count := ryo_rt_read(handle, ptr_cast[*ffi.c_void](buffer.ptr), buffer.len, &error_code);
+    count := platform.read(handle.raw(), ptr_cast[*ffi.c_void](buffer.ptr), buffer.len, &error_code);
     if count < 0 {
         Failure.raise(IoError.OsError(i32(error_code)));
     }
     return usize(count);
 }
 
-private func write_handle(handle: isize, bytes: []const u8) usize uses {Failure[IoError]} {
+private func write_handle(handle: FileHandle, bytes: []const u8) usize uses {Failure[IoError]} {
     var error_code: ffi.c_int = 0;
-    count := ryo_rt_write(handle, ptr_cast[*const ffi.c_void](bytes.ptr), bytes.len, &error_code);
+    count := platform.write(handle.raw(), ptr_cast[*const ffi.c_void](bytes.ptr), bytes.len, &error_code);
     if count < 0 {
         Failure.raise(IoError.OsError(i32(error_code)));
     }
     return usize(count);
 }
 
-private func write_all_handle(handle: isize, bytes: []const u8) uses {Failure[IoError]} {
+private func write_all_handle(handle: FileHandle, bytes: []const u8) uses {Failure[IoError]} {
     var offset: usize = 0;
     while offset < bytes.len {
         count := write_handle(handle, bytes[offset..]);
@@ -114,13 +151,13 @@ type Stdout struct {}
 type Stderr struct {}
 
 type BufferedReader struct {
-    private handle: isize,
+    private handle: FileHandle,
     private data: []u8,
     private position: usize,
     private end: usize,
 }
 
-func BufferedReader.new(handle: isize, capacity: usize) Self
+func BufferedReader.new(handle: FileHandle, capacity: usize) Self
     uses {mem.Alloc, Failure[mem.AllocationError]} {
     var size = capacity;
     if size == 0 { size = 4096; }
@@ -165,12 +202,12 @@ func BufferedReader.read_line(self: *Self, output: []u8) usize uses {Failure[IoE
 func BufferedReader.drop(self: *Self) uses {mem.Alloc} { mem.free(self.data); self.data = nil; }
 
 type BufferedWriter struct {
-    private handle: isize,
+    private handle: FileHandle,
     private data: []u8,
     private used: usize,
 }
 
-func BufferedWriter.new(handle: isize, capacity: usize) Self
+func BufferedWriter.new(handle: FileHandle, capacity: usize) Self
     uses {mem.Alloc, Failure[mem.AllocationError]} {
     var size = capacity;
     if size == 0 { size = 4096; }
@@ -184,7 +221,7 @@ func BufferedWriter.flush(self: *Self) uses {Failure[IoError]} {
         self.used = 0;
     }
     var error_code: ffi.c_int = 0;
-    if ryo_rt_flush(self.handle, &error_code) != 0 {
+    if flush_handle(self.handle, &error_code) != 0 {
         Failure.raise(IoError.OsError(i32(error_code)));
     }
 }
@@ -221,26 +258,26 @@ instance Writer for BufferedWriter {
 
 instance Reader for Stdin {
     func read(self: Stdin, buffer: []u8) usize uses {Failure[IoError]} {
-        return read_handle(stdin_handle, buffer);
+        return read_handle(stdin_handle(), buffer);
     }
 }
 
 instance Writer for Stdout {
     func write(self: Stdout, bytes: []const u8) usize uses {Failure[IoError]} {
-        return write_handle(stdout_handle, bytes);
+        return write_handle(stdout_handle(), bytes);
     }
 
     func write_all(self: Stdout, bytes: []const u8) uses {Failure[IoError]} {
-        write_all_handle(stdout_handle, bytes);
+        write_all_handle(stdout_handle(), bytes);
     }
 }
 
 instance Writer for Stderr {
     func write(self: Stderr, bytes: []const u8) usize uses {Failure[IoError]} {
-        return write_handle(stderr_handle, bytes);
+        return write_handle(stderr_handle(), bytes);
     }
 
     func write_all(self: Stderr, bytes: []const u8) uses {Failure[IoError]} {
-        write_all_handle(stderr_handle, bytes);
+        write_all_handle(stderr_handle(), bytes);
     }
 }

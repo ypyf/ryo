@@ -1,5 +1,12 @@
 import "std/ffi";
-import "std/runtime";
+
+extern "C" func ryo_rt_task_detach_current() *ffi.c_void;
+extern "C" func ryo_rt_task_current_id() ffi.c_ulonglong;
+extern "C" func ryo_rt_task_current_signature() ffi.c_ulonglong;
+extern "C" func ryo_rt_task_complete(request_id: ffi.c_ulonglong,
+    result: *const ffi.c_void, result_size: ffi.c_size_t,
+    result_alignment: ffi.c_size_t, result_signature: ffi.c_ulonglong) ffi.c_uchar;
+extern "C" func ryo_rt_task_cancel(request_id: ffi.c_ulonglong) ffi.c_uchar;
 
 // An opaque logical task identifies one detached continuation. It does not
 // identify or require a particular operating-system thread.
@@ -14,21 +21,21 @@ func Task.id(self: Self) u64 { return self.id_value; }
 // as T. A provider submits the current task to its driver after calling
 // suspend_current, then returns the value produced when the task is completed.
 func suspend_current[T]() T {
-    storage := runtime.ryo_rt_task_detach_current();
+    storage := ryo_rt_task_detach_current();
     return *ptr_cast[*const T](storage);
 }
 
 func current_task[T]() Task[T] {
-    return Task[T]{id_value: runtime.ryo_rt_task_current_id(),
-        signature_value: runtime.ryo_rt_task_current_signature()};
+    return Task[T]{id_value: ryo_rt_task_current_id(),
+        signature_value: ryo_rt_task_current_signature()};
 }
 
 func complete[T](task: Task[T], value: T) bool {
-    return runtime.ryo_rt_task_complete(task.id(),
+    return ryo_rt_task_complete(task.id(),
         ptr_cast[*const ffi.c_void](&value), sizeof(T), alignof(T),
         task.signature_value) != 0;
 }
 
 func cancel[T](task: Task[T]) bool {
-    return runtime.ryo_rt_task_cancel(task.id()) != 0;
+    return ryo_rt_task_cancel(task.id()) != 0;
 }

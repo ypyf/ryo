@@ -1,0 +1,56 @@
+import "std/fs";
+import "std/io";
+import "std/mem";
+import "std/testing";
+import { Failure } from "std/effects";
+
+func check_file_modes_and_io() u32 {
+    var checks: u32 = 0;
+    return {
+        var path: []const u8 = ".ryo-io-file-platform-check";
+        if fs.exists(path) { fs.remove(path); }
+
+        var output = io.File.open(path, io.FileMode.Write);
+        checks |= 1;
+        io.Writer.write_all("first") |> output;
+        output.flush();
+        output.close();
+        checks |= 2;
+
+        var append = io.File.open(path, io.FileMode.Append);
+        checks |= 4;
+        io.Writer.write_all(" second") |> append;
+        checks |= 8;
+        append.close();
+        checks |= 16;
+
+        is_file := fs.is_file(path);
+        if is_file { checks |= 32; }
+        var input = io.File.open(path, io.FileMode.Read);
+        var contents: [16]u8;
+        count := io.Reader.read(contents[..]) |> input;
+        input.close();
+        if count == 12 { checks |= 64; }
+        if contents[0] == u8('f') { checks |= 128; }
+        if contents[5] == u8(' ') && contents[11] == u8('d') { checks |= 256; }
+        fs.remove(path);
+        checks;
+    } |> mem.HeapAlloc{} catch {
+        Failure[io.IoError].raise(_) => checks,
+        Failure[fs.FsError].raise(_) => checks,
+        Failure[mem.AllocationError].raise(_) => checks,
+    };
+}
+
+test "file modes use direct operating-system IO" {
+    result := check_file_modes_and_io();
+    testing.expect((result & 1) != 0);
+    testing.expect((result & 2) != 0);
+    testing.expect((result & 4) != 0);
+    testing.expect((result & 8) != 0);
+    testing.expect((result & 16) != 0);
+    testing.expect((result & 32) != 0);
+    testing.expect((result & 64) != 0);
+    testing.expect((result & 128) != 0);
+    testing.expect((result & 256) != 0);
+}

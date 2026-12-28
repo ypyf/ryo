@@ -2,7 +2,7 @@ import "std/async/driver";
 import "std/ffi";
 import "std/time";
 
-type NativeKevent extern "C" struct {
+private type Kevent extern "C" struct {
     ident: ffi.c_uintptr_t,
     filter: i16,
     flags: u16,
@@ -11,16 +11,16 @@ type NativeKevent extern "C" struct {
     udata: *ffi.c_void,
 }
 
-type NativeTimespec extern "C" struct {
+private type Timespec extern "C" struct {
     seconds: i64,
     nanoseconds: i64,
 }
 
-extern "C" func kqueue() ffi.c_int;
-extern "C" func kevent(queue: ffi.c_int, changes: *const NativeKevent,
-    change_count: ffi.c_int, events: *NativeKevent, event_capacity: ffi.c_int,
-    timeout: *const NativeTimespec) ffi.c_int;
-extern "C" func close(handle: ffi.c_int) ffi.c_int;
+private extern "C" func kqueue() ffi.c_int;
+private extern "C" func kevent(queue: ffi.c_int, changes: *const Kevent,
+    change_count: ffi.c_int, events: *Kevent, event_capacity: ffi.c_int,
+    timeout: *const Timespec) ffi.c_int;
+private extern "C" func close(handle: ffi.c_int) ffi.c_int;
 
 private const evfilt_read: i16 = -1;
 private const evfilt_write: i16 = -2;
@@ -41,7 +41,7 @@ type KqueueDriver struct {
 func KqueueDriver.open() Self {
     queue := kqueue();
     if queue >= 0 {
-        wake_event := NativeKevent{
+        wake_event := Kevent{
             ident: ffi.c_uintptr_t(wake_ident), filter: evfilt_user,
             flags: ev_add | ev_enable | ev_clear, fflags: 0, data: 0, udata: nil,
         };
@@ -55,7 +55,7 @@ func KqueueDriver.close(self: *Self) {
     self.queue = -1;
 }
 
-private func native_filter(interest: driver.Interest) i16 {
+private func filter_for_interest(interest: driver.Interest) i16 {
     if interest case driver.Interest.Read { return evfilt_read; }
     if interest case driver.Interest.ProcessExit { return evfilt_proc; }
     return evfilt_write;
@@ -65,9 +65,9 @@ instance driver.Driver for KqueueDriver {
     func register(self: *Self, handle: isize, interest: driver.Interest) u64 {
         var flags: u32 = 0;
         if interest case driver.Interest.ProcessExit { flags = note_exit; }
-        event := NativeKevent{
+        event := Kevent{
             ident: ffi.c_uintptr_t(handle),
-            filter: native_filter(interest),
+            filter: filter_for_interest(interest),
             flags: ev_add | ev_enable,
             fflags: flags,
             data: 0,
@@ -78,15 +78,15 @@ instance driver.Driver for KqueueDriver {
     }
 
     func unregister(self: *Self, operation: u64) {
-        read_event := NativeKevent{
+        read_event := Kevent{
             ident: ffi.c_uintptr_t(operation), filter: evfilt_read,
             flags: ev_delete, fflags: 0, data: 0, udata: nil,
         };
-        write_event := NativeKevent{
+        write_event := Kevent{
             ident: ffi.c_uintptr_t(operation), filter: evfilt_write,
             flags: ev_delete, fflags: 0, data: 0, udata: nil,
         };
-        process_event := NativeKevent{
+        process_event := Kevent{
             ident: ffi.c_uintptr_t(operation), filter: evfilt_proc,
             flags: ev_delete, fflags: 0, data: 0, udata: nil,
         };
@@ -97,20 +97,20 @@ instance driver.Driver for KqueueDriver {
 
     func poll(self: *Self, timeout: time.Duration, events: []driver.DriverEvent) usize {
         if events.len == 0 { return 0; }
-        var native_events: [64]NativeKevent;
+        var event_buffer: [64]Kevent;
         var capacity = events.len;
-        if capacity > native_events.len { capacity = native_events.len; }
-        let timeout_value = NativeTimespec{
+        if capacity > event_buffer.len { capacity = event_buffer.len; }
+        let timeout_value = Timespec{
             seconds: i64(timeout.as_secs()),
             nanoseconds: i64(timeout.as_nanos() % 1000000000),
         };
-        count := kevent(self.queue, nil, 0, &native_events[0], ffi.c_int(capacity),
+        count := kevent(self.queue, nil, 0, &event_buffer[0], ffi.c_int(capacity),
             &timeout_value);
         if count <= 0 { return 0; }
         var index: usize = 0;
         var written: usize = 0;
         while index < usize(count) {
-            event := native_events[index];
+            event := event_buffer[index];
             if event.filter == evfilt_user && event.ident == ffi.c_uintptr_t(wake_ident) {
                 index += 1;
                 continue;
@@ -130,7 +130,7 @@ instance driver.Driver for KqueueDriver {
     }
 
     func wake(self: *Self) {
-        wake_event := NativeKevent{
+        wake_event := Kevent{
             ident: ffi.c_uintptr_t(wake_ident), filter: evfilt_user,
             flags: 0, fflags: note_trigger, data: 0, udata: nil,
         };

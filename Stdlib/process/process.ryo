@@ -4,23 +4,31 @@ import "std/option";
 import "std/path";
 import "std/ffi/cstring";
 import "std/io";
-import "std/runtime";
 import "std/string";
 import "std/vec";
+import "std/sys";
+import "std/limits";
+import "std/process/types" as types;
 import { Failure } from "std/effects";
 import { Option, Option.Some, Option.None } from "std/option";
 
-type NativePollfd extern "C" struct {
-    handle: ffi.c_int,
-    events: i16,
-    revents: i16,
+type Stdio = types.Stdio;
+
+compile_if sys.target.os == "windows" {
+    import "std/process/platform/windows" as platform;
+} else if sys.target.os == "linux" || sys.target.os == "macos" {
+    import "std/process/platform/posix" as platform;
+} else {
+    compile_error("std/process requires a Windows, Linux, or macOS target");
 }
 
-extern "C" func poll(fds: *NativePollfd, count: ffi.c_size_t, timeout_ms: ffi.c_int) ffi.c_int;
-
-private const poll_in: i16 = 1;
-private const poll_err: i16 = 8;
-private const poll_hup: i16 = 16;
+private const invalid_handle: usize = 0;
+private const argv_program_index: usize = 0;
+private const argv_first_argument_index: usize = 1;
+private const argv_sentinel_slots: usize = 2;
+private const output_buffer_size: usize = 8192;
+private const poll_interval_millis: i32 = 10;
+private const successful_exit_code: i32 = 0;
 
 type SystemError struct {
     private value: i32,
@@ -33,6 +41,7 @@ type ProcessError enum {
     SpawnFailed(SystemError),
     WaitFailed(SystemError),
     KillFailed(SystemError),
+    DetachFailed(SystemError),
     PipeFailed(SystemError),
     InvalidArgument,
     Unsupported,
@@ -40,40 +49,53 @@ type ProcessError enum {
     Overflow,
 }
 
-type Stdio enum {
-    Inherit,
-    Null,
-    Piped,
+private type ProcessId struct {
+    private value: usize,
 }
 
+private func ProcessId.from_raw(value: usize) Self { return Self{value: value}; }
+private func ProcessId.invalid() Self { return Self{value: invalid_handle}; }
+private func ProcessId.is_valid(self: Self) bool { return self.value != invalid_handle; }
+private func ProcessId.raw(self: Self) usize { return self.value; }
+
+private type FileDescriptor struct {
+    private value: usize,
+}
+
+private func FileDescriptor.from_raw(value: usize) Self { return Self{value: value}; }
+private func FileDescriptor.invalid() Self { return Self{value: invalid_handle}; }
+private func FileDescriptor.is_valid(self: Self) bool {
+    return self.value != invalid_handle;
+}
+private func FileDescriptor.raw(self: Self) usize { return self.value; }
+
+type Pipe struct {
+    private handle: FileDescriptor,
+    private readable: bool,
+    private writable: bool,
+}
+
+private func Pipe.from_raw(handle: usize, readable: bool, writable: bool) Self {
+    return Self{handle: FileDescriptor.from_raw(handle), readable: readable, writable: writable};
+}
+
+private func Pipe.closed() Self {
+    return Self{handle: FileDescriptor.invalid(), readable: false, writable: false};
+}
+
+func Pipe.is_open(self: *Self) bool { return self.handle.is_valid(); }
+
 type ProcessHandle struct {
-    private value: isize,
+    private value: ProcessId,
     private stdin_pipe: Pipe,
     private stdout_pipe: Pipe,
     private stderr_pipe: Pipe,
 }
 
-func ProcessHandle.from_token(value: isize) Self {
-    return Self{value: value, stdin_pipe: Pipe.closed(), stdout_pipe: Pipe.closed(),
+func ProcessHandle.from_token(value: i32) Self {
+    return Self{value: ProcessId.from_raw(usize(value)),
+        stdin_pipe: Pipe.closed(), stdout_pipe: Pipe.closed(),
         stderr_pipe: Pipe.closed()};
-}
-
-type Pipe struct {
-    private handle: isize,
-    private readable: bool,
-    private writable: bool,
-}
-
-private func Pipe.from_native(handle: isize, readable: bool, writable: bool) Self {
-    return Self{handle: handle, readable: readable, writable: writable};
-}
-
-private func Pipe.closed() Self { return Self{handle: -1, readable: false, writable: false}; }
-func Pipe.is_open(self: *Self) bool { return self.handle >= 0; }
-
-private type NativeExitStatus struct {
-    private kind: i32,
-    private code: i32,
 }
 
 type ExitKind enum {
@@ -99,14 +121,15 @@ func Output.drop(self: *Self) uses {mem.Alloc} {
 
 func ExitStatus.exited(code: i32) Self { return Self{kind: ExitKind.Exited(code)}; }
 func ExitStatus.signaled(signal: i32) Self { return Self{kind: ExitKind.Signaled(signal)}; }
-private func ExitStatus.from_native(raw: NativeExitStatus) Self {
-    if raw.kind == 0 { return Self{kind: ExitKind.Exited(raw.code)}; }
-    if raw.kind == 1 { return Self{kind: ExitKind.Signaled(raw.code)}; }
+
+private func ExitStatus.from_result(kind: types.CompletionKind, code: i32) Self {
+    if kind case types.CompletionKind.Exited { return Self{kind: ExitKind.Exited(code)}; }
+    if kind case types.CompletionKind.Signaled { return Self{kind: ExitKind.Signaled(code)}; }
     return Self{kind: ExitKind.Unknown};
 }
 
 func ExitStatus.success(self: Self) bool {
-    if self.kind case ExitKind.Exited(code) { return code == 0; }
+    if self.kind case ExitKind.Exited(code) { return code == successful_exit_code; }
     return false;
 }
 
@@ -145,17 +168,6 @@ private func process_error(code: i32) SystemError {
     return SystemError.from_code(code);
 }
 
-private func is_piped(value: Stdio) bool {
-    if value case Stdio.Piped { return true; }
-    return false;
-}
-
-private func stdio_mode(value: Stdio) ffi.c_uint {
-    if value case Stdio.Null { return ffi.c_uint(1); }
-    if value case Stdio.Piped { return ffi.c_uint(2); }
-    return ffi.c_uint(0);
-}
-
 private func drop_cstrings(values: []cstring.CString, count: usize) uses {mem.Alloc} {
     var index: usize = 0;
     while index < count {
@@ -164,136 +176,170 @@ private func drop_cstrings(values: []cstring.CString, count: usize) uses {mem.Al
     }
 }
 
-private func spawn_native(config: ProcessConfig, working_directory: *const ffi.c_char)
+private func valid_environment_entry(value: string.String) bool {
+    bytes := value.as_bytes();
+    var index: usize = 0;
+    while index < bytes.len {
+        if bytes[index] == u8('=') { return index != 0; }
+        index += 1;
+    }
+    return false;
+}
+
+private func null_device_path() []const u8 {
+    compile_if sys.target.os == "windows" {
+        return "NUL";
+    } else {
+        return "/dev/null";
+    }
+}
+
+private func spawn_process(config: ProcessConfig, working_directory: *const ffi.c_char)
     ProcessHandle uses {mem.Alloc, Failure[ProcessError]} {
     program := cstring.CString.from_slice(config.program.as_bytes())
         catch Failure.raise(_) => Failure.raise(ProcessError.AllocationFailed);
     defer program.drop();
 
-    strings := mem.alloc[cstring.CString](config.arguments.len)
-        catch Failure.raise(_) => Failure.raise(ProcessError.AllocationFailed);
-    defer mem.free(strings);
-    pointers := mem.alloc[*const ffi.c_char](config.arguments.len)
-        catch Failure.raise(_) => Failure.raise(ProcessError.AllocationFailed);
-    defer mem.free(pointers);
-
-    var initialized: usize = 0;
-    while initialized < config.arguments.len {
-        strings[initialized] = cstring.CString.from_slice(config.arguments[initialized].as_bytes())
-            catch Failure.raise(_) => {
-                var cleanup: usize = 0;
-                while cleanup < initialized {
-                    strings[cleanup].drop();
-                    cleanup += 1;
-                }
-                Failure.raise(ProcessError.AllocationFailed);
-            };
-        pointers[initialized] = strings[initialized].as_ptr();
-        initialized += 1;
+    if config.arguments.len > limits.max(usize) - argv_sentinel_slots {
+        Failure.raise(ProcessError.Overflow);
     }
+    argument_strings := mem.alloc[cstring.CString](config.arguments.len)
+        catch Failure.raise(_) => Failure.raise(ProcessError.AllocationFailed);
+    defer mem.free(argument_strings);
+    argument_pointers := mem.alloc[*const ffi.c_char](config.arguments.len + argv_sentinel_slots)
+        catch Failure.raise(_) => Failure.raise(ProcessError.AllocationFailed);
+    defer mem.free(argument_pointers);
 
+    var arguments_initialized: usize = 0;
+    argument_pointers[argv_program_index] = program.as_ptr();
+    while arguments_initialized < config.arguments.len {
+        argument_strings[arguments_initialized]
+            = cstring.CString.from_slice(config.arguments[arguments_initialized].as_bytes())
+                catch Failure.raise(_) => {
+                    drop_cstrings(argument_strings, arguments_initialized);
+                    Failure.raise(ProcessError.AllocationFailed);
+                };
+        argument_pointers[arguments_initialized + argv_first_argument_index]
+            = argument_strings[arguments_initialized].as_ptr();
+        arguments_initialized += 1;
+    }
+    argument_pointers[config.arguments.len + argv_first_argument_index] = nil;
+    defer drop_cstrings(argument_strings, arguments_initialized);
+
+    var environment_index: usize = 0;
+    while environment_index < config.environment.len {
+        if !valid_environment_entry(config.environment[environment_index]) {
+            Failure.raise(ProcessError.SpawnFailed(
+                process_error(platform.invalid_argument_code())));
+        }
+        environment_index += 1;
+    }
     environment_strings := mem.alloc[cstring.CString](config.environment.len)
-        catch Failure.raise(_) => {
-            drop_cstrings(strings, initialized);
-            Failure.raise(ProcessError.AllocationFailed);
-        };
+        catch Failure.raise(_) => Failure.raise(ProcessError.AllocationFailed);
     defer mem.free(environment_strings);
     environment_pointers := mem.alloc[*const ffi.c_char](config.environment.len)
-        catch Failure.raise(_) => {
-            drop_cstrings(strings, initialized);
-            mem.free(environment_strings);
-            Failure.raise(ProcessError.AllocationFailed);
-        };
+        catch Failure.raise(_) => Failure.raise(ProcessError.AllocationFailed);
     defer mem.free(environment_pointers);
     var environment_initialized: usize = 0;
     while environment_initialized < config.environment.len {
         environment_strings[environment_initialized]
             = cstring.CString.from_slice(config.environment[environment_initialized].as_bytes())
                 catch Failure.raise(_) => {
-                    drop_cstrings(strings, initialized);
                     drop_cstrings(environment_strings, environment_initialized);
-                    mem.free(environment_pointers);
-                    mem.free(environment_strings);
                     Failure.raise(ProcessError.AllocationFailed);
                 };
         environment_pointers[environment_initialized]
             = environment_strings[environment_initialized].as_ptr();
         environment_initialized += 1;
     }
+    defer drop_cstrings(environment_strings, environment_initialized);
 
-    var handle: ffi.c_intptr_t = -1;
-    var stdin_handle: ffi.c_intptr_t = -1;
-    var stdout_handle: ffi.c_intptr_t = -1;
-    var stderr_handle: ffi.c_intptr_t = -1;
-    var error_code: ffi.c_int = 0;
-    result := runtime.ryo_rt_process_spawn(program.as_ptr(), pointers.ptr,
-        ffi.c_size_t(config.arguments.len), environment_pointers.ptr,
-        ffi.c_size_t(config.environment.len), working_directory,
-        stdio_mode(config.stdin_config), stdio_mode(config.stdout_config),
-        stdio_mode(config.stderr_config), &handle, &stdin_handle, &stdout_handle,
-        &stderr_handle, &error_code);
-    drop_cstrings(strings, initialized);
-    drop_cstrings(environment_strings, environment_initialized);
-    if result < 0 {
-        Failure.raise(ProcessError.SpawnFailed(process_error(i32(error_code))));
+    var null_device = cstring.CString.from_slice(null_device_path())
+        catch Failure.raise(_) => Failure.raise(ProcessError.AllocationFailed);
+    defer null_device.drop();
+    var needs_null_device = false;
+    if config.stdin_config case Stdio.Null { needs_null_device = true; }
+    if config.stdout_config case Stdio.Null { needs_null_device = true; }
+    if config.stderr_config case Stdio.Null { needs_null_device = true; }
+    var null_device_pointer: *const ffi.c_char = nil;
+    if needs_null_device { null_device_pointer = null_device.as_ptr(); }
+
+    var result: types.SpawnResult;
+    compile_if sys.target.os == "windows" {
+        result = platform.spawn(program.as_ptr(), argument_pointers.ptr,
+            config.arguments.len + argv_first_argument_index, environment_pointers.ptr,
+            environment_initialized, working_directory, null_device_pointer,
+            config.stdin_config, config.stdout_config, config.stderr_config)
+            catch Failure.raise(_) => Failure.raise(ProcessError.AllocationFailed);
+    } else {
+        result = platform.spawn(program.as_ptr(), argument_pointers.ptr,
+            config.arguments.len + argv_first_argument_index, environment_pointers.ptr,
+            environment_initialized, working_directory, null_device_pointer,
+            config.stdin_config, config.stdout_config, config.stderr_config);
     }
-    return ProcessHandle{value: isize(handle),
-        stdin_pipe: Pipe.from_native(isize(stdin_handle), false, stdin_handle >= 0),
-        stdout_pipe: Pipe.from_native(isize(stdout_handle), stdout_handle >= 0, false),
-        stderr_pipe: Pipe.from_native(isize(stderr_handle), stderr_handle >= 0, false)};
+    if result.error_code != 0 {
+        Failure.raise(ProcessError.SpawnFailed(process_error(result.error_code)));
+    }
+    return ProcessHandle{
+        value: ProcessId.from_raw(result.process),
+        stdin_pipe: Pipe.from_raw(result.stdin, false, result.stdin != invalid_handle),
+        stdout_pipe: Pipe.from_raw(result.stdout, result.stdout != invalid_handle, false),
+        stderr_pipe: Pipe.from_raw(result.stderr, result.stderr != invalid_handle, false),
+    };
+}
+
+private func wait_process(handle: ProcessHandle) ExitStatus uses {Failure[ProcessError]} {
+    result := platform.wait(handle.value.raw());
+    if result.error_code != 0 { Failure.raise(ProcessError.WaitFailed(process_error(result.error_code))); }
+    return ExitStatus.from_result(result.kind, result.code);
+}
+
+private func try_wait_process(handle: ProcessHandle) Option[ExitStatus]
+    uses {Failure[ProcessError]} {
+    result := platform.try_wait(handle.value.raw());
+    if result.error_code != 0 { Failure.raise(ProcessError.WaitFailed(process_error(result.error_code))); }
+    if !result.exited { return None; }
+    return Some(ExitStatus.from_result(result.kind, result.code));
+}
+
+private func kill_process(handle: ProcessHandle) uses {Failure[ProcessError]} {
+    error_code := platform.kill(handle.value.raw());
+    if error_code != 0 { Failure.raise(ProcessError.KillFailed(process_error(error_code))); }
+}
+
+private func detach_process(handle: ProcessHandle) uses {Failure[ProcessError]} {
+    error_code := platform.detach(handle.value.raw());
+    if error_code != 0 { Failure.raise(ProcessError.DetachFailed(process_error(error_code))); }
 }
 
 instance Process for OsProcess {
     func spawn(self: Self, config: ProcessConfig) ProcessHandle
         uses {mem.Alloc, Failure[ProcessError]} {
-        if config.working_directory.is_empty() {
-            return spawn_native(config, nil);
-        }
+        if config.working_directory.is_empty() { return spawn_process(config, nil); }
         directory := cstring.CString.from_slice(config.working_directory.as_bytes())
             catch Failure.raise(_) => Failure.raise(ProcessError.AllocationFailed);
         defer directory.drop();
-        return spawn_native(config, directory.as_ptr());
+        return spawn_process(config, directory.as_ptr());
     }
 
     func wait(self: Self, handle: ProcessHandle) ExitStatus uses {Failure[ProcessError]} {
-        var kind: ffi.c_int = 2;
-        var code: ffi.c_int = 0;
-        var error_code: ffi.c_int = 0;
-        if runtime.ryo_rt_process_wait(ffi.c_intptr_t(handle.value), &kind, &code, &error_code) < 0 {
-            Failure.raise(ProcessError.WaitFailed(process_error(i32(error_code))));
-        }
-        return ExitStatus.from_native(NativeExitStatus{kind: i32(kind), code: i32(code)});
+        return wait_process(handle);
     }
 
     func try_wait(self: Self, handle: ProcessHandle) Option[ExitStatus]
         uses {Failure[ProcessError]} {
-        var exited: ffi.c_uchar = 0;
-        var kind: ffi.c_int = 2;
-        var code: ffi.c_int = 0;
-        var error_code: ffi.c_int = 0;
-        if runtime.ryo_rt_process_try_wait(ffi.c_intptr_t(handle.value), &exited, &kind, &code, &error_code) < 0 {
-            Failure.raise(ProcessError.WaitFailed(process_error(i32(error_code))));
-        }
-        if exited == 0 { return None; }
-        return Some(ExitStatus.from_native(
-            NativeExitStatus{kind: i32(kind), code: i32(code)}));
+        return try_wait_process(handle);
     }
 
     func kill(self: Self, handle: ProcessHandle) uses {Failure[ProcessError]} {
-        var error_code: ffi.c_int = 0;
-        if runtime.ryo_rt_process_kill(ffi.c_intptr_t(handle.value), &error_code) < 0 {
-            Failure.raise(ProcessError.KillFailed(process_error(i32(error_code))));
-        }
+        kill_process(handle);
     }
 
     func detach(self: Self, handle: ProcessHandle) uses {Failure[ProcessError]} {
-        var error_code: ffi.c_int = 0;
-        if runtime.ryo_rt_process_detach(ffi.c_intptr_t(handle.value), &error_code) < 0 {
-            Failure.raise(ProcessError.Unsupported);
-        }
+        detach_process(handle);
     }
 
-    func exit(self: Self, code: i32) noreturn { runtime.ryo_rt_process_exit(ffi.c_int(code)); }
+    func exit(self: Self, code: i32) noreturn { platform.process_exit(code); }
 }
 
 type Command struct {
@@ -306,7 +352,7 @@ type Command struct {
     private stderr_config: Stdio,
 }
 
-func Command.init(program: []const u8) Self
+func Command.new(program: []const u8) Self
     uses {mem.Alloc, Failure[string.StringError]} {
     return Self{
         program: string.String.from_slice(program),
@@ -418,9 +464,9 @@ func Child.new(handle: ProcessHandle) Self {
 }
 
 func Child.drop(self: *Self) uses {Process, Failure[ProcessError]} {
-    if self.handle.value >= 0 {
+    if self.handle.value.is_valid() {
         Process.detach(self.handle);
-        self.handle.value = -1;
+        self.handle.value = ProcessId.invalid();
     }
     self.handle.stdin_pipe.release();
     self.handle.stdout_pipe.release();
@@ -433,20 +479,19 @@ func Child.wait(self: *Self) ExitStatus uses {Process} {
     self.handle.stdin_pipe.release();
     self.handle.stdout_pipe.release();
     self.handle.stderr_pipe.release();
-    self.handle.value = -1;
+    self.handle.value = ProcessId.invalid();
     self.cached_status = Some(status);
     return status;
 }
 
 func Child.try_wait(self: *Self) Option[ExitStatus] uses {Process} {
     if self.cached_status case Some(status) { return Some(status); }
-    raw := Process.try_wait(self.handle);
-    if raw case Some(value) {
-        status := value;
+    result := Process.try_wait(self.handle);
+    if result case Some(status) {
         self.handle.stdin_pipe.release();
         self.handle.stdout_pipe.release();
         self.handle.stderr_pipe.release();
-        self.handle.value = -1;
+        self.handle.value = ProcessId.invalid();
         self.cached_status = Some(status);
         return Some(status);
     }
@@ -457,12 +502,13 @@ func Child.kill(self: *Self) uses {Process} {
     Process.kill(self.handle);
     self.killed = true;
 }
+
 func Child.detach(self: *Self) uses {Process} {
     Process.detach(self.handle);
     self.handle.stdin_pipe.release();
     self.handle.stdout_pipe.release();
     self.handle.stderr_pipe.release();
-    self.handle.value = -1;
+    self.handle.value = ProcessId.invalid();
 }
 
 func Child.wait_with_output(self: *Self) Output
@@ -473,69 +519,75 @@ func Child.wait_with_output(self: *Self) Output
     var stderr = vec.Vec[u8].new();
     var stdout_open = self.handle.stdout_pipe.is_open();
     var stderr_open = self.handle.stderr_pipe.is_open();
-    var status = ExitStatus.exited(127);
+    var status = ExitStatus{kind: ExitKind.Unknown};
     var exited = false;
-    var buffer: [8192]u8;
+    var buffer: [output_buffer_size]u8;
     while stdout_open || stderr_open || !exited {
-        var poll_fds: [2]NativePollfd;
-        var stdout_handle: ffi.c_int = -1;
-        var stderr_handle: ffi.c_int = -1;
-        var stdout_events: i16 = 0;
-        var stderr_events: i16 = 0;
-        if stdout_open {
-            stdout_handle = ffi.c_int(self.handle.stdout_pipe.handle);
-            stdout_events = poll_in;
+        if !exited {
+            result := platform.try_wait(self.handle.value.raw());
+            if result.error_code != 0 {
+                stdout.drop();
+                stderr.drop();
+                Failure.raise(ProcessError.WaitFailed(process_error(result.error_code)));
+            }
+            if result.exited {
+                status = ExitStatus.from_result(result.kind, result.code);
+                self.handle.value = ProcessId.invalid();
+                exited = true;
+            }
         }
-        if stderr_open {
-            stderr_handle = ffi.c_int(self.handle.stderr_pipe.handle);
-            stderr_events = poll_in;
-        }
-        poll_fds[0] = NativePollfd{
-            handle: stdout_handle, events: stdout_events, revents: 0,
-        };
-        poll_fds[1] = NativePollfd{
-            handle: stderr_handle, events: stderr_events, revents: 0,
-        };
-        var timeout: ffi.c_int = 10;
-        if exited { timeout = -1; }
-        if poll(&poll_fds[0], 2, timeout) < 0 {
+        var stdout_handle = invalid_handle;
+        var stderr_handle = invalid_handle;
+        if stdout_open { stdout_handle = self.handle.stdout_pipe.handle.raw(); }
+        if stderr_open { stderr_handle = self.handle.stderr_pipe.handle.raw(); }
+        ready := platform.poll_pipes(stdout_handle, stderr_handle, poll_interval_millis);
+        if ready.error_code != 0 {
             stdout.drop();
             stderr.drop();
-            Failure.raise(io.IoError.OsError(-1));
+            Failure.raise(io.IoError.OsError(ready.error_code));
         }
-
-        if stdout_open && (poll_fds[0].revents & (poll_in | poll_hup | poll_err)) != 0 {
-            count := read_pipe(self.handle.stdout_pipe.handle, buffer[..]);
-            if count == 0 {
+        if ready.stdout_eof {
+            self.handle.stdout_pipe.release();
+            stdout_open = false;
+        }
+        if ready.stderr_eof {
+            self.handle.stderr_pipe.release();
+            stderr_open = false;
+        }
+        if ready.stdout_ready {
+            chunk := platform.read_pipe(self.handle.stdout_pipe.handle.raw(), buffer[..]);
+            if chunk.error_code != 0 {
+                stdout.drop();
+                stderr.drop();
+                Failure.raise(io.IoError.OsError(chunk.error_code));
+            }
+            if chunk.count == 0 {
                 self.handle.stdout_pipe.release();
                 stdout_open = false;
             } else {
-                stdout.append(buffer[..count]) catch Failure.raise(err) => {
+                stdout.append(buffer[..chunk.count]) catch Failure.raise(err) => {
                     stdout.drop();
                     stderr.drop();
                     Failure.raise(err);
                 };
             }
         }
-        if stderr_open && (poll_fds[1].revents & (poll_in | poll_hup | poll_err)) != 0 {
-            count := read_pipe(self.handle.stderr_pipe.handle, buffer[..]);
-            if count == 0 {
+        if ready.stderr_ready {
+            chunk := platform.read_pipe(self.handle.stderr_pipe.handle.raw(), buffer[..]);
+            if chunk.error_code != 0 {
+                stdout.drop();
+                stderr.drop();
+                Failure.raise(io.IoError.OsError(chunk.error_code));
+            }
+            if chunk.count == 0 {
                 self.handle.stderr_pipe.release();
                 stderr_open = false;
             } else {
-                stderr.append(buffer[..count]) catch Failure.raise(err) => {
+                stderr.append(buffer[..chunk.count]) catch Failure.raise(err) => {
                     stdout.drop();
                     stderr.drop();
                     Failure.raise(err);
                 };
-            }
-        }
-        if !exited {
-            result := Process.try_wait(self.handle);
-            if result case Some(value) {
-                status = value;
-                exited = true;
-                self.handle.value = -1;
             }
         }
     }
@@ -547,34 +599,10 @@ func Child.stdin(self: *Self) *Pipe { return &self.handle.stdin_pipe; }
 func Child.stdout(self: *Self) *Pipe { return &self.handle.stdout_pipe; }
 func Child.stderr(self: *Self) *Pipe { return &self.handle.stderr_pipe; }
 
-private func read_pipe(handle: ffi.c_intptr_t, buffer: []u8) usize uses {Failure[io.IoError]} {
-    var error_code: ffi.c_int = 0;
-    count := runtime.ryo_rt_read(ffi.c_intptr_t(handle), ptr_cast[*ffi.c_void](buffer.ptr),
-        buffer.len, &error_code);
-    if count < 0 { Failure.raise(io.IoError.OsError(i32(error_code))); }
-    return usize(count);
-}
-
-private func write_pipe(handle: ffi.c_intptr_t, bytes: []const u8) usize uses {Failure[io.IoError]} {
-    var error_code: ffi.c_int = 0;
-    count := runtime.ryo_rt_write(ffi.c_intptr_t(handle), ptr_cast[*const ffi.c_void](bytes.ptr),
-        bytes.len, &error_code);
-    if count < 0 { Failure.raise(io.IoError.OsError(i32(error_code))); }
-    return usize(count);
-}
-
-private func close_pipe(handle: ffi.c_intptr_t) uses {Failure[io.IoError]} {
-    var error_code: ffi.c_int = 0;
-    if runtime.ryo_rt_close(ffi.c_intptr_t(handle), &error_code) != 0 {
-        Failure.raise(io.IoError.OsError(i32(error_code)));
-    }
-}
-
 private func Pipe.release(self: *Self) {
-    if self.handle < 0 { return; }
-    var error_code: ffi.c_int = 0;
-    runtime.ryo_rt_close(ffi.c_intptr_t(self.handle), &error_code);
-    self.handle = -1;
+    if !self.handle.is_valid() { return; }
+    platform.close_pipe(self.handle.raw());
+    self.handle = FileDescriptor.invalid();
     self.readable = false;
     self.writable = false;
 }
@@ -582,16 +610,19 @@ private func Pipe.release(self: *Self) {
 instance io.Writer for Pipe {
     func write(self: *Self, bytes: []const u8) usize uses {Failure[io.IoError]} {
         if !self.writable { Failure.raise(io.IoError.NotWritable); }
-        return write_pipe(self.handle, bytes);
+        result := platform.write_pipe(self.handle.raw(), bytes);
+        if result.error_code != 0 { Failure.raise(io.IoError.OsError(result.error_code)); }
+        return result.count;
     }
 
     func write_all(self: *Self, bytes: []const u8) uses {Failure[io.IoError]} {
         if !self.writable { Failure.raise(io.IoError.NotWritable); }
         var offset: usize = 0;
         while offset < bytes.len {
-            count := write_pipe(self.handle, bytes[offset..]);
-            if count == 0 { Failure.raise(io.IoError.WriteZero); }
-            offset += count;
+            result := platform.write_pipe(self.handle.raw(), bytes[offset..]);
+            if result.error_code != 0 { Failure.raise(io.IoError.OsError(result.error_code)); }
+            if result.count == 0 { Failure.raise(io.IoError.WriteZero); }
+            offset += result.count;
         }
     }
 }
@@ -599,14 +630,17 @@ instance io.Writer for Pipe {
 instance io.Reader for Pipe {
     func read(self: *Self, buffer: []u8) usize uses {Failure[io.IoError]} {
         if !self.readable { Failure.raise(io.IoError.NotReadable); }
-        return read_pipe(self.handle, buffer);
+        result := platform.read_pipe(self.handle.raw(), buffer);
+        if result.error_code != 0 { Failure.raise(io.IoError.OsError(result.error_code)); }
+        return result.count;
     }
 }
 
 func Pipe.close(self: *Self) uses {Failure[io.IoError]} {
-    if self.handle < 0 { return; }
-    close_pipe(self.handle);
-    self.handle = -1;
+    if !self.handle.is_valid() { return; }
+    error_code := platform.close_pipe(self.handle.raw());
+    if error_code != 0 { Failure.raise(io.IoError.OsError(error_code)); }
+    self.handle = FileDescriptor.invalid();
     self.readable = false;
     self.writable = false;
 }

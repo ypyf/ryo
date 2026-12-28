@@ -18,6 +18,7 @@ func check_directory() bool {
             }
         }
         directory.close();
+        directory.close();
         found;
     } |> mem.HeapAlloc{} catch _ => false;
 }

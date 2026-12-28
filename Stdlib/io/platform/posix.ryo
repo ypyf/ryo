@@ -1,0 +1,186 @@
+import "std/ffi";
+import "std/sys";
+import "std/io/types" as types;
+
+private const invalid_file_handle: ffi.c_int = -1;
+private const success: i32 = 0;
+private type SystemErrorCode(i32) enum { Interrupted = 4 }
+private const first_file_descriptor: ffi.c_int = 3;
+private type FilePermission(u32) enum {
+    OwnerRead = 256, OwnerWrite = 128, GroupRead = 32, GroupWrite = 16,
+    OtherRead = 4, OtherWrite = 2,
+}
+private func default_create_mode() ffi.c_uint {
+    return ffi.c_uint(u32(FilePermission.OwnerRead) | u32(FilePermission.OwnerWrite)
+        | u32(FilePermission.GroupRead) | u32(FilePermission.GroupWrite)
+        | u32(FilePermission.OtherRead) | u32(FilePermission.OtherWrite));
+}
+
+compile_if sys.target.os == "linux" {
+    private type OpenFlag(i32) enum {
+        ReadOnly = 0,
+        WriteOnly = 1,
+        ReadWrite = 2,
+        Create = 64,
+        Truncate = 512,
+        Append = 1024,
+        CloseOnExec = 524288,
+    }
+
+    private extern "C" func libc_open(path: *const ffi.c_char, flags: ffi.c_int, ...)
+        ffi.c_int as "open";
+    private extern "C" func libc_read(handle: ffi.c_int, buffer: *ffi.c_void,
+        length: ffi.c_size_t) ffi.c_ptrdiff_t as "read";
+    private extern "C" func libc_write(handle: ffi.c_int, buffer: *const ffi.c_void,
+        length: ffi.c_size_t) ffi.c_ptrdiff_t as "write";
+    private extern "C" func libc_close(handle: ffi.c_int) ffi.c_int as "close";
+    private extern "C" func libc_fsync(handle: ffi.c_int) ffi.c_int as "fsync";
+    private extern "C" func libc_errno_location() *ffi.c_int as "__errno_location";
+    private func last_error() i32 { return i32(*libc_errno_location()); }
+    func open(path: *const ffi.c_char, mode: types.FileMode,
+        error_code: *ffi.c_int) ffi.c_int {
+        var flags: i32 = i32(OpenFlag.ReadOnly) | i32(OpenFlag.CloseOnExec);
+        switch mode {
+        case types.FileMode.Read: {}
+        case types.FileMode.Write:
+            flags = i32(OpenFlag.WriteOnly) | i32(OpenFlag.Create)
+                | i32(OpenFlag.Truncate) | i32(OpenFlag.CloseOnExec);
+        case types.FileMode.Append:
+            flags = i32(OpenFlag.WriteOnly) | i32(OpenFlag.Create)
+                | i32(OpenFlag.Append) | i32(OpenFlag.CloseOnExec);
+        case types.FileMode.ReadWrite:
+            flags = i32(OpenFlag.ReadWrite) | i32(OpenFlag.Create)
+                | i32(OpenFlag.Truncate) | i32(OpenFlag.CloseOnExec);
+        case types.FileMode.ReadAppend:
+            flags = i32(OpenFlag.ReadWrite) | i32(OpenFlag.Create)
+                | i32(OpenFlag.Append) | i32(OpenFlag.CloseOnExec);
+        }
+        var handle = libc_open(path, flags, default_create_mode());
+        while handle < 0 && last_error() == i32(SystemErrorCode.Interrupted) {
+            handle = libc_open(path, flags, default_create_mode());
+        }
+        if handle < 0 {
+            *error_code = ffi.c_int(last_error());
+            return invalid_file_handle;
+        }
+        return handle;
+    }
+    func read(handle: ffi.c_int, buffer: *ffi.c_void, length: usize,
+        error_code: *ffi.c_int) isize {
+        if length == 0 { return success; }
+        var count = libc_read(handle, buffer, ffi.c_size_t(length));
+        while count < 0 && last_error() == i32(SystemErrorCode.Interrupted) {
+            count = libc_read(handle, buffer, ffi.c_size_t(length));
+        }
+        if count < 0 { *error_code = ffi.c_int(last_error()); }
+        return isize(count);
+    }
+    func write(handle: ffi.c_int, buffer: *const ffi.c_void, length: usize,
+        error_code: *ffi.c_int) isize {
+        if length == 0 { return success; }
+        var count = libc_write(handle, buffer, ffi.c_size_t(length));
+        while count < 0 && last_error() == i32(SystemErrorCode.Interrupted) {
+            count = libc_write(handle, buffer, ffi.c_size_t(length));
+        }
+        if count < 0 { *error_code = ffi.c_int(last_error()); }
+        return isize(count);
+    }
+    func close(handle: ffi.c_int, error_code: *ffi.c_int) i32 {
+        result := libc_close(handle);
+        if result != 0 { *error_code = ffi.c_int(last_error()); }
+        return result;
+    }
+    func flush(handle: ffi.c_int, error_code: *ffi.c_int) i32 {
+        if handle < first_file_descriptor { return success; }
+        result := libc_fsync(handle);
+        if result != 0 { *error_code = ffi.c_int(last_error()); }
+        return result;
+    }
+} else if sys.target.os == "macos" {
+    private type OpenFlag(i32) enum {
+        ReadOnly = 0,
+        WriteOnly = 1,
+        ReadWrite = 2,
+        Create = 512,
+        Truncate = 1024,
+        Append = 8,
+        CloseOnExec = 16777216,
+    }
+
+    private extern "C" func libc_open(path: *const ffi.c_char, flags: ffi.c_int, ...)
+        ffi.c_int as "open";
+    private extern "C" func libc_read(handle: ffi.c_int, buffer: *ffi.c_void,
+        length: ffi.c_size_t) ffi.c_ptrdiff_t as "read";
+    private extern "C" func libc_write(handle: ffi.c_int, buffer: *const ffi.c_void,
+        length: ffi.c_size_t) ffi.c_ptrdiff_t as "write";
+    private extern "C" func libc_close(handle: ffi.c_int) ffi.c_int as "close";
+    private extern "C" func libc_fsync(handle: ffi.c_int) ffi.c_int as "fsync";
+    private extern "C" func libc_errno_location() *ffi.c_int as "__error";
+    private func last_error() i32 { return i32(*libc_errno_location()); }
+    func open(path: *const ffi.c_char, mode: types.FileMode,
+        error_code: *ffi.c_int) ffi.c_int {
+        var flags: i32 = i32(OpenFlag.ReadOnly) | i32(OpenFlag.CloseOnExec);
+        switch mode {
+        case types.FileMode.Read: {}
+        case types.FileMode.Write:
+            flags = i32(OpenFlag.WriteOnly) | i32(OpenFlag.Create)
+                | i32(OpenFlag.Truncate) | i32(OpenFlag.CloseOnExec);
+        case types.FileMode.Append:
+            flags = i32(OpenFlag.WriteOnly) | i32(OpenFlag.Create)
+                | i32(OpenFlag.Append) | i32(OpenFlag.CloseOnExec);
+        case types.FileMode.ReadWrite:
+            flags = i32(OpenFlag.ReadWrite) | i32(OpenFlag.Create)
+                | i32(OpenFlag.Truncate) | i32(OpenFlag.CloseOnExec);
+        case types.FileMode.ReadAppend:
+            flags = i32(OpenFlag.ReadWrite) | i32(OpenFlag.Create)
+                | i32(OpenFlag.Append) | i32(OpenFlag.CloseOnExec);
+        }
+        var handle = libc_open(path, flags, default_create_mode());
+        while handle < 0 && last_error() == i32(SystemErrorCode.Interrupted) {
+            handle = libc_open(path, flags, default_create_mode());
+        }
+        if handle < 0 {
+            *error_code = ffi.c_int(last_error());
+            return invalid_file_handle;
+        }
+        return handle;
+    }
+    func read(handle: ffi.c_int, buffer: *ffi.c_void, length: usize,
+        error_code: *ffi.c_int) isize {
+        if length == 0 { return success; }
+        var count = libc_read(handle, buffer, ffi.c_size_t(length));
+        while count < 0 && last_error() == i32(SystemErrorCode.Interrupted) {
+            count = libc_read(handle, buffer, ffi.c_size_t(length));
+        }
+        if count < 0 { *error_code = ffi.c_int(last_error()); }
+        return isize(count);
+    }
+    func write(handle: ffi.c_int, buffer: *const ffi.c_void, length: usize,
+        error_code: *ffi.c_int) isize {
+        if length == 0 { return success; }
+        var count = libc_write(handle, buffer, ffi.c_size_t(length));
+        while count < 0 && last_error() == i32(SystemErrorCode.Interrupted) {
+            count = libc_write(handle, buffer, ffi.c_size_t(length));
+        }
+        if count < 0 { *error_code = ffi.c_int(last_error()); }
+        return isize(count);
+    }
+    func close(handle: ffi.c_int, error_code: *ffi.c_int) i32 {
+        result := libc_close(handle);
+        if result != 0 { *error_code = ffi.c_int(last_error()); }
+        return result;
+    }
+    func flush(handle: ffi.c_int, error_code: *ffi.c_int) i32 {
+        if handle < first_file_descriptor { return success; }
+        result := libc_fsync(handle);
+        if result != 0 { *error_code = ffi.c_int(last_error()); }
+        return result;
+    }
+} else {
+    compile_error("std/io/posix requires a Linux or macOS target");
+}
+
+func standard_handle(descriptor: types.StandardDescriptor) ffi.c_int {
+    return ffi.c_int(i32(descriptor));
+}
+func invalid_handle() ffi.c_int { return invalid_file_handle; }

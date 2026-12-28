@@ -1,0 +1,13 @@
+type FileMode enum {
+    Read,
+    Write,
+    Append,
+    ReadWrite,
+    ReadAppend,
+}
+
+type StandardDescriptor(i32) enum {
+    Input = 0,
+    Output = 1,
+    Error = 2,
+}

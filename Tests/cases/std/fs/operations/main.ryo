@@ -1,0 +1,27 @@
+import "std/fs";
+import "std/mem";
+import "std/testing";
+import { Failure } from "std/effects";
+
+func check_filesystem_operations() bool {
+    return {
+        var original: []const u8 = ".ryo-fs-platform-check";
+        var moved: []const u8 = ".ryo-fs-platform-check-moved";
+        if fs.exists(original) { fs.remove(original); }
+        if fs.exists(moved) { fs.remove(moved); }
+        fs.create_dir(original);
+        is_directory := fs.kind(original) == fs.PathKind.Directory;
+        fs.rename(original, moved);
+        renamed := fs.is_dir(moved);
+        fs.remove(moved);
+        missing_kind := fs.kind(original) == fs.PathKind.Missing;
+        is_directory && renamed && missing_kind && !fs.exists(original) && !fs.exists(moved);
+    } |> mem.HeapAlloc{} catch {
+        Failure[fs.FsError].raise(_) => false,
+        Failure[mem.AllocationError].raise(_) => false,
+    };
+}
+
+test "filesystem operations use direct system calls" {
+    testing.expect(check_filesystem_operations());
+}

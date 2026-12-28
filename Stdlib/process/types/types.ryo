@@ -1,0 +1,39 @@
+type Stdio enum {
+    Inherit,
+    Null,
+    Piped,
+}
+
+type CompletionKind(i32) enum {
+    Exited = 0,
+    Signaled = 1,
+    Unknown = 2,
+}
+
+type SpawnResult struct {
+    process: usize,
+    stdin: usize,
+    stdout: usize,
+    stderr: usize,
+    error_code: i32,
+}
+
+type WaitResult struct {
+    exited: bool,
+    kind: CompletionKind,
+    code: i32,
+    error_code: i32,
+}
+
+type PipePollResult struct {
+    stdout_ready: bool,
+    stderr_ready: bool,
+    stdout_eof: bool,
+    stderr_eof: bool,
+    error_code: i32,
+}
+
+type IoResult struct {
+    count: usize,
+    error_code: i32,
+}

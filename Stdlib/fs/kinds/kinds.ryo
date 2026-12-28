@@ -1,0 +1,26 @@
+import { Eq } from "std/ops";
+
+type EntryKind(u8) enum {
+    Directory = 1,
+    RegularFile = 2,
+    Other = 3,
+}
+
+type PathKind(i32) enum {
+    Missing = 0,
+    RegularFile = 1,
+    Directory = 2,
+    Other = 3,
+}
+
+instance Eq[Self] for EntryKind {
+    func eq(self: Self, other: Self) bool {
+        return u8(self) == u8(other);
+    }
+}
+
+instance Eq[Self] for PathKind {
+    func eq(self: Self, other: Self) bool {
+        return i32(self) == i32(other);
+    }
+}

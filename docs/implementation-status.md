@@ -140,14 +140,15 @@ for the implemented boundary and its supported shim paths.
 ## Runtime and Output
 
 - The runtime implements `ryo_rt_alloc`, `ryo_rt_release`, `ryo_rt_abort`,
-  `ryo_rt_read`, `ryo_rt_write`, `ryo_rt_close`, wall-clock time, floating-point
-  print formatters, and the private error-trace helpers. `ryo_rt_write` reports
-  the count accepted by one platform write and retries only `EINTR` on Unix.
-  The standard library handles negative results and repeats short writes for
-  `write_all`; compiler-generated diagnostics and failure reports use the
-  write helper on a best-effort basis. HeapAlloc calls allocation and release
-  through ordinary private external declarations. Print, panic, and unhandled
-  error lowering use their specified compiler-runtime entry points.
+  `ryo_rt_write`, floating-point print formatters, and the private error-trace
+  helpers. `ryo_rt_write` reports the count accepted by one platform write and
+  retries only `EINTR` on Unix. The standard library handles negative results
+  and repeats short writes for `write_all`; compiler-generated diagnostics and
+  failure reports use the write helper on a best-effort basis. HeapAlloc calls
+  allocation and release through ordinary private external declarations.
+  Filesystem, IO, time, and process operations bind their platform APIs from
+  their owning standard-library modules. Print, panic, and unhandled error
+  lowering use their specified compiler-runtime entry points.
 - Panic and unhandled-error reports share an origin and call-stack layout.
   Error stacks are captured at the raising operation and survive unwinding,
   including nested errors caught during deferred cleanup. Compact snapshots

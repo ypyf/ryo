@@ -1,10 +1,10 @@
 # Ryo Runtime
 
 The Ryo runtime is the small platform-dependent support library linked into
-executables produced by the compiler. It provides process termination,
-allocation, release, byte-memory operations, wall-clock time, floating-point
-formatting, and stream I/O primitives. It does not implement source-level
-type checking, value semantics, or language-level automatic cleanup.
+executables produced by the compiler. It provides allocation, release,
+floating-point formatting, compiler-generated stream output, tracing, and task
+handoff. It does not implement source-level type checking, value semantics, or
+language-level automatic cleanup.
 
 ## ABI
 
@@ -19,44 +19,16 @@ The runtime exports the following C ABI symbols:
 ```text
 ryo_rt_alloc(byte_count: u64, alignment: u64) -> ptr
 ryo_rt_release(pointer: ptr) -> ()
-ryo_rt_memmove(destination: ptr, source: ptr, byte_count: u64) -> ()
-ryo_rt_memcpy(destination: ptr, source: ptr, byte_count: u64) -> ()
-ryo_rt_memset_zero(destination: ptr, byte_count: u64) -> ()
 ryo_rt_process_init(argc: i32, argv: ptr) -> ()
 ryo_rt_process_args(count: ptr) -> ptr
-ryo_rt_process_spawn(program: ptr, arguments: ptr, count: u64,
-                     environment: ptr, environment_count: u64,
-                     working_directory: ptr, stdin_mode: u32,
-                     stdout_mode: u32, stderr_mode: u32,
-                     handle: ptr, stdin_handle: ptr, stdout_handle: ptr,
-                     stderr_handle: ptr, error_code: ptr) -> i32
-ryo_rt_process_wait(handle: isize, kind: ptr, code: ptr, error_code: ptr) -> i32
-ryo_rt_process_try_wait(handle: isize, exited: ptr, kind: ptr, code: ptr, error_code: ptr) -> i32
-ryo_rt_process_kill(handle: isize, error_code: ptr) -> i32
-ryo_rt_process_detach(handle: isize, error_code: ptr) -> i32
-ryo_rt_process_exit(code: i32) -> Never
 ryo_rt_abort() -> Never
 ryo_rt_abort_at(source: ptr, length: u64) -> Never
 ryo_rt_trace_enter(frame: ptr) -> ()
 ryo_rt_trace_leave(frame: ptr) -> ()
-ryo_rt_open(path: ptr, mode: u32, error_code: ptr) -> isize
-ryo_rt_read(handle: isize, buffer: ptr, length: u64, error_code: ptr) -> i64
 ryo_rt_write(handle: isize, buffer: ptr, length: u64, error_code: ptr) -> i64
-ryo_rt_close(handle: isize, error_code: ptr) -> i32
-ryo_rt_flush(handle: isize, error_code: ptr) -> i32
-ryo_rt_dir_open(path: ptr, error_code: ptr) -> isize
-ryo_rt_dir_next(handle: isize, name: ptr, capacity: u64, kind: ptr, length: ptr, error_code: ptr) -> i32
-ryo_rt_dir_close(handle: isize, error_code: ptr) -> i32
-ryo_rt_path_kind(path: ptr, error_code: ptr) -> i32
-ryo_rt_mkdir(path: ptr, error_code: ptr) -> i32
-ryo_rt_remove(path: ptr, error_code: ptr) -> i32
-ryo_rt_rename(source: ptr, destination: ptr, error_code: ptr) -> i32
 ryo_rt_error_trace_start(bytes: ptr, length: u64) -> ()
 ryo_rt_error_trace_write_stderr() -> ()
 ryo_rt_error_trace_clear() -> ()
-ryo_rt_unix_nanos() -> i64
-ryo_rt_monotonic_nanos() -> u64
-ryo_rt_sleep_nanos(nanos: u64) -> ()
 ryo_rt_format_f32(value: f32, output: ptr, capacity: u64) -> u64
 ryo_rt_format_f64(value: f64, output: ptr, capacity: u64) -> u64
 ryo_rt_format_f128(bits: u128, output: ptr, capacity: u64) -> u64
@@ -87,46 +59,18 @@ That table owns the internal symbol names, generated call signatures, and
 target-specific ABI details. Sharing the FFI representation at the source
 boundary does not turn the private runtime ABI into a public or stable API.
 
-The `std/runtime` module declares the native functions used by the standard
-library. These declarations are grouped in one module so `std/mem`, `std/io`,
-and `std/time` share the same source-level ABI declarations. The module is a
-low-level binding layer. User code should normally use those higher-level
-modules. The C ABI signatures remain toolchain-specific and are not a stable
-external API.
+System API declarations used by the standard library live in their owning
+modules. Target-specific declarations are selected with conditional
+compilation. The compiler-owned ABI table remains responsible for generated
+calls such as allocation, continuation management, printing, and diagnostics.
 
-The standard library uses `ryo_rt_memmove` for byte movement.
-For a zero byte count it returns without accessing either pointer. For a nonzero
-count, the source and destination must each designate a valid byte range of that
-size. The ranges may overlap; the runtime delegates to the target C runtime's
-`memmove` implementation. The source-level [`std/mem.copy`](standard-library.md#stdmem)
-operation relies on its documented slice and size preconditions and supplies
-the byte count. This helper does not validate either range, allocate, inspect
-element types, or retain either pointer.
-
-`ryo_rt_memcpy` has the same byte-range preconditions, with the additional
-requirement that the source and destination ranges do not overlap. It also
-returns without accessing either pointer when the byte count is zero.
-
-The standard library uses `ryo_rt_memset_zero` to clear byte ranges. For a zero
-byte count it returns without accessing the destination. For a nonzero count,
-the destination must designate a valid byte
-range of that size. The operation sets each byte in the range to zero.
-
-The generated native `main` passes its host `argc` and `argv` to
-`ryo_rt_process_init`. `ryo_rt_process_args` returns the host argument pointer
-array and writes its element count to `count`. The returned array and its
-NUL-terminated strings are borrowed for the lifetime of the process.
-`ryo_rt_process_spawn` starts a child process and returns an opaque process
-handle. The argument array contains only child arguments because the runtime
-supplies `argv[0]` from `program`. `ryo_rt_process_wait` consumes the handle
-and writes an exit kind and value. `ryo_rt_process_try_wait` reports whether
-the child has exited without blocking. `ryo_rt_process_kill` requests forced
-termination. `ryo_rt_process_detach` releases the native handle where the
-platform supports safe detachment and returns an error otherwise.
-The standard stream mode values are `0` for inherit, `1` for the null device,
-and `2` for a pipe. Pipe handle outputs are set to `-1` when the corresponding
-mode is not a pipe. Exit kind `0` means a normal exit, `1` means termination by
-a signal, and `2` means an unavailable status.
+The generated native main passes its host argc and argv to
+ryo_rt_process_init. ryo_rt_process_args returns the host argument pointer
+array and writes its element count to count. The returned array and its
+NUL-terminated strings are borrowed for the lifetime of the process. The
+standard process module calls target POSIX process, descriptor, and thread APIs
+directly. The standard IO, filesystem, and time modules likewise own their
+system API bindings.
 
 The standard library HeapAlloc handler uses `ryo_rt_alloc` and `ryo_rt_release`.
 Its `usize` operands have the runtime's 64-bit width on the supported targets.
@@ -179,23 +123,10 @@ Stack exhaustion, invalid memory access, and operating-system termination are
 handled by the target platform unless the compiler-generated program reaches
 `ryo_rt_abort` first.
 
-## Stream I/O
+## Compiler output
 
-`ryo_rt_read`, `ryo_rt_write`, and `ryo_rt_close` use an `isize` handle. Handles
-`0`, `1`, and `2` identify standard input, standard output, and standard error.
-Other handles are the opaque values returned by `ryo_rt_open`. The Windows
-implementation maps the three standard handles to the corresponding operating
-system handles. Unix implementations pass other handles to the C library as
-file descriptors.
-
-`ryo_rt_flush` requests the platform flush operation for a handle. Directory
-handles are opaque values returned by `ryo_rt_dir_open`; `ryo_rt_dir_next`
-returns one UTF-8 entry name and a kind value of 1 for directories, 2 for
-regular files, and 3 for other entries. A zero return indicates end of
-directory. `ryo_rt_path_kind` returns 0 for a missing path, 1 for a regular
-file, 2 for a directory, and 3 for another existing kind.
-
-`ryo_rt_write` returns the number of bytes accepted, or `-1` on failure. If
+`ryo_rt_write` writes compiler-generated output and diagnostics. It returns the
+number of bytes accepted, or `-1` on failure. If
 `error_code` is non-null, the runtime initializes it to zero and stores the
 platform error when the call fails. A zero `length` returns zero without
 accessing `buffer`. For a nonzero length, `buffer` must designate the bytes
@@ -295,53 +226,15 @@ and binary128 directly. Binary128 formatting does not depend on a host
 fixed-capacity stack storage; it does not allocate memory or depend on a
 floating-point `printf` implementation.
 
-## Wall-Clock and Monotonic Time
+## Standard-library platform APIs
 
-`ryo_rt_unix_nanos` reads the platform's wall clock and returns nanoseconds
-since the Unix epoch:
-
-| Target | Native interface | Conversion |
-| --- | --- | --- |
-| macOS, Linux | `clock_gettime(CLOCK_REALTIME)` | Unix seconds and nanoseconds. |
-| Windows | `GetSystemTimeAsFileTime` | Unsigned 100-nanosecond ticks since 1601-01-01; subtract the 11,644,473,600-second epoch offset. |
-
-The macOS interface is available within the project's macOS 15 deployment
-target. Linux requires a libc providing `clock_gettime` without a separate
-`librt` dependency, such as glibc 2.17 or later or musl. The Windows interface
-is supplied by Kernel32 and requires no high-resolution clock API. Its
-100-nanosecond representation does not imply 100-nanosecond clock resolution.
-An unavailable native declaration or symbol is a build or link error.
-
-The conversion checks the full signed 64-bit range, including negative timestamps,
-before performing arithmetic that could overflow. A failed clock read,
-invalid subsecond value, or unrepresentable result terminates the process
-immediately, with the same cleanup behavior as `ryo_rt_abort`.
-
-The operation performs no heap allocation and guarantees neither monotonicity
-nor nanosecond resolution. The `std/time` implementation of `WallClock.now()`
-for `SystemClock` imports this symbol from `std/runtime` and
-wraps its result in a `Timestamp`. Extracting nanoseconds from that value makes
-no native call.
-
-`ryo_rt_monotonic_nanos` returns a nondecreasing nanosecond count from a
-monotonic platform clock. macOS and Linux use `clock_gettime(CLOCK_MONOTONIC)`.
-Windows uses `QueryPerformanceCounter` scaled by `QueryPerformanceFrequency`.
-The origin is platform-defined and the value is not a Unix timestamp. The
-operation performs no heap allocation. Overflow or an unavailable platform
-clock terminates execution with the runtime's fatal behavior.
-
-`ryo_rt_sleep_nanos` blocks the current thread for at least the requested
-nanoseconds. A zero value returns immediately. Unix targets use `nanosleep` and
-retry when interrupted. Windows targets use `Sleep` in bounded millisecond
-chunks, rounding a nonzero submillisecond request upward. Large waits are split
-into multiple calls. An unexpected platform error terminates execution with
-the runtime's fatal behavior. Whether the monotonic clock advances during
-system suspend is platform-defined.
-
-The `std/time` implementation of `MonotonicClock.now()` for `SystemClock`
-wraps this count in an `Instant`. `Instant` values can be ordered and their
-elapsed interval is represented by `Duration`. They must not be used as
-calendar timestamps or mixed with `Timestamp` values.
+The `std/fs`, `std/io`, and `std/time` modules directly bind the platform
+functions they need and implement their own error mapping and value conversion
+in Ryo. Conditional branches cover Linux, macOS, and Windows. `std/fs` maps
+directory entry types and path operations, `std/io` maps file descriptors and
+handles, and `std/time` checks clock conversion overflow and retries interrupted
+sleep calls. These source-level bindings are toolchain-specific and are not a
+stable external API.
 
 ## C++ Dependencies
 

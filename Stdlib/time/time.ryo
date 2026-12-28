@@ -1,11 +1,163 @@
 import { Eq } from "std/ops";
 import { Option, Option.Some, Option.None } from "std/option";
 import "std/limits";
-import {
-    ryo_rt_monotonic_nanos,
-    ryo_rt_sleep_nanos,
-    ryo_rt_unix_nanos,
-} from "std/runtime";
+import "std/ffi";
+import "std/sys";
+
+compile_if sys.target.os == "windows" {
+    private type FileTime extern "C" struct { low: u32, high: u32 }
+    private extern "C" func windows_system_time(value: *FileTime)
+        as "GetSystemTimeAsFileTime";
+    private extern "C" func windows_query_counter(value: *i64) ffi.c_int
+        as "QueryPerformanceCounter";
+    private extern "C" func windows_query_frequency(value: *i64) ffi.c_int
+        as "QueryPerformanceFrequency";
+    private extern "C" func windows_sleep(milliseconds: ffi.c_uint) as "Sleep";
+
+    private const windows_epoch_seconds: i64 = 11644473600;
+    private const windows_tick_nanos: i64 = 100;
+    private const milliseconds_nanos: u64 = 1000000;
+    private const seconds_nanos: i64 = 1000000000;
+    private const windows_max_sleep_milliseconds: u64 = u64(limits.max(u32));
+
+    private func wall_nanos() i64 {
+        var value = FileTime{low: 0, high: 0};
+        windows_system_time(&value);
+        ticks := (u64(value.high) << 32) | u64(value.low);
+        if ticks > u64(limits.max(i64) / windows_tick_nanos)
+            + u64(windows_epoch_seconds) * u64(seconds_nanos / windows_tick_nanos) {
+            panic();
+        }
+        total := i64(ticks) * windows_tick_nanos;
+        epoch := windows_epoch_seconds * seconds_nanos;
+        if total < epoch { panic(); }
+        return total - epoch;
+    }
+
+    private func monotonic_nanos() u64 {
+        var counter: i64 = 0;
+        var frequency: i64 = 0;
+        if windows_query_counter(&counter) == 0 || windows_query_frequency(&frequency) == 0
+            || counter < 0 || frequency <= 0 { panic(); }
+        whole := counter / frequency;
+        remainder := counter % frequency;
+        if whole > i64(limits.max(u64) / u64(seconds_nanos)) { panic(); }
+        base := u64(whole) * u64(seconds_nanos);
+        fraction := (u64(remainder) * u64(seconds_nanos)) / u64(frequency);
+        if base > limits.max(u64) - fraction { panic(); }
+        return base + fraction;
+    }
+
+    private func sleep_nanos(nanos: u64) {
+        remaining := nanos;
+        while remaining > 0 {
+            milliseconds := (remaining + milliseconds_nanos - 1) / milliseconds_nanos;
+            if milliseconds > windows_max_sleep_milliseconds {
+                milliseconds = windows_max_sleep_milliseconds;
+            }
+            windows_sleep(ffi.c_uint(milliseconds));
+            elapsed := milliseconds * milliseconds_nanos;
+            if elapsed >= remaining { return; }
+            remaining -= elapsed;
+        }
+    }
+} else if sys.target.os == "linux" {
+    private type Timespec extern "C" struct { seconds: ffi.c_long, nanoseconds: ffi.c_long }
+    private extern "C" func clock_gettime(clock: ffi.c_int, value: *Timespec) ffi.c_int;
+    private extern "C" func nanosleep(request: *const Timespec, remaining: *Timespec) ffi.c_int;
+    private extern "C" func __errno_location() *ffi.c_int;
+    private const monotonic_clock: i32 = 1;
+    private func wall_nanos() i64 {
+        var value = Timespec{seconds: 0, nanoseconds: 0};
+        if clock_gettime(0, &value) != 0 { panic(); }
+        return unix_nanos(i64(value.seconds), i64(value.nanoseconds));
+    }
+    private func monotonic_nanos() u64 {
+        var value = Timespec{seconds: 0, nanoseconds: 0};
+        if clock_gettime(monotonic_clock, &value) != 0 { panic(); }
+        seconds := u64(value.seconds);
+        nanoseconds := u64(value.nanoseconds);
+        if nanoseconds >= 1000000000 || seconds > (limits.max(u64) - nanoseconds) / 1000000000 {
+            panic();
+        }
+        return seconds * 1000000000 + nanoseconds;
+    }
+    private func sleep_nanos(nanos: u64) {
+        remaining := nanos;
+        while remaining > 0 {
+            seconds := remaining / 1000000000;
+            if seconds > u64(limits.max(ffi.c_long)) { seconds = u64(limits.max(ffi.c_long)); }
+            fraction := remaining - seconds * 1000000000;
+            var request = Timespec{seconds: ffi.c_long(seconds),
+                nanoseconds: ffi.c_long(fraction)};
+            var rest = Timespec{seconds: 0, nanoseconds: 0};
+            if nanosleep(&request, &rest) == 0 {
+                remaining -= seconds * 1000000000 + fraction;
+                continue;
+            }
+            if i32(*__errno_location()) != 4 { panic(); }
+            remaining = u64(rest.seconds) * 1000000000 + u64(rest.nanoseconds);
+        }
+    }
+} else if sys.target.os == "macos" {
+    private type Timespec extern "C" struct { seconds: ffi.c_long, nanoseconds: ffi.c_long }
+    private extern "C" func clock_gettime(clock: ffi.c_int, value: *Timespec) ffi.c_int;
+    private extern "C" func nanosleep(request: *const Timespec, remaining: *Timespec) ffi.c_int;
+    private extern "C" func __error() *ffi.c_int;
+    private const monotonic_clock: i32 = 6;
+    private func wall_nanos() i64 {
+        var value = Timespec{seconds: 0, nanoseconds: 0};
+        if clock_gettime(0, &value) != 0 { panic(); }
+        return unix_nanos(i64(value.seconds), i64(value.nanoseconds));
+    }
+    private func monotonic_nanos() u64 {
+        var value = Timespec{seconds: 0, nanoseconds: 0};
+        if clock_gettime(monotonic_clock, &value) != 0 { panic(); }
+        seconds := u64(value.seconds);
+        nanoseconds := u64(value.nanoseconds);
+        if nanoseconds >= 1000000000 || seconds > (limits.max(u64) - nanoseconds) / 1000000000 {
+            panic();
+        }
+        return seconds * 1000000000 + nanoseconds;
+    }
+    private func sleep_nanos(nanos: u64) {
+        remaining := nanos;
+        while remaining > 0 {
+            seconds := remaining / 1000000000;
+            if seconds > u64(limits.max(ffi.c_long)) { seconds = u64(limits.max(ffi.c_long)); }
+            fraction := remaining - seconds * 1000000000;
+            var request = Timespec{seconds: ffi.c_long(seconds),
+                nanoseconds: ffi.c_long(fraction)};
+            var rest = Timespec{seconds: 0, nanoseconds: 0};
+            if nanosleep(&request, &rest) == 0 {
+                remaining -= seconds * 1000000000 + fraction;
+                continue;
+            }
+            if i32(*__error()) != 4 { panic(); }
+            remaining = u64(rest.seconds) * 1000000000 + u64(rest.nanoseconds);
+        }
+    }
+} else {
+    compile_error("std/time currently requires a Windows, Linux, or macOS target");
+}
+
+private func unix_nanos(seconds: i64, nanoseconds: i64) i64 {
+    const billion: i64 = 1000000000;
+    if nanoseconds < 0 || nanoseconds >= billion { panic(); }
+    const minimum = limits.min(i64);
+    const maximum = limits.max(i64);
+    first_second := minimum / billion - 1;
+    first_nanoseconds := billion + minimum % billion;
+    last_second := maximum / billion;
+    last_nanoseconds := maximum % billion;
+    if seconds < first_second || seconds > last_second { panic(); }
+    if seconds == first_second {
+        if nanoseconds < first_nanoseconds { panic(); }
+        return minimum + (nanoseconds - first_nanoseconds);
+    }
+    if seconds == last_second && nanoseconds > last_nanoseconds { panic(); }
+    return seconds * billion + nanoseconds;
+}
 
 type Duration struct {
     private nanos: u64,
@@ -161,7 +313,7 @@ type SystemClock struct {}
 
 instance WallClock for SystemClock {
     func now(self: Self) Timestamp {
-        return Timestamp.from_unix_nanos(i64(ryo_rt_unix_nanos()));
+        return Timestamp.from_unix_nanos(wall_nanos());
     }
 }
 
@@ -171,7 +323,7 @@ type MonotonicClock effect {
 
 instance MonotonicClock for SystemClock {
     func now(self: Self) Instant {
-        return Instant.from_nanos(u64(ryo_rt_monotonic_nanos()));
+        return Instant.from_nanos(monotonic_nanos());
     }
 }
 
@@ -181,6 +333,6 @@ type Sleep effect {
 
 instance Sleep for SystemClock {
     func sleep(self: Self, duration: Duration) {
-        ryo_rt_sleep_nanos(duration.as_nanos());
+        sleep_nanos(duration.as_nanos());
     }
 }
