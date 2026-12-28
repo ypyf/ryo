@@ -1,5 +1,6 @@
-#include <ryo/compiler/debug_dump.hpp>
 #include <ryo/compiler/driver.hpp>
+
+#include <ryo/compiler/debug_dump.hpp>
 #include <ryo/compiler/ir.hpp>
 #include <ryo/compiler/lexer.hpp>
 #include <ryo/compiler/llvm_backend.hpp>
@@ -12,6 +13,7 @@
 #include <llvm/TargetParser/Triple.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <format>
@@ -26,9 +28,11 @@
 #include <vector>
 
 namespace ryo::compiler {
+namespace detail {
 namespace {
 
 using std::filesystem::path;
+using namespace std::string_view_literals;
 
 [[nodiscard]] std::string path_text(const path &value)
 {
@@ -77,7 +81,7 @@ using std::filesystem::path;
     return text;
 }
 
-struct NativeDependency {
+struct BuildDependency {
     std::string name;
     std::vector<path> sources;
     std::vector<path> objects;
@@ -103,7 +107,63 @@ struct ProjectMetadata {
     } dev_profile, release_profile, test_profile;
     std::string name;
     std::optional<std::string> version;
-    std::vector<NativeDependency> native_dependencies;
+    std::vector<BuildDependency> native_dependencies;
+};
+
+struct BuildConfiguration {
+    std::vector<path> sources;
+    std::vector<path> objects;
+    std::vector<path> library_files;
+    std::vector<path> include_directories;
+    std::vector<path> library_directories;
+    std::vector<std::string> c_args;
+    std::vector<std::string> link_args;
+    std::vector<std::string> libraries;
+    std::vector<std::string> frameworks;
+
+    template<typename T> static void append(std::vector<T> &target, const std::vector<T> &values)
+    {
+        target.insert(target.end(), values.begin(), values.end());
+    }
+
+    void add(const BuildDependency &dependency, const path &root)
+    {
+        const auto paths = [&](std::vector<path> &target, const std::vector<path> &values) {
+            for (const auto &value : values)
+                target.push_back(value.is_absolute() ? value : root / value);
+        };
+        paths(sources, dependency.sources);
+        paths(objects, dependency.objects);
+        paths(library_files, dependency.library_files);
+        paths(include_directories, dependency.include_directories);
+        paths(library_directories, dependency.library_directories);
+        append(c_args, dependency.c_args);
+        append(link_args, dependency.link_args);
+        append(libraries, dependency.libraries);
+        append(frameworks, dependency.frameworks);
+    }
+
+    void add(const CompileOptions &options)
+    {
+        append(sources, options.c_sources);
+        append(objects, options.native_objects);
+        append(library_files, options.native_library_files);
+        append(include_directories, options.include_directories);
+        append(library_directories, options.library_directories);
+        append(c_args, options.native_c_args);
+        append(link_args, options.native_link_args);
+        append(libraries, options.libraries);
+        append(frameworks, options.frameworks);
+    }
+
+    [[nodiscard]] bool empty() const
+    {
+        return sources.empty() && objects.empty()
+            && library_files.empty() && include_directories.empty()
+            && library_directories.empty() && c_args.empty()
+            && link_args.empty() && libraries.empty()
+            && frameworks.empty();
+    }
 };
 
 [[nodiscard]] std::string_view strip_toml_comment(std::string_view line)
@@ -177,6 +237,112 @@ struct ProjectMetadata {
     return result;
 }
 
+[[nodiscard]] bool parse_native_field(BuildDependency &dependency, std::string_view key,
+    std::string_view value, std::string &message)
+{
+    static constexpr std::array path_fields {
+        std::pair { "sources"sv, &BuildDependency::sources },
+        std::pair { "objects"sv, &BuildDependency::objects },
+        std::pair { "library_files"sv, &BuildDependency::library_files },
+        std::pair { "include_dirs"sv, &BuildDependency::include_directories },
+        std::pair { "library_dirs"sv, &BuildDependency::library_directories },
+    };
+    static constexpr std::array string_fields {
+        std::pair { "c_args"sv, &BuildDependency::c_args },
+        std::pair { "link_args"sv, &BuildDependency::link_args },
+        std::pair { "libraries"sv, &BuildDependency::libraries },
+        std::pair { "frameworks"sv, &BuildDependency::frameworks },
+    };
+    const auto supported
+        = std::ranges::find(path_fields, key, &decltype(path_fields)::value_type::first)
+            != path_fields.end()
+        || std::ranges::find(string_fields, key, &decltype(string_fields)::value_type::first)
+            != string_fields.end();
+    if (!supported) {
+        message = "unsupported field `" + std::string(key) + "` in native dependency `"
+            + dependency.name
+            + "`; specify sources, objects, library_files, include_dirs, library_dirs, "
+              "c_args, link_args, libraries, or frameworks";
+        return false;
+    }
+    if (!dependency.fields.emplace(key).second) {
+        message = "duplicate `" + std::string(key) + "` field in native dependency `"
+            + dependency.name + "`";
+        return false;
+    }
+    const auto array = parse_toml_string_array(value, key, message);
+    if (!array)
+        return false;
+    if (const auto found
+        = std::ranges::find(path_fields, key, &decltype(path_fields)::value_type::first);
+        found != path_fields.end()) {
+        auto &target = dependency.*(found->second);
+        target.assign(array->begin(), array->end());
+    } else {
+        const auto found_string
+            = std::ranges::find(string_fields, key, &decltype(string_fields)::value_type::first);
+        dependency.*(found_string->second) = *array;
+    }
+    return true;
+}
+
+[[nodiscard]] bool parse_profile_field(ProjectMetadata::BuildProfile &profile, std::string_view key,
+    std::string_view value, std::string &message)
+{
+    if (key != "opt-level" && key != "codegen-units" && key != "debug" && key != "strip") {
+        message = "unsupported field `" + std::string(key)
+            + "` in build profile in ryo.toml; supported fields are `opt-level`, `codegen-units`, "
+              "`debug`, and `strip`";
+        return false;
+    }
+    if (!profile.fields.emplace(key).second) {
+        message = "duplicate `" + std::string(key) + "` field in build profile in ryo.toml";
+        return false;
+    }
+    if (key == "debug") {
+        if (value != "true" && value != "false") {
+            message = "`debug` in a build profile must be a boolean";
+            return false;
+        }
+        profile.debug = value == "true";
+        return true;
+    }
+    if (key == "strip") {
+        if (value == "false" || value == "\"none\"")
+            profile.strip = StripMode::None;
+        else if (value == "\"debuginfo\"")
+            profile.strip = StripMode::DebugInfo;
+        else if (value == "true" || value == "\"symbols\"")
+            profile.strip = StripMode::Symbols;
+        else {
+            message = "`strip` in a build profile must be a boolean or one of \"none\", "
+                      "\"debuginfo\", or \"symbols\"";
+            return false;
+        }
+        return true;
+    }
+    unsigned parsed_value = 0;
+    const auto parsed = std::from_chars(value.data(), value.data() + value.size(), parsed_value);
+    if (parsed.ec != std::errc { } || parsed.ptr != value.data() + value.size()) {
+        message = "`" + std::string(key) + "` in a build profile must be an integer";
+        return false;
+    }
+    if (key == "opt-level") {
+        if (parsed_value > 3) {
+            message = "`opt-level` in a build profile must be between 0 and 3";
+            return false;
+        }
+        profile.opt_level = static_cast<OptLevel>(parsed_value);
+    } else {
+        if (parsed_value == 0 || parsed_value > 256) {
+            message = "`codegen-units` in a build profile must be between 1 and 256";
+            return false;
+        }
+        profile.codegen_units = parsed_value;
+    }
+    return true;
+}
+
 [[nodiscard]] std::optional<ProjectMetadata> parse_project_metadata(
     std::string_view contents, std::string &message)
 {
@@ -225,7 +391,7 @@ struct ProjectMetadata {
                         message = "duplicate native dependency table `" + std::string(name) + "`";
                         return std::nullopt;
                     }
-                    NativeDependency dependency;
+                    BuildDependency dependency;
                     dependency.name = name;
                     metadata.native_dependencies.push_back(std::move(dependency));
                     active_native = metadata.native_dependencies.size() - 1;
@@ -237,106 +403,11 @@ struct ProjectMetadata {
                     const auto value = trim(line.substr(equals + 1));
                     if (active_native) {
                         auto &dependency = metadata.native_dependencies[*active_native];
-                        static const std::unordered_set<std::string_view> supported_fields {
-                            "sources", "objects", "library_files", "include_dirs", "library_dirs",
-                            "c_args", "link_args", "libraries", "frameworks"
-                        };
-                        if (!supported_fields.contains(key)) {
-                            message = "unsupported field `" + std::string(key)
-                                + "` in native dependency `" + dependency.name
-                                + "`; specify sources, objects, library_files, include_dirs, "
-                                  "library_dirs, "
-                                  "c_args, link_args, libraries, or frameworks";
+                        if (!parse_native_field(dependency, key, value, message))
                             return std::nullopt;
-                        }
-                        if (!dependency.fields.emplace(key).second) {
-                            message = "duplicate `" + std::string(key)
-                                + "` field in native dependency `" + dependency.name + "`";
-                            return std::nullopt;
-                        }
-                        const auto array = parse_toml_string_array(value, key, message);
-                        if (!array)
-                            return std::nullopt;
-                        const auto paths = [&](std::vector<path> &target) {
-                            for (const auto &item : *array)
-                                target.emplace_back(item);
-                        };
-                        if (key == "sources")
-                            paths(dependency.sources);
-                        else if (key == "objects")
-                            paths(dependency.objects);
-                        else if (key == "library_files")
-                            paths(dependency.library_files);
-                        else if (key == "include_dirs")
-                            paths(dependency.include_directories);
-                        else if (key == "library_dirs")
-                            paths(dependency.library_directories);
-                        else if (key == "c_args")
-                            dependency.c_args = *array;
-                        else if (key == "link_args")
-                            dependency.link_args = *array;
-                        else if (key == "libraries")
-                            dependency.libraries = *array;
-                        else if (key == "frameworks")
-                            dependency.frameworks = *array;
                     } else if (active_profile) {
-                        if (key != "opt-level" && key != "codegen-units" && key != "debug"
-                            && key != "strip") {
-                            message = "unsupported field `" + std::string(key)
-                                + "` in build profile in ryo.toml; supported fields are "
-                                  "`opt-level`, `codegen-units`, `debug`, and `strip`";
+                        if (!parse_profile_field(*active_profile, key, value, message))
                             return std::nullopt;
-                        }
-                        if (!active_profile->fields.emplace(key).second) {
-                            message = "duplicate `" + std::string(key)
-                                + "` field in build profile in ryo.toml";
-                            return std::nullopt;
-                        }
-                        if (key == "debug") {
-                            if (value != "true" && value != "false") {
-                                message = "`debug` in a build profile must be a boolean";
-                                return std::nullopt;
-                            }
-                            active_profile->debug = value == "true";
-                        } else if (key == "strip") {
-                            if (value == "false" || value == "\"none\"")
-                                active_profile->strip = StripMode::None;
-                            else if (value == "\"debuginfo\"")
-                                active_profile->strip = StripMode::DebugInfo;
-                            else if (value == "true" || value == "\"symbols\"")
-                                active_profile->strip = StripMode::Symbols;
-                            else {
-                                message = "`strip` in a build profile must be a boolean or "
-                                          "one of \"none\", \"debuginfo\", or \"symbols\"";
-                                return std::nullopt;
-                            }
-                        } else {
-                            unsigned parsed_value = 0;
-                            const auto parsed = std::from_chars(
-                                value.data(), value.data() + value.size(), parsed_value);
-                            if (parsed.ec != std::errc { }
-                                || parsed.ptr != value.data() + value.size()) {
-                                message = "`" + std::string(key)
-                                    + "` in a build profile must be an integer";
-                                return std::nullopt;
-                            }
-                            if (key == "opt-level") {
-                                if (parsed_value > 3) {
-                                    message
-                                        = "`opt-level` in a build profile must be between 0 and 3";
-                                    return std::nullopt;
-                                }
-                                active_profile->opt_level = static_cast<OptLevel>(parsed_value);
-                            } else {
-                                if (parsed_value == 0 || parsed_value > 256) {
-                                    message
-                                        = "`codegen-units` in a build profile must be between 1 "
-                                          "and 256";
-                                    return std::nullopt;
-                                }
-                                active_profile->codegen_units = parsed_value;
-                            }
-                        }
                     } else if (root_table && (key == "name" || key == "version")) {
                         const bool is_name = key == "name";
                         auto &seen = is_name ? name_seen : version_seen;
@@ -467,6 +538,73 @@ struct ProjectMetadata {
         start = end + 1;
     }
     return normalized;
+}
+
+struct ResolvedModule {
+    std::string key;
+    path location;
+};
+
+[[nodiscard]] std::optional<ResolvedModule> resolve_module(const path &base,
+    const path &containment, std::string_view requested, bool standard, std::string &message)
+{
+    const auto normalized = validate_local_module_path(requested);
+    if (!normalized || (standard && *normalized == "std")) {
+        message = standard ? "standard library module is not provided by this toolchain: `"
+                + std::string(requested) + "`"
+                           : "invalid module import path `" + std::string(requested) + "`";
+        return std::nullopt;
+    }
+    const auto relative = path(standard ? normalized->substr(4) : *normalized);
+    auto target_directory = base / relative;
+    auto target_file = target_directory;
+    target_file += ".ryo";
+
+    std::error_code ec;
+    auto current = base;
+    for (auto component = relative.begin(); component != relative.end(); ++component) {
+        current /= *component;
+        if (std::next(component) == relative.end())
+            break;
+        const auto status = std::filesystem::symlink_status(current, ec);
+        if (ec || std::filesystem::is_symlink(status) || !std::filesystem::is_directory(status)) {
+            message = standard
+                ? "standard library module is not provided by this toolchain: `"
+                    + std::string(requested) + "`"
+                : "module path is not a safe source beneath the root: " + *normalized;
+            return std::nullopt;
+        }
+    }
+
+    std::error_code directory_ec;
+    std::error_code file_ec;
+    const auto directory_status = std::filesystem::symlink_status(target_directory, directory_ec);
+    const auto file_status = std::filesystem::symlink_status(target_file, file_ec);
+    const bool directory_entry = !directory_ec && std::filesystem::is_directory(directory_status)
+        && !std::filesystem::is_symlink(directory_status);
+    const bool file_entry = !file_ec && std::filesystem::is_regular_file(file_status)
+        && !std::filesystem::is_symlink(file_status) && is_source_file(target_file);
+    if (!directory_entry && !file_entry) {
+        message = standard ? "standard library module is not provided by this toolchain: `"
+                + std::string(requested) + "`"
+                           : "module path is not a safe source beneath the root: " + *normalized;
+        return std::nullopt;
+    }
+
+    const auto target = directory_entry ? target_directory : target_file;
+    const auto resolved = std::filesystem::canonical(target, ec);
+    if (ec
+        || std::mismatch(containment.begin(), containment.end(), resolved.begin(), resolved.end())
+                .first
+            != containment.end()) {
+        message = standard ? "standard library module is not provided by this toolchain: `"
+                + std::string(requested) + "`"
+                           : "module path escapes the root module directory";
+        return std::nullopt;
+    }
+    return ResolvedModule {
+        standard ? *normalized : resolved.lexically_relative(containment).generic_string(), resolved
+    };
 }
 
 [[nodiscard]] std::string selected_target(const CompileOptions &options)
@@ -881,7 +1019,7 @@ void lower_test_declarations(std::vector<SourceFile> &sources, const std::vector
 
 } // namespace
 
-CompileResult Driver::compile(const CompileOptions &options)
+CompileResult compile_driver(const CompileOptions &options)
 {
     CompileResult result;
     std::error_code ec;
@@ -955,25 +1093,21 @@ CompileResult Driver::compile(const CompileOptions &options)
     const auto register_imports = [&](SourceFile &source, const path &file,
                                       const std::shared_ptr<const std::string> &source_text,
                                       const std::string &module_key, std::size_t first_import = 0) {
-        if (options.test_mode && !source.tests.empty() && module_key != "std/testing"
-            && std::ranges::none_of(source.imports, [](const ImportDecl &import) {
-                   return import.kind == ImportDecl::Kind::Module && import.path == "std/testing";
-               })) {
-            ImportDecl testing_import;
-            testing_import.path = "std/testing";
-            testing_import.module_alias = "__RyoTesting";
-            testing_import.span = source.tests.front().span;
-            source.imports.push_back(std::move(testing_import));
-        }
-        if (options.test_mode && !source.tests.empty() && module_key != "std/effects"
-            && std::ranges::none_of(source.imports, [](const ImportDecl &import) {
-                   return import.kind == ImportDecl::Kind::Module && import.path == "std/effects";
-               })) {
-            ImportDecl effects_import;
-            effects_import.path = "std/effects";
-            effects_import.module_alias = "__RyoEffects";
-            effects_import.span = source.tests.front().span;
-            source.imports.push_back(std::move(effects_import));
+        if (options.test_mode && !source.tests.empty()) {
+            for (const auto &[path_name, alias] : { std::pair { "std/testing"sv, "__RyoTesting"sv },
+                     std::pair { "std/effects"sv, "__RyoEffects"sv } }) {
+                if (module_key == path_name
+                    || std::ranges::any_of(source.imports, [&](const ImportDecl &import) {
+                           return import.kind == ImportDecl::Kind::Module
+                               && import.path == path_name;
+                       }))
+                    continue;
+                ImportDecl import;
+                import.path = path_name;
+                import.module_alias = alias;
+                import.span = source.tests.front().span;
+                source.imports.push_back(std::move(import));
+            }
         }
 
         for (auto &import : std::span(source.imports).subspan(first_import)) {
@@ -982,139 +1116,37 @@ CompileResult Driver::compile(const CompileOptions &options)
                 module_edges[module_key].emplace_back("std/sys");
                 continue;
             }
-            if (import.path == "std" || import.path.starts_with("std/")) {
-                const auto normalized = validate_local_module_path(import.path);
-                if (!standard_library.has_value() || !normalized.has_value()
-                    || *normalized == "std") {
-                    result.diagnostics.push_back(
-                        error("standard library module is not provided by this toolchain: `"
-                                + import.path + "`",
-                            file, 0, 0, source_text, import.span));
-                    continue;
-                }
-                std::error_code standard_ec;
-                const auto standard_root
-                    = std::filesystem::canonical(*standard_library, standard_ec);
-                const auto relative = path(normalized->substr(4));
-                const auto target_directory = *standard_library / relative;
-                auto target_file = target_directory;
-                target_file += ".ryo";
-                bool invalid_parent = static_cast<bool>(standard_ec);
-                auto current = *standard_library;
-                const auto &components = relative;
-                auto component = components.begin();
-                for (; component != components.end(); ++component) {
-                    current /= *component;
-                    const bool final_component = std::next(component) == components.end();
-                    if (final_component)
-                        break;
-                    const auto status = std::filesystem::symlink_status(current, standard_ec);
-                    if (standard_ec || std::filesystem::is_symlink(status)
-                        || !std::filesystem::is_directory(status)) {
-                        invalid_parent = true;
-                        break;
-                    }
-                }
-                std::error_code directory_status_error;
-                std::error_code file_status_error;
-                const auto directory_status
-                    = std::filesystem::symlink_status(target_directory, directory_status_error);
-                const auto file_status
-                    = std::filesystem::symlink_status(target_file, file_status_error);
-                const bool directory_entry = !invalid_parent && !directory_status_error
-                    && std::filesystem::is_directory(directory_status)
-                    && !std::filesystem::is_symlink(directory_status);
-                const bool file_entry = !invalid_parent && !file_status_error
-                    && std::filesystem::is_regular_file(file_status)
-                    && !std::filesystem::is_symlink(file_status) && is_source_file(target_file);
-                const auto target = directory_entry ? target_directory : target_file;
-                const auto resolved = directory_entry || file_entry
-                    ? std::filesystem::canonical(target, standard_ec)
-                    : path { };
-                if ((!directory_entry && !file_entry) || standard_ec
-                    || std::mismatch(standard_root.begin(), standard_root.end(), resolved.begin(),
-                           resolved.end())
-                            .first
-                        != standard_root.end()) {
-                    result.diagnostics.push_back(
-                        error("standard library module is not provided by this toolchain: `"
-                                + import.path + "`",
-                            file, 0, 0, source_text, import.span));
-                    continue;
-                }
-                const auto &actual_key = *normalized;
-                resolved_imports.emplace(import.path, actual_key);
-                module_edges[module_key].push_back(actual_key);
-                const auto [found, inserted] = module_directories.emplace(actual_key, resolved);
-                if (!inserted && found->second != resolved)
-                    result.diagnostics.push_back(error("module path resolves inconsistently", file,
-                        0, 0, source_text, import.span));
-                continue;
-            }
-            const auto normalized = validate_local_module_path(import.path);
-            if (!normalized.has_value()) {
+            const bool is_standard = import.path == "std" || import.path.starts_with("std/");
+            if (is_standard && !standard_library) {
                 result.diagnostics.push_back(
-                    error("invalid module import path `" + import.path + "`", file, 0, 0,
-                        source_text, import.span));
-                continue;
-            }
-            const auto &target_key = *normalized;
-            const auto relative = path(target_key);
-            auto target = root / relative;
-            auto target_file = target;
-            target_file += ".ryo";
-            auto current = root;
-            bool invalid_parent = false;
-            auto component = relative.begin();
-            for (; component != relative.end(); ++component) {
-                current /= *component;
-                if (std::next(component) == relative.end())
-                    break;
-                const auto status = std::filesystem::symlink_status(current, ec);
-                if (ec || std::filesystem::is_symlink(status)
-                    || !std::filesystem::is_directory(status)) {
-                    invalid_parent = true;
-                    break;
-                }
-            }
-            std::error_code directory_status_error;
-            std::error_code file_status_error;
-            const auto directory_status
-                = std::filesystem::symlink_status(target, directory_status_error);
-            const auto file_status
-                = std::filesystem::symlink_status(target_file, file_status_error);
-            const bool directory_entry = !invalid_parent && !directory_status_error
-                && std::filesystem::is_directory(directory_status)
-                && !std::filesystem::is_symlink(directory_status);
-            const bool file_entry = !invalid_parent && !file_status_error
-                && std::filesystem::is_regular_file(file_status)
-                && !std::filesystem::is_symlink(file_status) && is_source_file(target_file);
-            if (!directory_entry && !file_entry) {
-                result.diagnostics.push_back(
-                    error("module path is not a safe source beneath the root: `" + target_key + "`",
+                    error("standard library module is not provided by this toolchain: `"
+                            + import.path + "`",
                         file, 0, 0, source_text, import.span));
+                continue;
+            }
+            std::string message;
+            path containment = root;
+            if (is_standard)
+                containment = std::filesystem::canonical(*standard_library, ec);
+            const auto resolved = ec ? std::optional<ResolvedModule> { }
+                                     : resolve_module(is_standard ? *standard_library : root,
+                                           containment, import.path, is_standard, message);
+            if (!resolved) {
+                if (message.empty())
+                    message = "standard library module is not provided by this toolchain: `"
+                        + import.path + "`";
+                result.diagnostics.push_back(
+                    error(std::move(message), file, 0, 0, source_text, import.span));
                 ec.clear();
                 continue;
             }
-            if (file_entry)
-                target = target_file;
-            const auto resolved = std::filesystem::canonical(target, ec);
-            if (ec
-                || std::mismatch(root.begin(), root.end(), resolved.begin(), resolved.end()).first
-                    != root.end()) {
-                result.diagnostics.push_back(error("module path escapes the root module directory",
-                    file, 0, 0, source_text, import.span));
-                ec.clear();
-                continue;
-            }
-            const auto actual_key = resolved.lexically_relative(root).generic_string();
-            resolved_imports.emplace(import.path, actual_key);
-            module_edges[module_key].push_back(actual_key);
-            const auto [found, inserted] = module_directories.emplace(actual_key, resolved);
-            if (!inserted && found->second != resolved) {
+            resolved_imports.emplace(import.path, resolved->key);
+            module_edges[module_key].push_back(resolved->key);
+            const auto [found, inserted]
+                = module_directories.emplace(resolved->key, resolved->location);
+            if (!inserted && found->second != resolved->location)
                 result.diagnostics.push_back(error(
                     "module path resolves inconsistently", file, 0, 0, source_text, import.span));
-            }
         }
     };
     const auto rebuild_module_bindings = [&] {
@@ -1358,15 +1390,17 @@ CompileResult Driver::compile(const CompileOptions &options)
     const auto located_diagnostic = [&](const DiagnosticRecord &record) {
         return locate_diagnostic(record, files, source_texts, root);
     };
+    const auto add_diagnostics = [&](const auto &diagnostics) {
+        for (const auto &diagnostic : diagnostics)
+            result.diagnostics.push_back(located_diagnostic(diagnostic));
+    };
     const auto semantic = TypeChecker { parsed_files, std::move(module_bindings), options.test_mode,
         c_target.isOSWindows(), c_target.isAArch64() && c_target.isOSLinux(),
         options.constant_limits }
                               .check(options.check_unsafe);
     if (options.emit_hir)
         result.debug_output = dump_hir(semantic.hir_program);
-    for (const auto &diagnostic : semantic.diagnostics) {
-        result.diagnostics.push_back(located_diagnostic(diagnostic));
-    }
+    add_diagnostics(semantic.diagnostics);
     if (!result.diagnostics.empty()) {
         return result;
     }
@@ -1456,80 +1490,61 @@ CompileResult Driver::compile(const CompileOptions &options)
               if (options.dump_on_error)
                   result.error_dump += dump_mir(mir, MirDumpStage::Initial, function, phase);
           };
+    const auto return_on_errors
+        = [&](std::string_view phase, std::optional<FunctionId> function = std::nullopt) {
+              if (result.diagnostics.empty())
+                  return false;
+              error_stage(phase, function);
+              return true;
+          };
     emit_stage(MirDumpStage::Initial);
     const auto mir_verification = MirVerifier::verify(mir);
-    for (const auto &diagnostic : mir_verification.diagnostics) {
-        result.diagnostics.push_back(located_diagnostic(diagnostic));
-    }
-    if (!result.diagnostics.empty()) {
-        error_stage("generic-verification",
+    add_diagnostics(mir_verification.diagnostics);
+    if (return_on_errors("generic-verification",
             mir_verification.diagnostics.empty()
                 ? std::nullopt
-                : std::optional<FunctionId> { mir_verification.diagnostics.front().function });
+                : std::optional<FunctionId> { mir_verification.diagnostics.front().function }))
         return result;
-    }
 
     for (const auto &diagnostic : verify_one_shot_continuations(mir).diagnostics)
         result.diagnostics.push_back(located_diagnostic(diagnostic));
-    if (!result.diagnostics.empty()) {
-        error_stage("one-shot-continuations");
+    if (return_on_errors("one-shot-continuations"))
         return result;
-    }
 
-    for (const auto &diagnostic : collect_monomorphized_mir(mir)) {
-        result.diagnostics.push_back(located_diagnostic(diagnostic));
-    }
-    if (!result.diagnostics.empty()) {
-        error_stage("instance-collection");
+    add_diagnostics(collect_monomorphized_mir(mir));
+    if (return_on_errors("instance-collection"))
         return result;
-    }
 
     const auto concrete_verification = MirVerifier::verify(mir);
-    for (const auto &diagnostic : concrete_verification.diagnostics) {
-        result.diagnostics.push_back(located_diagnostic(diagnostic));
-    }
+    add_diagnostics(concrete_verification.diagnostics);
     const auto concrete_analysis = verify_mir_analysis(mir, true);
-    for (const auto &diagnostic : concrete_analysis.diagnostics)
-        result.diagnostics.push_back(located_diagnostic(diagnostic));
-    if (!result.diagnostics.empty()) {
-        error_stage("concrete-verification");
+    add_diagnostics(concrete_analysis.diagnostics);
+    if (return_on_errors("concrete-verification"))
         return result;
-    }
 
     simplify_mir_effects(mir);
     const auto simplified = MirVerifier::verify(mir);
-    for (const auto &diagnostic : simplified.diagnostics)
-        result.diagnostics.push_back(located_diagnostic(diagnostic));
-    if (!result.diagnostics.empty()) {
-        error_stage("effect-simplification");
+    add_diagnostics(simplified.diagnostics);
+    if (return_on_errors("effect-simplification"))
         return result;
-    }
 
     lower_mir_errors(mir);
     const auto errors_lowered = MirVerifier::verify(mir);
-    for (const auto &diagnostic : errors_lowered.diagnostics)
-        result.diagnostics.push_back(located_diagnostic(diagnostic));
-    if (!result.diagnostics.empty()) {
-        error_stage("error-lowering");
+    add_diagnostics(errors_lowered.diagnostics);
+    if (return_on_errors("error-lowering"))
         return result;
-    }
 
     analyze_mir_continuations(mir);
 
     const auto prepared_analysis = verify_mir_analysis(mir, true, true);
-    for (const auto &diagnostic : prepared_analysis.diagnostics)
-        result.diagnostics.push_back(located_diagnostic(diagnostic));
+    add_diagnostics(prepared_analysis.diagnostics);
     const auto analyzed_verification = MirVerifier::verify(mir);
-    for (const auto &diagnostic : analyzed_verification.diagnostics) {
-        result.diagnostics.push_back(located_diagnostic(diagnostic));
-    }
-    if (!result.diagnostics.empty()) {
-        error_stage("continuation-verification",
+    add_diagnostics(analyzed_verification.diagnostics);
+    if (return_on_errors("continuation-verification",
             analyzed_verification.diagnostics.empty()
                 ? std::nullopt
-                : std::optional<FunctionId> { analyzed_verification.diagnostics.front().function });
+                : std::optional<FunctionId> { analyzed_verification.diagnostics.front().function }))
         return result;
-    }
 
     emit_stage(MirDumpStage::Verified);
 
@@ -1693,62 +1708,13 @@ CompileResult Driver::compile(const CompileOptions &options)
     for (const auto &object : object_paths)
         link_command.push_back(object.string());
     link_command.insert(link_command.end(), { "-o", output.string() });
-    std::vector<path> configured_sources;
-    std::vector<path> configured_objects;
-    std::vector<path> configured_library_files;
-    std::vector<path> configured_include_directories;
-    std::vector<path> configured_library_directories;
-    std::vector<std::string> configured_c_args;
-    std::vector<std::string> configured_link_args;
-    std::vector<std::string> configured_libraries;
-    std::vector<std::string> configured_frameworks;
-    const auto project_path
-        = [&](const path &value) { return value.is_absolute() ? value : root / value; };
-    for (const auto &dependency : project_metadata.native_dependencies) {
-        for (const auto &source : dependency.sources)
-            configured_sources.push_back(project_path(source));
-        for (const auto &object : dependency.objects)
-            configured_objects.push_back(project_path(object));
-        for (const auto &library_file : dependency.library_files)
-            configured_library_files.push_back(project_path(library_file));
-        for (const auto &directory : dependency.include_directories)
-            configured_include_directories.push_back(project_path(directory));
-        for (const auto &directory : dependency.library_directories)
-            configured_library_directories.push_back(project_path(directory));
-        configured_c_args.insert(
-            configured_c_args.end(), dependency.c_args.begin(), dependency.c_args.end());
-        configured_link_args.insert(
-            configured_link_args.end(), dependency.link_args.begin(), dependency.link_args.end());
-        configured_libraries.insert(
-            configured_libraries.end(), dependency.libraries.begin(), dependency.libraries.end());
-        configured_frameworks.insert(configured_frameworks.end(), dependency.frameworks.begin(),
-            dependency.frameworks.end());
-    }
-    configured_sources.insert(
-        configured_sources.end(), options.c_sources.begin(), options.c_sources.end());
-    configured_objects.insert(
-        configured_objects.end(), options.native_objects.begin(), options.native_objects.end());
-    configured_library_files.insert(configured_library_files.end(),
-        options.native_library_files.begin(), options.native_library_files.end());
-    configured_c_args.insert(
-        configured_c_args.end(), options.native_c_args.begin(), options.native_c_args.end());
-    configured_link_args.insert(configured_link_args.end(), options.native_link_args.begin(),
-        options.native_link_args.end());
-    configured_include_directories.insert(configured_include_directories.end(),
-        options.include_directories.begin(), options.include_directories.end());
-    configured_library_directories.insert(configured_library_directories.end(),
-        options.library_directories.begin(), options.library_directories.end());
-    configured_libraries.insert(
-        configured_libraries.end(), options.libraries.begin(), options.libraries.end());
-    configured_frameworks.insert(
-        configured_frameworks.end(), options.frameworks.begin(), options.frameworks.end());
+    BuildConfiguration configured_build_inputs;
+    for (const auto &dependency : project_metadata.native_dependencies)
+        configured_build_inputs.add(dependency, root);
+    configured_build_inputs.add(options);
 #ifdef __APPLE__
     if (c_target.isMacOSX() && options.sysroot.empty() && options.runtime_library.empty()
-        && configured_sources.empty() && configured_objects.empty()
-        && configured_library_files.empty() && configured_include_directories.empty()
-        && configured_library_directories.empty() && configured_c_args.empty()
-        && configured_link_args.empty() && configured_libraries.empty()
-        && configured_frameworks.empty()) {
+        && configured_build_inputs.empty()) {
         if (const auto diagnostic = link_macos(c_target, object_paths, *runtime, output,
                 target_directory, selected_profile.strip)) {
             result.diagnostics.push_back(error(*diagnostic, output));
@@ -1759,17 +1725,18 @@ CompileResult Driver::compile(const CompileOptions &options)
         return result;
     }
 #endif
-    for (std::size_t index = 0; index < configured_sources.size(); ++index) {
-        const auto &source = configured_sources[index];
+    for (std::size_t index = 0; index < configured_build_inputs.sources.size(); ++index) {
+        const auto &source = configured_build_inputs.sources[index];
         const auto object = target_directory / ("native-" + std::to_string(index) + ".o");
         auto command = target_arguments;
         command.insert(command.end(),
             { "-x", "c", "-std=c11", "-O" + std::to_string(static_cast<int>(effective_opt_level)),
                 "-funwind-tables", "-c", source.string(), "-o", object.string() });
         command.emplace_back(effective_debug ? "-g" : "-g0");
-        for (const auto &directory : configured_include_directories)
+        for (const auto &directory : configured_build_inputs.include_directories)
             command.push_back("-I" + directory.string());
-        command.insert(command.end(), configured_c_args.begin(), configured_c_args.end());
+        command.insert(command.end(), configured_build_inputs.c_args.begin(),
+            configured_build_inputs.c_args.end());
         if (const auto diagnostic = run_clang(std::move(command),
                 target_directory / ("native-" + std::to_string(index) + ".stderr"),
                 "C source compilation")) {
@@ -1778,17 +1745,17 @@ CompileResult Driver::compile(const CompileOptions &options)
         }
         link_command.push_back(object.string());
     }
-    for (const auto &object : configured_objects)
+    for (const auto &object : configured_build_inputs.objects)
         link_command.push_back(object.string());
-    for (const auto &library_file : configured_library_files)
+    for (const auto &library_file : configured_build_inputs.library_files)
         link_command.push_back(library_file.string());
-    link_command.insert(
-        link_command.end(), configured_link_args.begin(), configured_link_args.end());
-    for (const auto &directory : configured_library_directories)
+    link_command.insert(link_command.end(), configured_build_inputs.link_args.begin(),
+        configured_build_inputs.link_args.end());
+    for (const auto &directory : configured_build_inputs.library_directories)
         link_command.push_back("-L" + directory.string());
-    for (const auto &library : configured_libraries)
+    for (const auto &library : configured_build_inputs.libraries)
         link_command.push_back("-l" + library);
-    for (const auto &framework : configured_frameworks) {
+    for (const auto &framework : configured_build_inputs.frameworks) {
         link_command.emplace_back("-framework");
         link_command.push_back(framework);
     }
@@ -1804,6 +1771,16 @@ CompileResult Driver::compile(const CompileOptions &options)
     result.output_path = output;
     result.success = true;
     return result;
+}
+
+} // namespace detail
+} // namespace ryo::compiler
+
+namespace ryo::compiler {
+
+CompileResult Driver::compile(const CompileOptions &options)
+{
+    return detail::compile_driver(options);
 }
 
 } // namespace ryo::compiler
