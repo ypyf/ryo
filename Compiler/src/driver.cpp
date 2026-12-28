@@ -27,8 +27,7 @@
 #include <utility>
 #include <vector>
 
-namespace ryo::compiler {
-namespace detail {
+namespace ryo::compiler::detail {
 namespace {
 
 using std::filesystem::path;
@@ -1773,8 +1772,7 @@ CompileResult compile_driver(const CompileOptions &options)
     return result;
 }
 
-} // namespace detail
-} // namespace ryo::compiler
+} // namespace ryo::compiler::detail
 
 namespace ryo::compiler {
 

@@ -407,7 +407,7 @@ private:
 
     struct ConstantFrameBinding {
         std::optional<ConstantExpression> value;
-        TypeId type;
+        TypeId type { };
     };
     std::vector<std::unordered_map<std::string, HIRType>> type_capture_scopes_;
     std::unordered_map<std::string, GenericArgument> pending_type_captures_;

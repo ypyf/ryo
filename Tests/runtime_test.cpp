@@ -39,16 +39,16 @@ TEST_CASE("Task completion claims a detached invocation once")
     const auto request_id = ryo_rt_task_current_id();
     ryo_rt_task_invocation_set(previous);
     const std::uint32_t completed = 41;
-    CHECK(ryo_rt_task_complete(request_id, &completed, sizeof(completed),
-              alignof(std::uint32_t), ((sizeof(completed) << 32) ^ alignof(std::uint32_t)) + 1)
+    CHECK(ryo_rt_task_complete(request_id, &completed, sizeof(completed), alignof(std::uint32_t),
+              ((sizeof(completed) << 32) ^ alignof(std::uint32_t)) + 1)
         == 0);
-    CHECK(ryo_rt_task_complete(request_id, &completed, sizeof(completed),
-              alignof(std::uint32_t), (sizeof(completed) << 32) ^ alignof(std::uint32_t))
+    CHECK(ryo_rt_task_complete(request_id, &completed, sizeof(completed), alignof(std::uint32_t),
+              (sizeof(completed) << 32) ^ alignof(std::uint32_t))
         == 1);
     CHECK(output == 42);
     CHECK(task_callback_count == 1);
-    CHECK(ryo_rt_task_complete(request_id, &completed, sizeof(completed),
-              alignof(std::uint32_t), (sizeof(completed) << 32) ^ alignof(std::uint32_t))
+    CHECK(ryo_rt_task_complete(request_id, &completed, sizeof(completed), alignof(std::uint32_t),
+              (sizeof(completed) << 32) ^ alignof(std::uint32_t))
         == 0);
     CHECK(ryo_rt_task_cancel(request_id) == 0);
 }
@@ -81,8 +81,8 @@ TEST_CASE("Task cancellation rejects a later completion")
     CHECK(ryo_rt_task_cancel(request_id) == 1);
     CHECK(status.cancelled);
     const std::uint32_t completed = 7;
-    CHECK(ryo_rt_task_complete(request_id, &completed, sizeof(completed),
-              alignof(std::uint32_t), (sizeof(completed) << 32) ^ alignof(std::uint32_t))
+    CHECK(ryo_rt_task_complete(request_id, &completed, sizeof(completed), alignof(std::uint32_t),
+              (sizeof(completed) << 32) ^ alignof(std::uint32_t))
         == 0);
     CHECK(task_callback_count == 1);
 }
@@ -106,8 +106,8 @@ TEST_CASE("continuation owner reuses aligned persistent allocation sites")
 TEST_CASE("continuation owner defers release until active callbacks leave")
 {
     auto *owner = ryo_rt_continuation_owner_create();
-    auto *storage = static_cast<std::uint64_t *>(ryo_rt_continuation_owner_alloc(
-        owner, 7, sizeof(std::uint64_t), alignof(std::uint64_t)));
+    auto *storage = static_cast<std::uint64_t *>(
+        ryo_rt_continuation_owner_alloc(owner, 7, sizeof(std::uint64_t), alignof(std::uint64_t)));
     ryo_rt_continuation_owner_enter(owner);
     ryo_rt_continuation_owner_release(owner);
     *storage = 93;

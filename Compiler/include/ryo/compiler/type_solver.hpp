@@ -76,8 +76,8 @@ public:
 
 private:
     struct Equation {
-        TypeId left;
-        TypeId right;
+        TypeId left { };
+        TypeId right { };
         std::size_t origin = 0;
         bool coercion = false;
     };
