@@ -75,6 +75,18 @@ parameterized nominal instance includes its declaration identity and ordered
 type and constant arguments. Complete value types must have a finite by-value
 representation. A pointer or slice does not embed its referent by value.
 
+An enum may declare a direct built-in integer type in parentheses before `enum`,
+such as `type Status(i32) enum { Ready = 1, Done, }`. The underlying type must
+be a built-in signed or unsigned integer type. A type alias or generic parameter
+is not accepted, and the enum cannot have payload variants. Each variant has a
+unique value representable by the underlying type. An omitted value starts at
+zero and increments the preceding value, while an explicit value resets the
+sequence. Each explicit value must be a compile-time integer constant.
+
+An explicit conversion from an integer-backed enum to its exact declared
+underlying integer type is allowed. The reverse conversion is rejected because
+an arbitrary integer may not identify a declared variant.
+
 `*T` and `*const T` are pointer types; `[]T` and `[]const T` are slice types.
 Their element or pointee types and direct access qualification are part of
 their identities. `const` qualifies only the directly pointed-to object or

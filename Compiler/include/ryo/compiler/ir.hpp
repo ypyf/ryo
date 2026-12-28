@@ -770,6 +770,7 @@ struct CheckedExpressions {
     std::unordered_map<const EnumPattern *, const VariantDecl *> resolved_patterns;
     std::unordered_map<const EnumPattern *, TypeId> resolved_pattern_payloads;
     std::unordered_map<const SwitchCase *, ConstantExpression> switch_case_values;
+    std::unordered_map<const VariantDecl *, ConstantExpression> enum_variant_values;
     std::unordered_map<const Expr *, EffectOperationCall> effect_calls;
     std::unordered_map<std::variant<const TypeExpr *, const ConstraintExpr *>, TypeId>
         checked_type_expressions;

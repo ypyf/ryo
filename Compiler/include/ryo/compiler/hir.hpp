@@ -30,6 +30,7 @@ struct HIRVariant {
     DeclarationId declaration = 0;
     std::string name = { };
     std::optional<TypeId> payload = std::nullopt;
+    std::optional<ConstantExpression> value = std::nullopt;
     SourceSpan span = { };
 };
 
@@ -81,6 +82,7 @@ struct HIRType {
     std::vector<HIRInterfaceMethod> interface_methods = { };
     std::vector<TypeId> embedded_interfaces = { };
     std::optional<TypeId> underlying = std::nullopt;
+    std::optional<TypeId> enum_underlying = std::nullopt;
     TypeDecl::Kind declaration_kind = TypeDecl::Kind::Struct;
     bool c_layout = false;
     std::optional<ConstantExpression> array_length = std::nullopt;

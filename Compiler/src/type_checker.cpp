@@ -329,7 +329,9 @@ HIRTypeTable TypeChecker::checked_types(SourceBindings &symbols)
     for (const auto &record : type_table_.records)
         if (!analysis.inspect(record.id).inference)
             import.apply(record.id);
-    const auto type = [&](TypeId id) { return import.apply(id); };
+    // Type aliases are transparent semantic identities. Resolve them while
+    // publishing checked facts so HIR and later phases receive canonical IDs.
+    const auto type = [&](TypeId id) { return import.apply(type_table_.resolve_alias(id)); };
     const auto constant = [&](const ConstantExpression &c) { return import.constant(c); };
     const auto constraints = [&](ConstraintSet &set) { set.transform(checked, type, constant); };
     const auto arguments = [&](auto &args) {
@@ -578,6 +580,38 @@ TypeCheckResult TypeChecker::check(bool check_unsafe)
     std::ranges::sort(self_parameters_);
     self_parameters_.erase(
         std::unique(self_parameters_.begin(), self_parameters_.end()), self_parameters_.end());
+    // Integer-backed enum constants are needed while checking ordinary const
+    // bindings. Validate the declaration again below, but publish the values
+    // early so conversions such as `i32(X.A)` can be resolved as constants.
+    for (const auto &file : files_) {
+        for (const auto &top : file.declarations) {
+            const auto *type = std::get_if<TypeDecl>(&top.value);
+            if (type == nullptr || type->kind != TypeDecl::Kind::Enum || !type->underlying
+                || type->underlying->terms.size() != 1)
+                continue;
+            const auto found = facts_.checked_type_expressions.find(&*type->underlying);
+            if (found == facts_.checked_type_expressions.end())
+                continue;
+            const auto underlying = type_table_.records[found->second];
+            std::optional<BigInt> next_value { BigInt(0) };
+            for (const auto &variant : type->variants) {
+                auto value = variant.value
+                    ? resolve_constant_syntax(*variant.value, file.file_index, { })
+                    : std::optional { ConstantExpression::integer_value(*next_value) };
+                if (!value || !constant_matches_type(*value, underlying))
+                    continue;
+                value = convert_constant_value(std::move(*value), underlying,
+                    variant.value ? variant.value->span : variant.span);
+                if (!value)
+                    continue;
+                const auto integer = concrete_integer(*value);
+                if (!integer)
+                    continue;
+                facts_.enum_variant_values.insert_or_assign(&variant, std::move(*value));
+                next_value = *integer + BigInt(1);
+            }
+        }
+    }
     for (const auto &[name, binding] : constant_bindings_) {
         const auto &declaration = *binding.declaration;
         if (declaration.generic_parameters.empty())
@@ -979,10 +1013,10 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
         check_constant_type(type, file);
         return type_table_.intern(type);
     };
-    if (type_query
-        && (expression.kind == Expr::Kind::Name || expression.kind == Expr::Kind::Selector)) {
-        if (const auto variant = enum_variant(expression);
-            variant && variant->variant && !variant->variant->payload) {
+    if (expression.kind == Expr::Kind::Name || expression.kind == Expr::Kind::Selector) {
+        if (const auto variant = enum_variant(expression); variant && variant->variant
+            && !variant->variant->payload
+            && (type_query || variant->enum_declaration->underlying.has_value())) {
             const auto type = enum_instance(expression, *variant);
             return ConstantExpression::aggregate_value(type, { }, { }, variant->variant->name);
         }
@@ -1152,11 +1186,33 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
         const auto float_target = type_table_.float_type(type_table_.intern(type));
         if (!target && !float_target)
             return std::nullopt;
-        const auto value = operand_constant(*expression.children[1]);
-        if (!value
-            || (value->category() != ConstantExpression::Category::Integer
-                && value->category() != ConstantExpression::Category::Floating
-                && !(target && value->category() == ConstantExpression::Category::Boolean)))
+        auto value = operand_constant(*expression.children[1]);
+        if (!value)
+            return std::nullopt;
+        if (value->category() == ConstantExpression::Category::Aggregate && target) {
+            const auto source_id = value->aggregate_type < type_table_.records.size()
+                ? type_table_.resolve_alias(value->aggregate_type)
+                : TypeId { 0 };
+            if (source_id < type_table_.records.size()) {
+                const auto &source = type_table_.records[source_id];
+                if (source.declaration_kind == TypeDecl::Kind::Enum && source.enum_underlying
+                    && same_type(type_table_.records[*source.enum_underlying], type)) {
+                    if (const auto *declaration = declaration_for(source); declaration != nullptr) {
+                        const auto variant = std::ranges::find_if(
+                            declaration->variants, [&](const VariantDecl &candidate) {
+                                return candidate.name == value->variant_name;
+                            });
+                        if (variant != declaration->variants.end())
+                            if (const auto found = facts_.enum_variant_values.find(&*variant);
+                                found != facts_.enum_variant_values.end())
+                                value = found->second;
+                    }
+                }
+            }
+        }
+        if (value->category() != ConstantExpression::Category::Integer
+            && value->category() != ConstantExpression::Category::Floating
+            && !(target && value->category() == ConstantExpression::Category::Boolean))
             return std::nullopt;
         check_constant_type(type, file);
         auto result = ConstantExpression::unary(ScalarOperator::None, *value);
@@ -2928,18 +2984,28 @@ void TypeChecker::bind_type_syntax()
             for (const auto id : symbols_.parameters.at(source))
                 type.parameters.push_back(symbols_.generic_parameters.at(id));
             symbols_.append_bounds(type.constraints, type.parameters, type_table_);
-            if (source->underlying && source->underlying->terms.size() == 1)
-                type.underlying = facts_.checked_type_expressions.at(&*source->underlying);
+            if (source->underlying && source->underlying->terms.size() == 1) {
+                const auto underlying = facts_.checked_type_expressions.at(&*source->underlying);
+                if (source->kind == TypeDecl::Kind::Enum)
+                    type.enum_underlying = underlying;
+                else
+                    type.underlying = underlying;
+            }
             for (const auto &field : source->fields)
                 type.fields.push_back(
                     { 0, field.name, facts_.checked_type_expressions.at(&field.type),
                         field.is_private, field.span });
-            for (const auto &variant : source->variants)
-                type.variants.push_back({ 0, variant.name,
+            for (const auto &variant : source->variants) {
+                HIRVariant lowered { 0, variant.name,
                     variant.payload ? std::optional<TypeId> { facts_.checked_type_expressions.at(
                                           &*variant.payload) }
                                     : std::nullopt,
-                    variant.span });
+                    std::nullopt, variant.span };
+                if (const auto found = facts_.enum_variant_values.find(&variant);
+                    found != facts_.enum_variant_values.end())
+                    lowered.value = found->second;
+                type.variants.push_back(std::move(lowered));
+            }
             type.definition_complete = true;
             type_table_.define(std::move(type));
         }
@@ -4183,13 +4249,74 @@ void TypeChecker::validate_type_decl(const TypeDecl &type, std::size_t file_inde
         }
     }
     if (type.kind == TypeDecl::Kind::Enum) {
+        if (type.underlying.has_value()) {
+            if (!type.parameters.empty())
+                report(
+                    file_index, "integer-backed enums cannot declare type parameters", type.span);
+            if (type.underlying->terms.size() != 1) {
+                report(file_index,
+                    "integer-backed enum underlying type must be a single integer type",
+                    type.underlying->span);
+            } else {
+                const auto underlying = type_of(type.underlying->terms.front());
+                const auto *declaration = declaration_for(underlying);
+                const auto *primitive
+                    = declaration == nullptr ? nullptr : core_primitive(*declaration);
+                if (declaration != nullptr && declaration->kind == TypeDecl::Kind::Alias)
+                    report(file_index, "integer-backed enum underlying type cannot be a type alias",
+                        type.underlying->terms.front().span);
+                else if (primitive == nullptr || !primitive->layout.scalar_signed
+                    || primitive->boolean)
+                    report(file_index,
+                        "integer-backed enum underlying type must be a built-in integer type",
+                        type.underlying->terms.front().span);
+            }
+        }
+        std::optional<HIRType> underlying;
+        if (type.underlying && type.underlying->terms.size() == 1)
+            underlying = type_of(type.underlying->terms.front());
+        std::optional<BigInt> next_value { BigInt(0) };
+        std::unordered_set<std::string> values;
         for (const auto &variant : type.variants) {
             if (!names.insert(variant.name).second) {
                 report(file_index, "duplicate enum variant `" + variant.name + "`");
             }
             if (variant.payload.has_value()) {
                 validate_type(type_of(*variant.payload), file_index, type.parameters);
+                if (underlying)
+                    report(file_index, "integer-backed enums cannot have payload variants",
+                        variant.span);
             }
+            if (!underlying) {
+                if (variant.value)
+                    report(file_index, "enum variant values require an integer-backed enum",
+                        variant.value->span);
+                continue;
+            }
+            auto value = variant.value
+                ? resolve_constant_syntax(*variant.value, file_index, current_parameters())
+                : std::optional { ConstantExpression::integer_value(*next_value) };
+            if (!value)
+                continue;
+            if (!constant_matches_type(*value, *underlying)) {
+                report_type_mismatch(file_index, "enum variant value", *underlying,
+                    constant_type(*value), variant.value ? variant.value->span : variant.span);
+                continue;
+            }
+            value = convert_constant_value(
+                std::move(*value), *underlying, variant.value ? variant.value->span : variant.span);
+            if (!value)
+                continue;
+            const auto integer = concrete_integer(*value);
+            if (!integer)
+                continue;
+            if (!values.insert(integer->decimal()).second) {
+                report(
+                    file_index, "integer-backed enum variant values must be unique", variant.span);
+                continue;
+            }
+            facts_.enum_variant_values.insert_or_assign(&variant, std::move(*value));
+            next_value = *integer + BigInt(1);
         }
     }
     if (type.underlying && type.underlying->terms.size() > 1)
@@ -10650,6 +10777,10 @@ std::optional<HIRType> TypeChecker::check_conversion(const Expr &call, const HIR
     const auto underlying = newtype_underlying(target);
     const auto actual = infer_expression(*call.children[1], underlying ? &*underlying : nullptr);
     if (!actual || actual->kind == HIRType::Kind::Never || same_type(*actual, target))
+        return target;
+    if (const auto *source_enum = find_enum(*actual); source_enum && source_enum->underlying
+        && source_enum->underlying->terms.size() == 1
+        && same_type(type_of(source_enum->underlying->terms.front()), target))
         return target;
     if ((is_numeric_type(*actual) && is_numeric_type(target))
         || (is_scalar_value(*actual, bool_type_) && is_integer_type(target)))

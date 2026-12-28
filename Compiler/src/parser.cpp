@@ -735,6 +735,31 @@ private:
             }
         }
 
+        std::optional<ConstraintExpr> enum_underlying;
+        bool has_enum_underlying = false;
+        if (at("(")) {
+            std::size_t depth = 0;
+            for (std::size_t index = position_; index < tokens_.size(); ++index) {
+                if (tokens_[index].lexeme == "(")
+                    ++depth;
+                else if (tokens_[index].lexeme == ")" && --depth == 0) {
+                    has_enum_underlying
+                        = index + 1 < tokens_.size() && tokens_[index + 1].lexeme == "enum";
+                    break;
+                }
+            }
+        }
+        if (has_enum_underlying && consume("(")) {
+            enum_underlying = parse_constraint(false);
+            if (!enum_underlying || !expect(")"))
+                return std::nullopt;
+            if (!at("enum")) {
+                report("an explicit underlying type is only supported for enums");
+                return std::nullopt;
+            }
+            declaration.underlying = std::move(enum_underlying);
+        }
+
         if (consume("unknown")) {
             declaration.kind = TypeDecl::Kind::Unknown;
             if (!expect(";"))
@@ -808,6 +833,11 @@ private:
                         return std::nullopt;
                     }
                     variant.payload = std::move(*payload);
+                }
+                if (consume("=")) {
+                    variant.value = parse_expression();
+                    if (!variant.value)
+                        return std::nullopt;
                 }
                 if (!consume(",") && !at("}")) {
                     report("expected `,` or `}`");

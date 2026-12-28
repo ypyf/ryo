@@ -1,0 +1,6 @@
+type X(i32) enum { A(i32), }
+func main() {}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "cannot have payload variants"

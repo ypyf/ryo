@@ -492,7 +492,8 @@ void ErrorLowering::run()
             parameters.push_back(location_type_);
         operation.payload = tuple(parameters);
         operation.variant = next_declaration_++;
-        variants.push_back({ operation.variant, operation.name, operation.payload, { } });
+        variants.push_back(
+            { operation.variant, operation.name, operation.payload, std::nullopt, { } });
     }
     error_type_ = enumeration("error$payload", std::move(variants));
     for (auto &function : program_.functions) {

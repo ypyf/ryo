@@ -1,0 +1,33 @@
+import "std/testing";
+
+type X(i32) enum {
+    A = 1,
+    B,
+    C,
+    D = 10,
+    E,
+}
+
+const ENUM_VALUE: X = X.A;
+const VALUE_A: i32 = i32(X.A);
+const VALUE_E = i32(X.E);
+
+func main() {
+    let x = X.A;
+    let value = i32(x);
+    testing.expect(value == 1);
+}
+
+test "integer-backed enum values increment" {
+    testing.expect(i32(ENUM_VALUE) == 1);
+    testing.expect(VALUE_A == 1);
+    testing.expect(VALUE_E == 11);
+    testing.expect(i32(X.A) == 1);
+    testing.expect(i32(X.B) == 2);
+    testing.expect(i32(X.C) == 3);
+    testing.expect(i32(X.D) == 10);
+    testing.expect(i32(X.E) == 11);
+}
+
+// RUN: test
+// RUN: test --opt-level=3

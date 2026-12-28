@@ -161,6 +161,11 @@ The same constant mechanism handles nominal and anonymous structures, arrays,
 tuples (including the empty tuple), and enum constructors with constant
 payloads.
 
+An integer-backed enum variant is a compile-time constant of the enum's nominal
+type. An explicit conversion from such a variant to its exact declared
+underlying integer type is also a compile-time constant and yields the declared
+variant value.
+
 ```ryo
 type Color struct { r: u8, g: u8, b: u8, a: u8 }
 

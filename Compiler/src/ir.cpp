@@ -1960,6 +1960,8 @@ private:
                     definition.span.file_index = current_file_;
                     if (definition.underlying)
                         definition.underlying = register_type(*definition.underlying);
+                    if (definition.enum_underlying)
+                        definition.enum_underlying = register_type(*definition.enum_underlying);
                     for (const auto &field : type->fields) {
                         const auto field_type
                             = register_type(facts_->checked_type_expressions.at(&field.type));
@@ -1981,8 +1983,12 @@ private:
                         const auto variant_id = add_declaration(HIRDeclarationKind::Variant,
                             variant.name, payload.value_or(type_id), declaration, variant_span);
                         variant_declarations_.insert_or_assign(&variant, variant_id);
+                        std::optional<ConstantExpression> value;
+                        if (const auto found = facts_->enum_variant_values.find(&variant);
+                            found != facts_->enum_variant_values.end())
+                            value = found->second;
                         definition.variants.push_back(
-                            { variant_id, variant.name, payload, variant_span });
+                            { variant_id, variant.name, payload, std::move(value), variant_span });
                     }
                     for (const auto &method : type->interface_methods) {
                         HIRInterfaceMethod lowered_method;

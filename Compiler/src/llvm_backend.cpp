@@ -1005,6 +1005,12 @@ const HIRVariant *LlvmBackend::variant_record(TypeId type, DeclarationId declara
     return found == record->variants.end() ? nullptr : &*found;
 }
 
+std::optional<BigInt> LlvmBackend::enum_variant_value(TypeId type, DeclarationId declaration) const
+{
+    const auto *variant = variant_record(type, declaration);
+    return variant && variant->value ? concrete_integer(*variant->value) : std::nullopt;
+}
+
 std::optional<unsigned> LlvmBackend::field_index(TypeId type, DeclarationId declaration) const
 {
     const auto *record = semantic_type(type);
@@ -1145,6 +1151,9 @@ Type *LlvmBackend::storage_type(TypeId id)
         } else if (record->declaration_kind == TypeDecl::Kind::Enum) {
             auto *enum_type = StructType::create(context_, "ryo.storage." + std::to_string(id));
             storage_types_.emplace(id, enum_type);
+            auto *tag_type = Type::getInt32Ty(context_);
+            if (record->enum_underlying)
+                tag_type = cast<IntegerType>(storage_type(*record->enum_underlying));
             const bool typed_payload = program_.error_results.contains(id);
             if (typed_payload) {
                 std::vector<Type *> payload_fields;
@@ -1162,10 +1171,11 @@ Type *LlvmBackend::storage_type(TypeId id)
                 auto *payload_storage
                     = StructType::create(context_, "ryo.error.payload." + std::to_string(id));
                 payload_storage->setBody(payload_fields, false);
-                enum_type->setBody({ Type::getInt32Ty(context_), payload_storage }, false);
+                enum_type->setBody({ tag_type, payload_storage }, false);
                 EnumLayout layout;
                 layout.storage = enum_type;
                 layout.payload_storage = payload_storage;
+                layout.tag_type = tag_type;
                 layout.typed_payload = true;
                 layout.variant_fields = std::move(variant_fields);
                 layout.payload_index = 1;
@@ -1205,10 +1215,11 @@ Type *LlvmBackend::storage_type(TypeId id)
                 == alignTo(payload_size, payload_align));
             assert(
                 module_.getDataLayout().getABITypeAlign(payload_storage).value() == payload_align);
-            enum_type->setBody({ Type::getInt32Ty(context_), payload_storage }, false);
+            enum_type->setBody({ tag_type, payload_storage }, false);
             EnumLayout layout;
             layout.storage = enum_type;
             layout.payload_storage = payload_storage;
+            layout.tag_type = tag_type;
             layout.payload_index = 1;
             layout.payload_alignment = payload_align;
             layout.payload_offset
@@ -1363,11 +1374,13 @@ Value *LlvmBackend::enum_tag(TypeId type, Value *value)
 {
     if (value == nullptr)
         return nullptr;
+    const auto *layout = enum_layout(type);
+    if (layout == nullptr)
+        return nullptr;
     if (!value->getType()->isPointerTy()) {
         return builder_.CreateExtractValue(value, { 0 }, "enum.tag.value");
     }
-    return builder_.CreateLoad(
-        Type::getInt32Ty(context_), enum_tag_address(type, value), "enum.tag.value");
+    return builder_.CreateLoad(layout->tag_type, enum_tag_address(type, value), "enum.tag.value");
 }
 
 Value *LlvmBackend::equal_value(TypeId type, Value *left, Value *right)
@@ -2789,7 +2802,13 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested)
             const auto &variant = record->variants[index];
             auto *case_block
                 = BasicBlock::Create(context_, "print.enum.variant", current_function_);
-            dispatch->addCase(builder_.getInt32(index), case_block);
+            const auto value = enum_variant_value(type, variant.declaration)
+                                   .value_or(BigInt(static_cast<std::int64_t>(index)));
+            const auto *layout = enum_layout(type);
+            const auto bits = layout->tag_type->getIntegerBitWidth();
+            dispatch->addCase(
+                ConstantInt::get(context_, APInt(bits, ArrayRef<std::uint64_t>(value.words(bits)))),
+                case_block);
             builder_.SetInsertPoint(case_block);
             emit_print_text(expression.name + "." + variant.name);
             if (variant.payload.has_value()) {
@@ -3305,7 +3324,13 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         const auto *source = semantic_type(value_type_ids_.at(instruction.operands[0]));
         auto *input = operand(0);
         auto *target = argument_type(instruction.type);
-        if (input->getType()->isIntegerTy() && target->isIntegerTy()) {
+        if (source != nullptr && source->declaration_kind == TypeDecl::Kind::Enum
+            && source->enum_underlying.has_value() && input->getType()->isStructTy()
+            && target->isIntegerTy()) {
+            auto *tag = enum_tag(value_type_ids_.at(instruction.operands[0]), input);
+            result = builder_.CreateIntCast(tag, target,
+                semantic_type(*source->enum_underlying)->layout->scalar_signed.value_or(false));
+        } else if (input->getType()->isIntegerTy() && target->isIntegerTy()) {
             if (source != nullptr && source->layout.has_value() && source->layout->scalar_boolean)
                 result = builder_.CreateZExtOrTrunc(input, target);
             else
@@ -4169,7 +4194,12 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
     case MirOpcode::ConstructEnum: {
         auto *object = create_alloca(storage_type(instruction.type), 0, "object");
         const auto tag = variant_index(instruction.type, *instruction.variant).value();
-        builder_.CreateStore(ConstantInt::get(Type::getInt32Ty(context_), tag),
+        const auto value = enum_variant_value(instruction.type, *instruction.variant)
+                               .value_or(BigInt(static_cast<std::int64_t>(tag)));
+        const auto *layout = enum_layout(instruction.type);
+        const auto bits = layout->tag_type->getIntegerBitWidth();
+        builder_.CreateStore(
+            ConstantInt::get(context_, APInt(bits, ArrayRef<std::uint64_t>(value.words(bits)))),
             enum_tag_address(instruction.type, object));
         if (!instruction.operands.empty()) {
             const auto &variant = *variant_record(instruction.type, *instruction.variant);
@@ -4472,8 +4502,14 @@ void LlvmBackend::lower_terminator(const MirTerminator &terminator)
                     static_cast<unsigned>(terminator.successors.size()));
             for (const auto &edge : terminator.successors) {
                 const auto index = variant_index(enum_type, *edge.variant).value();
+                const auto value = enum_variant_value(enum_type, *edge.variant)
+                                       .value_or(BigInt(static_cast<std::int64_t>(index)));
                 auto *target = continuation_edge(edge);
-                switch_inst->addCase(ConstantInt::get(Type::getInt32Ty(context_), index), target);
+                const auto *layout = enum_layout(enum_type);
+                const auto bits = layout->tag_type->getIntegerBitWidth();
+                switch_inst->addCase(ConstantInt::get(context_,
+                                         APInt(bits, ArrayRef<std::uint64_t>(value.words(bits)))),
+                    target);
             }
             if (std::ranges::any_of(terminator.successors, [](const auto &edge) {
                     return edge.likelihood != MirEdge::Likelihood::Unspecified;

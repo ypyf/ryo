@@ -1,0 +1,7 @@
+type Alias = i32;
+type X(Alias) enum { A = 1, }
+func main() {}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "cannot be a type alias"

@@ -52,6 +52,8 @@ std::vector<std::string> HIRTypeTable::validate() const
                 reference(*variant.payload);
         if (type.underlying.has_value())
             reference(*type.underlying);
+        if (type.enum_underlying.has_value())
+            reference(*type.enum_underlying);
         for (const auto embedded : type.embedded_interfaces)
             reference(embedded);
         for (const auto &method : type.interface_methods) {
@@ -499,6 +501,8 @@ TypeId TypeImport::apply(TypeId source)
         interface = apply(interface);
     if (record.underlying)
         record.underlying = apply(*record.underlying);
+    if (record.enum_underlying)
+        record.enum_underlying = apply(*record.enum_underlying);
     if (record.kind == HIRType::Kind::Named && record.symbol && record.arguments.empty())
         target_.define(std::move(record));
     else
@@ -697,6 +701,8 @@ void HIRTypeTable::complete_instance(TypeId id)
         interface = substitution.apply(interface);
     if (instance.underlying.has_value())
         instance.underlying = substitution.apply(*instance.underlying);
+    if (instance.enum_underlying.has_value())
+        instance.enum_underlying = substitution.apply(*instance.enum_underlying);
     records[id] = std::move(instance);
     state.revision = definition_revision_;
     state.completing = false;

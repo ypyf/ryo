@@ -1,0 +1,9 @@
+type X(i32) enum { A = 1, }
+
+func main() {
+    let x: X = i32(1);
+}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "local initializer type mismatch"

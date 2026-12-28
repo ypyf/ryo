@@ -354,6 +354,11 @@ type Process effect {
 }
 ```
 
+An enum may optionally specify a direct built-in integer type in parentheses
+before `enum`, as in `type Status(i32) enum { Ready = 1, Done, }`. A variant may
+specify an expression after `=`. The expression must be a compile-time integer
+constant, and this syntax is valid only for integer-backed enums.
+
 The optional `suspend` modifier is permitted only on ordinary effect
 operations. Its invocation and continuation rules are defined in
 [Deferred Continuations for Effect Operations](continuation-runtime.md).
@@ -531,7 +536,7 @@ type Vec3 struct {
     z: i32,
 }
 
-func Vec3.init(x: i32, y: i32, z: i32) Vec3 {
+func Vec3.new(x: i32, y: i32, z: i32) Vec3 {
     return Vec3{
         x: x,
         y: y,
@@ -548,8 +553,8 @@ func Vec3.identity(value: Self) Self {
 }
 
 func example() i32 {
-    v1 := Vec3.init(1, 2, 3);
-    v2 := Vec3.init(1, 2, 3);
+    v1 := Vec3.new(1, 2, 3);
+    v2 := Vec3.new(1, 2, 3);
     direct := Vec3.dot(&v1, &v2);
     sugar := v1.dot(&v2);
     return direct + sugar;

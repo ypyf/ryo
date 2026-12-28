@@ -1,0 +1,16 @@
+import "std/testing";
+import "data" as d;
+
+func value_of(value: d.Alias) i32 {
+    switch value {
+    case d.Alias.A: return 1;
+    case d.Alias.B: return 2;
+    }
+}
+
+func main() { value_of(d.Alias.A); }
+
+test "cross-module enum alias switch" {
+    testing.expect(value_of(d.Alias.A) == 1);
+    testing.expect(value_of(d.Alias.B) == 2);
+}

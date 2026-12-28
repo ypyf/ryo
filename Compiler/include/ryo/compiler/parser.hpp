@@ -291,6 +291,7 @@ struct InterfaceMethod {
 struct VariantDecl {
     std::string name;
     std::optional<TypeExpr> payload;
+    std::shared_ptr<Expr> value;
     SourceSpan span;
 };
 

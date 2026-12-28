@@ -67,6 +67,7 @@ private:
     struct EnumLayout {
         StructType *storage = nullptr;
         StructType *payload_storage = nullptr;
+        Type *tag_type = nullptr;
         bool typed_payload = false;
         std::vector<unsigned> variant_fields;
         unsigned tag_index = 0;
@@ -126,6 +127,8 @@ private:
     const HIRField *field_record(TypeId type, DeclarationId declaration) const;
 
     const HIRVariant *variant_record(TypeId type, DeclarationId declaration) const;
+    [[nodiscard]] std::optional<BigInt> enum_variant_value(
+        TypeId type, DeclarationId declaration) const;
 
     std::optional<unsigned> field_index(TypeId type, DeclarationId declaration) const;
 
