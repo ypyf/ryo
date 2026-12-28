@@ -17,12 +17,12 @@ jobs:
 
       - name: Install dependencies
         run: |
-          brew install llvm gmp
-          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          brew install llvm@23 gmp
+          echo "$(brew --prefix llvm@23)/bin" >> "$GITHUB_PATH"
 
       - name: Configure
         env:
-          LLVM_DIR: /opt/homebrew/opt/llvm/lib/cmake/llvm
+          LLVM_DIR: /opt/homebrew/opt/llvm@23/lib/cmake/llvm
         run: >-
           cmake -S . -B build/Release -G Ninja
           -DCMAKE_BUILD_TYPE=Release
@@ -54,8 +54,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes \
-            clang-format clang-tidy cmake g++ libgmp-dev llvm-dev ninja-build python3
-          echo "LLVM_DIR=$(llvm-config --cmakedir)" >> "$GITHUB_ENV"
+            cmake g++ libgmp-dev ninja-build python3 wget
+          wget https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 23
+          sudo apt-get install --yes clang-format-23 clang-tidy-23 llvm-23-dev
+          echo "$(llvm-config-23 --bindir)" >> "$GITHUB_PATH"
+          echo "LLVM_DIR=$(llvm-config-23 --cmakedir)" >> "$GITHUB_ENV"
 
       - name: Configure
         run: >-
@@ -70,7 +75,7 @@ jobs:
       - name: Run lint
         run: |
           find Compiler Main Runtime Tests -type f -name '*.cpp' -print0 |
-            xargs -0 clang-tidy -p build/Release
+            xargs -0 clang-tidy-23 -p build/Release
 
       - name: Run tests
         run: ctest --test-dir build/Release --output-on-failure --parallel 4
@@ -84,7 +89,7 @@ jobs:
       - name: Install dependencies
         shell: pwsh
         run: |
-          choco install llvm --no-progress --yes
+          choco install llvm --version=23.1.8 --no-progress --yes
           vcpkg install gmp:x64-windows
           "LLVM_DIR=C:/Program Files/LLVM/lib/cmake/llvm" >> $env:GITHUB_ENV
 

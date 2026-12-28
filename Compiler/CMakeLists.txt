@@ -4,7 +4,7 @@ find_library(GMP_LIBRARY NAMES gmp REQUIRED)
 find_path(GMP_INCLUDE_DIR gmp.h REQUIRED)
 
 llvm_map_components_to_libnames(RYO_LLVM_LIBS
-    BitReader BitWriter Core Linker Support Target TransformUtils MC AArch64 X86)
+    BitReader BitWriter Core Linker Passes Support Target TransformUtils MC AArch64 X86)
 
 add_library(compiler
     STATIC

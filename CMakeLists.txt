@@ -67,7 +67,13 @@ endif ()
 if (MSVC)
     target_compile_options(project_options INTERFACE /W4)
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(project_options INTERFACE -Wall -Wextra -Wpedantic -Werror)
+    # The third-party doctest header includes deprecated <ciso646> for Clang.
+    # Keep Werror on production targets while allowing the internal test target
+    # to consume that header without promoting its system-header warning.
+    target_compile_options(project_options INTERFACE
+        -Wall -Wextra -Wpedantic
+        "$<$<NOT:$<STREQUAL:$<TARGET_PROPERTY:NAME>,RyoInternalTest>>:-Werror>"
+    )
 endif ()
 
 add_subdirectory(vendor)
