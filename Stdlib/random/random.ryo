@@ -34,7 +34,7 @@ func random_bounded(upper_bound: u64) u64 uses {Random} {
     }
     // Reject the short prefix so the accepted interval has a multiple of
     // upper_bound values. Unsigned subtraction wraps modulo 2^64.
-    threshold := (u64(0) - upper_bound) % upper_bound;
+    let threshold = (u64(0) - upper_bound) % upper_bound;
     value := Random.next_u64();
     while value < threshold {
         value = Random.next_u64();

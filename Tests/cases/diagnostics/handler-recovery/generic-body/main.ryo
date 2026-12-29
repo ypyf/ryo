@@ -8,7 +8,7 @@ instance Writer for Output {
 func open(mode: Mode) Output { return Output{}; }
 
 func limited[T](value: T) uses {} {
-    file := open(Mode.Unknown);
+    let file = open(Mode.Unknown);
     emit() |> file;
 }
 func main() { limited(1); }

@@ -66,15 +66,15 @@ private func HashMap.find_slot_hashed(self: Self, key: K, hash_value: usize) (us
         return (0, false, 0);
     }
 
-    keys := []K(self.keys, self.cap);
-    states := []u8(self.states, self.cap);
-    fingerprint := HashMap[K, V].fingerprint(hash_value);
+    let keys = []K(self.keys, self.cap);
+    let states = []u8(self.states, self.cap);
+    let fingerprint = HashMap[K, V].fingerprint(hash_value);
     var index = hash_value & (self.cap - 1);
     var first_deleted = self.cap;
     var probes: usize = 0;
 
     while probes < self.cap {
-        state := states[index];
+        let state = states[index];
 
         if state == 0 {
             if first_deleted != self.cap {
@@ -108,12 +108,12 @@ private func HashMap.find_slot(self: Self, key: K) (usize, bool, u8) {
 }
 
 private func HashMap.allocate_arrays(capacity: usize) (*K, *V, *u8) uses {mem.Alloc, Failure[mem.AllocationError]} {
-    keys := mem.alloc[K](capacity);
-    values := mem.alloc[V](capacity) catch Failure.raise(err) => {
+    let keys = mem.alloc[K](capacity);
+    let values = mem.alloc[V](capacity) catch Failure.raise(err) => {
         mem.free(keys);
         Failure.raise(err);
     };
-    states := mem.alloc[u8](capacity) catch Failure.raise(err) => {
+    let states = mem.alloc[u8](capacity) catch Failure.raise(err) => {
         mem.free(values);
         mem.free(keys);
         Failure.raise(err);
@@ -123,23 +123,23 @@ private func HashMap.allocate_arrays(capacity: usize) (*K, *V, *u8) uses {mem.Al
 }
 
 private func HashMap.rehash(self: *Self, new_capacity: usize) uses {mem.Alloc, Failure[mem.AllocationError]} {
-    arrays := HashMap[K, V].allocate_arrays(new_capacity);
-    new_keys := arrays[0];
-    new_values := arrays[1];
-    new_states := arrays[2];
+    let arrays = HashMap[K, V].allocate_arrays(new_capacity);
+    let new_keys = arrays[0];
+    let new_values = arrays[1];
+    let new_states = arrays[2];
 
-    old_keys := []K(self.keys, self.cap);
-    old_values := []V(self.values, self.cap);
-    old_states := []u8(self.states, self.cap);
-    new_keys_view := []K(new_keys, new_capacity);
-    new_values_view := []V(new_values, new_capacity);
-    new_states_view := []u8(new_states, new_capacity);
+    let old_keys = []K(self.keys, self.cap);
+    let old_values = []V(self.values, self.cap);
+    let old_states = []u8(self.states, self.cap);
+    let new_keys_view = []K(new_keys, new_capacity);
+    let new_values_view = []V(new_values, new_capacity);
+    let new_states_view = []u8(new_states, new_capacity);
     var i: usize = 0;
     while i < self.cap {
         if old_states[i] > 1 {
             var hasher = hash.DefaultHasher.new();
             old_keys[i].hash(&hasher);
-            hash_value := usize(hasher.finish());
+            let hash_value = usize(hasher.finish());
             index := hash_value & (new_capacity - 1);
 
             while new_states_view[index] > 1 {
@@ -170,7 +170,7 @@ func HashMap.reserve(self: *Self, additional: usize) uses {mem.Alloc, Failure[me
         Failure.raise(mem.AllocationError.Overflow);
     }
 
-    required := self.length + additional;
+    let required = self.length + additional;
     // Keep the load factor at or below 75% while avoiding excessive spare capacity.
     if self.cap > 0 && required <= HashMap[K, V].load_limit(self.cap) {
         return;
@@ -193,11 +193,11 @@ func HashMap.reserve(self: *Self, additional: usize) uses {mem.Alloc, Failure[me
 func HashMap.insert(self: *Self, key: K, value: V) Option[V] uses {mem.Alloc, Failure[mem.AllocationError]} {
     var insertion_slot: usize = self.cap;
     var insertion_fingerprint: u8 = 0;
-    hash_value := HashMap[K, V].hash_key(key);
+    let hash_value = HashMap[K, V].hash_key(key);
     if self.cap > 0 {
-        slot := HashMap[K, V].find_slot_hashed(*self, key, hash_value);
+        let slot = HashMap[K, V].find_slot_hashed(*self, key, hash_value);
         if slot[1] {
-            old := ([]V(self.values, self.cap))[slot[0]];
+            let old = ([]V(self.values, self.cap))[slot[0]];
             ([]V(self.values, self.cap))[slot[0]] = value;
             return Some(old);
         }
@@ -210,7 +210,7 @@ func HashMap.insert(self: *Self, key: K, value: V) Option[V] uses {mem.Alloc, Fa
 
     if insertion_slot == self.cap {
         HashMap[K, V].reserve(self, 1);
-        slot := HashMap[K, V].find_slot_hashed(*self, key, hash_value);
+        let slot = HashMap[K, V].find_slot_hashed(*self, key, hash_value);
         insertion_slot = slot[0];
         insertion_fingerprint = slot[2];
         if insertion_slot == self.cap {
@@ -229,7 +229,7 @@ func HashMap.get(self: Self, key: K) Option[V] {
     if self.cap == 0 {
         return None;
     }
-    slot := HashMap[K, V].find_slot(self, key);
+    let slot = HashMap[K, V].find_slot(self, key);
     if slot[1] {
         return Some(([]V(self.values, self.cap))[slot[0]]);
     }
@@ -240,7 +240,7 @@ func HashMap.contains_key(self: Self, key: K) bool {
     if self.cap == 0 {
         return false;
     }
-    slot := HashMap[K, V].find_slot(self, key);
+    let slot = HashMap[K, V].find_slot(self, key);
     return slot[1];
 }
 
@@ -248,19 +248,19 @@ func HashMap.remove(self: *Self, key: K) Option[V] {
     if self.cap == 0 {
         return None;
     }
-    slot := HashMap[K, V].find_slot(*self, key);
+    let slot = HashMap[K, V].find_slot(*self, key);
     if !slot[1] {
         return None;
     }
 
-    value := ([]V(self.values, self.cap))[slot[0]];
+    let value = ([]V(self.values, self.cap))[slot[0]];
     ([]u8(self.states, self.cap))[slot[0]] = 1;
     self.length -= 1;
     return Some(value);
 }
 
 func HashMap.clear(self: *Self) {
-    states := []u8(self.states, self.cap);
+    let states = []u8(self.states, self.cap);
     var i: usize = 0;
     while i < self.cap {
         states[i] = 0;
@@ -285,9 +285,9 @@ func HashMap.drop(self: *Self) uses {mem.Alloc} {
 
 instance[K: hash.Hash, V] iter.Iterable[Entry[K, V]] for HashMap[K, V] {
     func iterate(self: Self) uses {iter.Yield[Entry[K, V]]} {
-        keys := []K(self.keys, self.cap);
-        values := []V(self.values, self.cap);
-        states := []u8(self.states, self.cap);
+        let keys = []K(self.keys, self.cap);
+        let values = []V(self.values, self.cap);
+        let states = []u8(self.states, self.cap);
         var index: usize = 0;
         while index < self.cap {
             if states[index] > 1 {

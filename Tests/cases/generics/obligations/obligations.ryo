@@ -25,7 +25,7 @@ test "generic obligations survive inference and are checked after substitution a
 }
 
 test "inferred calls propagate layout constraints through generic callers" {
-    var values: [3]i32 = [3]i32{1, 2, 3};
+    let values: [3]i32 = [3]i32{1, 2, 3};
     testing.expect_eq(12, forward_layout([]const i32(&values[0], values.len)));
     testing.expect_eq(3, forward_layout("abc"));
     testing.expect_eq(0, forward_layout([]const Empty(nil, 2)));

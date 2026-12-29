@@ -74,7 +74,7 @@ import { Failure } from "std/effects";
 
 func try_buffer(count: usize) bool {
     return {
-        buffer := mem.alloc[u64](count);
+        let buffer = mem.alloc[u64](count);
         mem.free(buffer);
         true;
     } |> mem.HeapAlloc{} catch Failure.raise(_) => false;

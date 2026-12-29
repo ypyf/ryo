@@ -3,6 +3,6 @@ import "std/testing";
 func pair() (i32, bool) { return (1, true); }
 
 test "function result projections are addressable" {
-    value := &pair()[0];
+    let value = &pair()[0];
     testing.expect_eq(1, *value);
 }

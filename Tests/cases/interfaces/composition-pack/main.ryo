@@ -12,7 +12,7 @@ func sum[T: Read + Twice](values: ...T) i32 {
 }
 
 test "pack expansion preserves every interface constraint" {
-    var n: i32 = 3;
+    let n: i32 = 3;
     testing.expect_eq(18, sum(n, n));
 }
 

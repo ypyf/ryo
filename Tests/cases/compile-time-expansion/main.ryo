@@ -122,7 +122,7 @@ func first_i32(args: ...any) u32 {
 }
 
 test "type predicates use each expansion binding's type" {
-    var number: i32 = 7;
+    let number: i32 = 7;
     testing.expect_eq(2, concrete_type_predicates((number, true, number)));
     testing.expect_eq(2, count_i32(number, true, number));
     testing.expect_eq(1, count_i32(true, number, false));

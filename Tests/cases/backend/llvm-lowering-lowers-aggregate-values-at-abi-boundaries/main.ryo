@@ -9,10 +9,10 @@ func consume(item: Item) i64 {
 }
 
 test "llvm lowering lowers aggregate values at abi boundaries" {
-    stack_value := Item{value: 1};
-    first := consume(stack_value);
-    second := make();
-    result := consume(second);
+    let stack_value = Item{value: 1};
+    let first = consume(stack_value);
+    let second = make();
+    let result = consume(second);
 }
 
 // RUN: test --emit=llvm-ir --opt-level=0

@@ -568,7 +568,7 @@ func Vec3.new(x: i32, y: i32, z: i32) Vec3 {
     };
 }
 
-func Vec3.dot(self: *Vec3, other: *Vec3) i32 {
+func Vec3.dot(self: *const Vec3, other: *const Vec3) i32 {
     return self.x * other.x + self.y * other.y + self.z * other.z;
 }
 
@@ -577,10 +577,10 @@ func Vec3.identity(value: Self) Self {
 }
 
 func example() i32 {
-    v1 := Vec3.new(1, 2, 3);
-    v2 := Vec3.new(1, 2, 3);
-    direct := Vec3.dot(&v1, &v2);
-    sugar := v1.dot(&v2);
+    let v1 = Vec3.new(1, 2, 3);
+    let v2 = Vec3.new(1, 2, 3);
+    let direct = Vec3.dot(&v1, &v2);
+    let sugar = v1.dot(&v2);
     return direct + sugar;
 }
 ```
@@ -903,7 +903,7 @@ parameter lists. For example:
 
 ```ryo
 type A struct { x: i32 }
-value := A{x: 1};
+let value = A{x: 1};
 type One enum { Value }
 func f(value: i32) i32 { return value; }
 ```
@@ -956,11 +956,11 @@ parser; see [Compiler Design](compiler-design.md).
 
 ```ryo
 item := Item{id: 1};
-p := &item;
-value := (*p).id;
+let p = &item;
+let value = (*p).id;
 (*p).id = 4;
-var absent: *Item = nil;
-var items: []Item = nil;
+let absent: *Item = nil;
+let items: []Item = nil;
 ```
 
 Pointer expressions use `&` for address-of and `*` for dereference.
@@ -1036,7 +1036,7 @@ func show(result: Option[Item]) {
 ```ryo
 func count(limit: i32) i32 {
     i := 0;
-    running := true;
+    let running = true;
     while running {
         if i >= limit {
             break;
@@ -1061,9 +1061,9 @@ For example, `type ByteView []const u8;` permits `ByteView("hello")`.
 type UserID i32;
 
 func compute(raw: i32) i32 {
-    id := UserID(raw);
-    value := i32(id) + 2 * 3;
-    valid := value >= 0 && value != 9;
+    let id = UserID(raw);
+    let value = i32(id) + 2 * 3;
+    let valid = value >= 0 && value != 9;
     if !valid || value < 0 {
         return 0;
     } else {

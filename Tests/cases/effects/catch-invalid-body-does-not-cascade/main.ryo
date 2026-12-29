@@ -21,7 +21,7 @@ instance Read for Handler {
 }
 
 func from_slice() i32 uses {Read, effects.Failure[CStringError]} {
-    value := Read.read();
+    let value = Read.read();
     if value == 42 {
         effects.Failure[CStringError].raise(CStringError.AllocationOverflow);
     }
@@ -29,7 +29,7 @@ func from_slice() i32 uses {Read, effects.Failure[CStringError]} {
 }
 
 func open() i32 uses {effects.Failure[IoError]} {
-    cs := from_slice() |> Handler{} catch effects.Failure.raise(err) => {
+    let cs = from_slice() |> Handler{} catch effects.Failure.raise(err) => {
         switch err {
         case CStringError.ContainsNull:
             effects.Failure[IoError].raise(IoError.Closed);

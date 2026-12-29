@@ -23,7 +23,7 @@ func work(count: u64) u64 uses {Tick, Read} {
 
 test "provider specialization preserves an unresolved effect" {
     var counter = Counter{ticks: 0};
-    result := work(10000) |> counter;
+    let result = work(10000) |> counter;
     testing.expect_eq(42, result);
     testing.expect_eq(10000, counter.ticks);
 }
@@ -39,7 +39,7 @@ instance Read for Reader {
 
 test "an inner handler keeps its effect while the outer provider handles the loop" {
     counter := Counter{ticks: 0};
-    result := nested(100000) |> counter;
+    let result = nested(100000) |> counter;
     testing.expect_eq(33, result);
     testing.expect_eq(100000, counter.ticks);
 }

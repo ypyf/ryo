@@ -7,16 +7,16 @@ var empty: []i32;
 var absent: *i32;
 var zero: Vector;
 private var calls = 0;
-var initial = make_initial();
-var forward = later + 1;
-var later = 40;
+let initial = make_initial();
+let forward = later + 1;
+let later = 40;
 var values: [_]i32 = [3]i32{1, 2, 3};
-var pointer = &count;
+let pointer = &count;
 
 func make_initial() i32 { calls += 1; return 7; }
 func bump() { count += 1; lean.x = 2; values[1] = 8; }
 func identity[T](value: T) T { return value; }
-var generic = identity(13);
+let generic = identity(13);
 var nested = 0;
 func scoped() i32 {
     if true { nested = 3; }
@@ -42,6 +42,6 @@ test "global storage and initialization" {
     copy.x = 99;
     testing.expect_eq(lean.x, 2);
     testing.expect_eq(scoped(), 4);
-    var count = 10;
+    let count = 10;
     testing.expect_eq(count, 10);
 }

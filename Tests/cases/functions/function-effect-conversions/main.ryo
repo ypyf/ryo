@@ -22,6 +22,6 @@ test "named function conversions preserve effects and infer result types" {
     testing.expect_eq(31, invoke(read) |> &provider);
     testing.expect_eq(31, invoke(inferred_read) |> &provider);
     testing.expect_eq(31, invoke_both(read) |> &provider);
-    var widened: func () i32 uses {Source, Other} = read;
+    let widened: func () i32 uses {Source, Other} = read;
     testing.expect_eq(31, widened() |> &provider);
 }

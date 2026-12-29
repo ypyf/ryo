@@ -80,7 +80,7 @@ compile_if sys.target.os == "linux" {
     private func path_kind(path: *const ffi.c_char, error_code: *ffi.c_int) kinds.PathKind {
         var value: StatStorage;
         if stat(path, ptr_cast[*ffi.c_void](&value)) != 0 {
-            failure := last_error();
+            let failure = last_error();
             if failure == i32(ErrorCode.NoSuchFile)
                 || failure == i32(ErrorCode.NotDirectory) {
                 *error_code = 0;
@@ -89,7 +89,7 @@ compile_if sys.target.os == "linux" {
             *error_code = ffi.c_int(failure);
             return kinds.PathKind.Missing;
         }
-        mode := (*ptr_cast[*const StatHead](&value)).mode
+        let mode = (*ptr_cast[*const StatHead](&value)).mode
             & u32(StatMode.TypeMask);
         if mode == u32(StatMode.Directory) { return kinds.PathKind.Directory; }
         if mode == u32(StatMode.RegularFile) { return kinds.PathKind.RegularFile; }
@@ -101,16 +101,16 @@ compile_if sys.target.os == "linux" {
     private func release_directory_storage(storage: *ffi.c_void) {}
     private func directory_open(path: *const ffi.c_char, storage: *ffi.c_void,
         error_code: *ffi.c_int) DirHandle {
-        handle := opendir(path);
+        let handle = opendir(path);
         if handle == nil { *error_code = ffi.c_int(last_error()); }
         return handle;
     }
     private func directory_next(handle: DirHandle, storage: *ffi.c_void,
         first: *bool, error_code: *ffi.c_int) DirectoryRecord {
         clear_error();
-        entry := readdir(handle);
+        let entry = readdir(handle);
         if entry == nil {
-            failure := last_error();
+            let failure = last_error();
             if failure != 0 { *error_code = ffi.c_int(failure); }
             return DirectoryRecord{name: nil, kind: kinds.EntryKind.Other};
         }
@@ -118,7 +118,7 @@ compile_if sys.target.os == "linux" {
     }
     private func directory_close(handle: DirHandle, storage: *ffi.c_void,
         error_code: *ffi.c_int) i32 {
-        result := closedir(handle);
+        let result = closedir(handle);
         if result != 0 { *error_code = ffi.c_int(last_error()); }
         return result;
     }
@@ -180,7 +180,7 @@ compile_if sys.target.os == "linux" {
     private func path_kind(path: *const ffi.c_char, error_code: *ffi.c_int) kinds.PathKind {
         var value: StatStorage;
         if stat(path, ptr_cast[*ffi.c_void](&value)) != 0 {
-            failure := last_error();
+            let failure = last_error();
             if failure == i32(ErrorCode.NoSuchFile)
                 || failure == i32(ErrorCode.NotDirectory) {
                 *error_code = 0;
@@ -189,7 +189,7 @@ compile_if sys.target.os == "linux" {
             *error_code = ffi.c_int(failure);
             return kinds.PathKind.Missing;
         }
-        mode := u32((*ptr_cast[*const StatHead](&value)).mode)
+        let mode = u32((*ptr_cast[*const StatHead](&value)).mode)
             & u32(StatMode.TypeMask);
         if mode == u32(StatMode.Directory) { return kinds.PathKind.Directory; }
         if mode == u32(StatMode.RegularFile) { return kinds.PathKind.RegularFile; }
@@ -201,16 +201,16 @@ compile_if sys.target.os == "linux" {
     private func release_directory_storage(storage: *ffi.c_void) {}
     private func directory_open(path: *const ffi.c_char, storage: *ffi.c_void,
         error_code: *ffi.c_int) DirHandle {
-        handle := opendir(path);
+        let handle = opendir(path);
         if handle == nil { *error_code = ffi.c_int(last_error()); }
         return handle;
     }
     private func directory_next(handle: DirHandle, storage: *ffi.c_void,
         first: *bool, error_code: *ffi.c_int) DirectoryRecord {
         clear_error();
-        entry := readdir(handle);
+        let entry = readdir(handle);
         if entry == nil {
-            failure := last_error();
+            let failure = last_error();
             if failure != 0 { *error_code = ffi.c_int(failure); }
             return DirectoryRecord{name: nil, kind: kinds.EntryKind.Other};
         }
@@ -218,7 +218,7 @@ compile_if sys.target.os == "linux" {
     }
     private func directory_close(handle: DirHandle, storage: *ffi.c_void,
         error_code: *ffi.c_int) i32 {
-        result := closedir(handle);
+        let result = closedir(handle);
         if result != 0 { *error_code = ffi.c_int(last_error()); }
         return result;
     }
@@ -250,7 +250,7 @@ compile_if sys.target.os == "linux" {
 
 func open(path: *const ffi.c_char) OpenResult {
     var error_code: ffi.c_int = 0;
-    handle := directory_open(path, nil, &error_code);
+    let handle = directory_open(path, nil, &error_code);
     if directory_is_invalid(handle) {
         return OpenResult{valid: false, handle: directory_invalid(), entry: nil,
             error_code: i32(error_code)};

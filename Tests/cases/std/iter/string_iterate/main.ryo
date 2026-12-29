@@ -55,12 +55,12 @@ test "String iteration uses the generic Iterable effect" {
 test "arrays and Vec use the same Iterable effect" {
     {
         var sum = Sum{total: 0};
-        values := [3]u64{1, 2, 3};
+        let values = [3]u64{1, 2, 3};
         {
             values.iterate();
         } |> sum;
         testing.expect_eq(6, sum_values(values));
-        var readonly: []const u64 = &values;
+        let readonly: []const u64 = &values;
         {
             readonly.iterate();
         } |> sum;
@@ -82,8 +82,8 @@ test "HashMap uses the same Iterable effect" {
     {
         var map = hashmap.HashMap[u64, u64].new();
         defer map.drop();
-        first := map.insert(1, 10);
-        second := map.insert(2, 20);
+        let first = map.insert(1, 10);
+        let second = map.insert(2, 20);
         var sum = EntrySum{total: 0};
         {
             map.iterate();

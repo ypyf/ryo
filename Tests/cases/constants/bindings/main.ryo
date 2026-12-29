@@ -22,8 +22,8 @@ func size[T](value: T) usize {
 
 test "const bindings preserve categories and types" {
     const a = later;
-    var small: u8 = a;
-    var large: i64 = a;
+    let small: u8 = a;
+    let large: i64 = a;
     testing.expect_eq(101, small);
     testing.expect_eq(101, large);
     testing.expect_eq(4, size(identity(a)));

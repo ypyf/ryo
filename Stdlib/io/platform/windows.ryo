@@ -81,7 +81,7 @@ func open(path: *const ffi.c_char, mode: types.FileMode,
         length: ffi.c_uint(sizeof(SecurityAttributes)),
         descriptor: nil, inheritable: 0,
     };
-    handle := windows_create_file(path, windows_access(mode),
+    let handle = windows_create_file(path, windows_access(mode),
         share_read | share_write | share_delete, &security,
         windows_creation(mode), normal_file, 0);
     if handle == invalid_file_handle {

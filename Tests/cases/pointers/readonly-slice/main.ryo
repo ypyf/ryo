@@ -1,4 +1,4 @@
-test "readonly slice" { a := [1]i32{1}; var s: []const i32 = &a; s[0] += 1; }
+test "readonly slice" { let a = [1]i32{1}; let s: []const i32 = &a; s[0] += 1; }
 
 // RUN: test
 // EXIT: 1

@@ -77,7 +77,7 @@ test "the built-in print function is an effect handler" {
 }
 
 test "the built-in print function uses an expected function type" {
-    var print_integer: PrintInteger = print;
+    let print_integer: PrintInteger = print;
     print_integer(73);
 }
 

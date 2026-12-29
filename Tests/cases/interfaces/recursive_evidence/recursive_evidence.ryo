@@ -10,8 +10,8 @@ type Box[T: A[T]] struct { value: T }
 func need_a[T: A[T]](value: T) i32 { return 7; }
 func relay[T: B[T]](value: T) i32 { return need_a(value); }
 test "recursive bounds provide evidence in declarations and calls" {
-    value := Item{};
-    box := Box[Item]{value: value};
+    let value = Item{};
+    let box = Box[Item]{value: value};
     testing.expect_eq(7, relay(box.value));
     testing.expect_eq(7, via_alias(value));
 }

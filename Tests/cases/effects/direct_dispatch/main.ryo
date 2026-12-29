@@ -41,11 +41,11 @@ func recursive(count: u64) u64 uses {Step, Audit} {
 func exercise() u64 {
     first := Counter{value: 0};
     second := Counter{value: 100};
-    audit := Auditor{};
-    a := total(3) |> first |> audit;
-    b := total(2) |> second |> audit;
-    c := recursive(3) |> first |> audit;
-    d := read() |> Choice{high: true} |> audit;
+    let audit = Auditor{};
+    let a = total(3) |> first |> audit;
+    let b = total(2) |> second |> audit;
+    let c = recursive(3) |> first |> audit;
+    let d = read() |> Choice{high: true} |> audit;
     return a + b + c + d + first.value + second.value;
 }
 
@@ -78,7 +78,7 @@ instance Step for Adjust {
 
 test "non-tail forwarding keeps its continuation under an outer simple provider" {
     counter := Counter{value: 0};
-    result := read() |> Adjust{} |> counter |> Auditor{};
+    let result = read() |> Adjust{} |> counter |> Auditor{};
     testing.expect_eq(101, result);
     testing.expect_eq(1, counter.value);
 }
@@ -108,8 +108,8 @@ instance Step for Clean {
 
 test "handler cleanup runs after the resumed body" {
     var done: bool = false;
-    result := {
-        value := Step.next();
+    let result = {
+        let value = Step.next();
         if done { panic(); }
         value;
     } |> Clean{done: &done};
@@ -143,7 +143,7 @@ func transform_chain(value: u64) u64 uses {Transform, Record} {
 
 test "provider requirements specialize through handler calls" {
     var recorder = Recorder{total: 0};
-    value := transform_chain(40) |> Transformer{} |> recorder;
+    let value = transform_chain(40) |> Transformer{} |> recorder;
     testing.expect_eq(41, value);
     testing.expect_eq(40, recorder.total);
 }

@@ -1,5 +1,5 @@
 import "state";
-test { var value = state.hidden; }
+test { let value = state.hidden; }
 // PROJECT: .
 // RUN: test
 // EXIT: 1

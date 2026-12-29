@@ -8,7 +8,7 @@ func Box.read(self: Self) i32 { return self.value; }
 func Flag.copy(value: Self) Self { return value; }
 
 test "Self denotes the owner in ordinary structure and enum methods" {
-    box := Box.copy(Box.make());
+    let box = Box.copy(Box.make());
     testing.expect_eq(42, box.read());
     if Flag.Yes.copy() case Flag.Yes { testing.expect(true); }
     else { testing.expect(false); }
@@ -19,10 +19,10 @@ func Packet.copy(self: Self) Self { return self; }
 func Packet.view(values: []const Self) []const Self { return values; }
 
 test "Self substitution preserves nested types and independent generic owners" {
-    first := Packet[i32]{value: 7}.copy();
-    other := Packet[bool]{value: true}.copy();
-    values := [2]Packet[i32]{first, Packet[i32]{value: 9}};
-    view := Packet[i32].view(values[..]);
+    let first = Packet[i32]{value: 7}.copy();
+    let other = Packet[bool]{value: true}.copy();
+    let values = [2]Packet[i32]{first, Packet[i32]{value: 9}};
+    let view = Packet[i32].view(values[..]);
     testing.expect_eq(7, view[0].value);
     testing.expect_eq(9, view[1].value);
     testing.expect_eq(true, other.value);

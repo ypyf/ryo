@@ -6,7 +6,7 @@ instance Twice for i32 {}
 instance Read for bool {}
 func accept[T: Both](values: ...T) {}
 func main() {
-    var n: i32 = 1;
+    let n: i32 = 1;
     accept(n, true);
 }
 

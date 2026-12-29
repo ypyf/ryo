@@ -38,9 +38,9 @@ func deferred(trace: *i32) uses {Fault} {
 }
 
 test "explicit error results preserve aggregates and multiple arguments" {
-    value := forward(false) catch _ => Large{values: [8]i64{0, 0, 0, 0, 0, 0, 0, 0}};
+    let value = forward(false) catch _ => Large{values: [8]i64{0, 0, 0, 0, 0, 0, 0, 0}};
     testing.expect_eq(8, value.values[7]);
-    number := forward(true) catch {
+    let number = forward(true) catch {
         TextFault.message(text, code) => {
             testing.expect_eq(7, text.len);
             Large{values: [8]i64{code, 0, 0, 0, 0, 0, 0, 0}};
@@ -54,7 +54,7 @@ test "catch accesses all enclosing variables" {
     var first: i32 = 10;
     var second: i32 = 20;
     const label: []const u8 = "abc";
-    actual := fail() catch Fault.code(code) => {
+    let actual = fail() catch Fault.code(code) => {
         first += code;
         second += i32(label.len);
         first + second;
@@ -64,7 +64,7 @@ test "catch accesses all enclosing variables" {
 
 test "error unwinding runs inner cleanup before catch" {
     var trace: i32 = 0;
-    ptr := &trace;
+    let ptr = &trace;
     deferred(&trace) catch Fault.code(code) => {
         testing.expect_eq(1, *ptr);
         testing.expect_eq(7, code);
@@ -73,15 +73,15 @@ test "error unwinding runs inner cleanup before catch" {
 }
 
 test "generic errors retain their distinct payload types" {
-    actual := generic[i64](42) catch Generic.raise(value) => value;
+    let actual = generic[i64](42) catch Generic.raise(value) => value;
     testing.expect_eq(42, actual);
-    text := generic[[]const u8]("abc")
+    let text = generic[[]const u8]("abc")
         catch Generic.raise(value) => value;
     testing.expect_eq(3, text.len);
 }
 
 test "large error payloads cross the explicit result ABI" {
-    last := fail_wide() catch WideFault.failed(values) => i32(values[7]);
+    let last = fail_wide() catch WideFault.failed(values) => i32(values[7]);
     testing.expect_eq(8, last);
 }
 
@@ -108,10 +108,10 @@ func invoke_caught(action: func () i32 uses {Fault}) i32 {
 }
 test "indirect calls propagate explicit errors through captured closures" {
     const value: i32 = 23;
-    var action = (): i32 -> { Fault.code(value); };
-    actual := invoke_caught(action);
+    let action = (): i32 -> { Fault.code(value); };
+    let actual = invoke_caught(action);
     testing.expect_eq(23, actual);
-    var pure = (): i32 -> value + 1;
+    let pure = (): i32 -> value + 1;
     testing.expect_eq(24, invoke_caught(pure));
 }
 
@@ -131,8 +131,8 @@ func replaced_error(trace: *i32) i32 uses {Fault} {
 
 test "an error in cleanup replaces the error and runs pending actions once" {
     var trace: i32 = 0;
-    ptr := &trace;
-    actual := replaced_error(&trace) catch Fault.code(code) => observe_cleanup(ptr, code);
+    let ptr = &trace;
+    let actual = replaced_error(&trace) catch Fault.code(code) => observe_cleanup(ptr, code);
     testing.expect_eq(9, actual);
     testing.expect_eq(11, trace);
 }
@@ -141,7 +141,7 @@ func translated() i64 uses {TextFault} {
     return fail() catch Fault.code(code) => TextFault.message("translated", i64(code));
 }
 test "errors raised by catch propagate to the enclosing catch" {
-    actual := translated() catch TextFault.message(_, code) => code;
+    let actual = translated() catch TextFault.message(_, code) => code;
     testing.expect_eq(7, actual);
 }
 

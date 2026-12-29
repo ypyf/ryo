@@ -47,10 +47,10 @@ test "generic variadics infer every element" {
     testing.expect_eq(2, count(Empty{}, Empty{}));
     testing.expect_eq(10, with_fixed(4, 1, 2, 3));
     testing.expect_eq(4, with_fixed(4));
-    var small: i32 = 3;
-    var result: i32 = sum(1, 2, small);
+    let small: i32 = 3;
+    let result: i32 = sum(1, 2, small);
     testing.expect_eq(6, result);
-    counter := Counter{};
+    let counter = Counter{};
     testing.expect_eq(0, counter.count());
     testing.expect_eq(3, counter.count(1, 2, 3));
     testing.expect_eq(2, Counter.count(counter, 1, 2));

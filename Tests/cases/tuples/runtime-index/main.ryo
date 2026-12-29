@@ -1,6 +1,6 @@
 test "runtime tuple indexes are invalid" {
-    value := (1, true);
-    var index: i32 = 0;
+    let value = (1, true);
+    let index: i32 = 0;
     print(value[index]);
 }
 

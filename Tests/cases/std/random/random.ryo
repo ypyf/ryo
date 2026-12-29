@@ -4,7 +4,7 @@ import "std/limits";
 
 test "SplitMix64 matches the reference sequence for seed zero" {
     rng := random.SplitMix64.new(0);
-    expected := [_]u64{
+    let expected = [_]u64{
         0xe220a8397b1dcdaf,
         0x6e789e6aa1b965f4,
         0x06c45d188009454f,
@@ -21,12 +21,12 @@ test "seeds state copies and reinstalls reproduce independent streams" {
     first := random.SplitMix64{state: 123};
     second := random.SplitMix64.new(123);
     other := random.SplitMix64.new(456);
-    initial := random.Random.next_u64() |> first;
+    let initial = random.Random.next_u64() |> first;
     testing.expect_eq(initial, random.Random.next_u64() |> second);
     testing.expect(initial != (random.Random.next_u64() |> other));
-    saved := first.state;
+    let saved = first.state;
     copy := first;
-    next := random.Random.next_u64() |> first;
+    let next = random.Random.next_u64() |> first;
     testing.expect_eq(saved, copy.state);
     testing.expect_eq(next, random.Random.next_u64() |> &copy);
     first.state = saved;
@@ -49,7 +49,7 @@ type Sequence struct {
 
 instance random.Random for Sequence {
     func next_u64(self: *Self) u64 {
-        value := self.values[self.index];
+        let value = self.values[self.index];
         self.index += 1;
         return value;
     }

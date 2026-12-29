@@ -1,7 +1,7 @@
 var saved: func () i32;
 func retain(f: func () i32) { saved = f; }
 func main() {
-    var value: i32 = 3;
+    let value: i32 = 3;
     retain(() -> value);
 }
 

@@ -1,5 +1,5 @@
 const value(N: usize) = N;
-test { var x = value; }
+test { let x = value; }
 
 // RUN: test
 // EXIT: 1

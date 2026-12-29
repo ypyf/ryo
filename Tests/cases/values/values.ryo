@@ -7,9 +7,9 @@ type Wrapped struct { value: Choice[Pair], pointer: *i32 }
 func equal[A, B](a: A, b: B) bool { return a == b; }
 func make(value: i32) Pair { return Pair{flag: true, name: [2]u64{97, 98}, values: [2]i32{value, 9}}; }
 test "explicit equality for aggregate values" {
-    a := make(3);
-    b := make(3);
-    c := make(4);
+    let a = make(3);
+    let b = make(3);
+    let c = make(4);
     testing.expect(a == b);
     testing.expect(!(a != b));
     testing.expect(a != c);
@@ -20,11 +20,11 @@ test "explicit equality for aggregate values" {
     testing.expect(a != Pair{flag: true, name: [2]u64{120, 121}, values: [2]i32{3, 9}});
 }
 test "enum tags and active payloads" {
-    var a: Choice[Pair] = Choice.Some(make(3));
-    var b: Choice[Pair] = Choice.Some(make(4));
-    var none: Choice[Pair] = Choice.None;
-    var empty: Choice[Pair] = Choice.Empty(());
-    var marker: Choice[Pair] = Choice.Marker(Empty{});
+    let a: Choice[Pair] = Choice.Some(make(3));
+    let b: Choice[Pair] = Choice.Some(make(4));
+    let none: Choice[Pair] = Choice.None;
+    let empty: Choice[Pair] = Choice.Empty(());
+    let marker: Choice[Pair] = Choice.Marker(Empty{});
     testing.expect(a != b);
     testing.expect(a == Choice[Pair].Some(make(3)));
     testing.expect(a != none);
@@ -35,7 +35,7 @@ test "enum tags and active payloads" {
     testing.expect(marker != empty);
     testing.expect([2]Choice[Pair]{a, none} == [2]Choice[Pair]{a, none});
     testing.expect([2]Choice[Pair]{a, none} != [2]Choice[Pair]{b, none});
-    var nested: Choice[Choice[Pair]] = Choice.Some(a);
+    let nested: Choice[Choice[Pair]] = Choice.Some(a);
     testing.expect(nested == Choice[Choice[Pair]].Some(a));
     testing.expect(nested != Choice[Choice[Pair]].Some(b));
     value := 1;

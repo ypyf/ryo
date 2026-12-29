@@ -7,8 +7,8 @@ func Left.make(value: T) Self { return Self{value: value}; }
 func Right.make(value: T) Self { return Self{value: value}; }
 func Empty.make() Self { return Self{}; }
 test "generic structure construction retains field declaration identity" {
-    left := Left[i64].make(10);
-    right := Right[i64].make(20);
+    let left = Left[i64].make(10);
+    let right = Right[i64].make(20);
     testing.expect_eq(10, left.value);
     testing.expect_eq(20, right.value);
     testing.expect_eq(30, Left[i64].make(30).value);

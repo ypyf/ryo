@@ -6,7 +6,7 @@ test "imported methods resolve through their defining module" {
     testing.expect_eq(6, model.Box.read(&box));
     testing.expect_eq(6, ImportedBox.read(&box));
     testing.expect_eq(6, box.read());
-    pointer := &box;
+    let pointer = &box;
     testing.expect_eq(6, pointer.read());
 }
 

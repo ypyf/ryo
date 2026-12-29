@@ -6,7 +6,7 @@ func condition(p: *Cell) bool { return p.value < 1000000; }
 test "conditions and iteration bindings use bounded storage" {
     i := 0;
     while condition(&Cell{value: i}) {
-        p := &Cell{value: 10};
+        let p = &Cell{value: 10};
         p.value += 1;
         testing.expect_eq(11, p.value);
         testing.expect(stack_bounded());

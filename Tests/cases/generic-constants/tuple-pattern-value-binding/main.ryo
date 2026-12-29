@@ -1,5 +1,5 @@
 const invalid(T): bool = {
-    var Tail: usize = 0;
+    let Tail: usize = 0;
     return T is (Head, ...Tail);
 };
 const result = invalid((i32, bool));

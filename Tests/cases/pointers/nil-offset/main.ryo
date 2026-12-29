@@ -1,4 +1,4 @@
-test { var p: *u8 = nil; print(usize(p + 1)); }
+test { let p: *u8 = nil; print(usize(p + 1)); }
 
 // RUN: test --check-unsafe --opt-level=0
 // EXIT: failure

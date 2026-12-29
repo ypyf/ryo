@@ -24,7 +24,7 @@ test "Vec grows, mutates, pops, truncates, and clears" {
         testing.expect_eq(11, values.as_slice()[0]);
         testing.expect_eq(2, values.len());
 
-        popped := values.pop();
+        let popped = values.pop();
         if popped case option.Option.Some(value) {
             testing.expect_eq(20, value);
         } else { testing.expect(false); }
@@ -49,10 +49,10 @@ test "Vec append handles source aliasing during growth" {
     {
         values := vec.Vec[i32].from_slice(&[3]i32{4, 5, 6});
         defer values.drop();
-        source := values.as_slice();
+        let source = values.as_slice();
         values.append(source);
         testing.expect_eq(6, values.len());
-        expected := [6]i32{4, 5, 6, 4, 5, 6};
+        let expected = [6]i32{4, 5, 6, 4, 5, 6};
         var index: usize = 0;
         while index < expected.len {
             testing.expect_eq(expected[index], values.as_slice()[index]);
@@ -75,10 +75,10 @@ test "Vec append handles source aliasing within reserved capacity" {
         values := vec.Vec[i32].from_slice(&[3]i32{7, 8, 9});
         defer values.drop();
         values.reserve(8);
-        pointer := values.as_slice().ptr;
+        let pointer = values.as_slice().ptr;
         values.append(values.as_slice());
         testing.expect(values.as_slice().ptr == pointer);
-        expected := [6]i32{7, 8, 9, 7, 8, 9};
+        let expected = [6]i32{7, 8, 9, 7, 8, 9};
         var index: usize = 0;
         while index < expected.len {
             testing.expect_eq(expected[index], values.as_slice()[index]);
@@ -120,7 +120,7 @@ test "Vec handles zero-sized elements and allocation overflow" {
         var values = vec.Vec[i32].new();
         defer values.drop();
         values.push(7);
-        capacity := values.capacity();
+        let capacity = values.capacity();
         {
             values.reserve(limits.max(usize));
             testing.expect(false);
@@ -152,13 +152,13 @@ test "Vec construction from a slice copies its elements" {
 
 test "Vec construction from slices allocates once and preserves order" {
     {
-        first := [3]u8{1, 2, 3};
-        second := [2]u8{4, 5};
+        let first = [3]u8{1, 2, 3};
+        let second = [2]u8{4, 5};
         values := vec.Vec[u8].from_slices(&first, &second, nil);
         defer values.drop();
         testing.expect_eq(5, values.len());
         testing.expect_eq(5, values.capacity());
-        expected := [5]u8{1, 2, 3, 4, 5};
+        let expected = [5]u8{1, 2, 3, 4, 5};
         var index: usize = 0;
         while index < expected.len {
             testing.expect_eq(expected[index], values.as_slice()[index]);
@@ -169,12 +169,12 @@ test "Vec construction from slices allocates once and preserves order" {
 
 test "Vec repeat preserves order" {
     {
-        source := [2]u8{1, 2};
+        let source = [2]u8{1, 2};
         values := vec.Vec[u8].repeat(&source, 3);
         defer values.drop();
         testing.expect_eq(6, values.len());
         testing.expect_eq(6, values.capacity());
-        expected := [6]u8{1, 2, 1, 2, 1, 2};
+        let expected = [6]u8{1, 2, 1, 2, 1, 2};
         var index: usize = 0;
         while index < expected.len {
             testing.expect_eq(expected[index], values.as_slice()[index]);

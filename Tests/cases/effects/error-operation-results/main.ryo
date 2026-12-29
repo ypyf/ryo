@@ -12,7 +12,7 @@ instance Allocate for Handler {
 }
 
 func make_value(fail: bool) Value uses {Allocate, effects.Failure[SourceError]} {
-    _ := Allocate.allocate();
+    let _ = Allocate.allocate();
     if fail {
         effects.Failure[SourceError].raise(SourceError.Invalid);
     }
@@ -28,12 +28,12 @@ func convert_error(fail: bool) Value uses {effects.Failure[TargetError]} {
 }
 
 test "error operations propagate through catch without a unit result" {
-    value := convert_error(false) catch {
+    let value = convert_error(false) catch {
         effects.Failure.raise(_) => Value{number: 0}
     };
     testing.expect_eq(42, value.number);
 
-    propagated := convert_error(true) catch {
+    let propagated = convert_error(true) catch {
         effects.Failure.raise(_) => Value{number: -1}
     };
     testing.expect_eq(-1, propagated.number);

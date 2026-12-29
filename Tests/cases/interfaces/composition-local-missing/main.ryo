@@ -3,7 +3,7 @@ type B interface { b(self) i32; }
 type Item struct {}
 instance A for Item { func a(self: Self) i32 { return 1; } }
 test "local composition checks each constituent" {
-    var item: A + B = Item{};
+    let item: A + B = Item{};
 }
 
 // RUN: test

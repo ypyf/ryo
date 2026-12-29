@@ -248,7 +248,7 @@ TEST_CASE("effect inference propagates across long forward-reference chains")
         source += index + 1 < chain_length ? "step" + std::to_string(index + 1) + "(); }\n"
                                            : "Ask.value(); }\n";
     }
-    source += "func main() { _ := step0() |> () -> 7; }\n";
+    source += "func main() { let _ = step0() |> () -> 7; }\n";
     auto parsed = parse(Lexer::lex(source).tokens);
     REQUIRE(parsed.diagnostics.empty());
     REQUIRE(parsed.source.has_value());
@@ -279,7 +279,7 @@ TEST_CASE("catch clauses retain local storage and control flow in the enclosing 
         func main() {
             var count: i32 = 0;
             while count < 2 {
-                _ := fail() catch Fault.fail(code) => {
+                let _ = fail() catch Fault.fail(code) => {
                     count += code;
                     if count == 1 { continue; }
                     if count == 2 { break; }
@@ -834,7 +834,7 @@ TEST_CASE("calls to internally handled effects do not create outward continuatio
         func read() i64 uses {Ask} { return Ask.value(); }
         func handled() i64 { return read() |> Answer{number: 42}; }
         func caller() i64 { return handled(); }
-        func main() { var result = caller(); }
+        func main() { let result = caller(); }
     )";
     auto parsed = parse(Lexer::lex(source).tokens);
     for (const auto &diagnostic : parsed.diagnostics)
@@ -1903,7 +1903,7 @@ TEST_CASE("generic constant evaluation survives source and checker lifetimes")
         const std::string source = R"(
             const size(T, N: usize): usize = sizeof(T) + N;
             func value[T, N: usize]() usize { return size(T, N); }
-            func main() { var result = value[u32, 5](); }
+            func main() { let result = value[u32, 5](); }
         )";
         auto parsed = parse(Lexer::lex(source).tokens);
         REQUIRE(parsed.source.has_value());

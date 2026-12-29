@@ -28,12 +28,12 @@ instance Probe[Item] for ProbeHandler {
 func probe() i32 uses {Probe[Item]} { return Probe[Item].get().read(); }
 func probe_check() i32 uses {Probe[Item]} { return Probe[Item].check(Item{n: 3}); }
 func check[T: Key[T] + Read](x: T) bool {
-    var y: Read + Write = x;
+    let y: Read + Write = x;
     return x.same(y) && sum(y) == 6;
 }
 test "composed bounds preserve concrete types and method owners" {
-    var item: Both = Item{n: 3};
-    var box: Box[Item, i32] = Box[Item, i32]{key: item, value: item.n};
+    let item: Both = Item{n: 3};
+    let box: Box[Item, i32] = Box[Item, i32]{key: item, value: item.n};
     testing.expect(check(box.key));
     testing.expect_eq(9, item.sum_with(item));
     testing.expect_eq(3, probe() |> ProbeHandler{});

@@ -1,6 +1,6 @@
 import "std/fmt";
 type Missing struct {}
-test "missing instance" { var x: fmt.Display = Missing{}; }
+test "missing instance" { let x: fmt.Display = Missing{}; }
 
 // RUN: test
 // EXIT: 1

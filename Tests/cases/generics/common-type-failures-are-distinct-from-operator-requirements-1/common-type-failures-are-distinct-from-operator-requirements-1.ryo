@@ -1,4 +1,4 @@
-test "common type failures are distinct from operator requirements 1" { var c = "text" + true; }
+test "common type failures are distinct from operator requirements 1" { let c = "text" + true; }
 
 // RUN: test
 // EXIT: 1

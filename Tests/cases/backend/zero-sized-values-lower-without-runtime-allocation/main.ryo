@@ -2,8 +2,8 @@ import { Eq } from "std/ops";
 import "std/testing";
 type Empty struct {}
 test "zero sized values lower without runtime allocation" {
-    first := Empty{};
-    second := first;
+    let first = Empty{};
+    let second = first;
     testing.expect_eq(first, second);
 }
 

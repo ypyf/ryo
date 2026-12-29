@@ -99,7 +99,7 @@ calls, or variable reads into constant expressions.
 
 ```ryo
 const count = fib(10);
-var value = fib(10);
+let value = fib(10);
 var bytes: [fib(10)]u8;
 
 func example[N: usize]() {
@@ -282,7 +282,7 @@ arguments depend on frame variables.
 const calculate(N: usize): usize = {
     const length = next(N);
     var bytes: [length]u8;
-    var x = N;
+    let x = N;
     var y = next(x);
     y += 1;
     return y;

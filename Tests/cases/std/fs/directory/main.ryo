@@ -9,7 +9,7 @@ func check_directory() bool {
         directory := fs.open(".");
         var found = false;
         while !found {
-            entry := directory.next();
+            let entry = directory.next();
             if entry case option.Option.Some(value) {
                 value.name.drop();
                 found = true;

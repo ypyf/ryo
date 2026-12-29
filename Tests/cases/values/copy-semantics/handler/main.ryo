@@ -11,7 +11,7 @@ instance Transform for Transformer {
     control apply(self: Self, value: Large) {
         self.saved.items[0] += 1;
         value.items[0] += self.saved.items[0];
-        result := resume(value);
+        let result = resume(value);
         self.saved.items[0] = 100;
         return result;
     }
@@ -20,11 +20,11 @@ instance Transform for Transformer {
 test "handler dispatch copies large receivers arguments and results" {
     scalar := i64(0);
     storage := [1]i64{0};
-    original := make(&scalar, &storage);
-    handler := Transformer{saved: original};
+    let original = make(&scalar, &storage);
+    let handler = Transformer{saved: original};
     {
         first := Transform.apply(original);
-        second := Transform.apply(original);
+        let second = Transform.apply(original);
         testing.expect_eq(3, first.items[0]);
         testing.expect_eq(3, second.items[0]);
         first.items[0] = 9;

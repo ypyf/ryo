@@ -1,5 +1,5 @@
 import "std/limits";
-test { data := [1]i32{0}; print(data[..limits.max(u64)].len); }
+test { let data = [1]i32{0}; print(data[..limits.max(u64)].len); }
 
 // RUN: test --check-unsafe --opt-level=0
 // EXIT: failure

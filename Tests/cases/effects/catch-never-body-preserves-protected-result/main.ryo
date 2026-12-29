@@ -18,7 +18,7 @@ instance Read for Handler {
 }
 
 func read_and_fail() i32 uses {Read, effects.Failure[Error]} {
-    value := Read.read();
+    let value = Read.read();
     if value == 42 {
         effects.Failure[Error].raise(Error.Failed);
     }
@@ -26,7 +26,7 @@ func read_and_fail() i32 uses {Read, effects.Failure[Error]} {
 }
 
 func recover() i32 uses {effects.Failure[Error]} {
-    value := read_and_fail() |> Handler{} catch {
+    let value = read_and_fail() |> Handler{} catch {
         effects.Failure.raise(err) => {
             switch err {
             case Error.Failed:
@@ -38,7 +38,7 @@ func recover() i32 uses {effects.Failure[Error]} {
 }
 
 test "a never completing catch body preserves the protected result type" {
-    value := recover() catch {
+    let value = recover() catch {
         effects.Failure.raise(_) => 99,
     };
     testing.expect_eq(99, value);

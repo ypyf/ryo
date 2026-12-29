@@ -12,9 +12,9 @@ func wrap[T](value: T) Value[T] { return Box[T]{value: value}; }
 func nested[T](value: T) Nested[T] { return wrap(wrap(value)); }
 
 test "nested instances retain their fields through HIR publication" {
-    value := nested(i32(42));
+    let value = nested(i32(42));
     testing.expect_eq(value.value.value, 42);
-    var payload: Maybe[Value[i32]] = Maybe.Some(wrap(i32(7)));
+    let payload: Maybe[Value[i32]] = Maybe.Some(wrap(i32(7)));
     switch payload {
     case Maybe.Some(item): testing.expect_eq(item.value, 7);
     case Maybe.None: testing.expect(false);
@@ -23,7 +23,7 @@ test "nested instances retain their fields through HIR publication" {
 
 test "recursive pointer instances terminate and preserve pointee identity" {
     tail := Node[i32]{value: 2, next: nil};
-    head := Node[i32]{value: 1, next: &tail};
+    let head = Node[i32]{value: 1, next: &tail};
     testing.expect_eq(head.next.value, 2);
     testing.expect(head.next.next == nil);
     testing.expect_eq(sizeof(Node[i32]), 16);

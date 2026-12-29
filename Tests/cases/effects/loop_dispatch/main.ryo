@@ -24,7 +24,7 @@ test "repeated installations reuse dispatch storage after completion" {
 type Adjust struct {}
 instance Step for Adjust {
     control next(self: Self) uses {Step} {
-        value := Step.next();
+        let value = Step.next();
         return resume(value) + 1;
     }
 }
@@ -52,7 +52,7 @@ test "abandonment cleans up each iteration before reusing handler storage" {
     var total: i64 = 0;
     var index: i64 = 0;
     while index < 100000 {
-        result := {
+        let result = {
             defer record(&cleaned);
             Step.next();
             panic();

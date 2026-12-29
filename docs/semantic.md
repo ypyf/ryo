@@ -403,7 +403,7 @@ func size() struct { width i32, height i32 } {
     return {width: 800, height: 450};
 }
 
-dimensions := size();
+let dimensions = size();
 print(dimensions.width);
 ```
 
@@ -444,7 +444,7 @@ simply a tuple result:
 ```ryo
 func dimensions() (i32, i32) { return (800, 450); }
 
-size := dimensions();
+let size = dimensions();
 print(size[0]);
 (width, height) := dimensions();
 ```
@@ -508,7 +508,7 @@ const RED: Color = {r: 230, g: 41, b: 55, a: 255};
 ```
 
 Expected types may also come from checked function parameters, return types,
-assignments, or enclosing aggregate fields. `value := {x: 1, y: 2}` remains
+assignments, or enclosing aggregate fields. `let value = {x: 1, y: 2}` remains
 invalid without a type context. Anonymous types can be written explicitly;
 the language does not infer an anonymous structure type from an unannotated
 initializer. No search through all declared structures is performed. Privacy,
@@ -1386,7 +1386,7 @@ type E enum { B, Number(i32), }
 type A E;
 
 func example() E {
-    a := A(E.B);
+    let a = A(E.B);
     return E(a);
 }
 ```
@@ -1394,11 +1394,11 @@ func example() E {
 ```ryo
 type ByteView []const u8;
 
-text := ByteView("hello");
-var bytes: []const u8 = "hello";
-other := ByteView(bytes);
-raw := []const u8(text);
-// var invalid ByteView = "hello"; // no implicit conversion to ByteView
+let text = ByteView("hello");
+let bytes: []const u8 = "hello";
+let other = ByteView(bytes);
+let raw = []const u8(text);
+// let invalid: ByteView = "hello"; // no implicit conversion to ByteView
 ```
 
 Constructing a named slice type preserves the slice's data pointer and length.

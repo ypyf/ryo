@@ -6,7 +6,7 @@ private func insertion_sort[T](items: []T, start: usize, end: usize,
     less: func (T, T) bool) {
     var index = start + 1;
     while index < end {
-        value := items[index];
+        let value = items[index];
         var position = index;
         while position > start && less(value, items[position - 1]) {
             items[position] = items[position - 1];
@@ -50,7 +50,7 @@ private func merge_runs[T](items: []T, scratch: []T, left: usize, middle: usize,
 func timsort[T](items: []T, less: func (T, T) bool)
     uses {mem.Alloc, Failure[mem.AllocationError]} {
     if items.len < 2 { return; }
-    scratch := mem.alloc[T](items.len);
+    let scratch = mem.alloc[T](items.len);
     defer mem.free(scratch);
 
     var min_run: usize = 32;
@@ -67,7 +67,7 @@ func timsort[T](items: []T, less: func (T, T) bool)
     while width < items.len {
         var left: usize = 0;
         while left < items.len {
-            middle := left + width;
+            let middle = left + width;
             if middle >= items.len { break; }
             right := middle + width;
             if right > items.len { right = items.len; }

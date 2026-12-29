@@ -20,7 +20,7 @@ test "pointer receivers update installed locations and explicit pointers" {
     testing.expect_eq(12, counter.value);
     testing.expect_eq(13, Count.next() |> &counter);
     testing.expect_eq(13, counter.value);
-    var pointer: CounterPointer = &counter;
+    let pointer: CounterPointer = &counter;
     testing.expect_eq(14, Count.next() |> pointer);
     testing.expect_eq(14, counter.value);
     testing.expect_eq(1, Count.next() |> &Counter{value: 0});
@@ -33,7 +33,7 @@ type Controlled struct { value: i64 }
 instance Count for Controlled {
     control next(state: *Controlled) {
         state.value += 1;
-        result := resume(state.value);
+        let result = resume(state.value);
         state.value += 10;
         return result + 1;
     }
@@ -41,7 +41,7 @@ instance Count for Controlled {
 
 test "control pointer receivers retain their original storage across resume" {
     counter := Controlled{value: 5};
-    result := (Count.next() * 2) |> counter;
+    let result = (Count.next() * 2) |> counter;
     testing.expect_eq(13, result);
     testing.expect_eq(16, counter.value);
 }
@@ -91,7 +91,7 @@ test "value receivers snapshot values while pointer receivers retain locations" 
 }
 
 func next_index(index: *usize) usize {
-    old := *index;
+    let old = *index;
     *index += 1;
     return old;
 }
@@ -125,7 +125,7 @@ instance Count for Forward {
 test "pointer receivers preserve masking and forwarding to outer bindings" {
     outer := Counter{value: 1};
     inner := Forward{calls: 0};
-    result := { Count.next() |> inner; } |> outer;
+    let result = { Count.next() |> inner; } |> outer;
     testing.expect_eq(12, result);
     testing.expect_eq(2, outer.value);
     testing.expect_eq(1, inner.calls);
@@ -141,7 +141,7 @@ instance Count for AbortCounter {
 
 test "abandonment preserves mutations through pointer receivers" {
     counter := AbortCounter{calls: 0};
-    result := { Count.next(); panic(); } |> counter;
+    let result = { Count.next(); panic(); } |> counter;
     testing.expect_eq(40, result);
     testing.expect_eq(1, counter.calls);
 }

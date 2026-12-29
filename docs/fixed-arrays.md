@@ -60,7 +60,7 @@ This permits the pointer-to-array-to-slice conversion without copying the
 array.
 
 A local or module-level variable declaration may infer its array length by writing
-`var x: [_]T = initializer`. The initializer must have a fixed-array type with
+`let x: [_]T = initializer`. The initializer must have a fixed-array type with
 element type `T`; its length becomes the declared type's length. This supports
 both a concrete initializer such as `[3]T{...}` and an initializer whose array
 length is symbolic in an enclosing generic declaration. If the initializer
@@ -130,7 +130,7 @@ the ordinary rules for zero-sized objects.
 
 For `N == 0`, no element index is in bounds and taking the address of a first
 element is invalid. An empty slice can be initialized directly with `nil`,
-as in `var items: []T = nil` or `var items: []const T = nil`, under the contextual
+as in `let items: []T = nil` or `let items: []const T = nil`, under the contextual
 typing rules in [Pointers and Slices](pointers-and-slices.md). Explicit
 pointer-and-length construction remains available under the same specification.
 Taking `&x` for `x: [0]T` produces `*[0]T`; the pointer-to-array conversion

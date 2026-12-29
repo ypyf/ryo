@@ -214,7 +214,7 @@ func format[N: usize, T: Display](const fmt: [N]u8, args: ...T) uses {io.Writer}
     var slot: usize = 0;
     var position: usize = 0;
     ...args |arg| {
-        var length = spec.segments[slot];
+        let length = spec.segments[slot];
         write_bytes(spec.text[position..position + length]);
         position += length;
         arg.write();

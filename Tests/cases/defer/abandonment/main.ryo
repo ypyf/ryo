@@ -18,7 +18,7 @@ func middle() uses {Stop} {
 }
 func main() {
     defer print(0);
-    value := {
+    let value = {
         defer print(1);
         middle();
         9;

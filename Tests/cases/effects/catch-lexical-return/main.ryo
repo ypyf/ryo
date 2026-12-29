@@ -18,7 +18,7 @@ func protected_value(fail: bool, trace: *i32) Value uses {Fault} {
 
 func bare_return(fail: bool, trace: *i32) {
     defer record(trace, 4);
-    value := protected_value(fail, trace) catch _ => {
+    let value = protected_value(fail, trace) catch _ => {
         defer record(trace, 3);
         record(trace, 2);
         return;
@@ -27,7 +27,7 @@ func bare_return(fail: bool, trace: *i32) {
 }
 
 func typed_return(fail: bool, recover: bool) i64 {
-    value := maybe_fail(fail) catch Fault.fail() => {
+    let value = maybe_fail(fail) catch Fault.fail() => {
         if !recover { return 42; }
         Value{number: 9};
     };
@@ -35,8 +35,8 @@ func typed_return(fail: bool, recover: bool) i64 {
 }
 
 func nested[T](value: T) T {
-    _ := maybe_fail(true) catch _ => {
-        _ := maybe_fail(true) catch _ => { return value; };
+    let _ = maybe_fail(true) catch _ => {
+        let _ = maybe_fail(true) catch _ => { return value; };
         testing.expect(false);
         Value{number: 0};
     };
@@ -46,7 +46,7 @@ func nested[T](value: T) T {
 
 func unreachable_catch() {
     return;
-    _ := maybe_fail(true) catch _ => { return; };
+    let _ = maybe_fail(true) catch _ => { return; };
 }
 
 test "bare catch return leaves the enclosing function and runs each defer once" {
@@ -71,9 +71,9 @@ test "nested catch returns preserve generic enclosing results" {
 
 test "catch inside a function literal returns from that literal" {
     var trace: i32 = 0;
-    _ := maybe_fail(true) catch _ => {
-        action := (): i64 -> {
-            _ := maybe_fail(true) catch _ => { return 42; };
+    let _ = maybe_fail(true) catch _ => {
+        let action = (): i64 -> {
+            let _ = maybe_fail(true) catch _ => { return 42; };
             return 0;
         };
         testing.expect_eq(42, action());
@@ -94,7 +94,7 @@ instance Read for Reader {
 }
 
 func return_with_effect() i64 uses {Read} {
-    _ := maybe_fail(true) catch _ => { return i64(Read.read()); };
+    let _ = maybe_fail(true) catch _ => { return i64(Read.read()); };
     return 0;
 }
 
@@ -102,19 +102,19 @@ type Stop effect { stop() i32; }
 type Stopper struct {}
 instance Stop for Stopper {
     control stop(self: Stopper) {
-        _ := maybe_fail(true) catch _ => { return 42; };
+        let _ = maybe_fail(true) catch _ => { return 42; };
         return 0;
     }
 }
 func stop() i64 uses {Stop} { return i64(Stop.stop()); }
 
 test "catch returns compose with ordinary effect handlers" {
-    actual := return_with_effect() |> Reader{};
+    let actual = return_with_effect() |> Reader{};
     testing.expect_eq(5, actual);
 }
 
 test "catch return inside control exits that control body" {
-    var actual: i64 = stop() |> Stopper{};
+    let actual: i64 = stop() |> Stopper{};
     testing.expect_eq(42, actual);
 }
 
@@ -124,7 +124,7 @@ test "a catch with only diverging paths can return from its enclosing callable" 
 }
 
 func failed_open(trace: *i32) {
-    _ := io.File.open("", io.FileMode.Write) catch _ => {
+    let _ = io.File.open("", io.FileMode.Write) catch _ => {
         *trace = 1;
         return;
     };
@@ -133,7 +133,7 @@ func failed_open(trace: *i32) {
 
 func unreachable_open() {
     return;
-    _ := io.File.open("", io.FileMode.Write) catch _ => { return; };
+    let _ = io.File.open("", io.FileMode.Write) catch _ => { return; };
 }
 
 test "a file-open catch can leave its enclosing unit function" {

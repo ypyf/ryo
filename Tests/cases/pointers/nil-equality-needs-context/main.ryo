@@ -1,5 +1,5 @@
 test "two nil literals cannot infer an operand type" {
-    var equal = nil == nil;
+    let equal = nil == nil;
 }
 
 // RUN: test

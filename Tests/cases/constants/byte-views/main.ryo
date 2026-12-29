@@ -9,16 +9,16 @@ test "untyped strings default to arrays and accept readonly slice contexts" {
     testing.expect(text == "a\x00\xff");
     var explicit: []const u8 = text;
     inferred := text;
-    generic := identity(text);
-    returned := bytes();
+    let generic = identity(text);
+    let returned = bytes();
     const typed: Bytes = "abc";
     testing.expect_eq(3, explicit.len);
     testing.expect_eq(3, inferred.len);
     testing.expect_eq(0, generic[1]);
     testing.expect_eq(255, returned[2]);
     testing.expect_eq(97, typed[0]);
-    pointer := &inferred[0];
-    var qualified: *const u8 = pointer;
+    let pointer = &inferred[0];
+    let qualified: *const u8 = pointer;
     testing.expect_eq(97, *qualified);
     inferred = "new";
     testing.expect_eq(3, inferred.len);
@@ -27,6 +27,6 @@ test "untyped strings default to arrays and accept readonly slice contexts" {
     testing.expect_eq(5, explicit.len);
     explicit = text;
     testing.expect_eq(3, explicit.len);
-    var empty: []const u8 = "";
+    let empty: []const u8 = "";
     testing.expect_eq(0, empty.len);
 }

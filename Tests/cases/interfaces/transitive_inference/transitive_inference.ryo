@@ -11,11 +11,11 @@ func chain[O, C: ReadAs[O], S: ReadAs[C]](value: S) Witness[O] {
 }
 func choose[O, C: ReadAs[O]](value: O, source: C) O { return value; }
 test "interface constraints propagate through multiple generic parameters" {
-    inferred := chain(Holder{});
-    var witness: Witness[i32] = inferred;
+    let inferred = chain(Holder{});
+    let witness: Witness[i32] = inferred;
     testing.expect_eq(Witness[i32]{}, witness);
-    number := choose(1, Source{});
-    var another: i32 = number;
+    let number = choose(1, Source{});
+    let another: i32 = number;
     testing.expect_eq(1, another);
 }
 

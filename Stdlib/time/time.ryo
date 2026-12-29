@@ -23,13 +23,13 @@ compile_if sys.target.os == "windows" {
     private func wall_nanos() i64 {
         var value = FileTime{low: 0, high: 0};
         windows_system_time(&value);
-        ticks := (u64(value.high) << 32) | u64(value.low);
+        let ticks = (u64(value.high) << 32) | u64(value.low);
         if ticks > u64(limits.max(i64) / windows_tick_nanos)
             + u64(windows_epoch_seconds) * u64(seconds_nanos / windows_tick_nanos) {
             panic();
         }
-        total := i64(ticks) * windows_tick_nanos;
-        epoch := windows_epoch_seconds * seconds_nanos;
+        let total = i64(ticks) * windows_tick_nanos;
+        let epoch = windows_epoch_seconds * seconds_nanos;
         if total < epoch { panic(); }
         return total - epoch;
     }
@@ -39,11 +39,11 @@ compile_if sys.target.os == "windows" {
         var frequency: i64 = 0;
         if windows_query_counter(&counter) == 0 || windows_query_frequency(&frequency) == 0
             || counter < 0 || frequency <= 0 { panic(); }
-        whole := counter / frequency;
-        remainder := counter % frequency;
+        let whole = counter / frequency;
+        let remainder = counter % frequency;
         if whole > i64(limits.max(u64) / u64(seconds_nanos)) { panic(); }
-        base := u64(whole) * u64(seconds_nanos);
-        fraction := (u64(remainder) * u64(seconds_nanos)) / u64(frequency);
+        let base = u64(whole) * u64(seconds_nanos);
+        let fraction = (u64(remainder) * u64(seconds_nanos)) / u64(frequency);
         if base > limits.max(u64) - fraction { panic(); }
         return base + fraction;
     }
@@ -56,7 +56,7 @@ compile_if sys.target.os == "windows" {
                 milliseconds = windows_max_sleep_milliseconds;
             }
             windows_sleep(ffi.c_uint(milliseconds));
-            elapsed := milliseconds * milliseconds_nanos;
+            let elapsed = milliseconds * milliseconds_nanos;
             if elapsed >= remaining { return; }
             remaining -= elapsed;
         }
@@ -75,8 +75,8 @@ compile_if sys.target.os == "windows" {
     private func monotonic_nanos() u64 {
         var value = Timespec{seconds: 0, nanoseconds: 0};
         if clock_gettime(monotonic_clock, &value) != 0 { panic(); }
-        seconds := u64(value.seconds);
-        nanoseconds := u64(value.nanoseconds);
+        let seconds = u64(value.seconds);
+        let nanoseconds = u64(value.nanoseconds);
         if nanoseconds >= 1000000000 || seconds > (limits.max(u64) - nanoseconds) / 1000000000 {
             panic();
         }
@@ -87,8 +87,8 @@ compile_if sys.target.os == "windows" {
         while remaining > 0 {
             seconds := remaining / 1000000000;
             if seconds > u64(limits.max(ffi.c_long)) { seconds = u64(limits.max(ffi.c_long)); }
-            fraction := remaining - seconds * 1000000000;
-            var request = Timespec{seconds: ffi.c_long(seconds),
+            let fraction = remaining - seconds * 1000000000;
+            let request = Timespec{seconds: ffi.c_long(seconds),
                 nanoseconds: ffi.c_long(fraction)};
             var rest = Timespec{seconds: 0, nanoseconds: 0};
             if nanosleep(&request, &rest) == 0 {
@@ -113,8 +113,8 @@ compile_if sys.target.os == "windows" {
     private func monotonic_nanos() u64 {
         var value = Timespec{seconds: 0, nanoseconds: 0};
         if clock_gettime(monotonic_clock, &value) != 0 { panic(); }
-        seconds := u64(value.seconds);
-        nanoseconds := u64(value.nanoseconds);
+        let seconds = u64(value.seconds);
+        let nanoseconds = u64(value.nanoseconds);
         if nanoseconds >= 1000000000 || seconds > (limits.max(u64) - nanoseconds) / 1000000000 {
             panic();
         }
@@ -125,8 +125,8 @@ compile_if sys.target.os == "windows" {
         while remaining > 0 {
             seconds := remaining / 1000000000;
             if seconds > u64(limits.max(ffi.c_long)) { seconds = u64(limits.max(ffi.c_long)); }
-            fraction := remaining - seconds * 1000000000;
-            var request = Timespec{seconds: ffi.c_long(seconds),
+            let fraction = remaining - seconds * 1000000000;
+            let request = Timespec{seconds: ffi.c_long(seconds),
                 nanoseconds: ffi.c_long(fraction)};
             var rest = Timespec{seconds: 0, nanoseconds: 0};
             if nanosleep(&request, &rest) == 0 {
@@ -146,10 +146,10 @@ private func unix_nanos(seconds: i64, nanoseconds: i64) i64 {
     if nanoseconds < 0 || nanoseconds >= billion { panic(); }
     const minimum = limits.min(i64);
     const maximum = limits.max(i64);
-    first_second := minimum / billion - 1;
-    first_nanoseconds := billion + minimum % billion;
-    last_second := maximum / billion;
-    last_nanoseconds := maximum % billion;
+    let first_second = minimum / billion - 1;
+    let first_nanoseconds = billion + minimum % billion;
+    let last_second = maximum / billion;
+    let last_nanoseconds = maximum % billion;
     if seconds < first_second || seconds > last_second { panic(); }
     if seconds == first_second {
         if nanoseconds < first_nanoseconds { panic(); }
@@ -261,7 +261,7 @@ func Timestamp.as_unix_nanos(self: Self) i64 {
 func Timestamp.checked_duration_since(self: Self, earlier: Self) Option[Duration] {
     if self.unix_nanos < earlier.unix_nanos { return None; }
     if earlier.unix_nanos < 0 && self.unix_nanos >= 0 {
-        earlier_magnitude := u64(~earlier.unix_nanos) + 1;
+        let earlier_magnitude = u64(~earlier.unix_nanos) + 1;
         return Some(Duration.from_nanos(u64(self.unix_nanos) + earlier_magnitude));
     }
     return Some(Duration.from_nanos(u64(self.unix_nanos - earlier.unix_nanos)));
@@ -275,22 +275,22 @@ func Timestamp.duration_since(self: Self, earlier: Self) Duration {
 }
 
 func Timestamp.checked_add(self: Self, duration: Duration) Option[Timestamp] {
-    amount := duration.as_nanos();
+    let amount = duration.as_nanos();
     if self.unix_nanos >= 0 {
         if amount > u64(limits.max(i64)) - u64(self.unix_nanos) { return None; }
         return Some(Self{unix_nanos: self.unix_nanos + i64(amount)});
     }
 
-    magnitude := u64(~self.unix_nanos) + 1;
+    let magnitude = u64(~self.unix_nanos) + 1;
     if amount < magnitude {
-        remaining := magnitude - amount;
+        let remaining = magnitude - amount;
         if remaining == u64(limits.max(i64)) + 1 {
             return Some(Self{unix_nanos: limits.min(i64)});
         }
         return Some(Self{unix_nanos: -i64(remaining)});
     }
 
-    positive := amount - magnitude;
+    let positive = amount - magnitude;
     if positive > u64(limits.max(i64)) { return None; }
     return Some(Self{unix_nanos: i64(positive)});
 }

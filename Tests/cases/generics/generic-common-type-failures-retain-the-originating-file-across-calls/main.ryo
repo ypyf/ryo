@@ -1,5 +1,5 @@
 func combine[A,B](a: A,b: B) {
-    var c = a + b;
+    let c = a + b;
 }
 
 func relay[X,Y](x: X,y: Y) { combine(x,y); }

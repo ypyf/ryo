@@ -1,11 +1,11 @@
 import "std/testing";
 
 test "recovery preserves independent errors" {
-    broken := missing;
-    copy := broken;
+    let broken = missing;
+    let copy = broken;
     testing.expect(copy == other_missing);
     broken(unknown_argument);
-    later := another_missing;
+    let later = another_missing;
 }
 
 // RUN: test

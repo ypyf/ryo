@@ -6,7 +6,7 @@ func add_constant[T, N: u8](value: T) T {
 }
 
 func add_integers[T, E](left: T, right: E) i64 {
-    var sum = left + right;
+    let sum = left + right;
     return sum;
 }
 
@@ -27,8 +27,8 @@ func typed_constant[N: i32]() i32 {
 }
 
 test "mixed integer arithmetic uses a lossless common type" {
-    var byte: u8 = 250;
-    var signed: i32 = -300;
+    let byte: u8 = 250;
+    let signed: i32 = -300;
     testing.expect_eq(-50, byte + signed);
     testing.expect_eq(-50, signed + byte);
     testing.expect_eq(550, byte - signed);
@@ -38,16 +38,16 @@ test "mixed integer arithmetic uses a lossless common type" {
     testing.expect_eq(208, byte & signed);
     testing.expect_eq(-258, byte | signed);
     testing.expect_eq(-466, byte ^ signed);
-    var small: i16 = -1;
-    var unsigned: u16 = 65535;
+    let small: i16 = -1;
+    let unsigned: u16 = 65535;
     testing.expect_eq(65534, small + unsigned);
     testing.expect_eq(65534, unsigned + small);
     testing.expect_eq(500, byte + u16(250));
 }
 
 test "mixed comparisons preserve both mathematical values" {
-    var negative: i8 = -1;
-    var positive: u8 = 255;
+    let negative: i8 = -1;
+    let positive: u8 = 255;
     testing.expect(negative < positive);
     testing.expect(positive > negative);
     testing.expect(negative <= positive);
@@ -59,14 +59,14 @@ test "mixed comparisons preserve both mathematical values" {
 }
 
 test "integer widening works at value boundaries" {
-    var byte: u8 = 255;
+    let byte: u8 = 255;
     var wide: i32 = byte;
     testing.expect_eq(255, wide);
     wide = i16(-10);
     testing.expect_eq(-10, wide);
     testing.expect_eq(255, accept_wide(byte));
     testing.expect_eq(255, widened_return(byte));
-    var items: [2]i32 = [_]i32{byte, i16(-1)};
+    let items: [2]i32 = [_]i32{byte, i16(-1)};
     testing.expect_eq(255, items[0]);
     testing.expect_eq(-1, items[1]);
 }
@@ -81,20 +81,20 @@ test "generic common types are computed after substitution" {
 }
 
 test "untyped constants and shifts retain contextual rules" {
-    var byte: u8 = 200;
+    let byte: u8 = 200;
     testing.expect_eq(u8(201), byte + 1);
     testing.expect_eq(u8(201), 1 + byte);
-    var small: u8 = 1;
-    var count: u64 = 8;
+    let small: u8 = 1;
+    let count: u64 = 8;
     testing.expect_eq(u8(0), small << count);
     testing.expect_eq(i32(300), 200 + 100);
-    var exact: i64 = 2147483647 + 1;
+    let exact: i64 = 2147483647 + 1;
     testing.expect_eq(i64(2147483648), exact);
 }
 
 func nested_common[T, E, D](a: T, b: E, c: D) i64 {
-    var sum = a + b;
-    var next = sum + 1;
+    let sum = a + b;
+    let next = sum + 1;
     return next + c;
 }
 
@@ -103,15 +103,15 @@ func inferred_identity[T](value: T) T { return value; }
 test "nested common types carry literal and call context" {
     testing.expect_eq(65537, nested_common(i16(-1), u16(65535), u8(2)));
     testing.expect_eq(-2, nested_common(i8(-5), u8(1), i16(1)));
-    var byte: u8 = 255;
+    let byte: u8 = 255;
     testing.expect_eq(256, inferred_identity[i32](byte) + 1);
-    var wide: i64 = u8(255) + u8(1);
+    let wide: i64 = u8(255) + u8(1);
     testing.expect_eq(0, wide);
-    var signed: i8 = -1;
+    let signed: i8 = -1;
     testing.expect_eq(i64(-1), signed);
-    var unsigned: u32 = 4294967295;
+    let unsigned: u32 = 4294967295;
     testing.expect_eq(i64(4294967294), signed + unsigned);
-    var maximum: u64 = limits.max(u64);
+    let maximum: u64 = limits.max(u64);
     testing.expect(maximum > u8(255));
     testing.expect_eq(u64(0), maximum + u8(1));
 }
@@ -144,20 +144,20 @@ func integer_witness[T](value: T) IntegerWitness[T] {
 }
 
 func grouped_integer_types[A, B, C](a: A, b: B, c: C) {
-    left := integer_witness((a + b) + c);
-    right := integer_witness(a + (b + c));
-    var left_type: IntegerWitness[i64] = left;
-    var right_type: IntegerWitness[isize] = right;
+    let left = integer_witness((a + b) + c);
+    let right = integer_witness(a + (b + c));
+    let left_type: IntegerWitness[i64] = left;
+    let right_type: IntegerWitness[isize] = right;
 }
 
 test "common type grouping preserves pointer sized type identity" {
     // On the supported 64-bit targets, i64 and isize have equal ranges but
     // distinct identities. Checking the nominal witness detects substitution errors.
     grouped_integer_types(i32(1), u32(2), isize(3));
-    left := integer_witness((i32(1) + u32(2)) + isize(3));
-    right := integer_witness(i32(1) + (u32(2) + isize(3)));
-    var left_type: IntegerWitness[i64] = left;
-    var right_type: IntegerWitness[isize] = right;
+    let left = integer_witness((i32(1) + u32(2)) + isize(3));
+    let right = integer_witness(i32(1) + (u32(2) + isize(3)));
+    let left_type: IntegerWitness[i64] = left;
+    let right_type: IntegerWitness[isize] = right;
     testing.expect_eq(6, left_type.value);
     testing.expect_eq(6, right_type.value);
 }
@@ -188,7 +188,7 @@ test "explicit Boolean conversions materialize zero or one" {
     const enabled = true;
     testing.expect_eq(1, i64(enabled));
 
-    var flag = true;
+    let flag = true;
     testing.expect_eq(1, i8(flag));
     testing.expect_eq(0, usize(false));
 }

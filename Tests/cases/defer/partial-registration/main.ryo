@@ -8,7 +8,7 @@ instance Stop for Provider { control value(self: Provider) { return 7; } }
 func first() i64 { print(1); return 1; }
 func call(a: i64, b: i64) { print(100); }
 func main() {
-    result := {
+    let result = {
         defer print(3);
         defer call(first(), Stop.value());
         9;

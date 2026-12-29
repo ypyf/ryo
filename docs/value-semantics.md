@@ -54,7 +54,7 @@ func edit(value: Pair) {
 }
 
 func example() i32 {
-    original := Pair{first: 1, second: 2};
+    let original = Pair{first: 1, second: 2};
     edit(original);
     return original.first; // 1, regardless of the physical calling convention
 }
@@ -96,7 +96,7 @@ func inspect(value: Large, original: *const Large) bool {
 }
 
 func inspect_copy() bool {
-    original := Large{items: [8]i64{0, 0, 0, 0, 0, 0, 0, 0}};
+    let original = Large{items: [8]i64{0, 0, 0, 0, 0, 0, 0, 0}};
     return inspect(original, &original);
 }
 ```

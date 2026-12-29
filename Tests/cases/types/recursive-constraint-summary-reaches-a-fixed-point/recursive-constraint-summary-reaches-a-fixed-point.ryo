@@ -1,5 +1,5 @@
 func grow[A, B, C](a: A, b: B, c: C) {
-    var x = a + b;
+    let x = a + b;
     grow(x, c, a);
 }
 test "recursive constraint summary reaches a fixed point" {

@@ -12,12 +12,12 @@ const SELECTED = Option.Some(42);
 test "aggregate constants" {
     testing.expect_eq(230, CHANNEL);
     testing.expect_eq(128, SECOND);
-    var color: Color = RED;
+    let color: Color = RED;
     testing.expect_eq(55, color.b);
-    var values: [3]u8 = LEVELS;
+    let values: [3]u8 = LEVELS;
     testing.expect_eq(0, values[0]);
     testing.expect_eq(255, values[2]);
-    var selected: Option = SELECTED;
+    let selected: Option = SELECTED;
     switch selected {
     case Option.Some(value):
         testing.expect_eq(42, value);

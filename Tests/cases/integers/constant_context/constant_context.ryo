@@ -1,10 +1,10 @@
 import "std/testing";
 import "std/effects";
 test "integer constants use context and default to i32" {
-    var a: u8 = 0xff;
-    var b = 10;
-    var c = 0b1010 + 0x5;
-    var d: i16 = 10 + 20;
+    let a: u8 = 0xff;
+    let b = 10;
+    let c = 0b1010 + 0x5;
+    let d: i16 = 10 + 20;
     take_u8(a);
     testing.expect_eq(10, take_i32(b));
     testing.expect_eq(15, take_i32(c));

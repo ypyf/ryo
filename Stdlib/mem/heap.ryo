@@ -22,19 +22,19 @@ compile_if sys.target.os == "windows" {
         boundary := alignment;
         if boundary < sizeof(*ffi.c_void) { boundary = sizeof(*ffi.c_void); }
         if size > limits.max(usize) - boundary { return nil; }
-        heap := windows_get_process_heap();
+        let heap = windows_get_process_heap();
         if heap == nil { return nil; }
-        base := windows_heap_alloc(heap, heap_no_flags, size + boundary);
+        let base = windows_heap_alloc(heap, heap_no_flags, size + boundary);
         if base == nil { return nil; }
-        offset := boundary - (usize(base) & (boundary - 1));
-        payload := ptr_cast[*u8](base) + offset;
+        let offset = boundary - (usize(base) & (boundary - 1));
+        let payload = ptr_cast[*u8](base) + offset;
         *allocation_header(payload) = base;
         return payload;
     }
 
     private func heap_free(pointer: *ffi.c_void) {
-        base := *allocation_header(ptr_cast[*u8](pointer));
-        heap := windows_get_process_heap();
+        let base = *allocation_header(ptr_cast[*u8](pointer));
+        let heap = windows_get_process_heap();
         if heap == nil || windows_heap_free(heap, heap_no_flags, base) == 0 {
             ryo_rt_abort();
         }
@@ -64,7 +64,7 @@ type HeapAlloc struct {}
 
 instance Alloc for HeapAlloc {
     func alloc(self: HeapAlloc, size: usize, alignment: usize) *u8 {
-        pointer := heap_alloc(ffi.c_size_t(size), ffi.c_size_t(alignment));
+        let pointer = heap_alloc(ffi.c_size_t(size), ffi.c_size_t(alignment));
         if pointer == nil { ryo_rt_abort(); }
         return ptr_cast[*u8](pointer);
     }

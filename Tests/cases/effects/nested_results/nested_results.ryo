@@ -4,13 +4,13 @@ type Ask effect { value() i64; }
 type Answer struct {}
 instance Ask for Answer {
     control value(self: Answer) {
-    completed := resume(2);
+    let completed = resume(2);
     return completed;
     }
 }
 func calculate() i64 uses {Ask} { return Ask.value() + Ask.value(); }
 test "nested effect results use the enclosing handle type" {
-    result := {
+    let result = {
         testing.expect_eq(4, calculate());
         "done";
     } |> Answer{};

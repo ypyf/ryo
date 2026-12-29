@@ -9,7 +9,7 @@ extern "C" func flags_mode(value: *const Flags) ffi.c_uint;
 
 export "C" func capture_log(level: ffi.c_int, message: *const ffi.c_char, length: ffi.c_size_t) {
     if level != 3 { panic(); }
-    bytes := []const u8(ptr_cast[*const u8](message), length);
+    let bytes = []const u8(ptr_cast[*const u8](message), length);
     if bytes != "value=7, ratio=1.5" { panic(); }
 }
 

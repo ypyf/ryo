@@ -39,9 +39,9 @@ type KqueueDriver struct {
 }
 
 func KqueueDriver.open() Self {
-    queue := kqueue();
+    let queue = kqueue();
     if queue >= 0 {
-        wake_event := Kevent{
+        let wake_event = Kevent{
             ident: ffi.c_uintptr_t(wake_ident), filter: evfilt_user,
             flags: ev_add | ev_enable | ev_clear, fflags: 0, data: 0, udata: nil,
         };
@@ -65,7 +65,7 @@ instance driver.Driver for KqueueDriver {
     func register(self: *Self, handle: isize, interest: driver.Interest) u64 {
         var flags: u32 = 0;
         if interest case driver.Interest.ProcessExit { flags = note_exit; }
-        event := Kevent{
+        let event = Kevent{
             ident: ffi.c_uintptr_t(handle),
             filter: filter_for_interest(interest),
             flags: ev_add | ev_enable,
@@ -78,15 +78,15 @@ instance driver.Driver for KqueueDriver {
     }
 
     func unregister(self: *Self, operation: u64) {
-        read_event := Kevent{
+        let read_event = Kevent{
             ident: ffi.c_uintptr_t(operation), filter: evfilt_read,
             flags: ev_delete, fflags: 0, data: 0, udata: nil,
         };
-        write_event := Kevent{
+        let write_event = Kevent{
             ident: ffi.c_uintptr_t(operation), filter: evfilt_write,
             flags: ev_delete, fflags: 0, data: 0, udata: nil,
         };
-        process_event := Kevent{
+        let process_event = Kevent{
             ident: ffi.c_uintptr_t(operation), filter: evfilt_proc,
             flags: ev_delete, fflags: 0, data: 0, udata: nil,
         };
@@ -104,13 +104,13 @@ instance driver.Driver for KqueueDriver {
             seconds: i64(timeout.as_secs()),
             nanoseconds: i64(timeout.as_nanos() % 1000000000),
         };
-        count := kevent(self.queue, nil, 0, &event_buffer[0], ffi.c_int(capacity),
+        let count = kevent(self.queue, nil, 0, &event_buffer[0], ffi.c_int(capacity),
             &timeout_value);
         if count <= 0 { return 0; }
         var index: usize = 0;
         var written: usize = 0;
         while index < usize(count) {
-            event := event_buffer[index];
+            let event = event_buffer[index];
             if event.filter == evfilt_user && event.ident == ffi.c_uintptr_t(wake_ident) {
                 index += 1;
                 continue;
@@ -130,7 +130,7 @@ instance driver.Driver for KqueueDriver {
     }
 
     func wake(self: *Self) {
-        wake_event := Kevent{
+        let wake_event = Kevent{
             ident: ffi.c_uintptr_t(wake_ident), filter: evfilt_user,
             flags: 0, fflags: note_trigger, data: 0, udata: nil,
         };

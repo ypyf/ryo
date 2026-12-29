@@ -4,7 +4,7 @@ const sum(N: usize): usize = {
     var i: usize = 0;
     var total: usize = 0;
     while i < N {
-        var step = i;
+        let step = i;
         i += 1;
         if step == 2 { continue; }
         if step == 5 { break; }

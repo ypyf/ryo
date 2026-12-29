@@ -1,4 +1,4 @@
-test { value := 1; print((&value)[..]); }
+test { let value = 1; print((&value)[..]); }
 
 // RUN: test --emit=llvm-ir
 // EXIT: 1

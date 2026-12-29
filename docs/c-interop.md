@@ -136,8 +136,8 @@ and trailing record padding. It is a nominal Ryo type and supports existing
 named construction, field access, copying, `sizeof` and `alignof`:
 
 ```ryo
-red := Color{r: 230, g: 41, b: 55, a: 255};
-packed := ColorToInt(red);
+let red = Color{r: 230, g: 41, b: 55, a: 255};
+let packed = ColorToInt(red);
 ```
 
 Compile-time layout queries and runtime layout queries use the same selected
@@ -203,14 +203,14 @@ type Callback = extern "C" func(ffi.c_int, *ffi.c_void) ffi.c_int;
 extern "C" func invoke(callback: Callback, data: *ffi.c_void) ffi.c_int;
 
 export "C" func add(value: ffi.c_int, data: *ffi.c_void) ffi.c_int as "ryo_add" {
-    total := ptr_cast[*ffi.c_int](data);
+    let total = ptr_cast[*ffi.c_int](data);
     *total += value;
     return *total;
 }
 
 func example() ffi.c_int {
     var total: ffi.c_int = 10;
-    callback := add;
+    let callback = add;
     return invoke(callback, &total);
 }
 ```

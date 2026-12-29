@@ -9,7 +9,7 @@ func choose[N: usize](value: usize) usize {
 }
 
 test "generic switch rejects cases equal after substitution" {
-    var value = choose[1](2);
+    let value = choose[1](2);
 }
 
 // RUN: test

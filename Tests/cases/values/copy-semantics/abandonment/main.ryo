@@ -20,9 +20,9 @@ func abandoned(value: Large, output: *i64) i64 uses {Stop} {
 test "abandonment cleanup retains copied arguments until invocation" {
     scalar := i64(0);
     storage := [1]i64{0};
-    original := make(&scalar, &storage);
+    let original = make(&scalar, &storage);
     output := i64(0);
-    result := abandoned(original, &output) |> Stopper{};
+    let result = abandoned(original, &output) |> Stopper{};
     testing.expect_eq(7, result);
     testing.expect_eq(1, output);
     testing.expect_eq(1, original.items[0]);

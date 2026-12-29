@@ -19,7 +19,7 @@ instance Yield for Handler {
     control value(self: Handler) { return resume(7); }
 }
 func after_resume(values: ...i64) i64 uses {Yield} {
-    offset := Yield.value();
+    let offset = Yield.value();
     var result = offset;
     ...values |value| { result += value; }
     return result;
@@ -33,7 +33,7 @@ instance Total for ControlHandler {
     control sum(self: ControlHandler, values: ...i64) uses {effects.Failure[()]} {
         var sum: i64 = 0;
         ...values |value| { sum += value; }
-        result := resume(sum);
+        let result = resume(sum);
         ...values |value| { testing.expect(value > 0); }
         return result;
     }

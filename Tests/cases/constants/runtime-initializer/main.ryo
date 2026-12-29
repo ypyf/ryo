@@ -1,4 +1,4 @@
-test { var x = 1; const y = x; }
+test { let x = 1; const y = x; }
 
 // RUN: test
 // EXIT: 1

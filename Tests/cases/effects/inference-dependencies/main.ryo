@@ -12,7 +12,7 @@ func middle() i32 { return tail(); }
 func tail() i32 { return Ask[i32].value(); }
 
 func captured() i32 {
-    var action = tail;
+    let action = tail;
     return action();
 }
 

@@ -1,11 +1,11 @@
 import "std/testing";
 
 test "failed declarations retain their scope and uniqueness" {
-    value := 1;
+    let value = 1;
     {
-        value := missing;
+        let value = missing;
         testing.expect(value == 1);
-        value := 2;
+        let value = 2;
     }
     testing.expect(value == 1);
 }

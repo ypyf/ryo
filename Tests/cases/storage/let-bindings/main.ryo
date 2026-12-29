@@ -5,6 +5,8 @@ import { initial } from "state";
 var calls: i32 = 0;
 let global_value = next();
 private let global_copy: i32 = global_value;
+private let writable_elements: []i32 = &[1]i32{1};
+private var readonly_elements: []const i32 = &[1]i32{2};
 
 func next() i32 {
     calls += 1;
@@ -38,6 +40,13 @@ test "let uses runtime initialization and preserves global identity" {
     testing.expect(&initial == &state.initial);
     testing.expect_eq(42, initial);
     testing.expect_eq(42, state.copy);
+}
+
+test "global slice bindings and their elements have independent write access" {
+    writable_elements[0] = 3;
+    testing.expect_eq(2, readonly_elements[0]);
+    readonly_elements = writable_elements;
+    testing.expect_eq(3, readonly_elements[0]);
 }
 
 test "let infers ordinary types and supports shadowing and captures" {

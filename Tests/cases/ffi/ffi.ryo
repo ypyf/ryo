@@ -5,12 +5,12 @@ extern "C" func ryo_rt_release(pointer: *ffi.c_void);
 extern "C" func c_printf(format: *const ffi.c_char, ...) i32 as "printf";
 
 test "extern declarations call the symbol named by the declaration" {
-    pointer := ryo_rt_alloc(ffi.c_size_t(8), ffi.c_size_t(8));
+    let pointer = ryo_rt_alloc(ffi.c_size_t(8), ffi.c_size_t(8));
     testing.expect(pointer != nil);
     ryo_rt_release(pointer);
 }
 
 test "C variadic calls apply the default integer promotion" {
-    written := c_printf(c"%c\n", i8(65));
+    let written = c_printf(c"%c\n", i8(65));
     testing.expect(written == 2);
 }

@@ -1,4 +1,4 @@
-test "erasure is shallow" { var p: **i32 = nil; var q: **void = p; }
+test "erasure is shallow" { let p: **i32 = nil; let q: **void = p; }
 
 // RUN: test
 // EXIT: 1

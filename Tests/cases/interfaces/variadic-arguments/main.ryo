@@ -38,7 +38,7 @@ func Bag.add(self: Self, args: ...T) T {
     return result;
 }
 test "variadic methods retain owner generic arguments" {
-    bag := Bag[i32]{seed: 4};
+    let bag = Bag[i32]{seed: 4};
     testing.expect_eq(4, bag.add());
     testing.expect_eq(9, bag.add(2, 3));
 }

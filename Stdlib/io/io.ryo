@@ -30,7 +30,7 @@ private func standard_handle(descriptor: StandardDescriptor) FileHandle {
     return FileHandle.from_raw(platform.standard_handle(descriptor));
 }
 private func open_handle(path: *const ffi.c_char, mode: FileMode, error_code: *ffi.c_int) FileHandle {
-    handle := platform.open(path, mode, error_code);
+    let handle = platform.open(path, mode, error_code);
     if handle == platform.invalid_handle() { return FileHandle.closed(); }
     return FileHandle.from_raw(handle);
 }
@@ -76,7 +76,7 @@ private func stderr_handle() FileHandle { return standard_handle(StandardDescrip
 
 private func read_handle(handle: FileHandle, buffer: []u8) usize uses {Failure[IoError]} {
     var error_code: ffi.c_int = 0;
-    count := platform.read(handle.raw(), ptr_cast[*ffi.c_void](buffer.ptr), buffer.len, &error_code);
+    let count = platform.read(handle.raw(), ptr_cast[*ffi.c_void](buffer.ptr), buffer.len, &error_code);
     if count < 0 {
         Failure.raise(IoError.OsError(i32(error_code)));
     }
@@ -85,7 +85,7 @@ private func read_handle(handle: FileHandle, buffer: []u8) usize uses {Failure[I
 
 private func write_handle(handle: FileHandle, bytes: []const u8) usize uses {Failure[IoError]} {
     var error_code: ffi.c_int = 0;
-    count := platform.write(handle.raw(), ptr_cast[*const ffi.c_void](bytes.ptr), bytes.len, &error_code);
+    let count = platform.write(handle.raw(), ptr_cast[*const ffi.c_void](bytes.ptr), bytes.len, &error_code);
     if count < 0 {
         Failure.raise(IoError.OsError(i32(error_code)));
     }
@@ -95,7 +95,7 @@ private func write_handle(handle: FileHandle, bytes: []const u8) usize uses {Fai
 private func write_all_handle(handle: FileHandle, bytes: []const u8) uses {Failure[IoError]} {
     var offset: usize = 0;
     while offset < bytes.len {
-        count := write_handle(handle, bytes[offset..]);
+        let count = write_handle(handle, bytes[offset..]);
         if count == 0 {
             Failure.raise(IoError.WriteZero);
         }
@@ -117,7 +117,7 @@ func FixedBuffer.written(self: Self) []const u8 {
 }
 
 private func write_fixed_buffer(self: *FixedBuffer, bytes: []const u8) usize {
-    remaining := self.data.len - self.used;
+    let remaining = self.data.len - self.used;
     var count = bytes.len;
     if count > remaining {
         count = remaining;
@@ -137,7 +137,7 @@ instance Writer for FixedBuffer {
     func write_all(self: *Self, bytes: []const u8) uses {Failure[IoError]} {
         var offset: usize = 0;
         while offset < bytes.len {
-            count := write_fixed_buffer(self, bytes[offset..]);
+            let count = write_fixed_buffer(self, bytes[offset..]);
             if count == 0 {
                 Failure.raise(IoError.WriteZero);
             }
@@ -161,7 +161,7 @@ func BufferedReader.new(handle: FileHandle, capacity: usize) Self
     uses {mem.Alloc, Failure[mem.AllocationError]} {
     var size = capacity;
     if size == 0 { size = 4096; }
-    buffer := mem.alloc[u8](size);
+    let buffer = mem.alloc[u8](size);
     return Self{handle: handle, data: buffer, position: 0, end: 0};
 }
 
@@ -173,7 +173,7 @@ func BufferedReader.read(self: *Self, output: []u8) usize uses {Failure[IoError]
             self.position = 0;
             if self.end == 0 { return written; }
         }
-        available := self.end - self.position;
+        let available = self.end - self.position;
         count := output.len - written;
         if count > available { count = available; }
         mem.copy(output[written..written + count], self.data[self.position..self.position + count]);
@@ -211,7 +211,7 @@ func BufferedWriter.new(handle: FileHandle, capacity: usize) Self
     uses {mem.Alloc, Failure[mem.AllocationError]} {
     var size = capacity;
     if size == 0 { size = 4096; }
-    buffer := mem.alloc[u8](size);
+    let buffer = mem.alloc[u8](size);
     return Self{handle: handle, data: buffer, used: 0};
 }
 
@@ -231,7 +231,7 @@ func BufferedWriter.write(self: *Self, bytes: []const u8) usize uses {Failure[Io
     while offset < bytes.len {
         if self.used == self.data.len { self.flush(); }
         count := bytes.len - offset;
-        remaining := self.data.len - self.used;
+        let remaining = self.data.len - self.used;
         if count > remaining { count = remaining; }
         mem.copy(self.data[self.used..self.used + count], bytes[offset..offset + count]);
         self.used += count;

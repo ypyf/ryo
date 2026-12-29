@@ -31,7 +31,7 @@ class RunnerTests(unittest.TestCase):
     def test_primary_diagnostics_exclude_notes_and_source_excerpts(self):
         text = ('/tmp/project: backend error\n'
                 '/tmp/main.ryo:1:2: no common type: bool, string\n'
-                '1 | var x = Box{value: 1};\n'
+                '1 | let x = Box{value: 1};\n'
                 '  | ^^^^^\n'
                 '/tmp/other.ryo:3:4: note: another origin\n')
         self.assertEqual(diagnostic_headers(text), text.splitlines()[:2])

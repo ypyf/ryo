@@ -10,13 +10,13 @@ test "typed constants have stable read-only addresses" {
     const annotated: u8 = 23;
     const pair: Pair = Pair{value: 29};
 
-    first := &inferred;
-    second := &inferred;
+    let first = &inferred;
+    let second = &inferred;
     testing.expect(first == second);
     testing.expect_eq(17, *first);
     testing.expect_eq(23, *&annotated);
 
-    field := &pair.value;
+    let field = &pair.value;
     testing.expect(field == &pair.value);
     testing.expect_eq(29, *field);
 

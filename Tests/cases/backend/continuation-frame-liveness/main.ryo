@@ -1,7 +1,7 @@
 type Ask effect { suspend value() i64; }
 
 func read() i64 uses {Ask} {
-    var dead: i64 = 7;
+    let dead: i64 = 7;
     return Ask.value();
 }
 

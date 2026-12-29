@@ -37,6 +37,6 @@ test "homogeneous packs preserve element inference" {
     testing.expect_eq(usize(2), count(1, 2, 3));
     testing.expect_eq(3, nested((1, true), (2, false)));
     testing.expect_eq('b', strings("a", "b"));
-    var small: i32 = 3;
+    let small: i32 = 3;
     testing.expect_eq(small, sum(0, small));
 }

@@ -9,12 +9,12 @@ func identity[T](value: T) T { return value; }
 test "operand types flow through nested expressions" {
     if inferred() == Maybe[i32].None { return; }
     if Maybe[i32].None == inferred() { return; }
-    box := Box{value: 7};
+    let box = Box{value: 7};
     if inferred() == box.value { return; }
-    source := Source{};
+    let source = Source{};
     if inferred() == source.read() { return; }
-    var number: i32 = -inferred();
-    var pointer: *i32 = identity(nil);
+    let number: i32 = -inferred();
+    let pointer: *i32 = identity(nil);
 }
 
 // RUN: test --emit=llvm-ir

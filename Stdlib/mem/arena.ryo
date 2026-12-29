@@ -28,11 +28,11 @@ private func ArenaAlloc.alloc_bytes(self: *Self, size: usize, alignment: usize) 
     chunk := self.current;
     while chunk != nil {
         if chunk.alignment >= alignment {
-            mask := alignment - 1;
-            padding := (alignment - (chunk.used & mask)) & mask;
-            remaining := chunk.capacity - chunk.used;
+            let mask = alignment - 1;
+            let padding = (alignment - (chunk.used & mask)) & mask;
+            let remaining = chunk.capacity - chunk.used;
             if padding <= remaining && size <= remaining - padding {
-                offset := chunk.used + padding;
+                let offset = chunk.used + padding;
                 chunk.used = offset + size;
                 self.current = chunk;
                 return chunk.data + offset;
@@ -45,8 +45,8 @@ private func ArenaAlloc.alloc_bytes(self: *Self, size: usize, alignment: usize) 
     // The backing allocator aligns the base, so the first item starts at zero.
     capacity := self.chunk_size;
     if capacity < size { capacity = size; }
-    data := Alloc.alloc(capacity, alignment);
-    node := alloc[ArenaChunk](1);
+    let data = Alloc.alloc(capacity, alignment);
+    let node = alloc[ArenaChunk](1);
     node[0] = ArenaChunk{
         data: data,
         capacity: capacity,
@@ -64,8 +64,8 @@ func ArenaAlloc.alloc[T](self: *Self, count: usize) []T
     uses {Alloc, Failure[AllocationError]} {
     if count == 0 { return nil; }
     if sizeof(T) == 0 { return []T(nil, count); }
-    byte_count := checked_mul(sizeof(T), count);
-    var pointer: *T = align_cast(self.alloc_bytes(byte_count, alignof(T)));
+    let byte_count = checked_mul(sizeof(T), count);
+    let pointer: *T = align_cast(self.alloc_bytes(byte_count, alignof(T)));
     return []T(pointer, count);
 }
 
@@ -81,7 +81,7 @@ func ArenaAlloc.reset(self: *Self) {
 func ArenaAlloc.drop(self: *Self) uses {Alloc} {
     var chunk = self.first;
     while chunk != nil {
-        next := chunk.next;
+        let next = chunk.next;
         Alloc.free(chunk.data);
         free([]ArenaChunk(chunk, 1));
         chunk = next;

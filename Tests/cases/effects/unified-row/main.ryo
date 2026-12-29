@@ -19,7 +19,7 @@ type Recovery struct {
 
 instance Writer for Sink {
     func write(self: *Self, amount: u32) uses {BufferFull} {
-        available := self.capacity - self.written;
+        let available = self.capacity - self.written;
         if amount > available {
             BufferFull.overflow(amount, available);
         }
@@ -45,12 +45,12 @@ func forwarded() u32 uses {Writer, BufferFull} {
 
 test "one effect row propagates provider effects through calls and handlers" {
     var sufficient = Sink{capacity: 10, written: 0};
-    var completed: u32 = forwarded() |> &sufficient |> Recovery{value: 99};
+    let completed: u32 = forwarded() |> &sufficient |> Recovery{value: 99};
     testing.expect_eq(12, completed);
     testing.expect_eq(9, sufficient.written);
 
     var limited = Sink{capacity: 4, written: 0};
-    var recovered: u32 = forwarded() |> &limited |> Recovery{value: 7};
+    let recovered: u32 = forwarded() |> &limited |> Recovery{value: 7};
     testing.expect_eq(7, recovered);
     testing.expect_eq(4, limited.written);
 }

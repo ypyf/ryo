@@ -26,7 +26,7 @@ func make_counted(calls: *i32) Cell {
 }
 
 test "temporary values support explicit addresses and pointer receivers" {
-    value := &make_cell(3);
+    let value = &make_cell(3);
     testing.expect_eq(3, value.value);
     value.value = 4;
     testing.expect_eq(5, increment(value));

@@ -5,10 +5,10 @@ func transform(value: Big) Big { return value ;}
 
 test "mir lowering classifies value parameters and returns" {
     item := make();
-    value := item.a;
+    let value = item.a;
     item.a = value;
-    result := consume(item);
-    transformed := transform(item);
+    let result = consume(item);
+    let transformed = transform(item);
 }
 
 // RUN: test --emit=llvm-ir --opt-level=0

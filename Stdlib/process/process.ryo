@@ -177,7 +177,7 @@ private func drop_cstrings(values: []cstring.CString, count: usize) uses {mem.Al
 }
 
 private func valid_environment_entry(value: string.String) bool {
-    bytes := value.as_bytes();
+    let bytes = value.as_bytes();
     var index: usize = 0;
     while index < bytes.len {
         if bytes[index] == u8('=') { return index != 0; }
@@ -203,10 +203,10 @@ private func spawn_process(config: ProcessConfig, working_directory: *const ffi.
     if config.arguments.len > limits.max(usize) - argv_sentinel_slots {
         Failure.raise(ProcessError.Overflow);
     }
-    argument_strings := mem.alloc[cstring.CString](config.arguments.len)
+    let argument_strings = mem.alloc[cstring.CString](config.arguments.len)
         catch Failure.raise(_) => Failure.raise(ProcessError.AllocationFailed);
     defer mem.free(argument_strings);
-    argument_pointers := mem.alloc[*const ffi.c_char](config.arguments.len + argv_sentinel_slots)
+    let argument_pointers = mem.alloc[*const ffi.c_char](config.arguments.len + argv_sentinel_slots)
         catch Failure.raise(_) => Failure.raise(ProcessError.AllocationFailed);
     defer mem.free(argument_pointers);
 
@@ -234,10 +234,10 @@ private func spawn_process(config: ProcessConfig, working_directory: *const ffi.
         }
         environment_index += 1;
     }
-    environment_strings := mem.alloc[cstring.CString](config.environment.len)
+    let environment_strings = mem.alloc[cstring.CString](config.environment.len)
         catch Failure.raise(_) => Failure.raise(ProcessError.AllocationFailed);
     defer mem.free(environment_strings);
-    environment_pointers := mem.alloc[*const ffi.c_char](config.environment.len)
+    let environment_pointers = mem.alloc[*const ffi.c_char](config.environment.len)
         catch Failure.raise(_) => Failure.raise(ProcessError.AllocationFailed);
     defer mem.free(environment_pointers);
     var environment_initialized: usize = 0;
@@ -289,26 +289,26 @@ private func spawn_process(config: ProcessConfig, working_directory: *const ffi.
 }
 
 private func wait_process(handle: ProcessHandle) ExitStatus uses {Failure[ProcessError]} {
-    result := platform.wait(handle.value.raw());
+    let result = platform.wait(handle.value.raw());
     if result.error_code != 0 { Failure.raise(ProcessError.WaitFailed(process_error(result.error_code))); }
     return ExitStatus.from_result(result.kind, result.code);
 }
 
 private func try_wait_process(handle: ProcessHandle) Option[ExitStatus]
     uses {Failure[ProcessError]} {
-    result := platform.try_wait(handle.value.raw());
+    let result = platform.try_wait(handle.value.raw());
     if result.error_code != 0 { Failure.raise(ProcessError.WaitFailed(process_error(result.error_code))); }
     if !result.exited { return None; }
     return Some(ExitStatus.from_result(result.kind, result.code));
 }
 
 private func kill_process(handle: ProcessHandle) uses {Failure[ProcessError]} {
-    error_code := platform.kill(handle.value.raw());
+    let error_code = platform.kill(handle.value.raw());
     if error_code != 0 { Failure.raise(ProcessError.KillFailed(process_error(error_code))); }
 }
 
 private func detach_process(handle: ProcessHandle) uses {Failure[ProcessError]} {
-    error_code := platform.detach(handle.value.raw());
+    let error_code = platform.detach(handle.value.raw());
     if error_code != 0 { Failure.raise(ProcessError.DetachFailed(process_error(error_code))); }
 }
 
@@ -376,7 +376,7 @@ func Command.arg(self: *Self, value: []const u8)
 
 func Command.current_dir(self: *Self, value: []const u8)
     uses {mem.Alloc, Failure[string.StringError]} {
-    replacement := path.Path.from_slice(value);
+    let replacement = path.Path.from_slice(value);
     self.working_directory.drop();
     self.working_directory = replacement;
 }
@@ -435,14 +435,14 @@ func Command.output(self: *Self) Output
 }
 
 func Command.drop(self: *Self) uses {mem.Alloc} {
-    var arguments = self.arguments.as_mut_slice();
+    let arguments = self.arguments.as_mut_slice();
     var index: usize = 0;
     while index < arguments.len {
         arguments[index].drop();
         index += 1;
     }
     self.arguments.drop();
-    var environment = self.environment.as_mut_slice();
+    let environment = self.environment.as_mut_slice();
     index = 0;
     while index < environment.len {
         environment[index].drop();
@@ -475,7 +475,7 @@ func Child.drop(self: *Self) uses {Process, Failure[ProcessError]} {
 
 func Child.wait(self: *Self) ExitStatus uses {Process} {
     if self.cached_status case Some(status) { return status; }
-    status := Process.wait(self.handle);
+    let status = Process.wait(self.handle);
     self.handle.stdin_pipe.release();
     self.handle.stdout_pipe.release();
     self.handle.stderr_pipe.release();
@@ -486,7 +486,7 @@ func Child.wait(self: *Self) ExitStatus uses {Process} {
 
 func Child.try_wait(self: *Self) Option[ExitStatus] uses {Process} {
     if self.cached_status case Some(status) { return Some(status); }
-    result := Process.try_wait(self.handle);
+    let result = Process.try_wait(self.handle);
     if result case Some(status) {
         self.handle.stdin_pipe.release();
         self.handle.stdout_pipe.release();
@@ -524,7 +524,7 @@ func Child.wait_with_output(self: *Self) Output
     var buffer: [output_buffer_size]u8;
     while stdout_open || stderr_open || !exited {
         if !exited {
-            result := platform.try_wait(self.handle.value.raw());
+            let result = platform.try_wait(self.handle.value.raw());
             if result.error_code != 0 {
                 stdout.drop();
                 stderr.drop();
@@ -540,7 +540,7 @@ func Child.wait_with_output(self: *Self) Output
         var stderr_handle = invalid_handle;
         if stdout_open { stdout_handle = self.handle.stdout_pipe.handle.raw(); }
         if stderr_open { stderr_handle = self.handle.stderr_pipe.handle.raw(); }
-        ready := platform.poll_pipes(stdout_handle, stderr_handle, poll_interval_millis);
+        let ready = platform.poll_pipes(stdout_handle, stderr_handle, poll_interval_millis);
         if ready.error_code != 0 {
             stdout.drop();
             stderr.drop();
@@ -555,7 +555,7 @@ func Child.wait_with_output(self: *Self) Output
             stderr_open = false;
         }
         if ready.stdout_ready {
-            chunk := platform.read_pipe(self.handle.stdout_pipe.handle.raw(), buffer[..]);
+            let chunk = platform.read_pipe(self.handle.stdout_pipe.handle.raw(), buffer[..]);
             if chunk.error_code != 0 {
                 stdout.drop();
                 stderr.drop();
@@ -573,7 +573,7 @@ func Child.wait_with_output(self: *Self) Output
             }
         }
         if ready.stderr_ready {
-            chunk := platform.read_pipe(self.handle.stderr_pipe.handle.raw(), buffer[..]);
+            let chunk = platform.read_pipe(self.handle.stderr_pipe.handle.raw(), buffer[..]);
             if chunk.error_code != 0 {
                 stdout.drop();
                 stderr.drop();
@@ -610,7 +610,7 @@ private func Pipe.release(self: *Self) {
 instance io.Writer for Pipe {
     func write(self: *Self, bytes: []const u8) usize uses {Failure[io.IoError]} {
         if !self.writable { Failure.raise(io.IoError.NotWritable); }
-        result := platform.write_pipe(self.handle.raw(), bytes);
+        let result = platform.write_pipe(self.handle.raw(), bytes);
         if result.error_code != 0 { Failure.raise(io.IoError.OsError(result.error_code)); }
         return result.count;
     }
@@ -619,7 +619,7 @@ instance io.Writer for Pipe {
         if !self.writable { Failure.raise(io.IoError.NotWritable); }
         var offset: usize = 0;
         while offset < bytes.len {
-            result := platform.write_pipe(self.handle.raw(), bytes[offset..]);
+            let result = platform.write_pipe(self.handle.raw(), bytes[offset..]);
             if result.error_code != 0 { Failure.raise(io.IoError.OsError(result.error_code)); }
             if result.count == 0 { Failure.raise(io.IoError.WriteZero); }
             offset += result.count;
@@ -630,7 +630,7 @@ instance io.Writer for Pipe {
 instance io.Reader for Pipe {
     func read(self: *Self, buffer: []u8) usize uses {Failure[io.IoError]} {
         if !self.readable { Failure.raise(io.IoError.NotReadable); }
-        result := platform.read_pipe(self.handle.raw(), buffer);
+        let result = platform.read_pipe(self.handle.raw(), buffer);
         if result.error_code != 0 { Failure.raise(io.IoError.OsError(result.error_code)); }
         return result.count;
     }
@@ -638,7 +638,7 @@ instance io.Reader for Pipe {
 
 func Pipe.close(self: *Self) uses {Failure[io.IoError]} {
     if !self.handle.is_valid() { return; }
-    error_code := platform.close_pipe(self.handle.raw());
+    let error_code = platform.close_pipe(self.handle.raw());
     if error_code != 0 { Failure.raise(io.IoError.OsError(error_code)); }
     self.handle = FileDescriptor.invalid();
     self.readable = false;

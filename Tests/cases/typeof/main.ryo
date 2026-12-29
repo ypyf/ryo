@@ -1,6 +1,6 @@
 import "std/testing";
 
-var x: i64 = 0;
+let x: i64 = 0;
 var calls: i32 = 0;
 
 func bump() i32 {
@@ -27,15 +27,15 @@ type XX typeof(x);
 type I32 = typeof(i32);
 type ReadonlyI32 = typeof(*const i32);
 
-var global_copy: typeof(x) = 20;
-var type_copy: typeof(i32) = 123;
+let global_copy: typeof(x) = 20;
+let type_copy: typeof(i32) = 123;
 
 func id(x: i32) typeof(x) {
     return i64(x);
 }
 
 func local_query(x: i32) i32 {
-    var copy: typeof(x) = x;
+    let copy: typeof(x) = x;
     return copy;
 }
 
@@ -48,12 +48,12 @@ func generic_type[T](value: T) typeof(T) {
 }
 
 func unevaluated_query() i32 {
-    var value: typeof(bump()) = 1;
+    let value: typeof(bump()) = 1;
     return value;
 }
 
 func effect_query() i32 {
-    var value: typeof(effectful()) = 3;
+    let value: typeof(effectful()) = 3;
     return value;
 }
 

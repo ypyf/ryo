@@ -1,9 +1,9 @@
 import "std/testing";
 test "methods on parameterized named types use the owner s type arguments" {
     testing.expect_eq(9, Marker[i64].identity(9));
-    choice := Choice.Some(8);
+    let choice = Choice.Some(8);
     testing.expect_eq(3, choice.tag());
-    box := ArrayBox[4]{values: [4]u8{1, 2, 3, 4}};
+    let box = ArrayBox[4]{values: [4]u8{1, 2, 3, 4}};
     testing.expect_eq(4, box.size());
 }
 

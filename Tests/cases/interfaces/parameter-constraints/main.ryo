@@ -39,7 +39,7 @@ func homogeneous[T](head: Drawable, tail: ...T) T { ...tail |value| { return val
 func accepts_hash(value: hash.Hash) bool { return true; }
 
 test "interface parameter annotations introduce independent inferred types" {
-    var n: i32 = 3;
+    let n: i32 = 3;
     testing.expect_eq(3, render(n));
     testing.expect_eq(10, render(true));
     testing.expect_eq(13, pair(n, true));

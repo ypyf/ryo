@@ -13,7 +13,7 @@ instance io.Reader for MemoryReader {
             return 0;
         }
 
-        remaining := self.bytes.len - self.position;
+        let remaining = self.bytes.len - self.position;
         count := buffer.len;
         if count > remaining {
             count = remaining;
@@ -33,18 +33,18 @@ test "Reader reports short reads and EOF without native IO" {
     var source = MemoryReader{bytes: "abc", position: 0};
     var buffer: [2]u8;
 
-    empty := io.Reader.read(buffer[0..0]) |> &source;
+    let empty = io.Reader.read(buffer[0..0]) |> &source;
     testing.expect_eq(0, empty);
 
-    first := io.Reader.read(buffer[..]) |> &source;
+    let first = io.Reader.read(buffer[..]) |> &source;
     testing.expect_eq(2, first);
     testing.expect(buffer[0] == 'a' && buffer[1] == 'b');
 
-    second := io.Reader.read(buffer[..]) |> &source;
+    let second = io.Reader.read(buffer[..]) |> &source;
     testing.expect_eq(1, second);
     testing.expect(buffer[0] == 'c');
 
-    eof := io.Reader.read(buffer[..]) |> &source;
+    let eof = io.Reader.read(buffer[..]) |> &source;
     testing.expect_eq(0, eof);
 }
 
@@ -76,7 +76,7 @@ test "Reader reports failures through a typed effect" {
     var reader = FailingReader{};
     var buffer: [1]u8;
     var observation = ErrorObservation{code: 0, matched: false};
-    count := io.Reader.read(buffer[..]) |> &reader catch Failure[io.IoError].raise(err) =>
+    let count = io.Reader.read(buffer[..]) |> &reader catch Failure[io.IoError].raise(err) =>
         observe_reader_error(&observation, err);
     testing.expect_eq(0, count);
     testing.expect(observation.matched);

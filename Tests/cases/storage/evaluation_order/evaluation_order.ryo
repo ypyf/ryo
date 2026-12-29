@@ -23,7 +23,7 @@ test "location evaluation snapshots slices and switch scrutinees exactly once" {
     items = []i32(&first, usize(1));
     testing.expect_eq(9, items[change_index(&items, &second)]);
     choice := Choice.Item(7);
-    choices := []Choice(&choice, usize(1));
+    let choices = []Choice(&choice, usize(1));
     var counter: i32 = 0;
     switch choices[next(&counter)] {
     case Choice.Item(value): testing.expect_eq(7, value);
@@ -31,7 +31,7 @@ test "location evaluation snapshots slices and switch scrutinees exactly once" {
     }
     testing.expect_eq(1, counter);
     row := []i32(&first, usize(1));
-    rows := [][]i32(&row, usize(1));
+    let rows = [][]i32(&row, usize(1));
     rows[0][0] = 11;
     testing.expect_eq(11, first);
 }
@@ -44,7 +44,7 @@ func next_field(counter: *i32) i32 {
 
 test "structure fields evaluate in source order" {
     var counter: i32 = 0;
-    pair := Pair{second: next_field(&counter), first: next_field(&counter)};
+    let pair = Pair{second: next_field(&counter), first: next_field(&counter)};
     testing.expect_eq(2, pair.first);
     testing.expect_eq(1, pair.second);
 }

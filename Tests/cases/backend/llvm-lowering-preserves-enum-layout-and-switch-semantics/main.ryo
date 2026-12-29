@@ -11,7 +11,7 @@ func inspect(value: Choice) i64 {
 }
 
 test "llvm lowering preserves enum layout and switch semantics" {
-    choice := Choice.Number(7);
+    let choice = Choice.Number(7);
     testing.expect_eq(7, inspect(choice));
     testing.expect_eq(0, inspect(Choice.Empty));
 }

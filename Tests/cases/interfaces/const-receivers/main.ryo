@@ -15,7 +15,7 @@ func read[T: Read](value: *const T) i32 { return value.get(); }
 
 test "readonly receiver shorthand follows ordinary interface calls" {
     cell := Cell{value: 40};
-    var readonly: *const Cell = &cell;
+    let readonly: *const Cell = &cell;
     testing.expect_eq(40, cell.get());
     testing.expect_eq(40, (&cell).get());
     testing.expect_eq(40, readonly.get());
@@ -36,8 +36,8 @@ instance ReadValue[T] for Box[T] {
 }
 func read_value[T, R: ReadValue[T]](value: *const R) T { return value.get(); }
 test "readonly receiver shorthand preserves generic Self substitution" {
-    box := Box{value: true};
-    var readonly: *const Box[bool] = &box;
+    let box = Box{value: true};
+    let readonly: *const Box[bool] = &box;
     testing.expect(readonly.get());
     testing.expect(read_value[bool, Box[bool]](readonly));
 }

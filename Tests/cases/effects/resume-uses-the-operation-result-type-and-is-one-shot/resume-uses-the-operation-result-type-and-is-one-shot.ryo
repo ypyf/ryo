@@ -3,7 +3,7 @@ type Ask effect { value() i64; }
 type Answer struct { number: i64 }
 instance Ask for Answer {
     control value(h: Answer) {
-    first := resume("wrong");
+    let first = resume("wrong");
     return resume(h.number);
     }
 }

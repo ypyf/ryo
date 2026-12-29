@@ -20,7 +20,7 @@ func makeChoice() Choice[i64] {
 
 test "a resumed effect preserves if case payload bindings" {
     testing.expect_eq(1, read() |> Answer{});
-    choice := makeChoice();
+    let choice = makeChoice();
     if choice case Choice.Some(value) {
         testing.expect_eq(7, value);
     } else if choice case Choice.None {
@@ -42,7 +42,7 @@ func check_user_name(user: *User) uses {Log} {
 }
 
 test "effect dispatch through a pointer and generic enum match" {
-    user := Choice.Some(User{id: 42, name: "Mark Wang"});
+    let user = Choice.Some(User{id: 42, name: "Mark Wang"});
     if user case Choice.Some(value) {
         check_user_name(&value) |> Console{};
         expect_bytes("Mark Wang", value.name);

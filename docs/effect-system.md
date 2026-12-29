@@ -209,7 +209,7 @@ func write_message() WriteStatus uses {Writer} {
 func main() {
     var storage: [2]u8;
     var buffer = Buffer{data: storage[..]};
-    status := write_message() |> &buffer catch {
+    let status = write_message() |> &buffer catch {
         Failure.raise(err) => WriteStatus.Failed(err)
     };
 }
@@ -239,7 +239,7 @@ import "std/fmt";
 import "std/iter";
 
 func main() {
-    values := [_]u32{1, 2, 3};
+    let values = [_]u32{1, 2, 3};
     values.iterate()
         |> (v) -> iter.Yield.emit(v * 2)
         |> (v) -> fmt.print("{}\n", v);

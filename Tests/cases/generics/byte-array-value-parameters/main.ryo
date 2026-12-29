@@ -22,9 +22,9 @@ test "byte-array values infer their length in every generic declaration" {
     testing.expect_eq(255, forward_byte["\xff"]());
     testing.expect_eq(98, inferred_forward["ba"]());
     testing.expect_eq(0, first_byte["\0"]());
-    var copy: [2]u8 = array_value["ab"]();
+    let copy: [2]u8 = array_value["ab"]();
     testing.expect_eq(98, copy[1]);
-    var aggregate_copy = array_value[bytes]();
+    let aggregate_copy = array_value[bytes]();
     testing.expect_eq(97, aggregate_copy[0]);
     testing.expect_eq(98, aggregate_copy[1]);
 

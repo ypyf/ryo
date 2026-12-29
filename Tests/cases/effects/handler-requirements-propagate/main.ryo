@@ -30,7 +30,7 @@ func forwarded(value: u64) u64 uses {Record} {
 
 test "unhandled provider requirements propagate through callers" {
     var recorder = Recorder{total: 0};
-    value := forwarded(40) |> recorder;
+    let value = forwarded(40) |> recorder;
     testing.expect_eq(41, value);
     testing.expect_eq(40, recorder.total);
 }

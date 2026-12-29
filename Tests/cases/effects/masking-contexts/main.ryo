@@ -19,7 +19,7 @@ instance E for Value {
 }
 
 test "sibling dispatch preserves masks and forwards the whole effect" {
-    actual := E.get() |> Forward{} |> Relay{} |> Value{value: 20};
+    let actual = E.get() |> Forward{} |> Relay{} |> Value{value: 20};
     testing.expect_eq(31, actual);
 }
 
@@ -36,7 +36,7 @@ instance E for Same {
     func other(self: Same) i64 { return self.offset; }
 }
 test "masks identify installations even for the same provider type" {
-    actual := ((E.get() |> Same{offset: 1}) |> Same{offset: 2}) |> Value{value: 40};
+    let actual = ((E.get() |> Same{offset: 1}) |> Same{offset: 2}) |> Value{value: 40};
     testing.expect_eq(43, actual);
 }
 
@@ -55,14 +55,14 @@ instance G for Local {
     func get(self: Local) i64 { return 30; }
 }
 test "outer dispatch retains active inner siblings" {
-    actual := E.get() |> ViaOuter{} |> Local{} |> ViaInner{};
+    let actual = E.get() |> ViaOuter{} |> Local{} |> ViaInner{};
     testing.expect_eq(41, actual);
 }
 
 type LocallyHandled struct {}
 instance F for LocallyHandled {
     control get(self: LocallyHandled) {
-        value := E.other() |> Value{value: 30};
+        let value = E.other() |> Value{value: 30};
         return resume(value);
     }
 }
@@ -70,7 +70,7 @@ func two_contexts() i64 uses {E, F} {
     return F.get() + E.get();
 }
 test "one control body is checked under each reachable mask environment" {
-    actual := two_contexts() |> Forward{} |> LocallyHandled{};
+    let actual = two_contexts() |> Forward{} |> LocallyHandled{};
     testing.expect_eq(61, actual);
 }
 
@@ -93,7 +93,7 @@ instance Read[T] for Box[T] {
 }
 instance Read[T] for Nested[T] {
     control get(self: Nested[T]) {
-        value := Read[T].get() |> Box[T]{value: self.value};
+        let value = Read[T].get() |> Box[T]{value: self.value};
         return resume(value);
     }
 }
@@ -108,7 +108,7 @@ test "nested installations retain generic control bindings" {
 type TrackedLocal struct { resumed: *i64 }
 instance G for TrackedLocal {
     control get(self: TrackedLocal) {
-        result := resume(30);
+        let result = resume(30);
         *self.resumed = *self.resumed + 1;
         return result;
     }
@@ -116,8 +116,8 @@ instance G for TrackedLocal {
 test "outward completion abandons an inner waiting resume with a different result type" {
     var resumed: i64 = 0;
     var completed: i64 = 0;
-    actual := {
-        value := E.get() |> ViaOuter{} |> TrackedLocal{resumed: &resumed};
+    let actual = {
+        let value = E.get() |> ViaOuter{} |> TrackedLocal{resumed: &resumed};
         testing.expect_eq(41, value);
         completed = completed + 1;
         "done";

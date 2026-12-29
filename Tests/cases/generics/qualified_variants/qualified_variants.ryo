@@ -10,14 +10,14 @@ type IntMaybe = option.Option[i64];
 type GenericMaybe[T] = option.Option[T];
 
 test "enum aliases preserve variant construction and matching" {
-    none := IntMaybe.None;
+    let none = IntMaybe.None;
     switch none {
     case IntMaybe.None:
         testing.expect(true);
     case IntMaybe.Some(_):
         testing.expect(false);
     }
-    generic_none := GenericMaybe[i64].None;
+    let generic_none = GenericMaybe[i64].None;
     switch generic_none {
     case option.Option.None:
         testing.expect(true);

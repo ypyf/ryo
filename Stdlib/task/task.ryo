@@ -21,7 +21,7 @@ func Task.id(self: Self) u64 { return self.id_value; }
 // as T. A provider submits the current task to its driver after calling
 // suspend_current, then returns the value produced when the task is completed.
 func suspend_current[T]() T {
-    storage := ryo_rt_task_detach_current();
+    let storage = ryo_rt_task_detach_current();
     return *ptr_cast[*const T](storage);
 }
 

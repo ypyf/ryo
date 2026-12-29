@@ -1,1 +1,1 @@
-private var hidden = 1;
+private let hidden = 1;

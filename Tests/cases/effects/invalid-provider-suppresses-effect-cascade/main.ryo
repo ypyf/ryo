@@ -14,10 +14,10 @@ instance Writer for Sink {
 }
 
 func main() {
-    sink := Sink.open(Mode.WriteAppend) catch _ => {
+    let sink = Sink.open(Mode.WriteAppend) catch _ => {
         return;
     };
-    values := [_]u32{1, 2, 3};
+    let values = [_]u32{1, 2, 3};
     values.iterate()
         |> (value) -> iter.Yield.emit(value * 2)
         |> (value) -> Writer.write(value)

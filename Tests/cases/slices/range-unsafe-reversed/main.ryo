@@ -1,4 +1,4 @@
-test { data := [3]i32{1, 2, 3}; print(data[2..1].len); }
+test { let data = [3]i32{1, 2, 3}; print(data[2..1].len); }
 
 // RUN: test --check-unsafe --opt-level=0
 // EXIT: failure

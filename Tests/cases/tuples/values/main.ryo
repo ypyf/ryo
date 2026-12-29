@@ -28,13 +28,13 @@ test "tuple shapes and generic composition" {
     testing.expect_eq((9,), (9,));
     unit();
     testing.expect_eq(7, unit_parameter(()));
-    var grouped: (i32) = (3);
+    let grouped: (i32) = (3);
     testing.expect_eq(3, grouped);
-    box := Box[Pair]{value: value};
+    let box = Box[Pair]{value: value};
     testing.expect_eq(value, box.value);
-    values := [2]Pair{(1, true), (2, false)};
+    let values = [2]Pair{(1, true), (2, false)};
     testing.expect_eq(2, values[1][0]);
-    choice := Choice[Pair].Some(value);
+    let choice = Choice[Pair].Some(value);
     switch choice {
     case Choice.Some(payload): testing.expect_eq(value, payload);
     case Choice.None: testing.expect(false);
@@ -42,8 +42,8 @@ test "tuple shapes and generic composition" {
 }
 
 test "tuple component contexts and constants" {
-    var small: i8 = 12;
-    var wide: (i64, *i32) = (small, nil);
+    let small: i8 = 12;
+    let wide: (i64, *i32) = (small, nil);
     testing.expect_eq(12, wide[0]);
     testing.expect(wide[1] == nil);
     testing.expect_eq(12, contextual((small, nil)));
@@ -62,13 +62,13 @@ test "tuple values evaluate once and copy components" {
     copy := value;
     copy[0] = 9;
     testing.expect_eq(1, value[0]);
-    pointer := &(3, true);
+    let pointer = &(3, true);
     (*pointer)[0] = 8;
     testing.expect_eq(8, (*pointer)[0]);
-    component := &value[1];
+    let component = &value[1];
     *component = 10;
     testing.expect_eq(10, value[1]);
-    refs := (&state,);
+    let refs = (&state,);
     *refs[0] = 11;
     testing.expect_eq(11, state);
     testing.expect_eq(((), ()), ((), ()));

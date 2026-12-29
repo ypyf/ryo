@@ -6,7 +6,7 @@ func fail[T](value: T) T uses {Fault} { Fault.fail[T](value); }
 
 func checked_copy[T](value: T) T {
     return fail[T](value) catch Fault.fail[T](payload) => {
-        inner := fail[T](payload) catch _ => payload;
+        let inner = fail[T](payload) catch _ => payload;
         inner;
     };
 }
@@ -14,10 +14,10 @@ func checked_copy[T](value: T) T {
 func check_arguments(args: ...any) u32 {
     var count: u32 = 0;
     ...args |arg| {
-        copy := fail[typeof(arg)](arg) catch Fault.fail[typeof(arg)](payload) => {
+        let copy = fail[typeof(arg)](arg) catch Fault.fail[typeof(arg)](payload) => {
             count += 1;
-            var local: typeof(arg) = payload;
-            nested := fail[typeof(arg)](local) catch _ => { count += 1; local; };
+            let local: typeof(arg) = payload;
+            let nested = fail[typeof(arg)](local) catch _ => { count += 1; local; };
             nested;
         };
         checked_copy(copy);
@@ -26,7 +26,7 @@ func check_arguments(args: ...any) u32 {
 }
 
 test "catch bodies retain their enclosing generic and expansion context" {
-    var number: i32 = 37;
+    let number: i32 = 37;
     testing.expect_eq(number, checked_copy(number));
     testing.expect_eq(true, checked_copy(true));
     testing.expect_eq("text", checked_copy("text"));
@@ -37,16 +37,16 @@ test "catch bodies retain their enclosing generic and expansion context" {
 test "sibling and nested clauses keep lexical bindings distinct" {
     const base: i32 = 10;
     var count: i32 = 0;
-    first := fail[i32](2) catch Fault.fail[i32](payload) => {
+    let first = fail[i32](2) catch Fault.fail[i32](payload) => {
         const adjustment: i32 = 3;
         count += 1;
-        inner := fail[i32](payload + adjustment) catch Fault.fail[i32](payload) => {
+        let inner = fail[i32](payload + adjustment) catch Fault.fail[i32](payload) => {
             count += 1;
             payload + base;
         };
         inner + payload;
     };
-    second := fail[[]const u8]("abcd") catch Fault.fail[[]const u8](payload) => {
+    let second = fail[[]const u8]("abcd") catch Fault.fail[[]const u8](payload) => {
         count += 1;
         payload;
     };
@@ -55,7 +55,7 @@ test "sibling and nested clauses keep lexical bindings distinct" {
     testing.expect_eq(3, count);
 }
 
-var global_offset: i32 = 5;
+let global_offset: i32 = 5;
 
 func sum_expansion(values: (i32, i32)) i32 {
     const offset: i32 = 3;

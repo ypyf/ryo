@@ -134,7 +134,7 @@ A test may contain multiple assertions:
 import "std/testing";
 
 test "collection operations" {
-    total := 2 + 3;
+    let total = 2 + 3;
     testing.expect_eq(5, total);
     testing.expect_eq(3, total - 2);
     testing.expect(total * 2 == 10);

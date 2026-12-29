@@ -16,7 +16,7 @@ func break_with_cleanup(trace: *i64) {
     defer record(trace, 6);
     while true {
         defer record(trace, 5);
-        value := protected_value(trace) catch _ => {
+        let value = protected_value(trace) catch _ => {
             defer record(trace, 4);
             record(trace, 3);
             break;
@@ -34,12 +34,12 @@ test "catch break exits its enclosing loop and preserves outer cleanup" {
 
 test "catch continue runs iteration cleanup before the next condition" {
     var trace: i64 = 0;
-    ptr := &trace;
+    let ptr = &trace;
     var count: i32 = 0;
     while count < 2 {
         count += 1;
         defer record(ptr, 3);
-        value := maybe_fail(true) catch _ => {
+        let value = maybe_fail(true) catch _ => {
             defer record(ptr, 2);
             record(ptr, 1);
             continue;
@@ -55,8 +55,8 @@ test "nested catches forward break and continue to the nearest outer loop" {
     var count: i32 = 0;
     while count < 3 {
         count += 1;
-        _ := maybe_fail(true) catch _ => {
-            _ := maybe_fail(true) catch _ => {
+        let _ = maybe_fail(true) catch _ => {
+            let _ = maybe_fail(true) catch _ => {
                 if count == 1 { continue; }
                 break;
             };
@@ -70,13 +70,13 @@ test "nested catches forward break and continue to the nearest outer loop" {
 
 test "a loop inside a catch handles its own break and continue" {
     var completed: i32 = 0;
-    ptr := &completed;
+    let ptr = &completed;
     while completed == 0 {
-        value := maybe_fail(true) catch _ => {
+        let value = maybe_fail(true) catch _ => {
             var count: i32 = 0;
             while count < 3 {
                 count += 1;
-                _ := maybe_fail(true) catch _ => {
+                let _ = maybe_fail(true) catch _ => {
                     if count == 1 { continue; }
                     break;
                 };
@@ -96,7 +96,7 @@ test "catch loop control composes with tuple expansion" {
     var visited: i32 = 0;
     ...(1, 2, 3) |item| {
         visited += item;
-        _ := maybe_fail(true) catch _ => {
+        let _ = maybe_fail(true) catch _ => {
             if item == 1 { continue; }
             break;
         };
@@ -122,7 +122,7 @@ test "loop control in a catch never produces a normal catch value" {
 test "catch updates to loop state remain visible after continue" {
     var count: i32 = 0;
     while count < 3 {
-        _ := maybe_fail(true) catch _ => {
+        let _ = maybe_fail(true) catch _ => {
             count += 1;
             continue;
         };
@@ -138,7 +138,7 @@ func update_and_fail(value: *i32) i32 uses {Fault} {
 
 test "catch reads and writes the current lexical storage" {
     var value: i32 = 0;
-    recovered := update_and_fail(&value) catch Fault.fail() => {
+    let recovered = update_and_fail(&value) catch Fault.fail() => {
         testing.expect_eq(5, value);
         value += 1;
         value;
@@ -150,9 +150,9 @@ test "catch reads and writes the current lexical storage" {
 test "catch field and element updates preserve existing aliases" {
     var value = Value{number: 1};
     var values = [_]i32{2, 3};
-    field := &value.number;
-    element := &values[1];
-    recovered := maybe_fail(true) catch _ => {
+    let field = &value.number;
+    let element = &values[1];
+    let recovered = maybe_fail(true) catch _ => {
         value.number += 4;
         values[1] += 5;
         Value{number: value.number + values[1]};
@@ -164,8 +164,8 @@ test "catch field and element updates preserve existing aliases" {
 
 test "a closure keeps its own captured value inside a lexical catch" {
     var value: i32 = 1;
-    snapshot := (): i32 -> value;
-    _ := maybe_fail(true) catch _ => {
+    let snapshot = (): i32 -> value;
+    let _ = maybe_fail(true) catch _ => {
         value = 2;
         testing.expect_eq(1, snapshot());
         Value{number: 0};
@@ -180,7 +180,7 @@ test "catch break selects the nearest of two enclosing loops" {
     while outer < 2 {
         outer += 1;
         while true {
-            _ := maybe_fail(true) catch _ => { inner += 1; break; };
+            let _ = maybe_fail(true) catch _ => { inner += 1; break; };
             testing.expect(false);
         }
     }

@@ -3,12 +3,12 @@ import { Eq } from "std/ops";
 type NoEquality struct {}
 
 test "slice equality requires an element Eq instance" {
-    var left: []NoEquality = nil;
-    var right: []NoEquality = nil;
-    var equal = left == right;
-    empty_array_left := [0]NoEquality{};
-    empty_array_right := [0]NoEquality{};
-    var array_equal = empty_array_left == empty_array_right;
+    let left: []NoEquality = nil;
+    let right: []NoEquality = nil;
+    let equal = left == right;
+    let empty_array_left = [0]NoEquality{};
+    let empty_array_right = [0]NoEquality{};
+    let array_equal = empty_array_left == empty_array_right;
 }
 
 // RUN: test

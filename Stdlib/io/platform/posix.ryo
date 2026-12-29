@@ -86,13 +86,13 @@ compile_if sys.target.os == "linux" {
         return isize(count);
     }
     func close(handle: ffi.c_int, error_code: *ffi.c_int) i32 {
-        result := libc_close(handle);
+        let result = libc_close(handle);
         if result != 0 { *error_code = ffi.c_int(last_error()); }
         return result;
     }
     func flush(handle: ffi.c_int, error_code: *ffi.c_int) i32 {
         if handle < first_file_descriptor { return success; }
-        result := libc_fsync(handle);
+        let result = libc_fsync(handle);
         if result != 0 { *error_code = ffi.c_int(last_error()); }
         return result;
     }
@@ -166,13 +166,13 @@ compile_if sys.target.os == "linux" {
         return isize(count);
     }
     func close(handle: ffi.c_int, error_code: *ffi.c_int) i32 {
-        result := libc_close(handle);
+        let result = libc_close(handle);
         if result != 0 { *error_code = ffi.c_int(last_error()); }
         return result;
     }
     func flush(handle: ffi.c_int, error_code: *ffi.c_int) i32 {
         if handle < first_file_descriptor { return success; }
-        result := libc_fsync(handle);
+        let result = libc_fsync(handle);
         if result != 0 { *error_code = ffi.c_int(last_error()); }
         return result;
     }

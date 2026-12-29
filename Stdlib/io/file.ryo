@@ -27,10 +27,10 @@ func File.open(path: []const u8, mode: FileMode) Self uses {Failure[IoError]} {
         readable = true;
         writable = true;
     }
-    allocator := mem.HeapAlloc{};
+    let allocator = mem.HeapAlloc{};
     cs := CString.from_slice(path) |> allocator catch Failure.raise(err) => Failure.raise(IoError.AllocationFailed);
     var error_code: ffi.c_int = 0;
-    handle := open_handle(cs.as_ptr(), mode, &error_code);
+    let handle = open_handle(cs.as_ptr(), mode, &error_code);
     cs.drop() |> allocator;
     if !handle.is_open() {
         Failure.raise(IoError.OsError(i32(error_code)));

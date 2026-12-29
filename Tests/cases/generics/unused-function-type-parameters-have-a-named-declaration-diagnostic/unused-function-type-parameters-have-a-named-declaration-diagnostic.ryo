@@ -3,8 +3,8 @@ func foo[T, E, D](a: T, b: E) E {
     return a + b;
 }
 test "unused function type parameters have a named declaration diagnostic" {
-    a := i32(1);
-    b := i32(2);
+    let a = i32(1);
+    let b = i32(2);
     foo(a, b);
 }
 

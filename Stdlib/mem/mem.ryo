@@ -28,12 +28,12 @@ func alloc[T](count: usize) []T uses {Alloc, Failure[AllocationError]} {
     if count == 0 {
         return nil;
     }
-    element_size := sizeof(T);
+    let element_size = sizeof(T);
     if element_size == 0 {
         return []T(nil, count);
     }
-    byte_count := checked_mul(element_size, count);
-    var pointer: *T = align_cast(Alloc.alloc(byte_count, alignof(T)));
+    let byte_count = checked_mul(element_size, count);
+    let pointer: *T = align_cast(Alloc.alloc(byte_count, alignof(T)));
     return []T(pointer, count);
 }
 
@@ -69,7 +69,7 @@ func copy[T](destination: []T, source: []const T) usize {
     if count == 0 || sizeof(T) == 0 {
         return count;
     }
-    byte_count := count * sizeof(T);
+    let byte_count = count * sizeof(T);
     memmove(ptr_cast[*ffi.c_void](destination.ptr), ptr_cast[*const ffi.c_void](source.ptr),
         ffi.c_size_t(byte_count));
     return count;
@@ -90,7 +90,7 @@ func copy_nonoverlap[T](destination: []T, source: []const T) usize {
     if count == 0 || sizeof(T) == 0 {
         return count;
     }
-    byte_count := count * sizeof(T);
+    let byte_count = count * sizeof(T);
     memcpy(ptr_cast[*ffi.c_void](destination.ptr), ptr_cast[*const ffi.c_void](source.ptr),
         ffi.c_size_t(byte_count));
     return count;

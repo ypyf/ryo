@@ -8,7 +8,7 @@ type Line aligns(64) struct { value: u8, }
 
 test "heap allocations preserve element alignment and stride" {
     {
-        lines := mem.alloc[Line](3);
+        let lines = mem.alloc[Line](3);
         defer mem.free(lines);
         testing.expect_eq(0, usize(lines.ptr) % alignof(Line));
         testing.expect_eq(usize(lines.ptr) + sizeof(Line), usize(&lines[1]));
@@ -19,14 +19,14 @@ test "heap allocations preserve element alignment and stride" {
 
 test "allocation returns usable slices" {
     {
-        items := mem.alloc[i32](2);
+        let items = mem.alloc[i32](2);
         defer mem.free(items);
         items[0] = 11;
         items[1] = 31;
         testing.expect_eq(2, items.len);
         testing.expect_eq(42, items[0] + items[1]);
 
-        wide := mem.alloc[u8](256);
+        let wide = mem.alloc[u8](256);
         defer mem.free(wide);
         wide[200] = 42;
         testing.expect_eq(u8(42), wide[200]);
@@ -35,11 +35,11 @@ test "allocation returns usable slices" {
 
 test "empty and zero-sized allocations preserve logical length" {
     {
-        empty := mem.alloc[u32](0);
+        let empty = mem.alloc[u32](0);
         testing.expect_eq(0, empty.len);
         mem.free(empty);
 
-        markers := mem.alloc[Marker](3);
+        let markers = mem.alloc[Marker](3);
         testing.expect_eq(3, markers.len);
         mem.free(markers);
     } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
@@ -47,7 +47,7 @@ test "empty and zero-sized allocations preserve logical length" {
 
 test "zero_bytes clears the requested slice" {
     {
-        bytes := mem.alloc[u8](4);
+        let bytes = mem.alloc[u8](4);
         defer mem.free(bytes);
         bytes[0] = 1;
         bytes[1] = 2;
@@ -64,7 +64,7 @@ test "zero_bytes clears the requested slice" {
 
 test "allocation raises Overflow when the byte count exceeds usize" {
     {
-        _ := mem.alloc[u64](limits.max(usize));
+        let _ = mem.alloc[u64](limits.max(usize));
         testing.expect(false);
     } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(err) => {
         if err case mem.AllocationError.Overflow {} else { testing.expect(false); }
@@ -75,7 +75,7 @@ func repeated_allocations(count: usize) u64 uses {mem.Alloc, Failure[mem.Allocat
     var iteration: usize = 0;
     var checksum: u64 = 0;
     while iteration < count {
-        bytes := mem.alloc[u8](10);
+        let bytes = mem.alloc[u8](10);
         bytes[0] = u8(iteration);
         checksum += u64(bytes[0]);
         mem.free(bytes);
@@ -85,14 +85,14 @@ func repeated_allocations(count: usize) u64 uses {mem.Alloc, Failure[mem.Allocat
 }
 
 test "repeated allocation and release does not accumulate continuation stack" {
-    checksum := repeated_allocations(10000) |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => 0;
+    let checksum = repeated_allocations(10000) |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => 0;
     testing.expect_eq(1273080, checksum);
 }
 
 
 func try_buffer(count: usize) bool {
     return {
-        buffer := mem.alloc[u64](count);
+        let buffer = mem.alloc[u64](count);
         mem.free(buffer);
         true;
     } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => false;

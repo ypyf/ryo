@@ -325,7 +325,7 @@ writable. The operating system may still retain data in lower layers.
 ```ryo
 import "std/io";
 
-count := io.Writer.write("ready\n") |> io.Stdout{};
+let count = io.Writer.write("ready\n") |> io.Stdout{};
 io.Writer.write("warning\n") |> io.Stderr{};
 ```
 
@@ -428,7 +428,7 @@ import "std/io";
 var storage: [64]u8;
 var out = io.FixedBuffer.new(storage[..]);
 type FormatStatus enum { Complete, Failed, }
-status := {
+let status = {
     fmt.format("name={}, age={}", "Alice", i32(20));
     FormatStatus.Complete;
 } |> &out catch {
@@ -764,10 +764,10 @@ import "std/time";
 import "std/random";
 
 func main() {
-    timestamp := time.WallClock.now() with time.SystemClock{};
-    seed := u64(timestamp.as_unix_nanos());
+    let timestamp = time.WallClock.now() |> time.SystemClock{};
+    let seed = u64(timestamp.as_unix_nanos());
     rng := random.SplitMix64.new(seed);
-print(random.Random.next_u64() |> rng);
+    print(random.Random.next_u64() |> rng);
 }
 ```
 

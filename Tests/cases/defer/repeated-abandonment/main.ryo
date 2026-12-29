@@ -8,7 +8,7 @@ instance Ask for Provider {
     control value(self: Provider, which: i64) {
         if which == 1 {
             defer print(4);
-            result := resume(1);
+            let result = resume(1);
             print(3);
             return result + 10;
         }
@@ -16,9 +16,9 @@ instance Ask for Provider {
     }
 }
 func main() {
-    result := {
+    let result = {
         defer print(2);
-        first := Ask.value(1);
+        let first = Ask.value(1);
         defer print(1);
         Ask.value(2);
     } |> Provider{};

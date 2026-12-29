@@ -15,7 +15,7 @@ func HashSet.contains(self: Self, key: K) bool { return self.entries.contains_ke
 
 func HashSet.insert(self: *Self, key: K) bool
     uses {mem.Alloc, Failure[mem.AllocationError]} {
-    previous := self.entries.insert(key, ());
+    let previous = self.entries.insert(key, ());
     switch previous {
     case Some(_): return false;
     case None: return true;
@@ -23,7 +23,7 @@ func HashSet.insert(self: *Self, key: K) bool
 }
 
 func HashSet.remove(self: *Self, key: K) bool {
-    previous := self.entries.remove(key);
+    let previous = self.entries.remove(key);
     switch previous {
     case Some(_): return true;
     case None: return false;

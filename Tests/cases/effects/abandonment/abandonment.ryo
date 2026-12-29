@@ -26,7 +26,7 @@ func recover_text() TextOutcome uses {Halt} {
 }
 
 test "effect handler returns an aggregate containing a byte slice" {
-    result := recover_text() |> TextRecovery{};
+    let result = recover_text() |> TextRecovery{};
     testing.expect_eq(9, result.code);
     expect_bytes("failed", result.message);
 }

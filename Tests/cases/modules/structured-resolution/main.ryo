@@ -13,13 +13,13 @@ func accept(value: d.Choice[i32]) i32 {
 type Local struct { answer: i32 }
 
 test "qualified declarations retain identity across lookup forms" {
-    var box: d.Box[i32] = ImportedBox[i32]{value: answer};
-    var second: ImportedBox[i32] = other.Box[i32]{value: box.value};
+    let box: d.Box[i32] = ImportedBox[i32]{value: answer};
+    let second: ImportedBox[i32] = other.Box[i32]{value: box.value};
     testing.expect_eq(42, second.value);
     testing.expect_eq(9, d.values[1]);
     d.values[0] = 11;
     testing.expect_eq(11, other.values[0]);
-    callback := identity(d.next);
+    let callback = identity(d.next);
     testing.expect_eq(43, callback(d.answer));
     testing.expect_eq(42, accept(identity(d.Choice.Some(box.value))));
     testing.expect_eq(0, accept(identity(d.Choice.None)));
@@ -44,7 +44,7 @@ test "qualified declarations retain identity across lookup forms" {
     }
     testing.expect_eq(42, accept(ImportedChoice.Some(box.value)));
     {
-        d := Local{answer: 17};
+        let d = Local{answer: 17};
         testing.expect_eq(17, d.answer);
     }
     testing.expect_eq(42, d.answer);

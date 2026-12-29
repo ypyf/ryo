@@ -19,11 +19,11 @@ instance iter.Yield[u32] for Product {
 }
 
 test "closure receives values forwarded through multiple instances" {
-    values := [_]u32{2, 3, 4};
+    let values = [_]u32{2, 3, 4};
     var sum = Sum{total: 0};
     var product = Product{total: 1};
     var seen: u32 = 0;
-    seen_ptr := &seen;
+    let seen_ptr = &seen;
     values.iterate() |> sum |> product |> (v) -> { *seen_ptr = *seen_ptr * 10 + v; };
     testing.expect_eq(9, sum.total);
     testing.expect_eq(24, product.total);
@@ -40,7 +40,7 @@ func read[T]() T uses {Read[T]} { return Read[T].get(); }
 func answer() i32 { return 42; }
 
 test "generic forwarding supports saved closures and named functions" {
-    saved := (): i32 -> 41;
+    let saved = (): i32 -> 41;
     testing.expect_eq(41, read[i32]() |> Forward[i32]{} |> saved);
     testing.expect_eq(42, read[i32]() |> Forward[i32]{} |> answer);
     testing.expect_eq(43, read[i32]() |> Forward[i32]{} |> () -> 43);
@@ -61,7 +61,7 @@ test "control requirements match an outer closure" {
 type Nested struct {}
 instance Ask for Nested {
     control get(self: Self) {
-        value := read[i32]() |> Forward[i32]{} |> () -> 41;
+        let value = read[i32]() |> Forward[i32]{} |> () -> 41;
         return resume(value + 1);
     }
 }

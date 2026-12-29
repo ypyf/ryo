@@ -20,7 +20,7 @@ func work() i64 uses {Stop, OuterStop} {
     return 9;
 }
 func main() {
-    value := {
+    let value = {
         defer print(3);
         work() |> Provider{};
     } |> Outer{};

@@ -1,5 +1,5 @@
 const next(N: usize): usize = N + 1;
-test { value := next[3]; }
+test { let value = next[3]; }
 
 // RUN: test --emit=llvm-ir
 // EXIT: 1

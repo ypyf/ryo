@@ -21,7 +21,7 @@ func with_prefix[U, T: Display](head: U, args: ...T) i32 { return total(...args)
 func relay[U: Display](value: U) i32 { return total(value, true); }
 
 test "interface packs check each element" {
-    var n: i32 = 3;
+    let n: i32 = 3;
     testing.expect_eq(13, total(n, true));
     testing.expect_eq(3, total(false, n));
     testing.expect_eq(0, total());

@@ -37,9 +37,9 @@ func inspect(left: i32, right: i32) i32 {
 }
 
 test "integer literals share decimal hexadecimal and binary values" {
-    var decimal = 10;
-    var hexadecimal = 0xff;
-    var binary = 0b1010;
+    let decimal = 10;
+    let hexadecimal = 0xff;
+    let binary = 0b1010;
     testing.expect_eq(10, decimal);
     testing.expect_eq(255, hexadecimal);
     testing.expect_eq(10, binary);
@@ -57,7 +57,7 @@ test "line breaks in declarations" {
 
 test "trailing argument commas" {
     testing.expect_eq(3, add(1, 2,));
-    actual := compute() |> Answer{number: 41};
+    let actual = compute() |> Answer{number: 41};
     testing.expect_eq(42, actual);
 }
 
@@ -68,22 +68,22 @@ test "conditions and structure literals" {
 
 test "explicit construction and nil" {
     value := i32(7);
-    items := []i32(&value, usize(1));
+    let items = []i32(&value, usize(1));
     testing.expect_eq(7, items[0]);
-    var pointer: *i32 = nil;
+    let pointer: *i32 = nil;
     testing.expect(pointer == nil);
 }
 
 test "slice types and indexing after generic calls" {
     value := 42;
     values := []i32(&value, 1);
-    rows := [][]i32(&values, 1);
+    let rows = [][]i32(&values, 1);
     testing.expect_eq(42, first[[]i32](rows)[0]);
     testing.expect_eq(42, read(&values));
 }
 
 test "a block statement needs no terminator" {
-    if true {} value := 1;
+    if true {} let value = 1;
     testing.expect_eq(1, value);
 }
 
@@ -92,8 +92,8 @@ test { testing.expect(!false); }
 
 test "operator precedence and associativity apply to values and constant expressions" {
     var a: i32 = 20;
-    var b: i32 = 6;
-    var c: i32 = 2;
+    let b: i32 = 6;
+    let c: i32 = 2;
     testing.expect_eq(32, a + b * c);
     testing.expect_eq(12, a - b - c);
     testing.expect_eq(4, 24 / 3 / 2);

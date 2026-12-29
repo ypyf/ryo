@@ -77,20 +77,20 @@ func Dir.next(self: *Self) Option[DirEntry]
     if self.closed { return None; }
     while true {
         var error_code: ffi.c_int = 0;
-        record := platform.next(self.handle, self.entry, &self.first, &error_code);
+        let record = platform.next(self.handle, self.entry, &self.first, &error_code);
         if record.name == nil {
             if error_code != 0 { Failure.raise(FsError.OsError(i32(error_code))); }
             return None;
         }
-        pointer := record.name;
-        bytes := []const u8(ptr_cast[*const u8](pointer), limits.max(usize));
+        let pointer = record.name;
+        let bytes = []const u8(ptr_cast[*const u8](pointer), limits.max(usize));
         var length: usize = 0;
         while bytes[length] != 0 { length += 1; }
         if length == dot_name_length && bytes[0] == u8('.') { continue; }
         if length == dot_dot_name_length && bytes[0] == u8('.') && bytes[1] == u8('.') {
             continue;
         }
-        name := string.String.from_slice(bytes[..length])
+        let name = string.String.from_slice(bytes[..length])
             catch Failure.raise(_) => Failure.raise(FsError.AllocationFailed);
         return Some(DirEntry{name: name, kind: record.kind});
     }
@@ -113,7 +113,7 @@ func kind(path: []const u8) PathKind uses {mem.Alloc, Failure[FsError]} {
         catch Failure.raise(_) => Failure.raise(FsError.AllocationFailed);
     defer cs.drop();
     var error_code: ffi.c_int = 0;
-    result := platform.kind(cs.as_ptr(), &error_code);
+    let result = platform.kind(cs.as_ptr(), &error_code);
     if error_code != 0 {
         Failure.raise(FsError.OsError(i32(error_code)));
     }

@@ -1,5 +1,5 @@
 
-test "nil without a pointer or slice type context is rejected" { value := nil ;}
+test "nil without a pointer or slice type context is rejected" { let value = nil ;}
 
 // RUN: test
 // EXIT: 1

@@ -30,7 +30,7 @@ func state() i64 uses {StateEffect} {
 }
 test "state lifetime" {
     var value: i64 = 10;
-    provider := State{value:&value};
+    let provider = State{value:&value};
     testing.expect_eq(11, state() |> provider);
     testing.expect_eq(11, value);
 }
@@ -62,7 +62,7 @@ func nested() i64 uses {PairEffect} {
     return (PairEffect.first() |> Inner{}) + PairEffect.second();
 }
 test "dispatch masks the whole selected effect and restores the outer environment" {
-    actual := nested() |> Outer{};
+    let actual = nested() |> Outer{};
     testing.expect_eq(41, actual);
 }
 
@@ -142,7 +142,7 @@ type MixedProvider struct {number: i64}
 instance Mixed for MixedProvider {
     func plain(self: Self) i64 { return self.number; }
     control controlled(self: Self) {
-        copy := Self{number:self.number+1};
+        let copy = Self{number:self.number+1};
         return resume(plain(copy));
     }
 }
@@ -151,7 +151,7 @@ test "mixed implementations and Self use one owner scope" {
 }
 
 func abandon_inner() i64 uses {PairEffect} {
-    value := PairEffect.first() |> Inner{};
+    let value = PairEffect.first() |> Inner{};
     return value + 1000;
 }
 type AbortPair struct {}
@@ -166,7 +166,7 @@ test "outward abandonment bypasses ordinary function auto resumption" {
 type NestedBox[T] struct {value: T}
 instance Read[T] for NestedBox[T] {
     control read(self: Self) {
-        value := Read[T].read() |> ControlledBox{value:self.value};
+        let value = Read[T].read() |> ControlledBox{value:self.value};
         return resume(value);
     }
 }
@@ -181,7 +181,7 @@ instance Abort for Aborter { control stop(self: Aborter) { return 7; } }
 type Pending struct {after: *i64}
 instance Ask for Pending {
     control value(self: Pending) {
-        result := resume(1);
+        let result = resume(1);
         *self.after = 99;
         return result;
     }
@@ -206,7 +206,7 @@ instance Constrained for WeakProvider {
     func identity[T: Base](self: WeakProvider, value: T) T { return value; }
 }
 test "implementation constraints may be weaker than the operation contract" {
-    value := Constrained.identity(Mark{}) |> WeakProvider{};
+    let value = Constrained.identity(Mark{}) |> WeakProvider{};
     testing.expect(value == Mark{});
 }
 

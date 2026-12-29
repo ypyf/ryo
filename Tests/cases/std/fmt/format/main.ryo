@@ -175,7 +175,7 @@ func expect_decimal(value: u64) {
     var storage: [20]u8;
     var out = io.FixedBuffer.new(storage[..]);
     fmt.format("{}", value) |> &out catch Failure[io.IoError].raise(_) => testing.expect(false);
-    actual := out.written();
+    let actual = out.written();
     testing.expect(actual.len == 20 - start);
     var index: usize = 0;
     while index < actual.len {
@@ -209,7 +209,7 @@ test "String writer supports nested Display and reserved output reuse" {
         text.reserve(64);
         fmt.format("prefix:{}:{}:{}", Pair{left: -2, right: 7}, u64(10001), true) |> &text catch Failure[string.StringError].raise(_) => testing.expect(false);
         testing.expect_eq("prefix:(-2, 7):10001:true", text.as_bytes());
-        pointer := text.as_bytes().ptr;
+        let pointer = text.as_bytes().ptr;
         text.clear();
         fmt.format("{}:{}", u64(0), limits.min(i64)) |> &text catch Failure[string.StringError].raise(_) => testing.expect(false);
         testing.expect_eq("0:-9223372036854775808", text.as_bytes());

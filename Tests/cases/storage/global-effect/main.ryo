@@ -1,6 +1,6 @@
 type Input effect { read() i32; }
 func read() i32 { return Input.read(); }
-var value = read();
+let value = read();
 test {}
 // RUN: test
 // EXIT: 1

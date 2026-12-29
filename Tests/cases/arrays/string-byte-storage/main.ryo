@@ -11,18 +11,18 @@ test "string array storage preserves decoded bytes" {
     testing.expect_eq(10, bytes[2]);
     bytes[0] = 66;
     testing.expect_eq(66, bytes[0]);
-    var fixed: [5]u8 = "Hello";
+    let fixed: [5]u8 = "Hello";
     testing.expect_eq(72, fixed[0]);
     testing.expect_eq(111, fixed[4]);
     const fixed_const: [5]u8 = "Hello";
     testing.expect_eq(72, fixed_const[0]);
-    var empty = "";
+    let empty = "";
     testing.expect_eq(0, empty.len);
 }
 
 test "untyped strings use slice contexts within expressions" {
     testing.expect_eq(72, first("Hello"));
-    text := Text{bytes: "Hello"};
+    let text = Text{bytes: "Hello"};
     testing.expect_eq(111, text.bytes[4]);
 }
 
@@ -32,14 +32,14 @@ func array_size[N: usize, T](value: [N]T) usize { return N; }
 
 test "string defaults and conversions preserve generic inference evidence" {
     const text = "A\0\xff";
-    copy := identity(text);
+    let copy = identity(text);
     testing.expect_eq(3, array_size(copy));
     testing.expect_eq(65, slice_first(text));
     testing.expect_eq(255, slice_first("\xff"));
     testing.expect_eq(3, array_size(text));
-    var pair: ([]const u8, [3]u8) = (text, text);
+    let pair: ([]const u8, [3]u8) = (text, text);
     testing.expect_eq(255, pair[0][2]);
     testing.expect_eq(0, pair[1][1]);
-    var nested: [1][]const u8 = [1][]const u8{text};
+    let nested: [1][]const u8 = [1][]const u8{text};
     testing.expect_eq(255, nested[0][2]);
 }

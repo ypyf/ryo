@@ -4,12 +4,12 @@ func less_than_three(current: *Cell) bool { return current.value < 3; }
 test "loop temporaries have independent initialization on each iteration" {
     var i: i64 = 0;
     while less_than_three(&Cell{value: i}) {
-        p := &Cell{value: 10};
-        copy := p;
+        let p = &Cell{value: 10};
+        let copy = p;
         testing.expect_eq(10, copy.value);
         p.value += 1;
         testing.expect_eq(11, copy.value);
-        q := &Cell{value: 10};
+        let q = &Cell{value: 10};
         testing.expect(p != q);
         i += 1;
         if i == 1 { continue; }

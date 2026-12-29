@@ -1,6 +1,6 @@
 import "std/limits";
 
-test { var x: u8 = 1; print(usize(&x - limits.max(usize))); }
+test { let x: u8 = 1; print(usize(&x - limits.max(usize))); }
 
 // RUN: test --check-unsafe --opt-level=0
 // EXIT: failure

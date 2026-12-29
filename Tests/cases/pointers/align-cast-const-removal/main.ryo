@@ -1,6 +1,6 @@
 func main() {
-    var raw: *const u8 = nil;
-    var converted: *u64 = align_cast(raw);
+    let raw: *const u8 = nil;
+    let converted: *u64 = align_cast(raw);
 }
 
 // RUN: compile

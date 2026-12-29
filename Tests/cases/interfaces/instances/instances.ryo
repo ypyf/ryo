@@ -41,7 +41,7 @@ test "generic instance target binds type integer and boolean parameters" {
 }
 
 test "explicit owners and generic bounds select their own implementations" {
-    var value = Item{};
+    let value = Item{};
     testing.expect_eq(0, Item.code(value));
     testing.expect_eq(1, First(Item).code(value));
     testing.expect_eq(2, Second(Item).code(value));
@@ -63,7 +63,7 @@ type HasFirst[T: First] struct { value: T }
 instance Marker for HasFirst[T] {}
 
 test "instance methods inherit target constraints and constant bounds" {
-    var value = Wrapped[Item]{value: Item{}};
+    let value = Wrapped[Item]{value: Item{}};
     testing.expect_eq(1, first(value));
     testing.expect_eq(3, first(Flagged[i32, 3, true]{value: 0}));
     testing.expect_eq(0, first(Flagged[i32, 7, false]{value: 0}));
@@ -76,7 +76,7 @@ instance Tagged[bool, i32] for Item {}
 type Witness[T] struct {}
 func infer_tag[O, T: Tagged[i32, O]](value: T) Witness[O] { return Witness[O]{}; }
 test "known interface arguments select the unique inference candidate" {
-    var witness: Witness[bool] = infer_tag(Item{});
+    let witness: Witness[bool] = infer_tag(Item{});
     testing.expect_eq(Witness[bool]{}, witness);
 }
 
@@ -107,9 +107,9 @@ instance PointerCopyable for CopyBox { func pointer(value: *Self) *Self { return
 func require_copy[T: Copyable](value: T) T { return value; }
 
 test "interface Self results preserve value and pointer identity" {
-    box := CopyBox{value: 42};
+    let box = CopyBox{value: 42};
     copied := Copyable(CopyBox).copy(require_copy(box));
-    pointer := PointerCopyable(CopyBox).pointer(&copied);
+    let pointer = PointerCopyable(CopyBox).pointer(&copied);
     testing.expect_eq(42, pointer.value);
     testing.expect(pointer == &copied);
 }

@@ -1,7 +1,7 @@
 import "contract";
 
 func main() {
-    value := contract.item();
+    let value = contract.item();
     value.inspect();
 }
 

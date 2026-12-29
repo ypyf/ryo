@@ -118,7 +118,7 @@ private func close_descriptor(handle: ffi.c_int) {
 
 private func normalize_descriptor(handle: *ffi.c_int, error_code: *i32) bool {
     if *handle < minimum_child_descriptor {
-        duplicate := libc_fcntl(*handle, descriptor_duplicate_close_on_exec,
+        let duplicate = libc_fcntl(*handle, descriptor_duplicate_close_on_exec,
             minimum_child_descriptor);
         if duplicate < 0 {
             *error_code = last_error();
@@ -233,7 +233,7 @@ if !create_pipe(&error_read, &error_write, &error_code) {
     }
 }
 
-child := libc_fork();
+let child = libc_fork();
 if child < 0 {
     return return_spawn_error(last_error(), error_read, error_write, child_stdin,
         child_stdout, child_stderr, parent_stdin, parent_stdout, parent_stderr);
@@ -294,7 +294,7 @@ if working_directory != nil && libc_chdir(working_directory) != 0 {
     spawn_error(error_write, ffi.c_int(last_error()));
 }
 var index: usize = 0;
-environment_values := []const *const ffi.c_char(
+let environment_values = []const *const ffi.c_char(
     ptr_cast[*const *const ffi.c_char](environment), environment_count);
 while index < environment_count {
     if libc_putenv(ptr_cast[*ffi.c_char](environment_values[index])) != 0 {
@@ -310,9 +310,9 @@ close_descriptor(error_write);
 var child_error_code: ffi.c_int = 0;
 var received: usize = 0;
 var read_error_code: i32 = 0;
-child_error_bytes := []u8(ptr_cast[*u8](&child_error_code), sizeof(ffi.c_int));
+let child_error_bytes = []u8(ptr_cast[*u8](&child_error_code), sizeof(ffi.c_int));
 while received < child_error_bytes.len {
-    count := libc_read(error_read, ptr_cast[*ffi.c_void](&child_error_bytes[received]),
+    let count = libc_read(error_read, ptr_cast[*ffi.c_void](&child_error_bytes[received]),
         ffi.c_size_t(child_error_bytes.len - received));
     if count > 0 {
         received += usize(count);
@@ -355,7 +355,7 @@ return types.SpawnResult{
 }
 
 private func decode_wait_status(status: ffi.c_int) types.WaitResult {
-    signal := status & wait_signal_mask;
+    let signal = status & wait_signal_mask;
     if signal == 0 {
         return types.WaitResult{
             exited: true, kind: types.CompletionKind.Exited,
@@ -415,7 +415,7 @@ func kill(process: usize) i32 {
 }
 
 private func reap_detached_process(argument: *ffi.c_void) *ffi.c_void {
-    process := *ptr_cast[*ffi.c_int](argument);
+    let process = *ptr_cast[*ffi.c_int](argument);
     libc_free(argument);
     var status: ffi.c_int = 0;
     var result = libc_waitpid(process, &status, wait_blocking);
@@ -431,11 +431,11 @@ export "C" func ryo_std_process_reap_detached(argument: *ffi.c_void) *ffi.c_void
 
 func detach(process: usize) i32 {
     if process == 0 { return invalid_argument_error; }
-    argument := libc_malloc(ffi.c_size_t(sizeof(ffi.c_int)));
+    let argument = libc_malloc(ffi.c_size_t(sizeof(ffi.c_int)));
     if argument == nil { return i32(ErrorCode.OutOfMemory); }
     *ptr_cast[*ffi.c_int](argument) = ffi.c_int(process);
     var thread: ThreadHandle;
-    result := libc_pthread_create(&thread, nil, ryo_std_process_reap_detached, argument);
+    let result = libc_pthread_create(&thread, nil, ryo_std_process_reap_detached, argument);
     if result != 0 {
         libc_free(argument);
         return result;
@@ -506,7 +506,7 @@ if result < 0 {
         stdout_eof: false, stderr_eof: false, error_code: last_error(),
     };
 }
-ready_mask := poll_input | poll_hangup | poll_error;
+let ready_mask = poll_input | poll_hangup | poll_error;
 return types.PipePollResult{
     stdout_ready: stdout != 0 && (descriptors[0].revents & ready_mask) != 0,
     stderr_ready: stderr != 0 && (descriptors[1].revents & ready_mask) != 0,

@@ -19,7 +19,7 @@ type Fallback struct {
 
 instance Writer for Sink {
     func write(self: *Self, amount: u32) uses {BufferFull} {
-        available := self.capacity - self.written;
+        let available = self.capacity - self.written;
         if amount > available {
             BufferFull.overflow(amount, available);
         }
@@ -41,12 +41,12 @@ func render() u32 uses {Writer, BufferFull} {
 
 test "ordinary writes resume and errors abandon the normal continuation" {
     var large = Sink{capacity: 10, written: 0};
-    var success: u32 = render() |> &large |> Fallback{value: 99};
+    let success: u32 = render() |> &large |> Fallback{value: 99};
     testing.expect_eq(12, success);
     testing.expect_eq(9, large.written);
 
     var small = Sink{capacity: 4, written: 0};
-    var recovered: u32 = render() |> &small |> Fallback{value: 7};
+    let recovered: u32 = render() |> &small |> Fallback{value: 7};
     testing.expect_eq(7, recovered);
     testing.expect_eq(4, small.written);
 }
@@ -58,7 +58,7 @@ func forwarded() u32 uses {Writer, BufferFull} {
 
 test "uses propagate across calls and the nearest provider recovers" {
     var small = Sink{capacity: 4, written: 0};
-    var recovered: u32 = forwarded() |> &small |> Fallback{value: 8};
+    let recovered: u32 = forwarded() |> &small |> Fallback{value: 8};
     testing.expect_eq(8, recovered);
     testing.expect_eq(4, small.written);
 }

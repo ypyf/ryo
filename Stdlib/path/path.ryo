@@ -34,7 +34,7 @@ func Path.join(self: Self, right: Self) Self
 
 func Path.basename(self: Self) Self
     uses {mem.Alloc, Failure[string.StringError]} {
-    bytes := self.as_bytes();
+    let bytes = self.as_bytes();
     if bytes.len == 0 { return Self{value: string.String.from_slice("")}; }
     var end = bytes.len;
     while end > 0 && is_separator(bytes[end - 1]) { end -= 1; }
@@ -46,7 +46,7 @@ func Path.basename(self: Self) Self
 
 func Path.dirname(self: Self) Self
     uses {mem.Alloc, Failure[string.StringError]} {
-    bytes := self.as_bytes();
+    let bytes = self.as_bytes();
     if bytes.len == 0 { return Self{value: string.String.from_slice(".")}; }
     var end = bytes.len;
     while end > 1 && is_separator(bytes[end - 1]) { end -= 1; }
@@ -61,7 +61,7 @@ func Path.extension(self: Self) Self
     uses {mem.Alloc, Failure[string.StringError]} {
     name := self.basename();
     defer name.drop();
-    bytes := name.as_bytes();
+    let bytes = name.as_bytes();
     var index = bytes.len;
     while index > 0 {
         index -= 1;

@@ -1,6 +1,6 @@
 
 func identity[T](value: T) T { return value ;}
-test "explicit generic function arguments must name valid types" { value := identity[Missing](1) ;}
+test "explicit generic function arguments must name valid types" { let value = identity[Missing](1) ;}
 
 // RUN: test
 // EXIT: 1

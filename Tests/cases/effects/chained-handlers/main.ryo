@@ -7,6 +7,6 @@ instance Ask for Answer {
 }
 
 test "the innermost binding handles the operation" {
-    value := Ask.get() |> Answer{value: 1} |> Answer{value: 2};
+    let value = Ask.get() |> Answer{value: 1} |> Answer{value: 2};
     testing.expect(value == 1);
 }

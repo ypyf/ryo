@@ -4,7 +4,7 @@ func main() {
     invalid();
 }
 func invalid() i64 {
-    _ := fail() catch _ => { return true; };
+    let _ = fail() catch _ => { return true; };
     return 0;
 }
 // RUN: build

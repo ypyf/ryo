@@ -7,13 +7,13 @@ instance Ask for Outer {
 }
 instance Ask for Inner {
     control value(self: Inner) uses {Ask} {
-    supplied := Ask.value();
+    let supplied = Ask.value();
     return resume(supplied + 2);
     }
 }
 func read() i64 uses {Ask} { return Ask.value() ;}
 test "an effect performed by its handler reaches the outer handler" {
-    result := {
+    let result = {
         read() |> Inner{};
     } |> Outer{};
     testing.expect_eq(42, result);

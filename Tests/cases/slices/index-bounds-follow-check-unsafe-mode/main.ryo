@@ -8,9 +8,9 @@ func array_at(items: *[2]i32, index: usize) i32 {
 
 test "index bounds use checked or assumed lowering by mode" {
     values := [2]i32{10, 20};
-    var empty: []i32 = nil;
-    slice_result := slice_at(empty, 0);
-    array_result := array_at(&values, 0);
+    let empty: []i32 = nil;
+    let slice_result = slice_at(empty, 0);
+    let array_result = array_at(&values, 0);
 }
 
 // RUN: test --emit=llvm-ir --opt-level=0

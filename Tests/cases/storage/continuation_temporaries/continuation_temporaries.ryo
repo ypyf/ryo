@@ -9,8 +9,8 @@ instance Tick for Clock {
 func exercise() uses {Tick, effects.Failure[()]} {
     var i: i64 = 0;
     while i < 3 {
-        p := &Cell{value: i};
-        copy := p;
+        let p = &Cell{value: i};
+        let copy = p;
         Tick.step();
         testing.expect_eq(i, copy.value);
         p.value += 10;

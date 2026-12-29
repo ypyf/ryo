@@ -11,11 +11,11 @@ export "C" func scalar(fail: bool) i32 {
     return number(fail) catch Fault.bad(code) => code;
 }
 export "C" func small(fail: bool) Small {
-    value := number(fail) catch Fault.bad(code) => code;
+    let value = number(fail) catch Fault.bad(code) => code;
     return Small{x: value, y: value + 1};
 }
 export "C" func large(fail: bool) Large {
-    value := number(fail) catch Fault.bad(code) => code;
+    let value = number(fail) catch Fault.bad(code) => code;
     return Large{values: [8]i64{i64(value), 2, 3, 4, 5, 6, 7, 8}};
 }
 export "C" func unit(fail: bool, value: *i32) {

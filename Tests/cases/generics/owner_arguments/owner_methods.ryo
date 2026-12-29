@@ -1,5 +1,5 @@
 func Marker.identity(value: T) T {
-    var copied: T = value;
+    let copied: T = value;
     return copied;
 }
 func Choice.tag(self: Choice[T]) i64 { return 3; }

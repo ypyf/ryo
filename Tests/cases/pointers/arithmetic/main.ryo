@@ -26,7 +26,7 @@ test "offsets preserve pointer type and allow a round trip through one past" {
     *(p - 1) = 42;
     testing.expect_eq(42, *from_slice(a[..]));
     testing.expect(offset(p, i16(-1)) == &a[1]);
-    var none: *void = nil;
+    let none: *void = nil;
     testing.expect_eq(0, usize(none));
 }
 

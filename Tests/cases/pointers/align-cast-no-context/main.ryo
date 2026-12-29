@@ -1,5 +1,5 @@
 func main() {
-    var raw: *u8 = nil;
+    let raw: *u8 = nil;
     align_cast(raw);
 }
 

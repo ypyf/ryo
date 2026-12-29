@@ -50,8 +50,8 @@ rule applies to slices: reading a `[]T` field from a read-only structure still
 allows writing through that slice. Other writable aliases may change the
 storage observed through a read-only view.
 
-`&x` always addresses the location `x`. For an addressable local
-`items: []const T`, `&items` has type `*[]const T` and points to the descriptor;
+`&x` always addresses the location `x`. For a mutable local
+`var items: []const T`, `&items` has type `*[]const T` and points to the descriptor;
 `items.ptr` has type `*const T` and points to the elements. Reassigning `items`
 replaces the descriptor under ordinary variable rules.
 
@@ -64,14 +64,14 @@ constants still use their compile-time values.
 
 ```ryo
 var value: i32 = 1;
-var view: *const i32 = &value;
+let view: *const i32 = &value;
 value = 2;                       // *view now reads 2
 var copy = *view;
 copy = 3;                        // value is unchanged
 // *view = 4;                    // rejected: read-only location
 
 var values: [2]i32 = [2]i32{10, 20};
-var items: []const i32 = &values;
+let items: []const i32 = &values;
 values[0] = 30;                  // items[0] now reads 30
 // items[0] = 40;                // rejected: read-only element
 ```
@@ -128,9 +128,9 @@ variable's scope does not end an independently owned referent's lifetime.
 type Cell struct { value: i32 }
 
 func local() i32 {
-    a := &Cell{value: 10}; // bound temporary; current block lifetime
-    b := a;              // same object and lifetime
-    { c := b; c.value += 1; } // leaving c's scope does not destroy the object
+    let a = &Cell{value: 10}; // bound temporary; current block lifetime
+    let b = a;                // same object and lifetime
+    { let c = b; c.value += 1; } // leaving c's scope does not destroy the object
     return b.value;
 }
 
@@ -176,7 +176,7 @@ other operand supplies the type, and ordinary equality rules then apply.
 Type aliases preserve these rules; distinct named types do not implicitly
 accept `nil` merely because their underlying type is a pointer or slice.
 Without an expected pointer or slice type, `nil` has no inferable type and is
-a compile-time error; this includes `value := nil` and `nil == nil`.
+a compile-time error; this includes `let value = nil` and `nil == nil`.
 
 A pointer to `T` carries the actual alignment guarantee of its address. Every
 non-null `*T` or `*const T` value used for object access must satisfy the
@@ -218,12 +218,12 @@ assignment rules. For pointers `p` and `q`, the expressions `n + p`, `p + q`
 and `p - q` are compile-time errors.
 
 ```ryo
-var values = [3]u32{10, 20, 30};
+let values = [3]u32{10, 20, 30};
 p := &values[0];
-p += 3;                          // one past the last element
-last := *(p - 1);                // 30
-p -= 3;                          // back to the first element
-bytes := usize(p + 1) - usize(p); // sizeof(u32)
+p += 3;                             // one past the last element
+let last = *(p - 1);                // 30
+p -= 3;                             // back to the first element
+let bytes = usize(p + 1) - usize(p); // sizeof(u32)
 ```
 
 Both the starting position and the result must lie in the same live array
@@ -296,9 +296,9 @@ of slice storage are defined by [Allocation](allocation.md).
 The slice types are written `[]T` and `[]const T`:
 
 ```ryo
-var bytes: []u8 = nil;
-var users: []User = nil;
-var text: []const u8 = nil;
+let bytes: []u8 = nil;
+let users: []User = nil;
+let text: []const u8 = nil;
 ```
 
 The element type is a complete source type. Conceptually, `[]T` has a pointer
@@ -377,8 +377,8 @@ its temporary address:
 
 ```ryo
 var values: [_]i32 = [_]i32{10, 20, 30};
-var items: []i32 = &values;
-var literal_items: []i32 = &[_]i32{10, 20, 30};
+let items: []i32 = &values;
+let literal_items: []i32 = &[_]i32{10, 20, 30};
 ```
 
 Here `&values` has type `*[3]i32` and is implicitly converted to `[]i32`;
@@ -387,7 +387,7 @@ are initialized and contiguous, so the slice construction requirements hold.
 The conversion does not copy the array or extend its lifetime. The equivalent
 explicit construction is `[]i32(&values[0], values.len)`. A read-only view
 can be formed with `[]const i32(&values[0], values.len)` or
-`var read_only: []const i32 = &values`.
+`let read_only: []const i32 = &values`.
 `literal_items` binds the anonymous array for the declaration's lifetime.
 For a local binding this is the current lexical block execution; the constant
 initializer does not give the array program lifetime.
@@ -524,12 +524,12 @@ views; dangling views follow the existing lifetime rules. String bounds count
 bytes and may split a UTF-8 sequence.
 
 ```ryo
-var data: [5]u8 = [5]u8{1, 2, 3, 4, 5};
-middle := data[1..3];
-prefix := data[..3];
-whole := data[..];
-tail := whole[1..];
-empty := data[5..5];
+let data: [5]u8 = [5]u8{1, 2, 3, 4, 5};
+let middle = data[1..3];
+let prefix = data[..3];
+let whole = data[..];
+let tail = whole[1..];
+let empty = data[5..5];
 ```
 
 The range separator is confined to slice brackets; steps, inclusive end bounds,

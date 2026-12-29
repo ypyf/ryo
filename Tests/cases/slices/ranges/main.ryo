@@ -13,7 +13,7 @@ func slice_base(log: *i32, data: []i32) []i32 { *log = *log * 10 + 1; return dat
 
 test "four range forms share storage and compose" {
     data := [5]i32{10, 20, 30, 40, 50};
-    part := data[1..3];
+    let part = data[1..3];
     testing.expect_eq(2, part.len);
     testing.expect_eq(20, part[0]);
     part[1] = 99;
@@ -31,34 +31,34 @@ test "four range forms share storage and compose" {
 
 test "array pointers and descriptor const preserve permissions" {
     data := [3]i32{1, 2, 3};
-    pointer := &data;
+    let pointer = &data;
     pointer[1..][0] = 8;
-    view := data[..];
-    var descriptor: *const []i32 = &view;
+    let view = data[..];
+    let descriptor: *const []i32 = &view;
     (*descriptor)[..][0] = 9;
-    var readonly: *const [3]i32 = &data;
-    var result: []const i32 = readonly[..2];
+    let readonly: *const [3]i32 = &data;
+    let result: []const i32 = readonly[..2];
     testing.expect_eq(9, result[0]);
     testing.expect_eq(8, result[1]);
     const fixed: [2]i32 = [2]i32{4, 5};
-    var fixed_view: []const i32 = fixed[..];
+    let fixed_view: []const i32 = fixed[..];
     testing.expect_eq(5, fixed_view[1]);
-    temporary := (&[2]i32{6, 7})[1..];
+    let temporary = (&[2]i32{6, 7})[1..];
     testing.expect_eq(7, temporary[0]);
 }
 
 test "base and bounds evaluate once in source order" {
     data := [5]i32{0, 1, 2, 3, 4};
     log := 0;
-    part := base(&log, &data)[record(&log, 2)..record(&log, 3)];
+    let part = base(&log, &data)[record(&log, 2)..record(&log, 3)];
     testing.expect_eq(123, log);
     testing.expect_eq(2, part[0]);
     log = 0;
-    rest := slice_base(&log, data[..])[record(&log, 2)..];
+    let rest = slice_base(&log, data[..])[record(&log, 2)..];
     testing.expect_eq(12, log);
     testing.expect_eq(3, rest.len);
-    var start: u8 = 1;
-    var end: i64 = 4;
+    let start: u8 = 1;
+    let end: i64 = 4;
     testing.expect_eq(3, data[start..end].len);
     testing.expect_eq(3, generic_bounds(data[..], start, end).len);
     bucket := Bucket{values: [3]i32{7, 8, 9}};
@@ -70,25 +70,25 @@ test "base and bounds evaluate once in source order" {
 }
 
 test "empty and zero sized sources" {
-    empty := [0]i32{};
+    let empty = [0]i32{};
     testing.expect_eq(0, empty[..].len);
-    var absent: []i32 = nil;
+    let absent: []i32 = nil;
     testing.expect_eq(0, absent[..].len);
     testing.expect(absent[0..0].ptr == nil);
-    units := [3](){(), (), ()};
+    let units = [3](){(), (), ()};
     testing.expect_eq(2, units[1..].len);
-    var unit_view: []() = []()(nil, 3);
+    let unit_view: []() = []()(nil, 3);
     testing.expect_eq(2, unit_view[1..3].len);
 }
 
 test "string views use byte offsets and static readonly storage" {
     testing.expect_eq('t', static_view()[0]);
-    text := "hello"[1..4];
+    let text = "hello"[1..4];
     testing.expect_eq(3, text.len);
     testing.expect_eq('e', text[0]);
     testing.expect_eq('l', text[2]);
     const literal = "a\x00é";
-    bytes := literal[1..];
+    let bytes = literal[1..];
     testing.expect_eq(3, bytes.len);
     testing.expect_eq(0, bytes[0]);
     testing.expect_eq(0xC3, bytes[1]);

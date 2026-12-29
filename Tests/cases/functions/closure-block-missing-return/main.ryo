@@ -1,5 +1,5 @@
 test "a block closure does not implicitly return its final expression" {
-    var identity: func (i32) i32 = (v) -> { v; };
+    let identity: func (i32) i32 = (v) -> { v; };
 }
 
 // RUN: test

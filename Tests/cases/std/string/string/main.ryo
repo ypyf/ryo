@@ -27,7 +27,7 @@ func expect_index(value: option.Option[usize], expected: usize) {
 func expect_error(operation: func () string.String uses {mem.Alloc, Failure[string.StringError]},
     expected: string.StringError) {
     {
-        _ := operation();
+        let _ = operation();
         testing.expect(false);
     } catch Failure[string.StringError].raise(err) => {
         switch expected {
@@ -115,7 +115,7 @@ test "String growth supports self append and reuses capacity" {
         text.append(text.as_bytes());
         testing.expect_eq("abcabc", text.as_bytes());
         text.append("d");
-        pointer := text.as_bytes().ptr;
+        let pointer = text.as_bytes().ptr;
         text.append("e");
         testing.expect_eq("abcabcde", text.as_bytes());
         testing.expect(text.as_bytes().ptr == pointer);
@@ -137,7 +137,7 @@ test "String reserve supports reuse after clear" {
         text.reserve(64);
         text.append("first");
         testing.expect_eq("first", text.as_bytes());
-        pointer := text.as_bytes().ptr;
+        let pointer = text.as_bytes().ptr;
         text.clear();
         text.append("second");
         testing.expect_eq("second", text.as_bytes());
@@ -186,7 +186,7 @@ test "String substrings and stripped results own independent copies" {
         text := string.String.from_slice("abcabc");
         prefix := string.String.from_slice("abc");
         missing := string.String.from_slice("z");
-        empty := string.String.new();
+        let empty = string.String.new();
         defer text.drop();
         defer prefix.drop();
         defer missing.drop();
@@ -250,7 +250,7 @@ test "String Eq Hash and compare use byte contents" {
         invalid := string.String.from_slice("\xff");
         defer invalid.drop();
         {
-            _ := invalid.chars();
+            let _ = invalid.chars();
             testing.expect(false);
         } catch Failure[string.StringError].raise(err) => {
             if err case string.StringError.InvalidUtf8 {} else { testing.expect(false); }
@@ -263,9 +263,9 @@ test "String chars decodes scalar values into an independent allocation" {
         text := string.String.from_slice("A\0é我😀é");
         defer text.drop();
         testing.expect_eq(14, text.len());
-        characters := text.chars();
+        let characters = text.chars();
         defer mem.free(characters);
-        expected := [_]u32{'A', 0, 'é', '我', '😀', 'e', 0x301};
+        let expected = [_]u32{'A', 0, 'é', '我', '😀', 'e', 0x301};
         testing.expect_eq(expected.len, characters.len);
         var index: usize = 0;
         while index < expected.len {
@@ -274,7 +274,7 @@ test "String chars decodes scalar values into an independent allocation" {
         }
         text.drop();
         testing.expect_eq(u32('我'), characters[3]);
-        empty := string.String.new().chars();
+        let empty = string.String.new().chars();
         testing.expect_eq(0, empty.len);
         mem.free(empty);
     } |> mem.HeapAlloc{} catch Failure[string.StringError].raise(_) => testing.expect(false);
@@ -284,15 +284,15 @@ test "UTF-8 decoder accepts scalar boundaries and rejects malformed encodings" {
     {
         boundary := string.String.from_slice("\x7f\xc2\x80\xdf\xbf\xe0\xa0\x80\xed\x9f\xbf\xee\x80\x80\xef\xbf\xbf\xf0\x90\x80\x80\xf4\x8f\xbf\xbf");
         defer boundary.drop();
-        characters := boundary.chars();
+        let characters = boundary.chars();
         defer mem.free(characters);
-        expected := [_]u32{0x7f, 0x80, 0x7ff, 0x800, 0xd7ff, 0xe000, 0xffff, 0x10000, 0x10ffff};
+        let expected = [_]u32{0x7f, 0x80, 0x7ff, 0x800, 0xd7ff, 0xe000, 0xffff, 0x10000, 0x10ffff};
         var index: usize = 0;
         while index < expected.len {
             testing.expect_eq(expected[index], characters[index]);
             index += 1;
         }
-        malformed := [_][]const u8{
+        let malformed = [_][]const u8{
             "\x80", "\xc0\x80", "\xc1\xbf", "\xc2", "\xc2A",
             "\xe0\x80\x80", "\xe2\x82", "\xe2A\x80", "\xe2\x80A",
             "\xed\xa0\x80", "\xed\xbf\xbf", "\xf0\x80\x80\x80",
@@ -303,7 +303,7 @@ test "UTF-8 decoder accepts scalar boundaries and rejects malformed encodings" {
         while index < malformed.len {
             invalid := string.String.from_slice(malformed[index]);
             {
-                _ := invalid.chars();
+                let _ = invalid.chars();
                 testing.expect(false);
             } catch Failure[string.StringError].raise(err) => {
                 if err case string.StringError.InvalidUtf8 {} else { testing.expect(false); }

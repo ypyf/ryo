@@ -1,5 +1,5 @@
 const value = 1;
-var value = 2;
+let value = 2;
 test {}
 // RUN: test
 // EXIT: 1

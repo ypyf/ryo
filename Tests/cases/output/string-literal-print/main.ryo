@@ -5,9 +5,9 @@ func main() {
     const newline = "\n";
     print(newline);
     print("a" + "\0b");
-    var bytes = "\n";
+    let bytes = "\n";
     print(bytes);
-    var text: []const u8 = "text";
+    let text: []const u8 = "text";
     print(text);
 }
 

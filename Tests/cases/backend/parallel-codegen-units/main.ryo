@@ -7,7 +7,7 @@ func make_shared_value() i64 {
     return 41;
 }
 
-var shared_value: i64 = make_shared_value();
+let shared_value: i64 = make_shared_value();
 
 func first_stage() i64 {
     return shared_value;

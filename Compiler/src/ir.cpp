@@ -443,7 +443,8 @@ private:
                     current = make_slot(LocationRootKind::Global, declaration, path.root_type);
                     mir_.slots[*current].scope = 0;
                     mir_.slots[*current].scope_depth = 0;
-                    mir_.slots[*current].read_only = path.read_only;
+                    // A slice element can have different access from its global descriptor.
+                    mir_.slots[*current].read_only = program_.declarations[declaration].read_only;
                     slots_by_declaration_.emplace(declaration, *current);
                 }
             } else if (path.root.kind == HIRLocationRoot::Kind::Temporary

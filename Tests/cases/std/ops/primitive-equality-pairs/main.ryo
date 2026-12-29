@@ -27,7 +27,7 @@ test "same-type primitive pairs satisfy explicit Eq constraints" {
 }
 
 test "same-type float equality preserves NaN and signed zero" {
-    nan := f64(0) / f64(0);
+    let nan = f64(0) / f64(0);
     testing.expect(!Eq[f64](f64).eq(nan, nan));
     testing.expect_eq(-f32(0), f32(0));
     testing.expect_eq(f128(0), -f128(0));
@@ -36,9 +36,9 @@ test "same-type float equality preserves NaN and signed zero" {
 test "same-type pointer Eq compares addresses" {
     value := 42;
     different := 43;
-    mutable := &value;
-    var readonly: *const i32 = mutable;
-    var other: *const i32 = &different;
+    let mutable = &value;
+    let readonly: *const i32 = mutable;
+    let other: *const i32 = &different;
     check(mutable, mutable, &different);
     check(readonly, readonly, other);
     testing.expect(Eq[*i32](*i32).eq(nil, nil));

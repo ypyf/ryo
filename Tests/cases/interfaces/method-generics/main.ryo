@@ -20,18 +20,18 @@ func hash_through_bounds[T: hash.Hash, H: hash.Hasher](value: T, state: *H) {
 }
 
 test "interface methods support method type arguments and symbolic calls" {
-    var value: i32 = 42;
+    let value: i32 = 42;
     var inferred = CountHasher{length: 0};
     var explicit = CountHasher{length: 0};
     var symbolic = CountHasher{length: 0};
-    var readonly: *const i32 = &value;
+    let readonly: *const i32 = &value;
 
     hash.Hash(i32).hash(value, &inferred);
     hash.Hash(i32).hash[CountHasher](*readonly, &explicit);
     hash_through_bounds(*readonly, &symbolic);
 
     var length_target: LengthTarget;
-    var values: [_]i32 = [_]i32{1, 2, 3};
+    let values: [_]i32 = [_]i32{1, 2, 3};
 
     testing.expect_eq(4, inferred.length);
     testing.expect_eq(inferred.length, explicit.length);

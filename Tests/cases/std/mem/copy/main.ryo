@@ -4,10 +4,10 @@ import "std/testing";
 type Marker struct {}
 
 test "mem.copy copies the common prefix and returns its element count" {
-    var source: [3]i32 = [3]i32{10, 20, 30};
+    let source: [3]i32 = [3]i32{10, 20, 30};
     var destination: [5]i32 = [5]i32{1, 2, 3, 4, 5};
-    source_view := []const i32(&source[0], source.len);
-    destination_view := []i32(&destination[0], destination.len);
+    let source_view = []const i32(&source[0], source.len);
+    let destination_view = []i32(&destination[0], destination.len);
 
     testing.expect_eq(3, mem.copy(destination_view, source_view));
     testing.expect_eq(10, destination[0]);

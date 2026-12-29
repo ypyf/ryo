@@ -28,8 +28,8 @@ func inferred_pair[L, R](left: L, right: R) bool { return left == right; }
 func nan_value() f64 { return f64(0) / f64(0); }
 
 test "operators use explicit equality and ordinary value arguments" {
-    a := Point{x: 1, ignored: 2};
-    b := Point{x: 1, ignored: 3};
+    let a = Point{x: 1, ignored: 2};
+    let b = Point{x: 1, ignored: 3};
     testing.expect(a == b);
     testing.expect(!(a != b));
     testing.expect_eq(2, a.ignored);
@@ -40,7 +40,7 @@ test "operators use explicit equality and ordinary value arguments" {
 }
 
 test "heterogeneous equality uses the left type's ordered Eq instance" {
-    key := Key{value: 42};
+    let key = Key{value: 42};
     testing.expect(key == i32(42));
     testing.expect(key != i32(9));
     testing.expect(same_key(key, 42));
@@ -62,15 +62,15 @@ test "arrays compare elements through Eq" {
 test "mutable and read-only slices compare by contents" {
     left_values := [2]i32{4, 5};
     right_values := [2]i32{4, 5};
-    var left: []i32 = &left_values;
-    var right: []i32 = &right_values;
+    let left: []i32 = &left_values;
+    let right: []i32 = &right_values;
     testing.expect(left == right);
     right[1] = 6;
     testing.expect(left != right);
     one_value := [1]i32{4};
     two_values := [2]i32{4, 5};
-    var short: []i32 = &one_value;
-    var long: []i32 = &two_values;
+    let short: []i32 = &one_value;
+    let long: []i32 = &two_values;
     testing.expect(short != long);
     var const_left: []const i32 = left;
     var const_right: []const i32 = []const i32(&right_values[0], right_values.len);
@@ -84,18 +84,18 @@ test "nested slices use element Eq recursively" {
     first_values := [1]i32{7};
     second_values := [1]i32{8};
     other_values := [1]i32{8};
-    first_slice := []i32(&first_values[0], first_values.len);
-    second_slice := []i32(&second_values[0], second_values.len);
-    left := [2][]i32{first_slice, second_slice};
-    right := [2][]i32{first_slice, []i32(&other_values[0], other_values.len)};
+    let first_slice = []i32(&first_values[0], first_values.len);
+    let second_slice = []i32(&second_values[0], second_values.len);
+    let left = [2][]i32{first_slice, second_slice};
+    let right = [2][]i32{first_slice, []i32(&other_values[0], other_values.len)};
     testing.expect(left == right);
     right[1][0] = 9;
     testing.expect(left != right);
 }
 
 test "byte slices including typed string constants compare by contents" {
-    a := "abc";
-    b := "abc";
+    let a = "abc";
+    let b = "abc";
     testing.expect(a == b);
     const typed: []const u8 = "abc";
     testing.expect(typed == "abc");
@@ -116,8 +116,8 @@ test "primitive instances satisfy explicit constraints" {
 
 test "reverse comparisons select their explicitly declared instance" {
     calls := 0;
-    probe := Probe{calls: &calls};
-    key := Key{value: 42};
+    let probe = Probe{calls: &calls};
+    let key = Key{value: 42};
     testing.expect(key == probe);
     testing.expect_eq(1, calls);
     testing.expect(probe != key);

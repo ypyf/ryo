@@ -1,5 +1,5 @@
 const large = 2147483648;
-test { var x = large; }
+test { let x = large; }
 
 // RUN: test
 // EXIT: 1

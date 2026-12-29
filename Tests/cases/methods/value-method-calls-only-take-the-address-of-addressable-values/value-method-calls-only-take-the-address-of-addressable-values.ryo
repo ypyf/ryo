@@ -3,7 +3,7 @@ func Box.snapshot(self: Box) {}
 
 func reject_pointer_to_value_receiver() {
     box := Box{count: 0};
-    pointer := &box;
+    let pointer = &box;
     pointer.snapshot();
 }
 

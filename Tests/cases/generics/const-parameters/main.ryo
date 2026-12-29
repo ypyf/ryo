@@ -35,7 +35,7 @@ const outer = i64(5);
 func signature_scope(const outer: i32) typeof(outer) { return i64(outer); }
 
 test "const parameters bind values and materialize only inside instances" {
-    var runtime: i32 = 7;
+    let runtime: i32 = 7;
     testing.expect_eq(11, scalar(2, runtime));
     testing.expect_eq(13, scalar(3, runtime));
     testing.expect_eq(11, scalar(1 + 1, runtime));
@@ -49,12 +49,12 @@ test "const parameters bind values and materialize only inside instances" {
     testing.expect_eq(4, text[2]("aa"));
     testing.expect_eq(4, forward("ab"));
     testing.expect_eq(4, generic_forward["ab"]());
-    var copy = bytes("ab");
+    let copy = bytes("ab");
     testing.expect_eq(98, copy[1]);
-    var other = bytes("xy");
+    let other = bytes("xy");
     testing.expect_eq(121, other[1]);
     const array = [2]u8{97, 98};
-    var array_copy = bytes(array);
+    let array_copy = bytes(array);
     testing.expect_eq(97, array_copy[0]);
     testing.expect_eq(6, total(1, i32(2), i32(3)));
     testing.expect_eq(2, total(2));
@@ -62,7 +62,7 @@ test "const parameters bind values and materialize only inside instances" {
     testing.expect_eq(11, scalar(i8(2), runtime));
     testing.expect_eq(10, mixed(runtime, 1, 2, true));
     testing.expect_eq(7, mixed(runtime, 1, 2, false));
-    var counter = Counter.seed(3);
+    let counter = Counter.seed(3);
     testing.expect_eq(5, counter.add(2));
     var box = Box[i32].make(1, runtime);
     testing.expect_eq(7, box.value);

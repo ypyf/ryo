@@ -278,8 +278,8 @@ type. It does not silently replace a lower pointer guarantee with the pointee
 type's natural alignment.
 
 ```ryo
-var raw: *void = obtain_pointer();
-var value: *u64 = align_cast(raw);
+let raw: *void = obtain_pointer();
+let value: *u64 = align_cast(raw);
 ```
 
 The operation preserves the address and provenance. It does not move the
@@ -289,8 +289,8 @@ lifetime, or validate the pointee's type, initialization, range, or writability.
 The result preserves the source pointer's outer read-only qualification.
 
 ```ryo
-var raw: *const void = obtain_readonly_pointer();
-var value: *const u64 = align_cast(raw);
+let raw: *const void = obtain_readonly_pointer();
+let value: *const u64 = align_cast(raw);
 ```
 
 Removing `const` through `align_cast` is rejected. Adding `const` follows the

@@ -39,7 +39,7 @@ test "hashmap replacement and removed-key insertion preserve capacity" {
         map.reserve(6);
         var key: u64 = 0;
         while key < 6 {
-            _ := map.insert(key, key + 10);
+            let _ = map.insert(key, key + 10);
             key += 1;
         }
 
@@ -54,7 +54,7 @@ test "hashmap replacement and removed-key insertion preserve capacity" {
         if map.insert(6, 17) case None {} else { testing.expect(false); }
         testing.expect(map.capacity() > capacity);
         capacity = map.capacity();
-        _ := map.remove(0);
+        let _ = map.remove(0);
         if map.insert(0, 18) case None {} else { testing.expect(false); }
         testing.expect_eq(capacity, map.capacity());
         testing.expect_eq(7, map.len());
@@ -78,10 +78,10 @@ test "hashmap reserve raises Overflow and preserves existing entries" {
     {
         var map = hashmap.HashMap[u64, u64].new();
         defer map.drop();
-        _ := map.insert(1, 42);
+        let _ = map.insert(1, 42);
         map.reserve(32);
         testing.expect(map.capacity() >= 33);
-        capacity := map.capacity();
+        let capacity = map.capacity();
 
         expect_overflow(&map, limits.max(usize));
         expect_overflow(&map, limits.max(usize) / sizeof(u64));
@@ -98,7 +98,7 @@ type CountingAllocator struct { live: usize }
 
 instance mem.Alloc for CountingAllocator {
     func alloc(self: *Self, size: usize, alignment: usize) *u8 {
-        pointer := mem.Alloc.alloc(size, alignment) |> mem.HeapAlloc{};
+        let pointer = mem.Alloc.alloc(size, alignment) |> mem.HeapAlloc{};
         self.live += 1;
         return pointer;
     }
@@ -116,7 +116,7 @@ test "hashmap releases its allocations after repeated growth" {
         defer map.drop();
         var key: u64 = 0;
         while key < 40 {
-            _ := map.insert(key, key + 1);
+            let _ = map.insert(key, key + 1);
             key += 1;
         }
         testing.expect_eq(40, map.len());
@@ -141,7 +141,7 @@ test "hashmap lookup handles fingerprint collisions and tombstones" {
 
         var key: u64 = 0;
         while key < 256 {
-            _ := map.insert(key, key + 1000);
+            let _ = map.insert(key, key + 1000);
             key += 1;
         }
 
@@ -156,7 +156,7 @@ test "hashmap lookup handles fingerprint collisions and tombstones" {
 
         key = 0;
         while key < 128 {
-            _ := map.remove(key);
+            let _ = map.remove(key);
             key += 1;
         }
         key = 128;
@@ -170,7 +170,7 @@ test "hashmap lookup handles fingerprint collisions and tombstones" {
 
         key = 256;
         while key < 384 {
-            _ := map.insert(key, key + 1000);
+            let _ = map.insert(key, key + 1000);
             key += 1;
         }
         key = 128;

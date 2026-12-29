@@ -9,7 +9,7 @@ test "native aggregate calls use bounded stack space at every optimization level
     var index: i64 = 0;
     while index < 1000000 {
         testing.expect(color(Color{r: 1, g: 2, b: 3, a: 4}));
-        value := large(index);
+        let value = large(index);
         testing.expect(consume(value));
         testing.expect_eq(index, value.a);
         index += 1;

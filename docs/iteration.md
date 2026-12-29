@@ -32,7 +32,7 @@ instance iter.Yield[u32] for Sum {
 }
 
 func main() {
-    values := [3]u32{1, 2, 3};
+    let values = [3]u32{1, 2, 3};
     var sum = Sum{total: 0};
 
     values.iterate() |> sum;
@@ -50,7 +50,7 @@ The iterable only emits values and does not need to know which handler is used.
 Handlers can also transform and forward values to another handler.
 
 ```ryo
-values := [_]u32{1, 2, 3};
+let values = [_]u32{1, 2, 3};
 values.iterate()
     |> (v) -> iter.Yield.emit(v * 2)
     |> (v) -> fmt.print("{}\n", v);

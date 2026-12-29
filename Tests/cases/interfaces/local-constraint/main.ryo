@@ -8,7 +8,7 @@ instance fmt.Display for Point {
 }
 type Printable = fmt.Display;
 func keep[T: Printable](value: T) T {
-    var copy: Printable = value;
+    let copy: Printable = value;
     return copy;
 }
 

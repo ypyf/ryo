@@ -8,7 +8,7 @@ func second[T](value: T) {
 }
 
 func requires_integer[T](value: T) {
-    var doubled = value + value;
+    let doubled = value + value;
 }
 
 test "recursive constraint summary validates a cycle" {

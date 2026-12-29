@@ -1,7 +1,7 @@
 import "std/testing";
 import "state";
 import { value as shared, bump } from "state";
-var startup = state.read();
+let startup = state.read();
 test "imports share global storage" {
     testing.expect_eq(startup, 12);
     testing.expect_eq(shared, 12);

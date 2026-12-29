@@ -8,7 +8,7 @@ instance Ask for Answer {
 }
 
 test "statically selected effect handlers lower without dispatch indirection" {
-    value := Ask.value() |> Answer{number: 7};
+    let value = Ask.value() |> Answer{number: 7};
 }
 
 // RUN: test --release --emit=llvm-ir

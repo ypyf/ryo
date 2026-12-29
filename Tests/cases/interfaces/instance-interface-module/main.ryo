@@ -6,7 +6,7 @@ instance Copy for model.Item {
 }
 func copy[T: Copy](value: T) T { return value.copy(); }
 test "interface module implementations resolve Self by target identity" {
-    var value = model.Item{value: 7};
+    let value = model.Item{value: 7};
     testing.expect_eq(7, copy(value).value);
     testing.expect_eq(7, Copy(model.Item).copy(value).value);
 }

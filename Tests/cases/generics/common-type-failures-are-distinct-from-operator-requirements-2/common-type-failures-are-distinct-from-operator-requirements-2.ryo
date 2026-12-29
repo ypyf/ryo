@@ -1,4 +1,4 @@
-func foo[A,B](a: A,b: B){ var c = a + b; } func main(){ foo("text",true); }
+func foo[A,B](a: A,b: B){ let c = a + b; } func main(){ foo("text",true); }
 
 // RUN: compile
 // EXIT: 1

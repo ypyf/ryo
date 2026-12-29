@@ -7,7 +7,7 @@ import { Failure } from "std/effects";
 func check_file_modes_and_io() u32 {
     var checks: u32 = 0;
     return {
-        var path: []const u8 = ".ryo-io-file-platform-check";
+        let path: []const u8 = ".ryo-io-file-platform-check";
         if fs.exists(path) { fs.remove(path); }
 
         var output = io.File.open(path, io.FileMode.Write);
@@ -24,11 +24,11 @@ func check_file_modes_and_io() u32 {
         append.close();
         checks |= 16;
 
-        is_file := fs.is_file(path);
+        let is_file = fs.is_file(path);
         if is_file { checks |= 32; }
         var input = io.File.open(path, io.FileMode.Read);
         var contents: [16]u8;
-        count := io.Reader.read(contents[..]) |> input;
+        let count = io.Reader.read(contents[..]) |> input;
         input.close();
         if count == 12 { checks |= 64; }
         if contents[0] == u8('f') { checks |= 128; }
@@ -43,7 +43,7 @@ func check_file_modes_and_io() u32 {
 }
 
 test "file modes use direct operating-system IO" {
-    result := check_file_modes_and_io();
+    let result = check_file_modes_and_io();
     testing.expect((result & 1) != 0);
     testing.expect((result & 2) != 0);
     testing.expect((result & 4) != 0);

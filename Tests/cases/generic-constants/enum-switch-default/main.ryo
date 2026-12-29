@@ -3,7 +3,7 @@ import "std/testing";
 type Choice enum { First, Second }
 
 const select(N: usize): usize = {
-    var choice = Choice.Second;
+    let choice = Choice.Second;
     switch choice {
         case _:
             return N;
@@ -14,7 +14,7 @@ const select(N: usize): usize = {
 };
 
 const select_explicit(N: usize): usize = {
-    var choice = Choice.First;
+    let choice = Choice.First;
     switch choice {
         case _:
             return 99;

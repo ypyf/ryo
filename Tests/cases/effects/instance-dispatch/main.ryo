@@ -17,7 +17,7 @@ type Read[T] effect { private read() T; }
 func through_interface[T: Readable](cell: T) i32 { return cell.read(); }
 
 test "interface and effect instances dispatch same-named members independently" {
-    cell := Cell{value: 41};
+    let cell = Cell{value: 41};
     testing.expect_eq(41, through_interface(cell));
     testing.expect_eq(41, cell.read());
     testing.expect_eq(42, Read[i32].read() |> cell);

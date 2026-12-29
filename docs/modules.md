@@ -296,8 +296,8 @@ symbols are referenced through that qualifier:
 import "math";
 
 func main() {
-    result := math.add(1, 2);
-    point := math.Point{x: 3, y: 4};
+    let result = math.add(1, 2);
+    let point = math.Point{x: 3, y: 4};
     print(point.x + result);
 }
 ```

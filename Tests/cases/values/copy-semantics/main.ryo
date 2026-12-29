@@ -15,7 +15,7 @@ func edit_small(value: Small, original: *const Small) i64 uses {effects.Failure[
 func edit(value: Large, original: *Large) Large uses {effects.Failure[()]} {
     testing.expect(&value != original);
     testing.expect(&value.items[0] != &original.items[0]);
-    saved := value.items[0];
+    let saved = value.items[0];
     original.items[0] = 90;
     testing.expect_eq(saved, value.items[0]);
     value.items[0] = 20;
@@ -26,7 +26,7 @@ func edit(value: Large, original: *Large) Large uses {effects.Failure[()]} {
 func identity[T](value: T) T { return value; }
 
 test "direct and indirect parameters have independent observable locations" {
-    small := Small{value: 1};
+    let small = Small{value: 1};
     testing.expect_eq(10, edit_small(small, &small));
     testing.expect_eq(1, small.value);
     scalar := i64(0);

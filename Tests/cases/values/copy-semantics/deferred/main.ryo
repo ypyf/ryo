@@ -26,10 +26,10 @@ test "arguments deferred calls and return results snapshot inline values" {
         value.items[0] = 4;
     }
     testing.expect_eq(3, output);
-    returned := return_before_cleanup(value);
+    let returned = return_before_cleanup(value);
     testing.expect_eq(4, returned.items[0]);
     testing.expect_eq(4, value.items[0]);
-    var choice: Choice = Choice.Value(value);
+    let choice: Choice = Choice.Value(value);
     if choice case Choice.Value(payload) {
         payload.items[0] = 5;
         payload.view[0] = 6;

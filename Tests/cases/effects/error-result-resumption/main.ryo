@@ -9,16 +9,16 @@ instance Step for Around {
     }
 }
 func resumed(fail: bool) i32 uses {Step, Fault} {
-    value := Step.next();
+    let value = Step.next();
     if fail { Fault.bad(42); }
     return value * 2;
 }
 func record(value: *i32) { *value += 1; }
 
 test "errors after resume cross the ordinary effect boundary" {
-    good := resumed(false) |> Around{} catch Fault.bad(code) => code;
+    let good = resumed(false) |> Around{} catch Fault.bad(code) => code;
     testing.expect_eq(11, good);
-    bad := resumed(true) |> Around{} catch Fault.bad(code) => code;
+    let bad = resumed(true) |> Around{} catch Fault.bad(code) => code;
     testing.expect_eq(42, bad);
 }
 
@@ -29,8 +29,8 @@ func with_cleanup(cleaned: *i32) i32 uses {Fault} {
 
 test "resumed errors preserve cleanup and outer catch selection" {
     var cleaned: i32 = 0;
-    ptr := &cleaned;
-    actual := with_cleanup(&cleaned) catch Fault.bad(code) => code + *ptr;
+    let ptr = &cleaned;
+    let actual = with_cleanup(&cleaned) catch Fault.bad(code) => code + *ptr;
     testing.expect_eq(43, actual);
     testing.expect_eq(1, cleaned);
 }
@@ -49,8 +49,8 @@ func raised_by_handler(trace: *i32) i32 uses {Step, Fault} { return Step.next();
 
 test "errors raised by ordinary effect handlers cross the provider boundary" {
     var trace: i32 = 0;
-    ptr := &trace;
-    actual := raised_by_handler(ptr) |> RaiseAround{trace: ptr} catch Fault.bad(code) => code;
+    let ptr = &trace;
+    let actual = raised_by_handler(ptr) |> RaiseAround{trace: ptr} catch Fault.bad(code) => code;
     testing.expect_eq(73, actual);
     testing.expect_eq(1, trace);
 }

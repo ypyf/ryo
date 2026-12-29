@@ -1,5 +1,5 @@
 test "floating-point switches do not use equality-based case matching" {
-    var value: f64 = 1.5;
+    let value: f64 = 1.5;
     switch value {
         case 1.5:
             return;
