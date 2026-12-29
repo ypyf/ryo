@@ -18,12 +18,15 @@ compile_if sys.target.os == "windows" {
     compile_error("std/io requires a Windows, Linux, or macOS target");
 }
 
-pub type FileHandle struct { value: FileDescriptor, }
-pub func FileHandle.from_raw(value: FileDescriptor) Self { return Self{value: value}; }
-func FileHandle.closed() Self { return Self{value: platform.invalid_handle()}; }
-func FileHandle.raw(self: Self) FileDescriptor { return self.value; }
-func FileHandle.is_open(self: Self) bool {
-    return self.value != platform.invalid_handle();
+pub type FileHandle struct {
+    value: FileDescriptor,
+
+    pub func from_raw(value: FileDescriptor) Self { return Self{value: value}; }
+    func closed() Self { return Self{value: platform.invalid_handle()}; }
+    func raw(self: Self) FileDescriptor { return self.value; }
+    func is_open(self: Self) bool {
+        return self.value != platform.invalid_handle();
+    }
 }
 
 func standard_handle(descriptor: StandardDescriptor) FileHandle {
@@ -106,14 +109,14 @@ func write_all_handle(handle: FileHandle, bytes: []const u8) uses {Failure[IoErr
 pub type FixedBuffer struct {
     data: []u8,
     used: usize,
-}
 
-pub func FixedBuffer.new(data: []u8) Self {
-    return Self{data: data, used: 0};
-}
+    pub func new(data: []u8) Self {
+        return Self{data: data, used: 0};
+    }
 
-pub func FixedBuffer.written(self: Self) []const u8 {
-    return self.data[..self.used];
+    pub func written(self: Self) []const u8 {
+        return self.data[..self.used];
+    }
 }
 
 func write_fixed_buffer(self: *FixedBuffer, bytes: []const u8) usize {
@@ -155,96 +158,96 @@ pub type BufferedReader struct {
     data: []u8,
     position: usize,
     end: usize,
-}
 
-pub func BufferedReader.new(handle: FileHandle, capacity: usize) Self
-    uses {mem.Alloc, Failure[mem.AllocationError]} {
-    var size = capacity;
-    if size == 0 { size = 4096; }
-    let buffer = mem.alloc[u8](size);
-    return Self{handle: handle, data: buffer, position: 0, end: 0};
-}
-
-pub func BufferedReader.read(self: *Self, output: []u8) usize uses {Failure[IoError]} {
-    var written: usize = 0;
-    while written < output.len {
-        if self.position == self.end {
-            self.end = read_handle(self.handle, self.data);
-            self.position = 0;
-            if self.end == 0 { return written; }
-        }
-        let available = self.end - self.position;
-        count := output.len - written;
-        if count > available { count = available; }
-        mem.copy(output[written..written + count], self.data[self.position..self.position + count]);
-        self.position += count;
-        written += count;
+    pub func new(handle: FileHandle, capacity: usize) Self
+        uses {mem.Alloc, Failure[mem.AllocationError]} {
+        var size = capacity;
+        if size == 0 { size = 4096; }
+        let buffer = mem.alloc[u8](size);
+        return Self{handle: handle, data: buffer, position: 0, end: 0};
     }
-    return written;
-}
 
-pub func BufferedReader.read_line(self: *Self, output: []u8) usize uses {Failure[IoError]} {
-    var written: usize = 0;
-    while written < output.len {
-        if self.position == self.end {
-            self.end = read_handle(self.handle, self.data);
-            self.position = 0;
-            if self.end == 0 { return written; }
+    pub func read(self: *Self, output: []u8) usize uses {Failure[IoError]} {
+        var written: usize = 0;
+        while written < output.len {
+            if self.position == self.end {
+                self.end = read_handle(self.handle, self.data);
+                self.position = 0;
+                if self.end == 0 { return written; }
+            }
+            let available = self.end - self.position;
+            count := output.len - written;
+            if count > available { count = available; }
+            mem.copy(output[written..written + count], self.data[self.position..self.position + count]);
+            self.position += count;
+            written += count;
         }
-        output[written] = self.data[self.position];
-        self.position += 1;
-        written += 1;
-        if output[written - 1] == u8('\n') { return written; }
+        return written;
     }
-    return written;
-}
 
-pub func BufferedReader.drop(self: *Self) uses {mem.Alloc} { mem.free(self.data); self.data = nil; }
+    pub func read_line(self: *Self, output: []u8) usize uses {Failure[IoError]} {
+        var written: usize = 0;
+        while written < output.len {
+            if self.position == self.end {
+                self.end = read_handle(self.handle, self.data);
+                self.position = 0;
+                if self.end == 0 { return written; }
+            }
+            output[written] = self.data[self.position];
+            self.position += 1;
+            written += 1;
+            if output[written - 1] == u8('\n') { return written; }
+        }
+        return written;
+    }
+
+    pub func drop(self: *Self) uses {mem.Alloc} { mem.free(self.data); self.data = nil; }
+}
 
 pub type BufferedWriter struct {
     handle: FileHandle,
     data: []u8,
     used: usize,
-}
 
-pub func BufferedWriter.new(handle: FileHandle, capacity: usize) Self
-    uses {mem.Alloc, Failure[mem.AllocationError]} {
-    var size = capacity;
-    if size == 0 { size = 4096; }
-    let buffer = mem.alloc[u8](size);
-    return Self{handle: handle, data: buffer, used: 0};
-}
-
-pub func BufferedWriter.flush(self: *Self) uses {Failure[IoError]} {
-    if self.used > 0 {
-        write_all_handle(self.handle, self.data[..self.used]);
-        self.used = 0;
+    pub func new(handle: FileHandle, capacity: usize) Self
+        uses {mem.Alloc, Failure[mem.AllocationError]} {
+        var size = capacity;
+        if size == 0 { size = 4096; }
+        let buffer = mem.alloc[u8](size);
+        return Self{handle: handle, data: buffer, used: 0};
     }
-    var error_code: ffi.c_int = 0;
-    if flush_handle(self.handle, &error_code) != 0 {
-        Failure.raise(IoError.OsError(i32(error_code)));
+
+    pub func flush(self: *Self) uses {Failure[IoError]} {
+        if self.used > 0 {
+            write_all_handle(self.handle, self.data[..self.used]);
+            self.used = 0;
+        }
+        var error_code: ffi.c_int = 0;
+        if flush_handle(self.handle, &error_code) != 0 {
+            Failure.raise(IoError.OsError(i32(error_code)));
+        }
     }
-}
 
-pub func BufferedWriter.write(self: *Self, bytes: []const u8) usize uses {Failure[IoError]} {
-    var offset: usize = 0;
-    while offset < bytes.len {
-        if self.used == self.data.len { self.flush(); }
-        count := bytes.len - offset;
-        let remaining = self.data.len - self.used;
-        if count > remaining { count = remaining; }
-        mem.copy(self.data[self.used..self.used + count], bytes[offset..offset + count]);
-        self.used += count;
-        offset += count;
+    pub func write(self: *Self, bytes: []const u8) usize uses {Failure[IoError]} {
+        var offset: usize = 0;
+        while offset < bytes.len {
+            if self.used == self.data.len { self.flush(); }
+            count := bytes.len - offset;
+            let remaining = self.data.len - self.used;
+            if count > remaining { count = remaining; }
+            mem.copy(self.data[self.used..self.used + count], bytes[offset..offset + count]);
+            self.used += count;
+            offset += count;
+        }
+        return bytes.len;
     }
-    return bytes.len;
-}
 
-pub func BufferedWriter.write_all(self: *Self, bytes: []const u8) uses {Failure[IoError]} {
-    self.write(bytes);
-}
+    pub func write_all(self: *Self, bytes: []const u8) uses {Failure[IoError]} {
+        self.write(bytes);
+    }
 
-pub func BufferedWriter.drop(self: *Self) uses {mem.Alloc} { mem.free(self.data); self.data = nil; self.used = 0; }
+    pub func drop(self: *Self) uses {mem.Alloc} { mem.free(self.data); self.data = nil; self.used = 0; }
+}
 
 instance Writer for BufferedWriter {
     func write(self: *Self, bytes: []const u8) usize uses {Failure[IoError]} {

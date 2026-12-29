@@ -1,0 +1,3 @@
+pub type A(i32) struct {
+    pub func make() Self { return A(1); }
+}

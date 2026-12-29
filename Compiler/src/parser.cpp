@@ -452,7 +452,7 @@ private:
         }
         if (at("var") || at("let") || at("const")) {
             if (alignment && at("const")) {
-                report("`aligns` cannot apply to an untyped compile-time constant");
+                report("`align` cannot apply to an untyped compile-time constant");
                 return false;
             }
             auto declaration = parse_binding(is_private, true, std::move(alignment));
@@ -482,10 +482,13 @@ private:
                 source.declarations.push_back(TopDecl { std::move(*effect) });
                 return true;
             }
-            auto type = parse_type_decl(is_private, std::move(alignment));
+            std::vector<FuncDecl> methods;
+            auto type = parse_type_decl(is_private, std::move(alignment), methods);
             if (!type.has_value())
                 return false;
             source.declarations.push_back(TopDecl { std::move(*type) });
+            for (auto &method : methods)
+                source.declarations.push_back(TopDecl { std::move(method) });
             return true;
         }
         if (consume("instance")) {
@@ -543,10 +546,6 @@ private:
                 auto member = parse_func_decl(false, false, control);
                 if (!member)
                     return false;
-                if (member->method_owner) {
-                    report("instance members use their enclosing owner");
-                    return false;
-                }
                 member->instance = instance;
                 source.declarations.push_back(TopDecl { std::move(*member) });
             }
@@ -697,24 +696,31 @@ private:
         return effect;
     }
 
-    std::optional<TypeDecl> parse_type_decl(bool is_private, ExprPtr alignment = nullptr)
+    bool parse_alignment(ExprPtr &alignment)
+    {
+        if (!expect("("))
+            return false;
+        alignment = parse_expression();
+        return alignment && expect(")");
+    }
+
+    std::optional<TypeDecl> parse_type_decl(
+        bool is_private, ExprPtr alignment, std::vector<FuncDecl> &methods)
     {
         const auto start = current();
         expect("type");
+        const auto &name_start = current();
         auto name = take_name(true);
         if (!name.has_value()) {
             return std::nullopt;
         }
+        const auto name_span = span_from(name_start);
         TypeDecl declaration;
         declaration.is_private = is_private;
         declaration.alignment = std::move(alignment);
         declaration.name = std::move(*name);
 
-        // A slice or fixed array can start the underlying type directly.
-        if (at("[") && lookahead(1).kind == TokenKind::Identifier
-            && (lookahead(2).lexeme == ":" || lookahead(2).lexeme == ","
-                || lookahead(2).lexeme == "]")
-            && consume("[")) {
+        if (consume("[")) {
             while (!at("]") && !at_end()) {
                 auto parameter = take_name(true);
                 if (!parameter.has_value()) {
@@ -738,37 +744,50 @@ private:
                 return std::nullopt;
             }
         }
-        if (consume("aligns")) {
-            if (!expect("("))
-                return std::nullopt;
-            declaration.alignment = parse_expression();
-            if (!declaration.alignment || !expect(")"))
-                return std::nullopt;
-        }
+        if (consume("align") && !parse_alignment(declaration.alignment))
+            return std::nullopt;
 
-        std::optional<ConstraintExpr> enum_underlying;
-        bool has_enum_underlying = false;
-        if (at("(")) {
-            std::size_t depth = 0;
-            for (std::size_t index = position_; index < tokens_.size(); ++index) {
-                if (tokens_[index].lexeme == "(")
-                    ++depth;
-                else if (tokens_[index].lexeme == ")" && --depth == 0) {
-                    has_enum_underlying
-                        = index + 1 < tokens_.size() && tokens_[index + 1].lexeme == "enum";
-                    break;
+        if (consume("(")) {
+            bool trailing_comma = false;
+            do {
+                const auto field_start = current();
+                FieldDecl field;
+                field.is_private = !consume("pub");
+                auto type = parse_type();
+                if (!type)
+                    return std::nullopt;
+                field.name = std::to_string(declaration.fields.size());
+                field.type = std::move(*type);
+                if (consume("align") && !parse_alignment(field.alignment))
+                    return std::nullopt;
+                field.span = span_from(field_start);
+                declaration.fields.push_back(std::move(field));
+                trailing_comma = consume(",");
+            } while (trailing_comma && !at(")"));
+            if (!expect(")"))
+                return std::nullopt;
+            if (at("enum")) {
+                if (declaration.fields.size() != 1 || declaration.fields.front().alignment
+                    || !declaration.fields.front().is_private || trailing_comma) {
+                    report("an enum requires one unmodified underlying type");
+                    return std::nullopt;
+                }
+                auto &underlying = declaration.underlying.emplace();
+                underlying.span = declaration.fields.front().span;
+                underlying.terms.push_back(std::move(declaration.fields.front().type));
+                declaration.fields.clear();
+            } else {
+                if (declaration.alignment) {
+                    report("newtype alignment follows the positional field list");
+                    return std::nullopt;
+                }
+                if (consume("align") && !parse_alignment(declaration.alignment))
+                    return std::nullopt;
+                if (!at("struct")) {
+                    report("expected `struct` after positional fields");
+                    return std::nullopt;
                 }
             }
-        }
-        if (has_enum_underlying && consume("(")) {
-            enum_underlying = parse_constraint(false);
-            if (!enum_underlying || !expect(")"))
-                return std::nullopt;
-            if (!at("enum")) {
-                report("an explicit underlying type is only supported for enums");
-                return std::nullopt;
-            }
-            declaration.underlying = std::move(enum_underlying);
         }
 
         if (consume("unknown")) {
@@ -790,87 +809,86 @@ private:
                 return std::nullopt;
             }
         }
-        if (consume("struct")) {
-            declaration.kind = TypeDecl::Kind::Struct;
-            if (!expect("{")) {
-                return std::nullopt;
+        if (at("struct") || at("enum")) {
+            if (consume("enum")) {
+                declaration.kind = TypeDecl::Kind::Enum;
+            } else {
+                expect("struct");
+                declaration.kind
+                    = declaration.fields.empty() ? TypeDecl::Kind::Struct : TypeDecl::Kind::NewType;
             }
+            if (!expect("{"))
+                return std::nullopt;
             while (!at("}") && !at_end()) {
-                const auto field_start = current();
-                FieldDecl field;
-                field.is_private = !consume("pub");
-                auto field_name = take_name(true);
-                if (!field_name.has_value()) {
-                    return std::nullopt;
-                }
-                field.name = std::move(*field_name);
-                if (!expect(":"))
-                    return std::nullopt;
-                auto type = parse_type();
-                if (!type.has_value()) {
-                    return std::nullopt;
-                }
-                field.type = std::move(*type);
-                if (consume("aligns")) {
-                    if (!expect("("))
+                if (at("func") || (at("pub") && at_next("func"))) {
+                    auto method = parse_func_decl(!consume("pub"));
+                    if (!method)
                         return std::nullopt;
-                    field.alignment = parse_expression();
-                    if (!field.alignment || !expect(")"))
-                        return std::nullopt;
-                }
-                if (!consume(",") && !at("}")) {
-                    report("expected `,` or `}`");
-                    return std::nullopt;
-                }
-                field.span = span_from(field_start);
-                declaration.fields.push_back(std::move(field));
-            }
-            if (!expect("}")) {
-                return std::nullopt;
-            }
-            declaration.span = span_from(start);
-            return declaration;
-        }
-
-        if (consume("enum")) {
-            declaration.kind = TypeDecl::Kind::Enum;
-            if (!expect("{")) {
-                return std::nullopt;
-            }
-            while (!at("}") && !at_end()) {
-                const auto variant_start = current();
-                if (at("aligns")) {
-                    report("`aligns` cannot apply to an enum variant");
-                    return std::nullopt;
-                }
-                VariantDecl variant;
-                auto variant_name = take_name(true);
-                if (!variant_name.has_value()) {
-                    return std::nullopt;
-                }
-                variant.name = std::move(*variant_name);
-                if (consume("(")) {
-                    auto payload = parse_type();
-                    if (!payload.has_value() || !expect(")")) {
+                    method->method_owner = std::make_shared<TypeExpr>();
+                    method->method_owner->name = declaration.name;
+                    method->method_owner->span = name_span;
+                    methods.push_back(std::move(*method));
+                } else if (declaration.kind == TypeDecl::Kind::Struct) {
+                    const auto field_start = current();
+                    FieldDecl field;
+                    field.is_private = !consume("pub");
+                    auto field_name = take_name(true);
+                    if (!field_name.has_value()) {
                         return std::nullopt;
                     }
-                    variant.payload = std::move(*payload);
-                }
-                if (consume("=")) {
-                    variant.value = parse_expression();
-                    if (!variant.value)
+                    field.name = std::move(*field_name);
+                    if (!expect(":"))
                         return std::nullopt;
-                }
-                if (!consume(",") && !at("}")) {
-                    report("expected `,` or `}`");
+                    auto type = parse_type();
+                    if (!type.has_value()) {
+                        return std::nullopt;
+                    }
+                    field.type = std::move(*type);
+                    if (consume("align") && !parse_alignment(field.alignment))
+                        return std::nullopt;
+                    if (!consume(",") && !at("}")) {
+                        report("expected `,` or `}`");
+                        return std::nullopt;
+                    }
+                    field.span = span_from(field_start);
+                    declaration.fields.push_back(std::move(field));
+                } else if (declaration.kind == TypeDecl::Kind::Enum) {
+                    const auto variant_start = current();
+                    if (at("align")) {
+                        report("`align` cannot apply to an enum variant");
+                        return std::nullopt;
+                    }
+                    VariantDecl variant;
+                    auto variant_name = take_name(true);
+                    if (!variant_name.has_value()) {
+                        return std::nullopt;
+                    }
+                    variant.name = std::move(*variant_name);
+                    if (consume("(")) {
+                        auto payload = parse_type();
+                        if (!payload.has_value() || !expect(")")) {
+                            return std::nullopt;
+                        }
+                        variant.payload = std::move(*payload);
+                    }
+                    if (consume("=")) {
+                        variant.value = parse_expression();
+                        if (!variant.value)
+                            return std::nullopt;
+                    }
+                    if (!consume(",") && !at("}")) {
+                        report("expected `,` or `}`");
+                        return std::nullopt;
+                    }
+                    variant.span = span_from(variant_start);
+                    declaration.variants.push_back(std::move(variant));
+                } else {
+                    report("a newtype body can only contain methods");
                     return std::nullopt;
                 }
-                variant.span = span_from(variant_start);
-                declaration.variants.push_back(std::move(variant));
             }
-            if (!expect("}")) {
+            if (!expect("}"))
                 return std::nullopt;
-            }
             declaration.span = span_from(start);
             return declaration;
         }
@@ -1010,12 +1028,12 @@ private:
             return declaration;
         }
 
-        if (consume("=")) {
-            declaration.kind = TypeDecl::Kind::Alias;
-        } else {
-            declaration.kind = TypeDecl::Kind::NewType;
+        if (!consume("=")) {
+            report("expected a type declaration body or `=` for an alias");
+            return std::nullopt;
         }
-        auto underlying = parse_constraint(false, declaration.kind == TypeDecl::Kind::Alias);
+        declaration.kind = TypeDecl::Kind::Alias;
+        auto underlying = parse_constraint();
         if (!underlying.has_value() || !expect(";")) {
             return std::nullopt;
         }
@@ -1036,15 +1054,9 @@ private:
         if (!name.has_value()) {
             return std::nullopt;
         }
-        if (!external && consume(".")) {
-            TypeExpr owner;
-            owner.kind = TypeExpr::Kind::Named;
-            owner.name = std::move(*name);
-            owner.span = span_from(start);
-            declaration.method_owner = std::make_shared<TypeExpr>(std::move(owner));
-            name = take_name(true);
-            if (!name.has_value())
-                return std::nullopt;
+        if (at(".")) {
+            report("declare methods inside their type body using an unqualified name");
+            return std::nullopt;
         }
         declaration.name = std::move(*name);
         if (!external && consume("[")) {
@@ -1558,13 +1570,8 @@ private:
             if (!type)
                 return std::nullopt;
             declaration.declared_type = std::move(*type);
-            if (consume("aligns")) {
-                if (!expect("("))
-                    return std::nullopt;
-                declaration.alignment = parse_expression();
-                if (!declaration.alignment || !expect(")"))
-                    return std::nullopt;
-            }
+            if (consume("align") && !parse_alignment(declaration.alignment))
+                return std::nullopt;
         }
         if (consume("=")) {
             if (!declaration.generic_parameters.empty() && at("{")) {

@@ -1055,9 +1055,12 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
     };
     const auto enum_instance = [&](const Expr &syntax, const VariantRef &variant) {
         auto type = builtin_type(variant.enum_declaration, variant.enum_declaration->name);
-        if (syntax.kind == Expr::Kind::Selector && syntax.children.size() == 1)
-            if (const auto owner = type_from_syntax(*syntax.children.front()))
+        if (syntax.kind == Expr::Kind::Selector && syntax.children.size() == 1) {
+            if (const auto self = resolve_selector(syntax, file).self_enum)
+                type = type_table_.records[*self];
+            else if (const auto owner = type_from_syntax(*syntax.children.front()))
                 type = resolve_alias(resolve_type_syntax(*owner, file, parameters));
+        }
         check_constant_type(type, file);
         return type_table_.intern(type);
     };
@@ -2487,6 +2490,12 @@ void TypeChecker::bind_type_syntax()
             parameter.constant_type = terms.front();
         }
     };
+    // A method's parameter IDs start with the enclosing type's parameters.
+    // Its constraint list describes only the parameters declared by the method.
+    const auto declared_parameters = [&](const auto &declaration) {
+        const auto &ids = symbols_.parameters.at(&declaration);
+        return std::span { ids }.last(declaration.parameter_constraints.size());
+    };
     for (std::size_t file = 0; file < files_.size(); ++file) {
         for (const auto &top : files_[file].declarations) {
             std::visit(
@@ -2496,7 +2505,7 @@ void TypeChecker::bind_type_syntax()
                             = [&]() -> const std::vector<std::optional<ConstraintExpr>> & {
                             return declaration.parameter_constraints;
                         }();
-                        const auto &ids = symbols_.parameters.at(&declaration);
+                        const auto ids = declared_parameters(declaration);
                         for (std::size_t index = 0; index < constraints.size(); ++index) {
                             if (!constraints[index])
                                 continue;
@@ -2580,7 +2589,7 @@ void TypeChecker::bind_type_syntax()
             std::visit(
                 [&](const auto &declaration) {
                     {
-                        const auto &ids = symbols_.parameters.at(&declaration);
+                        const auto ids = declared_parameters(declaration);
                         for (std::size_t index = 0;
                             index < declaration.parameter_constraints.size(); ++index) {
                             const auto &syntax = declaration.parameter_constraints[index];
@@ -2600,7 +2609,7 @@ void TypeChecker::bind_type_syntax()
             std::visit(
                 [&](const auto &declaration) {
                     {
-                        const auto &ids = symbols_.parameters.at(&declaration);
+                        const auto ids = declared_parameters(declaration);
                         for (std::size_t i = 0; i < declaration.parameter_constraints.size(); ++i)
                             if (declaration.parameter_constraints[i])
                                 bind_bound(symbols_.generic_parameters.at(ids[i]),
@@ -2719,23 +2728,6 @@ void TypeChecker::bind_type_syntax()
             const auto &ids = symbols_.parameters.at(source);
             const auto *function_decl = std::get_if<FuncDecl>(&top.value);
             current_function_ = function_decl;
-            if (function_decl && function_decl->method_owner) {
-                const auto owner = types_.find(syntax_symbol(*function_decl->method_owner, file));
-                if (owner != types_.end()) {
-                    const auto &declaration = *owner->second.declaration;
-                    auto owner_scope = symbols_.scopes.at(&declaration);
-                    for (std::size_t index = 0;
-                        index < std::min(ids.size(), declaration.parameters.size()); ++index)
-                        owner_scope.insert_or_assign(declaration.parameters[index], ids[index]);
-                    for (std::size_t index = 0;
-                        index < std::min(ids.size(), declaration.parameter_constraints.size());
-                        ++index)
-                        if (declaration.parameter_constraints[index])
-                            bind_bound(symbols_.generic_parameters.at(ids[index]),
-                                resolve_constraint(*declaration.parameter_constraints[index],
-                                    type_decl_file(declaration), owner_scope));
-                }
-            }
             std::optional<HIRType> owner;
             bool body_syntax = false;
             std::unordered_set<SymbolId> used_generic_parameters;
@@ -2927,8 +2919,8 @@ void TypeChecker::bind_type_syntax()
                 if (function->instance) {
                     owner = type_of(function->instance->target);
                 } else if (function->method_owner) {
-                    bind(*function->method_owner, bind);
-                    owner = type_of(*function->method_owner);
+                    // Method parameters cannot shadow the enclosing declaration's identity.
+                    owner = resolve_type_syntax(*function->method_owner, file, { });
                     if (const auto *declaration = declaration_for(*owner)) {
                         for (const auto parameter : symbols_.parameters.at(declaration)) {
                             const auto &generic = symbols_.generic_parameters.at(parameter);
@@ -2947,9 +2939,9 @@ void TypeChecker::bind_type_syntax()
                                 owner->arguments.emplace_back(std::move(argument));
                             }
                         }
-                        facts_.checked_type_expressions.insert_or_assign(
-                            function->method_owner.get(), type_table_.intern(*owner));
                     }
+                    facts_.checked_type_expressions.insert_or_assign(
+                        function->method_owner.get(), type_table_.intern(*owner));
                 }
                 for (const auto &parameter : function->parameters) {
                     bind(parameter.type, bind);
@@ -3154,10 +3146,11 @@ HIRValueCategory TypeChecker::classify_expression_category(
     if (expression.kind == Expr::Kind::Bracket && !expression.children.empty()) {
         const auto &base = *expression.children.front();
         const auto found = facts.expression_types.find(&base);
-        if (found != facts.expression_types.end()
-            && type_table_.records[type_table_.resolve_alias(found->second)].kind
-                == HIRType::Kind::Tuple)
-            return classify_expression_category(base, type_table_.records[found->second], facts);
+        if (found != facts.expression_types.end()) {
+            const auto &owner = type_table_.records[type_table_.resolve_alias(found->second)];
+            if (owner.kind == HIRType::Kind::Tuple || owner.is_newtype())
+                return classify_expression_category(base, owner, facts);
+        }
     }
     const bool enum_variant = enum_variant_expressions_.contains(&expression);
     const auto resolved = facts.resolved_expressions.find(&expression);
@@ -3520,7 +3513,8 @@ bool TypeChecker::can_take_address(const Expr &expression) const
         return true;
     const auto found = facts_.resolved_expressions.find(&expression);
     return expression.kind == Expr::Kind::Bracket && !expression.children.empty()
-        && found != facts_.resolved_expressions.end() && found->second.tuple_index.has_value()
+        && found != facts_.resolved_expressions.end()
+        && (found->second.tuple_index || found->second.positional_field)
         && can_take_address(*expression.children.front());
 }
 
@@ -4311,7 +4305,7 @@ void TypeChecker::validate_type_decl(const TypeDecl &type, std::size_t file_inde
     }
     if (type.parameter_constraints.size() != type.parameters.size())
         report(file_index, "type parameter constraints do not match type parameters", type.span);
-    if (type.kind == TypeDecl::Kind::Struct) {
+    if (type.kind == TypeDecl::Kind::Struct || type.kind == TypeDecl::Kind::NewType) {
         for (const auto &field : type.fields) {
             if (field.alignment)
                 field_alignments_[&field]
@@ -4325,7 +4319,17 @@ void TypeChecker::validate_type_decl(const TypeDecl &type, std::size_t file_inde
             if (!names.insert(field.name).second) {
                 report(file_index, "duplicate structure field `" + field.name + "`");
             }
-            validate_type(type_of(field.type), file_index, type.parameters);
+            const auto field_type = type_of(field.type);
+            if (type.kind == TypeDecl::Kind::NewType) {
+                if (resolve_alias(field_type).kind == HIRType::Kind::Void) {
+                    report(file_index, "void cannot be the type of a positional field", field.span);
+                    continue;
+                }
+                if (type.fields.size() == 1
+                    && type_table_.incomplete(type_table_.intern(field_type)))
+                    continue;
+            }
+            validate_type(field_type, file_index, type.parameters);
         }
     }
     if (type.kind == TypeDecl::Kind::Enum) {
@@ -4403,10 +4407,7 @@ void TypeChecker::validate_type_decl(const TypeDecl &type, std::size_t file_inde
         validate_constraint(*type.underlying, file_index, type.parameters);
     else if (type.underlying) {
         const auto underlying = type_of(*type.underlying);
-        const auto represented = resolve_alias(underlying);
-        if (type.kind == TypeDecl::Kind::NewType && represented.kind == HIRType::Kind::Void)
-            report(file_index, "void cannot be the underlying type of a newtype", underlying.span);
-        else if (!type_table_.incomplete(type_table_.intern(underlying)))
+        if (!type_table_.incomplete(type_table_.intern(underlying)))
             validate_type(
                 underlying, file_index, type.parameters, type.kind == TypeDecl::Kind::Alias);
     }
@@ -4836,8 +4837,8 @@ void TypeChecker::validate_type(const HIRType &type, std::size_t file_index,
 {
     std::unordered_set<const TypeDecl *> seen;
     const auto *current = &type;
-    while ((current->kind == TypeDecl::Kind::Alias || current->kind == TypeDecl::Kind::NewType)
-        && current->underlying.has_value() && current->underlying->terms.size() == 1
+    while (current->kind == TypeDecl::Kind::Alias && current->underlying.has_value()
+        && current->underlying->terms.size() == 1
         && current->underlying->terms.front().kind == TypeExpr::Kind::Named) {
         if (!seen.insert(current).second) {
             break;
@@ -4849,24 +4850,6 @@ void TypeChecker::validate_type(const HIRType &type, std::size_t file_index,
         current = found;
     }
     return *current;
-}
-
-[[nodiscard]] HIRType TypeChecker::representation_type(const HIRType &type) const
-{
-    auto current = resolve_alias(type);
-    std::unordered_set<SymbolId> represented;
-    while (current.kind == HIRType::Kind::Named) {
-        const auto *declaration = declaration_for(current);
-        if (declaration == nullptr || declaration->kind != TypeDecl::Kind::NewType
-            || !current.underlying.has_value()
-            || !represented.insert(symbols_.id(declaration)).second)
-            break;
-        const auto underlying
-            = TypeSubstitution(type_table_, symbols_.parameters.at(declaration), current.arguments)
-                  .apply(*current.underlying);
-        current = resolve_alias(type_table_.records[underlying]);
-    }
-    return current;
 }
 
 [[nodiscard]] bool TypeChecker::representation_has_field(
@@ -5575,10 +5558,11 @@ void TypeChecker::refresh_type_syntax(const ConstraintExpr &syntax)
 
 void TypeChecker::refresh_type_syntax(const TypeExpr &syntax)
 {
-    if (syntax.queried_expression)
-        refresh_expression_syntax(*syntax.queried_expression);
-    if (syntax.queried_type)
+    if (syntax.queried_type
+        && is_typeof_type_operand(*syntax.queried_type, current_file_, current_parameters()))
         refresh_type_syntax(*syntax.queried_type);
+    else if (syntax.queried_expression)
+        refresh_expression_syntax(*syntax.queried_expression);
     if (syntax.element)
         refresh_type_syntax(*syntax.element);
     for (const auto &argument : syntax.generic_arguments)
@@ -6471,11 +6455,9 @@ public:
                     continue;
                 const auto owner
                     = checker_.resolve_alias(checker_.type_table_.records[solution.resolve(base)]);
-                if (owner.kind == HIRType::Kind::Tuple) {
-                    const auto index = checker_.tuple_index(*node, owner);
-                    if (index) {
-                        solver_.equate(
-                            nodes_.at(node), owner.arguments[*index].type_id(), origin(node->span));
+                if (owner.kind == HIRType::Kind::Tuple || owner.is_newtype()) {
+                    if (const auto element = checker_.positional_element(*node, owner)) {
+                        solver_.equate(nodes_.at(node), *element, origin(node->span));
                         added = true;
                     }
                     expanded_member_accesses.insert(node);
@@ -6532,7 +6514,6 @@ public:
                     owner = checker_.resolve_alias(
                         checker_.type_table_.records[owner.arguments.front().type_id()]);
                 }
-                owner = checker_.representation_type(owner);
                 std::optional<TypeId> member;
                 if (owner.kind == HIRType::Kind::Array && field->value == "len") {
                     member = from_type(checker_.builtin_type(
@@ -7479,15 +7460,20 @@ private:
         const std::vector<GenericArgumentSyntax> &arguments, const std::vector<TypeId> &actuals,
         TypeId result)
     {
-        const auto &declaration = *resolved.owner_type->declaration;
-        auto owner = checker_.builtin_type(&declaration, declaration.name);
-        for (const auto id : checker_.symbols_.parameters.at(&declaration)) {
-            const auto index = owner.arguments.size();
-            owner.arguments.push_back(index < arguments.size()
-                    ? supplied_argument(id, arguments[index])
-                    : parameter_variable(id));
+        HIRType type;
+        if (resolved.self_enum) {
+            type = checker_.type_table_.records[*resolved.self_enum];
+        } else {
+            const auto &declaration = *resolved.owner_type->declaration;
+            auto owner = checker_.builtin_type(&declaration, declaration.name);
+            for (const auto id : checker_.symbols_.parameters.at(&declaration)) {
+                const auto index = owner.arguments.size();
+                owner.arguments.push_back(index < arguments.size()
+                        ? supplied_argument(id, arguments[index])
+                        : parameter_variable(id));
+            }
+            type = checker_.resolve_alias(owner);
         }
-        const auto type = checker_.resolve_alias(owner);
         if (resolved.variant->payload && actuals.size() == 1) {
             std::unordered_map<SymbolId, GenericArgument> parameters;
             const auto &ids = checker_.symbols_.parameters.at(resolved.enum_type);
@@ -7713,12 +7699,16 @@ private:
                 origin(expression.span));
             return;
         }
-        if (const auto *conversion
-            = checker_.lookup_conversion_type(expression, checker_.current_file_)) {
-            auto target
-                = checker_.builtin_type(conversion->declaration, conversion->declaration->name);
-            target.arguments = checker_.generic_arguments_of(callee_syntax.generic_arguments);
-            solver_.equate(result, from_type(target), origin(expression.span));
+        if (const auto target = checker_.conversion_target(expression)) {
+            const auto id = from_type(*target);
+            solver_.equate(result, id, origin(expression.span));
+            const auto &record = checker_.type_table_.records[id];
+            if (record.is_newtype() && record.fields.size() == actuals.size()) {
+                for (std::size_t i = 0; i < actuals.size(); ++i)
+                    solver_.coerce(actuals[i],
+                        from_type(checker_.type_table_.records[record.fields[i].type]),
+                        origin(actual_sources[i]->span));
+            }
             return;
         }
         if (callee.kind == Expr::Kind::Name && callee.value == "panic") {
@@ -7808,6 +7798,8 @@ private:
                     collect_variant(expression, resolved, *explicit_arguments, actuals, result);
                     return;
                 }
+                if (resolved.self_enum)
+                    return;
                 if (found->declaration->kind == TypeDecl::Kind::Interface) {
                     if (!actuals.empty()) {
                         auto interface = checker_.builtin_type(
@@ -9591,20 +9583,28 @@ bool TypeChecker::is_read_only(const Expr &expression) const
         .value_or(false);
 }
 
-[[nodiscard]] const TypeChecker::TypeRef *TypeChecker::lookup_conversion_type(
-    const Expr &call, std::size_t file) const
+std::optional<HIRType> TypeChecker::conversion_target(const Expr &call) const
 {
-    const auto &callee = call.children.front()->reference();
-    const auto *reference = lookup_type(callee, file);
+    const auto &syntax = *call.children.front();
+    const auto &callee = syntax.reference();
+    if (callee.kind == Expr::Kind::Name && callee.value == self_type_name
+        && syntax.generic_arguments.empty() && current_function_
+        && current_function_->owner_target()) {
+        auto owner = type_of(*current_function_->owner_target());
+        if (resolve_alias(owner).is_newtype())
+            return owner;
+    }
+    const auto *reference = lookup_type(callee, current_file_);
     if (!reference)
-        return nullptr;
+        return std::nullopt;
     const auto kind = reference->declaration->kind;
-    if (kind == TypeDecl::Kind::Alias || kind == TypeDecl::Kind::NewType)
-        return reference;
-    return call.children.size() == 2
-            && (kind == TypeDecl::Kind::Struct || kind == TypeDecl::Kind::Enum)
-        ? reference
-        : nullptr;
+    if (kind != TypeDecl::Kind::Alias && kind != TypeDecl::Kind::NewType
+        && !(call.children.size() == 2
+            && (kind == TypeDecl::Kind::Struct || kind == TypeDecl::Kind::Enum)))
+        return std::nullopt;
+    auto target = builtin_type(reference->declaration, reference->declaration->name);
+    target.arguments = generic_arguments_of(syntax.generic_arguments);
+    return target;
 }
 
 const TypeChecker::SelectorResolution &TypeChecker::resolve_selector(
@@ -9621,7 +9621,21 @@ const TypeChecker::SelectorResolution &TypeChecker::resolve_selector(
                 return selector_resolutions_.emplace(&expression, result).first->second;
         }
         const auto &base = *expression.children.front();
-        if (base.reference().kind == Expr::Kind::Name
+        if (base.kind == Expr::Kind::Name && base.value == self_type_name && current_function_
+            && current_function_->owner_target()) {
+            // Self fixes the enum arguments before contextual inference runs.
+            const auto target
+                = facts_.checked_type_expressions.find(current_function_->owner_target());
+            if (target != facts_.checked_type_expressions.end()) {
+                const auto id = type_table_.resolve_alias(target->second);
+                const auto &type = type_table_.records[id];
+                const auto *owner = type.kind == HIRType::Kind::Named ? type_ref(type) : nullptr;
+                if (owner && owner->declaration->kind == TypeDecl::Kind::Enum) {
+                    result.owner_type = owner;
+                    result.self_enum = id;
+                }
+            }
+        } else if (base.reference().kind == Expr::Kind::Name
             || base.reference().kind == Expr::Kind::Selector)
             result.owner_type = lookup_type(base, file);
         if (const auto key = expression_symbol(base, file)) {
@@ -10431,15 +10445,7 @@ std::optional<HIRType> TypeChecker::infer_selector(const Expr &expression, const
             report(current_file_, "variant constructor requires one payload", expression.span);
             return std::nullopt;
         }
-        auto owner = builtin_type(reference.declaration, reference.declaration->name);
-        owner.arguments = generic_arguments_of(base_syntax.generic_arguments);
-        const auto solved = solved_expression_types_.find(&expression);
-        const auto type = base_syntax.generic_arguments.empty() && expected
-                && find_enum(*expected) == resolved.enum_type
-            ? resolve_alias(*expected)
-            : base_syntax.generic_arguments.empty() && solved != solved_expression_types_.end()
-            ? type_table_.records[solved->second]
-            : resolve_alias(owner);
+        const auto type = qualified_variant_type(resolved, base_syntax, expression, expected);
         return check_variant_call(
             { resolved.enum_type, resolved.variant }, type.arguments, { }, expected);
     }
@@ -10860,25 +10866,46 @@ std::optional<HIRType> TypeChecker::infer_binary(ScalarOperator operation,
 
 std::optional<HIRType> TypeChecker::check_conversion(const Expr &call, const HIRType &target)
 {
-    const auto newtype_underlying = [&](const HIRType &type) -> std::optional<HIRType> {
-        const auto resolved = resolve_alias(type);
-        const auto *declaration = declaration_for(resolved);
-        if (declaration == nullptr || declaration->kind != TypeDecl::Kind::NewType
-            || !declaration->underlying.has_value())
+    const auto &record = type_table_.records[resolved_type_id(target)];
+    if (record.is_newtype()) {
+        const auto *declaration = declaration_for(record);
+        if (call.children.size() != record.fields.size() + 1) {
+            report(current_file_,
+                std::format("newtype `{}` requires {} field arguments, got {}", record.name,
+                    record.fields.size(), call.children.size() - 1),
+                call.span);
             return std::nullopt;
-        const auto underlying = facts_.checked_type_expressions.find(&*declaration->underlying);
-        if (underlying == facts_.checked_type_expressions.end())
+        }
+        const bool imported = module_key(type_decl_file(*declaration)) != module_key(current_file_);
+        if (imported && declaration->is_private) {
+            report(
+                current_file_, "private type cannot be constructed from another module", call.span);
             return std::nullopt;
-        return type_table_.records[TypeSubstitution(
-            type_table_, symbols_.parameters.at(declaration), resolved.arguments)
-                .apply(underlying->second)];
-    };
+        }
+        auto &fields = facts_.resolved_expressions[&call].fields;
+        fields.resize(record.fields.size());
+        for (std::size_t index = 0; index < record.fields.size(); ++index) {
+            const auto &field = type_table_.records[record.fields[index].type];
+            const auto &argument = *call.children[index + 1];
+            if (imported && declaration->fields[index].is_private) {
+                report(current_file_, "private field cannot be initialized from another module",
+                    argument.span);
+                return std::nullopt;
+            }
+            const auto actual
+                = infer_expression(argument, &field, ExpectedTypeDiagnosticOwner::Caller);
+            if (actual && !same_or_deferred_type(*actual, field))
+                report_type_mismatch(
+                    current_file_, std::format("field {}", index), field, *actual, argument.span);
+            fields[index] = &declaration->fields[index];
+        }
+        return target;
+    }
     if (call.children.size() != 2) {
         report(current_file_, "type conversion requires one argument", call.span);
         return std::nullopt;
     }
-    const auto underlying = newtype_underlying(target);
-    const auto actual = infer_expression(*call.children[1], underlying ? &*underlying : nullptr);
+    const auto actual = infer_expression(*call.children[1]);
     if (!actual || actual->kind == HIRType::Kind::Never || same_type(*actual, target))
         return target;
     if (const auto integer = type_table_.integer_type(resolved_type_id(target)); integer
@@ -10891,12 +10918,6 @@ std::optional<HIRType> TypeChecker::check_conversion(const Expr &call, const HIR
         return target;
     if ((is_numeric_type(*actual) && is_numeric_type(target))
         || (is_scalar_value(*actual, bool_type_) && is_integer_type(target)))
-        return target;
-    if (underlying
-        && type_table_.implicitly_convertible(
-            type_table_.intern(*actual), type_table_.intern(*underlying)))
-        return target;
-    if (const auto source = newtype_underlying(*actual); source && same_type(*source, target))
         return target;
     report(current_file_, "incompatible explicit conversion", call.span);
     return std::nullopt;
@@ -11267,15 +11288,10 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
         return std::nullopt;
     }
 
-    if (const auto *type_declaration = lookup_conversion_type(expression, current_file_)) {
-        facts_.resolved_expressions[&callee].type = type_declaration->declaration;
-        auto target
-            = builtin_type(type_declaration->declaration, type_declaration->declaration->name);
-        target.arguments = generic_arguments_of(callee_syntax.generic_arguments);
-        validate_type(target, current_file_,
-            current_function_ == nullptr ? std::vector<std::string> { }
-                                         : function_type_parameter_names(*current_function_));
-        return check_conversion(expression, target);
+    if (const auto target = conversion_target(expression)) {
+        facts_.resolved_expressions[&callee].type = declaration_for(*target);
+        validate_type(*target, current_file_, current_parameter_names());
+        return check_conversion(expression, *target);
     }
     const auto check_instance_call
         = [&](const HIRType &interface, const HIRType &target) -> std::optional<HIRType> {
@@ -11319,27 +11335,21 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
                 report(current_file_, "private type cannot be referenced from another module");
                 return std::nullopt;
             }
-            const auto *enum_type = resolved.enum_type;
-            if (enum_type != nullptr) {
-                const auto *variant = resolved.variant;
-                if (variant != nullptr) {
-                    if (!variant->payload.has_value()) {
-                        report(current_file_, "payloadless variant is a value and cannot be called",
-                            callee.span);
-                        return std::nullopt;
-                    }
-                    const auto solved = solved_expression_types_.find(&expression);
-                    const auto qualified_type = base_syntax.generic_arguments.empty() && expected
-                            && find_enum(*expected) == enum_type
-                        ? resolve_alias(*expected)
-                        : base_syntax.generic_arguments.empty()
-                            && solved != solved_expression_types_.end()
-                        ? type_table_.records[solved->second]
-                        : resolve_alias(make_owner());
-                    facts_.resolved_expressions[&callee].variant = variant;
-                    return check_variant_call(
-                        { enum_type, variant }, qualified_type.arguments, arguments, expected);
+            if (const auto *variant = resolved.variant) {
+                if (!variant->payload.has_value()) {
+                    report(current_file_, "payloadless variant is a value and cannot be called",
+                        callee.span);
+                    return std::nullopt;
                 }
+                const auto type
+                    = qualified_variant_type(resolved, base_syntax, expression, expected);
+                facts_.resolved_expressions[&callee].variant = variant;
+                return check_variant_call(
+                    { resolved.enum_type, variant }, type.arguments, arguments, expected);
+            }
+            if (resolved.self_enum) {
+                report(current_file_, "unknown qualified variant", callee.span);
+                return std::nullopt;
             }
         }
         if (const auto *owner = resolved.owner_type) {
@@ -11764,7 +11774,7 @@ std::optional<HIRType> TypeChecker::infer_field(const Expr &expression)
         base = type_table_.records[normalized.arguments.front().type_id()];
         ++pointer_dereferences;
     }
-    base = representation_type(*base);
+    base = resolve_alias(*base);
     if (base->kind == HIRType::Kind::Array) {
         if (expression.value == "len") {
             const auto found = types_.find(SymbolKey { core_module, "usize" });
@@ -11821,7 +11831,7 @@ std::optional<HIRType> TypeChecker::infer_field(const Expr &expression)
         .apply(type_of(field->type));
 }
 
-std::optional<std::size_t> TypeChecker::tuple_index(const Expr &expression, const HIRType &tuple)
+std::optional<TypeId> TypeChecker::positional_element(const Expr &expression, const HIRType &owner)
 {
     if (expression.generic_arguments.size() != 1
         || !expression.generic_arguments.front().expression)
@@ -11830,14 +11840,31 @@ std::optional<std::size_t> TypeChecker::tuple_index(const Expr &expression, cons
     const auto constant = resolve_constant_syntax(syntax, current_file_, current_parameters());
     const auto integer = constant ? concrete_integer(*constant) : std::nullopt;
     const auto index = integer ? integer->to_uint64() : std::nullopt;
-    if (!index || *index >= tuple.arguments.size()) {
+    const auto count = owner.is_newtype() ? owner.fields.size() : owner.arguments.size();
+    if (!index || *index >= count) {
         report(current_file_,
-            "tuple index must be a nonnegative compile-time integer less than its arity",
+            owner.is_newtype()
+                ? "newtype index must be a nonnegative compile-time integer less than its field "
+                  "count"
+                : "tuple index must be a nonnegative compile-time integer less than its arity",
             syntax.span);
         return std::nullopt;
     }
-    facts_.resolved_expressions[&expression].tuple_index = *index;
-    return *index;
+    auto &resolved = facts_.resolved_expressions[&expression];
+    if (owner.is_newtype()) {
+        const auto *declaration = declaration_for(owner);
+        const auto &field = declaration->fields[*index];
+        if ((declaration->is_private || field.is_private)
+            && module_key(type_decl_file(*declaration)) != module_key(current_file_)) {
+            report(
+                current_file_, "private field cannot be accessed from another module", syntax.span);
+            return std::nullopt;
+        }
+        resolved.positional_field = &field;
+        return owner.fields[*index].type;
+    }
+    resolved.tuple_index = *index;
+    return owner.arguments[*index].type_id();
 }
 
 std::optional<HIRType> TypeChecker::infer_slice(const Expr &expression)
@@ -11903,16 +11930,15 @@ std::optional<HIRType> TypeChecker::infer_index(const Expr &expression)
     base = resolve_alias(*base);
     if (base->kind == HIRType::Kind::Never)
         return never_type();
-    if (base->kind == HIRType::Kind::Tuple) {
-        const auto index = tuple_index(expression, *base);
-        return index
-            ? std::optional<HIRType>(type_table_.records[base->arguments[*index].type_id()])
-            : std::nullopt;
+    if (base->kind == HIRType::Kind::Tuple || base->is_newtype()) {
+        const auto element = positional_element(expression, *base);
+        return element ? std::optional<HIRType>(type_table_.records[*element]) : std::nullopt;
     }
     if ((base->kind != HIRType::Kind::Slice && base->kind != HIRType::Kind::Array)
         || base->arguments.size() != 1) {
         report(current_file_,
-            std::format("cannot index value of type `{}`: expected an array, slice, or tuple",
+            std::format(
+                "cannot index value of type `{}`: expected an array, slice, tuple, or newtype",
                 type_table_.display(type_table_.intern(*base))),
             expression.children.front()->span);
         return std::nullopt;
@@ -12120,6 +12146,24 @@ bool TypeChecker::check_argument_count(
         return true;
     report(current_file_, "wrong number of arguments");
     return false;
+}
+
+HIRType TypeChecker::qualified_variant_type(const SelectorResolution &resolved, const Expr &base,
+    const Expr &expression, const HIRType *expected) const
+{
+    if (resolved.self_enum)
+        return type_table_.records[*resolved.self_enum];
+    if (base.generic_arguments.empty()) {
+        if (expected && find_enum(*expected) == resolved.enum_type)
+            return resolve_alias(*expected);
+        if (const auto solved = solved_expression_types_.find(&expression);
+            solved != solved_expression_types_.end())
+            return type_table_.records[solved->second];
+    }
+    const auto *declaration = resolved.owner_type->declaration;
+    auto owner = builtin_type(declaration, declaration->name);
+    owner.arguments = generic_arguments_of(base.generic_arguments);
+    return resolve_alias(owner);
 }
 
 std::optional<HIRType> TypeChecker::check_variant_call(const VariantRef &reference,

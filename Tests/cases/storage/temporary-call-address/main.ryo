@@ -1,6 +1,17 @@
 import "std/testing";
 
-type Cell struct { value: i32 }
+type Cell struct {
+    value: i32,
+
+    func increment(self: *Cell) i32 {
+        self.value += 1;
+        return self.value;
+    }
+
+    func read(self: *const Cell) i32 {
+        return self.value;
+    }
+}
 
 func make_cell(value: i32) Cell {
     return Cell{value: value};
@@ -9,15 +20,6 @@ func make_cell(value: i32) Cell {
 func increment(cell: *Cell) i32 {
     cell.value += 1;
     return cell.value;
-}
-
-func Cell.increment(self: *Cell) i32 {
-    self.value += 1;
-    return self.value;
-}
-
-func Cell.read(self: *const Cell) i32 {
-    return self.value;
 }
 
 func make_counted(calls: *i32) Cell {
@@ -40,4 +42,3 @@ test "temporary values support explicit addresses and pointer receivers" {
 
 // RUN: test --opt-level=0 --check-unsafe
 // RUN: test --opt-level=3 --check-unsafe
-

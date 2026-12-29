@@ -161,44 +161,44 @@ func unix_nanos(seconds: i64, nanoseconds: i64) i64 {
 
 pub type Duration struct {
     nanos: u64,
-}
 
-pub func Duration.from_nanos(value: u64) Self {
-    return Self{nanos: value};
-}
+    pub func from_nanos(value: u64) Self {
+        return Self{nanos: value};
+    }
 
-pub func Duration.from_micros(value: u64) Self {
-    if value > (limits.max(u64) / 1000) { panic(); }
-    return Self{nanos: value * 1000};
-}
+    pub func from_micros(value: u64) Self {
+        if value > (limits.max(u64) / 1000) { panic(); }
+        return Self{nanos: value * 1000};
+    }
 
-pub func Duration.from_millis(value: u64) Self {
-    if value > (limits.max(u64) / 1000000) { panic(); }
-    return Self{nanos: value * 1000000};
-}
+    pub func from_millis(value: u64) Self {
+        if value > (limits.max(u64) / 1000000) { panic(); }
+        return Self{nanos: value * 1000000};
+    }
 
-pub func Duration.from_secs(value: u64) Self {
-    if value > (limits.max(u64) / 1000000000) { panic(); }
-    return Self{nanos: value * 1000000000};
-}
+    pub func from_secs(value: u64) Self {
+        if value > (limits.max(u64) / 1000000000) { panic(); }
+        return Self{nanos: value * 1000000000};
+    }
 
-pub func Duration.as_nanos(self: Self) u64 { return self.nanos; }
-pub func Duration.as_micros(self: Self) u64 { return self.nanos / 1000; }
-pub func Duration.as_millis(self: Self) u64 { return self.nanos / 1000000; }
-pub func Duration.as_secs(self: Self) u64 { return self.nanos / 1000000000; }
+    pub func as_nanos(self: Self) u64 { return self.nanos; }
+    pub func as_micros(self: Self) u64 { return self.nanos / 1000; }
+    pub func as_millis(self: Self) u64 { return self.nanos / 1000000; }
+    pub func as_secs(self: Self) u64 { return self.nanos / 1000000000; }
 
-pub func Duration.checked_add(self: Self, other: Self) Option[Duration] {
-    if self.nanos > limits.max(u64) - other.nanos { return None; }
-    return Some(Self{nanos: self.nanos + other.nanos});
-}
+    pub func checked_add(self: Self, other: Self) Option[Duration] {
+        if self.nanos > limits.max(u64) - other.nanos { return None; }
+        return Some(Self{nanos: self.nanos + other.nanos});
+    }
 
-pub func Duration.checked_sub(self: Self, other: Self) Option[Duration] {
-    if self.nanos < other.nanos { return None; }
-    return Some(Self{nanos: self.nanos - other.nanos});
-}
+    pub func checked_sub(self: Self, other: Self) Option[Duration] {
+        if self.nanos < other.nanos { return None; }
+        return Some(Self{nanos: self.nanos - other.nanos});
+    }
 
-pub func Duration.less_than(self: Self, other: Self) bool {
-    return self.nanos < other.nanos;
+    pub func less_than(self: Self, other: Self) bool {
+        return self.nanos < other.nanos;
+    }
 }
 
 instance Eq[Self] for Duration {
@@ -209,35 +209,35 @@ instance Eq[Self] for Duration {
 
 pub type Instant struct {
     nanos: u64,
-}
 
-pub func Instant.from_nanos(value: u64) Self {
-    return Self{nanos: value};
-}
-
-pub func Instant.as_nanos(self: Self) u64 {
-    return self.nanos;
-}
-
-pub func Instant.checked_duration_since(self: Self, earlier: Self) Option[Duration] {
-    if self.nanos < earlier.nanos { return None; }
-    return Some(Duration.from_nanos(self.nanos - earlier.nanos));
-}
-
-pub func Instant.duration_since(self: Self, earlier: Self) Duration {
-    switch self.checked_duration_since(earlier) {
-    case Some(duration): return duration;
-    case None: return Duration.from_nanos(0);
+    pub func from_nanos(value: u64) Self {
+        return Self{nanos: value};
     }
-}
 
-pub func Instant.checked_add(self: Self, duration: Duration) Option[Instant] {
-    if self.nanos > limits.max(u64) - duration.as_nanos() { return None; }
-    return Some(Self{nanos: self.nanos + duration.as_nanos()});
-}
+    pub func as_nanos(self: Self) u64 {
+        return self.nanos;
+    }
 
-pub func Instant.is_before(self: Self, other: Self) bool {
-    return self.nanos < other.nanos;
+    pub func checked_duration_since(self: Self, earlier: Self) Option[Duration] {
+        if self.nanos < earlier.nanos { return None; }
+        return Some(Duration.from_nanos(self.nanos - earlier.nanos));
+    }
+
+    pub func duration_since(self: Self, earlier: Self) Duration {
+        switch self.checked_duration_since(earlier) {
+        case Some(duration): return duration;
+        case None: return Duration.from_nanos(0);
+        }
+    }
+
+    pub func checked_add(self: Self, duration: Duration) Option[Instant] {
+        if self.nanos > limits.max(u64) - duration.as_nanos() { return None; }
+        return Some(Self{nanos: self.nanos + duration.as_nanos()});
+    }
+
+    pub func is_before(self: Self, other: Self) bool {
+        return self.nanos < other.nanos;
+    }
 }
 
 instance Eq[Self] for Instant {
@@ -248,55 +248,55 @@ instance Eq[Self] for Instant {
 
 pub type Timestamp struct {
     unix_nanos: i64,
-}
 
-pub func Timestamp.from_unix_nanos(value: i64) Self {
-    return Self{unix_nanos: value};
-}
-
-pub func Timestamp.as_unix_nanos(self: Self) i64 {
-    return self.unix_nanos;
-}
-
-pub func Timestamp.checked_duration_since(self: Self, earlier: Self) Option[Duration] {
-    if self.unix_nanos < earlier.unix_nanos { return None; }
-    if earlier.unix_nanos < 0 && self.unix_nanos >= 0 {
-        let earlier_magnitude = u64(~earlier.unix_nanos) + 1;
-        return Some(Duration.from_nanos(u64(self.unix_nanos) + earlier_magnitude));
-    }
-    return Some(Duration.from_nanos(u64(self.unix_nanos - earlier.unix_nanos)));
-}
-
-pub func Timestamp.duration_since(self: Self, earlier: Self) Duration {
-    switch self.checked_duration_since(earlier) {
-    case Some(duration): return duration;
-    case None: return Duration.from_nanos(0);
-    }
-}
-
-pub func Timestamp.checked_add(self: Self, duration: Duration) Option[Timestamp] {
-    let amount = duration.as_nanos();
-    if self.unix_nanos >= 0 {
-        if amount > u64(limits.max(i64)) - u64(self.unix_nanos) { return None; }
-        return Some(Self{unix_nanos: self.unix_nanos + i64(amount)});
+    pub func from_unix_nanos(value: i64) Self {
+        return Self{unix_nanos: value};
     }
 
-    let magnitude = u64(~self.unix_nanos) + 1;
-    if amount < magnitude {
-        let remaining = magnitude - amount;
-        if remaining == u64(limits.max(i64)) + 1 {
-            return Some(Self{unix_nanos: limits.min(i64)});
+    pub func as_unix_nanos(self: Self) i64 {
+        return self.unix_nanos;
+    }
+
+    pub func checked_duration_since(self: Self, earlier: Self) Option[Duration] {
+        if self.unix_nanos < earlier.unix_nanos { return None; }
+        if earlier.unix_nanos < 0 && self.unix_nanos >= 0 {
+            let earlier_magnitude = u64(~earlier.unix_nanos) + 1;
+            return Some(Duration.from_nanos(u64(self.unix_nanos) + earlier_magnitude));
         }
-        return Some(Self{unix_nanos: -i64(remaining)});
+        return Some(Duration.from_nanos(u64(self.unix_nanos - earlier.unix_nanos)));
     }
 
-    let positive = amount - magnitude;
-    if positive > u64(limits.max(i64)) { return None; }
-    return Some(Self{unix_nanos: i64(positive)});
-}
+    pub func duration_since(self: Self, earlier: Self) Duration {
+        switch self.checked_duration_since(earlier) {
+        case Some(duration): return duration;
+        case None: return Duration.from_nanos(0);
+        }
+    }
 
-pub func Timestamp.is_before(self: Self, other: Self) bool {
-    return self.unix_nanos < other.unix_nanos;
+    pub func checked_add(self: Self, duration: Duration) Option[Timestamp] {
+        let amount = duration.as_nanos();
+        if self.unix_nanos >= 0 {
+            if amount > u64(limits.max(i64)) - u64(self.unix_nanos) { return None; }
+            return Some(Self{unix_nanos: self.unix_nanos + i64(amount)});
+        }
+
+        let magnitude = u64(~self.unix_nanos) + 1;
+        if amount < magnitude {
+            let remaining = magnitude - amount;
+            if remaining == u64(limits.max(i64)) + 1 {
+                return Some(Self{unix_nanos: limits.min(i64)});
+            }
+            return Some(Self{unix_nanos: -i64(remaining)});
+        }
+
+        let positive = amount - magnitude;
+        if positive > u64(limits.max(i64)) { return None; }
+        return Some(Self{unix_nanos: i64(positive)});
+    }
+
+    pub func is_before(self: Self, other: Self) bool {
+        return self.unix_nanos < other.unix_nanos;
+    }
 }
 
 instance Eq[Self] for Timestamp {

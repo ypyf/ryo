@@ -1,0 +1,6 @@
+type A(i32) struct {}
+func main() { let raw = i32(A(1)); }
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "incompatible explicit conversion"

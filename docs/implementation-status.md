@@ -111,7 +111,7 @@ qualified and named imports, and direct member imports.
 
 ## Specified but pending implementation
 
-The language specification now defines the `aligns` declaration modifier and
+The language specification now defines the `align` declaration modifier and
 `align_cast(pointer)` in [Ryo Alignment](alignment.md), with corresponding
 syntax, type-layout, pointer-safety, and C-ABI rules. These documents describe
 the intended language contract. Full compiler support is still pending,
@@ -126,7 +126,7 @@ does not by itself provide those representation guarantees.
 Existing typed-pointer alignment handling in the backend, or an IR alignment
 field, does not by itself implement this contract. Until the pending work is
 complete, the implementation-status claims below must not be read as support
-for arbitrary `aligns` declarations or `align_cast` expressions.
+for arbitrary `align` declarations or `align_cast` expressions.
 
 ## Product types and aggregate constants differences
 

@@ -1,0 +1,7 @@
+import "model";
+func main() { let value = model.A.make()[0]; }
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "private field cannot be accessed"
+// PROJECT: .

@@ -14,78 +14,78 @@ pub type ArenaAlloc struct {
     first: *ArenaChunk,
     current: *ArenaChunk,
     chunk_size: usize,
-}
 
-pub func ArenaAlloc.new(chunk_size: usize) Self {
-    size := chunk_size;
-    if size < minimum_chunk_size { size = minimum_chunk_size; }
-    return Self{first: nil, current: nil, chunk_size: size};
-}
+    pub func new(chunk_size: usize) Self {
+        size := chunk_size;
+        if size < minimum_chunk_size { size = minimum_chunk_size; }
+        return Self{first: nil, current: nil, chunk_size: size};
+    }
 
-func ArenaAlloc.alloc_bytes(self: *Self, size: usize, alignment: usize) *u8
-    uses {Alloc, Failure[AllocationError]} {
-    // After reset, exhaust the retained chain before appending at its tail.
-    chunk := self.current;
-    while chunk != nil {
-        if chunk.alignment >= alignment {
-            let mask = alignment - 1;
-            let padding = (alignment - (chunk.used & mask)) & mask;
-            let remaining = chunk.capacity - chunk.used;
-            if padding <= remaining && size <= remaining - padding {
-                let offset = chunk.used + padding;
-                chunk.used = offset + size;
-                self.current = chunk;
-                return chunk.data + offset;
+    func alloc_bytes(self: *Self, size: usize, alignment: usize) *u8
+        uses {Alloc, Failure[AllocationError]} {
+        // After reset, exhaust the retained chain before appending at its tail.
+        chunk := self.current;
+        while chunk != nil {
+            if chunk.alignment >= alignment {
+                let mask = alignment - 1;
+                let padding = (alignment - (chunk.used & mask)) & mask;
+                let remaining = chunk.capacity - chunk.used;
+                if padding <= remaining && size <= remaining - padding {
+                    let offset = chunk.used + padding;
+                    chunk.used = offset + size;
+                    self.current = chunk;
+                    return chunk.data + offset;
+                }
             }
+            if chunk.next == nil { break; }
+            chunk = chunk.next;
         }
-        if chunk.next == nil { break; }
-        chunk = chunk.next;
+
+        // The backing allocator aligns the base, so the first item starts at zero.
+        capacity := self.chunk_size;
+        if capacity < size { capacity = size; }
+        let data = Alloc.alloc(capacity, alignment);
+        let node = alloc[ArenaChunk](1);
+        node[0] = ArenaChunk{
+            data: data,
+            capacity: capacity,
+            used: size,
+            alignment: alignment,
+            next: nil,
+        };
+        if chunk == nil { self.first = node.ptr; }
+        else { chunk.next = node.ptr; }
+        self.current = node.ptr;
+        return data;
     }
 
-    // The backing allocator aligns the base, so the first item starts at zero.
-    capacity := self.chunk_size;
-    if capacity < size { capacity = size; }
-    let data = Alloc.alloc(capacity, alignment);
-    let node = alloc[ArenaChunk](1);
-    node[0] = ArenaChunk{
-        data: data,
-        capacity: capacity,
-        used: size,
-        alignment: alignment,
-        next: nil,
-    };
-    if chunk == nil { self.first = node.ptr; }
-    else { chunk.next = node.ptr; }
-    self.current = node.ptr;
-    return data;
-}
-
-pub func ArenaAlloc.alloc[T](self: *Self, count: usize) []T
-    uses {Alloc, Failure[AllocationError]} {
-    if count == 0 { return nil; }
-    if sizeof(T) == 0 { return []T(nil, count); }
-    let byte_count = checked_mul(sizeof(T), count);
-    let pointer: *T = align_cast(self.alloc_bytes(byte_count, alignof(T)));
-    return []T(pointer, count);
-}
-
-pub func ArenaAlloc.reset(self: *Self) {
-    var chunk = self.first;
-    while chunk != nil {
-        chunk.used = 0;
-        chunk = chunk.next;
+    pub func alloc[T](self: *Self, count: usize) []T
+        uses {Alloc, Failure[AllocationError]} {
+        if count == 0 { return nil; }
+        if sizeof(T) == 0 { return []T(nil, count); }
+        let byte_count = checked_mul(sizeof(T), count);
+        let pointer: *T = align_cast(self.alloc_bytes(byte_count, alignof(T)));
+        return []T(pointer, count);
     }
-    self.current = self.first;
-}
 
-pub func ArenaAlloc.drop(self: *Self) uses {Alloc} {
-    var chunk = self.first;
-    while chunk != nil {
-        let next = chunk.next;
-        Alloc.free(chunk.data);
-        free([]ArenaChunk(chunk, 1));
-        chunk = next;
+    pub func reset(self: *Self) {
+        var chunk = self.first;
+        while chunk != nil {
+            chunk.used = 0;
+            chunk = chunk.next;
+        }
+        self.current = self.first;
     }
-    self.first = nil;
-    self.current = nil;
+
+    pub func drop(self: *Self) uses {Alloc} {
+        var chunk = self.first;
+        while chunk != nil {
+            let next = chunk.next;
+            Alloc.free(chunk.data);
+            free([]ArenaChunk(chunk, 1));
+            chunk = next;
+        }
+        self.first = nil;
+        self.current = nil;
+    }
 }

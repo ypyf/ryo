@@ -674,6 +674,7 @@ struct MirVerificationResult {
 };
 
 struct ResolvedExpression {
+    const FieldDecl *positional_field = nullptr;
     std::optional<std::size_t> tuple_index;
     bool indirect_call = false;
     const Expr *applied_reference = nullptr;

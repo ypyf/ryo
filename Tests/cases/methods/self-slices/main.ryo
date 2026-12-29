@@ -1,32 +1,34 @@
 import "std/testing";
 
-type Packet[T] struct { value: T }
+type Packet[T] struct {
+    value: T,
 
-func Packet.tail(values: *[3]Self) []Self {
-    let view: []Self = values[..];
-    return view[1..];
-}
+    func tail(values: *[3]Self) []Self {
+        let view: []Self = values[..];
+        return view[1..];
+    }
 
-func Packet.readonly(values: []Self) []const Self {
-    let view: []const Self = values;
-    return view[..];
-}
+    func readonly(values: []Self) []const Self {
+        let view: []const Self = values;
+        return view[..];
+    }
 
-func Packet.from_pointer(pointer: *Self, length: usize) []Self {
-    return []Self(pointer, length);
-}
+    func from_pointer(pointer: *Self, length: usize) []Self {
+        return []Self(pointer, length);
+    }
 
-func Packet.readonly_from_pointer(pointer: *const Self, length: usize) []const Self {
-    return []const Self(pointer, length);
-}
+    func readonly_from_pointer(pointer: *const Self, length: usize) []const Self {
+        return []const Self(pointer, length);
+    }
 
-func Packet.views(values: []Self) [2][]const Self {
-    return [2][]const Self{values, values[1..]};
-}
+    func views(values: []Self) [2][]const Self {
+        return [2][]const Self{values, values[1..]};
+    }
 
-func Packet.empty() []Self {
-    let view: []Self = nil;
-    return view;
+    func empty() []Self {
+        let view: []Self = nil;
+        return view;
+    }
 }
 
 test "generic methods resolve mutable and readonly Self slices" {

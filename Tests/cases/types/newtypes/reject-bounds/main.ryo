@@ -1,0 +1,6 @@
+type Pair(i32, bool) struct {}
+func main() { let missing = Pair(1, true)[2]; }
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "newtype index"

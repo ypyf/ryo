@@ -29,7 +29,6 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #include <ryo/compiler/driver.hpp>
@@ -137,6 +136,10 @@ private:
         TypeId type, DeclarationId declaration) const;
 
     std::optional<unsigned> field_index(TypeId type, DeclarationId declaration) const;
+
+    unsigned physical_index(TypeId type, unsigned index) const;
+
+    StructType *aggregate_storage(TypeId id, ArrayRef<Type *> fields, StructType *named = nullptr);
 
     std::optional<unsigned> variant_index(TypeId type, DeclarationId declaration) const;
 
@@ -297,8 +300,6 @@ private:
     std::unordered_map<DeclarationId, llvm::GlobalVariable *> globals_;
 
     std::unordered_map<TypeId, EnumLayout> enum_layouts_;
-
-    std::unordered_set<TypeId> building_storage_types_;
 
     std::unordered_map<FunctionId, Function *> functions_;
     std::unordered_map<FunctionId, Function *> c_exports_;

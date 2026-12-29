@@ -1,11 +1,11 @@
 import "std/io";
 import { Display, print } from "std/fmt";
 
-type A i32;
+type A(i32) struct {}
 
 instance Display for A {
     func write(self: A) uses {io.Writer} {
-        i32(self).write();
+        self[0].write();
     }
 }
 

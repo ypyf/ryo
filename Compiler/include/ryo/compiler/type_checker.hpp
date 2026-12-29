@@ -254,6 +254,7 @@ private:
         const TypeDecl *enum_type = nullptr;
         const VariantDecl *variant = nullptr;
         const InterfaceMethod *operation = nullptr;
+        std::optional<TypeId> self_enum;
     };
 
     void report(std::size_t file_index, std::string message, SourceSpan span = { });
@@ -498,7 +499,6 @@ private:
     HIRType builtin_type(const TypeDecl *declaration, std::string name) const;
     void visit_type_declaration(SymbolId name, std::unordered_map<SymbolId, int> &colors,
         std::unordered_set<SymbolId> &reported);
-    [[nodiscard]] HIRType representation_type(const HIRType &type) const;
     void validate_type_decl(const TypeDecl &type, std::size_t file_index);
     void validate_effect_decl(const EffectDecl &effect, std::size_t file_index);
     void validate_func_decl(const FuncDecl &function, std::size_t file_index);
@@ -559,8 +559,7 @@ private:
     [[nodiscard]] bool is_location(const Expr &expression) const;
     [[nodiscard]] bool is_read_only_binding(const Expr &expression) const;
     [[nodiscard]] bool is_read_only(const Expr &expression) const;
-    [[nodiscard]] const TypeRef *lookup_conversion_type(
-        const Expr &call, std::size_t file_index) const;
+    [[nodiscard]] std::optional<HIRType> conversion_target(const Expr &call) const;
     [[nodiscard]] const SelectorResolution &resolve_selector(
         const Expr &expression, std::size_t file_index) const;
     [[nodiscard]] const TypeDecl *declaration_for(const HIRType &type) const;
@@ -571,7 +570,7 @@ private:
         const Expr &expression, const HIRType &type, const CheckedExpressions &facts) const;
     [[nodiscard]] std::size_t type_decl_file(const TypeDecl &declaration) const;
     std::optional<HIRType> infer_selector(const Expr &expression, const HIRType *expected);
-    std::optional<std::size_t> tuple_index(const Expr &expression, const HIRType &tuple);
+    std::optional<TypeId> positional_element(const Expr &expression, const HIRType &owner);
     std::optional<HIRType> infer_index(const Expr &expression);
     std::optional<HIRType> infer_slice(const Expr &expression);
     std::optional<HIRType> infer_struct_literal(const Expr &expression);
@@ -633,6 +632,8 @@ private:
     std::vector<CallArgumentComponent> expand_call_arguments(
         const Expr &call, const std::vector<const Expr *> &arguments);
     bool check_argument_count(const std::vector<const Expr *> &arguments, std::size_t expected);
+    [[nodiscard]] HIRType qualified_variant_type(const SelectorResolution &resolved,
+        const Expr &base, const Expr &expression, const HIRType *expected) const;
     std::optional<HIRType> check_variant_call(const VariantRef &reference,
         const std::vector<GenericArgument> &generic_arguments,
         const std::vector<const Expr *> &arguments, const HIRType *expected);

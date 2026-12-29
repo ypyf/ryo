@@ -1,4 +1,8 @@
-func Counter.read(self: *Counter) i64 {
-    return self.value;
+type Counter struct {
+    value: i64,
+
+    func read(self: *Counter) i64 {
+        return self.value;
+    }
+    func constant() i64 { return 7; }
 }
-func Counter.constant() i64 { return 7; }

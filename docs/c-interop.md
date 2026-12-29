@@ -124,7 +124,7 @@ extern "C" func ColorToInt(color: Color) ffi.c_int;
 extern "C" func release(image: *Image);
 ```
 
-An `extern "C" struct` may use the `aligns` declaration modifier on the
+An `extern "C" struct` may use the `align` declaration modifier on the
 record and on supported fields. The requested record and field alignments must
 be valid for the selected target C ABI. An `extern "C" struct` uses
 declaration-order fields and one target ABI layout.

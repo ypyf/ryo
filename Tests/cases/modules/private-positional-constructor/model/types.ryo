@@ -1,0 +1,1 @@
+pub type Mixed(pub i32, bool) struct {}

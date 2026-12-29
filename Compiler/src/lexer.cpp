@@ -136,7 +136,7 @@ struct CharacterValue {
         "as",
         "from",
         "pub",
-        "aligns",
+        "align",
         "type",
         "struct",
         "enum",

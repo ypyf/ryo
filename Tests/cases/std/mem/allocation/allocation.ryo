@@ -4,7 +4,7 @@ import "std/testing";
 import { Failure } from "std/effects";
 
 type Marker struct {}
-type Line aligns(64) struct { value: u8, }
+type Line align(64) struct { value: u8, }
 
 test "heap allocations preserve element alignment and stride" {
     {

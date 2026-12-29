@@ -1,3 +1,10 @@
-type Marker[T] struct {}
-type Choice[T] enum { Some(T) }
-type ArrayBox[N: usize] struct { values: [N]u8 }
+type Choice[T] enum {
+    Some(T),
+
+    func tag(self: Choice[T]) i64 { return 3; }
+}
+type ArrayBox[N: usize] struct {
+    values: [N]u8,
+
+    func size(self: Self) usize { return N; }
+}

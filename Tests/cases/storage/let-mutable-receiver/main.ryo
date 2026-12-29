@@ -1,5 +1,8 @@
-type Cell struct { value: i32, }
-func Cell.set(self: *Self) { self.value = 2; }
+type Cell struct {
+    value: i32,
+
+    func set(self: *Self) { self.value = 2; }
+}
 test { let cell = Cell{value: 1}; cell.set(); }
 
 // RUN: test

@@ -1,5 +1,8 @@
-type Cell struct { value: i32 }
-func Cell.set(self: *Cell) { self.value = 2; }
+type Cell struct {
+    value: i32,
+
+    func set(self: *Cell) { self.value = 2; }
+}
 test "readonly method" { let c = Cell{value:1}; let p: *const Cell = &c; (*p).set(); }
 
 // RUN: test

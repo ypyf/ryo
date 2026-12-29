@@ -1,6 +1,6 @@
-func Marker.identity(value: T) T {
-    let copied: T = value;
-    return copied;
+type Marker[T] struct {
+    func identity(value: T) T {
+        let copied: T = value;
+        return copied;
+    }
 }
-func Choice.tag(self: Choice[T]) i64 { return 3; }
-func ArrayBox.size(self: Self) usize { return N; }

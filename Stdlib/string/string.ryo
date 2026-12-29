@@ -16,6 +16,229 @@ pub type StringError enum {
 
 pub type String struct {
     storage: vec.Vec[u8],
+
+    pub func new() Self {
+        return Self{storage: vec.Vec[u8].new()};
+    }
+
+    pub func from_slice(bytes: []const u8) Self uses {mem.Alloc, Failure[StringError]} {
+        // Copies raw bytes without validating UTF-8. Callers that need validated
+        // text must establish that contract before using this constructor.
+        let v = vec.Vec[u8].from_slice(bytes) catch Failure.raise(_) => Failure.raise(StringError.AllocationError);
+        return Self{storage: v};
+    }
+
+    pub func from_validated_slice(bytes: []const u8) Self uses {mem.Alloc, Failure[StringError]} {
+        // Kept as an explicit fast-path name for callers that already validated
+        // their bytes. Like from_slice, it copies without checking UTF-8.
+        let v = vec.Vec[u8].from_slice(bytes) catch Failure.raise(_) => Failure.raise(StringError.AllocationError);
+        return Self{storage: v};
+    }
+
+    pub func from_slices(parts: ...[]const u8) Self uses {mem.Alloc, Failure[StringError]} {
+        // Copies raw bytes without validating UTF-8.
+        return String.from_validated_slices(...parts);
+    }
+
+    pub func from_validated_slices(parts: ...[]const u8) Self uses {mem.Alloc, Failure[StringError]} {
+        // Kept as an explicit fast-path name. The bytes are copied as-is.
+        let v = vec.Vec[u8].from_slices(...parts)
+            catch Failure.raise(_) => Failure.raise(StringError.AllocationError);
+        return Self{storage: v};
+    }
+
+    pub func repeat(bytes: []const u8, count: usize) Self uses {mem.Alloc, Failure[StringError]} {
+        // Repeats raw bytes without validating UTF-8.
+        let v = vec.Vec[u8].repeat(bytes, count)
+            catch Failure.raise(_) => Failure.raise(StringError.AllocationError);
+        return Self{storage: v};
+    }
+
+    pub func as_bytes(self: Self) []const u8 {
+        return self.storage.as_slice();
+    }
+
+    pub func len(self: Self) usize {
+        return self.storage.len();
+    }
+
+    pub func is_empty(self: Self) bool {
+        return self.storage.is_empty();
+    }
+
+    pub func reserve(self: *Self, additional: usize) uses {mem.Alloc, Failure[StringError]} {
+        self.storage.reserve(additional)
+            catch Failure.raise(_) =>
+                Failure.raise(StringError.AllocationError);
+    }
+
+    pub func byte_at(self: Self, index: usize) Option[u8] {
+        if index >= self.storage.len() {
+            return None;
+        }
+        let bytes = self.as_bytes();
+        return Some(bytes[index]);
+    }
+
+    pub func starts_with(self: Self, prefix: Self) bool {
+        let left = self.as_bytes();
+        let right = prefix.as_bytes();
+        if right.len > left.len { return false; }
+        var index: usize = 0;
+        while index < right.len {
+            if left[index] != right[index] { return false; }
+            index += 1;
+        }
+        return true;
+    }
+
+    pub func ends_with(self: Self, suffix: Self) bool {
+        let left = self.as_bytes();
+        let right = suffix.as_bytes();
+        if right.len > left.len { return false; }
+        let offset = left.len - right.len;
+        var index: usize = 0;
+        while index < right.len {
+            if left[offset + index] != right[index] { return false; }
+            index += 1;
+        }
+        return true;
+    }
+
+    pub func index_of(self: Self, needle: Self) Option[usize] {
+        let bytes = self.as_bytes();
+        let search = needle.as_bytes();
+        if search.len == 0 { return Some(0); }
+        if search.len > bytes.len { return None; }
+
+        // Boyer-Moore-Horspool search. The table is indexed by the byte alphabet,
+        // so each failed window can skip all positions ruled out by its last byte.
+        var skip: [256]usize;
+        var table_index: usize = 0;
+        while table_index < skip.len {
+            skip[table_index] = search.len;
+            table_index += 1;
+        }
+        var pattern_index: usize = 0;
+        while pattern_index + 1 < search.len {
+            skip[usize(search[pattern_index])] = search.len - 1 - pattern_index;
+            pattern_index += 1;
+        }
+
+        var start: usize = 0;
+        let last_start = bytes.len - search.len;
+        while start <= last_start {
+            var offset = search.len;
+            while offset > 0 && bytes[start + offset - 1] == search[offset - 1] {
+                offset -= 1;
+            }
+            if offset == 0 { return Some(start); }
+            start += skip[usize(bytes[start + search.len - 1])];
+        }
+        return None;
+    }
+
+    pub func contains(self: Self, needle: Self) bool {
+        switch self.index_of(needle) {
+        case Some(_): return true;
+        case None: return false;
+        }
+    }
+
+    pub func substring(self: Self, start: usize, end: usize) Self uses {mem.Alloc, Failure[StringError]} {
+        if start > end || end > self.storage.len() {
+            Failure.raise(StringError.InvalidRange);
+        }
+
+        let bytes = self.as_bytes();
+        if start == end {
+            return String.from_slice(nil);
+        }
+        let view = []const u8(&bytes[start], end - start);
+        // The byte range is copied as-is, even when it splits a UTF-8 sequence.
+        return String.from_validated_slice(view);
+    }
+
+    pub func strip_prefix(self: Self, prefix: Self) Self uses {mem.Alloc, Failure[StringError]} {
+        if !self.starts_with(prefix) {
+            Failure.raise(StringError.NotFound);
+        }
+        return self.substring(prefix.storage.len(), self.storage.len());
+    }
+
+    pub func strip_suffix(self: Self, suffix: Self) Self uses {mem.Alloc, Failure[StringError]} {
+        if !self.ends_with(suffix) {
+            Failure.raise(StringError.NotFound);
+        }
+        return self.substring(0, self.storage.len() - suffix.storage.len());
+    }
+
+    pub func compare(self: Self, other: Self) i32 {
+        let left = self.as_bytes();
+        let right = other.as_bytes();
+        var index: usize = 0;
+        while index < left.len && index < right.len {
+            if left[index] < right[index] { return -1; }
+            if left[index] > right[index] { return 1; }
+            index += 1;
+        }
+        if left.len < right.len { return -1; }
+        if left.len > right.len { return 1; }
+        return 0;
+    }
+
+    pub func is_ascii(self: Self) bool {
+        let bytes = self.as_bytes();
+        var index: usize = 0;
+        while index < bytes.len {
+            if bytes[index] > 0x7f { return false; }
+            index += 1;
+        }
+        return true;
+    }
+
+    pub func chars(self: Self) []u32 uses {mem.Alloc, Failure[StringError]} {
+        let bytes = self.as_bytes();
+        let buffer = mem.alloc[u32](bytes.len) catch Failure.raise(_) => Failure.raise(StringError.AllocationError);
+        var byte_index: usize = 0;
+        var char_index: usize = 0;
+        while byte_index < bytes.len {
+            let step = decode_utf8(bytes, byte_index) catch Failure.raise(err) => {
+                mem.free(buffer);
+                Failure.raise(err);
+            };
+            buffer[char_index] = step.value;
+            byte_index += step.width;
+            char_index += 1;
+        }
+        return []u32(buffer.ptr, char_index);
+    }
+
+    pub func clone(self: Self) Self uses {mem.Alloc, Failure[StringError]} {
+        return String.from_slice(self.as_bytes());
+    }
+
+    pub func append(self: *Self, suffix: []const u8) uses {mem.Alloc, Failure[StringError]} {
+        // The caller must provide a complete, valid UTF-8 suffix. This is the
+        // unchecked fast path for literals and already-validated byte views.
+        // Use String.from_slice or String.from_slices for untrusted bytes.
+        if suffix.len == 0 { return; }
+        self.append_validated(suffix);
+    }
+
+    func append_validated(self: *Self, suffix: []const u8) uses {mem.Alloc, Failure[StringError]} {
+        self.storage.append(suffix) catch Failure.raise(_) => {
+                Failure.raise(StringError.AllocationError);
+        };
+    }
+
+    pub func clear(self: *Self) {
+        vec.Vec[u8].clear(&self.storage);
+    }
+
+    pub func drop(self: *Self) uses {mem.Alloc} {
+        vec.Vec[u8].drop(&self.storage);
+    }
 }
 
 type Utf8Step struct {
@@ -104,203 +327,6 @@ func decode_utf8_valid(bytes: []const u8, index: usize) Utf8Step {
     };
 }
 
-pub func String.new() Self {
-    return Self{storage: vec.Vec[u8].new()};
-}
-
-pub func String.from_slice(bytes: []const u8) Self uses {mem.Alloc, Failure[StringError]} {
-    // Copies raw bytes without validating UTF-8. Callers that need validated
-    // text must establish that contract before using this constructor.
-    let v = vec.Vec[u8].from_slice(bytes) catch Failure.raise(_) => Failure.raise(StringError.AllocationError);
-    return Self{storage: v};
-}
-
-pub func String.from_validated_slice(bytes: []const u8) Self uses {mem.Alloc, Failure[StringError]} {
-    // Kept as an explicit fast-path name for callers that already validated
-    // their bytes. Like from_slice, it copies without checking UTF-8.
-    let v = vec.Vec[u8].from_slice(bytes) catch Failure.raise(_) => Failure.raise(StringError.AllocationError);
-    return Self{storage: v};
-}
-
-pub func String.from_slices(parts: ...[]const u8) Self uses {mem.Alloc, Failure[StringError]} {
-    // Copies raw bytes without validating UTF-8.
-    return String.from_validated_slices(...parts);
-}
-
-pub func String.from_validated_slices(parts: ...[]const u8) Self uses {mem.Alloc, Failure[StringError]} {
-    // Kept as an explicit fast-path name. The bytes are copied as-is.
-    let v = vec.Vec[u8].from_slices(...parts)
-        catch Failure.raise(_) => Failure.raise(StringError.AllocationError);
-    return Self{storage: v};
-}
-
-pub func String.repeat(bytes: []const u8, count: usize) Self uses {mem.Alloc, Failure[StringError]} {
-    // Repeats raw bytes without validating UTF-8.
-    let v = vec.Vec[u8].repeat(bytes, count)
-        catch Failure.raise(_) => Failure.raise(StringError.AllocationError);
-    return Self{storage: v};
-}
-
-pub func String.as_bytes(self: Self) []const u8 {
-    return self.storage.as_slice();
-}
-
-pub func String.len(self: Self) usize {
-    return self.storage.len();
-}
-
-pub func String.is_empty(self: Self) bool {
-    return self.storage.is_empty();
-}
-
-pub func String.reserve(self: *Self, additional: usize) uses {mem.Alloc, Failure[StringError]} {
-    self.storage.reserve(additional)
-        catch Failure.raise(_) =>
-            Failure.raise(StringError.AllocationError);
-}
-
-pub func String.byte_at(self: Self, index: usize) Option[u8] {
-    if index >= self.storage.len() {
-        return None;
-    }
-    let bytes = self.as_bytes();
-    return Some(bytes[index]);
-}
-
-pub func String.starts_with(self: Self, prefix: Self) bool {
-    let left = self.as_bytes();
-    let right = prefix.as_bytes();
-    if right.len > left.len { return false; }
-    var index: usize = 0;
-    while index < right.len {
-        if left[index] != right[index] { return false; }
-        index += 1;
-    }
-    return true;
-}
-
-pub func String.ends_with(self: Self, suffix: Self) bool {
-    let left = self.as_bytes();
-    let right = suffix.as_bytes();
-    if right.len > left.len { return false; }
-    let offset = left.len - right.len;
-    var index: usize = 0;
-    while index < right.len {
-        if left[offset + index] != right[index] { return false; }
-        index += 1;
-    }
-    return true;
-}
-
-pub func String.index_of(self: Self, needle: Self) Option[usize] {
-    let bytes = self.as_bytes();
-    let search = needle.as_bytes();
-    if search.len == 0 { return Some(0); }
-    if search.len > bytes.len { return None; }
-
-    // Boyer-Moore-Horspool search. The table is indexed by the byte alphabet,
-    // so each failed window can skip all positions ruled out by its last byte.
-    var skip: [256]usize;
-    var table_index: usize = 0;
-    while table_index < skip.len {
-        skip[table_index] = search.len;
-        table_index += 1;
-    }
-    var pattern_index: usize = 0;
-    while pattern_index + 1 < search.len {
-        skip[usize(search[pattern_index])] = search.len - 1 - pattern_index;
-        pattern_index += 1;
-    }
-
-    var start: usize = 0;
-    let last_start = bytes.len - search.len;
-    while start <= last_start {
-        var offset = search.len;
-        while offset > 0 && bytes[start + offset - 1] == search[offset - 1] {
-            offset -= 1;
-        }
-        if offset == 0 { return Some(start); }
-        start += skip[usize(bytes[start + search.len - 1])];
-    }
-    return None;
-}
-
-pub func String.contains(self: Self, needle: Self) bool {
-    switch self.index_of(needle) {
-    case Some(_): return true;
-    case None: return false;
-    }
-}
-
-pub func String.substring(self: Self, start: usize, end: usize) Self uses {mem.Alloc, Failure[StringError]} {
-    if start > end || end > self.storage.len() {
-        Failure.raise(StringError.InvalidRange);
-    }
-
-    let bytes = self.as_bytes();
-    if start == end {
-        return String.from_slice(nil);
-    }
-    let view = []const u8(&bytes[start], end - start);
-    // The byte range is copied as-is, even when it splits a UTF-8 sequence.
-    return String.from_validated_slice(view);
-}
-
-pub func String.strip_prefix(self: Self, prefix: Self) Self uses {mem.Alloc, Failure[StringError]} {
-    if !self.starts_with(prefix) {
-        Failure.raise(StringError.NotFound);
-    }
-    return self.substring(prefix.storage.len(), self.storage.len());
-}
-
-pub func String.strip_suffix(self: Self, suffix: Self) Self uses {mem.Alloc, Failure[StringError]} {
-    if !self.ends_with(suffix) {
-        Failure.raise(StringError.NotFound);
-    }
-    return self.substring(0, self.storage.len() - suffix.storage.len());
-}
-
-pub func String.compare(self: Self, other: Self) i32 {
-    let left = self.as_bytes();
-    let right = other.as_bytes();
-    var index: usize = 0;
-    while index < left.len && index < right.len {
-        if left[index] < right[index] { return -1; }
-        if left[index] > right[index] { return 1; }
-        index += 1;
-    }
-    if left.len < right.len { return -1; }
-    if left.len > right.len { return 1; }
-    return 0;
-}
-
-pub func String.is_ascii(self: Self) bool {
-    let bytes = self.as_bytes();
-    var index: usize = 0;
-    while index < bytes.len {
-        if bytes[index] > 0x7f { return false; }
-        index += 1;
-    }
-    return true;
-}
-
-pub func String.chars(self: Self) []u32 uses {mem.Alloc, Failure[StringError]} {
-    let bytes = self.as_bytes();
-    let buffer = mem.alloc[u32](bytes.len) catch Failure.raise(_) => Failure.raise(StringError.AllocationError);
-    var byte_index: usize = 0;
-    var char_index: usize = 0;
-    while byte_index < bytes.len {
-        let step = decode_utf8(bytes, byte_index) catch Failure.raise(err) => {
-            mem.free(buffer);
-            Failure.raise(err);
-        };
-        buffer[char_index] = step.value;
-        byte_index += step.width;
-        char_index += 1;
-    }
-    return []u32(buffer.ptr, char_index);
-}
-
 instance iter.Iterable[u32] for String {
     func iterate(self: Self) uses {iter.Yield[u32]} {
         let bytes = self.as_bytes();
@@ -311,32 +337,6 @@ instance iter.Iterable[u32] for String {
             byte_index += step.width;
         }
     }
-}
-
-pub func String.clone(self: Self) Self uses {mem.Alloc, Failure[StringError]} {
-    return String.from_slice(self.as_bytes());
-}
-
-pub func String.append(self: *Self, suffix: []const u8) uses {mem.Alloc, Failure[StringError]} {
-    // The caller must provide a complete, valid UTF-8 suffix. This is the
-    // unchecked fast path for literals and already-validated byte views.
-    // Use String.from_slice or String.from_slices for untrusted bytes.
-    if suffix.len == 0 { return; }
-    self.append_validated(suffix);
-}
-
-func String.append_validated(self: *Self, suffix: []const u8) uses {mem.Alloc, Failure[StringError]} {
-    self.storage.append(suffix) catch Failure.raise(_) => {
-            Failure.raise(StringError.AllocationError);
-    };
-}
-
-pub func String.clear(self: *Self) {
-    vec.Vec[u8].clear(&self.storage);
-}
-
-pub func String.drop(self: *Self) uses {mem.Alloc} {
-    vec.Vec[u8].drop(&self.storage);
 }
 
 instance io.Writer for String {

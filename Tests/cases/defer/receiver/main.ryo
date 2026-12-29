@@ -2,9 +2,12 @@
 // STDOUT-EXACT: "2313"
 // RUN: run --opt-level=3
 // STDOUT-EXACT: "2313"
-type Item struct { value: i64, }
-func Item.show(self: Item, x: i64) { print(self.value + x); }
-func Item.show_ptr(self: *Item, x: i64) { print(self.value + x); }
+type Item struct {
+    value: i64,
+
+    func show(self: Item, x: i64) { print(self.value + x); }
+    func show_ptr(self: *Item, x: i64) { print(self.value + x); }
+}
 func main() {
     item := Item{value: 10};
     defer item.show(3);

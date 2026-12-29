@@ -78,9 +78,7 @@ std::optional<StorageLayout> storage_layout(const HIRTypeTable &types, TypeId ty
         }
         if (!record.definition_complete && record.kind != HIRType::Kind::Tuple)
             return std::nullopt;
-        if ((record.declaration_kind == TypeDecl::Kind::Struct
-                && record.kind == HIRType::Kind::Named)
-            || record.kind == HIRType::Kind::Tuple) {
+        if (record.is_record() || record.kind == HIRType::Kind::Tuple) {
             StorageLayout result;
             const auto count = record.kind == HIRType::Kind::Tuple ? record.arguments.size()
                                                                    : record.fields.size();
@@ -91,10 +89,13 @@ std::optional<StorageLayout> storage_layout(const HIRTypeTable &types, TypeId ty
                         self);
                 if (!layout)
                     return std::nullopt;
-                const auto field_alignment
+                auto field_alignment
                     = record.kind == HIRType::Kind::Named && record.fields[i].declared_alignment
                     ? *record.fields[i].declared_alignment
                     : layout->alignment;
+                if (record.is_newtype() && count == 1)
+                    field_alignment = std::max({ layout->alignment, field_alignment,
+                        record.declared_alignment.value_or(1) });
                 const auto offset = align(result.size, field_alignment);
                 if (!offset || *offset > std::numeric_limits<std::uint64_t>::max() - layout->size)
                     return std::nullopt;

@@ -33,13 +33,13 @@ const dot_dot_name_length: usize = 2;
 pub type DirEntry struct {
     pub name: string.String,
     pub kind: EntryKind,
-}
 
-pub func DirEntry.is_dir(self: Self) bool {
-    return self.kind == kinds.EntryKind.Directory;
-}
-pub func DirEntry.is_file(self: Self) bool {
-    return self.kind == kinds.EntryKind.RegularFile;
+    pub func is_dir(self: Self) bool {
+        return self.kind == kinds.EntryKind.Directory;
+    }
+    pub func is_file(self: Self) bool {
+        return self.kind == kinds.EntryKind.RegularFile;
+    }
 }
 
 pub type Dir struct {
@@ -47,6 +47,42 @@ pub type Dir struct {
     entry: *ffi.c_void,
     first: bool,
     closed: bool,
+
+    pub func next(self: *Self) Option[DirEntry]
+        uses {mem.Alloc, Failure[FsError]} {
+        if self.closed { return None; }
+        while true {
+            var error_code: ffi.c_int = 0;
+            let record = platform.next(self.handle, self.entry, &self.first, &error_code);
+            if record.name == nil {
+                if error_code != 0 { Failure.raise(FsError.OsError(i32(error_code))); }
+                return None;
+            }
+            let pointer = record.name;
+            let bytes = []const u8(ptr_cast[*const u8](pointer), limits.max(usize));
+            var length: usize = 0;
+            while bytes[length] != 0 { length += 1; }
+            if length == dot_name_length && bytes[0] == u8('.') { continue; }
+            if length == dot_dot_name_length && bytes[0] == u8('.') && bytes[1] == u8('.') {
+                continue;
+            }
+            let name = string.String.from_slice(bytes[..length])
+                catch Failure.raise(_) => Failure.raise(FsError.AllocationFailed);
+            return Some(DirEntry{name: name, kind: record.kind});
+        }
+        return None;
+    }
+
+    pub func close(self: *Self) uses {mem.Alloc, Failure[FsError]} {
+        if self.closed { return; }
+        var error_code: ffi.c_int = 0;
+        if platform.close(self.handle, self.entry, &error_code) != 0 {
+            Failure.raise(FsError.OsError(i32(error_code)));
+        }
+        self.closed = true;
+        self.handle = platform.invalid_handle();
+        self.entry = nil;
+    }
 }
 
 pub func open(path: []const u8) Dir uses {mem.Alloc, Failure[FsError]} {
@@ -70,42 +106,6 @@ pub func open(path: []const u8) Dir uses {mem.Alloc, Failure[FsError]} {
         first: true,
         closed: false,
     };
-}
-
-pub func Dir.next(self: *Self) Option[DirEntry]
-    uses {mem.Alloc, Failure[FsError]} {
-    if self.closed { return None; }
-    while true {
-        var error_code: ffi.c_int = 0;
-        let record = platform.next(self.handle, self.entry, &self.first, &error_code);
-        if record.name == nil {
-            if error_code != 0 { Failure.raise(FsError.OsError(i32(error_code))); }
-            return None;
-        }
-        let pointer = record.name;
-        let bytes = []const u8(ptr_cast[*const u8](pointer), limits.max(usize));
-        var length: usize = 0;
-        while bytes[length] != 0 { length += 1; }
-        if length == dot_name_length && bytes[0] == u8('.') { continue; }
-        if length == dot_dot_name_length && bytes[0] == u8('.') && bytes[1] == u8('.') {
-            continue;
-        }
-        let name = string.String.from_slice(bytes[..length])
-            catch Failure.raise(_) => Failure.raise(FsError.AllocationFailed);
-        return Some(DirEntry{name: name, kind: record.kind});
-    }
-    return None;
-}
-
-pub func Dir.close(self: *Self) uses {mem.Alloc, Failure[FsError]} {
-    if self.closed { return; }
-    var error_code: ffi.c_int = 0;
-    if platform.close(self.handle, self.entry, &error_code) != 0 {
-        Failure.raise(FsError.OsError(i32(error_code)));
-    }
-    self.closed = true;
-    self.handle = platform.invalid_handle();
-    self.entry = nil;
 }
 
 pub func kind(path: []const u8) PathKind uses {mem.Alloc, Failure[FsError]} {

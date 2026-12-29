@@ -7,61 +7,61 @@ pub type File struct {
     handle: FileHandle,
     readable: bool,
     writable: bool,
-}
 
-pub func File.open(path: []const u8, mode: FileMode) Self uses {Failure[IoError]} {
-    readable := true;
-    writable := false;
-    switch mode {
-    case FileMode.Read:
-    case FileMode.Write:
-        readable = false;
-        writable = true;
-    case FileMode.Append:
-        readable = false;
-        writable = true;
-    case FileMode.ReadWrite:
-        readable = true;
-        writable = true;
-    case FileMode.ReadAppend:
-        readable = true;
-        writable = true;
-    }
-    let allocator = mem.HeapAlloc{};
-    cs := CString.from_slice(path) |> allocator catch Failure.raise(err) => Failure.raise(IoError.AllocationFailed);
-    var error_code: ffi.c_int = 0;
-    let handle = open_handle(cs.as_ptr(), mode, &error_code);
-    cs.drop() |> allocator;
-    if !handle.is_open() {
-        Failure.raise(IoError.OsError(i32(error_code)));
-    }
-    return File{handle: handle, readable: readable, writable: writable};
-}
-
-pub func File.close(self: *Self) uses {Failure[IoError]} {
-    if !self.handle.is_open() {
-        return;
+    pub func open(path: []const u8, mode: FileMode) Self uses {Failure[IoError]} {
+        readable := true;
+        writable := false;
+        switch mode {
+        case FileMode.Read:
+        case FileMode.Write:
+            readable = false;
+            writable = true;
+        case FileMode.Append:
+            readable = false;
+            writable = true;
+        case FileMode.ReadWrite:
+            readable = true;
+            writable = true;
+        case FileMode.ReadAppend:
+            readable = true;
+            writable = true;
+        }
+        let allocator = mem.HeapAlloc{};
+        cs := CString.from_slice(path) |> allocator catch Failure.raise(err) => Failure.raise(IoError.AllocationFailed);
+        var error_code: ffi.c_int = 0;
+        let handle = open_handle(cs.as_ptr(), mode, &error_code);
+        cs.drop() |> allocator;
+        if !handle.is_open() {
+            Failure.raise(IoError.OsError(i32(error_code)));
+        }
+        return File{handle: handle, readable: readable, writable: writable};
     }
 
-    var error_code: ffi.c_int = 0;
-    if close_handle(self.handle, &error_code) != 0 {
-        Failure.raise(IoError.OsError(i32(error_code)));
-    }
-    self.handle = FileHandle.closed();
-    self.readable = false;
-    self.writable = false;
-}
+    pub func close(self: *Self) uses {Failure[IoError]} {
+        if !self.handle.is_open() {
+            return;
+        }
 
-pub func File.flush(self: *Self) uses {Failure[IoError]} {
-    if !self.handle.is_open() {
-        Failure.raise(IoError.Closed);
+        var error_code: ffi.c_int = 0;
+        if close_handle(self.handle, &error_code) != 0 {
+            Failure.raise(IoError.OsError(i32(error_code)));
+        }
+        self.handle = FileHandle.closed();
+        self.readable = false;
+        self.writable = false;
     }
-    if !self.writable {
-        Failure.raise(IoError.NotWritable);
-    }
-    var error_code: ffi.c_int = 0;
-    if flush_handle(self.handle, &error_code) != 0 {
-        Failure.raise(IoError.OsError(i32(error_code)));
+
+    pub func flush(self: *Self) uses {Failure[IoError]} {
+        if !self.handle.is_open() {
+            Failure.raise(IoError.Closed);
+        }
+        if !self.writable {
+            Failure.raise(IoError.NotWritable);
+        }
+        var error_code: ffi.c_int = 0;
+        if flush_handle(self.handle, &error_code) != 0 {
+            Failure.raise(IoError.OsError(i32(error_code)));
+        }
     }
 }
 

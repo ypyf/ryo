@@ -1,4 +1,4 @@
-type Number i32; func main(){let a: Number=Number(1);let b=a+i32(2);}
+type Number(i32) struct {} func main(){let a: Number=Number(1);let b=a+i32(2);}
 
 // RUN: compile
 // EXIT: 1

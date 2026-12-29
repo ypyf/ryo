@@ -1,0 +1,8 @@
+type String([]const u8) struct {
+    func length(self: Self) usize { return self.len; }
+}
+func main() {}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "field access requires a structure value"

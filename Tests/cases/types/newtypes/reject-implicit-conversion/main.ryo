@@ -1,4 +1,4 @@
-type UserID i32;
+type UserID(i32) struct {}
 
 test "newtypes do not implicitly convert to or from their underlying type" {
     var raw: i32 = 1;

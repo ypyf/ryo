@@ -1,11 +1,18 @@
 import { Eq } from "std/ops";
 import "std/testing";
-type Left[T] struct { value: T }
-type Right[T] struct { value: T }
-type Empty[T] struct {}
-func Left.make(value: T) Self { return Self{value: value}; }
-func Right.make(value: T) Self { return Self{value: value}; }
-func Empty.make() Self { return Self{}; }
+type Left[T] struct {
+    value: T,
+
+    func make(value: T) Self { return Self{value: value}; }
+}
+type Right[T] struct {
+    value: T,
+
+    func make(value: T) Self { return Self{value: value}; }
+}
+type Empty[T] struct {
+    func make() Self { return Self{}; }
+}
 test "generic structure construction retains field declaration identity" {
     let left = Left[i64].make(10);
     let right = Right[i64].make(20);

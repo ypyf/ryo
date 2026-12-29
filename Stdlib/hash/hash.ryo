@@ -9,10 +9,10 @@ pub type Hash interface {
 
 pub type DefaultHasher struct {
     state: u64,
-}
 
-pub func DefaultHasher.new() Self {
-    return Self{state: 0x9e3779b97f4a7c15};
+    pub func new() Self {
+        return Self{state: 0x9e3779b97f4a7c15};
+    }
 }
 
 instance Hasher for DefaultHasher {

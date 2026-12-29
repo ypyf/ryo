@@ -1,5 +1,5 @@
 type Handle unknown;
-type Wrapper Handle;
+type Wrapper(Handle) struct {}
 test "incomplete newtype" { var value: Wrapper; }
 
 // RUN: test

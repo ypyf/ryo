@@ -31,11 +31,12 @@ func overwrite(values: ...i64) i64 {
 }
 func overwrite_pointer(values: ...*i64) { ...values |value| { *value = 42; } }
 type Empty struct {}
-type Counter struct {}
-func Counter.count(self: Counter, values: ...i64) usize {
-    var count: usize = 0;
-    ...values |_| { count += 1; }
-    return count;
+type Counter struct {
+    func count(self: Counter, values: ...i64) usize {
+        var count: usize = 0;
+        ...values |_| { count += 1; }
+        return count;
+    }
 }
 
 test "generic variadics infer every element" {

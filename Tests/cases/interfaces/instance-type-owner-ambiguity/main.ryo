@@ -1,6 +1,7 @@
 type A interface { value(self) i32; }
-type Item struct {}
-func Item.value(self: Item) i32 { return 0; }
+type Item struct {
+    func value(self: Item) i32 { return 0; }
+}
 instance A for Item { func value(self: Item) i32 { return 1; } }
 test "ambiguous owners" { let value = Item{}; value.value(); }
 

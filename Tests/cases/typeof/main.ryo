@@ -23,7 +23,7 @@ func effectful() i32 uses {QueryEffect} {
 }
 
 type X = typeof(x);
-type XX typeof(x);
+type XX(typeof(x)) struct {}
 type I32 = typeof(i32);
 type ReadonlyI32 = typeof(*const i32);
 

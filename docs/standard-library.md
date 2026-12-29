@@ -3,6 +3,7 @@
 The standard library is a set of modules supplied by the active Ryo toolchain.
 This document lists their exported declarations and behavior. Standard library
 modules use the ordinary type, function, enum, effect, and visibility rules.
+API listings use `;` in place of function bodies and may omit private members.
 
 ## `std/ffi`
 
@@ -30,8 +31,10 @@ thread affinity.
 pub type Task[T] struct {
     id_value: u64,
     signature_value: u64,
+
+    pub func id(self: Self) u64;
 }
-pub func Task.id(self: Self) u64;
+
 pub func suspend_current[T]() T;
 pub func current_task[T]() Task[T];
 pub func complete[T](task: Task[T], value: T) bool;
@@ -82,13 +85,15 @@ signed or unsigned integer type. Unsigned types have a minimum of zero.
 This module exports an owning, NUL-terminated byte string for C interoperation.
 
 ```ryo
-pub func CString.from_slice(bytes: []const u8) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
-pub func CString.as_ptr(self: Self) *const ffi.c_char;
-pub func CString.as_bytes(self: Self) []const u8;
-pub func CString.len(self: Self) usize;
-pub func CString.is_empty(self: Self) bool;
-pub func CString.clone(self: Self) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
-pub func CString.drop(self: *Self) uses {mem.Alloc};
+pub type CString struct {
+    pub func from_slice(bytes: []const u8) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+    pub func as_ptr(self: Self) *const ffi.c_char;
+    pub func as_bytes(self: Self) []const u8;
+    pub func len(self: Self) usize;
+    pub func is_empty(self: Self) bool;
+    pub func clone(self: Self) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+    pub func drop(self: *Self) uses {mem.Alloc};
+}
 ```
 
 `from_slice` copies the input and appends one NUL byte. `as_bytes` and `len`
@@ -181,32 +186,37 @@ pub type StringError enum {
     NotFound,
 }
 
-pub func String.new() Self;
-pub func String.from_slice(bytes: []const u8) Self uses {mem.Alloc, effects.Failure[StringError]};
-pub func String.from_validated_slice(bytes: []const u8) Self uses {mem.Alloc, effects.Failure[StringError]};
-pub func String.from_slices(parts: ...[]const u8) Self uses {mem.Alloc, effects.Failure[StringError]};
-pub func String.from_validated_slices(parts: ...[]const u8) Self uses {mem.Alloc, effects.Failure[StringError]};
-pub func String.repeat(bytes: []const u8, count: usize) Self uses {mem.Alloc, effects.Failure[StringError]};
-pub func String.clone(self: Self) Self uses {mem.Alloc, effects.Failure[StringError]};
-pub func String.drop(self: *Self) uses {mem.Alloc};
-pub func String.as_bytes(self: Self) []const u8;
-pub func String.len(self: Self) usize;
-pub func String.is_empty(self: Self) bool;
-pub func String.reserve(self: *Self, additional: usize) uses {mem.Alloc, effects.Failure[StringError]};
-pub func String.byte_at(self: Self, index: usize) option.Option[u8];
-pub func String.append(self: *Self, suffix: []const u8) uses {mem.Alloc, effects.Failure[StringError]};
-pub func String.clear(self: *Self);
-pub func String.starts_with(self: Self, prefix: Self) bool;
-pub func String.ends_with(self: Self, suffix: Self) bool;
-pub func String.index_of(self: Self, needle: Self) option.Option[usize];
-pub func String.contains(self: Self, needle: Self) bool;
-pub func String.substring(self: Self, start: usize, end: usize) Self uses {mem.Alloc, effects.Failure[StringError]};
-pub func String.strip_prefix(self: Self, prefix: Self) Self uses {mem.Alloc, effects.Failure[StringError]};
-pub func String.strip_suffix(self: Self, suffix: Self) Self uses {mem.Alloc, effects.Failure[StringError]};
-pub func String.compare(self: Self, other: Self) i32;
-pub func String.is_ascii(self: Self) bool;
-pub func String.chars(self: Self) []u32 uses {mem.Alloc, effects.Failure[StringError]};
-pub func String.iterate(self: Self) uses {iter.Yield[u32]};
+pub type String struct {
+    pub func new() Self;
+    pub func from_slice(bytes: []const u8) Self uses {mem.Alloc, effects.Failure[StringError]};
+    pub func from_validated_slice(bytes: []const u8) Self uses {mem.Alloc, effects.Failure[StringError]};
+    pub func from_slices(parts: ...[]const u8) Self uses {mem.Alloc, effects.Failure[StringError]};
+    pub func from_validated_slices(parts: ...[]const u8) Self uses {mem.Alloc, effects.Failure[StringError]};
+    pub func repeat(bytes: []const u8, count: usize) Self uses {mem.Alloc, effects.Failure[StringError]};
+    pub func clone(self: Self) Self uses {mem.Alloc, effects.Failure[StringError]};
+    pub func drop(self: *Self) uses {mem.Alloc};
+    pub func as_bytes(self: Self) []const u8;
+    pub func len(self: Self) usize;
+    pub func is_empty(self: Self) bool;
+    pub func reserve(self: *Self, additional: usize) uses {mem.Alloc, effects.Failure[StringError]};
+    pub func byte_at(self: Self, index: usize) option.Option[u8];
+    pub func append(self: *Self, suffix: []const u8) uses {mem.Alloc, effects.Failure[StringError]};
+    pub func clear(self: *Self);
+    pub func starts_with(self: Self, prefix: Self) bool;
+    pub func ends_with(self: Self, suffix: Self) bool;
+    pub func index_of(self: Self, needle: Self) option.Option[usize];
+    pub func contains(self: Self, needle: Self) bool;
+    pub func substring(self: Self, start: usize, end: usize) Self uses {mem.Alloc, effects.Failure[StringError]};
+    pub func strip_prefix(self: Self, prefix: Self) Self uses {mem.Alloc, effects.Failure[StringError]};
+    pub func strip_suffix(self: Self, suffix: Self) Self uses {mem.Alloc, effects.Failure[StringError]};
+    pub func compare(self: Self, other: Self) i32;
+    pub func is_ascii(self: Self) bool;
+    pub func chars(self: Self) []u32 uses {mem.Alloc, effects.Failure[StringError]};
+}
+
+instance iter.Iterable[u32] for String {
+    func iterate(self: Self) uses {iter.Yield[u32]};
+}
 ```
 
 `String.new()` creates an empty string without allocating. `from_slice`
@@ -332,8 +342,10 @@ io.Writer.write("warning\n") |> io.Stderr{};
 `FixedBuffer` is a non-owning writer into caller-provided byte storage:
 
 ```ryo
-pub func FixedBuffer.new(data: []u8) Self;
-pub func FixedBuffer.written(self: Self) []const u8;
+pub type FixedBuffer struct {
+    pub func new(data: []u8) Self;
+    pub func written(self: Self) []const u8;
+}
 ```
 
 `FixedBuffer.new` uses caller-provided storage. A write copies as many bytes as
@@ -368,9 +380,12 @@ pub type Reader effect {
 }
 
 pub type FileMode enum { Read, Write, Append, ReadWrite, ReadAppend }
-pub func File.open(path: []const u8, mode: FileMode) Self uses {effects.Failure[IoError]};
-pub func File.close(self: *Self) uses {effects.Failure[IoError]};
-pub func File.flush(self: *Self) uses {effects.Failure[IoError]};
+
+pub type File struct {
+    pub func open(path: []const u8, mode: FileMode) Self uses {effects.Failure[IoError]};
+    pub func close(self: *Self) uses {effects.Failure[IoError]};
+    pub func flush(self: *Self) uses {effects.Failure[IoError]};
+}
 ```
 
 `Read` opens an existing file for reading. `Write` creates or truncates a file,
@@ -482,24 +497,29 @@ provided; user types may implement `Display`.
 This module exports `Vec[T]`:
 
 ```ryo
-pub func Vec.new() Self;
-pub func Vec.from_slice(items: []const T) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
-pub func Vec.from_slices(parts: ...[]const T) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
-pub func Vec.repeat(items: []const T, count: usize) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
-pub func Vec.len(self: Self) usize;
-pub func Vec.capacity(self: Self) usize;
-pub func Vec.is_empty(self: Self) bool;
-pub func Vec.as_slice(self: Self) []const T;
-pub func Vec.as_mut_slice(self: *Self) []T;
-pub func Vec.reserve(self: *Self, additional: usize) uses {mem.Alloc, effects.Failure[mem.AllocationError]};
-pub func Vec.append(self: *Self, items: []const T) uses {mem.Alloc, effects.Failure[mem.AllocationError]};
-pub func Vec.push(self: *Self, value: T) uses {mem.Alloc, effects.Failure[mem.AllocationError]};
-pub func Vec.pop(self: *Self) option.Option[T];
-pub func Vec.truncate(self: *Self, new_len: usize);
-pub func Vec.clear(self: *Self);
-pub func Vec.clone(self: Self) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
-pub func Vec.drop(self: *Self) uses {mem.Alloc};
-pub func Vec.iterate(self: Self) uses {iter.Yield[T]};
+pub type Vec[T] struct {
+    pub func new() Self;
+    pub func from_slice(items: []const T) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+    pub func from_slices(parts: ...[]const T) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+    pub func repeat(items: []const T, count: usize) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+    pub func len(self: Self) usize;
+    pub func capacity(self: Self) usize;
+    pub func is_empty(self: Self) bool;
+    pub func as_slice(self: Self) []const T;
+    pub func as_mut_slice(self: *Self) []T;
+    pub func reserve(self: *Self, additional: usize) uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+    pub func append(self: *Self, items: []const T) uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+    pub func push(self: *Self, value: T) uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+    pub func pop(self: *Self) option.Option[T];
+    pub func truncate(self: *Self, new_len: usize);
+    pub func clear(self: *Self);
+    pub func clone(self: Self) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+    pub func drop(self: *Self) uses {mem.Alloc};
+}
+
+instance[T] iter.Iterable[T] for Vec[T] {
+    func iterate(self: Self) uses {iter.Yield[T]};
+}
 ```
 
 `Vec[T]` owns its storage. `new` is empty and allocation-free. `from_slice`
@@ -565,7 +585,9 @@ pub type Hash interface {
     pub hash[H: Hasher](self, state: *H);
 }
 
-pub func DefaultHasher.new() Self;
+pub type DefaultHasher struct {
+    pub func new() Self;
+}
 ```
 
 `DefaultHasher` provides a deterministic 64-bit hash. `write` incorporates the
@@ -593,18 +615,23 @@ Equal keys must hash identically. Keys must retain their equality and hash
 behavior while stored in the map.
 
 ```ryo
-pub func HashMap.new() Self;
-pub func HashMap.len(self: Self) usize;
-pub func HashMap.capacity(self: Self) usize;
-pub func HashMap.is_empty(self: Self) bool;
-pub func HashMap.reserve(self: *Self, additional: usize) uses {mem.Alloc, effects.Failure[mem.AllocationError]};
-pub func HashMap.insert(self: *Self, key: K, value: V) option.Option[V] uses {mem.Alloc, effects.Failure[mem.AllocationError]};
-pub func HashMap.get(self: Self, key: K) option.Option[V];
-pub func HashMap.contains_key(self: Self, key: K) bool;
-pub func HashMap.remove(self: *Self, key: K) option.Option[V];
-pub func HashMap.clear(self: *Self);
-pub func HashMap.drop(self: *Self) uses {mem.Alloc};
-pub func HashMap.iterate(self: Self) uses {iter.Yield[Entry[K, V]]};
+pub type HashMap[K: hash.Hash, V] struct {
+    pub func new() Self;
+    pub func len(self: Self) usize;
+    pub func capacity(self: Self) usize;
+    pub func is_empty(self: Self) bool;
+    pub func reserve(self: *Self, additional: usize) uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+    pub func insert(self: *Self, key: K, value: V) option.Option[V] uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+    pub func get(self: Self, key: K) option.Option[V];
+    pub func contains_key(self: Self, key: K) bool;
+    pub func remove(self: *Self, key: K) option.Option[V];
+    pub func clear(self: *Self);
+    pub func drop(self: *Self) uses {mem.Alloc};
+}
+
+instance[K: hash.Hash, V] iter.Iterable[Entry[K, V]] for HashMap[K, V] {
+    func iterate(self: Self) uses {iter.Yield[Entry[K, V]]};
+}
 ```
 
 `new` creates an empty map without allocating. `insert` returns `None` for a
@@ -637,8 +664,11 @@ pub type Random effect {
     pub next_u64() u64;
 }
 
-pub type SplitMix64 struct { pub state: u64 }
-pub func SplitMix64.new(seed: u64) Self;
+pub type SplitMix64 struct {
+    pub state: u64,
+
+    pub func new(seed: u64) Self;
+}
 
 pub func random_bool() bool uses {Random};
 pub func random_u32() u32 uses {Random};
@@ -672,34 +702,43 @@ This module provides durations, wall-clock Unix timestamps, monotonic instants,
 and sleeping:
 
 ```ryo
-pub type Duration struct { nanos: u64, }
-pub func Duration.from_nanos(value: u64) Self;
-pub func Duration.from_micros(value: u64) Self;
-pub func Duration.from_millis(value: u64) Self;
-pub func Duration.from_secs(value: u64) Self;
-pub func Duration.as_nanos(self: Self) u64;
-pub func Duration.as_micros(self: Self) u64;
-pub func Duration.as_millis(self: Self) u64;
-pub func Duration.as_secs(self: Self) u64;
-pub func Duration.checked_add(self: Self, other: Self) Option[Duration];
-pub func Duration.checked_sub(self: Self, other: Self) Option[Duration];
-pub func Duration.less_than(self: Self, other: Self) bool;
+pub type Duration struct {
+    nanos: u64,
 
-pub type Instant struct { nanos: u64, }
-pub func Instant.from_nanos(value: u64) Self;
-pub func Instant.as_nanos(self: Self) u64;
-pub func Instant.duration_since(self: Self, earlier: Self) Duration;
-pub func Instant.checked_duration_since(self: Self, earlier: Self) Option[Duration];
-pub func Instant.checked_add(self: Self, duration: Duration) Option[Instant];
-pub func Instant.is_before(self: Self, other: Self) bool;
+    pub func from_nanos(value: u64) Self;
+    pub func from_micros(value: u64) Self;
+    pub func from_millis(value: u64) Self;
+    pub func from_secs(value: u64) Self;
+    pub func as_nanos(self: Self) u64;
+    pub func as_micros(self: Self) u64;
+    pub func as_millis(self: Self) u64;
+    pub func as_secs(self: Self) u64;
+    pub func checked_add(self: Self, other: Self) Option[Duration];
+    pub func checked_sub(self: Self, other: Self) Option[Duration];
+    pub func less_than(self: Self, other: Self) bool;
+}
 
-pub type Timestamp struct { unix_nanos: i64, }
-pub func Timestamp.from_unix_nanos(value: i64) Self;
-pub func Timestamp.as_unix_nanos(self: Self) i64;
-pub func Timestamp.duration_since(self: Self, earlier: Self) Duration;
-pub func Timestamp.checked_duration_since(self: Self, earlier: Self) Option[Duration];
-pub func Timestamp.checked_add(self: Self, duration: Duration) Option[Timestamp];
-pub func Timestamp.is_before(self: Self, other: Self) bool;
+pub type Instant struct {
+    nanos: u64,
+
+    pub func from_nanos(value: u64) Self;
+    pub func as_nanos(self: Self) u64;
+    pub func duration_since(self: Self, earlier: Self) Duration;
+    pub func checked_duration_since(self: Self, earlier: Self) Option[Duration];
+    pub func checked_add(self: Self, duration: Duration) Option[Instant];
+    pub func is_before(self: Self, other: Self) bool;
+}
+
+pub type Timestamp struct {
+    unix_nanos: i64,
+
+    pub func from_unix_nanos(value: i64) Self;
+    pub func as_unix_nanos(self: Self) i64;
+    pub func duration_since(self: Self, earlier: Self) Duration;
+    pub func checked_duration_since(self: Self, earlier: Self) Option[Duration];
+    pub func checked_add(self: Self, duration: Duration) Option[Timestamp];
+    pub func is_before(self: Self, other: Self) bool;
+}
 
 pub type WallClock effect {
     pub now() Timestamp;
@@ -795,12 +834,14 @@ pub func alloc[T](count: usize) []T uses {Alloc, effects.Failure[AllocationError
 pub func free[T](items: []T) uses {Alloc};
 pub func zero_bytes(bytes: []u8);
 pub func copy[T](destination: []T, source: []const T) usize;
-pub type ArenaAlloc struct { ... }
-pub func ArenaAlloc.new(chunk_size: usize) Self;
-pub func ArenaAlloc.alloc[T](self: *Self, count: usize) []T
-    uses {Alloc, effects.Failure[AllocationError]};
-pub func ArenaAlloc.reset(self: *Self);
-pub func ArenaAlloc.drop(self: *Self) uses {Alloc};
+
+pub type ArenaAlloc struct {
+    pub func new(chunk_size: usize) Self;
+    pub func alloc[T](self: *Self, count: usize) []T
+        uses {Alloc, effects.Failure[AllocationError]};
+    pub func reset(self: *Self);
+    pub func drop(self: *Self) uses {Alloc};
+}
 ```
 
 `zero_bytes` sets every byte in its slice to zero. An empty slice performs no
@@ -878,36 +919,56 @@ pub type Process effect {
 }
 
 pub type OsProcess struct {}
-pub type Command struct { /* configuration fields are private */ }
-pub type Child struct { /* process handle and cached status are private */ }
-pub type Pipe struct { /* one standard stream endpoint, private state */ }
-pub func ProcessHandle.from_token(value: i32) ProcessHandle;
 
-pub func Command.new(program: []const u8) Command;
-pub func Command.arg(self: *Self, value: []const u8);
-pub func Command.env(self: *Self, name: []const u8, value: []const u8);
-pub func Command.current_dir(self: *Self, value: []const u8);
-pub func Command.spawn(self: *Self) Child uses {Process};
-pub func Command.status(self: *Self) ExitStatus uses {Process};
-pub func Command.output(self: *Self) Output
-    uses {Process, mem.Alloc, effects.Failure[ProcessError], effects.Failure[mem.AllocationError]};
-pub func Child.wait(self: *Self) ExitStatus uses {Process};
-pub func Child.try_wait(self: *Self) Option[ExitStatus] uses {Process};
-pub func Child.wait_with_output(self: *Self) Output
-    uses {Process, mem.Alloc, effects.Failure[ProcessError], effects.Failure[mem.AllocationError]};
-pub func Child.kill(self: *Self) uses {Process};
-pub func Child.detach(self: *Self) uses {Process};
-pub func Child.stdin(self: *Self) *Pipe;
-pub func Child.stdout(self: *Self) *Pipe;
-pub func Child.stderr(self: *Self) *Pipe;
-pub func Pipe.is_open(self: *Self) bool;
-pub func Pipe.close(self: *Self) uses {effects.Failure[io.IoError]};
+pub type ProcessHandle struct {
+    pub func from_token(value: i32) ProcessHandle;
+}
+
+pub type Command struct {
+    /* configuration fields are private */
+
+    pub func new(program: []const u8) Command;
+    pub func arg(self: *Self, value: []const u8);
+    pub func env(self: *Self, name: []const u8, value: []const u8);
+    pub func current_dir(self: *Self, value: []const u8);
+    pub func spawn(self: *Self) Child uses {Process};
+    pub func status(self: *Self) ExitStatus uses {Process};
+    pub func output(self: *Self) Output
+        uses {Process, mem.Alloc, effects.Failure[ProcessError], effects.Failure[mem.AllocationError]};
+}
+
+pub type Child struct {
+    /* process handle and cached status are private */
+
+    pub func wait(self: *Self) ExitStatus uses {Process};
+    pub func try_wait(self: *Self) Option[ExitStatus] uses {Process};
+    pub func wait_with_output(self: *Self) Output
+        uses {Process, mem.Alloc, effects.Failure[ProcessError], effects.Failure[mem.AllocationError]};
+    pub func kill(self: *Self) uses {Process};
+    pub func detach(self: *Self) uses {Process};
+    pub func stdin(self: *Self) *Pipe;
+    pub func stdout(self: *Self) *Pipe;
+    pub func stderr(self: *Self) *Pipe;
+}
+
+pub type Pipe struct {
+    /* one standard stream endpoint, private state */
+
+    pub func is_open(self: *Self) bool;
+    pub func close(self: *Self) uses {effects.Failure[io.IoError]};
+}
+
 pub func exit(code: i32) noreturn;
 pub type ExitKind enum { Exited(i32), Signaled(i32), Unknown, }
-pub type ExitStatus struct { kind: ExitKind, }
-pub func ExitStatus.success(self: Self) bool;
-pub func ExitStatus.code(self: Self) Option[i32];
-pub func ExitStatus.signal(self: Self) Option[i32];
+
+pub type ExitStatus struct {
+    kind: ExitKind,
+
+    pub func success(self: Self) bool;
+    pub func code(self: Self) Option[i32];
+    pub func signal(self: Self) Option[i32];
+}
+
 pub type Output struct { pub stdout: vec.Vec[u8], pub stderr: vec.Vec[u8], pub status: ExitStatus, }
 ```
 
@@ -941,16 +1002,19 @@ module's conditional platform branch.
 over UTF-8 byte slices:
 
 ```ryo
-pub type Path struct { value: string.String, }
-pub func Path.from_slice(bytes: []const u8) Path;
-pub func Path.as_bytes(self: Self) []const u8;
-pub func Path.is_empty(self: Self) bool;
-pub func Path.is_absolute(self: Self) bool;
-pub func Path.join(self: Self, right: Self) Path;
-pub func Path.basename(self: Self) Path;
-pub func Path.dirname(self: Self) Path;
-pub func Path.extension(self: Self) Path;
-pub func Path.drop(self: *Self);
+pub type Path struct {
+    value: string.String,
+
+    pub func from_slice(bytes: []const u8) Path;
+    pub func as_bytes(self: Self) []const u8;
+    pub func is_empty(self: Self) bool;
+    pub func is_absolute(self: Self) bool;
+    pub func join(self: Self, right: Self) Path;
+    pub func basename(self: Self) Path;
+    pub func dirname(self: Self) Path;
+    pub func extension(self: Self) Path;
+    pub func drop(self: *Self);
+}
 ```
 
 The helpers copy their results into `String` values and use `/` when joining
@@ -963,9 +1027,13 @@ platform handles:
 
 ```ryo
 pub func open(path: []const u8) Dir uses {mem.Alloc, effects.Failure[FsError]};
-pub func Dir.next(self: *Self) option.Option[DirEntry]
-    uses {mem.Alloc, effects.Failure[FsError]};
-pub func Dir.close(self: *Self) uses {mem.Alloc, effects.Failure[FsError]};
+
+pub type Dir struct {
+    pub func next(self: *Self) option.Option[DirEntry]
+        uses {mem.Alloc, effects.Failure[FsError]};
+    pub func close(self: *Self) uses {mem.Alloc, effects.Failure[FsError]};
+}
+
 pub func kind(path: []const u8) PathKind
     uses {mem.Alloc, effects.Failure[FsError]};
 pub func exists(path: []const u8) bool
@@ -996,14 +1064,17 @@ propagates other operating-system failures.
 `HashSet[K]` is an open-addressed set built on `std/collections/hashmap`:
 
 ```ryo
-pub func HashSet.new() Self;
-pub func HashSet.len(self: Self) usize;
-pub func HashSet.is_empty(self: Self) bool;
-pub func HashSet.contains(self: Self, key: K) bool;
-pub func HashSet.insert(self: *Self, key: K) bool;
-pub func HashSet.remove(self: *Self, key: K) bool;
-pub func HashSet.clear(self: *Self);
-pub func HashSet.drop(self: *Self) uses {mem.Alloc};
+pub type HashSet[K: hash.Hash] struct {
+    pub func new() Self;
+    pub func len(self: Self) usize;
+    pub func is_empty(self: Self) bool;
+    pub func contains(self: Self, key: K) bool;
+    pub func insert(self: *Self, key: K) bool
+        uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+    pub func remove(self: *Self, key: K) bool;
+    pub func clear(self: *Self);
+    pub func drop(self: *Self) uses {mem.Alloc};
+}
 ```
 
 Keys must implement `hash.Hash`. `insert` and `remove` report whether the set

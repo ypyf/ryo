@@ -763,13 +763,15 @@ void HIRTypeTable::complete_instance(TypeId id)
             constant_diagnostics.emplace_back(DiagnosticPhase::Semantic, span,
                 "alignment must be a positive power-of-two compile-time constant");
     };
-    if (!instance.declared_alignment && instance.declared_alignment_expression) {
+    if (!instance.declared_alignment && instance.declared_alignment_expression
+        && !instance.declared_alignment_expression->dependent()) {
         instance.declared_alignment = materialize_alignment(instance.declared_alignment_expression);
         if (!instance.declared_alignment)
             report_invalid_alignment(instance.span);
     }
     for (auto &field : instance.fields) {
-        if (!field.declared_alignment && field.declared_alignment_expression) {
+        if (!field.declared_alignment && field.declared_alignment_expression
+            && !field.declared_alignment_expression->dependent()) {
             field.declared_alignment = materialize_alignment(field.declared_alignment_expression);
             if (!field.declared_alignment)
                 report_invalid_alignment(field.span);
@@ -800,9 +802,12 @@ bool HIRTypeTable::incomplete(TypeId id) const
             return false;
         if (type.declaration_kind == TypeDecl::Kind::Unknown)
             return true;
-        if (!type.underlying)
+        if (type.is_newtype() && type.fields.size() == 1)
+            id = type.fields.front().type;
+        else if (type.underlying)
+            id = *type.underlying;
+        else
             return false;
-        id = *type.underlying;
     }
     return false;
 }

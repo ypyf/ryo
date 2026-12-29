@@ -3,8 +3,8 @@ import "std/mem";
 import "std/testing";
 import { Failure } from "std/effects";
 
-type Marker aligns(64) struct {}
-type Line aligns(64) struct { value: u8, }
+type Marker align(64) struct {}
+type Line align(64) struct { value: u8, }
 
 type CountingAllocator struct {
     calls: usize,

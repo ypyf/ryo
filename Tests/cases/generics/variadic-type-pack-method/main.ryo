@@ -1,9 +1,10 @@
 import "std/testing";
-type Counter struct {}
-func Counter.count(self: Counter, args: ...any) usize {
-    var result: usize = 0;
-    ...args |_| { result += 1; }
-    return result;
+type Counter struct {
+    func count(self: Counter, args: ...any) usize {
+        var result: usize = 0;
+        ...args |_| { result += 1; }
+        return result;
+    }
 }
 test "methods accept heterogeneous packs" {
     testing.expect_eq(usize(2), Counter{}.count(i32(1), true));

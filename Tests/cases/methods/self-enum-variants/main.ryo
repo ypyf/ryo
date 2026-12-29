@@ -1,0 +1,39 @@
+import "std/testing";
+
+type Option[T] enum {
+    None,
+    Some(T),
+
+    pub func empty() Self {
+        let result = Self.None;
+        return result;
+    }
+
+    pub func default_value() Self { return Option.None; }
+
+    pub func explicit_none() Self {
+        let result: typeof(Self.None) = Option[T].None;
+        return result;
+    }
+
+    pub func wrap(value: T) Self { return Self.Some(value); }
+
+    func unwrap_or(self: Self, fallback: T) T {
+        switch self {
+        case Self.None: return fallback;
+        case Self.Some(value): return value;
+        }
+    }
+}
+
+test "Self selects variants of the enclosing generic enum" {
+    testing.expect_eq(7, Option[i32].empty().unwrap_or(7));
+    testing.expect_eq(9, Option[i32].wrap(9).unwrap_or(7));
+    testing.expect_eq(false, Option[bool].empty().unwrap_or(false));
+    testing.expect_eq(true, Option[bool].wrap(true).unwrap_or(false));
+}
+
+test "inferred and explicit enum arguments agree with Self" {
+    testing.expect_eq(3, Option[i32].default_value().unwrap_or(3));
+    testing.expect_eq(true, Option[bool].explicit_none().unwrap_or(true));
+}

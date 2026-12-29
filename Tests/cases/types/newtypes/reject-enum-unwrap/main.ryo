@@ -1,5 +1,5 @@
 type E enum { B, }
-type A E;
+type A(E) struct {}
 func invalid(a: A) E { return a; }
 
 // RUN: test

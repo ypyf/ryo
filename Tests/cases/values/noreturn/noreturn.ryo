@@ -43,10 +43,10 @@ type Terminates interface {
     stop(self) noreturn;
 }
 
-type Exit struct {}
-
-func Exit.stop(self: Exit) noreturn {
-    terminate();
+type Exit struct {
+    func stop(self: Exit) noreturn {
+        terminate();
+    }
 }
 
 instance Terminates for Exit {

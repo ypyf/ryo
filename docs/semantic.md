@@ -48,8 +48,8 @@ an integer nor a floating-point type. The empty tuple's source spelling is
 `()`. `Never` is the type of an expression that cannot complete normally.
 
 `void` is an incomplete type with no storage layout. It cannot be instantiated,
-passed or returned by value, used as a field or array element, or used as the
-underlying type of a newtype. It may be the pointee of a data pointer; `*void`
+passed or returned by value, used as an array element, or used as a named
+or positional field. It may be the pointee of a data pointer; `*void`
 is a type-erased data pointer and cannot be dereferenced. Every data pointer
 `*T` implicitly converts to `*void`, and `*const T` converts to `*const void`.
 The conversion follows the ordinary outer pointer qualification rule, so a
@@ -76,19 +76,19 @@ known layout and is usable only behind a pointer. It differs from `void` by
 having nominal identity: pointers to separate unknown declarations are distinct
 pointer types. They may be erased to `*void`, but an arbitrary pointer cannot
 implicitly convert to a pointer to a named unknown type.
-Incomplete nominal types may be the underlying type of a newtype, but that newtype also has
-no usable by-value layout. `unknown` is a declaration form, not a type
+An incomplete nominal type may be the sole positional field of a newtype.
+That newtype is also incomplete. `unknown` is a declaration form, not a type
 expression; `type Name = unknown;` is invalid.
 
 ### Alignment and object storage
 
-The `aligns` declaration modifier and `align_cast(pointer)` expression are
-defined in [Ryo Alignment](alignment.md). `aligns` may appear on a type,
+The `align` declaration modifier and `align_cast(pointer)` expression are
+defined in [Ryo Alignment](alignment.md). `align` may appear on a type,
 `extern "C" struct`, enum, newtype, addressable `var` or `let` object, or
-structure field. Its argument must be an integer compile-time constant,
+named or positional field. Its argument must be an integer compile-time constant,
 including a substituted generic constant. Untyped constants have no runtime
-object and cannot carry `aligns`.
-Enum variants cannot carry `aligns`. Their payloads use the payload type's
+object and cannot carry `align`.
+Enum variants cannot carry `align`. Their payloads use the payload type's
 layout.
 
 Type layout uses one target-aware layout result. That result supplies
@@ -106,8 +106,8 @@ type may retain a nonzero `alignof`, while its typed pointers have zero pointer 
 arguments together with the target data layout.
 
 A type alias is equivalent to its target after its arguments are substituted.
-A newly declared named type is nominally distinct from its underlying type,
-even when both have the same representation. Named structures and enums are
+A newtype has its own identity, distinct from every field type.
+Named structures and enums are
 nominal types; tuples and anonymous structures are structural types. Each
 parameterized nominal instance includes its declaration identity and ordered
 type and constant arguments. Complete value types must have a finite by-value
@@ -225,8 +225,8 @@ mismatch. Only the right-hand pattern may introduce captures.
 When the right operand contains no captures, `is` tests exact type identity
 after generic substitution and transparent alias normalization. Representation,
 implicit conversion, and assignability do not establish identity. Distinct
-nominal declarations remain distinct, including a new named type and its
-underlying type. Access qualifications and all other identity-bearing type
+nominal declarations remain distinct, including a newtype and its
+field types. Access qualifications and all other identity-bearing type
 components remain significant.
 
 ```ryo
@@ -237,7 +237,7 @@ const first = UserId is u64;       // true
 const second = AccountId is u64;   // true
 const same = UserId is AccountId;  // true
 
-type DistinctId u64;
+type DistinctId(u64) struct {}
 const distinct = DistinctId is u64; // false
 ```
 
@@ -729,6 +729,13 @@ selected payload: returning `result.Result.Err(err)` from a function with
 result type `result.Result[[]T, AllocationError]` determines both arguments.
 Function parameter types, explicit function generic arguments, and an expected
 call result type contribute through the same expression inference rules.
+
+When `Self` denotes an enum, selecting a variant through `Self` fixes every
+type and constant argument to the corresponding argument of the current
+owner. In a method of `Option[T]`, `let x = Self.None;` therefore determines
+the type of `x` without an expected type. A conflicting expected type is an
+error. In `return Option.None;`, a result type of `Self` supplies `T` through
+ordinary inference.
 
 For `Variant[B, C]` with variants `First(B)` and `Second(C)`,
 `Variant.First("hello")` determines `B = [5]u8` and leaves `C` undetermined.
@@ -1374,45 +1381,52 @@ follow their specific contextual rules above.
 
 ### Construction of new named types
 
-For a declaration `type Name Underlying;`, `Name(value)` explicitly constructs
-a value of `Name` from a value compatible with `Underlying`. The argument is
-checked with `Underlying` as its contextual type, including the ordinary
-materialization rules for untyped constants. The result has the distinct named
-type `Name`; sharing a representation does not permit implicit assignment
-between `Name` and `Underlying`.
+`type Name(T0, T1, ...) struct {}` declares a nominal type with one or more
+positional fields. Its body may define methods only. Inside a method, `Self`
+denotes the enclosing type with its generic arguments. A newtype has its own
+[method set](interfaces.md#2-method-owners-and-interface-instances).
 
-For `type A T;`, `A(t)` wraps a value of type `T` and `T(a)` recovers
-the immediate underlying value of an `A`. Both operations preserve the
-representation and require no runtime wrapping or unwrapping. This applies
-to primitives, structures, enums (including their tag and payload), arrays,
-slices, pointers, tuples and other newtypes. Nested newtypes unwrap one
-layer at a time. Neither direction is implicit in assignments, arguments
-or returns.
+`Name(value0, value1, ...)` constructs a value with exactly one argument per
+field in declaration order. Each substituted field type provides the context
+for checking its argument, including materialization of untyped constants.
+Inside a newtype method, `Self(...)` constructs the enclosing type.
+
+`value[i]` selects a field by a zero-based compile-time integer index within
+the field count. As with tuple indexing, a field inherits the addressability
+and mutability of its base. Field types contribute no implicit members to
+the newtype. A newtype and its fields have independent
+[visibility](modules.md#visibility). Construction requires access to every
+field. Indexing requires access to the selected field.
 
 ```ryo
-type E enum { B, Number(i32), }
-type A E;
+type A(i32) struct {}
+type B(i32, bool) struct {}
+type Wrapped((i32, bool)) struct {}
 
-func example() E {
-    let a = A(E.B);
-    return E(a);
+func example() i32 {
+    let a = A(i32(1));
+    let b = B(2, true);
+    let w = Wrapped((a[0], b[1]));
+    return w[0][0] + b[0];
 }
 ```
 
-```ryo
-type ByteView []const u8;
+Construction and field selection are explicit. For `type A(T) struct {}`,
+`T(a)` cannot extract the field, even when `T` is a primitive, enum, slice,
+pointer, tuple, or another newtype. Select `a[0]` instead. Nested newtypes
+require a separate index for each level. Ryo provides no layout or ABI
+equivalence between a newtype and its fields. See [Alignment](alignment.md).
 
-let text = ByteView("hello");
-let bytes: []const u8 = "hello";
-let other = ByteView(bytes);
-let raw = []const u8(text);
-// let invalid: ByteView = "hello"; // no implicit conversion to ByteView
+```ryo
+type ByteView([]const u8) struct {
+    func length(self: Self) usize { return self[0].len; }
+    func first_byte(self: Self) u8 { return *self[0].ptr; }
+}
 ```
 
-Constructing a named slice type preserves the slice's data pointer and length.
-It does not copy the referenced bytes, allocate storage, or extend their
-lifetime. `ByteView` above is a distinct type with a read-only byte-slice
-representation; this example is not the owning `std/string.String` type.
+`ByteView("hello")` stores a slice in its first field. Copying the slice
+preserves its data pointer and length without copying the referenced bytes
+or extending their lifetime.
 
 ### Call compatibility
 

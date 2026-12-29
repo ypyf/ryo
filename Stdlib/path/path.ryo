@@ -4,73 +4,73 @@ import { Failure } from "std/effects";
 
 pub type Path struct {
     value: string.String,
-}
 
-pub func Path.from_slice(bytes: []const u8) Self
-    uses {mem.Alloc, Failure[string.StringError]} {
-    return Self{value: string.String.from_slice(bytes)};
-}
-
-pub func Path.as_bytes(self: Self) []const u8 {
-    return self.value.as_bytes();
-}
-
-pub func Path.is_empty(self: Self) bool {
-    return self.value.is_empty();
-}
-
-pub func Path.drop(self: *Self) uses {mem.Alloc} {
-    self.value.drop();
-}
-
-pub func Path.is_absolute(self: Self) bool {
-    return is_absolute_bytes(self.as_bytes());
-}
-
-pub func Path.join(self: Self, right: Self) Self
-    uses {mem.Alloc, Failure[string.StringError]} {
-    return Self{value: join_bytes(self.as_bytes(), right.as_bytes())};
-}
-
-pub func Path.basename(self: Self) Self
-    uses {mem.Alloc, Failure[string.StringError]} {
-    let bytes = self.as_bytes();
-    if bytes.len == 0 { return Self{value: string.String.from_slice("")}; }
-    var end = bytes.len;
-    while end > 0 && is_separator(bytes[end - 1]) { end -= 1; }
-    if end == 0 { return Self{value: string.String.from_slice(bytes[..1])}; }
-    var start = end;
-    while start > 0 && !is_separator(bytes[start - 1]) { start -= 1; }
-    return Self{value: string.String.from_slice(bytes[start..end])};
-}
-
-pub func Path.dirname(self: Self) Self
-    uses {mem.Alloc, Failure[string.StringError]} {
-    let bytes = self.as_bytes();
-    if bytes.len == 0 { return Self{value: string.String.from_slice(".")}; }
-    var end = bytes.len;
-    while end > 1 && is_separator(bytes[end - 1]) { end -= 1; }
-    var index = end;
-    while index > 0 && !is_separator(bytes[index - 1]) { index -= 1; }
-    if index == 0 { return Self{value: string.String.from_slice(".")}; }
-    while index > 1 && is_separator(bytes[index - 1]) { index -= 1; }
-    return Self{value: string.String.from_slice(bytes[..index])};
-}
-
-pub func Path.extension(self: Self) Self
-    uses {mem.Alloc, Failure[string.StringError]} {
-    name := self.basename();
-    defer name.drop();
-    let bytes = name.as_bytes();
-    var index = bytes.len;
-    while index > 0 {
-        index -= 1;
-        if bytes[index] == u8('.') {
-            if index == 0 { return Self{value: string.String.from_slice("")}; }
-            return Self{value: string.String.from_slice(bytes[index + 1..])};
-        }
+    pub func from_slice(bytes: []const u8) Self
+        uses {mem.Alloc, Failure[string.StringError]} {
+        return Self{value: string.String.from_slice(bytes)};
     }
-    return Self{value: string.String.from_slice("")};
+
+    pub func as_bytes(self: Self) []const u8 {
+        return self.value.as_bytes();
+    }
+
+    pub func is_empty(self: Self) bool {
+        return self.value.is_empty();
+    }
+
+    pub func drop(self: *Self) uses {mem.Alloc} {
+        self.value.drop();
+    }
+
+    pub func is_absolute(self: Self) bool {
+        return is_absolute_bytes(self.as_bytes());
+    }
+
+    pub func join(self: Self, right: Self) Self
+        uses {mem.Alloc, Failure[string.StringError]} {
+        return Self{value: join_bytes(self.as_bytes(), right.as_bytes())};
+    }
+
+    pub func basename(self: Self) Self
+        uses {mem.Alloc, Failure[string.StringError]} {
+        let bytes = self.as_bytes();
+        if bytes.len == 0 { return Self{value: string.String.from_slice("")}; }
+        var end = bytes.len;
+        while end > 0 && is_separator(bytes[end - 1]) { end -= 1; }
+        if end == 0 { return Self{value: string.String.from_slice(bytes[..1])}; }
+        var start = end;
+        while start > 0 && !is_separator(bytes[start - 1]) { start -= 1; }
+        return Self{value: string.String.from_slice(bytes[start..end])};
+    }
+
+    pub func dirname(self: Self) Self
+        uses {mem.Alloc, Failure[string.StringError]} {
+        let bytes = self.as_bytes();
+        if bytes.len == 0 { return Self{value: string.String.from_slice(".")}; }
+        var end = bytes.len;
+        while end > 1 && is_separator(bytes[end - 1]) { end -= 1; }
+        var index = end;
+        while index > 0 && !is_separator(bytes[index - 1]) { index -= 1; }
+        if index == 0 { return Self{value: string.String.from_slice(".")}; }
+        while index > 1 && is_separator(bytes[index - 1]) { index -= 1; }
+        return Self{value: string.String.from_slice(bytes[..index])};
+    }
+
+    pub func extension(self: Self) Self
+        uses {mem.Alloc, Failure[string.StringError]} {
+        name := self.basename();
+        defer name.drop();
+        let bytes = name.as_bytes();
+        var index = bytes.len;
+        while index > 0 {
+            index -= 1;
+            if bytes[index] == u8('.') {
+                if index == 0 { return Self{value: string.String.from_slice("")}; }
+                return Self{value: string.String.from_slice(bytes[index + 1..])};
+            }
+        }
+        return Self{value: string.String.from_slice("")};
+    }
 }
 
 func join_bytes(left: []const u8, right: []const u8) string.String

@@ -79,7 +79,7 @@ A typed integer value of type `S` implicitly converts to integer primitive
 uses the source type's full range, including for typed compile-time constants.
 It applies to initializers, assignments, arguments, returns, and aggregate
 elements and fields. Aliases use their underlying primitive identity; distinct
-user-defined newtypes retain their own conversion rules.
+user-defined newtypes require explicit construction and field access.
 
 For source width `M` and target width `N`, the permitted conversions are:
 

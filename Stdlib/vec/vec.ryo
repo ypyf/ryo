@@ -8,164 +8,164 @@ pub type Vec[T] struct {
     data: *T,
     length: usize,
     cap: usize,
-}
 
-pub func Vec.new() Self {
-    return Self{data: nil, length: 0, cap: 0};
-}
-
-pub func Vec.from_slice(items: []const T) Self uses {mem.Alloc, Failure[mem.AllocationError]} {
-    let buffer = mem.alloc[T](items.len);
-    mem.copy_nonoverlap(buffer, items);
-    return Self{data: buffer.ptr, length: items.len, cap: items.len};
-}
-
-pub func Vec.from_slices(parts: ...[]const T) Self uses {mem.Alloc, Failure[mem.AllocationError]} {
-    var total: usize = 0;
-    ...parts |part| {
-        if part.len > limits.max(usize) - total {
-            Failure.raise(mem.AllocationError.Overflow);
-        }
-        total += part.len;
-    }
-
-    let buffer = mem.alloc[T](total);
-    var offset: usize = 0;
-    ...parts |part| {
-        if part.len > 0 {
-            mem.copy_nonoverlap([]T(&buffer[offset], part.len), part);
-            offset += part.len;
-        }
-    }
-    return Self{data: buffer.ptr, length: total, cap: total};
-}
-
-pub func Vec.repeat(items: []const T, count: usize) Self
-    uses {mem.Alloc, Failure[mem.AllocationError]} {
-    if items.len == 0 || count == 0 {
+    pub func new() Self {
         return Self{data: nil, length: 0, cap: 0};
     }
-    if count > limits.max(usize) / items.len {
-        Failure.raise(mem.AllocationError.Overflow);
+
+    pub func from_slice(items: []const T) Self uses {mem.Alloc, Failure[mem.AllocationError]} {
+        let buffer = mem.alloc[T](items.len);
+        mem.copy_nonoverlap(buffer, items);
+        return Self{data: buffer.ptr, length: items.len, cap: items.len};
     }
 
-    let total = items.len * count;
-    let buffer = mem.alloc[T](total);
-    var offset: usize = 0;
-    var repetition: usize = 0;
-    while repetition < count {
-        mem.copy_nonoverlap([]T(&buffer[offset], items.len), items);
-        offset += items.len;
-        repetition += 1;
+    pub func from_slices(parts: ...[]const T) Self uses {mem.Alloc, Failure[mem.AllocationError]} {
+        var total: usize = 0;
+        ...parts |part| {
+            if part.len > limits.max(usize) - total {
+                Failure.raise(mem.AllocationError.Overflow);
+            }
+            total += part.len;
+        }
+
+        let buffer = mem.alloc[T](total);
+        var offset: usize = 0;
+        ...parts |part| {
+            if part.len > 0 {
+                mem.copy_nonoverlap([]T(&buffer[offset], part.len), part);
+                offset += part.len;
+            }
+        }
+        return Self{data: buffer.ptr, length: total, cap: total};
     }
-    return Self{data: buffer.ptr, length: total, cap: total};
-}
 
-pub func Vec.len(self: Self) usize {
-    return self.length;
-}
+    pub func repeat(items: []const T, count: usize) Self
+        uses {mem.Alloc, Failure[mem.AllocationError]} {
+        if items.len == 0 || count == 0 {
+            return Self{data: nil, length: 0, cap: 0};
+        }
+        if count > limits.max(usize) / items.len {
+            Failure.raise(mem.AllocationError.Overflow);
+        }
 
-pub func Vec.capacity(self: Self) usize {
-    return self.cap;
-}
+        let total = items.len * count;
+        let buffer = mem.alloc[T](total);
+        var offset: usize = 0;
+        var repetition: usize = 0;
+        while repetition < count {
+            mem.copy_nonoverlap([]T(&buffer[offset], items.len), items);
+            offset += items.len;
+            repetition += 1;
+        }
+        return Self{data: buffer.ptr, length: total, cap: total};
+    }
 
-pub func Vec.is_empty(self: Self) bool {
-    return self.length == 0;
-}
+    pub func len(self: Self) usize {
+        return self.length;
+    }
 
-pub func Vec.as_slice(self: Self) []const T {
-    return []const T(self.data, self.length);
-}
+    pub func capacity(self: Self) usize {
+        return self.cap;
+    }
 
-pub func Vec.as_mut_slice(self: *Self) []T {
-    return []T(self.data, self.length);
-}
+    pub func is_empty(self: Self) bool {
+        return self.length == 0;
+    }
 
-func Vec.ensure_capacity_and_append(self: *Self, required: usize, appended: []const T) uses {mem.Alloc, Failure[mem.AllocationError]} {
-    if required <= self.cap {
+    pub func as_slice(self: Self) []const T {
+        return []const T(self.data, self.length);
+    }
+
+    pub func as_mut_slice(self: *Self) []T {
+        return []T(self.data, self.length);
+    }
+
+    func ensure_capacity_and_append(self: *Self, required: usize, appended: []const T) uses {mem.Alloc, Failure[mem.AllocationError]} {
+        if required <= self.cap {
+            if appended.len > 0 {
+                let storage = []T(self.data, self.cap);
+                mem.copy([]T(&storage[self.length], appended.len), appended);
+                self.length += appended.len;
+            }
+            return;
+        }
+
+        var new_capacity = self.cap;
+        if new_capacity == 0 { new_capacity = 8; }
+        while new_capacity < required {
+            if new_capacity > limits.max(usize) / 2 {
+                new_capacity = required;
+            } else {
+                new_capacity *= 2;
+            }
+        }
+
+        let buffer = mem.alloc[T](new_capacity);
+        let old = []const T(self.data, self.length);
+        mem.copy_nonoverlap([]T(buffer.ptr, self.length), old);
         if appended.len > 0 {
-            let storage = []T(self.data, self.cap);
-            mem.copy([]T(&storage[self.length], appended.len), appended);
-            self.length += appended.len;
+            mem.copy_nonoverlap([]T(&buffer[self.length], appended.len), appended);
         }
-        return;
+        if self.cap > 0 && sizeof(T) > 0 {
+            mem.Alloc.free(ptr_cast[*u8](self.data));
+        }
+        self.data = buffer.ptr;
+        self.length += appended.len;
+        self.cap = new_capacity;
     }
 
-    var new_capacity = self.cap;
-    if new_capacity == 0 { new_capacity = 8; }
-    while new_capacity < required {
-        if new_capacity > limits.max(usize) / 2 {
-            new_capacity = required;
-        } else {
-            new_capacity *= 2;
+    pub func reserve(self: *Self, additional: usize) uses {mem.Alloc, Failure[mem.AllocationError]} {
+        if additional > limits.max(usize) - self.length {
+            Failure.raise(mem.AllocationError.Overflow);
+        }
+        Vec[T].ensure_capacity_and_append(self, self.length + additional, nil);
+    }
+
+    pub func append(self: *Self, items: []const T) uses {mem.Alloc, Failure[mem.AllocationError]} {
+        if items.len > limits.max(usize) - self.length {
+            Failure.raise(mem.AllocationError.Overflow);
+        }
+        Vec[T].ensure_capacity_and_append(self, self.length + items.len, items);
+    }
+
+    pub func push(self: *Self, value: T) uses {mem.Alloc, Failure[mem.AllocationError]} {
+        Vec[T].reserve(self, 1);
+        let storage = []T(self.data, self.cap);
+        storage[self.length] = value;
+        self.length += 1;
+    }
+
+    pub func pop(self: *Self) Option[T] {
+        if self.length == 0 {
+            return None;
+        }
+        let items = []T(self.data, self.length);
+        self.length -= 1;
+        return Some(items[self.length]);
+    }
+
+    pub func truncate(self: *Self, new_len: usize) {
+        if new_len < self.length {
+            self.length = new_len;
         }
     }
 
-    let buffer = mem.alloc[T](new_capacity);
-    let old = []const T(self.data, self.length);
-    mem.copy_nonoverlap([]T(buffer.ptr, self.length), old);
-    if appended.len > 0 {
-        mem.copy_nonoverlap([]T(&buffer[self.length], appended.len), appended);
+    pub func clear(self: *Self) {
+        self.length = 0;
     }
-    if self.cap > 0 && sizeof(T) > 0 {
-        mem.Alloc.free(ptr_cast[*u8](self.data));
+
+    pub func clone(self: Self) Self uses {mem.Alloc, Failure[mem.AllocationError]} {
+        return Vec[T].from_slice(self.as_slice());
     }
-    self.data = buffer.ptr;
-    self.length += appended.len;
-    self.cap = new_capacity;
-}
 
-pub func Vec.reserve(self: *Self, additional: usize) uses {mem.Alloc, Failure[mem.AllocationError]} {
-    if additional > limits.max(usize) - self.length {
-        Failure.raise(mem.AllocationError.Overflow);
+    pub func drop(self: *Self) uses {mem.Alloc} {
+        if self.cap > 0 && sizeof(T) > 0 {
+            mem.Alloc.free(ptr_cast[*u8](self.data));
+        }
+        self.data = nil;
+        self.length = 0;
+        self.cap = 0;
     }
-    Vec[T].ensure_capacity_and_append(self, self.length + additional, nil);
-}
-
-pub func Vec.append(self: *Self, items: []const T) uses {mem.Alloc, Failure[mem.AllocationError]} {
-    if items.len > limits.max(usize) - self.length {
-        Failure.raise(mem.AllocationError.Overflow);
-    }
-    Vec[T].ensure_capacity_and_append(self, self.length + items.len, items);
-}
-
-pub func Vec.push(self: *Self, value: T) uses {mem.Alloc, Failure[mem.AllocationError]} {
-    Vec[T].reserve(self, 1);
-    let storage = []T(self.data, self.cap);
-    storage[self.length] = value;
-    self.length += 1;
-}
-
-pub func Vec.pop(self: *Self) Option[T] {
-    if self.length == 0 {
-        return None;
-    }
-    let items = []T(self.data, self.length);
-    self.length -= 1;
-    return Some(items[self.length]);
-}
-
-pub func Vec.truncate(self: *Self, new_len: usize) {
-    if new_len < self.length {
-        self.length = new_len;
-    }
-}
-
-pub func Vec.clear(self: *Self) {
-    self.length = 0;
-}
-
-pub func Vec.clone(self: Self) Self uses {mem.Alloc, Failure[mem.AllocationError]} {
-    return Vec[T].from_slice(self.as_slice());
-}
-
-pub func Vec.drop(self: *Self) uses {mem.Alloc} {
-    if self.cap > 0 && sizeof(T) > 0 {
-        mem.Alloc.free(ptr_cast[*u8](self.data));
-    }
-    self.data = nil;
-    self.length = 0;
-    self.cap = 0;
 }
 
 instance[T] iter.Iterable[T] for Vec[T] {

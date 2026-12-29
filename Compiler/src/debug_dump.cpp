@@ -518,9 +518,26 @@ std::string dump_hir(const HIRProgram &program)
             }
             out << "]";
         }
-        if (type.declaration_kind == TypeDecl::Kind::Alias
-            || type.declaration_kind == TypeDecl::Kind::NewType) {
-            out << (type.declaration_kind == TypeDecl::Kind::Alias ? " = " : " ");
+        if (type.is_newtype()) {
+            out << "(";
+            for (std::size_t i = 0; i < type.fields.size(); ++i) {
+                const auto &field = type.fields[i];
+                if (i)
+                    out << ", ";
+                if (!field.is_private)
+                    out << "pub ";
+                out << program.types.display(field.type);
+                if (field.declared_alignment)
+                    out << " align(" << *field.declared_alignment << ")";
+            }
+            out << ")";
+            if (type.declared_alignment)
+                out << " align(" << *type.declared_alignment << ")";
+            out << " struct {}\n\n";
+            continue;
+        }
+        if (type.declaration_kind == TypeDecl::Kind::Alias) {
+            out << " = ";
             if (type.underlying.has_value())
                 out << program.types.display(*type.underlying);
             out << "\n\n";

@@ -1,6 +1,6 @@
 import "std/testing";
 
-type Line aligns(64) struct { value: u8, }
+type Line align(64) struct { value: u8, }
 type Empty struct {}
 type IntPointer = *i32;
 type Address = usize;

@@ -1,5 +1,5 @@
 type Handle unknown;
-type Wrapper Handle;
+type Wrapper(Handle) struct {}
 test "incomplete newtype pointee" { let p: *Wrapper = nil; *p; }
 
 // RUN: test

@@ -1,6 +1,6 @@
 type Readable interface { read() i32; }
 type Bound = Readable;
-type Value Bound;
+type Value(Bound) struct {}
 test "constraint alias is not newtype storage" {}
 
 // RUN: test

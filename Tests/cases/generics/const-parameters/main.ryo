@@ -25,12 +25,18 @@ func mixed(value: i32, const n: i32, other: i32, const enabled: bool) i32 {
     if enabled { return value + n + other; }
     return value;
 }
-type Counter struct { value: i32 }
-func Counter.add(self: Self, const n: i32) i32 { return self.value + n; }
-func Counter.seed(const n: i32) Self { return Self{value: n}; }
-type Box[T] struct { value: T }
-func Box.make(const n: i32, value: T) Self { return Self{value: value}; }
-func Box.offset(self: *Self, const n: i32) i32 { return n; }
+type Counter struct {
+    value: i32,
+
+    func add(self: Self, const n: i32) i32 { return self.value + n; }
+    func seed(const n: i32) Self { return Self{value: n}; }
+}
+type Box[T] struct {
+    value: T,
+
+    func make(const n: i32, value: T) Self { return Self{value: value}; }
+    func offset(self: *Self, const n: i32) i32 { return n; }
+}
 const outer = i64(5);
 func signature_scope(const outer: i32) typeof(outer) { return i64(outer); }
 

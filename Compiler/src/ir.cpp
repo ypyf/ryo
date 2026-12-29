@@ -3312,7 +3312,8 @@ private:
             if (facts_->pack_references.contains(source.children[index].get()))
                 continue;
             if (source.kind == Expr::Kind::Call && index == 0
-                && source.children[index]->kind == Expr::Kind::TypeConstructor)
+                && (!resolution.fields.empty()
+                    || source.children[index]->kind == Expr::Kind::TypeConstructor))
                 continue;
             if (source.kind == Expr::Kind::Call && index > 0 && !source.children.empty()) {
                 const auto &query = source.children.front()->reference();
@@ -3450,11 +3451,18 @@ private:
                 typed.right = children[2];
         } else if (source.kind == Expr::Kind::Bracket) {
             typed.operand = children.front();
-            typed.tuple_index = resolution.tuple_index;
-            if (!typed.tuple_index)
+            if (resolution.positional_field) {
+                typed.kind = HIRExpressionKind::Read;
+                typed.declaration = field_declarations_.at(resolution.positional_field);
+            } else if (resolution.tuple_index) {
+                typed.tuple_index = resolution.tuple_index;
+            } else {
                 typed.index = build_expression(*source.generic_arguments.front().expression);
+            }
         }
-        if (source.kind == Expr::Kind::Call && !source.children.empty()
+        if (source.kind == Expr::Kind::Call && !resolution.fields.empty()) {
+            typed.kind = HIRExpressionKind::ConstructStruct;
+        } else if (source.kind == Expr::Kind::Call && !source.children.empty()
             && source.children.front()->kind == Expr::Kind::TypeConstructor) {
             if (children.size() == 1) {
                 typed.kind = HIRExpressionKind::Convert;
@@ -3820,16 +3828,6 @@ private:
     [[nodiscard]] std::optional<DeclarationId> resolve_selector(
         TypeId base_type, const std::string &name) const
     {
-        std::unordered_set<TypeId> represented_newtypes;
-        while (base_type < program_.types.records.size()
-            && represented_newtypes.insert(base_type).second) {
-            const auto &candidate = program_.types.records[base_type];
-            if (candidate.kind != HIRType::Kind::Named
-                || candidate.declaration_kind != TypeDecl::Kind::NewType
-                || !candidate.underlying.has_value())
-                break;
-            base_type = *candidate.underlying;
-        }
         if (base_type >= program_.types.records.size()) {
             return std::nullopt;
         }
@@ -4040,16 +4038,6 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
             } else if (type_exists(expression.type)) {
                 auto base_type
                     = program.types.resolve_alias(program.expressions[*expression.operand].type);
-                std::unordered_set<TypeId> represented;
-                while (base_type < program.types.records.size()
-                    && represented.insert(base_type).second) {
-                    const auto &candidate = program.types.records[base_type];
-                    if (candidate.kind != HIRType::Kind::Named
-                        || candidate.declaration_kind != TypeDecl::Kind::NewType
-                        || !candidate.underlying.has_value())
-                        break;
-                    base_type = program.types.resolve_alias(*candidate.underlying);
-                }
                 if (base_type >= program.types.records.size()) {
                     fail("HIR property projection has an invalid represented type");
                 } else {
@@ -6111,8 +6099,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                 }
                 if (instruction.opcode == MirOpcode::ConstructStruct) {
                     const auto &type = program.types.records[representation(instruction.type)];
-                    if (type.kind != HIRType::Kind::Named
-                        || type.declaration_kind != TypeDecl::Kind::Struct
+                    if (!type.is_record()
                         || (type.layout.has_value()
                             && (type.layout->scalar_bits.has_value()
                                 || type.layout->pointer_sized))) {

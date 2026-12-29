@@ -28,8 +28,8 @@ rules apply; an operator does not implicitly import arbitrary modules.
 
 A user-defined nominal type supports equality only through a visible, explicit
 instance of this interface. This includes structures, enums, empty structures,
-and distinct named types with scalar or aggregate underlying representations.
-Comparable fields, variant payloads, or an underlying type do not establish
+and newtypes with scalar or aggregate fields.
+Comparable fields or variant payloads do not establish
 an instance. Type aliases retain their target's identity and equality behavior.
 There is no automatic instance derivation or structural-comparison fallback
 for user-defined nominal types. An empty `instance Eq[R] for T {}` is invalid

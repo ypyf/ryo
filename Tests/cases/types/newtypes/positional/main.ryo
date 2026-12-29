@@ -1,0 +1,76 @@
+import "std/testing";
+
+type A(i32) align(64) struct {}
+type FieldAligned(i32 align(64)) struct {}
+type Both(i32 align(64)) align(64) struct {}
+type B(i32, bool align(32)) align(64) struct {
+    func flipped(self: Self) Self { return B(self[0], !self[1]); }
+}
+type Generic[T, N: usize](T, u8 align(N), bool) struct {
+    func first(self: Self) T { return self[0]; }
+}
+type Alias = B;
+type Padded(i32, u8 align(32)) align(64) struct {}
+
+export "C" func positional_offset(p: *Padded) usize {
+    return usize(&(*p)[1]) - usize(p);
+}
+
+test "pointer access observes the padded field offset" {
+    var value = Padded(1, 9);
+    testing.expect_eq(32, positional_offset(&value));
+}
+
+type Nested(u8, A) struct {}
+type Named struct { tag: u8, item: A }
+
+test "nested positional fields keep their alignment and array stride" {
+    var items = [2]Nested{Nested(1, A(5)), Nested(2, A(7))};
+    testing.expect_eq(128, sizeof(Nested));
+    testing.expect_eq(64, alignof(Nested));
+    testing.expect_eq(128, usize(&items[1]) - usize(&items[0]));
+    testing.expect_eq(64, usize(&items[1][1]) - usize(&items[1]));
+    testing.expect_eq(0, usize(&items[1][1][0]) % 64);
+    testing.expect_eq(7, items[1][1][0]);
+    var named = Named{tag: 1, item: A(8)};
+    testing.expect_eq(64, usize(&named.item) - usize(&named));
+    var tuple = (u8(1), A(9));
+    testing.expect_eq(64, usize(&tuple[1]) - usize(&tuple));
+    testing.expect_eq(9, tuple[1][0]);
+}
+
+test "positional fields are addressable in declaration order" {
+    var pair = B(2, true);
+    testing.expect_eq(64, sizeof(B));
+    testing.expect_eq(64, alignof(B));
+    testing.expect_eq(0, usize(&pair) % 64);
+    testing.expect_eq(32, usize(&pair[1]) - usize(&pair));
+    pair[0] += 3;
+    testing.expect_eq(5, pair[0]);
+    testing.expect(!pair.flipped()[1]);
+    var alias = Alias(7, false);
+    alias[1] = true;
+    testing.expect(alias[1]);
+}
+
+test "single-field type and field alignments give the same layout" {
+    testing.expect_eq(64, sizeof(A));
+    testing.expect_eq(64, sizeof(FieldAligned));
+    testing.expect_eq(64, sizeof(Both));
+    testing.expect_eq(64, alignof(A));
+    testing.expect_eq(64, alignof(FieldAligned));
+    testing.expect_eq(64, alignof(Both));
+    testing.expect_eq(1, A(i32(1))[0]);
+}
+
+test "field types and alignments specialize together" {
+    let item = Generic[i32, 16](5, 6, true);
+    testing.expect_eq(16, alignof(Generic[i32, 16]));
+    testing.expect_eq(32, sizeof(Generic[i32, 16]));
+    testing.expect_eq(5, item.first());
+    testing.expect_eq(6, item[1]);
+    testing.expect(item[2]);
+}
+
+// RUN: test
+// RUN: test --opt-level=3

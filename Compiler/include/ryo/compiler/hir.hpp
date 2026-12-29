@@ -87,6 +87,18 @@ struct HIRType {
     std::optional<TypeId> underlying = std::nullopt;
     std::optional<TypeId> enum_underlying = std::nullopt;
     TypeDecl::Kind declaration_kind = TypeDecl::Kind::Struct;
+
+    [[nodiscard]] bool is_newtype() const
+    {
+        return kind == Kind::Named && declaration_kind == TypeDecl::Kind::NewType
+            && !fields.empty();
+    }
+
+    [[nodiscard]] bool is_record() const
+    {
+        return (kind == Kind::Named && declaration_kind == TypeDecl::Kind::Struct) || is_newtype();
+    }
+
     bool c_layout = false;
     std::optional<std::uint64_t> declared_alignment = std::nullopt;
     std::shared_ptr<const ConstantExpression> declared_alignment_expression = nullptr;

@@ -13,8 +13,11 @@ func next() i32 {
     return calls;
 }
 
-type Cell struct { value: i32, }
-func Cell.read(self: *const Self) i32 { return self.value; }
+type Cell struct {
+    value: i32,
+
+    func read(self: *const Self) i32 { return self.value; }
+}
 
 func identity[T](value: T) T { return value; }
 func snapshot[T](value: T) T {

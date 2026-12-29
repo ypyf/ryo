@@ -6,14 +6,17 @@ type Both = Read + Write;
 type Equal[T] interface { same(self, other: T) bool; }
 type Key[K] = Both + Equal[K];
 type Box[K: Read + Equal[K], V] struct { key: K, value: V }
-type Item struct { n: i32 }
+type Item struct {
+    n: i32,
+
+    func sum_with(self: Self, x: Read + Write) i32 {
+        return self.n + x.read() + x.write();
+    }
+}
 instance Read for Item { func read(self: Self) i32 { return self.n; } }
 instance Write for Item { func write(self: Self) i32 { return self.n; } }
 instance Equal[Item] for Item { func same(self: Self, other: Item) bool { return self.n == other.n; } }
 func sum(x: Write + Read) i32 { return x.read() + x.write(); }
-func Item.sum_with(self: Self, x: Read + Write) i32 {
-    return self.n + x.read() + x.write();
-}
 type Probe[T: Read + Write] effect {
     get() T;
     check[U: Read + Write](value: U) i32;

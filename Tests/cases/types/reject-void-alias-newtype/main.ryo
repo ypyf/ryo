@@ -1,6 +1,6 @@
 type Erased = void;
-type Invalid Erased;
+type Invalid(Erased) struct {}
 
 // RUN: test
 // EXIT: 1
-// STDERR-CONTAINS: "void cannot be the underlying type of a newtype"
+// STDERR-CONTAINS: "void cannot be the type of a positional field"

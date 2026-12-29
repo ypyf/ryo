@@ -1,0 +1,6 @@
+type Pair(i32, bool) struct {}
+func main() { let missing = Pair(1); }
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "requires 2 field arguments"

@@ -1,2 +1,5 @@
-pub type Box struct { pub value: i64 }
-pub func Box.read(self: *Box) i64 { return self.value; }
+pub type Box struct {
+    pub value: i64,
+
+    pub func read(self: *Box) i64 { return self.value; }
+}

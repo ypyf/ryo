@@ -1,5 +1,5 @@
-type Invalid enum { aligns(16) Value }
+type Invalid enum { align(16) Value }
 
 // RUN: compile
 // EXIT: 1
-// STDERR-CONTAINS: "`aligns` cannot apply to an enum variant"
+// STDERR-CONTAINS: "`align` cannot apply to an enum variant"

@@ -2,16 +2,16 @@ import "std/testing";
 
 type Data struct { n: i32 }
 type Event enum { Empty, Number(i32), }
-type Record Data;
-type Message Event;
-type Bytes [2]u8;
-type View []u8;
-type Ref *i32;
-type Pair (i32, bool);
-type Id i32;
-type Key Id;
+type Record(Data) struct {}
+type Message(Event) struct {}
+type Bytes([2]u8) struct {}
+type View([]u8) struct {}
+type Ref(*i32) struct {}
+type Pair((i32, bool)) struct {}
+type Id(i32) struct {}
+type Key(Id) struct {}
 
-func unwrap(m: Message) Event { return Event(m); }
+func unwrap(m: Message) Event { return m[0]; }
 
 test "enum preserves tag and payload" {
     switch unwrap(Message(Event.Number(42))) {
@@ -24,36 +24,36 @@ test "enum preserves tag and payload" {
     }
 }
 
-test "aggregate and nested conversions" {
+test "aggregate and nested field access" {
     let r = Record(Data{n: 42});
-    testing.expect_eq(42, Data(r).n);
+    testing.expect_eq(42, r[0].n);
     let b = Bytes([2]u8{7, 8});
-    a := [2]u8(b);
+    a := b[0];
     testing.expect_eq(u8(8), a[1]);
     let v = View(a[..]);
-    let s = []u8(v);
+    let s = v[0];
     testing.expect(s.ptr == &a[0]);
     testing.expect_eq(2, s.len);
     let pair = Pair((i32(42), true));
-    let p = (i32, bool)(pair);
+    let p = pair[0];
     testing.expect(p[1]);
     n := i32(42);
     let ref = Ref(&n);
-    let ptr = (*i32)(ref);
+    let ptr = ref[0];
     testing.expect(ptr == &n);
     let key = Key(Id(n));
-    testing.expect_eq(n, i32(Id(key)));
+    testing.expect_eq(n, key[0][0]);
 }
 
 type Box[T] struct { value: T }
-type Wrapped[T] Box[T];
-type TupleView ([]u8, bool);
+type Wrapped[T](Box[T]) struct {}
+type TupleView(([]u8, bool)) struct {}
 test "generic and composite targets" {
     let w = Wrapped[i32](Box[i32]{value: 7});
-    let b = Box[i32](w);
+    let b = w[0];
     testing.expect_eq(7, b.value);
     a := [2]u8{1,2};
     let t = TupleView((a[..], true));
-    let tuple = ([]u8, bool)(t);
+    let tuple = t[0];
     testing.expect(tuple[1]);
 }

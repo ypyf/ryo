@@ -2,8 +2,9 @@ import { Eq } from "std/ops";
 
 type Maybe[T] enum { None, Some(T) }
 type Box struct { value: i32 }
-type Source struct {}
-func Source.read(self: Source) i32 { return 7; }
+type Source struct {
+    func read(self: Source) i32 { return 7; }
+}
 func inferred[T]() T { return panic(); }
 func identity[T](value: T) T { return value; }
 test "operand types flow through nested expressions" {

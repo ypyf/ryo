@@ -1,32 +1,33 @@
 import "std/testing";
 
-type UserID i32;
-type String []const u8;
-
-func UserID.value(self: UserID) i32 {
-    return i32(self);
+type UserID(i32) struct {
+    func value(self: UserID) i32 {
+        return self[0];
+    }
 }
 
-func String.from_slice(s: []const u8) Self {
-    return String(s);
-}
+type String([]const u8) struct {
+    func from_slice(s: []const u8) Self {
+        return String(s);
+    }
 
-func String.length(self: Self) usize {
-    return self.len;
-}
+    func length(self: Self) usize {
+        return self[0].len;
+    }
 
-func String.first_byte(self: Self) u8 {
-    return *self.ptr;
+    func first_byte(self: Self) u8 {
+        return *self[0].ptr;
+    }
 }
 
 func identity[T](value: T) T {
     return value;
 }
 
-test "newtypes construct and convert explicitly" {
+test "newtypes use explicit construction and positional access" {
     let raw: i32 = 42;
     var id: UserID = UserID(raw);
-    testing.expect_eq(42, i32(id));
+    testing.expect_eq(42, id[0]);
     testing.expect_eq(42, id.value());
 
     id = UserID(17);
@@ -44,7 +45,7 @@ func echo_string(value: String) String {
     return value;
 }
 
-test "slice-backed newtypes expose underlying slice properties" {
+test "newtype methods access slice properties through the first field" {
     let bytes: []const u8 = "ryo";
     var text: String = String.from_slice(bytes);
     testing.expect_eq(3, text.length());

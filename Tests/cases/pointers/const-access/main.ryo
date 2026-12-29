@@ -1,7 +1,11 @@
 import { Eq } from "std/ops";
 import "std/testing";
 
-type Cell struct { value: i32, pointer: *i32, items: []i32, array: [2]i32 }
+type Cell struct {
+    value: i32, pointer: *i32, items: []i32, array: [2]i32,
+
+    func get(self: *const Self) i32 { return self.value; }
+}
 type Empty struct {}
 type View = *const Cell;
 type ReadOnly[T] = []const T;
@@ -9,7 +13,6 @@ type ReadOnly[T] = []const T;
 func read[T](value: *const T) T { return *value; }
 func first[T](items: []const T) T { return items[0]; }
 func view[T](items: []T) []const T { return items; }
-func Cell.get(self: *const Self) i32 { return self.value; }
 
 test "qualification preserves addresses and observes writable aliases" {
     var number: i32 = 1;

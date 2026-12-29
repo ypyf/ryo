@@ -2,7 +2,7 @@ import "std/testing";
 
 type UserId = u64;
 type AccountId = UserId;
-type DistinctId u64;
+type DistinctId(u64) struct {}
 
 const alias_matches = AccountId is u64;
 const aliases_match = UserId is AccountId;

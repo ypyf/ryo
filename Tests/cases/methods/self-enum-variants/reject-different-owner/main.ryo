@@ -1,0 +1,12 @@
+type Option[T] enum {
+    None,
+    Some(T),
+
+    func invalid() Option[bool] { return Self.None; }
+}
+
+func main() { let value = Option[i32].invalid(); }
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "conflicting type requirements"

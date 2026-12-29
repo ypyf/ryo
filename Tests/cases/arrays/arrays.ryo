@@ -75,8 +75,11 @@ test "nested arrays copy elements and compare by value" {
     testing.expect([2](){(), ()} == [2](){(), ()});
 }
 
-type ArrayBox[N: usize, T] struct { values: [N]T }
-func ArrayBox.size(self: Self) usize { return N; }
+type ArrayBox[N: usize, T] struct {
+    values: [N]T,
+
+    func size(self: Self) usize { return N; }
+}
 type ArrayFlag[B: bool] struct {}
 func flag_value[B: bool](value: ArrayFlag[B]) bool { return B; }
 type ArrayChoice[N: usize, T] enum { Some([N]T), None }

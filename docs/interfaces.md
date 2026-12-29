@@ -203,7 +203,11 @@ Ryo has two method owner forms. A **Type-owned method** uses a resolved named
 type declaration as its owner:
 
 ```ryo
-func Box.read(self: *Box) i32 { return self.value; }
+type Box struct {
+    value: i32,
+
+    func read(self: *Self) i32 { return self.value; }
+}
 ```
 
 An **Interface-instance method** uses a resolved interface declaration and a
@@ -229,13 +233,11 @@ An interface with private methods can only be implemented for target types
 declared in that module. Instance declarations inherit visibility from the
 interface and target type.
 
-A Type-owned method has exactly one owner declaration with an independent
-nominal identity. A source-defined type and its Type-owned methods may be
-declared in different source files of the same module; those declarations
-contribute to one method set. The module that defines the type authorizes its
-Type-owned methods. An interface declaration or an alias does not create a
+The enclosing structure, enum, or newtype declaration owns each Type-owned
+method. A method is private to the module by default, even when its owner
+is public. An interface declaration or an alias does not create a
 Type-owned method set. A new type has its own Type-owned method set and does not
-inherit methods from its underlying type. A pointer type does not create a
+inherit methods from its field types. A pointer type does not create a
 method owner or a separate method set.
 
 An `instance I for T { ... }` declaration establishes the explicit instance
@@ -302,10 +304,10 @@ including its pointer or slice qualification. It is also available in the
 header's interface arguments: `instance Eq[Self] for T` is equivalent to
 `instance Eq[T] for T`.
 
-For a parameterized Type-owned owner `Box[T]`, write a declaration as
-`func Box.get(self: Box[T]) T`. The owner's type and constant parameters are
-available by name in the method signature and body; do not repeat them after
-`Box`. A call to `Box[i64].get(...)` substitutes `i64` for `T`, while a value
+Inside `type Box[T] struct { ... }`, a method can declare
+`func get(self: Self) T { return self.value; }`. The owner's type and constant
+parameters are in scope throughout the signature and body.
+A call to `Box[i64].get(...)` substitutes `i64` for `T`, while a value
 call obtains the same substitution from the base type. Concrete owner
 arguments must satisfy the owner's constraints and constant-parameter
 requirements.

@@ -13,9 +13,9 @@ extern "C" func ryo_rt_task_cancel(request_id: ffi.c_ulonglong) ffi.c_uchar;
 pub type Task[T] struct {
     id_value: u64,
     signature_value: u64,
-}
 
-pub func Task.id(self: Self) u64 { return self.id_value; }
+    pub func id(self: Self) u64 { return self.id_value; }
+}
 
 // Suspend the current effect control invocation and return its result storage
 // as T. A provider submits the current task to its driver after calling

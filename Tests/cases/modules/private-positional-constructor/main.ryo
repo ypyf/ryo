@@ -1,0 +1,7 @@
+import "model";
+func main() { let value = model.Mixed(1, false); }
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "private field cannot be initialized"
+// PROJECT: .

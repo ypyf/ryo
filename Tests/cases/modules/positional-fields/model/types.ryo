@@ -1,0 +1,5 @@
+pub type A(pub i32) struct {}
+pub type Mixed[T](pub T, bool) struct {
+    pub func make(value: T) Self { return Self(value, true); }
+    pub func enabled(self: Self) bool { return self[1]; }
+}

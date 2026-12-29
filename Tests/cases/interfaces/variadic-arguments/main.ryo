@@ -31,11 +31,14 @@ test "generic interface methods infer variadic element types" {
     testing.expect_eq(0, GenericValue{}.count[i64]());
 }
 
-type Bag[T] struct { seed: T }
-func Bag.add(self: Self, args: ...T) T {
-    var result = self.seed;
-    ...args |item| { result += item; }
-    return result;
+type Bag[T] struct {
+    seed: T,
+
+    func add(self: Self, args: ...T) T {
+        var result = self.seed;
+        ...args |item| { result += item; }
+        return result;
+    }
 }
 test "variadic methods retain owner generic arguments" {
     let bag = Bag[i32]{seed: 4};

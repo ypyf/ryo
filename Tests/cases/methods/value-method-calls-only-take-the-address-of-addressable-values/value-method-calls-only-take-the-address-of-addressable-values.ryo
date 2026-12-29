@@ -1,5 +1,8 @@
-type Box struct { count: i32 }
-func Box.snapshot(self: Box) {}
+type Box struct {
+    count: i32,
+
+    func snapshot(self: Box) {}
+}
 
 func reject_pointer_to_value_receiver() {
     box := Box{count: 0};

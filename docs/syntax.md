@@ -16,7 +16,7 @@ qualified_import ::= "import" string_lit [ "as" identifier ]
 named_import ::= "import" "{" import_item { "," import_item } [ "," ] "}" "from" string_lit
 import_item ::= import_name [ "as" identifier ]
 import_name ::= identifier { "." identifier }
-top_decl   ::= [ "pub" ] ( type_decl | function_decl | extern_func_decl | c_export_decl | method_decl )
+top_decl   ::= [ "pub" ] ( type_decl | function_decl | extern_func_decl | c_export_decl )
              | [ "pub" ] ( const_decl | generic_const_decl | var_decl | let_decl ) ";"
              | instance_decl | test_decl | compile_if_decl
 test_decl  ::= "test" [ identifier | string_lit ] block
@@ -31,8 +31,8 @@ Only `compile_error_call` is permitted as a top-level expression statement.
 Generic arguments and argument count are checked semantically.
 
 Declarations are private to their module by default. Use `pub` before a
-type, function, type-owned method, module-level binding, or named structure
-field to make it public. Methods and operations inside `interface`, `effect`
+type, function, type-owned method, module-level binding, named structure
+field, or positional field to make it public. Methods and operations inside `interface`, `effect`
 and `error` declarations accept `pub` independently of their enclosing type.
 Enum variants, embedded interfaces, instance declarations and instance members
 take no visibility modifier. See [Visibility](modules.md#visibility).
@@ -125,7 +125,7 @@ Comments use `//` or `/* ... */`; block comments do not nest.
 Reserved keywords are:
 
 ```text
-import as from pub aligns type struct enum interface instance for effect error func if compile_if else while break continue switch case test catch
+import as from pub align type struct enum interface instance for effect error func if compile_if else while break continue switch case test catch
 return var let true false nil mut const control resume uses Self extern defer noreturn void unknown is
 ```
 
@@ -144,8 +144,9 @@ generates a semicolon token implicitly, including at end of file.
 The parser requires an explicit `;` wherever a production below contains one.
 Simple statements, imports, interface method specifications, effect
 operations, and declarations without bodies have an explicit terminator.
-Structure fields and enum variants are comma-separated list elements instead;
-their final comma is optional. A block statement and a declaration with a body
+Each named structure field or enum variant requires a comma unless it
+immediately precedes the closing `}`. Positional fields are comma-separated
+with an optional trailing comma. A block statement and a declaration with a body
 end at their closing `}` and do not require an additional semicolon, except
 that a generic constant declaration always ends with `;`. No general
 rule is inferred from the token before or after a line break.
@@ -174,27 +175,29 @@ type Predicate = func(u8) bool;
 type NativePredicate = extern "C" func(u8) bool;
 ```
 
-`aligns` is a reserved declaration modifier. It takes one compile-time integer
-expression and appears after a type declaration's name, a variable's type, or a
-structure field's type. The modifier may occur only once on a declaration.
+`align` is a reserved declaration modifier. It takes one compile-time integer
+expression. Type alignment follows the type name and generic parameters,
+or the positional field list for a newtype. Object and field alignments follow
+the declared type. The modifier may occur only once on a declaration.
 
 ```ryo
-pub type CacheLine aligns(64) struct { value: u8 }
-var counter: u32 aligns(64);
-pub type Packet struct { pub payload: u8 aligns(32) }
+pub type CacheLine align(64) struct { value: u8 }
+var counter: u32 align(64);
+pub type Packet struct { pub payload: u8 align(32) }
+pub type Pair(pub i32, pub bool align(32)) align(64) struct {}
 ```
 
 The alignment expression and its layout consequences are specified in
 [Ryo Alignment](alignment.md).
 
-`aligns` is also accepted on addressable `var` and `let` declarations. Enum
+`align` is also accepted on addressable `var` and `let` declarations. Enum
 variants cannot carry an alignment declaration.
 
 Generic bounds use the same separator, as in `T: Reader` and `N: usize`.
 Inferred declarations (`var x = value`, `let x = value`, `const x = value`, and `x := value`)
 have no type annotation. Type constructors, unnamed parameter types, enum
 payload types, and type definitions are not value annotations: `[N]T`,
-`func(T) U`, `Some(T)`, `type ID u64;`, and `type Alias = u64;` retain those
+`func(T) U`, `Some(T)`, `type ID(u64) struct {}`, and `type Alias = u64;` retain those
 forms.
 
 ### 3.1 Type Expressions
@@ -273,19 +276,20 @@ are defined in [Type System Specification](semantic.md) and
 ### 3.2 Structures, Variants, and Type Aliases
 
 ```ebnf
-type_decl       ::= "type" identifier [ type_params ] [ alignment_clause ] type_body
-type_body       ::= "struct" "{" [ field_decl { "," field_decl } [ "," ] ] "}"
-                  | "enum" "{" [ variant_decl { "," variant_decl } [ "," ] ] "}"
+type_decl       ::= "type" identifier [ type_params ] ( [ alignment_clause ] type_body | newtype_body )
+newtype_body    ::= positional_fields [ alignment_clause ] "struct" "{" { method_decl } "}"
+positional_fields ::= "(" positional_field { "," positional_field } [ "," ] ")"
+positional_field ::= [ "pub" ] type_expr [ alignment_clause ]
+type_body       ::= [ "extern" '"C"' ] "struct" "{" { field_decl "," | method_decl } [ field_decl ] "}"
+                  | [ underlying_type ] "enum" "{" { variant_decl "," | method_decl } [ variant_decl ] "}"
                   | "interface" "{" { interface_spec } "}"
                   | "effect" "{" effect_operation { effect_operation } "}"
                   | "error" "{" error_operation { error_operation } "}"
                   | "=" ( type_expr | interface_composition ) ";"
-                  | type_expr ";"
-                  | c_record_body | "unknown" ";"
-alignment_clause ::= "aligns" "(" compile_time_integer_expression ")"
+                  | "unknown" ";"
+underlying_type ::= "(" type_expr ")"
+alignment_clause ::= "align" "(" compile_time_integer_expression ")"
 compile_time_integer_expression ::= expression
-c_record_body   ::= "extern" '"C"' "struct"
-                    "{" field_decl { "," field_decl } [ "," ] "}"
 type_params     ::= "[" type_parameter { "," type_parameter } "]"
 type_parameter  ::= identifier [ ":" constraint ]
 constraint      ::= "effects" | type_expr | interface_composition
@@ -301,7 +305,7 @@ effect_operation ::= [ "pub" ] [ "suspend" ] identifier [ type_params ]
 error_operation ::= [ "pub" ] identifier [ type_params ] "(" [ parameter_list ] ")" ";"
 embedded_interface ::= qualified_name [ "[" type_arg_list "]" ] ";"
 field_decl      ::= [ "pub" ] identifier ":" type_expr [ alignment_clause ]
-variant_decl    ::= identifier [ "(" type_expr ")" ]
+variant_decl    ::= identifier [ "(" type_expr ")" ] [ "=" expression ]
 ```
 
 An embedded interface entry declares a prerequisite constraint on the
@@ -329,9 +333,14 @@ This distinction is determined by semantic name resolution and type shape,
 not by spelling. Generic argument lists may mix types and constants in
 declaration order, for example `Buffer[i32, 12, true]` or `f["aa"]`.
 
-The declaration forms include a new named type (`type Name Existing`), an
-alias (`type Name = Existing`), a parameterized alias, a structure, an enum,
-an interface, and an effect:
+A newtype places one or more positional fields in parentheses before `struct`.
+Its body may contain methods only. Each field accepts its own `pub` and
+`align` modifiers.
+`type Pair(i32, bool) struct {}` has two fields, while
+`type Wrapped((i32, bool)) struct {}` has one tuple field.
+An alias uses `=` and ends with `;`.
+
+Examples of type declarations follow.
 
 ```ryo
 type Item struct {
@@ -343,12 +352,18 @@ type Point struct {
     y: i32,
 }
 
-type UserID i32;
+type UserID(i32) struct {
+    pub func value(self: Self) i32 { return self[0]; }
+}
+
 type SameItem = Item;
 
 type Option[T] enum {
     None,
     Some(T),
+
+    pub func empty() Self { return Self.None; }
+    pub func wrap(value: T) Self { return Self.Some(value); }
 }
 
 type ItemOption = Option[Item];
@@ -401,10 +416,7 @@ extern_func_decl ::= "extern" "func" identifier "(" [ parameter_list ] ")"
 c_parameter_list ::= parameter_list_fixed | parameter { "," parameter } "," "..."
 c_export_decl    ::= "export" '"C"' "func" identifier "(" [ parameter_list_fixed ] ")"
                      [ return_type ] [ "as" string ] block
-method_decl     ::= "func" method_owner "." identifier
-                    "(" [ parameter_list ] ")" [ return_type ]
-                    [ "uses" effect_set ]  block
-method_owner    ::= identifier
+method_decl     ::= [ "pub" ] function_decl
 instance_decl   ::= "instance" [ type_params ] named_type "for" type_expr
                     "{" { instance_member } "}"
 instance_member ::= function_decl | control_decl
@@ -435,8 +447,10 @@ return type positions and cannot be used as a general-purpose type name. A
 `control` implementation has no operation result annotation and cannot use
 `noreturn`.
 
-A Type-owned method is a top-level declaration written
-`func Type.method(...) { ... }`.
+A Type-owned method is a function defined directly inside a structure, enum,
+or newtype declaration. Write its unqualified name after `func`. A method can
+appear before or after a field or variant. Its closing brace ends the method
+without a comma. Use `pub func` to make a method public.
 
 In `instance C for T`, `C` names an interface or effect and `T` is the
 target type. The resolved declaration of `C` determines which
@@ -454,12 +468,9 @@ both the interface and target type may use module qualification. The target
 names the implementation owner; member parameters explicitly declare value
 or pointer receivers.
 
-A Type-owned method on a parameterized type is written without repeating the
-owner's parameters, as in `func Box.get(...)`. The owner's declared type,
-integer, and Boolean parameters are available by name in the method signature
-and body; they are not additional method type parameters. Interface-instance
-methods may declare their own method parameter list after the method name. The
-method has ordinary explicit parameters. In both method forms, `self` is an
+A Type-owned method can use the enclosing type's generic parameters in its
+signature and body without redeclaring them. Both method forms may introduce
+additional generic parameters after the method name. In both forms, `self` is an
 ordinary parameter name and its type is written explicitly. In an
 implementation, `Self` denotes the
 resolved owner type; the interface declaration's receiver shorthands
@@ -561,22 +572,22 @@ type Vec3 struct {
     x: i32,
     y: i32,
     z: i32,
-}
 
-func Vec3.new(x: i32, y: i32, z: i32) Vec3 {
-    return Vec3{
-        x: x,
-        y: y,
-        z: z,
-    };
-}
+    func new(x: i32, y: i32, z: i32) Vec3 {
+        return Vec3{
+            x: x,
+            y: y,
+            z: z,
+        };
+    }
 
-func Vec3.dot(self: *const Vec3, other: *const Vec3) i32 {
-    return self.x * other.x + self.y * other.y + self.z * other.z;
-}
+    func dot(self: *const Vec3, other: *const Vec3) i32 {
+        return self.x * other.x + self.y * other.y + self.z * other.z;
+    }
 
-func Vec3.identity(value: Self) Self {
-    return value;
+    func identity(value: Self) Self {
+        return value;
+    }
 }
 
 func example() i32 {
@@ -592,10 +603,10 @@ For a parameterized owner, the type-qualified call supplies its concrete type
 arguments on the owner, while a value call obtains them from the base type:
 
 ```ryo
-type Marker[T] struct {}
-
-func Marker.identity(value: T) T {
-    return value;
+type Marker[T] struct {
+    func identity(value: T) T {
+        return value;
+    }
 }
 
 func example() i64 {
@@ -676,13 +687,13 @@ switch_stmt        ::= "switch" expression "{" { case_clause } "}"
 case_clause        ::= "case" ( "_" | enum_pattern | expression ) ":" { statement }
 enum_pattern       ::= enum_variant_ref
                         [ "(" ( identifier | "_" ) ")" ]
-enum_variant_ref   ::= named_type "." identifier | identifier
+enum_variant_ref   ::= ( named_type | self_type ) "." identifier | identifier
 type_pattern       ::= type_expr
 ```
 
 `name := expression` declares a local mutable variable with an inferred type.
 It is not permitted at module scope. `var` declares a mutable variable with
-an optional type annotation under the existing initialization rules. `aligns`
+an optional type annotation under the existing initialization rules. `align`
 may follow the object's type to give its storage an explicit alignment.
 The shorthand `:=` has no alignment modifier. `let`
 declares an immutable variable and requires an initializer, with an optional
@@ -797,8 +808,9 @@ primary          ::= int_lit
                    | nil_lit
                    | string_lit
                    | slice_conversion
-                   | underlying_conversion
+                   | composite_conversion
                    | qualified_name [ "[" type_arg_list "]" ]
+                   | self_type "." identifier
                    | c_string_literal
                    | struct_literal
                    | contextual_struct_literal
@@ -820,7 +832,7 @@ function_literal ::= "(" [ literal_parameter_list ] ")" [ ":" return_type ]
                      [ "uses" effect_set ] "->" ( logical_or | block )
 literal_parameter_list ::= literal_parameter { "," literal_parameter } [ "," ]
 literal_parameter ::= [ "const" ] identifier [ ":" type_expr ]
-underlying_conversion ::= ( array_type | slice_type | tuple_type | "(" pointer_type ")" ) "(" expression ")"
+composite_conversion ::= ( array_type | slice_type | tuple_type | "(" pointer_type ")" ) "(" expression ")"
 slice_conversion ::= "[" "]" [ "const" ] type_expr "(" expression "," expression ")"
 field_init       ::= identifier ":" expression
 resume_expr      ::= "resume" "(" [ expression ] ")"
@@ -829,8 +841,8 @@ align_cast_expr  ::= "align_cast" "(" expression ")"
 
 Named conversion targets use ordinary call syntax. Parenthesize a pointer
 target as in `(*i32)(value)` to distinguish conversion from dereferencing
-a call result. A single argument to a slice type recovers an underlying
-slice. Two arguments supply a pointer and length.
+a call result. A slice constructor accepts a pointer and length.
+Access the slice field of a newtype with `value[0]`.
 
 
 A slice suffix uses `..` as a separator, not a standalone range operator.
@@ -890,11 +902,10 @@ block body may omit its following comma because its closing brace ends the
 body. See [Error catches](effect-system.md#error-catches) for result and
 matching semantics.
 
-The fields in a structure declaration and the variants in an enum declaration
-are separated by commas. Their final comma is optional. Structure literal
-fields, function-call argument lists, and function,
-method, interface, control, and effect-operation parameter lists use the same
-optional-final-comma rule. A comma may not replace the explicit
+A field or variant before a method requires a comma. A final comma before
+`}` is optional for fields and variants. Structure literal fields, function-call
+argument lists, and function, method, interface, control, and effect-operation
+parameter lists also allow a trailing comma. A comma may not replace the explicit
 semicolon required by a statement, import, interface specification, effect
 operation declaration, or declaration without a body.
 
@@ -998,12 +1009,16 @@ func find(id: i32) Option[Item] {
 }
 ```
 
-An enum variant may be selected through its enum type name or through a direct
-variant binding. Both forms resolve to the same variant identity. Type
-arguments may be omitted when the expected enum type, the payload, or a type
-alias determines them; otherwise they must be supplied on the type name, as in
-`Option[Item].None`. A bare variant name in a pattern follows ordinary name
-resolution, so a named import can provide the direct binding. Payloadless
+In a method where `Self` denotes `Option[T]`, `Self.None` and `Self.Some(value)`
+select variants of that exact enum type. The same qualification is valid in
+patterns such as `case Self.Some(value)`. A return of type `Self` also provides
+enough context for `return Option.None;`.
+
+An enum variant may also be selected through its enum type name or through a
+direct variant binding. Type arguments may be omitted when the expected enum
+type, the payload, or a type alias determines them. Otherwise, supply them
+on the type name, as in `Option[Item].None`. A bare variant name in a pattern
+follows ordinary name resolution, so a named import can provide the direct binding. Payloadless
 variants are values, while payload variants require either a binding or the
 explicit `_` pattern. A payloadless variant must not have either form.
 
@@ -1055,17 +1070,17 @@ func count(limit: i32) i32 {
 
 ### 5.4 Scalar Operations and Conversions
 
-A new named type uses `Name(value)` for explicit construction from its
-underlying type, as specified in
+A newtype constructor takes one argument per positional field. For example,
+`type Pair(i32, bool) struct {}` permits `Pair(2, true)`. Use `pair[0]`
+and `pair[1]` for field access. See
 [Construction of new named types](semantic.md#construction-of-new-named-types).
-For example, `type ByteView []const u8;` permits `ByteView("hello")`.
 
 ```ryo
-type UserID i32;
+type UserID(i32) struct {}
 
 func compute(raw: i32) i32 {
     let id = UserID(raw);
-    let value = i32(id) + 2 * 3;
+    let value = id[0] + 2 * 3;
     let valid = value >= 0 && value != 9;
     if !valid || value < 0 {
         return 0;

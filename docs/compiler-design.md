@@ -88,6 +88,17 @@ The parser may normalize only forms whose meaning follows from local grammar.
 When declaration identity, type information, or value category affects the
 meaning, the AST retains the ambiguity for semantic analysis.
 
+The parser emits a structure, enum, or newtype followed by its methods in
+source order. Each method records the enclosing type name and its source
+span. Name resolution binds the owner in module scope and makes its generic
+parameters available to the method. The parser never inserts a receiver.
+
+The parser numbers positional field declarations in source order. Type
+checking resolves constructor arguments and constant indices to field
+identities, checks visibility, and records the result. HIR and MIR use
+the same record construction and field projections as named structures.
+Tuple indices retain their separate structural meaning.
+
 Name resolution is identity-based rather than spelling-based. It owns lookup,
 scope construction, visibility, and the source locations attached to binding
 decisions. It must preserve the distinction between lookup categories after an

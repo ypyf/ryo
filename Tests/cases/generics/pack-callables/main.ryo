@@ -2,11 +2,12 @@ import "std/testing";
 type Show interface { pub number(self) i32; }
 instance Show for i32 { func number(self: Self) i32 { return self; } }
 instance Show for bool { func number(self: Self) i32 { if self { return 10; } return 0; } }
-type Counter struct {}
-func Counter.total[T: Show](self: Counter, args: ...T) i32 {
-    var result: i32 = 0;
-    ...args |item| { result += item.number(); }
-    return result;
+type Counter struct {
+    func total[T: Show](self: Counter, args: ...T) i32 {
+        var result: i32 = 0;
+        ...args |item| { result += item.number(); }
+        return result;
+    }
 }
 type Collector interface {
     count[T: Show](self, args: ...T) usize;

@@ -36,23 +36,23 @@ const wake_ident: usize = 0;
 
 pub type KqueueDriver struct {
     queue: ffi.c_int,
-}
 
-pub func KqueueDriver.open() Self {
-    let queue = kqueue();
-    if queue >= 0 {
-        let wake_event = Kevent{
-            ident: ffi.c_uintptr_t(wake_ident), filter: evfilt_user,
-            flags: ev_add | ev_enable | ev_clear, fflags: 0, data: 0, udata: nil,
-        };
-        kevent(queue, &wake_event, 1, nil, 0, nil);
+    pub func open() Self {
+        let queue = kqueue();
+        if queue >= 0 {
+            let wake_event = Kevent{
+                ident: ffi.c_uintptr_t(wake_ident), filter: evfilt_user,
+                flags: ev_add | ev_enable | ev_clear, fflags: 0, data: 0, udata: nil,
+            };
+            kevent(queue, &wake_event, 1, nil, 0, nil);
+        }
+        return Self{queue: queue};
     }
-    return Self{queue: queue};
-}
 
-pub func KqueueDriver.close(self: *Self) {
-    if self.queue >= 0 { close(self.queue); }
-    self.queue = -1;
+    pub func close(self: *Self) {
+        if self.queue >= 0 { close(self.queue); }
+        self.queue = -1;
+    }
 }
 
 func filter_for_interest(interest: driver.Interest) i16 {

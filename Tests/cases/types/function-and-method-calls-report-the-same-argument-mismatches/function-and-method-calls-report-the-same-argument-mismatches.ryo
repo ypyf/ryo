@@ -1,7 +1,7 @@
-
-type Box struct {}
+type Box struct {
+    func use(value: *Box, count: i64) {}
+}
 func use(value: *Box, count: i64) {}
-func Box.use(value: *Box, count: i64) {}
 test "method selectors materialize temporary pointer receivers" {
     use(Box{}, true);
     Box.use(Box{}, true);

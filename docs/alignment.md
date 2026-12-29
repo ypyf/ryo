@@ -11,7 +11,7 @@ alignment contract.
 Ryo keeps four separate alignment properties.
 
 * `natural_alignment(T)` is the target ABI alignment produced by `T`'s
-  representation before a type-level `aligns` declaration.
+  representation before a type-level `align` declaration.
 * `alignof(T)` is the effective alignment of the type layout. A type declaration
   can increase it, but cannot reduce the natural alignment required by the
   representation.
@@ -25,33 +25,33 @@ Ryo keeps four separate alignment properties.
 `pointer_alignment(p)` is the alignment guarantee carried by a pointer value.
 It describes the address represented by that value, rather than the natural
 alignment of its pointee type. Pointers obtained from an object or field carry
-that storage guarantee. An `aligns` clause after a pointer variable's type
-aligns the pointer slot itself, for example `var ptr: *u32 aligns(64);`.
+that storage guarantee. An `align` clause after a pointer variable's type
+aligns the pointer slot itself, for example `var ptr: *u32 align(64);`.
 
 For a zero-sized type, the pointer alignment guarantee is zero. Its `alignof(T)`
 may still be nonzero and continues to participate in containing layouts.
 
 ## Declared alignment
 
-`aligns` is a reserved keyword. An alignment declaration has the form
+`align` is a reserved keyword. An alignment declaration has the form
 
 ```ryo
-aligns(constant_integer)
+align(constant_integer)
 ```
 
-The declaration modifier appears after the declaration's type. Type
-declarations place it after the type name and generic parameters. Fields and
-objects place it after their type.
+Type alignment follows the type name and generic parameters. For a newtype,
+it follows the positional field list. Fields and objects place the modifier
+after their type.
 
 ```ryo
-pub type CacheLine aligns(64) struct {
+pub type CacheLine align(64) struct {
     value: u8,
 }
 
-var counter: u32 aligns(64);
+var counter: u32 align(64);
 
 pub type Packet struct {
-    pub payload: u8 aligns(32),
+    pub payload: u8 align(32),
 }
 ```
 
@@ -66,31 +66,37 @@ Declared alignment is accepted on the following declarations.
 * newtypes
 * `extern "C" struct` types
 * addressable `var` and `let` objects
-* structure fields
+* named and positional fields
 
-Enum variants do not accept `aligns`. A variant payload is laid out according
+Enum variants do not accept `align`. A variant payload is laid out according
 to its payload type and the enum representation.
 
-An untyped `const` has no runtime object and cannot carry `aligns`. Interfaces,
+An untyped `const` has no runtime object and cannot carry `align`. Interfaces,
 effects, aliases, and `unknown` declarations have no applicable object layout
-and cannot carry `aligns`. Destructuring bindings do not introduce a separate
+and cannot carry `align`. Destructuring bindings do not introduce a separate
 alignment declaration.
 
-The canonical modifier order is `pub type Name aligns(...)`,
-`pub field: Type aligns(...)`, or `var name: Type aligns(...)`.
+The canonical modifier order is `pub type Name align(...)`,
+`pub field: Type align(...)`, or `var name: Type align(...)`.
+
+```ryo
+pub type Pair(pub i32, pub bool align(32)) align(64) struct {}
+```
+
+`Pair` has fields at offsets 0 and 32, alignment 64, and size 64.
 
 ## Alignment expressions
 
-The expression inside `aligns(...)` must evaluate to an integer during compile
+The expression inside `align(...)` must evaluate to an integer during compile
 time evaluation. It may be a constant binding, a generic constant parameter, or
 an expression composed from compile-time integer values.
 
 ```ryo
 const cache_alignment: usize = 64;
-var cache: [64]u8 aligns(cache_alignment);
-var pointer: *u32 aligns(64);
+var cache: [64]u8 align(cache_alignment);
+var pointer: *u32 align(64);
 
-type Buffer[N: usize] aligns(N) struct {
+type Buffer[N: usize] align(N) struct {
     data: [N]u8,
 }
 ```
@@ -134,8 +140,20 @@ sizeof(T) % alignof(T) == 0
 
 The natural alignment of a structure is the maximum effective alignment of its
 fields. The natural alignment of an enum includes its tag and every payload.
-A newtype cannot reduce the natural alignment of its represented type. An
-explicit alignment on a newtype can increase it.
+
+Positional fields use the same declaration order and alignment rules as
+named structure fields. A newtype has its own layout. No layout equivalence
+with any field type is guaranteed.
+
+For a single positional field, the effective alignment is the maximum of
+its natural alignment, its declared alignment and the newtype's declared
+alignment. The following declarations have identical size and alignment.
+
+```ryo
+type A(i32) align(64) struct {}
+type B(i32 align(64)) struct {}
+type C(i32 align(64)) align(64) struct {}
+```
 
 The layout engine computes size, alignment, field offsets, field alignments,
 and array stride as one result. `sizeof`, `alignof`, field access, array access,
@@ -170,12 +188,12 @@ ABI constraints all participate in that choice.
 Stable layout is used where the representation is part of a contract. An
 integer-backed enum such as `type Direction(u8) enum { North = 0, South = 1 }`
 uses its declared integer type as the discriminant representation and has that
-type's size and natural alignment before any `aligns` increase. A C ABI enum
+type's size and natural alignment before any `align` increase. A C ABI enum
 uses the selected target ABI profile and cannot use an optimization that the
 profile does not define. Ordinary optimized enums do not promise identical
 bytes across compiler versions or target platforms.
 
-For either layout policy, a type-level `aligns` declaration can increase the
+For either layout policy, a type-level `align` declaration can increase the
 effective alignment and rounds the final size accordingly. It cannot reduce the
 alignment required by the selected enum or ABI representation.
 
@@ -197,14 +215,14 @@ field alignments. Its size is rounded up to the containing type alignment.
 ```ryo
 type Packet struct {
     tag: u8,
-    payload: u8 aligns(32),
+    payload: u8 align(32),
 }
 ```
 
 The `payload` field begins at an offset divisible by 32. A field declared with
-`aligns(1)` may begin at an odd offset even when its type is `u32`. `Packet`'s
+`align(1)` may begin at an odd offset even when its type is `u32`. `Packet`'s
 alignment is derived from its selected field boundaries and any type-level
-`aligns` declaration.
+`align` declaration.
 
 The same rules apply recursively to nested structures and enums. A field's
 alignment guarantee is valid only when the containing object's address and the
@@ -237,7 +255,7 @@ objects.
 A zero-sized type can have a nonzero layout alignment.
 
 ```ryo
-type Marker aligns(64) struct {}
+type Marker align(64) struct {}
 ```
 
 For this type, `sizeof(Marker)` is zero and `alignof(Marker)` is 64, while
@@ -257,7 +275,7 @@ declared alignment guarantee. The declared value may be lower or higher than
 the alignment of its type.
 
 ```ryo
-var counter: u32 aligns(64);
+var counter: u32 align(64);
 ```
 
 This does not change `alignof(u32)` or `sizeof(u32)`. It changes the storage
@@ -341,7 +359,7 @@ range, aliasing, or mutability.
 
 ## ABI and C records
 
-An `extern "C" struct` may carry `aligns` on the record and its fields. The
+An `extern "C" struct` may carry `align` on the record and its fields. The
 selected target C ABI must support the requested layout. Ryo does not infer
 compatibility merely because LLVM can represent the requested alignment.
 

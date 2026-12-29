@@ -28,8 +28,8 @@ test "erasure preserves address and qualification" {
 }
 
 type Handle unknown;
-type Wrapper Handle;
-type Outer Wrapper;
+type Wrapper(Handle) struct {}
+type Outer(Wrapper) struct {}
 
 test "unknown newtypes remain valid pointer targets" {
     let handle: *Outer = nil;

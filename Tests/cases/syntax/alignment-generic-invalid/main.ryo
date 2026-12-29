@@ -1,1 +1,1 @@
-type X[N: usize] aligns(N) struct { value: u8 }
+type X[N: usize] align(N) struct { value: u8 }

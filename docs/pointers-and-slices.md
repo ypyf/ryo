@@ -174,7 +174,7 @@ allocation. Contextual typing applies at initialization, assignment, argument,
 field or element initialization, and return boundaries. In `==` or `!=`, the
 other operand supplies the type, and ordinary equality rules then apply.
 Type aliases preserve these rules; distinct named types do not implicitly
-accept `nil` merely because their underlying type is a pointer or slice.
+accept `nil` merely because a field has pointer or slice type.
 Without an expected pointer or slice type, `nil` has no inferable type and is
 a compile-time error; this includes `let value = nil` and `nil == nil`.
 

@@ -1,7 +1,7 @@
 import "std/testing";
 
 type Pair = (i32, bool);
-type DistinctPair (i32, bool);
+type DistinctPair((i32, bool)) struct {}
 type Box[T] struct { value: T, }
 type TailType = (bool, u8);
 

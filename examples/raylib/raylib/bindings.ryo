@@ -33,7 +33,7 @@ pub type Camera3D extern "C" struct {
     pub projection: ffi.c_int,
 }
 
-pub type Camera Camera3D;
+pub type Camera = Camera3D;
 
 // ============================================================================
 // Camera modes

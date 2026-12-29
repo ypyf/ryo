@@ -18,9 +18,9 @@ namespace. A subdirectory is a separate module and compilation unit. A compile
 command includes the Root Module and each module in its transitive import
 closure as separate module units; unimported modules are not compiled.
 
-A source-defined type and its Type-owned method declarations belong to the
-same module, but may be in different source files. The module that defines the
-type authorizes those methods. An Interface-instance method may be declared by
+Type-owned methods are defined inside the declaration of their owner. All
+files in the defining module can call its private methods.
+An Interface-instance method may be declared by
 the interface definition module or by the target type definition module. Each
 instance block belongs to one authorized module. The compiler resolves owner
 identities before collecting methods and validating instances. Duplicate
@@ -324,8 +324,9 @@ source file of their declaring module. Prefix a declaration with `pub` to
 allow other modules to reference it through qualified or named imports.
 The root module's entry function needs no `pub` modifier.
 
-Named structure fields, type-owned methods, interface methods, effect
-operations and error operations are independently private by default.
+Named structure fields, positional fields, type-owned methods, interface
+methods, effect operations and error operations are independently private by
+default.
 Making a type public leaves its members private unless they also have `pub`.
 Enum variants inherit the visibility of their enum.
 
@@ -338,6 +339,25 @@ Importers can construct `Point` and call `Store.put`. Only the declaring
 module can call `Store.reset`. Visibility is checked when resolving a name.
 Passing a private type as a generic argument does not expose its name to
 the module defining the generic declaration.
+
+Direct construction of a newtype from another module requires a public type
+and public access to every positional field. Reading, writing or taking the
+address of a field requires a public type and a public field at that index.
+
+```ryo
+type Local(pub i32) struct {}
+pub type Opaque(i32) struct {
+    pub func make(value: i32) Self { return Self(value); }
+}
+pub type Open(pub i32) struct {}
+pub type Mixed(pub i32, bool) struct {}
+```
+
+Importers cannot name `Local`. They can call `Opaque.make(1)` and use
+`Opaque` in signatures, but cannot construct `Opaque(1)` or select its field.
+They can construct `Open(1)` and access `open[0]`. Given a `Mixed` value,
+they can access `mixed[0]` only. The private second field prevents direct
+construction.
 
 Method ownership and signatures follow [Interfaces](interfaces.md).
 

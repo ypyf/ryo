@@ -42,7 +42,11 @@ type Output effect {
 
 type PrintInteger = func (i32);
 
-type Printer struct {}
+type Printer struct {
+    func write(bytes: []const u8) {
+        print(bytes);
+    }
+}
 
 func emit() uses {Output} {
     Output.write("ordinary function handler\n");
@@ -57,10 +61,6 @@ func emit_to_builtin() uses {Output} {
 }
 
 func write(bytes: []const u8) {
-    print(bytes);
-}
-
-func Printer.write(bytes: []const u8) {
     print(bytes);
 }
 

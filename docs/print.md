@@ -37,7 +37,7 @@ reflection. Values are formatted as follows:
 | Structure `T` | `T{field: value, field: value, ...}`, in field declaration order |
 | Enum `E` | `E.Variant` or `E.Variant(payload)` for the active variant |
 | Fixed-size array `[N]T` | `[value0, value1, ...]` in element order; an empty array is `[]` |
-| New named type `N` | `N(value)` using its underlying value format |
+| New named type `N` | `N(value0, value1, ...)` in positional field order |
 
 The byte format applies to every `[]const u8` value, regardless of whether
 its bytes came from a literal, an array, or other live storage. Printing reads

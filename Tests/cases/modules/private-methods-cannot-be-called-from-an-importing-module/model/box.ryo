@@ -1,2 +1,3 @@
-pub type Box struct {}
-func Box.hidden() {}
+pub type Box struct {
+    func hidden() {}
+}

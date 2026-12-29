@@ -4,10 +4,10 @@ pub type Random effect {
 
 pub type SplitMix64 struct {
     pub state: u64,
-}
 
-pub func SplitMix64.new(seed: u64) Self {
-    return Self{state: seed};
+    pub func new(seed: u64) Self {
+        return Self{state: seed};
+    }
 }
 
 instance Random for SplitMix64 {

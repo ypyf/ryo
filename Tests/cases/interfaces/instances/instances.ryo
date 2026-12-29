@@ -22,9 +22,10 @@ func increment[T: Increment](value: *T) i32 { return value.increment(2); }
 
 type First interface { code(self) i32; }
 type Second interface { code(self) i32; }
-type Item struct {}
+type Item struct {
+    func code(self: Self) i32 { return 0; }
+}
 instance Eq[Item] for Item { func eq(self: Self, other: Self) bool { return true; } }
-func Item.code(self: Self) i32 { return 0; }
 instance First for Item { func code(self: Self) i32 { return 1; } }
 instance Second for Item { func code(self: Self) i32 { return 2; } }
 func first[T: First](value: T) i32 { return value.code(); }

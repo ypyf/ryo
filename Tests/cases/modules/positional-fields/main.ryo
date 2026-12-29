@@ -1,0 +1,15 @@
+import "std/testing";
+import "model";
+import { A } from "model";
+
+test "imported positional fields have independent visibility" {
+    var value = model.A(1);
+    value[0] = 2;
+    testing.expect_eq(2, value[0]);
+    testing.expect_eq(3, A(3)[0]);
+    let mixed = model.Mixed[i32].make(7);
+    testing.expect_eq(7, mixed[0]);
+    testing.expect(mixed.enabled());
+}
+
+// PROJECT: .

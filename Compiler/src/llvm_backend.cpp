@@ -24,6 +24,7 @@
 #include <cassert>
 #include <cmath>
 #include <limits>
+#include <unordered_set>
 
 namespace ryo::compiler {
 
@@ -667,18 +668,16 @@ bool LlvmBackend::naturally_aligned_aggregate(TypeId id)
     const auto *record = semantic_type(id);
     if (record == nullptr)
         return false;
-    if (record->declaration_kind == TypeDecl::Kind::Struct) {
+    if (record->is_record()) {
         auto *storage = dyn_cast<StructType>(storage_type(id));
         if (storage == nullptr)
             return false;
         const auto *layout = module_.getDataLayout().getStructLayout(storage);
-        const auto indices = storage_field_indices_.find(id);
         for (unsigned index = 0; index < record->fields.size(); ++index) {
             const auto field_type = record->fields[index].type;
             const auto field_alignment
                 = module_.getDataLayout().getABITypeAlign(storage_type(field_type)).value();
-            const auto physical
-                = indices == storage_field_indices_.end() ? index : indices->second[index];
+            const auto physical = physical_index(record->id, index);
             if (field_alignment > 1 && layout->getElementOffset(physical) % field_alignment != 0)
                 return false;
             if (is_aggregate_type(field_type) && !naturally_aligned_aggregate(field_type)) {
@@ -1017,23 +1016,10 @@ std::uint64_t LlvmBackend::location_alignment(const MirSlot &slot)
 {
     if (slot.root_kind == LocationRootKind::Indirect && !slot.declared_alignment)
         return 1;
-    if (slot.projections.empty()) {
-        if (!slot.declared_alignment) {
-            const auto *record = semantic_type(slot.type);
-            const auto has_explicit_layout = record != nullptr
-                && (record->declared_alignment.has_value()
-                    || std::ranges::any_of(record->fields, [](const HIRField &field) {
-                           return field.declared_alignment.has_value();
-                       }));
-            if (!has_explicit_layout) {
-                auto *type = slot_value_type(slot);
-                return type->isVoidTy() ? 1 : module_.getDataLayout().getABITypeAlign(type).value();
-            }
-        }
+    if (slot.projections.empty())
         return slot.declared_alignment.value_or(language_layout(slot.type)
                 .transform([](const StorageLayout &layout) { return layout.alignment; })
                 .value_or(std::uint64_t { 1 }));
-    }
     TypeId current = slot.type;
     if (!slot.projections.empty() && current_mir_ != nullptr) {
         const auto root = std::find_if(current_mir_->slots.begin(), current_mir_->slots.end(),
@@ -1059,6 +1045,10 @@ std::uint64_t LlvmBackend::location_alignment(const MirSlot &slot)
                 guarantee = std::min(guarantee, field_layout);
                 current = field->type;
             }
+        } else if (projection.kind == LocationProjection::Kind::TupleElement && record != nullptr) {
+            current = record->arguments[projection.declaration].type_id();
+            if (const auto &layout = language_layout(current))
+                guarantee = std::min(guarantee, layout->alignment);
         } else if (projection.kind == LocationProjection::Kind::Index && record != nullptr
             && !record->arguments.empty()) {
             current = record->arguments.front().type_id();
@@ -1106,14 +1096,16 @@ std::optional<unsigned> LlvmBackend::field_index(TypeId type, DeclarationId decl
     if (record == nullptr)
         return std::nullopt;
     for (unsigned index = 0; index < record->fields.size(); ++index) {
-        if (record->fields[index].declaration == declaration) {
-            if (const auto found = storage_field_indices_.find(type);
-                found != storage_field_indices_.end() && index < found->second.size())
-                return found->second[index];
-            return index;
-        }
+        if (record->fields[index].declaration == declaration)
+            return physical_index(record->id, index);
     }
     return std::nullopt;
+}
+
+unsigned LlvmBackend::physical_index(TypeId type, unsigned index) const
+{
+    const auto found = storage_field_indices_.find(type);
+    return found == storage_field_indices_.end() ? index : found->second[index];
 }
 
 std::optional<unsigned> LlvmBackend::variant_index(TypeId type, DeclarationId declaration) const
@@ -1146,14 +1138,49 @@ bool LlvmBackend::is_aggregate_type(TypeId id) const
     return record != nullptr
         && ((*record).kind == HIRType::Kind::Array || (*record).kind == HIRType::Kind::Tuple
             || ((*record).kind == HIRType::Kind::Named
-                && (record->declaration_kind == TypeDecl::Kind::Struct
-                    || record->declaration_kind == TypeDecl::Kind::Enum)));
+                && (record->is_record() || record->declaration_kind == TypeDecl::Kind::Enum)));
 }
 
 Type *LlvmBackend::slot_value_type(const MirSlot &slot)
 {
     auto *type = storage_type(slot.type);
     return type->isVoidTy() ? Type::getInt8Ty(context_) : type;
+}
+
+StructType *LlvmBackend::aggregate_storage(TypeId id, ArrayRef<Type *> fields, StructType *named)
+{
+    const auto make_struct = [&](ArrayRef<Type *> members, bool packed) {
+        if (!named)
+            return StructType::get(context_, members, packed);
+        named->setBody(members, packed);
+        return named;
+    };
+    // A nested packed LLVM type can have a smaller ABI alignment than its
+    // language layout. Check the actual offsets even on unannotated parents.
+    const auto &layout = language_layout(id);
+    if (!layout)
+        return make_struct(fields, false);
+    const auto &data = module_.getDataLayout();
+    const auto *natural = data.getStructLayout(StructType::get(context_, fields));
+    if (natural->getSizeInBytes() == layout->size
+        && std::ranges::equal(natural->getMemberOffsets(), layout->field_offsets))
+        return make_struct(fields, false);
+
+    std::vector<Type *> padded;
+    auto &indices = storage_field_indices_[id];
+    indices.reserve(fields.size());
+    std::uint64_t offset = 0;
+    for (std::size_t index = 0; index < fields.size(); ++index) {
+        const auto field_offset = layout->field_offsets[index];
+        if (field_offset > offset)
+            padded.push_back(ArrayType::get(Type::getInt8Ty(context_), field_offset - offset));
+        indices.push_back(static_cast<unsigned>(padded.size()));
+        padded.push_back(fields[index]);
+        offset = field_offset + data.getTypeAllocSize(fields[index]).getFixedValue();
+    }
+    if (layout->size > offset)
+        padded.push_back(ArrayType::get(Type::getInt8Ty(context_), layout->size - offset));
+    return make_struct(padded, true);
 }
 
 Type *LlvmBackend::storage_type(TypeId id)
@@ -1197,7 +1224,7 @@ Type *LlvmBackend::storage_type(TypeId id)
         components.reserve(expression.arguments.size());
         for (const auto &component : expression.arguments)
             components.push_back(storage_type(component.type_id()));
-        result = StructType::get(context_, components);
+        result = aggregate_storage(id, components);
         break;
     }
     case HIRType::Kind::Array: {
@@ -1229,56 +1256,14 @@ Type *LlvmBackend::storage_type(TypeId id)
                                             : *input->scalar_bits);
         } else if (record->underlying.has_value()) {
             result = storage_type(*record->underlying);
-        } else if (record->declaration_kind == TypeDecl::Kind::Struct) {
+        } else if (record->is_record()) {
             auto *structure = StructType::create(context_, "ryo.storage." + std::to_string(id));
             storage_types_.emplace(id, structure);
-            if (building_storage_types_.insert(id).second) {
-                std::vector<Type *> fields;
-                std::vector<unsigned> indices;
-                const auto explicit_layout = record->declared_alignment.has_value()
-                    || std::ranges::any_of(record->fields,
-                        [](const HIRField &field) { return field.declared_alignment.has_value(); });
-                if (!explicit_layout) {
-                    fields.reserve(record->fields.size());
-                    for (const auto &field : record->fields)
-                        fields.push_back(slot_value_type(MirSlot { .type = field.type }));
-                    structure->setBody(fields, false);
-                    building_storage_types_.erase(id);
-                    return structure;
-                }
-                const auto layout = language_layout(id);
-                std::uint64_t offset = 0;
-                fields.reserve(record->fields.size() * 2);
-                indices.reserve(record->fields.size());
-                for (std::size_t index = 0; index < record->fields.size(); ++index) {
-                    const auto field_offset = layout && index < layout->field_offsets.size()
-                        ? layout->field_offsets[index]
-                        : offset;
-                    if (field_offset > offset)
-                        fields.push_back(
-                            ArrayType::get(Type::getInt8Ty(context_), field_offset - offset));
-                    indices.push_back(static_cast<unsigned>(fields.size()));
-                    fields.push_back(
-                        slot_value_type(MirSlot { .type = record->fields[index].type }));
-                    const auto field_size = language_layout(record->fields[index].type);
-                    offset = field_offset
-                        + (field_size ? field_size->size
-                                      : module_.getDataLayout()
-                                            .getTypeAllocSize(fields.back())
-                                            .getFixedValue());
-                }
-                if (layout && layout->size > offset)
-                    fields.push_back(
-                        ArrayType::get(Type::getInt8Ty(context_), layout->size - offset));
-                storage_field_indices_.insert_or_assign(id, std::move(indices));
-                // The language layout engine has already selected every field
-                // offset, including deliberately reduced field alignments.
-                // A packed LLVM aggregate prevents LLVM from reintroducing
-                // ABI padding between the explicit byte ranges.
-                structure->setBody(fields, true);
-                building_storage_types_.erase(id);
-            }
-            return structure;
+            std::vector<Type *> fields;
+            fields.reserve(record->fields.size());
+            for (const auto &field : record->fields)
+                fields.push_back(slot_value_type(MirSlot { .type = field.type }));
+            return aggregate_storage(id, fields, structure);
         } else if (record->declaration_kind == TypeDecl::Kind::Enum) {
             auto *enum_type = StructType::create(context_, "ryo.storage." + std::to_string(id));
             storage_types_.emplace(id, enum_type);
@@ -2240,8 +2225,9 @@ Value *LlvmBackend::slot_address(SlotId id)
     for (const auto &projection : slot.projections) {
         const auto *record = semantic_type(current_type);
         if (projection.kind == LocationProjection::Kind::TupleElement) {
-            address = builder_.CreateStructGEP(
-                storage_type(current_type), address, projection.declaration, "tuple.element");
+            auto *storage = storage_type(current_type);
+            address = builder_.CreateStructGEP(storage, address,
+                physical_index(record->id, projection.declaration), "tuple.element");
             current_type = record->arguments[projection.declaration].type_id();
             continue;
         }
@@ -2346,14 +2332,15 @@ Value *LlvmBackend::slot_address(SlotId id)
                     data, index_value, "slice.index");
             current_type = *element;
         } else if (projection.kind == LocationProjection::Kind::Field) {
+            if (!record || (!record->is_record() && record->kind != HIRType::Kind::Slice))
+                return nullptr;
+            // A pointer parameter need not have materialized its pointee's layout yet.
+            auto *storage = storage_type(current_type);
             const auto field = field_index(current_type, projection.declaration);
-            if (!field.has_value() || record == nullptr
-                || (record->declaration_kind != TypeDecl::Kind::Struct
-                    && (*record).kind != HIRType::Kind::Slice))
+            if (!field)
                 return nullptr;
             if (!is_zero_sized(current_type))
-                address = builder_.CreateStructGEP(
-                    storage_type(current_type), address, *field, "field.address");
+                address = builder_.CreateStructGEP(storage, address, *field, "field.address");
             const auto *field_info = field_record(current_type, projection.declaration);
             if (field_info == nullptr)
                 return nullptr;
@@ -2857,7 +2844,7 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested)
             if (i)
                 emit_print_text(", ");
             emit_print_child(expression.arguments[i].type_id(),
-                builder_.CreateExtractValue(value, { static_cast<unsigned>(i) }), true);
+                builder_.CreateExtractValue(value, { physical_index(type, i) }), true);
         }
         if (expression.arguments.size() == 1)
             emit_print_text(",");
@@ -2909,12 +2896,7 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested)
     if (expression.kind != HIRType::Kind::Named)
         return;
     if (record->underlying.has_value()) {
-        if (record->declaration_kind == TypeDecl::Kind::NewType) {
-            emit_print_text(expression.name + "(");
-        }
         emit_print_child(*record->underlying, value, nested);
-        if (record->declaration_kind == TypeDecl::Kind::NewType)
-            emit_print_text(")");
         return;
     }
     if (const auto *input = layout_input(type); input != nullptr && input->scalar_floating) {
@@ -2962,8 +2944,8 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested)
         builder_.SetInsertPoint(done);
         return;
     }
-    if (record->declaration_kind == TypeDecl::Kind::Struct) {
-        emit_print_text(expression.name + "{");
+    if (record->is_record()) {
+        emit_print_text(expression.name + (record->is_newtype() ? "(" : "{"));
         auto *object = value;
         const bool aggregate_value = !object->getType()->isPointerTy();
         if (!aggregate_value) {
@@ -2974,7 +2956,8 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested)
             const auto physical = field_index(type, field.declaration).value_or(index);
             if (index != 0)
                 emit_print_text(", ");
-            emit_print_text(field.name + ": ");
+            if (!record->is_newtype())
+                emit_print_text(field.name + ": ");
             auto *field_value = aggregate_value
                 ? builder_.CreateExtractValue(value, { physical })
                 : builder_.CreateLoad(slot_value_type(MirSlot { .type = field.type }),
@@ -2991,7 +2974,7 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested)
             }
             emit_print_child(field.type, coerce(field_value, argument_type(field.type)), true);
         }
-        emit_print_text("}");
+        emit_print_text(record->is_newtype() ? ")" : "}");
         return;
     }
     if (record->declaration_kind == TypeDecl::Kind::Enum) {
@@ -4451,9 +4434,12 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
     case MirOpcode::ConstructTuple: {
         auto *tuple = cast<StructType>(storage_type(instruction.type));
         Value *value = UndefValue::get(tuple);
-        for (std::size_t i = 0; i < instruction.operands.size(); ++i)
+        const auto id = semantic_type(instruction.type)->id;
+        for (std::size_t i = 0; i < instruction.operands.size(); ++i) {
+            const auto index = physical_index(id, i);
             value = builder_.CreateInsertValue(
-                value, coerce(operand(i), tuple->getElementType(i)), { static_cast<unsigned>(i) });
+                value, coerce(operand(i), tuple->getElementType(index)), { index });
+        }
         result = value;
         break;
     }
