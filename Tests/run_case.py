@@ -20,7 +20,7 @@ def read_directives(source):
     """Read ordered process steps; quoted text uses JSON string escapes."""
     project = None
     steps = []
-    for number, line in enumerate(source.read_text().splitlines(), 1):
+    for number, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
         match = DIRECTIVE.fullmatch(line)
         if not match:
             continue
@@ -66,7 +66,7 @@ def discover(directory):
     """Discover independent test sources below a directory."""
     directory = directory.resolve()
     for source in sorted(directory.rglob("*.ryo")):
-        text = source.read_text()
+        text = source.read_text(encoding="utf-8")
         if not re.search(r"^\s*(?://\s*RUN:|test(?:\s|\{))", text, re.MULTILINE):
             continue
         included = False
@@ -104,7 +104,7 @@ def check_text(actual, expected, label):
         if key == "exact":
             assert actual == value, f"{label}: expected {value!r}, received {actual!r}"
         elif key == "file":
-            assert actual == Path(value).read_text(), (
+            assert actual == Path(value).read_text(encoding="utf-8"), (
                 f"{label}: differs from {value}\n{actual}"
             )
         elif key in ("contains", "absent", "regex"):
@@ -125,14 +125,15 @@ def run_case(source, ryo):
     if source.is_dir():
         raise ValueError(f"{source}: CTest runner expects one test source file")
     project_source, steps = read_directives(source)
-    if re.search(r"^\s*test(?:\s|\{)", source.read_text(), re.MULTILINE):
+    if not steps and re.search(
+        r"^\s*test(?:\s|\{)", source.read_text(encoding="utf-8"), re.MULTILINE
+    ):
         # Assertions in ordinary suites run at both optimization levels.
         # External process expectations define their complete command sequence.
-        if not steps:
-            steps = [
-                {"command": "test", "args": [f"--opt-level={level}"]}
-                for level in (0, 3)
-            ]
+        steps = [
+            {"command": "test", "args": [f"--opt-level={level}"]}
+            for level in (0, 3)
+        ]
     if not steps:
         raise ValueError(f"{source}: no test blocks or RUN directives")
     project = project_source or source.parent
@@ -161,7 +162,7 @@ def run_case(source, ryo):
                 argv,
                 cwd=cwd,
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
                 timeout=step.get("timeout", 60),
                 env={**os.environ, "NO_COLOR": "1"},
             )
@@ -193,7 +194,7 @@ def run_case(source, ryo):
                 assert artifact.is_file(), context + "\nmissing output artifact"
             if "artifact" in step:
                 check_text(
-                    artifact.read_text(), step["artifact"], context + "\nartifact"
+                    artifact.read_text(encoding="utf-8"), step["artifact"], context + "\nartifact"
                 )
 
 
