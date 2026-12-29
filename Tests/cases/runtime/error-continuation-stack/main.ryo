@@ -13,14 +13,14 @@ func main() { run() |> Handler{}; }
 // RUN: build
 // RUN: execute
 // EXIT: 1
-// STDERR-EXACT: "Unhandled error: Fault.failed\n  at main.ryo:9:5\n\nStack trace:\n  at main.ryo:9:5\n  at main.ryo:11:15\n"
+// STDERR-REGEX: "\\AUnhandled error: Fault\\.failed\n  at main\\.ryo:9:5\n\nStack trace:\n  at main\\.ryo:9:5\n  at main\\.ryo:11:15\n(?:  at 0x[0-9a-f]{16}(?: [^\\n]+ \\+ [0-9]+)?\\n)*\\Z"
 
 // RUN: build --opt-level=3 --codegen-units=1
 // RUN: execute
 // EXIT: 1
-// STDERR-EXACT: "Unhandled error: Fault.failed\n  at main.ryo:9:5\n\nStack trace:\n  at main.ryo:9:5\n  at main.ryo:11:15\n"
+// STDERR-REGEX: "\\AUnhandled error: Fault\\.failed\n  at main\\.ryo:9:5\n\nStack trace:\n  at main\\.ryo:9:5\n  at main\\.ryo:11:15\n(?:  at 0x[0-9a-f]{16}(?: [^\\n]+ \\+ [0-9]+)?\\n)*\\Z"
 
 // RUN: build --release
 // RUN: execute
 // EXIT: 1
-// STDERR-EXACT: "Unhandled error: Fault.failed\n  at main.ryo:9:5\n\nStack trace:\n  at main.ryo:9:5\n  at main.ryo:11:15\n"
+// STDERR-REGEX: "\\AUnhandled error: Fault\\.failed\n  at main\\.ryo:9:5\n\nStack trace:\n  at main\\.ryo:9:5\n  at main\\.ryo:11:15\n(?:  at 0x[0-9a-f]{16}(?: [^\\n]+ \\+ [0-9]+)?\\n)*\\Z"

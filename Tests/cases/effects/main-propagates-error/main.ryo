@@ -16,7 +16,7 @@ func main() {
 // EXIT: 1
 // STDOUT-EXACT: "42"
 // STDERR-CONTAINS: "Unhandled error: StartupError.failed"
-// STDERR-EXACT: "Unhandled error: StartupError.failed\n  at main.ryo:4:5\n\nStack trace:\n  at main.ryo:4:5\n  at main.ryo:11:5\n"
+// STDERR-REGEX: "\\AUnhandled error: StartupError\\.failed\n  at main\\.ryo:4:5\n\nStack trace:\n  at main\\.ryo:4:5\n  at main\\.ryo:11:5\n(?:  at 0x[0-9a-f]{16}(?: [^\\n]+ \\+ [0-9]+)?\\n)*\\Z"
 // RUN: build --release
 // RUN: execute
 // EXIT: 1

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cassert>
 #include <deque>
+#include <format>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>

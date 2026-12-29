@@ -13,6 +13,7 @@
 #include <cassert>
 #include <optional>
 #include <set>
+#include <span>
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
@@ -820,6 +821,8 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_syntax(const Exp
     }
     if (expression.kind == Expr::Kind::Unary || expression.kind == Expr::Kind::Binary)
         return resolve_constant_operator_syntax(expression, file, parameters, type_query);
+    if (expression.kind == Expr::Kind::Slice)
+        return resolve_constant_slice_syntax(expression, file, parameters);
     return resolve_constant_value_syntax(expression, file, parameters, type_query);
 }
 
@@ -1132,8 +1135,6 @@ std::optional<ConstantExpression> TypeChecker::resolve_constant_value_syntax(con
         if (value || expression.kind == Expr::Kind::Bracket)
             return value;
     }
-    if (expression.kind == Expr::Kind::Slice)
-        return resolve_constant_slice_syntax(expression, file, parameters);
     if (expression.kind == Expr::Kind::Name) {
         const auto found = parameters.find(expression.value);
         if (found == parameters.end() || !symbols_.generic_parameters.contains(found->second))
@@ -2352,18 +2353,12 @@ void TypeChecker::bind_type_syntax()
     for (std::size_t file = 0; file < files_.size(); ++file) {
         for (const auto &top : files_[file].declarations) {
             std::unordered_map<std::string, SymbolId> parameters;
-            const auto &names = std::visit(
-                [](const auto &declaration) -> const std::vector<std::string> & {
-                    if constexpr (std::is_same_v<std::decay_t<decltype(declaration)>, FuncDecl>
-                        || std::is_same_v<std::decay_t<decltype(declaration)>, VarDecl>)
+            const auto names = std::visit(
+                [](const auto &declaration) -> std::span<const std::string> {
+                    if constexpr (requires { declaration.generic_parameters; })
                         return declaration.generic_parameters;
-                    else if constexpr (!std::is_same_v<std::decay_t<decltype(declaration)>,
-                                           VarDecl>)
+                    else
                         return declaration.parameters;
-                    else {
-                        static const std::vector<std::string> empty;
-                        return empty;
-                    }
                 },
                 top.value);
             const auto *source = std::visit(
@@ -3261,7 +3256,7 @@ TypeChecker::SymbolTarget TypeChecker::lookup_symbol(const SymbolKey &key) const
         return &found->second;
     if (const auto found = constant_bindings_.find(key); found != constant_bindings_.end())
         return &found->second;
-    return { };
+    return nullptr;
 }
 
 TypeChecker::ModuleMemberResolution TypeChecker::resolve_module_member(
@@ -3273,7 +3268,7 @@ TypeChecker::ModuleMemberResolution TypeChecker::resolve_module_member(
     result.target = lookup_symbol(key);
     result.state = std::visit(
         [&](const auto &target) {
-            if constexpr (std::is_same_v<std::decay_t<decltype(target)>, std::monostate>)
+            if constexpr (std::is_same_v<std::decay_t<decltype(target)>, std::nullptr_t>)
                 return ModuleMemberResolution::State::Missing;
             else
                 return target->declaration->is_private && module_key(file) != key.module
@@ -3918,7 +3913,7 @@ void TypeChecker::validate_imports()
                     std::visit(
                         [&](const auto &member) {
                             if constexpr (!std::is_same_v<std::decay_t<decltype(member)>,
-                                              std::monostate>) {
+                                              std::nullptr_t>) {
                                 identity = member->declaration;
                                 is_private = member->declaration->is_private;
                                 target = ImportedSymbol { key, *member };

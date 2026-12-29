@@ -1,4 +1,3 @@
-#include <ranges>
 #include <ryo/compiler/control_flow.hpp>
 #include <ryo/compiler/core.hpp>
 #include <ryo/compiler/ir.hpp>
@@ -8,6 +7,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cstdlib>
+#include <format>
 #include <limits>
 #include <ranges>
 #include <set>
@@ -2444,19 +2444,23 @@ private:
                 typed.expression = build_constant_expression(
                     facts_->constant_binding_values.at(variable), type, source->span);
             } else if (expression != nullptr && !facts_->pack_references.contains(expression)) {
-                const auto expected = variable && variable->declared_type.has_value()
-                    ? std::optional<TypeId> { register_type(
-                          facts_->checked_type_expressions.at(&*variable->declared_type)) }
-                    : std::nullopt;
-                typed.expression = build_expression(*expression, expected);
+                if (variable && variable->declared_type.has_value()) {
+                    const auto type = register_type(
+                        facts_->checked_type_expressions.at(&*variable->declared_type));
+                    typed.expression = build_expression(*expression, type);
+                } else {
+                    typed.expression = build_expression(*expression);
+                }
             }
             if (source->second_expression != nullptr) {
-                const auto expected = source->kind == Stmt::Kind::Assignment
-                        && typed.expression.has_value()
-                        && typed.assignment_operator == ScalarOperator::None
-                    ? std::optional<TypeId> { program_.expressions[*typed.expression].type }
-                    : std::nullopt;
-                typed.second_expression = build_expression(*source->second_expression, expected);
+                const auto &right = *source->second_expression;
+                if (source->kind == Stmt::Kind::Assignment && typed.expression.has_value()
+                    && typed.assignment_operator == ScalarOperator::None) {
+                    typed.second_expression
+                        = build_expression(right, program_.expressions[*typed.expression].type);
+                } else {
+                    typed.second_expression = build_expression(right);
+                }
             }
             if (variable
                 && (materialized_const || variable->declared_type.has_value()

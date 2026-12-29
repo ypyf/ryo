@@ -479,7 +479,8 @@ std::optional<ConstantExpression> TypeChecker::evaluate_generic_constant(
     auto saved_type_captures = std::exchange(type_capture_scopes_, { });
     auto saved_pending_captures = std::exchange(pending_type_captures_, { });
     const auto saved_capture_mode = std::exchange(collect_type_captures_, false);
-    auto saved_facts = std::exchange(facts_, { });
+    CheckedExpressions saved_facts;
+    std::swap(facts_, saved_facts);
     facts_.checked_type_expressions = saved_facts.checked_type_expressions;
     std::optional<HIRType> expected;
     if (declaration.declared_type) {
@@ -635,324 +636,329 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_block(
         const auto checkpoint = diagnostics_.size();
         if (!charge_constant_work(1, statement.span))
             return { };
-        switch (statement.kind) {
-        case Stmt::Kind::Expression:
-            execute_constant_expression(*statement.expression);
-            break;
-        case Stmt::Kind::Return:
+        if (statement.kind == Stmt::Kind::Return) {
             if (!statement.expression) {
                 report(current_file_, "generic constant return requires a value", statement.span);
                 return { };
             }
             return { ConstantBlockResult::Flow::Return,
                 execute_constant_expression(*statement.expression) };
-        case Stmt::Kind::Declaration: {
-            const auto &local = *statement.declaration;
-            if (scopes_.back().contains(local.name)) {
-                report(current_file_, "duplicate local binding", local.span);
-                break;
-            }
-            if (local.kind == VarDecl::Kind::Const) {
-                auto value = check_const_binding(
-                    *local.expression, local.declared_type, current_file_, current_parameters());
-                if (value) {
-                    const auto type = type_table_.intern(constant_type(*value));
-                    scopes_.back().emplace(local.name, LocalBinding { type, value, true, &local });
-                }
-                break;
-            }
-            std::optional<HIRType> type;
-            if (local.declared_type) {
-                if (local.declared_type->inferred_length()) {
-                    type.emplace();
-                    type->kind = HIRType::Kind::Array;
-                    type->span = local.declared_type->span;
-                    type->arguments.emplace_back(type_table_.intern(
-                        resolve_type_syntax(*local.declared_type->terms.front().element,
-                            current_file_, current_parameters())));
-                } else {
-                    type = TypeSubstitution(type_table_, effect_arguments_)
-                               .apply(resolve_type_syntax(
-                                   *local.declared_type, current_file_, current_parameters()));
-                    check_constant_type(*type, current_file_);
-                }
-            }
-            std::optional<ConstantExpression> value;
-            if (local.expression) {
-                value = execute_constant_expression(*local.expression);
-                if (!value)
-                    break;
-                if (!type)
-                    type = constant_type(*value);
-                if (local.declared_type && local.declared_type->inferred_length()
-                    && value->kind == ConstantExpression::Kind::Aggregate) {
-                    type->array_length = ConstantExpression::integer_value(
-                        BigInt(static_cast<std::int64_t>(value->elements.size())));
-                    check_constant_type(*type, current_file_);
-                }
-                value = convert_constant_value(std::move(*value), *type, local.span);
-                if (!value || !charge_constant_value(*value, local.span))
-                    break;
-            }
-            if (!type)
-                break;
-            const auto id = type_table_.intern(*type);
-            if (!value && type->kind == HIRType::Kind::Array && type->array_length) {
-                if (const auto length = concrete_integer(*type->array_length)) {
-                    const auto count = length->to_uint64();
-                    if (!count)
-                        break;
-                    std::vector<ConstantExpression> elements;
-                    ConstantExpression uninitialized;
-                    uninitialized.kind = ConstantExpression::Kind::Invalid;
-                    elements.resize(static_cast<std::size_t>(*count), uninitialized);
-                    value = ConstantExpression::aggregate_value(id, std::move(elements));
-                }
-            }
-            scopes_.back().emplace(local.name,
-                LocalBinding { id, std::nullopt, local.kind == VarDecl::Kind::Let, nullptr });
-            constant_frames_.back().emplace(
-                local.name, ConstantFrameBinding { std::move(value), id });
+        }
+        auto result = execute_constant_statement(statement);
+        if (result.flow != ConstantBlockResult::Flow::Next)
+            return result;
+        if (diagnostics_.size() != checkpoint)
+            return { };
+    }
+    return { };
+}
+
+TypeChecker::ConstantBlockResult TypeChecker::execute_constant_statement(const Stmt &statement)
+{
+    switch (statement.kind) {
+    case Stmt::Kind::Expression:
+        execute_constant_expression(*statement.expression);
+        break;
+    case Stmt::Kind::Declaration: {
+        const auto &local = *statement.declaration;
+        if (scopes_.back().contains(local.name)) {
+            report(current_file_, "duplicate local binding", local.span);
             break;
         }
-        case Stmt::Kind::Assignment: {
-            const bool element_assignment = statement.expression->kind == Expr::Kind::Bracket
-                && statement.expression->children.size() == 1
-                && statement.expression->generic_arguments.size() == 1
-                && statement.expression->generic_arguments.front().expression
-                && statement.expression->children.front()->kind == Expr::Kind::Name;
-            const auto &name = element_assignment ? statement.expression->children.front()->value
-                                                  : statement.expression->value;
-            if (!element_assignment && statement.expression->kind != Expr::Kind::Name) {
-                report(current_file_, "compile-time assignment requires a local variable",
-                    statement.span);
-                break;
+        if (local.kind == VarDecl::Kind::Const) {
+            auto value = check_const_binding(
+                *local.expression, local.declared_type, current_file_, current_parameters());
+            if (value) {
+                const auto type = type_table_.intern(constant_type(*value));
+                scopes_.back().emplace(local.name, LocalBinding { type, value, true, &local });
             }
-            const auto *local = local_binding(name);
-            if (!local || local->read_only) {
-                report(current_file_, "compile-time assignment requires a mutable local variable",
-                    statement.span);
-                break;
+            break;
+        }
+        std::optional<HIRType> type;
+        if (local.declared_type) {
+            if (local.declared_type->inferred_length()) {
+                type.emplace();
+                type->kind = HIRType::Kind::Array;
+                type->span = local.declared_type->span;
+                type->arguments.emplace_back(type_table_.intern(
+                    resolve_type_syntax(*local.declared_type->terms.front().element, current_file_,
+                        current_parameters())));
+            } else {
+                type = TypeSubstitution(type_table_, effect_arguments_)
+                           .apply(resolve_type_syntax(
+                               *local.declared_type, current_file_, current_parameters()));
+                check_constant_type(*type, current_file_);
             }
-            auto value = execute_constant_expression(*statement.second_expression);
+        }
+        std::optional<ConstantExpression> value;
+        if (local.expression) {
+            value = execute_constant_expression(*local.expression);
             if (!value)
                 break;
-            if (element_assignment) {
-                auto index = execute_constant_expression(
-                    *statement.expression->generic_arguments.front().expression);
-                if (!index)
+            if (!type)
+                type = constant_type(*value);
+            if (local.declared_type && local.declared_type->inferred_length()
+                && value->kind == ConstantExpression::Kind::Aggregate) {
+                type->array_length = ConstantExpression::integer_value(
+                    BigInt(static_cast<std::int64_t>(value->elements.size())));
+                check_constant_type(*type, current_file_);
+            }
+            value = convert_constant_value(std::move(*value), *type, local.span);
+            if (!value || !charge_constant_value(*value, local.span))
+                break;
+        }
+        if (!type)
+            break;
+        const auto id = type_table_.intern(*type);
+        if (!value && type->kind == HIRType::Kind::Array && type->array_length) {
+            if (const auto length = concrete_integer(*type->array_length)) {
+                const auto count = length->to_uint64();
+                if (!count)
                     break;
-                const auto offset = concrete_integer(*index);
-                if (!offset || !offset->to_uint64()) {
-                    report(current_file_, "array index must be a non-negative constant",
-                        statement.span);
-                    break;
-                }
-                for (auto &constant_frame : std::views::reverse(constant_frames_)) {
-                    const auto found = constant_frame.find(name);
-                    if (found == constant_frame.end())
-                        continue;
-                    if (!found->second.value
-                        || found->second.value->kind != ConstantExpression::Kind::Aggregate) {
-                        report(current_file_,
-                            "compile-time array assignment requires an array local",
-                            statement.span);
-                        break;
-                    }
-                    auto &array = *found->second.value;
-                    const auto position = offset->to_uint64();
-                    if (!position || *position >= array.elements.size()) {
-                        report(current_file_, "array index is out of bounds", statement.span);
-                        break;
-                    }
-                    const auto type = type_table_.records[found->second.type];
-                    const auto element_type = type_table_.records[type.arguments.front().type_id()];
-                    value = convert_constant_value(std::move(*value), element_type, statement.span);
-                    if (!value || !charge_constant_value(*value, statement.span))
-                        break;
-                    array.elements[static_cast<std::size_t>(*position)]
-                        = std::make_shared<const ConstantExpression>(std::move(*value));
-                    break;
-                }
+                std::vector<ConstantExpression> elements;
+                ConstantExpression uninitialized;
+                uninitialized.kind = ConstantExpression::Kind::Invalid;
+                elements.resize(static_cast<std::size_t>(*count), uninitialized);
+                value = ConstantExpression::aggregate_value(id, std::move(elements));
+            }
+        }
+        scopes_.back().emplace(local.name,
+            LocalBinding { id, std::nullopt, local.kind == VarDecl::Kind::Let, nullptr });
+        constant_frames_.back().emplace(local.name, ConstantFrameBinding { std::move(value), id });
+        break;
+    }
+    case Stmt::Kind::Assignment: {
+        const bool element_assignment = statement.expression->kind == Expr::Kind::Bracket
+            && statement.expression->children.size() == 1
+            && statement.expression->generic_arguments.size() == 1
+            && statement.expression->generic_arguments.front().expression
+            && statement.expression->children.front()->kind == Expr::Kind::Name;
+        const auto &name = element_assignment ? statement.expression->children.front()->value
+                                              : statement.expression->value;
+        if (!element_assignment && statement.expression->kind != Expr::Kind::Name) {
+            report(
+                current_file_, "compile-time assignment requires a local variable", statement.span);
+            break;
+        }
+        const auto *local = local_binding(name);
+        if (!local || local->read_only) {
+            report(current_file_, "compile-time assignment requires a mutable local variable",
+                statement.span);
+            break;
+        }
+        auto value = execute_constant_expression(*statement.second_expression);
+        if (!value)
+            break;
+        if (element_assignment) {
+            auto index = execute_constant_expression(
+                *statement.expression->generic_arguments.front().expression);
+            if (!index)
+                break;
+            const auto offset = concrete_integer(*index);
+            if (!offset || !offset->to_uint64()) {
+                report(
+                    current_file_, "array index must be a non-negative constant", statement.span);
                 break;
             }
             for (auto &constant_frame : std::views::reverse(constant_frames_)) {
                 const auto found = constant_frame.find(name);
                 if (found == constant_frame.end())
                     continue;
-                const auto type = type_table_.records[found->second.type];
-                if (statement.assignment_operator != SyntaxOperator::Assign) {
-                    if (!found->second.value) {
-                        report(current_file_, "read of uninitialized compile-time variable",
-                            statement.span);
-                        break;
-                    }
-                    const auto operation = resolve_scalar_operator(statement.assignment_operator);
-                    if (value->category() == ConstantExpression::Category::String
-                        || value->category() == ConstantExpression::Category::Aggregate) {
-                        report(current_file_,
-                            "invalid compound assignment in compile-time evaluation",
-                            statement.span);
-                        break;
-                    }
-                    if (scalar_operator_kind(operation) != ScalarOperatorKind::Shift) {
-                        value = convert_constant_value(std::move(*value), type, statement.span);
-                        if (!value)
-                            break;
-                    }
-                    if (!charge_constant_operation(
-                            operation, *found->second.value, *value, statement.span))
-                        break;
-                    *value = ConstantExpression::binary(operation, *found->second.value, *value);
-                    value->integer_type = found->second.value->integer_type;
-                    value->float_type = found->second.value->float_type;
+                if (!found->second.value
+                    || found->second.value->kind != ConstantExpression::Kind::Aggregate) {
+                    report(current_file_, "compile-time array assignment requires an array local",
+                        statement.span);
+                    break;
                 }
-                value = convert_constant_value(std::move(*value), type, statement.span);
+                auto &array = *found->second.value;
+                const auto position = offset->to_uint64();
+                if (!position || *position >= array.elements.size()) {
+                    report(current_file_, "array index is out of bounds", statement.span);
+                    break;
+                }
+                const auto type = type_table_.records[found->second.type];
+                const auto element_type = type_table_.records[type.arguments.front().type_id()];
+                value = convert_constant_value(std::move(*value), element_type, statement.span);
                 if (!value || !charge_constant_value(*value, statement.span))
                     break;
-                found->second.value = std::move(*value);
+                array.elements[static_cast<std::size_t>(*position)]
+                    = std::make_shared<const ConstantExpression>(std::move(*value));
                 break;
             }
             break;
         }
-        case Stmt::Kind::Block: {
-            auto result = execute_constant_block(statement.body);
+        for (auto &constant_frame : std::views::reverse(constant_frames_)) {
+            const auto found = constant_frame.find(name);
+            if (found == constant_frame.end())
+                continue;
+            const auto type = type_table_.records[found->second.type];
+            if (statement.assignment_operator != SyntaxOperator::Assign) {
+                if (!found->second.value) {
+                    report(current_file_, "read of uninitialized compile-time variable",
+                        statement.span);
+                    break;
+                }
+                const auto operation = resolve_scalar_operator(statement.assignment_operator);
+                if (value->category() == ConstantExpression::Category::String
+                    || value->category() == ConstantExpression::Category::Aggregate) {
+                    report(current_file_, "invalid compound assignment in compile-time evaluation",
+                        statement.span);
+                    break;
+                }
+                if (scalar_operator_kind(operation) != ScalarOperatorKind::Shift) {
+                    value = convert_constant_value(std::move(*value), type, statement.span);
+                    if (!value)
+                        break;
+                }
+                if (!charge_constant_operation(
+                        operation, *found->second.value, *value, statement.span))
+                    break;
+                *value = ConstantExpression::binary(operation, *found->second.value, *value);
+                value->integer_type = found->second.value->integer_type;
+                value->float_type = found->second.value->float_type;
+            }
+            value = convert_constant_value(std::move(*value), type, statement.span);
+            if (!value || !charge_constant_value(*value, statement.span))
+                break;
+            found->second.value = std::move(*value);
+            break;
+        }
+        break;
+    }
+    case Stmt::Kind::Block: {
+        auto result = execute_constant_block(statement.body);
+        if (result.flow != ConstantBlockResult::Flow::Next)
+            return result;
+        break;
+    }
+    case Stmt::Kind::CompileIf: {
+        const auto selected = check_compile_condition(*statement.expression);
+        if (selected) {
+            auto result = execute_constant_block(*selected ? statement.body : statement.else_body);
             if (result.flow != ConstantBlockResult::Flow::Next)
                 return result;
-            break;
         }
-        case Stmt::Kind::CompileIf: {
-            const auto selected = check_compile_condition(*statement.expression);
-            if (selected) {
-                auto result
-                    = execute_constant_block(*selected ? statement.body : statement.else_body);
-                if (result.flow != ConstantBlockResult::Flow::Next)
-                    return result;
-            }
-            break;
-        }
-        case Stmt::Kind::If: {
-            if (!statement.pattern) {
-                auto saved_pending = std::exchange(pending_type_captures_, { });
-                const auto saved_mode = std::exchange(collect_type_captures_, true);
-                scopes_.emplace_back();
-                constant_frames_.emplace_back();
-                type_capture_scopes_.emplace_back();
-                auto value = execute_constant_expression(*statement.expression);
-                ConstantBlockResult result;
-                bool condition = false;
-                if (value) {
-                    const auto scalar = evaluate(*value);
-                    if (!scalar || !std::holds_alternative<bool>(*scalar)) {
-                        report(current_file_, "if condition must have type bool",
-                            statement.expression->span);
-                    } else {
-                        condition = std::get<bool>(*scalar);
-                        collect_type_captures_ = false;
-                        if (condition) {
-                            for (const auto &[name, capture] : pending_type_captures_) {
-                                if (capture.is_type()) {
-                                    type_capture_scopes_.back().emplace(
-                                        name, type_table_.records[capture.type_id()]);
-                                } else {
-                                    auto captured = capture.constant();
-                                    const auto type = type_table_.intern(constant_type(captured));
-                                    scopes_.back().emplace(
-                                        name, LocalBinding { type, captured, true, nullptr });
-                                }
+        break;
+    }
+    case Stmt::Kind::If: {
+        if (!statement.pattern) {
+            auto saved_pending = std::exchange(pending_type_captures_, { });
+            const auto saved_mode = std::exchange(collect_type_captures_, true);
+            scopes_.emplace_back();
+            constant_frames_.emplace_back();
+            type_capture_scopes_.emplace_back();
+            auto value = execute_constant_expression(*statement.expression);
+            ConstantBlockResult result;
+            bool condition = false;
+            if (value) {
+                const auto scalar = evaluate(*value);
+                if (!scalar || !std::holds_alternative<bool>(*scalar)) {
+                    report(current_file_, "if condition must have type bool",
+                        statement.expression->span);
+                } else {
+                    condition = std::get<bool>(*scalar);
+                    collect_type_captures_ = false;
+                    if (condition) {
+                        for (const auto &[name, capture] : pending_type_captures_) {
+                            if (capture.is_type()) {
+                                type_capture_scopes_.back().emplace(
+                                    name, type_table_.records[capture.type_id()]);
+                            } else {
+                                auto captured = capture.constant();
+                                const auto type = type_table_.intern(constant_type(captured));
+                                scopes_.back().emplace(
+                                    name, LocalBinding { type, captured, true, nullptr });
                             }
-                            result = execute_constant_block(statement.body);
-                        } else {
-                            pending_type_captures_.clear();
-                            result = execute_constant_block(statement.else_body);
                         }
+                        result = execute_constant_block(statement.body);
+                    } else {
+                        pending_type_captures_.clear();
+                        result = execute_constant_block(statement.else_body);
                     }
                 }
-                type_capture_scopes_.pop_back();
-                constant_frames_.pop_back();
-                scopes_.pop_back();
-                pending_type_captures_ = std::move(saved_pending);
-                collect_type_captures_ = saved_mode;
-                if (result.flow != ConstantBlockResult::Flow::Next)
-                    return result;
+            }
+            type_capture_scopes_.pop_back();
+            constant_frames_.pop_back();
+            scopes_.pop_back();
+            pending_type_captures_ = std::move(saved_pending);
+            collect_type_captures_ = saved_mode;
+            if (result.flow != ConstantBlockResult::Flow::Next)
+                return result;
+            break;
+        }
+        [[fallthrough]];
+    }
+    case Stmt::Kind::Switch: {
+        auto result = execute_constant_switch(statement);
+        if (result.flow != ConstantBlockResult::Flow::Next)
+            return result;
+        break;
+    }
+    case Stmt::Kind::CompileTimeExpansion: {
+        const auto &expression = *statement.expression;
+        GenericArgumentSyntax syntax;
+        syntax.expression = statement.expression;
+        auto elements = generic_pack(syntax, current_parameters());
+        if (!elements) {
+            auto iterable = execute_constant_expression(expression);
+            if (!iterable)
+                break;
+            const auto tuple = resolve_alias(constant_type(*iterable));
+            if (tuple.kind != HIRType::Kind::Tuple
+                || iterable->kind != ConstantExpression::Kind::Aggregate
+                || iterable->elements.size() != tuple.arguments.size()) {
+                report(current_file_, "compile-time expansion requires a constant tuple value",
+                    expression.span);
                 break;
             }
-            [[fallthrough]];
+            elements.emplace();
+            for (const auto &element : iterable->elements)
+                elements->emplace_back(*element);
         }
-        case Stmt::Kind::Switch: {
-            auto result = execute_constant_switch(statement);
-            if (result.flow != ConstantBlockResult::Flow::Next)
-                return result;
-            break;
-        }
-        case Stmt::Kind::CompileTimeExpansion: {
-            const auto &expression = *statement.expression;
-            GenericArgumentSyntax syntax;
-            syntax.expression = statement.expression;
-            auto elements = generic_pack(syntax, current_parameters());
-            if (!elements) {
-                auto iterable = execute_constant_expression(expression);
-                if (!iterable)
-                    break;
-                const auto tuple = resolve_alias(constant_type(*iterable));
-                if (tuple.kind != HIRType::Kind::Tuple
-                    || iterable->kind != ConstantExpression::Kind::Aggregate
-                    || iterable->elements.size() != tuple.arguments.size()) {
-                    report(current_file_, "compile-time expansion requires a constant tuple value",
-                        expression.span);
-                    break;
+        for (const auto &element : *elements) {
+            if (!charge_constant_work(1, statement.span))
+                break;
+            scopes_.emplace_back();
+            constant_frames_.emplace_back();
+            type_capture_scopes_.emplace_back();
+            const auto &name = statement.expansion_item;
+            if (name != "_") {
+                if (element.is_type())
+                    type_capture_scopes_.back().emplace(
+                        name, type_table_.records[element.type_id()]);
+                else {
+                    const auto type = type_table_.intern(constant_type(element.constant()));
+                    scopes_.back().emplace(
+                        name, LocalBinding { type, std::nullopt, false, nullptr });
+                    constant_frames_.back().emplace(
+                        name, ConstantFrameBinding { element.constant(), type });
                 }
-                elements.emplace();
-                for (const auto &element : iterable->elements)
-                    elements->emplace_back(*element);
             }
-            for (const auto &element : *elements) {
-                if (!charge_constant_work(1, statement.span))
-                    break;
-                scopes_.emplace_back();
-                constant_frames_.emplace_back();
-                type_capture_scopes_.emplace_back();
-                const auto &name = statement.expansion_item;
-                if (name != "_") {
-                    if (element.is_type())
-                        type_capture_scopes_.back().emplace(
-                            name, type_table_.records[element.type_id()]);
-                    else {
-                        const auto type = type_table_.intern(constant_type(element.constant()));
-                        scopes_.back().emplace(
-                            name, LocalBinding { type, std::nullopt, false, nullptr });
-                        constant_frames_.back().emplace(
-                            name, ConstantFrameBinding { element.constant(), type });
-                    }
-                }
-                auto result = execute_constant_block(statement.body);
-                type_capture_scopes_.pop_back();
-                constant_frames_.pop_back();
-                scopes_.pop_back();
-                if (result.flow == ConstantBlockResult::Flow::Return)
-                    return result;
-                if (result.flow == ConstantBlockResult::Flow::Break)
-                    break;
-            }
-            break;
-        }
-        case Stmt::Kind::Break:
-            return { ConstantBlockResult::Flow::Break, std::nullopt };
-        case Stmt::Kind::Continue:
-            return { ConstantBlockResult::Flow::Continue, std::nullopt };
-        case Stmt::Kind::While: {
-            auto result = execute_constant_while(statement);
-            if (result.flow != ConstantBlockResult::Flow::Next)
+            auto result = execute_constant_block(statement.body);
+            type_capture_scopes_.pop_back();
+            constant_frames_.pop_back();
+            scopes_.pop_back();
+            if (result.flow == ConstantBlockResult::Flow::Return)
                 return result;
-            break;
+            if (result.flow == ConstantBlockResult::Flow::Break)
+                break;
         }
-        default:
-            report(current_file_, "statement is not permitted in compile-time evaluation",
-                statement.span);
-            break;
-        }
-        if (diagnostics_.size() != checkpoint)
-            return { };
+        break;
+    }
+    case Stmt::Kind::Break:
+        return { ConstantBlockResult::Flow::Break, std::nullopt };
+    case Stmt::Kind::Continue:
+        return { ConstantBlockResult::Flow::Continue, std::nullopt };
+    case Stmt::Kind::While: {
+        auto result = execute_constant_while(statement);
+        if (result.flow != ConstantBlockResult::Flow::Next)
+            return result;
+        break;
+    }
+    default:
+        report(
+            current_file_, "statement is not permitted in compile-time evaluation", statement.span);
+        break;
     }
     return { };
 }

@@ -232,7 +232,7 @@ private:
             target;
     };
 
-    using SymbolTarget = std::variant<std::monostate, const TypeRef *, const EffectRef *,
+    using SymbolTarget = std::variant<std::nullptr_t, const TypeRef *, const EffectRef *,
         const FunctionRef *, const VarRef *>;
 
     struct ModuleMemberResolution {
@@ -458,6 +458,7 @@ private:
         std::optional<ConstantExpression> value;
     };
     ConstantBlockResult execute_constant_block(const std::vector<StmtPtr> &body);
+    ConstantBlockResult execute_constant_statement(const Stmt &statement);
     ConstantBlockResult execute_constant_switch(const Stmt &statement);
     ConstantBlockResult execute_constant_while(const Stmt &statement);
     void execute_compile_error(const Expr &expression, std::size_t file,

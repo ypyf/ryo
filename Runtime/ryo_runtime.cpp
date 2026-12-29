@@ -1,8 +1,6 @@
 #include "ryo_runtime.hpp"
 
 #include <algorithm>
-#include <array>
-#include <atomic>
 #include <bit>
 #include <cerrno>
 #include <cinttypes>
@@ -12,7 +10,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
-#include <optional>
 
 #if defined(_WIN32)
 #    ifndef NOMINMAX
@@ -69,8 +66,8 @@ struct RyoRuntimeContinuationOwner {
     bool release_requested;
 };
 constexpr std::size_t small_slab_blocks = 1024;
-thread_local std::array<SmallFreeBlock *, small_bucket_count> small_free_lists { };
-thread_local std::array<bool, small_bucket_count> small_slab_initialized { };
+thread_local SmallFreeBlock *small_free_lists[small_bucket_count] { };
+thread_local bool small_slab_initialized[small_bucket_count] { };
 constexpr std::size_t error_trace_capacity = 64;
 struct ErrorTraceEntry {
     // Source descriptors are static. Native entries keep only the unwind PC.
@@ -110,7 +107,11 @@ struct TaskPending {
     TaskPending *next = nullptr;
 };
 
-std::atomic_flag task_lock = ATOMIC_FLAG_INIT;
+#if defined(_WIN32)
+SRWLOCK task_lock = SRWLOCK_INIT;
+#else
+bool task_lock = false;
+#endif
 TaskPending *task_pending = nullptr;
 std::uint64_t task_next_id = 1;
 thread_local void *task_invocation = nullptr;
@@ -124,10 +125,21 @@ RyoRuntimeTaskInvocation *task_invocation_record(void *invocation)
 
 void lock_task()
 {
-    while (task_lock.test_and_set(std::memory_order_acquire)) { }
+#if defined(_WIN32)
+    AcquireSRWLockExclusive(&task_lock);
+#else
+    while (__atomic_test_and_set(&task_lock, __ATOMIC_ACQUIRE)) { }
+#endif
 }
 
-void unlock_task() { task_lock.clear(std::memory_order_release); }
+void unlock_task()
+{
+#if defined(_WIN32)
+    ReleaseSRWLockExclusive(&task_lock);
+#else
+    __atomic_clear(&task_lock, __ATOMIC_RELEASE);
+#endif
+}
 
 TaskPending *claim_task(std::uint64_t id, TaskPending::State claimed_state)
 {
@@ -253,11 +265,18 @@ _Unwind_Reason_Code visit_stack_frame(_Unwind_Context *context, void *data)
 #    endif
     if (!trace.started) {
         if (address == trace.boundary) {
-            trace.started = true;
-            if (trace.include_boundary)
-                capture_trace_frame(trace.snapshot, { nullptr, pc });
+            // Capture helpers can inherit the boundary's frame pointer when
+            // optimized. Keep the last matching frame, which owns that pointer.
+            trace.pc = pc;
+            trace.pending = true;
+            return _URC_NO_REASON;
         }
-        return _URC_NO_REASON;
+        if (!trace.pending)
+            return _URC_NO_REASON;
+        trace.started = true;
+        if (trace.include_boundary)
+            capture_trace_frame(trace.snapshot, { nullptr, trace.pc });
+        trace.pending = false;
     }
     // A native callee that omits its frame pointer inherits its caller's
     // register. Delay matching until the next frame to avoid attributing that
@@ -766,27 +785,28 @@ u128 f128_from_integer(u128 magnitude, bool negative)
     return pack_extended(negative, exponent, significand << 3, f128_precision, 15, f128_bias);
 }
 
-std::optional<std::uint64_t> f128_to_integer(u128 bits, unsigned width, bool is_signed)
+bool f128_to_integer(u128 bits, unsigned width, bool is_signed, std::uint64_t &result)
 {
     const auto value = decode_f128(bits);
     if (value.kind == FloatKind::NaN || value.kind == FloatKind::Infinity)
-        return std::nullopt;
+        return false;
     u128 magnitude = 0;
     if (value.kind == FloatKind::Finite && value.exponent >= 0) {
         if (value.exponent > static_cast<int>(f128_fraction_bits))
-            return std::nullopt;
+            return false;
         magnitude = value.significand >> (f128_fraction_bits - value.exponent);
     }
     const u128 modulus = u128 { 1 } << width;
     if (is_signed) {
         const auto limit = u128 { 1 } << (width - 1);
         if (value.negative ? magnitude > limit : magnitude >= limit)
-            return std::nullopt;
+            return false;
     } else if ((value.negative && magnitude != 0) || magnitude >= modulus) {
-        return std::nullopt;
+        return false;
     }
     const auto encoded = value.negative ? (modulus - magnitude) & (modulus - 1) : magnitude;
-    return static_cast<std::uint64_t>(encoded);
+    result = static_cast<std::uint64_t>(encoded);
+    return true;
 }
 
 FloatParts decode_float_input(float value)
@@ -1626,10 +1646,10 @@ extern "C" double ryo_rt_f128_to_f64(u128 value) { return f128_to_double(value);
 extern "C" std::uint64_t ryo_rt_f128_to_integer(
     u128 value, std::uint32_t width, std::uint8_t is_signed)
 {
-    const auto result = f128_to_integer(value, width, is_signed != 0);
-    if (!result)
+    std::uint64_t result = 0;
+    if (!f128_to_integer(value, width, is_signed != 0, result))
         ryo_rt_abort();
-    return *result;
+    return result;
 }
 
 extern "C" std::uint64_t ryo_rt_format_f32(float value, char *output, std::uint64_t capacity)

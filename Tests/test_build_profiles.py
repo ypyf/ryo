@@ -83,10 +83,14 @@ with tempfile.TemporaryDirectory(prefix="ryo-build-profiles-") as temporary:
         manifest.write_text(
             'name = "profiles"\n[native.pie]\nlink_args = ["-pie", "-Wl,-z,text"]\n'
         )
-        for units in (1, 4):
+        for level, units in ((0, 1), (0, 4), (1, 1), (2, 1), (3, 1)):
             result = subprocess.run(
-                [ryo, "run", "--opt-level=0", f"--codegen-units={units}", "-o", output],
+                [ryo, "run", f"--opt-level={level}", f"--codegen-units={units}", "-o", output],
                 cwd=root, capture_output=True, text=True,
             )
             assert result.returncode == 0, result.stderr
             assert result.stdout == "linked", result.stdout
+            dynamic = subprocess.run(
+                ["readelf", "-d", output], capture_output=True, text=True, check=True
+            ).stdout
+            assert "libstdc++.so" not in dynamic and "libc++.so" not in dynamic, dynamic

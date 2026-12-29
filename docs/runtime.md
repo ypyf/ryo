@@ -256,6 +256,13 @@ target C runtime, operating-system libraries, and any target compiler support
 libraries required by the numeric implementation. Linking must not require
 libc++ or libstdc++.
 
+This requirement applies at every optimization level, including O0 with the
+standard library's default assertion settings. Runtime storage uses built-in
+arrays, and task synchronization uses compiler atomic intrinsics on POSIX and
+native SRW locks on Windows. Fallible binary128 integer conversion reports its
+result through a success flag and an output parameter. These operations must
+remain independent of standard-library assertion handlers.
+
 ## Build And Link
 
 ### Bundled macOS runtime

@@ -46,13 +46,17 @@ with tempfile.TemporaryDirectory(prefix="ryo-panic-trace-") as temporary:
             r"  at 0x[0-9a-f]{16} native_invoke \+ [0-9]+\n  at main\.ryo:4:15\n",
         ),
     )
-    for source, expected in cases:
-        (root / "main.ryo").write_text(source)
-        artifact = root / "output"
-        result = subprocess.run(
-            [ryo, "build", "-o", artifact], cwd=root, capture_output=True, text=True
-        )
-        assert result.returncode == 0, result.stderr
-        result = subprocess.run([artifact], capture_output=True, text=True)
-        assert result.returncode != 0, result
-        assert re.fullmatch(expected, result.stderr), result.stderr
+    for level in (0, 3):
+        for source, expected in cases:
+            (root / "main.ryo").write_text(source)
+            artifact = root / "output"
+            result = subprocess.run(
+                [ryo, "build", f"--opt-level={level}", "-o", artifact],
+                cwd=root, capture_output=True, text=True,
+            )
+            assert result.returncode == 0, result.stderr
+            result = subprocess.run([artifact], capture_output=True, text=True)
+            assert result.returncode != 0, result
+            # Native startup frames after the Ryo entry point vary by platform.
+            native_tail = r"(?:  at 0x[0-9a-f]{16}(?: [^\n]+ \+ [0-9]+)?\n)*"
+            assert re.fullmatch(expected + native_tail, result.stderr), result.stderr

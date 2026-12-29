@@ -1760,8 +1760,11 @@ CompileResult compile_driver(const CompileOptions &options)
         link_command.push_back(framework);
     }
     link_command.push_back(runtime->string());
-    if (c_target.isOSLinux())
+    if (c_target.isOSLinux()) {
         link_command.emplace_back("-ldl");
+        // LLVM can lower floating-point remainder to fmodf or fmod.
+        link_command.emplace_back("-lm");
+    }
     if (const auto diagnostic
         = run_clang(std::move(link_command), target_directory / "link.stderr", "linker");
         diagnostic.has_value()) {

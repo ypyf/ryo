@@ -53,5 +53,6 @@ target_include_directories(compiler
 )
 target_include_directories(compiler PRIVATE ${GMP_INCLUDE_DIR})
 target_include_directories(compiler SYSTEM PUBLIC ${LLVM_INCLUDE_DIRS})
-target_compile_definitions(compiler PUBLIC ${LLVM_DEFINITIONS})
+separate_arguments(RYO_LLVM_DEFINITIONS NATIVE_COMMAND "${LLVM_DEFINITIONS}")
+target_compile_definitions(compiler PUBLIC ${RYO_LLVM_DEFINITIONS})
 add_library(compiler::compiler ALIAS compiler)

@@ -186,3 +186,21 @@ TEST_CASE("binary128 arithmetic emits the chosen IEEE quiet NaN encoding")
     CHECK(std::bit_cast<std::uint32_t>(ryo_rt_f128_to_f32(quiet_nan)) == 0x7fc00000);
     CHECK(std::bit_cast<std::uint64_t>(ryo_rt_f128_to_f64(quiet_nan)) == 0x7ff8000000000000ULL);
 }
+
+TEST_CASE("binary128 integer conversion preserves boundaries and truncation")
+{
+    constexpr auto minimum = std::numeric_limits<std::int64_t>::min();
+    constexpr auto maximum = std::numeric_limits<std::int64_t>::max();
+    constexpr auto unsigned_maximum = std::numeric_limits<std::uint64_t>::max();
+    CHECK(ryo_rt_f128_to_integer(ryo_rt_f128_from_i64(0), 64, 1) == 0);
+    CHECK(ryo_rt_f128_to_integer(ryo_rt_f128_from_i64(minimum), 64, 1)
+        == static_cast<std::uint64_t>(minimum));
+    CHECK(ryo_rt_f128_to_integer(ryo_rt_f128_from_i64(maximum), 64, 1)
+        == static_cast<std::uint64_t>(maximum));
+    CHECK(
+        ryo_rt_f128_to_integer(ryo_rt_f128_from_u64(unsigned_maximum), 64, 0) == unsigned_maximum);
+    CHECK(ryo_rt_f128_to_integer(ryo_rt_f128_from_i64(-128), 8, 1) == 128);
+    CHECK(ryo_rt_f128_to_integer(ryo_rt_f128_from_u64(255), 8, 0) == 255);
+    CHECK(ryo_rt_f128_to_integer(ryo_rt_f128_from_f64(42.75), 8, 1) == 42);
+    CHECK(ryo_rt_f128_to_integer(ryo_rt_f128_from_f64(-42.75), 8, 1) == 214);
+}

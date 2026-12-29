@@ -30,6 +30,8 @@ For Linux targets the LLVM module and every target machine use
 position-independent code. This applies to standalone objects and to
 each parallel code generation unit so the system linker can build a PIE.
 The linker retains the toolchain's default executable policy.
+Linux executable links include `libdl` for native symbol lookup and `libm`
+for floating-point operations such as remainder.
 
 ## Parallel code generation
 
