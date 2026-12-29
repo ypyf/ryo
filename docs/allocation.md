@@ -18,7 +18,9 @@ allocation and release operations.
 power-of-two alignment. Passing `size == 0`, `alignment == 0`, or an alignment
 that is not a power of two is undefined behavior (UB). On success, it returns
 the base address of a live region containing at least `size` bytes and aligned
-to `alignment`.
+to `alignment`. Typed allocation through `mem.alloc[T]` supplies `alignof(T)`
+for a nonzero-sized `T`, which is the same as
+the allocation's alignment guarantee for the returned element pointers.
 
 `Alloc.free` requires the original base pointer of a live allocation returned
 by the same underlying allocator instance. The following calls are UB:
@@ -59,8 +61,9 @@ only `Alloc`. Heap exhaustion follows the [runtime contract](runtime.md#allocati
    storage. Its pointer may be null.
 3. Otherwise, if `sizeof(T) * count` exceeds `usize`, the function raises
    `Failure[AllocationError].raise(AllocationError.Overflow)` before invoking
-   the allocator. On success it calls `Alloc.alloc(size, alignof(T))` and
-   returns a slice of length `count` over the new region.
+   the allocator. On success it calls `Alloc.alloc(size, alignof(T))`,
+   uses `align_cast` to obtain a `*T` at the returned address and returns
+   a slice of length `count` over the new region.
 
 A caller can handle overflow at the allocation boundary and use the returned
 slice directly on success.

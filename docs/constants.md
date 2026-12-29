@@ -187,8 +187,8 @@ initialized from constants. User-defined
 equality or other ordinary function calls do not become compile-time operations
 automatically.
 
-The first implementation need not introduce arbitrary constant pointers,
-mutable slice backing, function values, or pointer arithmetic. Existing string
+Pointer offsets and `usize(pointer)` are runtime operations and cannot be
+used to construct compile-time address constants. Existing string
 constants may materialize read-only static byte storage inside an aggregate.
 Typed null pointers and slices can be a separate explicit extension; they are
 not required for the product and constant design.

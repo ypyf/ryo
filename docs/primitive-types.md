@@ -91,9 +91,13 @@ conversions preserve the mathematical value and require no runtime range check.
 
 Arithmetic (`+`, `-`, `*`, `/`, `%`), bitwise (`&`, `|`, `^`), and integer
 comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) operators select a common integer
-type for two typed operands. Both operands implicitly convert to that type
+type for two typed integer operands. Both operands implicitly convert to that type
 before the operation. Arithmetic and bitwise results have the common type;
 comparisons produce `bool` and use the common type's signedness.
+
+For a data pointer on the left of `+` or `-`, the integer offset retains
+its own type. Address arithmetic and the explicit `usize(pointer)` conversion
+follow [Pointers and Slices](pointers-and-slices.md#addresses-and-pointer-arithmetic).
 
 The common type is determined as follows after alias normalization:
 

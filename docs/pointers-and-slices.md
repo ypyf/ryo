@@ -1,5 +1,9 @@
 # Ryo Pointers and Slices
 
+Alignment declarations and `align_cast` are specified in
+[Ryo Alignment](alignment.md). This document applies those rules to pointer,
+slice, lifetime, and object-access operations.
+
 ## Pointers
 
 `*T` is a pointer to a value of type `T`. `&x` obtains a pointer to an
@@ -156,8 +160,9 @@ addressable. Ending an object lifetime does not implicitly free separately
 allocated storage; existing explicit resource management and `defer` apply.
 
 For a zero-sized `T`, `&T{}` still denotes a live logical `T` object and
-produces a non-null, suitably aligned pointer that may be accessed while the
-object is alive. Its lifetime follows the same expression-context rules. No object bytes need be stored or accessed. Distinct
+produces a non-null pointer carrying the object's actual alignment guarantee that
+may be accessed while the object is alive. Its lifetime follows the same
+expression-context rules. No object bytes need be stored or accessed. Distinct
 zero-sized temporaries need not have distinct addresses. This pointer is
 different from the non-object pointer produced by taking the address of a
 zero-sized slice element, which cannot be dereferenced.
@@ -173,17 +178,69 @@ accept `nil` merely because their underlying type is a pointer or slice.
 Without an expected pointer or slice type, `nil` has no inferable type and is
 a compile-time error; this includes `value := nil` and `nil == nil`.
 
-A null value is valid for either pointer form when its representation satisfies
-`alignof(T)`. Pointer values may be copied, passed, returned, and compared
-without accessing the pointee. Copying a pointer copies its address, not the
-pointed-to object, and does not extend that object's lifetime.
+A pointer to `T` carries the actual alignment guarantee of its address. Every
+non-null `*T` or `*const T` value used for object access must satisfy the
+pointer's `pointer_alignment`, including pointers produced by address-taking,
+allocation, slice construction, and pointer casts. The guarantee may be lower or
+higher than `alignof(T)` when it comes from an object or field with an explicit
+alignment. For zero-sized `T`, it is zero. A null value is
+valid for either pointer form without a pointee object. The pointer
+representation has its own storage layout, but that layout does not replace
+the pointee's alignment requirement. Pointer values may be copied, passed,
+returned, and compared without accessing the pointee. Copying a pointer copies
+its address, not the pointed-to object, and does not extend that object's
+lifetime.
 
 Equality between pointers compares addresses and ignores provenance when the
 pointee types match after alias normalization; operands may differ in their
 outermost `const` qualification and are compared after qualification weakening
 to `*const T` when they differ. Equal addresses do not make pointers interchangeable for
-object access. Pointer arithmetic and pointer subtraction are unsupported and
-are compile-time errors. Pointer-to-integer conversions are unsupported.
+object access.
+
+### Addresses and pointer arithmetic
+
+`usize(p)` explicitly reads the numeric address of a data pointer, including
+a read-only or incomplete pointer. A typed null pointer yields zero. This
+conversion never reads the pointee. The integer carries no provenance and
+cannot be converted back to a pointer. Other integer targets, implicit
+address conversions and conversions from function values are invalid.
+
+For `p: *T` or `p: *const T` and an integer `n`, the expressions `p + n`
+and `p - n` preserve the pointer type, access qualification and provenance.
+The pointee must be complete, so arithmetic on pointers to `void` or
+`unknown` is invalid. The offset retains its integer type and signedness.
+The address changes by the mathematical value of `n * sizeof(T)` bytes,
+added or subtracted respectively. This includes any tail padding. A
+zero-sized element has zero stride. Use a byte pointer for byte offsets.
+
+`p += n` and `p -= n` follow the ordinary single-evaluation compound
+assignment rules. For pointers `p` and `q`, the expressions `n + p`, `p + q`
+and `p - q` are compile-time errors.
+
+```ryo
+var values = [3]u32{10, 20, 30};
+p := &values[0];
+p += 3;                          // one past the last element
+last := *(p - 1);                // 30
+p -= 3;                          // back to the first element
+bytes := usize(p + 1) - usize(p); // sizeof(u32)
+```
+
+Both the starting position and the result must lie in the same live array
+or its one-past position. A standalone object counts as one element. For
+raw allocated storage, the corresponding range is the live allocation,
+including its end. A byte pointer derived from an interior address may move
+back to the start of that allocation. A cast does not enlarge the range.
+These limits apply at each step, even when no memory is accessed. They
+also apply to logical positions with zero stride.
+
+Arithmetic on a null or expired pointer, leaving the permitted range and
+overflowing the target address space are undefined behavior. A one-past
+pointer can be compared, converted to an address or moved back into range.
+Dereferencing it is undefined behavior. In-range arithmetic alone gives no
+proof of initialization, alignment, object type or writability.
+
+### Pointer casts and access
 
 `ptr_cast[P](pointer)` converts a pointer to the specified pointer type `P`,
 which may be `*T` or `*const T`. It permits changing the pointee type and
@@ -195,6 +252,17 @@ alignment or establish that a `T` object exists at the address. A later access
 through the converted pointer must satisfy the ordinary alignment, object
 validity, lifetime, initialization, and writability requirements; violating
 them is undefined behavior.
+
+`align_cast(pointer)` converts a data pointer to the surrounding expression's
+`*T` or `*const T` type while
+applying the alignment rule for `T`. It preserves the address, provenance, and
+outer `const` qualification. It never moves or reallocates the address, creates
+an object, or validates the pointee's type, lifetime, initialization, range, or
+writability. In the default mode, a non-null operand whose address fails
+`pointer_alignment(result)` violates a precondition and has undefined
+behavior. In `-check-unsafe` mode, the compiler must prove the alignment or
+insert a runtime check. Null operands and zero pointer alignment guarantee pass the
+alignment check, but later dereference still requires a valid live object.
 
 Reading through either pointer form requires a non-null, correctly aligned
 pointer associated with a live object of the required type, with the access
@@ -349,15 +417,15 @@ overflow. The pointer and the complete region must satisfy the pointer
 validity and lifetime rules.
 
 For a zero-sized element type `T`, no backing storage is required. The pointer
-argument is not dereferenced and may be null. If non-null, it must satisfy the
-alignment requirement of the corresponding pointer type (`*T` or `*const T`),
-but it need not point to valid storage and does not represent a `T` object.
+argument is not dereferenced and may be null. Its pointer alignment guarantee is
+zero, so a non-null value needs no nonzero address alignment. It need not point
+to valid storage and does not represent a `T` object.
 The resulting slice retains the specified logical length.
 
 When `length` is zero, no backing storage, live allocation, or associated
 objects are required, and `pointer` need not be dereferenceable. It must still
 be a valid pointer value of the corresponding pointer type (`*T` or
-`*const T`) and satisfy `alignof(T)` when non-null. It may be null when null
+`*const T`) and satisfy `the backing object's pointer alignment when non-null. It may be null when null
 is valid for that pointer type. Invalid pointer representations and non-null
 misaligned values are not made valid by zero length.
 
@@ -367,10 +435,10 @@ backing region is alive. Once that region's lifetime ends, any use of the
 dangling slice is undefined behavior, including copying or passing its
 descriptor, reading `.ptr` or `.len`, indexing it, or taking an element address.
 Retaining the slice descriptor does not extend the region's lifetime. For a
-zero-sized element type, no backing storage is required and only the non-null
-pointer alignment requirement applies. For zero length, the pointer-value
-validity and alignment requirements above apply, but no object or allocation
-association is required.
+zero-sized element type, no backing storage is required and its required
+pointer alignment is zero. For zero length, the pointer-value validity and
+alignment requirements above apply, but no object or allocation association is
+required.
 
 All other valid implicit conversions must preserve the value's pointer or
 slice category.
@@ -412,9 +480,8 @@ Taking the address of an in-bounds element is separate from accessing it. For
 a nonzero-sized element type, `&items[index]` produces a pointer to the
 corresponding initialized object: `*T` for `[]T`, and `*const T` for
 `[]const T`. For a zero-sized element type, it produces the corresponding
-pointer type, which may be null. If non-null, it satisfies the alignment
-requirement, but designates no object and must not be dereferenced or used as
-storage.
+pointer type, which may be null. Its zero pointer alignment guarantee is satisfied, but
+it designates no object and must not be dereferenced or used as storage.
 
 The pointer validity and aliasing rules apply to every nonzero-sized slice access.
 

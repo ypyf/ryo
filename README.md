@@ -180,6 +180,7 @@ The language is specified in focused documents:
 | Memory allocation | [Allocation](docs/allocation.md) |
 | Scope cleanup | [Defer](docs/defer.md) |
 | Pointers and slices | [Pointers and Slices](docs/pointers-and-slices.md) |
+| Alignment and `align_cast` | [Ryo Alignment](docs/alignment.md) |
 | Interfaces | [Interfaces](docs/interfaces.md) |
 | Enums and pattern matching | [Syntax](docs/syntax.md#52-variant-construction-and-destructuring) |
 | C libraries and callbacks | [C Interoperability](docs/c-interop.md) |

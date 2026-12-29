@@ -745,12 +745,13 @@ struct CompileTargetInfo {
     target_type.name = "Target";
     for (const auto name : { "os", "arch", "abi", "vendor", "endianness" })
         target_type.fields.push_back(
-            FieldDecl { false, name, generated_byte_slice_type(span), span });
+            FieldDecl { false, name, generated_byte_slice_type(span), nullptr, span });
     TypeExpr width;
     width.kind = TypeExpr::Kind::Named;
     width.name = "usize";
     width.span = span;
-    target_type.fields.push_back(FieldDecl { false, "pointer_width", std::move(width), span });
+    target_type.fields.push_back(
+        FieldDecl { false, "pointer_width", std::move(width), nullptr, span });
     source.declarations.push_back(TopDecl { std::move(target_type) });
 
     VarDecl target_value;
@@ -1182,7 +1183,7 @@ CompileResult compile_driver(const CompileOptions &options)
             TypeChecker checker(parsed_files, module_bindings, options.test_mode,
                 c_target.isOSWindows(),
                 c_target.isOSLinux() && c_target.getArch() == llvm::Triple::aarch64,
-                options.constant_limits);
+                options.constant_limits, compile_target.pointer_width);
             auto selection = checker.select_compile_conditions(conditions);
             bool progress = false;
             std::vector<PendingCompileIf> remaining;

@@ -1,22 +1,87 @@
+import "std/limits";
 import "std/mem";
 import "std/testing";
 import { Failure } from "std/effects";
 
-func check_arena() bool {
-    return {
-        arena := mem.Arena.new(32);
-        defer arena.drop();
-        first := arena.alloc[u64](2);
-        first[0] = 11;
-        first[1] = 31;
-        second := arena.alloc[u32](3);
-        second[0] = 7;
-        arena.reset();
-        reused := arena.alloc[u64](1);
-        reused[0] = first[0] + first[1];
-        testing.expect_eq(42, reused[0]);
-        true;
-    } |> mem.HeapAlloc{} catch Failure[mem.AllocationError].raise(_) => false;
+type Marker aligns(64) struct {}
+type Line aligns(64) struct { value: u8, }
+
+type CountingAllocator struct {
+    calls: usize,
+    live: usize,
 }
 
-test "Arena reuses chunks after reset" { testing.expect(check_arena()); }
+instance mem.Alloc for CountingAllocator {
+    func alloc(self: *Self, size: usize, alignment: usize) *u8 {
+        pointer := mem.Alloc.alloc(size, alignment) |> mem.HeapAlloc{};
+        self.calls += 1;
+        self.live += 1;
+        return pointer;
+    }
+
+    func free(self: *Self, pointer: *u8) {
+        mem.Alloc.free(pointer) |> mem.HeapAlloc{};
+        self.live -= 1;
+    }
+}
+
+test "ArenaAlloc reuses retained chunks and releases the whole chain" {
+    var provider = CountingAllocator{calls: 0, live: 0};
+    {
+        arena := mem.ArenaAlloc.new(4096);
+        defer arena.drop();
+        prefix := arena.alloc[u8](1);
+        prefix[0] = 11;
+        lines := arena.alloc[Line](2);
+        testing.expect_eq(0, usize(lines.ptr) % alignof(Line));
+        lines[0] = Line{value: 31};
+        testing.expect_eq(u8(42), prefix[0] + lines[0].value);
+        calls := provider.calls;
+
+        arena.reset();
+        reused := arena.alloc[Line](2);
+        reused[1] = Line{value: 42};
+        testing.expect_eq(u8(42), reused[1].value);
+        testing.expect_eq(calls, provider.calls);
+        byte := arena.alloc[u8](1);
+        padded := arena.alloc[Line](1);
+        testing.expect_eq(usize(byte.ptr) + alignof(Line), usize(padded.ptr));
+        testing.expect_eq(0, usize(padded.ptr) % alignof(Line));
+        testing.expect_eq(calls, provider.calls);
+
+        arena.reset();
+        larger := arena.alloc[Line](128);
+        larger[127] = Line{value: 13};
+        testing.expect_eq(u8(13), larger[127].value);
+    } |> &provider catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
+    testing.expect_eq(0, provider.live);
+}
+
+test "empty and zero-sized requests leave the backing allocator untouched" {
+    var provider = CountingAllocator{calls: 0, live: 0};
+    {
+        arena := mem.ArenaAlloc.new(4096);
+        defer arena.drop();
+        empty := arena.alloc[Line](0);
+        markers := arena.alloc[Marker](limits.max(usize));
+        testing.expect_eq(0, empty.len);
+        testing.expect_eq(limits.max(usize), markers.len);
+        items := mem.alloc[Marker](3);
+        testing.expect_eq(3, items.len);
+        mem.free(items);
+    } |> &provider catch Failure[mem.AllocationError].raise(_) => testing.expect(false);
+    testing.expect_eq(0, provider.calls);
+}
+
+test "ArenaAlloc rejects size overflow before asking for storage" {
+    var provider = CountingAllocator{calls: 0, live: 0};
+    {
+        arena := mem.ArenaAlloc.new(4096);
+        defer arena.drop();
+        _ := arena.alloc[Line](limits.max(usize) / sizeof(Line) + 1);
+        testing.expect(false);
+    } |> &provider catch Failure[mem.AllocationError].raise(err) => {
+        if err case mem.AllocationError.Overflow {} else { testing.expect(false); }
+    };
+    testing.expect_eq(0, provider.calls);
+}

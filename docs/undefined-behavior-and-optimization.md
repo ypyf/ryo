@@ -6,7 +6,8 @@ tasks, channels, or maps. Global storage and initialization are defined
 in [Global variables](semantic.md#global-variables), and fixed arrays in
 [Fixed-Size Arrays](fixed-arrays.md). Pointer and slice semantics
 are defined in [Pointers and Slices](pointers-and-slices.md); native symbol
-declarations are defined in [External Functions](external-functions.md).
+declarations are defined in [External Functions](external-functions.md), and
+alignment declarations and `align_cast` are defined in [Ryo Alignment](alignment.md).
 
 ## 1. Behavior Categories
 
@@ -34,6 +35,16 @@ local initialization, the compiler may prove a read safe statically or insert
 a runtime check when it cannot. A failed runtime check terminates execution
 with a runtime-fatal error. The option does not alter source-level pointer or
 initialization rules.
+
+`align_cast(pointer)` has an alignment precondition. Its target pointer type is
+inferred from the surrounding expression. In default mode, a
+non-null operand must satisfy `pointer_alignment(result)` or the execution
+has undefined behavior. In `-check-unsafe` mode, the compiler must statically
+prove that condition or insert a runtime check before the result is used for an
+access. The check covers the pointer address only. It does not establish an
+object, type compatibility, lifetime, initialization, range, or writability.
+Null operands and a zero pointer alignment guarantee pass this alignment check, while a
+later dereference remains subject to the ordinary pointer rules.
 
 Ryo source execution is sequential and has no concurrent execution primitive.
 An external implementation must respect the synchronous Ryo invocation and
@@ -131,6 +142,12 @@ The language has only the following undefined behavior. Any source operation not
 
 ### 3.1 Invalid Pointer Access
 
+Computing a pointer offset outside the live range through one past its end
+is undefined behavior even if the result is never dereferenced. The same
+applies to a null or expired base and to address overflow or underflow.
+Dereferencing a one-past, misaligned, out-of-range or expired pointer is
+undefined behavior. See [Addresses and pointer arithmetic](pointers-and-slices.md#addresses-and-pointer-arithmetic).
+
 Pointer access, slice construction, or range slicing that violates the validity, layout,
 alignment, initialization, provenance, region-size, or lifetime requirements
 in [Pointers and Slices](pointers-and-slices.md) is undefined behavior. An
@@ -141,6 +158,11 @@ range bounds are undefined behavior in the default mode. In `-check-unsafe`
 mode, the compiler must prove the range is valid or insert a runtime check
 whose failure invokes `panic()`. This includes using a slice after the
 lifetime of its backing region has ended.
+
+An `align_cast` whose non-null operand does not satisfy
+`pointer_alignment(result)` is included in this rule in default mode. The
+`-check-unsafe` check for `align_cast` verifies only that address condition and
+does not turn an invalid or absent object into a valid `T` object.
 
 ### 3.2 Corrupt Runtime Representation
 
@@ -201,12 +223,17 @@ reads are also subject to the object initialization requirements in
 - Floating-point exceptional results and failed float-to-integer conversions
   have the behavior specified in [Floating-Point Types](floating-point.md),
   not undefined behavior.
-- Pointer arithmetic and subtraction are compile-time errors under
-  [Pointers and Slices](pointers-and-slices.md).
+- Forming a one-past pointer from the same live array is valid.
+  Subtracting one pointer directly from another is a compile-time error.
 
 ## 5. `-check-unsafe` Boundary
 
 Default mode allows a pointer operation that the compiler cannot prove safe; execution still has the Section 3 requirements, and violating one is undefined behavior.
+
+For pointer offsets, `-check-unsafe` checks the base for null and the full
+scaled address calculation for overflow or underflow. A failed check invokes
+`panic()`. Raw pointers carry no length. These checks alone cannot establish
+allocation bounds or the lifetime of an arbitrary address.
 
 For each pointer dereference, `-check-unsafe` attempts to prove that the
 target remains live and that type, layout, alignment, initialization, and
@@ -296,6 +323,10 @@ The compiler must not turn allocation failure into continued execution, turn run
 The compiler generates Typed HIR, Ryo MIR, and then LLVM IR. LLVM attributes such as non-null, dereferenceable, exclusive-alias, read-only, and no-side-effect are emitted only when justified by source-level proofs. Pointer parameters do not automatically receive these attributes.
 
 LLVM verification runs before and after optimization. Generated and optimized IR retains allocation-failure paths and the control-flow behavior of explicit releases. Physical enum encoding is an implementation detail; emitted LLVM IR is not a source-level Ryo ABI promise.
+LLVM IR must never encode a source-level pointer alignment requirement of zero
+as an LLVM `align 0` attribute. Zero-sized Ryo types use zero required pointer
+alignment, while LLVM alignment metadata is emitted only when a positive
+target-supported alignment is justified by the source layout.
 
 ## 10. Acceptance Requirements
 

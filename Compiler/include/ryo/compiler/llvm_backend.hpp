@@ -1,5 +1,6 @@
 #pragma once
 
+#include <llvm/ADT/SmallVector.h>
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DIBuilder.h>
@@ -33,6 +34,7 @@
 
 #include <ryo/compiler/driver.hpp>
 #include <ryo/compiler/ir.hpp>
+#include <ryo/compiler/storage_layout.hpp>
 
 namespace ryo::compiler {
 
@@ -121,6 +123,10 @@ private:
     void declare_c_export(const MirFunction &function);
 
     const HIRType *semantic_type(TypeId id) const;
+
+    std::optional<TypeId> pointer_pointee_for_alignment(TypeId id) const;
+    std::uint64_t location_alignment(const MirSlot &slot);
+    const std::optional<StorageLayout> &language_layout(TypeId id);
 
     const TypeLayoutFacts *layout_input(TypeId id) const;
 
@@ -276,13 +282,7 @@ private:
     bool single_object_ = true;
     std::string target_cpu_;
     std::string target_features_;
-    struct CodegenUnit {
-        // Each worker owns its context. Destroy the module before its context.
-        std::unique_ptr<LLVMContext> context;
-        std::unique_ptr<TargetMachine> target;
-        std::unique_ptr<Module> module;
-    };
-    std::vector<CodegenUnit> optimized_codegen_units_;
+    std::vector<SmallVector<char, 0>> object_buffers_;
     std::unique_ptr<Module> optimized_module_;
 
     LlvmBackendResult result_;
@@ -292,6 +292,8 @@ private:
     std::unordered_map<TypeId, Type *> value_types_;
 
     std::unordered_map<TypeId, Type *> storage_types_;
+    std::unordered_map<TypeId, std::optional<StorageLayout>> storage_layouts_;
+    std::unordered_map<TypeId, std::vector<unsigned>> storage_field_indices_;
     std::unordered_map<DeclarationId, llvm::GlobalVariable *> globals_;
 
     std::unordered_map<TypeId, EnumLayout> enum_layouts_;
@@ -307,7 +309,12 @@ private:
 
     std::unordered_map<std::uint64_t, Function *> print_functions_;
 
+    std::unordered_map<Constant *, GlobalVariable *> byte_literals_;
     std::unordered_map<std::string, Constant *> source_metadata_;
+    GlobalVariable *source_table_ = nullptr;
+    GlobalVariable *source_text_ = nullptr;
+    std::string source_bytes_;
+    std::vector<Constant *> source_entries_;
     std::unordered_map<Function *, AllocaInst *> source_trace_frames_;
     Value *caller_metadata_ = nullptr;
 

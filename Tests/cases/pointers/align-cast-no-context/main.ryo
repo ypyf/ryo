@@ -1,0 +1,8 @@
+func main() {
+    var raw: *u8 = nil;
+    align_cast(raw);
+}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "`align_cast` requires a pointer target type from its context"

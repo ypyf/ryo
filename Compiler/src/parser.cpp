@@ -424,6 +424,7 @@ private:
         }
         bool is_private = consume("private");
         const auto visibility_start = is_private ? tokens_[position_ - 1] : current();
+        ExprPtr alignment;
         const bool export_decl = consume("export");
         if (export_decl) {
             if (!at(TokenKind::String) || current().decoded_string != "C") {
@@ -450,7 +451,11 @@ private:
             }
         }
         if (at("var") || at("let") || at("const")) {
-            auto declaration = parse_binding(is_private, true);
+            if (alignment && at("const")) {
+                report("`aligns` cannot apply to an untyped compile-time constant");
+                return false;
+            }
+            auto declaration = parse_binding(is_private, true, std::move(alignment));
             if (!declaration)
                 return false;
             source.declarations.push_back(TopDecl { std::move(*declaration) });
@@ -477,7 +482,7 @@ private:
                 source.declarations.push_back(TopDecl { std::move(*effect) });
                 return true;
             }
-            auto type = parse_type_decl(is_private);
+            auto type = parse_type_decl(is_private, std::move(alignment));
             if (!type.has_value())
                 return false;
             source.declarations.push_back(TopDecl { std::move(*type) });
@@ -694,7 +699,7 @@ private:
         return effect;
     }
 
-    std::optional<TypeDecl> parse_type_decl(bool is_private)
+    std::optional<TypeDecl> parse_type_decl(bool is_private, ExprPtr alignment = nullptr)
     {
         const auto start = current();
         expect("type");
@@ -704,6 +709,7 @@ private:
         }
         TypeDecl declaration;
         declaration.is_private = is_private;
+        declaration.alignment = std::move(alignment);
         declaration.name = std::move(*name);
 
         // A slice or fixed array can start the underlying type directly.
@@ -733,6 +739,13 @@ private:
             if (!expect("]")) {
                 return std::nullopt;
             }
+        }
+        if (consume("aligns")) {
+            if (!expect("("))
+                return std::nullopt;
+            declaration.alignment = parse_expression();
+            if (!declaration.alignment || !expect(")"))
+                return std::nullopt;
         }
 
         std::optional<ConstraintExpr> enum_underlying;
@@ -800,6 +813,13 @@ private:
                     return std::nullopt;
                 }
                 field.type = std::move(*type);
+                if (consume("aligns")) {
+                    if (!expect("("))
+                        return std::nullopt;
+                    field.alignment = parse_expression();
+                    if (!field.alignment || !expect(")"))
+                        return std::nullopt;
+                }
                 if (!consume(",") && !at("}")) {
                     report("expected `,` or `}`");
                     return std::nullopt;
@@ -821,6 +841,10 @@ private:
             }
             while (!at("}") && !at_end()) {
                 const auto variant_start = current();
+                if (at("aligns")) {
+                    report("`aligns` cannot apply to an enum variant");
+                    return std::nullopt;
+                }
                 VariantDecl variant;
                 auto variant_name = take_name(true);
                 if (!variant_name.has_value()) {
@@ -1473,7 +1497,8 @@ private:
         return statements;
     }
 
-    std::optional<VarDecl> parse_binding(bool is_private = false, bool module_scope = false)
+    std::optional<VarDecl> parse_binding(
+        bool is_private = false, bool module_scope = false, ExprPtr alignment = nullptr)
     {
         const auto start = current();
         const auto kind = consume("const") ? VarDecl::Kind::Const
@@ -1491,6 +1516,7 @@ private:
         VarDecl declaration;
         declaration.kind = kind;
         declaration.is_private = is_private;
+        declaration.alignment = std::move(alignment);
         declaration.name = std::move(*name);
         if (consume("(")) {
             if (!module_scope || kind != VarDecl::Kind::Const) {
@@ -1534,6 +1560,13 @@ private:
             if (!type)
                 return std::nullopt;
             declaration.declared_type = std::move(*type);
+            if (consume("aligns")) {
+                if (!expect("("))
+                    return std::nullopt;
+                declaration.alignment = parse_expression();
+                if (!declaration.alignment || !expect(")"))
+                    return std::nullopt;
+            }
         }
         if (consume("=")) {
             if (!declaration.generic_parameters.empty() && at("{")) {
@@ -1688,8 +1721,9 @@ private:
             statement->span = span_from(start);
             return statement;
         }
+        ExprPtr alignment;
         if (at("var") || at("let") || at("const")) {
-            auto declaration = parse_binding();
+            auto declaration = parse_binding(false, false, std::move(alignment));
             if (!declaration)
                 return std::nullopt;
             auto statement = std::make_shared<Stmt>();

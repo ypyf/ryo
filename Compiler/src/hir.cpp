@@ -121,51 +121,67 @@ std::vector<std::string> HIRTypeTable::validate() const
     return errors;
 }
 
-TypeId HIRTypeTable::intern(HIRType type)
+TypeId HIRTypeTable::intern(const HIRType &type)
 {
-    // Remapping between tables can reverse the local IDs of an unordered pair.
-    if (type.kind == HIRType::Kind::Common && type.arguments.size() == 2
-        && type.arguments[0].is_type() && type.arguments[1].is_type()
-        && type.arguments[0].type_id() > type.arguments[1].type_id())
-        std::swap(type.arguments[0], type.arguments[1]);
-    std::ranges::sort(type.function_effects);
-    const auto effects = std::ranges::unique(type.function_effects);
-    type.function_effects.erase(effects.begin(), effects.end());
     if (type.kind == HIRType::Kind::Inference) {
-        type.id = static_cast<TypeId>(records.size());
-        records.push_back(std::move(type));
-        return records.back().id;
+        const auto id = static_cast<TypeId>(records.size());
+        records.push_back(type);
+        records.back().id = id;
+        return id;
+    }
+    // Copies may have been edited or imported from another table. Reuse an
+    // ID only after checking its local constructor, including child IDs.
+    if (type.id < records.size()) {
+        const auto &known = records[type.id];
+        if (&known == &type
+            || (compatible_shape(type, known) && !type.array_length
+                && std::ranges::equal(type.arguments, known.arguments,
+                    [](const GenericArgument &a, const GenericArgument &b) {
+                        return a.is_type() && b.is_type() && a.type_id() == b.type_id();
+                    })))
+            return type.id;
     }
     std::vector<std::variant<TypeId, std::string>> arguments;
+    arguments.reserve(type.arguments.size());
     for (const auto &argument : type.arguments) {
         if (argument.is_type())
             arguments.emplace_back(argument.type_id());
         else
             arguments.emplace_back(argument.encode().identity());
     }
+    // Remapping between tables can reverse the local IDs of an unordered pair.
+    const bool swap_arguments = type.kind == HIRType::Kind::Common && type.arguments.size() == 2
+        && type.arguments[0].is_type() && type.arguments[1].is_type()
+        && type.arguments[0].type_id() > type.arguments[1].type_id();
+    if (swap_arguments)
+        std::swap(arguments[0], arguments[1]);
+    auto effects = type.function_effects;
+    std::ranges::sort(effects);
+    effects.erase(std::ranges::unique(effects).begin(), effects.end());
     NodeKey key { type.kind, type.symbol, type.effect_declaration, type.parameter, type.effect_kind,
         type.symbol || type.effect_declaration || type.parameter ? std::string { } : type.name,
         std::move(arguments),
         type.array_length ? std::optional { type.array_length->identity() } : std::nullopt,
-        type.read_only, type.c_variadic, type.function_effects };
+        type.read_only, type.c_variadic, effects };
     if (const auto found = nodes_.find(key); found != nodes_.end())
         return found->second;
     const auto id = static_cast<TypeId>(records.size());
-    HIRType record;
+    auto &record = records.emplace_back();
     record.kind = type.kind;
     record.c_variadic = type.c_variadic;
-    record.function_effects = std::move(type.function_effects);
+    record.function_effects = std::move(effects);
     record.read_only = type.read_only;
-    record.name = std::move(type.name);
-    record.arguments = std::move(type.arguments);
+    record.name = type.name;
+    record.arguments = type.arguments;
+    if (swap_arguments)
+        std::swap(record.arguments[0], record.arguments[1]);
     record.span = type.span;
     record.symbol = type.symbol;
     record.effect_declaration = type.effect_declaration;
     record.effect_kind = type.effect_kind;
     record.parameter = type.parameter;
-    record.array_length = std::move(type.array_length);
+    record.array_length = type.array_length;
     record.id = id;
-    records.push_back(std::move(record));
     nodes_.emplace(std::move(key), id);
     if (records[id].kind == HIRType::Kind::Named && records[id].symbol
         && !records[id].arguments.empty()) {
@@ -246,7 +262,7 @@ TypeId HIRTypeTable::pointer_type(TypeId element, bool read_only)
     type.kind = HIRType::Kind::Pointer;
     type.arguments.emplace_back(element);
     type.read_only = read_only;
-    return intern(std::move(type));
+    return intern(type);
 }
 
 TypeId HIRTypeTable::slice_type(TypeId element, bool read_only)
@@ -255,7 +271,7 @@ TypeId HIRTypeTable::slice_type(TypeId element, bool read_only)
     type.kind = HIRType::Kind::Slice;
     type.arguments.emplace_back(element);
     type.read_only = read_only;
-    return intern(std::move(type));
+    return intern(type);
 }
 
 bool HIRTypeTable::is_byte_slice(TypeId id) const
@@ -281,11 +297,11 @@ TypeComputationResult TypeNormalizer::common(TypeId left, TypeId right)
     return TypeAnalysis(types_).inspect(common_node(left, right)).computation;
 }
 
-TypeId TypeNormalizer::rebuild(HIRType type)
+TypeId TypeNormalizer::rebuild(const HIRType &type)
 {
     if (type.kind == HIRType::Kind::Common)
         return common_node(type.arguments.at(0).type_id(), type.arguments.at(1).type_id());
-    return types_.intern(std::move(type));
+    return types_.intern(type);
 }
 
 TypeId TypeNormalizer::common_node(TypeId left, TypeId right)
@@ -324,7 +340,7 @@ TypeId TypeNormalizer::common_node(TypeId left, TypeId right)
     HIRType type;
     type.kind = HIRType::Kind::Common;
     type.arguments = { GenericArgument { left }, GenericArgument { right } };
-    return types_.intern(std::move(type));
+    return types_.intern(type);
 }
 
 namespace {
@@ -471,6 +487,13 @@ TypeId TypeImport::apply(TypeId source)
     if (target_.records[id].definition_complete || record.kind == HIRType::Kind::Common)
         return id;
     record.id = id;
+    if (record.declared_alignment_expression)
+        record.declared_alignment_expression = std::make_shared<const ConstantExpression>(
+            constant(*record.declared_alignment_expression));
+    for (auto &field : record.fields)
+        if (field.declared_alignment_expression)
+            field.declared_alignment_expression = std::make_shared<const ConstantExpression>(
+                constant(*field.declared_alignment_expression));
     const auto parameter = [&](GenericParameter &value) {
         if (value.constant_type)
             value.constant_type = apply(*value.constant_type);
@@ -522,22 +545,28 @@ TypeId TypeSubstitution::apply(TypeId source)
 {
     if (const auto found = results_.find(source); found != results_.end())
         return found->second;
-    auto type = types_.records.at(source);
-    if (type.kind == HIRType::Kind::Inference)
+    const auto &original = types_.records.at(source);
+    if (original.kind == HIRType::Kind::Inference)
         return source;
-    if (type.parameter != 0) {
-        if (std::ranges::find(replaced_parameters_, type.parameter) != replaced_parameters_.end()) {
+    if (original.parameter != 0) {
+        if (std::ranges::find(replaced_parameters_, original.parameter)
+            != replaced_parameters_.end()) {
             types_.complete_instance(replacement_type_);
             results_.emplace(source, replacement_type_);
             return replacement_type_;
         }
-        if (const auto found = bindings_.types.find(type.parameter);
+        if (const auto found = bindings_.types.find(original.parameter);
             found != bindings_.types.end()) {
             types_.complete_instance(found->second);
             results_.emplace(source, found->second);
             return found->second;
         }
     }
+    // Leaf constructors cannot contain substitutions. Nominal fields and
+    // their alignment expressions are specialized by complete_instance.
+    if (original.arguments.empty() && original.function_effects.empty() && !original.array_length)
+        return source;
+    auto type = original;
     for (auto &effect : type.function_effects)
         effect = apply(effect);
     for (auto &argument : type.arguments)
@@ -545,7 +574,7 @@ TypeId TypeSubstitution::apply(TypeId source)
                                       : GenericArgument::decode(constant(argument.encode()));
     if (type.array_length)
         type.array_length = constant(*type.array_length);
-    const auto result = TypeNormalizer(types_).rebuild(std::move(type));
+    const auto result = TypeNormalizer(types_).rebuild(type);
     types_.complete_instance(result);
     results_.emplace(source, result);
     return result;
@@ -682,6 +711,13 @@ void HIRTypeTable::complete_instance(TypeId id)
             parameter.constant_type = substitution.apply(*parameter.constant_type);
     for (auto &field : instance.fields)
         field.type = substitution.apply(field.type);
+    if (instance.declared_alignment_expression)
+        instance.declared_alignment_expression = std::make_shared<const ConstantExpression>(
+            substitution.constant(*instance.declared_alignment_expression));
+    for (auto &field : instance.fields)
+        if (field.declared_alignment_expression)
+            field.declared_alignment_expression = std::make_shared<const ConstantExpression>(
+                substitution.constant(*field.declared_alignment_expression));
     for (auto &variant : instance.variants)
         if (variant.payload.has_value())
             variant.payload = substitution.apply(*variant.payload);
@@ -703,6 +739,42 @@ void HIRTypeTable::complete_instance(TypeId id)
         instance.underlying = substitution.apply(*instance.underlying);
     if (instance.enum_underlying.has_value())
         instance.enum_underlying = substitution.apply(*instance.enum_underlying);
+    const auto materialize_alignment
+        = [](const std::shared_ptr<const ConstantExpression> &expression)
+        -> std::optional<std::uint64_t> {
+        if (!expression)
+            return std::nullopt;
+        const auto integer = concrete_integer(*expression);
+        if (!integer || integer->is_negative() || integer->is_zero())
+            return std::nullopt;
+        const auto value = integer->to_uint64();
+        return value && (*value & (*value - 1)) == 0 ? value : std::nullopt;
+    };
+    const auto report_invalid_alignment = [&](SourceSpan span) {
+        const auto duplicate
+            = std::ranges::find_if(constant_diagnostics, [&](const DiagnosticRecord &diagnostic) {
+                  return diagnostic.span.file_index == span.file_index
+                      && diagnostic.span.begin_offset == span.begin_offset
+                      && diagnostic.span.end_offset == span.end_offset
+                      && diagnostic.message
+                      == "alignment must be a positive power-of-two compile-time constant";
+              });
+        if (duplicate == constant_diagnostics.end())
+            constant_diagnostics.emplace_back(DiagnosticPhase::Semantic, span,
+                "alignment must be a positive power-of-two compile-time constant");
+    };
+    if (!instance.declared_alignment && instance.declared_alignment_expression) {
+        instance.declared_alignment = materialize_alignment(instance.declared_alignment_expression);
+        if (!instance.declared_alignment)
+            report_invalid_alignment(instance.span);
+    }
+    for (auto &field : instance.fields) {
+        if (!field.declared_alignment && field.declared_alignment_expression) {
+            field.declared_alignment = materialize_alignment(field.declared_alignment_expression);
+            if (!field.declared_alignment)
+                report_invalid_alignment(field.span);
+        }
+    }
     records[id] = std::move(instance);
     state.revision = definition_revision_;
     state.completing = false;

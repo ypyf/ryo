@@ -1,0 +1,7 @@
+func advance(p: *i32) *i32 { return 1 + p; }
+
+test {}
+
+// RUN: test --emit=llvm-ir
+// EXIT: 1
+// STDERR-CONTAINS: "operands have no common type"

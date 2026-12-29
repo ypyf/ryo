@@ -170,7 +170,7 @@ HIRType TypeChecker::constant_type(const ConstantExpression &constant)
             builtin_type(types_.at(SymbolKey { core_module, "u8" }).declaration, "u8")));
         type.array_length = ConstantExpression::integer_value(
             BigInt(static_cast<std::int64_t>(constant.bytes.size())));
-        return type_table_.records[type_table_.intern(std::move(type))];
+        return type_table_.records[type_table_.intern(type)];
     }
     if (constant.category() == ConstantExpression::Category::Floating) {
         const auto name = "f" + std::to_string(constant.float_type.value_or(64));

@@ -15,6 +15,8 @@ width types; there is no predeclared `int` or `string` type.
 
 `[]T` and `[]const T` are core non-owning slice types. Their representation
 and access rules are defined in [Pointers and Slices](pointers-and-slices.md).
+Type layout queries and alignment rules are defined in
+[Ryo Alignment](alignment.md).
 
 `__c_char`, `__c_long` and `__c_ulong` are toolchain-internal target-selected
 aliases used to implement `std/ffi`. Source bindings should use the public
@@ -31,9 +33,10 @@ failure behavior are defined by [Print](print.md).
 argument is a type expression, and each returns `usize`. Results are determined
 by the selected compilation target's type layout.
 
-`ptr_cast[*T](pointer)` is the predeclared pointer conversion described in
-[Pointers and Slices](pointers-and-slices.md). Like the other core operations,
-it is recognized by its resolved declaration identity. `panic()` is the
+`ptr_cast[*T](pointer)` and `align_cast(pointer)` are predeclared pointer
+conversions described in [Pointers and Slices](pointers-and-slices.md) and
+[Ryo Alignment](alignment.md). Like the other core operations, each is
+recognized by its resolved declaration identity. `panic()` is the
 predeclared terminating operation defined in
 [Panic and Diagnostics](panic-and-diagnostics.md).
 

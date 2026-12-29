@@ -18,7 +18,7 @@ struct Implements {
     }
 };
 struct UnaryTypeConstraint {
-    enum class Kind { Numeric, Floating, Integer, Pointer, NilCompatible } kind;
+    enum class Kind { Numeric, Floating, Integer, Pointer, Complete, NilCompatible } kind;
     TypeId subject;
     UnaryTypeConstraint(Kind kind, TypeId subject)
         : kind(kind)

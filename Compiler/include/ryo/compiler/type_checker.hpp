@@ -40,7 +40,7 @@ class TypeChecker {
 public:
     explicit TypeChecker(const std::vector<SourceFile> &files, ModuleBindings imports = { },
         bool test_mode = false, bool c_long_32 = false, bool c_char_unsigned = false,
-        ConstantEvaluationLimits constant_limits = { });
+        ConstantEvaluationLimits constant_limits = { }, unsigned pointer_width = 64);
     [[nodiscard]] TypeCheckResult check(bool check_unsafe = false);
     // Module loading requests semantic decisions before loading selected imports.
     [[nodiscard]] CompileConditionResult select_compile_conditions(
@@ -426,6 +426,10 @@ private:
     std::size_t constant_work_ = 0;
     std::size_t constant_memory_ = 0;
     ConstantEvaluationLimits constant_limits_;
+    unsigned pointer_width_ = 64;
+    std::unordered_map<const TypeDecl *, std::optional<std::uint64_t>> declaration_alignments_;
+    std::unordered_map<const FieldDecl *, std::optional<std::uint64_t>> field_alignments_;
+    std::unordered_map<const VarDecl *, std::optional<std::uint64_t>> object_alignments_;
     std::vector<std::pair<std::string, SourceSpan>> constant_trace_;
     bool charge_constant_work(std::size_t amount, SourceSpan span);
     bool charge_constant_value(const ConstantExpression &value, SourceSpan span);
@@ -462,6 +466,8 @@ private:
     std::optional<ConstantExpression> resolve_constant_syntax(const Expr &expression,
         std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters,
         bool type_query = true);
+    std::optional<std::uint64_t> alignment_value(const ExprPtr &expression, std::size_t file,
+        const std::unordered_map<std::string, SymbolId> &parameters, SourceSpan span);
     std::optional<ConstantExpression> resolve_constant_projection_syntax(const Expr &expression,
         std::size_t file, const std::unordered_map<std::string, SymbolId> &parameters);
     std::optional<ConstantExpression> resolve_constant_operator_syntax(const Expr &expression,
@@ -645,6 +651,7 @@ private:
     [[nodiscard]] HIRType bind_self(const HIRType &type, const HIRType &owner) const;
     void normalize_type_identity(HIRType &type) const;
     [[nodiscard]] HIRType resolve_alias(const HIRType &type) const;
+    [[nodiscard]] TypeId resolved_type_id(const HIRType &type) const;
     [[nodiscard]] bool same_type(const HIRType &left, const HIRType &right) const;
     [[nodiscard]] bool equivalent_type(const HIRType &left, const HIRType &right) const;
     [[nodiscard]] bool contains_current_type_parameter(const HIRType &type) const;

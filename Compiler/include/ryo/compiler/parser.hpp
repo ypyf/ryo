@@ -228,6 +228,7 @@ struct SwitchCase {
 struct VarDecl {
     enum class Kind { Var, Let, Const } kind = Kind::Var;
     bool is_private = false;
+    ExprPtr alignment = nullptr;
     std::string name;
     std::optional<ConstraintExpr> declared_type;
     ExprPtr expression;
@@ -271,6 +272,7 @@ struct FieldDecl {
     bool is_private = false;
     std::string name;
     TypeExpr type;
+    ExprPtr alignment = nullptr;
     SourceSpan span;
 };
 
@@ -314,6 +316,7 @@ struct TypeDecl {
     } kind = Kind::Struct;
     bool is_private = false;
     bool c_layout = false;
+    ExprPtr alignment = nullptr;
     std::string name;
     std::vector<std::string> parameters = { };
     std::vector<std::optional<ConstraintExpr>> parameter_constraints = { };

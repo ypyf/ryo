@@ -112,7 +112,8 @@ record layout or calling conventions are unsupported unless the corresponding
 Ryo ABI profile explicitly accounts for them. This includes unsigned-char
 overrides and structure packing. C integer rank is not retained
 as a separate type identity. C enum values should be exposed through an integer
-shim when their underlying representation is not known.
+shim when their underlying representation is not known. An ordinary optimized
+Ryo enum is never implicitly treated as a C enum.
 
 ## Records, pointers and strings
 
@@ -123,7 +124,10 @@ extern "C" func ColorToInt(color: Color) ffi.c_int;
 extern "C" func release(image: *Image);
 ```
 
-An `extern "C" struct` uses declaration-order fields and one target ABI layout.
+An `extern "C" struct` may use the `aligns` declaration modifier on the
+record and on supported fields. The requested record and field alignments must
+be valid for the selected target C ABI. An `extern "C" struct` uses
+declaration-order fields and one target ABI layout.
 Its `sizeof`, `alignof`, field offsets, field accesses and by-value ABI
 classification all come from the same target data layout. Field offsets are not
 computed by the ordinary Ryo record-layout algorithm. The backend lowers field
@@ -138,7 +142,12 @@ packed := ColorToInt(red);
 
 Compile-time layout queries and runtime layout queries use the same selected
 C-compatible profile; the backend's target `DataLayout` is the authority when
-lowering concrete field access and native calls.
+lowering concrete field access and native calls. LLVM's ability to represent an
+alignment does not by itself establish C ABI compatibility. The selected ABI
+profile must define the alignment, padding, `sizeof`, field offsets, by-value
+passing, `byval`, and `sret` behavior together. Packed records, bit-fields, and
+other C implementation extensions remain unsupported unless that profile
+explicitly defines them.
 
 C records must be nonempty and nongeneric. Fields may be supported scalar
 values, data/function pointers, other C records, or nonempty fixed arrays of
@@ -160,6 +169,15 @@ type Matrix extern "C" struct {
 
 `Matrix.values[i]` therefore uses the same stride as `float[16]` in the selected
 C target. Nested arrays and C records follow the same recursive rule.
+
+An explicit C ABI enum declaration, when enabled by the selected target profile,
+is payloadless and uses the profile's declared integer representation and
+discriminant rules. Its `sizeof`, `alignof`, value range, and native argument
+classification come from that profile. A Ryo integer-backed enum such as
+`type Direction(u8) enum { North = 0, South = 1 }` has a stable Ryo
+representation, but it does not become a C enum implicitly. If no explicit C
+ABI enum form is available for a target, expose the value through the target's
+integer shim.
 
 `type Image unknown;` declares a type with no public layout. Its pointers may
 cross the boundary; construction, by-value use, dereference, `sizeof` and

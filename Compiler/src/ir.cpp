@@ -312,9 +312,7 @@ private:
 
     [[nodiscard]] const HIRDeclaration *declaration(DeclarationId id) const
     {
-        const auto found = std::find_if(program_.declarations.begin(), program_.declarations.end(),
-            [&](const auto &candidate) { return candidate.id == id; });
-        return found == program_.declarations.end() ? nullptr : &*found;
+        return id < program_.declarations.size() ? &program_.declarations[id] : nullptr;
     }
 
     SlotId make_slot(LocationRootKind root_kind, DeclarationId root, TypeId type,
@@ -333,6 +331,8 @@ private:
             .span = active_span_ });
         if (root_kind == LocationRootKind::Local || root_kind == LocationRootKind::Parameter
             || root_kind == LocationRootKind::Global) {
+            if (const auto *source = declaration(root))
+                mir_.slots.back().declared_alignment = source->declared_alignment;
             const auto lifetime = program_.lifetimes.declarations.find(root);
             if (lifetime != program_.lifetimes.declarations.end())
                 mir_.slots.back().lifetime = lifetime->second;
@@ -964,6 +964,7 @@ private:
                 return std::nullopt;
             operands.push_back(value->id);
         } else if ((expression.kind == HIRExpressionKind::Convert
+                       || expression.kind == HIRExpressionKind::AlignCast
                        || expression.kind == HIRExpressionKind::ArrayToSlice
                        || expression.kind == HIRExpressionKind::SliceConstruct
                        || expression.kind == HIRExpressionKind::Unary)
@@ -1032,6 +1033,9 @@ private:
             break;
         case HIRExpressionKind::Convert:
             opcode = MirOpcode::Convert;
+            break;
+        case HIRExpressionKind::AlignCast:
+            opcode = MirOpcode::AlignCast;
             break;
         case HIRExpressionKind::ArrayToSlice:
             opcode = MirOpcode::ArrayToSlice;
@@ -1712,7 +1716,6 @@ private:
     const std::unordered_map<const FuncDecl *, ConstraintSet> &constraints_;
     std::unordered_map<SymbolId, const EffectDecl *> effect_declarations_by_name_;
     HIRProgram program_;
-    DeclarationId next_declaration_ = 0;
     std::unordered_map<const FuncDecl *, DeclarationId> function_declarations_;
     std::unordered_map<const VarDecl *, DeclarationId> global_declarations_;
     std::unordered_map<const FuncDecl *, FunctionId> function_ids_;
@@ -1730,9 +1733,7 @@ private:
 
     [[nodiscard]] const HIRDeclaration *find_declaration(DeclarationId id) const
     {
-        const auto found = std::find_if(program_.declarations.begin(), program_.declarations.end(),
-            [id](const HIRDeclaration &declaration) { return declaration.id == id; });
-        return found == program_.declarations.end() ? nullptr : &*found;
+        return id < program_.declarations.size() ? &program_.declarations[id] : nullptr;
     }
 
     std::optional<HIRLocationPath> location_for(NodeId id)
@@ -1845,12 +1846,12 @@ private:
 
     DeclarationId add_declaration(HIRDeclarationKind kind, std::string name, TypeId type,
         std::optional<DeclarationId> parent = std::nullopt, SourceSpan span = { },
-        bool read_only = false)
+        bool read_only = false, std::optional<std::uint64_t> declared_alignment = std::nullopt)
     {
-        const auto id = next_declaration_++;
+        const auto id = static_cast<DeclarationId>(program_.declarations.size());
         span.file_index = current_file_;
-        program_.declarations.push_back(
-            { id, kind, std::move(name), current_file_, parent, type, span, read_only });
+        program_.declarations.push_back({ id, kind, std::move(name), current_file_, parent, type,
+            span, read_only, declared_alignment });
         return id;
     }
 
@@ -1935,7 +1936,10 @@ private:
                             : facts_->constant_binding_types.at(global));
                     global_declarations_.emplace(global,
                         add_declaration(HIRDeclarationKind::Global, binding.name, type,
-                            std::nullopt, binding.span, global->kind != VarDecl::Kind::Var));
+                            std::nullopt, binding.span, global->kind != VarDecl::Kind::Var,
+                            facts_->object_alignments.contains(global)
+                                ? facts_->object_alignments.at(global)
+                                : std::nullopt));
                 } else if (const auto *type = std::get_if<TypeDecl>(&top.value)) {
                     HIRType declared_type;
                     declared_type.kind = HIRType::Kind::Named;
@@ -1956,6 +1960,13 @@ private:
                     definition.layout.reset();
                     definition.declaration_kind = type->kind;
                     definition.c_layout = type->c_layout;
+                    definition.declared_alignment = facts_->declaration_alignments.contains(type)
+                        ? facts_->declaration_alignments.at(type)
+                        : std::nullopt;
+                    definition.declared_alignment_expression
+                        = facts_->declaration_alignment_expressions.contains(type)
+                        ? facts_->declaration_alignment_expressions.at(type)
+                        : nullptr;
                     definition.span = type->span;
                     definition.span.file_index = current_file_;
                     if (definition.underlying)
@@ -1968,10 +1979,20 @@ private:
                         auto field_span = field.span;
                         field_span.file_index = current_file_;
                         const auto field_id = add_declaration(HIRDeclarationKind::Field, field.name,
-                            field_type, declaration, field_span);
+                            field_type, declaration, field_span, false,
+                            facts_->field_alignments.contains(&field)
+                                ? facts_->field_alignments.at(&field)
+                                : std::nullopt);
                         field_declarations_.emplace(&field, field_id);
                         definition.fields.push_back(
-                            { field_id, field.name, field_type, field.is_private, field_span });
+                            { field_id, field.name, field_type, field.is_private,
+                                facts_->field_alignments.contains(&field)
+                                    ? facts_->field_alignments.at(&field)
+                                    : std::nullopt,
+                                facts_->field_alignment_expressions.contains(&field)
+                                    ? facts_->field_alignment_expressions.at(&field)
+                                    : nullptr,
+                                field_span });
                     }
                     for (const auto &variant : type->variants) {
                         auto variant_span = variant.span;
@@ -2445,7 +2466,10 @@ private:
                     : program_.expressions[*typed.expression].type;
                 const auto declaration = add_declaration(HIRDeclarationKind::Local, variable->name,
                     type, current_function_declaration_, source->span,
-                    variable->kind != VarDecl::Kind::Var);
+                    variable->kind != VarDecl::Kind::Var,
+                    facts_->object_alignments.contains(variable)
+                        ? facts_->object_alignments.at(variable)
+                        : std::nullopt);
                 scopes_.back().insert_or_assign(variable->name, declaration);
                 typed.binding = HIRParameter { declaration, variable->name, type,
                     { current_file_, source->span.begin_offset, source->span.end_offset } };
@@ -2810,7 +2834,7 @@ private:
         HIRExpression typed;
         HIRType unit;
         unit.kind = HIRType::Kind::Tuple;
-        typed.type = program_.types.intern(std::move(unit));
+        typed.type = program_.types.intern(unit);
         program_.types.records[typed.type].span = source.span;
         typed.id = static_cast<NodeId>(program_.expressions.size());
         typed.span = source.span;
@@ -2916,8 +2940,7 @@ private:
                 if (parameter.kind == GenericParameter::Kind::Type) {
                     HIRType type;
                     type.parameter = parameter.symbol;
-                    typed.resolved_call->arguments.emplace_back(
-                        program_.types.intern(std::move(type)));
+                    typed.resolved_call->arguments.emplace_back(program_.types.intern(type));
                 } else
                     typed.resolved_call->arguments.emplace_back(
                         ConstantExpression::parameter_value(parameter.symbol));
@@ -3472,6 +3495,10 @@ private:
                 typed.kind = HIRExpressionKind::Convert;
                 if (children.size() > 1)
                     typed.operand = children[1];
+            } else if (callee.kind == Expr::Kind::Name && callee.value == "align_cast") {
+                typed.kind = HIRExpressionKind::AlignCast;
+                if (children.size() > 1)
+                    typed.operand = children[1];
             }
             if (callee_resolution.intrinsic) {
                 const auto intrinsic = *callee_resolution.intrinsic;
@@ -3862,8 +3889,7 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
         return id < program.types.records.size() && !type_analysis.inspect(id).inference;
     };
     const auto declaration_exists = [&](DeclarationId id) {
-        return std::any_of(program.declarations.begin(), program.declarations.end(),
-            [id](const HIRDeclaration &item) { return item.id == id; });
+        return id < program.declarations.size() && program.declarations[id].id == id;
     };
     const auto function_exists = [&](FunctionId id) {
         return std::any_of(program.functions.begin(), program.functions.end(),
@@ -3887,12 +3913,11 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
                 fail("HIR expression has an invalid object lifetime");
     for (const auto &[expression, declaration] : lifetimes.global_temporaries) {
         const auto owner = lifetimes.temporaries.find(expression);
-        const auto backing
-            = std::ranges::find(program.declarations, declaration, &HIRDeclaration::id);
         if (owner == lifetimes.temporaries.end() || owner->second != 0
-            || backing == program.declarations.end() || backing->kind != HIRDeclarationKind::Global
+            || !declaration_exists(declaration)
+            || program.declarations[declaration].kind != HIRDeclarationKind::Global
             || expression >= program.expressions.size()
-            || backing->type != program.expressions[expression].type)
+            || program.declarations[declaration].type != program.expressions[expression].type)
             fail("HIR global-bound temporary has an invalid backing declaration");
     }
     for (const auto &instance : program.instances.entries) {
@@ -3931,7 +3956,10 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
             }
         }
     }
-    for (const auto &declaration : program.declarations) {
+    for (std::size_t index = 0; index < program.declarations.size(); ++index) {
+        const auto &declaration = program.declarations[index];
+        if (declaration.id != index)
+            fail("HIR declaration identifiers must be dense and ordered");
         if (!type_exists(declaration.type))
             fail("HIR declaration has an invalid type");
         if (declaration.parent.has_value() && !declaration_exists(*declaration.parent)) {
@@ -4096,13 +4124,10 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
                     + ", expr=" + std::to_string(expression.type) + ")");
             }
             if (path.root.kind == HIRLocationRoot::Kind::Global) {
-                const auto declaration = path.root.declaration
-                    ? std::ranges::find(
-                          program.declarations, *path.root.declaration, &HIRDeclaration::id)
-                    : program.declarations.end();
-                if (declaration == program.declarations.end()
-                    || declaration->kind != HIRDeclarationKind::Global
-                    || declaration->type != path.root_type)
+                const auto id = path.root.declaration;
+                if (!id || !declaration_exists(*id)
+                    || program.declarations[*id].kind != HIRDeclarationKind::Global
+                    || program.declarations[*id].type != path.root_type)
                     fail("HIR global location has an invalid declaration or type");
             }
             if (path.root.kind == HIRLocationRoot::Kind::Temporary
@@ -4451,9 +4476,9 @@ MirProgram MirBuilder::lower(const VerifiedHIR &verified)
     result.test_mode = program.test_mode;
     result.declarations.reserve(program.declarations.size());
     for (const auto &source : program.declarations) {
-        result.declarations.push_back(
-            { source.id, static_cast<MirDeclarationKind>(source.kind), source.name,
-                source.file_index, source.parent, source.type, source.span, source.read_only });
+        result.declarations.push_back({ source.id, static_cast<MirDeclarationKind>(source.kind),
+            source.name, source.file_index, source.parent, source.type, source.span,
+            source.read_only, source.declared_alignment });
     }
     for (const auto &function : program.functions) {
         auto lowered = FunctionLowerer(program, function, result).lower();
@@ -5027,7 +5052,8 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
 {
     auto types = program.types;
     MirVerificationResult result;
-    std::unordered_set<FunctionId> function_ids;
+    std::unordered_map<FunctionId, const MirFunction *> functions;
+    functions.reserve(program.functions.size());
     const auto diagnose
         = [&](FunctionId function, BlockId block, SourceSpan span, std::string message) {
               result.diagnostics.emplace_back(function, block, span, std::move(message));
@@ -5037,6 +5063,10 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
             [id](const MirBlock &block) { return block.id == id; });
         return found == function.blocks.end() ? nullptr : &*found;
     };
+    for (std::size_t index = 0; index < program.declarations.size(); ++index)
+        if (program.declarations[index].id != index)
+            diagnose(0, 0, program.declarations[index].span,
+                "MIR declaration identifiers must be dense and ordered");
     for (auto &error : program.types.validate())
         diagnose(0, 0, { }, std::move(error));
     if (!result.diagnostics.empty())
@@ -5134,11 +5164,10 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
             if ((slot.root_kind == LocationRootKind::Indirect) != slot.pointer_value.has_value())
                 diagnose(function.id, 0, slot.span, "MIR indirect root requires a pointer value");
             if (slot.root_kind == LocationRootKind::Global) {
-                const auto declaration = std::ranges::find(
-                    program.declarations, slot.root_declaration, &MirDeclaration::id);
-                if (declaration == program.declarations.end()
-                    || declaration->kind != MirDeclarationKind::Global
-                    || (slot.projections.empty() && declaration->type != slot.type))
+                const auto id = slot.root_declaration;
+                if (id >= program.declarations.size()
+                    || program.declarations[id].kind != MirDeclarationKind::Global
+                    || (slot.projections.empty() && program.declarations[id].type != slot.type))
                     diagnose(function.id, 0, slot.span,
                         "MIR global root has an invalid declaration or type");
             }
@@ -5389,20 +5418,25 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
     if (!result.valid())
         return result;
     for (const auto &function : program.functions) {
-        if (!function_ids.insert(function.id).second) {
+        if (!functions.emplace(function.id, &function).second) {
             diagnose(function.id, 0, { }, "duplicate MIR function identifier");
         }
     }
+    const auto lookup_function = [&](FunctionId id) -> const MirFunction * {
+        const auto found = functions.find(id);
+        return found != functions.end() ? found->second : nullptr;
+    };
     for (const auto &function : program.functions) {
         if (function.external_symbol.has_value())
             continue;
-        std::unordered_set<BlockId> block_ids;
         std::unordered_set<EdgeId> edge_ids;
         std::unordered_set<NodeId> instruction_ids;
-        std::unordered_set<SlotId> slot_ids;
-        std::unordered_set<ValueId> value_ids;
-        std::unordered_map<ValueId, TypeId> value_types;
-        std::unordered_map<ValueId, std::pair<BlockId, std::size_t>> value_definitions;
+        struct ValueDefinition {
+            TypeId type;
+            BlockId block;
+            std::size_t index;
+        };
+        std::unordered_map<ValueId, ValueDefinition> value_definitions;
         std::unordered_map<BlockId, std::size_t> block_indices;
         std::unordered_map<BlockId, std::vector<BlockId>> predecessors;
         std::unordered_map<NodeId, TypeId> handle_scopes;
@@ -5410,22 +5444,12 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
         std::unordered_map<NodeId, std::vector<std::pair<BlockId, TypeId>>> handle_ends;
 
         for (std::size_t index = 0; index < function.blocks.size(); ++index) {
-            block_indices.emplace(function.blocks[index].id, index);
+            const auto &block = function.blocks[index];
+            if (!block_indices.emplace(block.id, index).second)
+                diagnose(function.id, block.id, block.span, "duplicate MIR block identifier");
         }
         if (!block_indices.contains(0))
             diagnose(function.id, 0, { }, "MIR function has no entry block");
-        for (std::size_t index = 0; index < function.slots.size(); ++index) {
-            const auto &slot = function.slots[index];
-            if (!slot_ids.insert(slot.id).second) {
-                diagnose(function.id, 0, slot.span, "duplicate MIR slot identifier");
-            }
-            if (slot.id != index)
-                diagnose(
-                    function.id, 0, slot.span, "MIR slot identifiers must be dense and ordered");
-            if (slot.type >= program.types.records.size()) {
-                diagnose(function.id, 0, slot.span, "MIR slot has an unknown type");
-            }
-        }
         for (const auto &block : function.blocks)
             for (const auto &instruction : block.instructions) {
                 if (instruction.opcode == MirOpcode::HandleBegin) {
@@ -5495,16 +5519,11 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                 if (parameter.type >= program.types.records.size()) {
                     diagnose(function.id, block.id, { }, "MIR block parameter has an unknown type");
                 }
-                if (!value_ids.insert(parameter.value).second) {
+                if (!value_definitions
+                        .try_emplace(parameter.value, parameter.type, block.id,
+                            std::numeric_limits<std::size_t>::max())
+                        .second)
                     diagnose(function.id, block.id, { }, "duplicate MIR value definition");
-                } else {
-                    value_definitions.emplace(parameter.value,
-                        std::pair { block.id, std::numeric_limits<std::size_t>::max() });
-                    value_types.emplace(parameter.value, parameter.type);
-                }
-            }
-            if (!block_ids.insert(block.id).second) {
-                diagnose(function.id, block.id, { }, "duplicate MIR block identifier");
             }
             if (!block.terminator.has_value()) {
                 diagnose(function.id, block.id, { }, "MIR block has no terminator");
@@ -5528,14 +5547,13 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                         "MIR instruction has an unknown type");
                 }
                 for (const auto slot : instruction.slots) {
-                    if (!slot_ids.contains(slot) || slot >= function.slots.size()) {
+                    if (slot >= function.slots.size()) {
                         diagnose(function.id, block.id, instruction.span,
                             "MIR instruction refers to an unknown Slot");
                     }
                 }
                 if (instruction.destination.has_value()
-                    && (!slot_ids.contains(*instruction.destination)
-                        || *instruction.destination >= function.slots.size())) {
+                    && *instruction.destination >= function.slots.size()) {
                     diagnose(function.id, block.id, instruction.span,
                         "MIR instruction destination is an unknown Slot");
                 }
@@ -5581,23 +5599,20 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                             diagnose(function.id, block.id, instruction.span,
                                 "MIR handle has an invalid effect binding");
                         for (const auto &operation : binding.operations)
-                            if (!function_ids.contains(operation.function)
+                            if (!functions.contains(operation.function)
                                 || operation.entry >= instruction.operands.size()
                                 || operation.dereference_receiver)
                                 diagnose(function.id, block.id, instruction.span,
                                     "MIR handle has an invalid handler operation");
                     }
                 }
-                if (instruction.result.has_value()) {
-                    if (!value_ids.insert(*instruction.result).second) {
-                        diagnose(function.id, block.id, instruction.span,
-                            "duplicate MIR value definition");
-                    } else {
-                        value_definitions.emplace(
-                            *instruction.result, std::pair { block.id, instruction_index });
-                        value_types.emplace(*instruction.result, instruction.type);
-                    }
-                }
+                if (instruction.result
+                    && !value_definitions
+                        .try_emplace(
+                            *instruction.result, instruction.type, block.id, instruction_index)
+                        .second)
+                    diagnose(
+                        function.id, block.id, instruction.span, "duplicate MIR value definition");
             }
         }
 
@@ -5607,11 +5622,13 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
             return function.slots[id].type;
         };
         const auto value_type = [&](ValueId id) -> std::optional<TypeId> {
-            const auto found = value_types.find(id);
-            return found == value_types.end() ? std::nullopt
-                                              : std::optional<TypeId> { found->second };
+            const auto found = value_definitions.find(id);
+            return found == value_definitions.end() ? std::nullopt
+                                                    : std::optional<TypeId> { found->second.type };
         };
         const auto root_slot = [&](const MirSlot &slot) -> const MirSlot * {
+            if (slot.projections.empty())
+                return &slot;
             const auto found = std::find_if(
                 function.slots.begin(), function.slots.end(), [&](const MirSlot &candidate) {
                     return candidate.root_kind == slot.root_kind
@@ -5787,10 +5804,8 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
             } else if (root->root_kind == LocationRootKind::Local
                 || root->root_kind == LocationRootKind::Global
                 || root->root_kind == LocationRootKind::Parameter) {
-                const auto declaration = std::ranges::find(
-                    program.declarations, root->root_declaration, &MirDeclaration::id);
-                if (declaration != program.declarations.end())
-                    read_only = declaration->read_only;
+                if (root->root_declaration < program.declarations.size())
+                    read_only = program.declarations[root->root_declaration].read_only;
             }
             auto current_type = root->type;
             bool valid = true;
@@ -5975,6 +5990,35 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                         && !has_open_type(*destination_type) && !has_open_type(instruction.type)) {
                         diagnose(function.id, block.id, instruction.span,
                             "MIR write destination type does not match instruction type");
+                    }
+                }
+                if (instruction.opcode == MirOpcode::Convert && instruction.operands.size() == 1) {
+                    const auto source = value_type(instruction.operands.front());
+                    const auto target = types.integer_type(instruction.type);
+                    if (source && target && (!target->pointer_sized || target->is_signed)
+                        && types.records[types.resolve_alias(*source)].kind
+                            == HIRType::Kind::Pointer)
+                        diagnose(function.id, block.id, instruction.span,
+                            "MIR pointer address conversion requires a usize result");
+                }
+                if (instruction.opcode == MirOpcode::Binary && instruction.operands.size() == 2
+                    && (instruction.scalar_operator == ScalarOperator::Add
+                        || instruction.scalar_operator == ScalarOperator::Subtract)) {
+                    const auto left = value_type(instruction.operands[0]);
+                    if (left
+                        && types.records[types.resolve_alias(*left)].kind
+                            == HIRType::Kind::Pointer) {
+                        validate_value_type(function.id, block.id, instruction.span,
+                            instruction.operands[0], instruction.type, "pointer offset base");
+                        const auto count = value_type(instruction.operands[1]);
+                        if (count && !has_open_type(*count) && !is_integer(*count))
+                            diagnose(function.id, block.id, instruction.span,
+                                "MIR pointer offset requires an integer count");
+                        const auto &pointer = types.records[types.resolve_alias(*left)];
+                        if (pointer.arguments.size() != 1
+                            || types.incomplete(pointer.arguments.front().type_id()))
+                            diagnose(function.id, block.id, instruction.span,
+                                "MIR pointer offset requires a complete pointee");
                     }
                 }
                 if (instruction.opcode == MirOpcode::ArrayToSlice) {
@@ -6165,12 +6209,10 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                     }
                 }
                 if (instruction.opcode == MirOpcode::FunctionAddress) {
-                    const auto callee = std::find_if(program.functions.begin(),
-                        program.functions.end(), [&](const MirFunction &candidate) {
-                            return instruction.callee && candidate.id == *instruction.callee;
-                        });
+                    const auto *callee
+                        = instruction.callee ? lookup_function(*instruction.callee) : nullptr;
                     const auto &signature = types.records[types.resolve_alias(instruction.type)];
-                    if (callee == program.functions.end()
+                    if (callee == nullptr
                         || (!callee->closure && !callee->external_c_abi && !callee->export_symbol)
                         || (signature.kind != HIRType::Kind::CFunction
                             && signature.kind != HIRType::Kind::Function)
@@ -6226,11 +6268,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                     }
                 }
                 if (instruction.opcode == MirOpcode::Call && instruction.callee.has_value()) {
-                    const auto callee = std::find_if(program.functions.begin(),
-                        program.functions.end(), [&](const MirFunction &candidate) {
-                            return candidate.id == *instruction.callee;
-                        });
-                    if (callee != program.functions.end()) {
+                    if (const auto *callee = lookup_function(*instruction.callee)) {
                         if (instruction.generic_arguments.size()
                             != callee->generic_parameters.size())
                             diagnose(function.id, block.id, instruction.span,
@@ -6289,7 +6327,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                 diagnose(
                     function.id, block.id, terminator.span, "MIR Unwind requires cleanup state");
             for (const auto operand : terminator.operands) {
-                if (!value_ids.contains(operand)) {
+                if (!value_definitions.contains(operand)) {
                     diagnose(function.id, block.id, terminator.span,
                         "MIR terminator uses an undefined value");
                 }
@@ -6305,9 +6343,8 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                 if (terminator.operands.size() != 1) {
                     diagnose(function.id, block.id, terminator.span,
                         "conditional MIR branch must have one condition operand");
-                } else if (const auto found = value_types.find(terminator.operands.front());
-                    found != value_types.end() && !is_boolean(found->second)
-                    && !has_open_type(found->second)) {
+                } else if (const auto type = value_type(terminator.operands.front());
+                    type && !is_boolean(*type) && !has_open_type(*type)) {
                     diagnose(function.id, block.id, terminator.span,
                         "conditional MIR branch condition has an invalid type");
                 }
@@ -6354,20 +6391,20 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                 if (!edge_ids.insert(edge.id).second) {
                     diagnose(function.id, block.id, edge.span, "duplicate MIR edge identifier");
                 }
-                if (!block_ids.contains(edge.target)) {
+                if (const auto found = block_indices.find(edge.target);
+                    found == block_indices.end()) {
                     diagnose(function.id, block.id, edge.span, "MIR edge targets an unknown block");
                 } else {
                     predecessors[edge.target].push_back(block.id);
-                    const auto *target = block_by_id(function, edge.target);
-                    if (target != nullptr && edge.arguments.size() != target->parameters.size()) {
+                    const auto *target = &function.blocks[found->second];
+                    if (edge.arguments.size() != target->parameters.size()) {
                         diagnose(function.id, block.id, edge.span,
                             "MIR edge argument count does not match block parameters");
-                    } else if (target != nullptr) {
+                    } else {
                         for (std::size_t argument = 0; argument < edge.arguments.size();
                             ++argument) {
-                            const auto found = value_types.find(edge.arguments[argument]);
-                            if (found != value_types.end()
-                                && found->second != target->parameters[argument].type) {
+                            const auto type = value_type(edge.arguments[argument]);
+                            if (type && *type != target->parameters[argument].type) {
                                 diagnose(function.id, block.id, edge.span,
                                     "MIR edge argument type does not match its block parameter");
                             }
@@ -6510,24 +6547,21 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                 continue;
             auto state = initialized_in[index];
             for (const auto &instruction : block.instructions) {
-                const auto require_initialized = [&](SlotId id) {
-                    const auto &slot = function.slots[id];
-                    const auto *root = root_slot(slot);
-                    if (root == nullptr || !contains(owned_roots, root->id))
-                        return;
-                    const bool needs_initialization = root->root_kind == LocationRootKind::Temporary
-                        && instruction.opcode == MirOpcode::AddressOf;
-                    if (needs_initialization && !contains(state, root->id))
-                        diagnose(function.id, block.id, instruction.span,
-                            "MIR reads storage before definite initialization");
-                };
-                for (const auto slot : instruction.slots)
-                    require_initialized(slot);
-                if (instruction.destination.has_value()) {
-                    require_initialized(*instruction.destination);
-                    if (contains(owned_roots, *instruction.destination))
-                        insert(state, *instruction.destination);
+                if (instruction.opcode == MirOpcode::AddressOf) {
+                    const auto require_initialized = [&](SlotId id) {
+                        const auto *root = root_slot(function.slots[id]);
+                        if (root && root->root_kind == LocationRootKind::Temporary
+                            && !contains(state, root->id))
+                            diagnose(function.id, block.id, instruction.span,
+                                "MIR reads storage before definite initialization");
+                    };
+                    for (const auto slot : instruction.slots)
+                        require_initialized(slot);
+                    if (instruction.destination)
+                        require_initialized(*instruction.destination);
                 }
+                if (instruction.destination && contains(owned_roots, *instruction.destination))
+                    insert(state, *instruction.destination);
             }
         }
         const auto check_use = [&](ValueId value, BlockId use_block, std::size_t use_index,
@@ -6537,8 +6571,8 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                 diagnose(function.id, use_block, span, "MIR instruction uses an undefined value");
                 return;
             }
-            const auto def_block = definition->second.first;
-            const auto def_index = definition->second.second;
+            const auto def_block = definition->second.block;
+            const auto def_index = definition->second.index;
             if (def_block == use_block) {
                 if (def_index != std::numeric_limits<std::size_t>::max() && def_index >= use_index)
                     diagnose(
@@ -6602,10 +6636,9 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                             diagnose(function.id, block.id, instruction.span,
                                 "MIR interface call has an invalid owner or result");
                         for (std::size_t p = 0; p < requirement.parameter_types.size(); ++p) {
-                            const auto actual = value_types.find(instruction.operands[p]);
-                            if (!valid_type(requirement.parameter_types[p])
-                                || actual == value_types.end()
-                                || !equivalent_under_constraints(actual->second,
+                            const auto actual = value_type(instruction.operands[p]);
+                            if (!valid_type(requirement.parameter_types[p]) || !actual
+                                || !equivalent_under_constraints(*actual,
                                     requirement.parameter_types[p], equivalent_under_constraints))
                                 diagnose(function.id, block.id, instruction.span,
                                     "MIR interface call operand type does not match its "
@@ -6621,16 +6654,12 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                     && !instruction.interface_call)
                     diagnose(
                         function.id, block.id, instruction.span, "MIR call has no resolved target");
-                if (instruction.callee.has_value() && !function_ids.contains(*instruction.callee)) {
+                if (instruction.callee.has_value() && !functions.contains(*instruction.callee)) {
                     diagnose(function.id, block.id, instruction.span,
                         "MIR call refers to an unknown function");
                 }
                 if (instruction.opcode == MirOpcode::Call && instruction.callee.has_value()) {
-                    const auto callee = std::find_if(program.functions.begin(),
-                        program.functions.end(), [&](const MirFunction &candidate) {
-                            return candidate.id == *instruction.callee;
-                        });
-                    if (callee != program.functions.end()
+                    if (const auto *callee = lookup_function(*instruction.callee); callee
                         && (instruction.operands.size() < callee->parameter_slots.size()
                             || (!callee->c_variadic
                                 && instruction.operands.size()
@@ -6670,6 +6699,8 @@ MirVerificationResult verify_mir_analysis(
     const auto diagnose = [&](FunctionId function, std::string message, SourceSpan span = { }) {
         result.diagnostics.emplace_back(function, std::nullopt, span, std::move(message));
     };
+    // All functions in this pass share one immutable concrete type graph.
+    std::vector<bool> visited(concrete ? program.types.records.size() : 0);
     for (const auto &function : program.functions) {
         std::unordered_set<BlockId> block_ids;
         std::unordered_map<EdgeId, std::pair<BlockId, BlockId>> edges;
@@ -6787,10 +6818,10 @@ MirVerificationResult verify_mir_analysis(
                 diagnose(function.id, "MIR pointer fact has no valid value or proven target");
         }
         if (concrete) {
-            std::unordered_set<TypeId> visited;
             const auto validate = [&](TypeId id, const auto &self) -> void {
-                if (id >= program.types.records.size() || !visited.insert(id).second)
+                if (id >= visited.size() || visited[id])
                     return;
+                visited[id] = true;
                 const auto &type = program.types.records[id];
                 if (type.parameter || type.kind == HIRType::Kind::Inference
                     || type.kind == HIRType::Kind::Common

@@ -1,0 +1,8 @@
+func advance[T](p: *T) *T { return p + 1; }
+func invalid(p: *void) *void { return advance(p); }
+
+test {}
+
+// RUN: test --emit=llvm-ir
+// EXIT: 1
+// STDERR-CONTAINS: "complete pointee type"

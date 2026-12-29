@@ -1,0 +1,7 @@
+func pointer(address: usize) *i32 { return (*i32)(address); }
+
+test {}
+
+// RUN: test --emit=llvm-ir
+// EXIT: 1
+// STDERR-CONTAINS: "incompatible explicit conversion"

@@ -1,0 +1,8 @@
+func main() {
+    var raw: *const u8 = nil;
+    var converted: *u64 = align_cast(raw);
+}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "`align_cast` cannot remove pointer const qualification"

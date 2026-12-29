@@ -1,0 +1,8 @@
+type Handle unknown;
+func invalid(p: *Handle) *Handle { return p - 1; }
+
+test {}
+
+// RUN: test --emit=llvm-ir
+// EXIT: 1
+// STDERR-CONTAINS: "complete pointee type"

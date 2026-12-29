@@ -14,9 +14,14 @@ TypeId TypeSolution::resolve(TypeId id) const
     if (const auto found = bindings_.find(id); found != bindings_.end()) {
         result = resolve(found->second);
     } else {
-        auto type = types_->records[types_->resolve_alias(id)];
-        if (type.kind == HIRType::Kind::Inference)
+        const auto canonical = types_->resolve_alias(id);
+        const auto &original = types_->records[canonical];
+        if (original.kind == HIRType::Kind::Inference)
             return id;
+        if (original.arguments.empty() && original.function_effects.empty()
+            && !original.array_length)
+            return canonical;
+        auto type = original;
         for (auto &effect : type.function_effects)
             effect = resolve(effect);
         for (auto &argument : type.arguments)
@@ -24,7 +29,7 @@ TypeId TypeSolution::resolve(TypeId id) const
                                           : GenericArgument { resolve(argument.constant()) };
         if (type.array_length)
             type.array_length = resolve(*type.array_length);
-        result = TypeNormalizer(*types_).rebuild(std::move(type));
+        result = TypeNormalizer(*types_).rebuild(type);
     }
     resolved_.emplace(id, result);
     return result;
@@ -72,7 +77,7 @@ TypeId TypeSolver::variable()
 {
     HIRType type;
     type.kind = HIRType::Kind::Inference;
-    return types_.intern(std::move(type));
+    return types_.intern(type);
 }
 
 void TypeSolver::equate(TypeId left, TypeId right, std::size_t origin)
@@ -82,7 +87,12 @@ void TypeSolver::equate(TypeId left, TypeId right, std::size_t origin)
 
 void TypeSolver::coerce(TypeId source, TypeId target, std::size_t origin)
 {
-    equations_.push_back({ source, target, origin, true });
+    equations_.push_back({ source, target, origin, Equation::Kind::Coerce });
+}
+
+void TypeSolver::additive(TypeId result, TypeId left, TypeId right, std::size_t origin)
+{
+    equations_.push_back({ left, right, origin, Equation::Kind::Additive, result });
 }
 
 void TypeSolver::require_type(const ConstraintPayload &payload, std::size_t origin)
@@ -143,15 +153,16 @@ TypeSolution TypeSolver::unify() const
             id = solution.resolve(id);
             if (id == variable)
                 return true;
-            if (!visited.insert(id).second)
+            const auto &type = types_.records[id];
+            if ((type.arguments.empty() && type.function_effects.empty())
+                || !visited.insert(id).second)
                 return false;
-            if (std::ranges::any_of(types_.records[id].function_effects,
-                    [&](TypeId effect) { return self(effect, self); }))
+            if (std::ranges::any_of(
+                    type.function_effects, [&](TypeId effect) { return self(effect, self); }))
                 return true;
-            return std::ranges::any_of(
-                types_.records[id].arguments, [&](const GenericArgument &arg) {
-                    return arg.is_type() && self(arg.type_id(), self);
-                });
+            return std::ranges::any_of(type.arguments, [&](const GenericArgument &arg) {
+                return arg.is_type() && self(arg.type_id(), self);
+            });
         };
         return visit(term, visit);
     };
@@ -219,12 +230,12 @@ TypeSolution TypeSolver::unify() const
               }
           };
     for (const auto &equation : equations_)
-        if (!equation.coercion)
+        if (equation.kind == Equation::Kind::Equal)
             unify(equation.left, equation.right, equation.origin, unify);
 
     // Product shape supplies component contexts before initializer conversions.
     for (const auto &equation : equations_) {
-        if (!equation.coercion)
+        if (equation.kind != Equation::Kind::Coerce)
             continue;
         const auto left = solution.resolve(equation.left);
         const auto right = solution.resolve(equation.right);
@@ -241,7 +252,7 @@ TypeSolution TypeSolver::unify() const
     }
     std::vector<Equation> inference;
     for (const auto &equation : equations_) {
-        if (!equation.coercion || conversion_sources.contains(equation.left))
+        if (equation.kind != Equation::Kind::Coerce || conversion_sources.contains(equation.left))
             continue;
         const auto source = solution.resolve(equation.left);
         const auto target = solution.resolve(equation.right);
@@ -253,16 +264,37 @@ TypeSolution TypeSolver::unify() const
     }
     for (const auto &equation : inference)
         unify(equation.left, equation.right, equation.origin, unify);
-    // Establish signature contexts before selecting a constant's conversion or default.
+
+    // Keep additions and argument conversions in dependency order. A generic
+    // call may consume a pointer offset and supply the base of the next one.
+    // Contextual constants still wait for signature evidence.
     std::vector<const Equation *> conversions;
     for (const auto &equation : equations_)
-        if (equation.coercion && !conversion_sources.contains(equation.left))
+        if (equation.kind == Equation::Kind::Additive
+            || (equation.kind == Equation::Kind::Coerce
+                && !conversion_sources.contains(equation.left)))
             conversions.push_back(&equation);
     for (const auto &equation : equations_)
-        if (equation.coercion && conversion_sources.contains(equation.left))
+        if (equation.kind == Equation::Kind::Coerce && conversion_sources.contains(equation.left))
             conversions.push_back(&equation);
+    std::vector<std::pair<TypeId, TypeId>> numeric_contexts;
     for (const auto *conversion : conversions) {
         const auto &equation = *conversion;
+        if (equation.kind == Equation::Kind::Additive) {
+            const auto left = solution.resolve(equation.left);
+            const bool offset = kind(left) == HIRType::Kind::Pointer;
+            const auto selected = offset
+                ? left
+                : type_term(TypeNormalizer(types_).common(left, solution.resolve(equation.right)));
+            unify(equation.result, selected, equation.origin, unify);
+            if (kind(selected) == HIRType::Kind::Common)
+                numeric_contexts.emplace_back(selected, equation.result);
+            using Kind = UnaryTypeConstraint::Kind;
+            solution.constraints.add(UnaryTypeConstraint(offset ? Kind::Integer : Kind::Numeric,
+                                         offset ? equation.right : equation.result),
+                origins.at(equation.origin), types_);
+            continue;
+        }
         auto source = solution.resolve(equation.left);
         auto target = solution.resolve(equation.right);
         if (const auto alternative = conversion_sources.find(equation.left);
@@ -335,9 +367,13 @@ TypeSolution TypeSolver::unify() const
         }
     };
     for (const auto &equation : equations_) {
+        if (equation.kind == Equation::Kind::Additive)
+            continue;
         contextualize(equation.left, equation.right, contextualize);
         contextualize(equation.right, equation.left, contextualize);
     }
+    for (const auto &[common, result] : numeric_contexts)
+        contextualize(common, result, contextualize);
     for (const auto &requirement : comparisons_) {
         const auto select_conversion = [&](TypeId term, TypeId other) {
             const auto alternative = conversion_sources.find(term);
@@ -473,6 +509,8 @@ TypeSolution TypeSolver::solve_constraints(
                 return Error::NonFloating;
             case Unary::Pointer:
                 return result.failure() ? Error::NonPointer : Error::UndeterminedPointer;
+            case Unary::Complete:
+                return Error::Incomplete;
             case Unary::NilCompatible:
                 return result.failure() ? Error::NonNilCompatible
                                         : Error::UndeterminedNilCompatible;

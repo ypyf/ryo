@@ -45,11 +45,14 @@ Repository test organization and execution are documented in
   entries share generated wrappers. Generated functions have internal identities
   and do not introduce names into the source module.
 - External symbol declarations and direct native calls, including the
-  standard library HeapAlloc handler's private runtime declarations. All
+  standard library HeapAlloc handler's private platform declarations. All
   runtime bindings use the explicit C FFI representation. Compiler-generated
   runtime calls use a separate internal runtime ABI signature table, so the
   source FFI contract and private compiler ABI remain distinct. External
   declarations have concrete signatures and no generic parameters.
+- Data pointer address conversion with `usize(p)`, element offsets and
+  compound pointer assignments. Checked offsets detect null bases and
+  address overflow. Raw pointers carry no dynamic bounds.
 - Pointer address and dereference lowering, structure and enum values, calls, returns, branches, loops, switch lowering, and LLVM module verification.
 - MIR indirect roots retain evaluated pointer operands. Slice locations snapshot
   their base and apply mode-dependent bounds semantics before evaluating an
@@ -106,6 +109,25 @@ independent local bindings while the compiler deduplicates module dependencies
 by resolved identity. Coverage includes repeated imports, aliases, mixed
 qualified and named imports, and direct member imports.
 
+## Specified but pending implementation
+
+The language specification now defines the `aligns` declaration modifier and
+`align_cast(pointer)` in [Ryo Alignment](alignment.md), with corresponding
+syntax, type-layout, pointer-safety, and C-ABI rules. These documents describe
+the intended language contract. Full compiler support is still pending,
+including parsing and semantic validation for every permitted declaration,
+target-aware layout propagation, object-storage alignment, alignment proof
+tracking, `-check-unsafe` checks, and code generation for `align_cast`.
+The optimized ordinary-enum layout policy, niche selection, and explicit C ABI
+enum representation described by the layout specification also require
+conformance work. The currently implemented discriminant-plus-payload lowering
+does not by itself provide those representation guarantees.
+
+Existing typed-pointer alignment handling in the backend, or an IR alignment
+field, does not by itself implement this contract. Until the pending work is
+complete, the implementation-status claims below must not be read as support
+for arbitrary `aligns` declarations or `align_cast` expressions.
+
 ## Product types and aggregate constants differences
 
 Positional tuples are implemented as structural value types, including tuple
@@ -126,6 +148,8 @@ The following parts of the C interoperability specification are not implemented:
 - Foreign-thread callbacks and direct `va_list` values.
 - Direct by-value support for unions, packed or over-aligned records, bitfields,
   flexible-array members, `long double`, C++ ABI types, and volatile objects.
+- Explicit C ABI enum declarations and their target-specific by-value
+  classifications.
 - Native global/thread-local variable declarations and `offsetof` queries.
 - Static/shared-library packaging for exported Ryo functions.
 - Header translation, automatic native dependency discovery, and package-manager
@@ -145,7 +169,8 @@ for the implemented boundary and its supported shim paths.
   retries only `EINTR` on Unix. The standard library handles negative results
   and repeats short writes for `write_all`; compiler-generated diagnostics and
   failure reports use the write helper on a best-effort basis. HeapAlloc calls
-  allocation and release through ordinary private external declarations.
+  the selected platform allocation API through ordinary private external
+  declarations.
   Filesystem, IO, time, and process operations bind their platform APIs from
   their owning standard-library modules. Print, panic, and unhandled error
   lowering use their specified compiler-runtime entry points.

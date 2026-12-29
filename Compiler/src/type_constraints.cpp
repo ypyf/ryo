@@ -110,6 +110,8 @@ ConstraintResult check_unary(const UnaryTypeConstraint &constraint, const HIRTyp
         return decide(types.integer_type(id).has_value());
     case Kind::Pointer:
         return decide(type.kind == HIRType::Kind::Pointer);
+    case Kind::Complete:
+        return decide(!types.incomplete(id));
     case Kind::NilCompatible:
         return decide(type.kind == HIRType::Kind::Pointer || type.kind == HIRType::Kind::CFunction
             || type.kind == HIRType::Kind::Function || type.kind == HIRType::Kind::Slice);

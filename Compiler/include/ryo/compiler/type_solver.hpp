@@ -17,6 +17,7 @@ struct TypeConstraintError {
         NonNumeric,
         NonFloating,
         NonPointer,
+        Incomplete,
         NonNilCompatible,
         NonEqualityComparable,
         UndeterminedPointer,
@@ -57,6 +58,7 @@ public:
     [[nodiscard]] TypeId variable();
     void equate(TypeId left, TypeId right, std::size_t origin);
     void coerce(TypeId source, TypeId target, std::size_t origin);
+    void additive(TypeId result, TypeId left, TypeId right, std::size_t origin);
     void require_type(const ConstraintPayload &payload, std::size_t origin);
     void require_numeric(TypeId term, std::size_t origin, bool floating = false);
     std::optional<TypeId> default_float;
@@ -79,7 +81,8 @@ private:
         TypeId left { };
         TypeId right { };
         std::size_t origin = 0;
-        bool coercion = false;
+        enum class Kind { Equal, Coerce, Additive } kind = Kind::Equal;
+        TypeId result { };
     };
     HIRTypeTable &types_;
     const InterfaceInstances *instances_;

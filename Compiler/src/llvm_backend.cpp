@@ -1,5 +1,6 @@
 #include <ryo/compiler/limits.hpp>
 #include <ryo/compiler/llvm_backend.hpp>
+#include <ryo/compiler/storage_layout.hpp>
 
 #include <llvm/ADT/APFloat.h>
 #include <llvm/ADT/SmallVector.h>
@@ -12,17 +13,17 @@
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/MathExtras.h>
 #include <llvm/Support/MemoryBuffer.h>
+#include <llvm/Support/ThreadPool.h>
 #include <llvm/TargetParser/Host.h>
+#include <llvm/Transforms/IPO/StripDeadPrototypes.h>
 #include <llvm/Transforms/Utils/Mem2Reg.h>
 #include <llvm/Transforms/Utils/ModuleUtils.h>
 #include <llvm/Transforms/Utils/SplitModule.h>
 
 #include <algorithm>
-#include <atomic>
 #include <cassert>
 #include <cmath>
 #include <limits>
-#include <thread>
 
 namespace ryo::compiler {
 
@@ -114,32 +115,6 @@ constexpr auto print_buffer_capacity = limits::llvm_print_buffer_capacity;
     return std::nullopt;
 }
 
-template<typename Function> void run_parallel(std::size_t count, Function &&function)
-{
-    if (count < 2) {
-        if (count == 1)
-            function(0);
-        return;
-    }
-    const auto hardware_threads = std::max(1U, std::thread::hardware_concurrency());
-    const auto worker_count = std::min<std::size_t>(count, hardware_threads);
-    std::atomic_size_t next { 0 };
-    std::vector<std::thread> workers;
-    workers.reserve(worker_count);
-    for (std::size_t worker = 0; worker < worker_count; ++worker) {
-        workers.emplace_back([&] {
-            while (true) {
-                const auto index = next.fetch_add(1, std::memory_order_relaxed);
-                if (index >= count)
-                    break;
-                function(index);
-            }
-        });
-    }
-    for (auto &worker : workers)
-        worker.join();
-}
-
 [[nodiscard]] std::unique_ptr<TargetMachine> create_target_machine(
     const Triple &triple, StringRef cpu, StringRef features, OptLevel level, std::string &error)
 {
@@ -164,6 +139,14 @@ template<typename Function> void run_parallel(std::size_t count, Function &&func
     return parseBitcodeFile(MemoryBufferRef(bitcode, "ryo.codegen-unit"), context);
 }
 
+}
+
+const std::optional<StorageLayout> &LlvmBackend::language_layout(TypeId id)
+{
+    const auto found = storage_layouts_.find(id);
+    if (found != storage_layouts_.end())
+        return found->second;
+    return storage_layouts_.emplace(id, storage_layout(program_.types, id)).first->second;
 }
 
 LlvmBackend::LlvmBackend(const MirProgram &program, std::string requested_triple,
@@ -237,6 +220,9 @@ LlvmBackend::LlvmBackend(const MirProgram &program, std::string requested_triple
             DiagnosticPhase::Backend, "LLVM cannot create target machine for `" + triple + "`");
         return;
     }
+    // Local IR names are only observable in textual dumps. DWARF and
+    // linkage names are independent of the local symbol table.
+    context_.setDiscardValueNames(!retain_module_text_);
     module_.setTargetTriple(llvm_triple);
     module_.setDataLayout(target_machine_->createDataLayout());
 }
@@ -268,6 +254,16 @@ LlvmBackendResult LlvmBackend::lower()
         auto *global = new GlobalVariable(module_, type, false, GlobalValue::InternalLinkage,
             Constant::getNullValue(type),
             "ryo.global." + std::to_string(declaration.id) + "." + declaration.name);
+        const auto natural_alignment = type->isVoidTy()
+            ? std::uint64_t { 1 }
+            : module_.getDataLayout().getABITypeAlign(type).value();
+        const auto layout_alignment
+            = language_layout(declaration.type)
+                  .transform([](const StorageLayout &layout) { return layout.alignment; })
+                  .value_or(std::uint64_t { 1 });
+        const auto object_alignment = declaration.declared_alignment.value_or(
+            std::max(natural_alignment, layout_alignment));
+        global->setAlignment(Align(std::max<std::uint64_t>(1, object_alignment)));
         globals_.emplace(declaration.id, global);
     }
     for (const auto &function : program_.functions) {
@@ -292,6 +288,12 @@ LlvmBackendResult LlvmBackend::lower()
     declare_global_initializer();
     declare_program_entry();
     instrument_source_traces();
+    if (source_table_) {
+        source_text_->replaceInitializer(
+            ConstantDataArray::getString(context_, source_bytes_, false));
+        source_table_->replaceInitializer(ConstantArray::get(
+            ArrayType::get(diagnostic_metadata_type(), source_entries_.size()), source_entries_));
+    }
     if (debug_builder_) {
         for (auto &function : module_)
             if (auto *scope = function.getSubprogram())
@@ -316,21 +318,19 @@ LlvmBackendResult LlvmBackend::lower()
         module_, [](const Function &function) { return !function.isDeclaration(); }));
     const auto unit_count = std::min(codegen_units_, definition_count);
     if (!retain_module_text_ && unit_count > 1) {
-        std::vector<std::string> unoptimized_units;
-        unoptimized_units.reserve(unit_count);
-        SplitModule(
-            module_, unit_count,
-            [&](std::unique_ptr<Module> partition) {
-                unoptimized_units.push_back(serialize_module(*partition));
-            },
-            false);
-
-        optimized_codegen_units_.resize(unoptimized_units.size());
-        std::vector<std::string> unit_errors(unoptimized_units.size());
+        // Only serialized bitcode crosses the context boundary. Keep results
+        // in partition order even when workers finish in a different order.
+        std::vector<std::string> optimized;
+        if (single_object_)
+            optimized.resize(unit_count);
+        else
+            object_buffers_.resize(unit_count);
+        std::vector<std::string> unit_errors(unit_count);
         const Triple target_triple(module_.getTargetTriple());
-        run_parallel(unoptimized_units.size(), [&](std::size_t index) {
-            auto unit_context = std::make_unique<LLVMContext>();
-            auto parsed = parse_module(unoptimized_units[index], *unit_context);
+        const auto process = [&](unsigned index, StringRef bitcode) {
+            LLVMContext context;
+            context.setDiscardValueNames(true);
+            auto parsed = parse_module(bitcode, context);
             if (!parsed) {
                 unit_errors[index]
                     = "cannot read split LLVM module: " + toString(parsed.takeError());
@@ -338,19 +338,47 @@ LlvmBackendResult LlvmBackend::lower()
             }
             auto unit = std::move(*parsed);
             std::string target_error;
-            auto unit_target = create_target_machine(
+            auto target = create_target_machine(
                 target_triple, target_cpu_, target_features_, opt_level_, target_error);
-            if (!unit_target) {
+            if (!target) {
                 unit_errors[index] = "LLVM cannot create codegen target: " + target_error;
                 return;
             }
-            if (const auto diagnostic = optimize_module(*unit, *unit_target, opt_level_)) {
+            if (const auto diagnostic = optimize_module(*unit, *target, opt_level_)) {
                 unit_errors[index] = *diagnostic;
                 return;
             }
-            optimized_codegen_units_[index]
-                = { std::move(unit_context), std::move(unit_target), std::move(unit) };
+            if (single_object_) {
+                optimized[index] = serialize_module(*unit);
+                return;
+            }
+            raw_svector_ostream output(object_buffers_[index]);
+            legacy::PassManager passes;
+            if (target->addPassesToEmitFile(passes, output, nullptr, CodeGenFileType::ObjectFile)) {
+                unit_errors[index] = "LLVM target cannot emit an object file";
+                return;
+            }
+            passes.run(*unit);
+        };
+        DefaultThreadPool workers;
+        ModuleAnalysisManager analyses;
+        unsigned next = 0;
+        // Spread large bodies across units before the round-robin split.
+        module_.getFunctionList().sort([](const Function &a, const Function &b) {
+            return a.getInstructionCount() > b.getInstructionCount();
         });
+        SplitModule(
+            module_, unit_count,
+            [&](std::unique_ptr<Module> partition) {
+                // SplitModule clones declarations for every symbol into each unit.
+                // Keep only the imports this unit needs before writing its bitcode.
+                StripDeadPrototypesPass().run(*partition, analyses);
+                workers.async([&, index = next++, bytes = serialize_module(*partition)] {
+                    process(index, bytes);
+                });
+            },
+            /*PreserveLocals=*/false, /*RoundRobin=*/true);
+        workers.wait();
         for (std::size_t index = 0; index < unit_errors.size(); ++index) {
             if (!unit_errors[index].empty()) {
                 result_.diagnostics.emplace_back(DiagnosticPhase::Backend,
@@ -364,8 +392,8 @@ LlvmBackendResult LlvmBackend::lower()
             auto combined = std::make_unique<Module>("ryo", context_);
             combined->setTargetTriple(module_.getTargetTriple());
             combined->setDataLayout(module_.getDataLayout());
-            for (const auto &unit : optimized_codegen_units_) {
-                auto parsed = parse_module(serialize_module(*unit.module), context_);
+            for (const auto &bytes : optimized) {
+                auto parsed = parse_module(bytes, context_);
                 if (!parsed) {
                     result_.diagnostics.emplace_back(DiagnosticPhase::Backend,
                         "cannot read optimized codegen unit: " + toString(parsed.takeError()));
@@ -385,7 +413,6 @@ LlvmBackendResult LlvmBackend::lower()
                 return result_;
             }
             optimized_module_ = std::move(combined);
-            optimized_codegen_units_.clear();
         }
         return result_;
     }
@@ -585,44 +612,27 @@ std::optional<std::string> LlvmBackend::emit_object(const std::filesystem::path 
 std::optional<std::string> LlvmBackend::emit_objects(
     const std::filesystem::path &path, std::vector<std::filesystem::path> &object_paths)
 {
-    if (optimized_codegen_units_.empty() || single_object_) {
+    if (object_buffers_.empty()) {
         if (const auto diagnostic = emit_object(path))
             return diagnostic;
         object_paths.push_back(path);
         return std::nullopt;
     }
 
-    object_paths.reserve(optimized_codegen_units_.size());
-    for (std::size_t index = 0; index < optimized_codegen_units_.size(); ++index) {
+    object_paths.reserve(object_buffers_.size());
+    for (std::size_t index = 0; index < object_buffers_.size(); ++index) {
         auto filename
             = path.stem().string() + ".cgu-" + std::to_string(index) + path.extension().string();
-        object_paths.push_back(path.parent_path() / filename);
-    }
-    std::vector<std::string> unit_errors(object_paths.size());
-    run_parallel(optimized_codegen_units_.size(), [&](std::size_t index) {
-        auto &unit = optimized_codegen_units_[index];
-        std::error_code file_error;
-        raw_fd_ostream output(object_paths[index].string(), file_error, sys::fs::OF_None);
-        if (file_error) {
-            unit_errors[index] = "cannot write object file `" + object_paths[index].string()
-                + "`: " + file_error.message();
-            return;
-        }
-        legacy::PassManager passes;
-        if (unit.target->addPassesToEmitFile(
-                passes, output, nullptr, CodeGenFileType::ObjectFile)) {
-            unit_errors[index] = "LLVM target cannot emit an object file";
-            return;
-        }
-        passes.run(*unit.module);
-        output.flush();
+        auto &object = object_paths.emplace_back(path.parent_path() / filename);
+        std::error_code error;
+        raw_fd_ostream output(object.string(), error, sys::fs::OF_None);
+        if (error)
+            return "cannot write object file `" + object.string() + "`: " + error.message();
+        const auto &bytes = object_buffers_[index];
+        output.write(bytes.data(), bytes.size());
+        output.close();
         if (output.has_error())
-            unit_errors[index]
-                = "LLVM failed while writing object file `" + object_paths[index].string() + "`";
-    });
-    for (std::size_t index = 0; index < unit_errors.size(); ++index) {
-        if (!unit_errors[index].empty())
-            return "codegen unit " + std::to_string(index) + ": " + unit_errors[index];
+            return "LLVM failed while writing object file `" + object.string() + "`";
     }
     return std::nullopt;
 }
@@ -658,11 +668,14 @@ bool LlvmBackend::naturally_aligned_aggregate(TypeId id)
         if (storage == nullptr)
             return false;
         const auto *layout = module_.getDataLayout().getStructLayout(storage);
+        const auto indices = storage_field_indices_.find(id);
         for (unsigned index = 0; index < record->fields.size(); ++index) {
             const auto field_type = record->fields[index].type;
             const auto field_alignment
                 = module_.getDataLayout().getABITypeAlign(storage_type(field_type)).value();
-            if (field_alignment > 1 && layout->getElementOffset(index) % field_alignment != 0)
+            const auto physical
+                = indices == storage_field_indices_.end() ? index : indices->second[index];
+            if (field_alignment > 1 && layout->getElementOffset(physical) % field_alignment != 0)
                 return false;
             if (is_aggregate_type(field_type) && !naturally_aligned_aggregate(field_type)) {
                 return false;
@@ -979,6 +992,77 @@ const HIRType *LlvmBackend::semantic_type(TypeId id) const
     return result;
 }
 
+std::optional<TypeId> LlvmBackend::pointer_pointee_for_alignment(TypeId id) const
+{
+    const auto *type = semantic_type(id);
+    if (type == nullptr || type->kind != HIRType::Kind::Pointer || type->arguments.size() != 1)
+        return std::nullopt;
+    const auto pointee = type->arguments.front().type_id();
+    const auto *pointee_type = semantic_type(pointee);
+    if (pointee_type == nullptr || pointee_type->kind == HIRType::Kind::Void
+        || pointee_type->kind == HIRType::Kind::Never
+        || pointee_type->kind == HIRType::Kind::Inference
+        || pointee_type->kind == HIRType::Kind::Common
+        || (pointee_type->kind == HIRType::Kind::Named
+            && pointee_type->declaration_kind == TypeDecl::Kind::Unknown))
+        return std::nullopt;
+    return pointee;
+}
+
+std::uint64_t LlvmBackend::location_alignment(const MirSlot &slot)
+{
+    if (slot.root_kind == LocationRootKind::Indirect && !slot.declared_alignment)
+        return 1;
+    if (slot.projections.empty()) {
+        if (!slot.declared_alignment) {
+            const auto *record = semantic_type(slot.type);
+            const auto has_explicit_layout = record != nullptr
+                && (record->declared_alignment.has_value()
+                    || std::ranges::any_of(record->fields, [](const HIRField &field) {
+                           return field.declared_alignment.has_value();
+                       }));
+            if (!has_explicit_layout) {
+                auto *type = slot_value_type(slot);
+                return type->isVoidTy() ? 1 : module_.getDataLayout().getABITypeAlign(type).value();
+            }
+        }
+        return slot.declared_alignment.value_or(language_layout(slot.type)
+                .transform([](const StorageLayout &layout) { return layout.alignment; })
+                .value_or(std::uint64_t { 1 }));
+    }
+    TypeId current = slot.type;
+    if (!slot.projections.empty() && current_mir_ != nullptr) {
+        const auto root = std::find_if(current_mir_->slots.begin(), current_mir_->slots.end(),
+            [&slot](const MirSlot &candidate) {
+                return candidate.projections.empty() && candidate.root_kind == slot.root_kind
+                    && candidate.root_declaration == slot.root_declaration;
+            });
+        if (root != current_mir_->slots.end())
+            current = root->type;
+    }
+    auto guarantee = slot.declared_alignment.value_or(language_layout(current)
+            .transform([](const StorageLayout &layout) { return layout.alignment; })
+            .value_or(std::uint64_t { 1 }));
+    for (const auto &projection : slot.projections) {
+        const auto *record = semantic_type(current);
+        if (projection.kind == LocationProjection::Kind::Field && record != nullptr) {
+            if (const auto *field = field_record(current, projection.declaration);
+                field != nullptr) {
+                const auto field_layout
+                    = field->declared_alignment.value_or(language_layout(field->type)
+                            .transform([](const StorageLayout &layout) { return layout.alignment; })
+                            .value_or(std::uint64_t { 1 }));
+                guarantee = std::min(guarantee, field_layout);
+                current = field->type;
+            }
+        } else if (projection.kind == LocationProjection::Kind::Index && record != nullptr
+            && !record->arguments.empty()) {
+            current = record->arguments.front().type_id();
+        }
+    }
+    return guarantee;
+}
+
 const TypeLayoutFacts *LlvmBackend::layout_input(TypeId id) const
 {
     if (id >= program_.types.records.size() || !program_.types.records[id].layout.has_value())
@@ -991,8 +1075,9 @@ const HIRField *LlvmBackend::field_record(TypeId type, DeclarationId declaration
     const auto *record = semantic_type(type);
     if (record == nullptr)
         return nullptr;
-    const auto index = field_index(type, declaration);
-    return index.has_value() && *index < record->fields.size() ? &record->fields[*index] : nullptr;
+    const auto found = std::ranges::find_if(record->fields,
+        [declaration](const HIRField &field) { return field.declaration == declaration; });
+    return found == record->fields.end() ? nullptr : &*found;
 }
 
 const HIRVariant *LlvmBackend::variant_record(TypeId type, DeclarationId declaration) const
@@ -1017,8 +1102,12 @@ std::optional<unsigned> LlvmBackend::field_index(TypeId type, DeclarationId decl
     if (record == nullptr)
         return std::nullopt;
     for (unsigned index = 0; index < record->fields.size(); ++index) {
-        if (record->fields[index].declaration == declaration)
+        if (record->fields[index].declaration == declaration) {
+            if (const auto found = storage_field_indices_.find(type);
+                found != storage_field_indices_.end() && index < found->second.size())
+                return found->second[index];
             return index;
+        }
     }
     return std::nullopt;
 }
@@ -1141,10 +1230,48 @@ Type *LlvmBackend::storage_type(TypeId id)
             storage_types_.emplace(id, structure);
             if (building_storage_types_.insert(id).second) {
                 std::vector<Type *> fields;
-                fields.reserve(record->fields.size());
-                for (const auto &field : record->fields)
-                    fields.push_back(slot_value_type(MirSlot { .type = field.type }));
-                structure->setBody(fields, false);
+                std::vector<unsigned> indices;
+                const auto explicit_layout = record->declared_alignment.has_value()
+                    || std::ranges::any_of(record->fields,
+                        [](const HIRField &field) { return field.declared_alignment.has_value(); });
+                if (!explicit_layout) {
+                    fields.reserve(record->fields.size());
+                    for (const auto &field : record->fields)
+                        fields.push_back(slot_value_type(MirSlot { .type = field.type }));
+                    structure->setBody(fields, false);
+                    building_storage_types_.erase(id);
+                    return structure;
+                }
+                const auto layout = language_layout(id);
+                std::uint64_t offset = 0;
+                fields.reserve(record->fields.size() * 2);
+                indices.reserve(record->fields.size());
+                for (std::size_t index = 0; index < record->fields.size(); ++index) {
+                    const auto field_offset = layout && index < layout->field_offsets.size()
+                        ? layout->field_offsets[index]
+                        : offset;
+                    if (field_offset > offset)
+                        fields.push_back(
+                            ArrayType::get(Type::getInt8Ty(context_), field_offset - offset));
+                    indices.push_back(static_cast<unsigned>(fields.size()));
+                    fields.push_back(
+                        slot_value_type(MirSlot { .type = record->fields[index].type }));
+                    const auto field_size = language_layout(record->fields[index].type);
+                    offset = field_offset
+                        + (field_size ? field_size->size
+                                      : module_.getDataLayout()
+                                            .getTypeAllocSize(fields.back())
+                                            .getFixedValue());
+                }
+                if (layout && layout->size > offset)
+                    fields.push_back(
+                        ArrayType::get(Type::getInt8Ty(context_), layout->size - offset));
+                storage_field_indices_.insert_or_assign(id, std::move(indices));
+                // The language layout engine has already selected every field
+                // offset, including deliberately reduced field alignments.
+                // A packed LLVM aggregate prevents LLVM from reintroducing
+                // ABI padding between the explicit byte ranges.
+                structure->setBody(fields, true);
                 building_storage_types_.erase(id);
             }
             return structure;
@@ -1154,6 +1281,18 @@ Type *LlvmBackend::storage_type(TypeId id)
             auto *tag_type = Type::getInt32Ty(context_);
             if (record->enum_underlying)
                 tag_type = cast<IntegerType>(storage_type(*record->enum_underlying));
+            if (record->enum_underlying) {
+                // Integer-backed enums have exactly their declared integer
+                // representation. Payload storage is forbidden by the
+                // frontend, so retaining the ordinary tag/payload pair would
+                // make sizeof(enum) disagree with sizeof(underlying).
+                enum_type->setBody({ tag_type }, false);
+                EnumLayout layout;
+                layout.storage = enum_type;
+                layout.tag_type = tag_type;
+                enum_layouts_.insert_or_assign(id, std::move(layout));
+                return enum_type;
+            }
             const bool typed_payload = program_.error_results.contains(id);
             if (typed_payload) {
                 std::vector<Type *> payload_fields;
@@ -1172,6 +1311,15 @@ Type *LlvmBackend::storage_type(TypeId id)
                     = StructType::create(context_, "ryo.error.payload." + std::to_string(id));
                 payload_storage->setBody(payload_fields, false);
                 enum_type->setBody({ tag_type, payload_storage }, false);
+                if (const auto layout = language_layout(id)) {
+                    const auto current_size
+                        = module_.getDataLayout().getTypeAllocSize(enum_type).getFixedValue();
+                    if (layout->size > current_size)
+                        enum_type->setBody({ tag_type, payload_storage,
+                                               ArrayType::get(Type::getInt8Ty(context_),
+                                                   layout->size - current_size) },
+                            false);
+                }
                 EnumLayout layout;
                 layout.storage = enum_type;
                 layout.payload_storage = payload_storage;
@@ -1216,6 +1364,15 @@ Type *LlvmBackend::storage_type(TypeId id)
             assert(
                 module_.getDataLayout().getABITypeAlign(payload_storage).value() == payload_align);
             enum_type->setBody({ tag_type, payload_storage }, false);
+            if (const auto layout = language_layout(id)) {
+                const auto current_size
+                    = module_.getDataLayout().getTypeAllocSize(enum_type).getFixedValue();
+                if (layout->size > current_size)
+                    enum_type->setBody({ tag_type, payload_storage,
+                                           ArrayType::get(Type::getInt8Ty(context_),
+                                               layout->size - current_size) },
+                        false);
+            }
             EnumLayout layout;
             layout.storage = enum_type;
             layout.payload_storage = payload_storage;
@@ -2006,14 +2163,14 @@ Value *LlvmBackend::constant(TypeId id, std::string_view text,
         // Keep the LLVM object exactly as large as the slice value.
         auto *data
             = ConstantDataArray::getString(context_, StringRef(text.data(), text.size()), false);
-        auto *global = new GlobalVariable(
-            module_, data->getType(), true, GlobalValue::PrivateLinkage, data, "ryo.bytes");
-        global->setUnnamedAddr(GlobalValue::UnnamedAddr::Global);
-        auto *zero = ConstantInt::get(Type::getInt32Ty(context_), 0);
-        const std::vector<Constant *> indices { zero, zero };
-        auto *ptr = ConstantExpr::getInBoundsGetElementPtr(data->getType(), global, indices);
-        return ConstantStruct::get(
-            structure, ptr, ConstantInt::get(Type::getInt64Ty(context_), text.size()));
+        // LLVM uniques constants by type and contents, including embedded NULs.
+        auto [entry, inserted] = byte_literals_.try_emplace(data, nullptr);
+        if (inserted) {
+            entry->second = new GlobalVariable(
+                module_, data->getType(), true, GlobalValue::PrivateLinkage, data, "ryo.bytes");
+            entry->second->setUnnamedAddr(GlobalValue::UnnamedAddr::Global);
+        }
+        return ConstantStruct::get(structure, entry->second, builder_.getInt64(text.size()));
     }
     if (mir_type(id) != nullptr && mir_type(id)->kind == HIRType::Kind::Pointer) {
         auto *global = builder_.CreateGlobalString(StringRef(text.data(), text.size()), "ryo.cstr");
@@ -2226,8 +2383,13 @@ Value *LlvmBackend::slot_value(SlotId id, TypeId type)
     }
     if (is_zero_sized(type))
         return Constant::getNullValue(argument_type(type));
-    return coerce(
-        builder_.CreateLoad(slot_value_type(slot), address, "slot.value"), argument_type(type));
+    auto *loaded = builder_.CreateLoad(slot_value_type(slot), address, "slot.value");
+    const auto alignment = location_alignment(slot);
+    const auto natural_alignment
+        = module_.getDataLayout().getABITypeAlign(loaded->getType()).value();
+    if (alignment != natural_alignment)
+        loaded->setAlignment(Align(std::max<std::uint64_t>(1, alignment)));
+    return coerce(loaded, argument_type(type));
 }
 
 void LlvmBackend::create_slots(const MirFunction &function)
@@ -2242,10 +2404,17 @@ void LlvmBackend::create_slots(const MirFunction &function)
         builder_.SetInsertPoint(
             &current_function_->getEntryBlock(), current_function_->getEntryBlock().begin());
         auto *slot_type = slot_value_type(slot);
-        const auto alignment = slot_type->isVoidTy()
-            ? 1
+        const auto natural_alignment = slot_type->isVoidTy()
+            ? std::uint64_t { 1 }
             : module_.getDataLayout().getABITypeAlign(slot_type).value();
-        slots_[slot.id] = create_alloca(slot_type, alignment, "slot_" + std::to_string(slot.id));
+        const auto layout_alignment
+            = language_layout(slot.type)
+                  .transform([](const StorageLayout &layout) { return layout.alignment; })
+                  .value_or(std::uint64_t { 1 });
+        const auto alignment
+            = slot.declared_alignment.value_or(std::max(natural_alignment, layout_alignment));
+        slots_[slot.id] = create_alloca(
+            slot_type, std::max<std::uint64_t>(1, alignment), "slot_" + std::to_string(slot.id));
     }
 }
 
@@ -2292,11 +2461,25 @@ void LlvmBackend::bind_parameters(const MirFunction &function)
             if (parameter.kind == ABIKind::ByVal) {
                 auto *loaded = builder_.CreateLoad(
                     storage_type(parameter.type), &*argument, "byval.parameter");
-                builder_.CreateStore(
+                auto *store = builder_.CreateStore(
                     coerce(loaded, slot_value_type(function.slots[slot_id])), destination);
+                const auto alignment = location_alignment(function.slots[slot_id]);
+                const auto natural_alignment
+                    = module_.getDataLayout()
+                          .getABITypeAlign(store->getValueOperand()->getType())
+                          .value();
+                if (alignment != natural_alignment)
+                    store->setAlignment(Align(std::max<std::uint64_t>(1, alignment)));
             } else {
-                builder_.CreateStore(
+                auto *store = builder_.CreateStore(
                     coerce(&*argument, slot_value_type(function.slots[slot_id])), destination);
+                const auto alignment = location_alignment(function.slots[slot_id]);
+                const auto natural_alignment
+                    = module_.getDataLayout()
+                          .getABITypeAlign(store->getValueOperand()->getType())
+                          .value();
+                if (alignment != natural_alignment)
+                    store->setAlignment(Align(std::max<std::uint64_t>(1, alignment)));
             }
         }
         ++argument;
@@ -2784,13 +2967,24 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested)
         }
         for (unsigned index = 0; index < record->fields.size(); ++index) {
             const auto &field = record->fields[index];
+            const auto physical = field_index(type, field.declaration).value_or(index);
             if (index != 0)
                 emit_print_text(", ");
             emit_print_text(field.name + ": ");
             auto *field_value = aggregate_value
-                ? builder_.CreateExtractValue(value, { index })
+                ? builder_.CreateExtractValue(value, { physical })
                 : builder_.CreateLoad(slot_value_type(MirSlot { .type = field.type }),
-                      builder_.CreateStructGEP(storage_type(type), object, index));
+                      builder_.CreateStructGEP(storage_type(type), object, physical));
+            if (!aggregate_value) {
+                const auto alignment = field.declared_alignment.value_or(language_layout(field.type)
+                        .transform([](const StorageLayout &layout) { return layout.alignment; })
+                        .value_or(std::uint64_t { 1 }));
+                const auto natural_alignment
+                    = module_.getDataLayout().getABITypeAlign(field_value->getType()).value();
+                if (alignment != natural_alignment)
+                    cast<LoadInst>(field_value)
+                        ->setAlignment(Align(std::max<std::uint64_t>(1, alignment)));
+            }
             emit_print_child(field.type, coerce(field_value, argument_type(field.type)), true);
         }
         emit_print_text("}");
@@ -2850,17 +3044,26 @@ Value *LlvmBackend::diagnostic_metadata(const MirInstruction &instruction)
 
 Constant *LlvmBackend::source_metadata(const std::string &source)
 {
-    auto found = source_metadata_.find(source);
-    if (found == source_metadata_.end()) {
-        auto *text = builder_.CreateGlobalString(source, "effect.location.text", 0, &module_);
-        auto *location = new GlobalVariable(module_, diagnostic_metadata_type(), true,
-            GlobalValue::PrivateLinkage,
-            ConstantStruct::get(
-                diagnostic_metadata_type(), { text, builder_.getInt64(source.size()) }),
-            "effect.location");
-        found = source_metadata_.emplace(source, location).first;
+    if (const auto found = source_metadata_.find(source); found != source_metadata_.end())
+        return found->second;
+    // Keep one byte pool and one slice table for the entire module. Offsets
+    // stay stable while lowering discovers additional source locations.
+    auto *entry = diagnostic_metadata_type();
+    if (!source_table_) {
+        source_text_ = new GlobalVariable(module_, builder_.getInt8Ty(), true,
+            GlobalValue::PrivateLinkage, nullptr, "effect.location.text");
+        source_table_ = new GlobalVariable(
+            module_, entry, true, GlobalValue::PrivateLinkage, nullptr, "effect.location");
     }
-    return found->second;
+    auto *text = ConstantExpr::getGetElementPtr(
+        builder_.getInt8Ty(), source_text_, builder_.getInt64(source_bytes_.size()));
+    source_bytes_.append(source).push_back('\0');
+    auto *location = ConstantExpr::getGetElementPtr(
+        entry, source_table_, builder_.getInt64(source_entries_.size()));
+    source_entries_.push_back(
+        ConstantStruct::get(entry, { text, builder_.getInt64(source.size()) }));
+    source_metadata_.emplace(source, location);
+    return location;
 }
 
 const std::string &LlvmBackend::source_location(SourceSpan span) const
@@ -3148,15 +3351,15 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
     case MirOpcode::TypeSize:
     case MirOpcode::TypeAlignment: {
         const auto queried_type = instruction.type_operands.front();
-        auto *layout_type = storage_type(queried_type);
-        std::uint64_t layout_value = 0;
-        if (instruction.opcode == MirOpcode::TypeAlignment) {
-            layout_value = layout_type->isVoidTy()
-                ? 1
-                : module_.getDataLayout().getABITypeAlign(layout_type).value();
-        } else if (!layout_type->isVoidTy()) {
-            layout_value = module_.getDataLayout().getTypeAllocSize(layout_type).getFixedValue();
+        const auto layout = language_layout(queried_type);
+        if (!layout) {
+            result_.diagnostics.emplace_back(
+                DiagnosticPhase::Backend, "verified type has no concrete storage layout");
+            result = UndefValue::get(argument_type(instruction.type));
+            break;
         }
+        const auto layout_value
+            = instruction.opcode == MirOpcode::TypeAlignment ? layout->alignment : layout->size;
         result = ConstantInt::get(cast<IntegerType>(argument_type(instruction.type)), layout_value);
         break;
     }
@@ -3165,10 +3368,50 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         const auto right_type = value_type_ids_.at(instruction.operands[1]);
         auto *left = operand(0);
         auto *right = operand(1);
-        const auto *integer = semantic_type(left_type);
+        const auto *lhs = semantic_type(left_type);
+        if (lhs && lhs->kind == HIRType::Kind::Pointer
+            && (instruction.scalar_operator == ScalarOperator::Add
+                || instruction.scalar_operator == ScalarOperator::Subtract)) {
+            const auto &layout = language_layout(lhs->arguments.front().type_id());
+            if (!layout) {
+                result_.diagnostics.emplace_back(
+                    DiagnosticPhase::Backend, "pointer offset has no concrete element layout");
+                result = UndefValue::get(left->getType());
+                break;
+            }
+            const auto index = program_.types.integer_type(right_type).value();
+            auto *word = builder_.getIntPtrTy(module_.getDataLayout());
+            const bool subtract = instruction.scalar_operator == ScalarOperator::Subtract;
+            // Keep the full mathematical displacement until the checked address
+            // is known to fit, including unsigned counts and the signed minimum.
+            auto *width = check_unsafe_ ? builder_.getIntNTy(right->getType()->getIntegerBitWidth()
+                                              + word->getBitWidth() + 1)
+                                        : word;
+            auto *count = builder_.CreateIntCast(right, width, index.is_signed);
+            auto *bytes = builder_.CreateMul(count, ConstantInt::get(width, layout->size));
+            if (subtract)
+                bytes = builder_.CreateNeg(bytes);
+            if (check_unsafe_) {
+                auto *address = builder_.CreatePtrToInt(left, word);
+                auto *sum = builder_.CreateAdd(builder_.CreateZExt(address, width), bytes);
+                auto *limit = builder_.CreateZExt(ConstantInt::getAllOnesValue(word), width);
+                auto *valid = builder_.CreateAnd(
+                    builder_.CreateIsNotNull(left), builder_.CreateICmpULE(sum, limit));
+                auto *ready = BasicBlock::Create(context_, "offset.ready", current_function_);
+                auto *failure = BasicBlock::Create(context_, "offset.invalid", current_function_);
+                builder_.CreateCondBr(valid, ready, failure);
+                builder_.SetInsertPoint(failure);
+                emit_panic();
+                builder_.CreateUnreachable();
+                builder_.SetInsertPoint(ready);
+                bytes = builder_.CreateTrunc(bytes, word);
+            }
+            result = builder_.CreateInBoundsGEP(builder_.getInt8Ty(), left, bytes, "ptr.offset");
+            break;
+        }
         const bool floating = left->getType()->isFloatingPointTy();
-        const bool signed_integer = integer != nullptr && integer->layout.has_value()
-            && integer->layout->scalar_signed.value_or(false);
+        const bool signed_integer = lhs != nullptr && lhs->layout.has_value()
+            && lhs->layout->scalar_signed.value_or(false);
         if (floating && left->getType()->isFP128Ty()
             && instruction.scalar_operator >= ScalarOperator::Add
             && instruction.scalar_operator <= ScalarOperator::Remainder) {
@@ -3324,11 +3567,44 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
         else
             result = operand(0);
         break;
+    case MirOpcode::AlignCast: {
+        auto *input = operand(0);
+        const auto *target_semantic = semantic_type(instruction.type);
+        std::uint64_t required = 0;
+        if (target_semantic != nullptr && target_semantic->kind == HIRType::Kind::Pointer
+            && target_semantic->arguments.size() == 1) {
+            if (const auto layout = language_layout(target_semantic->arguments.front().type_id());
+                layout && layout->size != 0)
+                required = layout->alignment;
+        }
+        if (check_unsafe_ && required != 0) {
+            auto *integer = builder_.CreatePtrToInt(input,
+                IntegerType::get(context_, module_.getDataLayout().getPointerSizeInBits()),
+                "align.cast.address");
+            auto *mask = ConstantInt::get(integer->getType(), required - 1);
+            auto *aligned = builder_.CreateICmpEQ(builder_.CreateAnd(integer, mask),
+                ConstantInt::get(integer->getType(), 0), "align.cast.valid");
+            auto *is_null = builder_.CreateICmpEQ(
+                input, ConstantPointerNull::get(PointerType::get(context_, 0)), "align.cast.null");
+            auto *valid = builder_.CreateOr(is_null, aligned, "align.cast.accept");
+            auto *access = BasicBlock::Create(context_, "align.cast.access", current_function_);
+            auto *failure = BasicBlock::Create(context_, "align.cast.panic", current_function_);
+            builder_.CreateCondBr(valid, access, failure);
+            builder_.SetInsertPoint(failure);
+            emit_panic();
+            builder_.CreateUnreachable();
+            builder_.SetInsertPoint(access);
+        }
+        result = input;
+        break;
+    }
     case MirOpcode::Convert: {
         const auto *source = semantic_type(value_type_ids_.at(instruction.operands[0]));
         auto *input = operand(0);
         auto *target = argument_type(instruction.type);
-        if (source != nullptr && source->declaration_kind == TypeDecl::Kind::Enum
+        if (source && source->kind == HIRType::Kind::Pointer && target->isIntegerTy()) {
+            result = builder_.CreatePtrToInt(input, target, "ptr.address");
+        } else if (source != nullptr && source->declaration_kind == TypeDecl::Kind::Enum
             && source->enum_underlying.has_value() && input->getType()->isStructTy()
             && target->isIntegerTy()) {
             auto *tag = enum_tag(value_type_ids_.at(instruction.operands[0]), input);
@@ -4229,7 +4505,14 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             if (pointer != nullptr) {
                 auto *stored = typed_value(instruction.operands.back(), destination_slot.type);
                 stored = coerce(stored, slot_value_type(destination_slot));
-                builder_.CreateStore(stored, pointer);
+                auto *store = builder_.CreateStore(stored, pointer);
+                const auto alignment = location_alignment(destination_slot);
+                const auto natural_alignment
+                    = module_.getDataLayout()
+                          .getABITypeAlign(store->getValueOperand()->getType())
+                          .value();
+                if (alignment != natural_alignment)
+                    store->setAlignment(Align(std::max<std::uint64_t>(1, alignment)));
             } else {
                 result_.diagnostics.emplace_back(
                     DiagnosticPhase::Backend, "MIR write address could not be lowered");

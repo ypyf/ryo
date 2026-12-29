@@ -62,6 +62,26 @@ Method body type syntax applies both generic and `Self` substitutions before
 publishing checked types. Aggregate literal checking uses those types for its
 elements so contextual conversions cannot retain an unbound `Self` parameter.
 
+### Type lookup and analysis reuse
+
+Use a local `TypeId` or a borrowed record for read-only queries. A copied
+record may retain its old ID after substitution or import. Reuse that ID only
+when the complete constructor matches the local record, including child IDs,
+qualifiers, constant arguments, array length and function effects. Intern
+fresh inference variables separately. During import, register the translated
+constructor before following recursive nominal fields.
+
+Share one `TypeAnalysis` across an expression's constraint queries or an
+interface lookup while the inspected graph is stable. Each candidate probe
+owns its own graph and analysis. Resolve parameter bindings before taking a
+leaf shortcut. Generic instance completion specializes fields and alignment
+expressions under the instance's bindings.
+
+Keep [effect inference](effect-system.md#type-checking-and-lowering) at a
+fixed point. Compare the final rows with the iteration's starting snapshot,
+including variadic and instance rows. Newly discovered instances and
+conditional functions also require another iteration.
+
 ## Parsing and name resolution boundaries
 
 The parser may normalize only forms whose meaning follows from local grammar.
@@ -241,6 +261,22 @@ C layout and ABI classification remain backend responsibilities, while source
 checking and concrete preparation provide the validated signatures and layout
 inputs.
 
+### LLVM storage representation
+
+Cache [layout results](alignment.md#layout-cache-identity) by concrete type ID
+within a backend instance bound to one type table and target data layout.
+Use ordinary LLVM structs when the target layout implements the checked field
+offsets and size. For explicit byte layouts, insert padding in a packed LLVM
+struct and record the physical index of each source field. Construction,
+projection and ABI classification must use the same mapping. Track the
+alignment guaranteed by each storage location separately from its LLVM type.
+
+Share identical immutable byte-slice literals within a module when their
+storage identity is unobservable. Preserve the exact length and all bytes,
+including embedded zeros. Keep C string termination separate. Pool source
+descriptors and their text at stable offsets, then finalize both initializers
+before module verification and [parallel code generation](toolchain.md#parallel-code-generation).
+
 ### Error result ABI
 
 Error effects are non-resumable transfers. MIR lowers a concrete error
@@ -347,6 +383,14 @@ uses two inline thread-local slots and OS-mapped overflow pages, with pointer
 restoration when an error is handled. Static origins
 remain available independently of source-stack instrumentation. Error and panic
 reports share the layout in [Panic and Diagnostics](panic-and-diagnostics.md).
+
+HIR and MIR declaration IDs index dense, ordered declaration tables. Verify
+that each ID matches its position and bounds-check references before indexing.
+Only declaration-backed storage roots inherit declaration alignment.
+For potentially sparse MIR IDs, build lookup tables once per verification
+pass. Index functions by ID and record each value's type, defining block and
+instruction position together within its function. Reject duplicate IDs when
+constructing these indexes.
 
 MIR control-flow analysis includes catch, unwinding, and handler completion
 edges. Dominance queries use immediate dominators computed in reverse

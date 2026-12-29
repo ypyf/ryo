@@ -973,7 +973,7 @@ TEST_CASE("type solver preserves function effect identity and directed conversio
                     if (kind == HIRType::Kind::Function)
                         type.arguments.emplace_back(unit);
                     type.arguments.emplace_back(function);
-                    return types.intern(std::move(type));
+                    return types.intern(type);
                 };
                 TypeSolver solver(types);
                 solver.origins = { { } };
@@ -2062,6 +2062,38 @@ TEST_CASE("common type normalization preserves the failing subexpression")
     const auto failed = normalizer.common(a, b);
     CHECK(std::get<FailedType>(failed).cause == substituted);
     CHECK(std::get<FailedType>(normalizer.common(substituted, t)).cause == substituted);
+}
+
+TEST_CASE("type interning checks copied and imported constructors against the local table")
+{
+    using namespace ryo::compiler;
+    HIRTypeTable source, target;
+    const auto a = source.intern(HIRType { .symbol = 1 });
+    const auto b = source.intern(HIRType { .symbol = 2 });
+    const auto pointer = source.pointer_type(a);
+    const auto local_b = target.intern(HIRType { .symbol = 2 });
+    const auto local_a = target.intern(HIRType { .symbol = 1 });
+    const auto other = target.pointer_type(local_b);
+    REQUIRE(other == pointer);
+    TypeImport import(source, target);
+    const auto imported = import.apply(pointer);
+    CHECK(imported != other);
+    CHECK(imported == target.pointer_type(local_a));
+
+    auto copy = source.records[pointer];
+    copy.read_only = true;
+    CHECK(source.intern(copy) == source.pointer_type(a, true));
+    copy.arguments.front() = GenericArgument { b };
+    CHECK(source.intern(copy) == source.pointer_type(b, true));
+
+    HIRType instance { .arguments = { GenericArgument { a } }, .symbol = 3 };
+    const auto first = source.intern(instance);
+    instance = source.records[first];
+    instance.arguments.front() = GenericArgument { b };
+    const auto second = source.intern(instance);
+    CHECK(first != second);
+    CHECK(source.records[first].arguments.front().type_id() == a);
+    CHECK(source.records[second].arguments.front().type_id() == b);
 }
 
 TEST_CASE("common type identity survives import with reversed type indices")

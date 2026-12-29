@@ -7,7 +7,8 @@ defaulting are specified in [Constants](constants.md).
 Numeric ranges and conversions are detailed in
 [Primitive Types](primitive-types.md); fixed-size arrays are defined in
 [Fixed-Size Arrays](fixed-arrays.md); pointer and slice rules are in
-[Pointers and Slices](pointers-and-slices.md); interface instances and
+[Pointers and Slices](pointers-and-slices.md); alignment and `align_cast` are
+defined in [Ryo Alignment](alignment.md); interface instances and
 satisfaction are specified in [Interfaces](interfaces.md); effect bounds are in
 [Effect System](effect-system.md).
 
@@ -58,6 +59,18 @@ does not establish object validity or extend a lifetime. `void` is an ordinary
 type expression and may be aliased; an alias such as `type Erased = void;`
 retains these same rules.
 
+Every typed data pointer carries the actual alignment guarantee of its address.
+A non-null `*T` or `*const T` used for object access must satisfy the
+pointer's `pointer_alignment` guarantee. An object or field declaration may
+make that guarantee lower or higher than `alignof(T)`. For a zero-sized type it
+is zero, even when the type's layout alignment is nonzero. The requirement
+applies to address-taking, allocation, slice construction, pointer casts, and
+calls across the language boundary.
+`*void` has no pointee alignment requirement because it does not designate a
+concrete object type. The complete distinction between type alignment,
+object-storage alignment, and pointer requirements is specified in
+[Ryo Alignment](alignment.md).
+
 `type Name unknown;` declares a distinct incomplete nominal type. It has no
 known layout and is usable only behind a pointer. It differs from `void` by
 having nominal identity: pointers to separate unknown declarations are distinct
@@ -66,6 +79,31 @@ implicitly convert to a pointer to a named unknown type.
 Incomplete nominal types may be the underlying type of a newtype, but that newtype also has
 no usable by-value layout. `unknown` is a declaration form, not a type
 expression; `type Name = unknown;` is invalid.
+
+### Alignment and object storage
+
+The `aligns` declaration modifier and `align_cast(pointer)` expression are
+defined in [Ryo Alignment](alignment.md). `aligns` may appear on a type,
+`extern "C" struct`, enum, newtype, addressable `var` or `let` object, or
+structure field. Its argument must be an integer compile-time constant,
+including a substituted generic constant. Untyped constants have no runtime
+object and cannot carry `aligns`.
+Enum variants cannot carry `aligns`. Their payloads use the payload type's
+layout.
+
+Type layout uses one target-aware layout result. That result supplies
+`sizeof(T)`, `alignof(T)`, field offsets, array stride, and ABI lowering.
+Explicit alignment on a type can increase its effective layout alignment, but it cannot
+lower the type's natural alignment. Object and field declarations may choose a
+lower or higher storage boundary. A declaration's alignment is checked after
+constant evaluation and before layout is computed. The value must be positive,
+a power of two, representable by `usize`, and supported by the target ABI.
+
+An aligned object declaration changes the storage guarantee for that object.
+It does not change the type's `sizeof` or `alignof`. A field alignment affects
+its offset and the containing record's alignment and tail padding. A zero-sized
+type may retain a nonzero `alignof`, while its typed pointers have zero pointer alignment guarantee. Generic layout results are keyed by the concrete type and constant
+arguments together with the target data layout.
 
 A type alias is equivalent to its target after its arguments are substituted.
 A newly declared named type is nominally distinct from its underlying type,
@@ -86,6 +124,17 @@ sequence. Each explicit value must be a compile-time integer constant.
 An explicit conversion from an integer-backed enum to its exact declared
 underlying integer type is allowed. The reverse conversion is rejected because
 an arbitrary integer may not identify a declared variant.
+
+An ordinary enum has an optimization-permitted representation. The compiler may
+choose its discriminant width, tag and payload placement, padding, or a niche
+representation, provided that construction, variant selection, payload access,
+equality, pattern matching, and initialization validity retain their specified
+semantics. Its layout is not stable across compiler versions or target
+platforms. An enum with a declared integer representation has a stable
+discriminant representation based on that integer type. C ABI enum declarations,
+when supported by the selected ABI profile, use the profile's representation
+and cannot rely on an optimization outside that profile. The alignment and
+size consequences of these choices are specified in [Ryo Alignment](alignment.md).
 
 `*T` and `*const T` are pointer types; `[]T` and `[]const T` are slice types.
 Their element or pointee types and direct access qualification are part of
@@ -771,6 +820,12 @@ with two unknown operands, a numeric expected-result type supplies their
 context before literal defaulting. Instance-backed equality instead follows
 the ordered operand inference rules in [Equality Protocol](equality.md).
 
+When the left operand of `+` or `-` resolves to a data pointer, its type
+determines the result. The integer offset is inferred independently.
+For example, `p: *T` and `n: N` in `p + n` require `Complete(T)` and
+`Integer(N)`. A bare rigid parameter with no pointer constructor still
+follows the numeric common-type rules.
+
 ### Unification
 
 Unification solves equations between inferred types. It may bind an inference
@@ -1034,6 +1089,7 @@ substituting the rigid parameters. The current inferred constraint forms are:
 | `Floating(T)` | An untyped floating-point constant requires a floating-point context that is still represented by a rigid parameter. | `T` resolves to `f32`, `f64`, or `f128`. |
 | `Integer(T)` | Bitwise operations, shifts, unary `~`, or another integer-only rule requires an integer type that is still represented by a rigid parameter. | `T` resolves to a supported integer scalar type. `bool` does not satisfy it. |
 | `Pointer(T)` | A pointer-only operation requires a pointer type that is still represented by a rigid parameter. | `T` resolves to a pointer type. |
+| `Complete(T)` | Pointer arithmetic requires a stride for a symbolic pointee. | `T` resolves to a complete type, including a zero-sized type. |
 | `NilCompatible(T)` | A `nil` literal has an expected type that is still represented by a rigid parameter. | `T` resolves to a pointer or slice type after alias normalization. |
 | `EqualityComparable(L, R)` | `==` or `!=` has an ordered operand pair whose support depends on rigid parameters. | The [Equality Protocol](equality.md) accepts the ordered operand pair. A non-intrinsic pair requires standard `Eq[R] for L` instance evidence, including the homogeneous array and slice instances. |
 
@@ -1296,6 +1352,9 @@ the two families, even when every source value would fit the destination.
 An explicit conversion from `bool` to an integer primitive is permitted and
 maps `false` to zero and `true` to one. This conversion is not implicit;
 integer-to-`bool` conversion is invalid.
+An explicit `usize(p)` conversion accepts data pointers. The address has
+no implicit conversion to or from a pointer and no integer-to-pointer
+conversion exists.
 Composite types match their constituent types by equivalence; widening a
 numeric element does not convert an entire array, slice, pointer, tuple,
 anonymous structure, or generic instance to a different element type. Distinct
@@ -1365,8 +1424,11 @@ user-defined types, built-in equality, value-argument semantics, and `!=`
 are defined by the [Equality Protocol](equality.md). Structures, enums, and
 distinct named types have no automatic structural equality.
 
-Ordering operators require a common numeric operand type. Arithmetic
-`+`, `-`, `*`, `/`, `%` produces that common numeric type. Bitwise operators
+Ordering operators require a common numeric operand type. Numeric arithmetic
+`+`, `-`, `*`, `/`, `%` produces that common numeric type. Pointer-left
+`+`, `-`, `+=` and `-=` use the element stride and range rules in
+[Addresses and pointer arithmetic](pointers-and-slices.md#addresses-and-pointer-arithmetic).
+Bitwise operators
 require and produce a common integer type. Shift operands
 must both be integers; the result has the left operand's type. Logical
 operators require `bool` operands and produce `bool`. Unary `-` accepts a

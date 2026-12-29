@@ -31,10 +31,20 @@ std::optional<StorageLayout> storage_layout(const HIRTypeTable &types, TypeId ty
             return std::nullopt;
         if (record.parameter != 0 || record.effect_declaration != 0)
             return std::nullopt;
+        const auto apply_declared = [&](StorageLayout result) -> StorageLayout {
+            if (record.declared_alignment)
+                result.alignment = std::max(result.alignment, *record.declared_alignment);
+            if (result.size != 0) {
+                if (const auto rounded = align(result.size, result.alignment))
+                    result.size = *rounded;
+            }
+            result.array_stride = result.size;
+            return result;
+        };
         if (record.kind == HIRType::Kind::Pointer || record.kind == HIRType::Kind::CFunction)
-            return StorageLayout { 8, 8 };
+            return apply_declared({ 8, 8 });
         if (record.kind == HIRType::Kind::Function || record.kind == HIRType::Kind::Slice)
-            return StorageLayout { 16, 8 };
+            return apply_declared({ 16, 8 });
         if (record.kind == HIRType::Kind::Array) {
             if (!record.array_length || record.arguments.size() != 1)
                 return std::nullopt;
@@ -45,21 +55,27 @@ std::optional<StorageLayout> storage_layout(const HIRTypeTable &types, TypeId ty
             const auto size = *count * *BigInt::parse(std::to_string(element->size));
             if (!size.fits_unsigned(64))
                 return std::nullopt;
-            return StorageLayout { size.words(64).front(), element->alignment };
+            auto result = apply_declared({ size.words(64).front(), element->alignment });
+            result.array_stride = element->size;
+            return result;
         }
         if (record.layout) {
             const auto &layout = *record.layout;
             if (layout.pointer_sized)
-                return StorageLayout { 8, 8 };
+                return apply_declared({ 8, 8 });
             if (layout.scalar_boolean)
-                return StorageLayout { 1, 1 };
+                return apply_declared({ 1, 1 });
             if (layout.scalar_bits) {
                 const auto bytes = (*layout.scalar_bits + 7) / 8;
-                return StorageLayout { bytes, bytes };
+                return apply_declared({ bytes, bytes });
             }
         }
-        if (record.underlying)
-            return self(*record.underlying, self);
+        if (record.underlying) {
+            auto result = self(*record.underlying, self);
+            if (result)
+                *result = apply_declared(*result);
+            return result;
+        }
         if (!record.definition_complete && record.kind != HIRType::Kind::Tuple)
             return std::nullopt;
         if ((record.declaration_kind == TypeDecl::Kind::Struct
@@ -75,19 +91,31 @@ std::optional<StorageLayout> storage_layout(const HIRTypeTable &types, TypeId ty
                         self);
                 if (!layout)
                     return std::nullopt;
-                const auto offset = align(result.size, layout->alignment);
+                const auto field_alignment
+                    = record.kind == HIRType::Kind::Named && record.fields[i].declared_alignment
+                    ? *record.fields[i].declared_alignment
+                    : layout->alignment;
+                const auto offset = align(result.size, field_alignment);
                 if (!offset || *offset > std::numeric_limits<std::uint64_t>::max() - layout->size)
                     return std::nullopt;
+                result.field_offsets.push_back(*offset);
+                result.field_alignments.push_back(field_alignment);
                 result.size = *offset + layout->size;
-                result.alignment = std::max(result.alignment, layout->alignment);
+                result.alignment = std::max(result.alignment, field_alignment);
             }
             const auto size = align(result.size, result.alignment);
             if (!size)
                 return std::nullopt;
             result.size = *size;
-            return result;
+            return apply_declared(result);
         }
         if (record.declaration_kind == TypeDecl::Kind::Enum) {
+            if (record.enum_underlying) {
+                auto result = self(*record.enum_underlying, self);
+                if (result)
+                    *result = apply_declared(*result);
+                return result;
+            }
             StorageLayout payload { 1, 1 };
             for (const auto &variant : record.variants) {
                 if (!variant.payload)
@@ -107,7 +135,10 @@ std::optional<StorageLayout> storage_layout(const HIRTypeTable &types, TypeId ty
             const auto size = align(*offset + *payload_size, alignment);
             if (!size)
                 return std::nullopt;
-            return StorageLayout { *size, alignment };
+            auto result = apply_declared({ *size, alignment });
+            result.enum_tag_offset = 0;
+            result.enum_payload_offset = *offset;
+            return result;
         }
         return std::nullopt;
     };

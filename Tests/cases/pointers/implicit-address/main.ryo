@@ -1,0 +1,7 @@
+func address(p: *i32) usize { return p; }
+
+test {}
+
+// RUN: test --emit=llvm-ir
+// EXIT: 1
+// STDERR-CONTAINS: "return type mismatch"

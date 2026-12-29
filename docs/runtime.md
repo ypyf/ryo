@@ -72,10 +72,19 @@ standard process module calls target POSIX process, descriptor, and thread APIs
 directly. The standard IO, filesystem, and time modules likewise own their
 system API bindings.
 
-The standard library HeapAlloc handler uses `ryo_rt_alloc` and `ryo_rt_release`.
-Its `usize` operands have the runtime's 64-bit width on the supported targets.
-Handler dispatch remains an ordinary Alloc effect operation; only the selected
-handler implementation makes the native call.
+The standard library HeapAlloc handler binds the selected platform allocation
+API from `std/mem/heap.ryo`. On Windows it uses `GetProcessHeap`, `HeapAlloc`,
+and `HeapFree`; on POSIX targets it uses `posix_memalign` and `free`. Its
+`usize` operands have the target pointer width. Handler dispatch remains an
+ordinary Alloc effect operation; only the selected handler implementation makes
+the native call.
+
+On Windows, the handler reserves padding and a pointer-sized header in
+each process-heap block. It returns an aligned payload to the caller and
+stores the original block pointer immediately before that payload. Release
+recovers this pointer with a byte offset and passes it to `HeapFree`.
+The header belongs to the handler and lies outside the caller's allocation.
+Overflow when reserving the extra space is a heap allocation failure.
 
 The `ryo_format_f*` functions are private compiler-generated calls used by
 `print`; they are not source-level APIs. They write the formatted bytes into

@@ -25,6 +25,21 @@ func fourth_stage() i64 {
     return third_stage() + 1;
 }
 
+func message() []const u8 { return "a\0b"; }
+
+func select_message(long: bool) []const u8 {
+    if long { return "a\x00b"; }
+    return "a";
+}
+
+test "byte literals preserve lengths and embedded zeros across codegen units" {
+    testing.expect_eq(3, message().len);
+    testing.expect_eq(1, select_message(false).len);
+    testing.expect_eq(0, select_message(true)[1]);
+    testing.expect_eq(98, select_message(true)[2]);
+    testing.expect(message() == select_message(true));
+}
+
 func main() {
     testing.expect_eq(1, initializer_calls);
     testing.expect_eq(44, fourth_stage());

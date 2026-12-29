@@ -11,6 +11,9 @@ struct TypeLayoutFacts {
     bool scalar_boolean = false;
     bool pointer_sized = false;
     bool scalar_floating = false;
+    // Explicit alignment is stored separately from representation facts. A
+    // value of zero means that the declaration has no explicit alignment.
+    std::optional<std::uint64_t> declared_alignment = std::nullopt;
 };
 
 } // namespace ryo::compiler

@@ -112,6 +112,8 @@ const char *opcode_text(MirOpcode opcode)
         return "binary";
     case MirOpcode::Convert:
         return "convert";
+    case MirOpcode::AlignCast:
+        return "align-cast";
     case MirOpcode::ArrayToSlice:
         return "array-to-slice";
     case MirOpcode::SliceRange:
@@ -360,6 +362,8 @@ std::string hir_pseudo_expression(const HIRProgram &program, NodeId id)
         return "resume(" + (expression.operand.has_value() ? operand() : "") + ")";
     case HIRExpressionKind::Convert:
         return program.types.display(expression.type) + "(" + operand() + ")";
+    case HIRExpressionKind::AlignCast:
+        return "align_cast(" + operand() + ")";
     case HIRExpressionKind::SliceRange:
         return operand() + "[" + child(*expression.left) + ".."
             + (expression.right ? child(*expression.right) : "") + "]";

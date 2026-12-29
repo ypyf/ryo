@@ -21,11 +21,12 @@ private extern "C" func ryo_rt_release(pointer: *ffi.c_void);
 ```
 
 The default symbol is the function's declared name, without the importing
-module's qualifier. An optional `as "symbol"` selects another native symbol. `private` restricts source visibility;
-it does not rename the native symbol. The declarations above are used by the
-standard library HeapAlloc handler. A direct external call invokes native
-work; calling the Alloc operation instead performs ordinary lexical handler
-selection.
+module's qualifier. An optional `as "symbol"` selects another native symbol.
+`private` restricts source visibility; it does not rename the native symbol.
+These declarations illustrate a runtime binding. Platform-specific bindings
+for the standard library HeapAlloc handler are defined in `std/mem/heap`.
+A direct external call invokes native work; calling the Alloc operation instead
+performs ordinary lexical handler selection.
 
 ## Types and Effects
 

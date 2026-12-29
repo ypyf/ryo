@@ -87,7 +87,7 @@ private:
         type.kind = HIRType::Kind::Tuple;
         for (const auto element : elements)
             type.arguments.emplace_back(element);
-        return program_.types.intern(std::move(type));
+        return program_.types.intern(type);
     }
 
     TypeId enumeration(std::string name, std::vector<HIRVariant> variants)

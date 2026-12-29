@@ -1,5 +1,8 @@
 # Ryo Fixed-Size Arrays
 
+Array layout alignment and zero-sized pointer requirements are specified in
+[Ryo Alignment](alignment.md).
+
 ## Array Types
 
 `[N]T` is a fixed-size array containing exactly `N` values of type `T`.
@@ -18,11 +21,12 @@ and element type. Arrays break no by-value representation cycle; a structure
 containing an array contains all of its elements inline. A pointer or slice
 can be used to break such a cycle.
 
-The total storage size `N * sizeof(T)` and its alignment follow the selected
-target layout. A layout whose size or required alignment cannot be represented
-is rejected. For `N == 0`, the array has zero elements and zero storage size;
-it still has the alignment of `T`. A zero-length array performs no element
-access.
+The total storage size `N * sizeof(T)` and its layout alignment follow the
+selected target layout. A layout whose size or required alignment cannot be
+represented is rejected. For `N == 0`, the array has zero elements and zero
+storage size. It retains the layout alignment of `T`, while a pointer to the
+zero-sized array has zero pointer alignment guarantee. A zero-length array
+performs no element access.
 
 ## Construction and Values
 
@@ -119,7 +123,7 @@ access capability, storage identity, and lifetime requirements. Array values
 require taking their address first.
 
 An element of a zero-sized type is still a logical array element. Taking its
-address produces an aligned pointer to that logical element, valid only while
+address produces a pointer whose alignment guarantee is zero, valid only while
 the containing array is alive; distinct elements need not have distinct
 addresses. Such an element may be read or written when initialized, subject to
 the ordinary rules for zero-sized objects.

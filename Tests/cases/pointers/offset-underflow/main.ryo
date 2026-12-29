@@ -1,0 +1,10 @@
+import "std/limits";
+
+test { var x: u8 = 1; print(usize(&x - limits.max(usize))); }
+
+// RUN: test --check-unsafe --opt-level=0
+// EXIT: failure
+// STDERR-CONTAINS: "Panic: execution aborted"
+// RUN: test --check-unsafe --opt-level=3
+// EXIT: failure
+// STDERR-CONTAINS: "Panic: execution aborted"

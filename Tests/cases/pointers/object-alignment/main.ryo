@@ -1,0 +1,151 @@
+import "std/testing";
+
+type Pair struct {
+    byte: u8,
+    wide: f128,
+}
+type Choice enum { Unit(()), Wide(f128) }
+type Empty struct { }
+type Aligned aligns(32) struct {
+    value: u8,
+}
+type GenericAligned [N:usize] aligns(N) struct {
+    value: u8,
+}
+type FieldAligned struct {
+    value: u8 aligns(16),
+}
+type ReducedField struct {
+    tag: u8,
+    value: u64 aligns(1),
+}
+
+func write[T](pointer : *T, value : T)
+{
+    *pointer = value;
+}
+func return_pointer[T](pointer : *T) * T { return pointer; }
+func cast_return(pointer : *u8) * u64 { return align_cast(pointer); }
+func write_aligned(pointer : *u64) { *pointer = 18; }
+func observe_pointer(pointer : **u64) { }
+
+test "all object pointers preserve their type alignment"
+{
+    var b : bool = false;
+    var i8_value : i8 = 0;
+    var u8_value : u8 = 0;
+    var i16_value : i16 = 0;
+    var u16_value : u16 = 0;
+    var i32_value : i32 = 0;
+    var u32_value : u32 = 0;
+    var i64_value : i64 = 0;
+    var u64_value : u64 = 0;
+    var isize_value : isize = 0;
+    var usize_value : usize = 0;
+    var f32_value : f32 = 0;
+    var f64_value : f64 = 0;
+    var f128_value : f128 = 0;
+    var pair : Pair = Pair { byte : 0, wide : 0 };
+    var choice : Choice = Choice.Unit(());
+    var empty : Empty = Empty { };
+    var aligned_value : u8 aligns(32) = 17;
+    var reduced_value : u64 aligns(1) = 19;
+    var aligned_pointer : *u64 aligns(64) = &u64_value;
+    observe_pointer(&aligned_pointer);
+    var raw_u8 : *u8 = ptr_cast[*u8](&u64_value);
+    var aligned_u64 : *u64 = align_cast(raw_u8);
+    var returned_u64 : *u64 = cast_return(raw_u8);
+
+    write(&b, true);
+    write(&i8_value, i8(1));
+    write(&u8_value, u8(2));
+    write(&i16_value, i16(3));
+    write(&u16_value, u16(4));
+    write(&i32_value, i32(5));
+    write(&u32_value, u32(6));
+    write(&i64_value, i64(7));
+    write(&u64_value, u64(8));
+    write_aligned(align_cast(raw_u8));
+    write(&isize_value, isize(9));
+    write(&usize_value, usize(10));
+    write(&f32_value, f32(11));
+    write(&f64_value, f64(12));
+    write(&f128_value, f128(13));
+    write(return_pointer(&f128_value), f128(13));
+    write(&pair, Pair { byte : 14, wide : 15 });
+    write(&choice, Choice.Wide(16));
+    write(&empty, Empty { });
+    write(&aligned_value, 17);
+    write(&reduced_value, 20);
+
+    testing.expect(return_pointer(&b) == &b);
+    testing.expect(return_pointer(&i8_value) == &i8_value);
+    testing.expect(return_pointer(&i16_value) == &i16_value);
+    testing.expect(return_pointer(&i32_value) == &i32_value);
+    testing.expect(return_pointer(&i64_value) == &i64_value);
+    testing.expect(return_pointer(&f32_value) == &f32_value);
+    testing.expect(return_pointer(&f64_value) == &f64_value);
+    testing.expect(return_pointer(&f128_value) == &f128_value);
+    testing.expect(return_pointer(&pair) == &pair);
+    testing.expect(return_pointer(&choice) == &choice);
+    testing.expect(return_pointer(&empty) == &empty);
+    testing.expect(aligned_u64 == &u64_value);
+    testing.expect(aligned_pointer == &u64_value);
+    testing.expect(returned_u64 == &u64_value);
+
+    testing.expect(b);
+    testing.expect_eq(i8(1), i8_value);
+    testing.expect_eq(u8(2), u8_value);
+    testing.expect_eq(i16(3), i16_value);
+    testing.expect_eq(u16(4), u16_value);
+    testing.expect_eq(i32(5), i32_value);
+    testing.expect_eq(u32(6), u32_value);
+    testing.expect_eq(i64(7), i64_value);
+    testing.expect_eq(u64(18), u64_value);
+    testing.expect_eq(u64(20), reduced_value);
+    testing.expect_eq(isize(9), isize_value);
+    testing.expect_eq(usize(10), usize_value);
+    testing.expect_eq(f32(11), f32_value);
+    testing.expect_eq(f64(12), f64_value);
+    testing.expect_eq(f128(13), f128_value);
+
+    testing.expect_eq(1, alignof(bool));
+    testing.expect_eq(1, alignof(i8));
+    testing.expect_eq(1, alignof(u8));
+    testing.expect_eq(2, alignof(i16));
+    testing.expect_eq(2, alignof(u16));
+    testing.expect_eq(4, alignof(i32));
+    testing.expect_eq(4, alignof(u32));
+    testing.expect_eq(8, alignof(i64));
+    testing.expect_eq(8, alignof(u64));
+    testing.expect_eq(8, alignof(isize));
+    testing.expect_eq(8, alignof(usize));
+    testing.expect_eq(4, alignof(f32));
+    testing.expect_eq(8, alignof(f64));
+    testing.expect_eq(16, alignof(f128));
+    testing.expect_eq(16, alignof(Pair));
+    testing.expect_eq(16, alignof([0] Pair));
+    testing.expect_eq(16, alignof(Choice));
+    testing.expect_eq(1, alignof(Empty));
+    testing.expect_eq(32, alignof(Aligned));
+    testing.expect_eq(32, sizeof(Aligned));
+    testing.expect_eq(16, alignof(GenericAligned[16]));
+    testing.expect_eq(16, sizeof(GenericAligned[16]));
+    testing.expect_eq(16, alignof(FieldAligned));
+    testing.expect_eq(16, sizeof(FieldAligned));
+    testing.expect_eq(1, alignof(ReducedField));
+    testing.expect_eq(9, sizeof(ReducedField));
+}
+
+// RUN: test --emit=llvm-ir --opt-level=0
+// ARTIFACT-CONTAINS: "alloca i8, align 1"
+// ARTIFACT-CONTAINS: "alloca i16, align 2"
+// ARTIFACT-CONTAINS: "alloca i32, align 4"
+// ARTIFACT-CONTAINS: "alloca i64, align 8"
+// ARTIFACT-CONTAINS: "alloca float, align 4"
+// ARTIFACT-CONTAINS: "alloca double, align 8"
+// ARTIFACT-CONTAINS: "alloca fp128, align 16"
+// ARTIFACT-CONTAINS: "alloca i8, align 32"
+// ARTIFACT-CONTAINS: "alloca ptr, align 64"
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3

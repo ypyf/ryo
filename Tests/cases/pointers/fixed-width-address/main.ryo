@@ -1,0 +1,7 @@
+func address(p: *i32) u64 { return u64(p); }
+
+test {}
+
+// RUN: test --emit=llvm-ir
+// EXIT: 1
+// STDERR-CONTAINS: "incompatible explicit conversion"

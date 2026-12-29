@@ -1,0 +1,8 @@
+func advance[T, N](p: *T, n: N) *T { return p + n; }
+func invalid(p: *i32) *i32 { return advance(p, f64(1)); }
+
+test {}
+
+// RUN: test --emit=llvm-ir
+// EXIT: 1
+// STDERR-CONTAINS: "requires an integer type"

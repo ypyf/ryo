@@ -1,0 +1,75 @@
+import "std/ffi";
+import "std/sys";
+
+compile_if sys.target.os == "windows" {
+    import "std/limits";
+
+    private extern "C" func windows_get_process_heap() *ffi.c_void as "GetProcessHeap";
+    private extern "C" func windows_heap_alloc(heap: *ffi.c_void, flags: ffi.c_uint,
+        size: ffi.c_size_t) *ffi.c_void as "HeapAlloc";
+    private extern "C" func windows_heap_free(heap: *ffi.c_void, flags: ffi.c_uint,
+        pointer: *ffi.c_void) ffi.c_int as "HeapFree";
+    private type HeapFlags(u32) enum { None = 0 }
+    private const heap_no_flags: ffi.c_uint = ffi.c_uint(u32(HeapFlags.None));
+
+    private func allocation_header(payload: *u8) **ffi.c_void {
+        return align_cast(payload - sizeof(*ffi.c_void));
+    }
+
+    private func heap_alloc(size: ffi.c_size_t, alignment: ffi.c_size_t) *ffi.c_void {
+        // HeapAlloc returns a pointer-aligned base. The next strictly higher
+        // boundary leaves room for the base pointer even when already aligned.
+        boundary := alignment;
+        if boundary < sizeof(*ffi.c_void) { boundary = sizeof(*ffi.c_void); }
+        if size > limits.max(usize) - boundary { return nil; }
+        heap := windows_get_process_heap();
+        if heap == nil { return nil; }
+        base := windows_heap_alloc(heap, heap_no_flags, size + boundary);
+        if base == nil { return nil; }
+        offset := boundary - (usize(base) & (boundary - 1));
+        payload := ptr_cast[*u8](base) + offset;
+        *allocation_header(payload) = base;
+        return payload;
+    }
+
+    private func heap_free(pointer: *ffi.c_void) {
+        base := *allocation_header(ptr_cast[*u8](pointer));
+        heap := windows_get_process_heap();
+        if heap == nil || windows_heap_free(heap, heap_no_flags, base) == 0 {
+            ryo_rt_abort();
+        }
+    }
+} else if sys.target.os == "linux" || sys.target.os == "macos" {
+    private extern "C" func posix_memalign(pointer: **ffi.c_void,
+        alignment: ffi.c_size_t, size: ffi.c_size_t) ffi.c_int;
+    private extern "C" func libc_free(pointer: *ffi.c_void) as "free";
+    private const pointer_alignment: ffi.c_size_t = sizeof(*ffi.c_void);
+
+    private func heap_alloc(size: ffi.c_size_t, alignment: ffi.c_size_t) *ffi.c_void {
+        requested := alignment;
+        if requested < pointer_alignment { requested = pointer_alignment; }
+        var pointer: *ffi.c_void = nil;
+        if posix_memalign(&pointer, requested, size) != 0 { return nil; }
+        return pointer;
+    }
+
+    private func heap_free(pointer: *ffi.c_void) { libc_free(pointer); }
+} else {
+    compile_error("std/mem requires a Windows, Linux, or macOS target");
+}
+
+extern "C" func ryo_rt_abort() noreturn;
+
+type HeapAlloc struct {}
+
+instance Alloc for HeapAlloc {
+    func alloc(self: HeapAlloc, size: usize, alignment: usize) *u8 {
+        pointer := heap_alloc(ffi.c_size_t(size), ffi.c_size_t(alignment));
+        if pointer == nil { ryo_rt_abort(); }
+        return ptr_cast[*u8](pointer);
+    }
+
+    func free(self: HeapAlloc, pointer: *u8) {
+        heap_free(ptr_cast[*ffi.c_void](pointer));
+    }
+}

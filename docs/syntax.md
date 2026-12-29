@@ -125,7 +125,7 @@ Comments use `//` or `/* ... */`; block comments do not nest.
 Reserved keywords are:
 
 ```text
-import as from private type struct enum interface instance for effect error func if compile_if else while break continue switch case test catch
+import as from private aligns type struct enum interface instance for effect error func if compile_if else while break continue switch case test catch
 return var let true false nil mut const control resume uses Self extern defer noreturn void unknown is
 ```
 
@@ -172,6 +172,22 @@ func collect(values: ...u8) {}
 type Predicate = func(u8) bool;
 type NativePredicate = extern "C" func(u8) bool;
 ```
+
+`aligns` is a reserved declaration modifier. It takes one compile-time integer
+expression and appears after a type declaration's name, a variable's type, or a
+structure field's type. The modifier may occur only once on a declaration.
+
+```ryo
+private type CacheLine aligns(64) struct { value: u8 }
+var counter: u32 aligns(64);
+type Packet struct { private payload: u8 aligns(32) }
+```
+
+The alignment expression and its layout consequences are specified in
+[Ryo Alignment](alignment.md).
+
+`aligns` is also accepted on addressable `var` and `let` declarations. Enum
+variants cannot carry an alignment declaration.
 
 Generic bounds use the same separator, as in `T: Reader` and `N: usize`.
 Inferred declarations (`var x = value`, `let x = value`, `const x = value`, and `x := value`)
@@ -256,17 +272,19 @@ are defined in [Type System Specification](semantic.md) and
 ### 3.2 Structures, Variants, and Type Aliases
 
 ```ebnf
-type_decl       ::= "type" identifier [ type_params ] "struct" "{" [ field_decl { "," field_decl } [ "," ] ] "}"
-                  | "type" identifier [ type_params ] "enum" "{" [ variant_decl { "," variant_decl } [ "," ] ] "}"
-                  | "type" identifier [ type_params ] "interface" "{" { interface_spec } "}"
-                  | "type" identifier [ type_params ] "effect"
-                    "{" effect_operation { effect_operation } "}"
-                  | "type" identifier [ type_params ] "=" ( type_expr | interface_composition ) ";"
-                  | "type" identifier type_expr ";"
+type_decl       ::= [ "private" ] "type" identifier [ type_params ] [ alignment_clause ] type_body
+type_body       ::= "struct" "{" [ field_decl { "," field_decl } [ "," ] ] "}"
+                  | "enum" "{" [ variant_decl { "," variant_decl } [ "," ] ] "}"
+                  | "interface" "{" { interface_spec } "}"
+                  | "effect" "{" effect_operation { effect_operation } "}"
+                  | "=" ( type_expr | interface_composition ) ";"
+                  | type_expr ";"
                   | c_record_decl | unknown_decl
-c_record_decl   ::= "type" identifier "extern" '"C"' "struct"
+alignment_clause ::= "aligns" "(" compile_time_integer_expression ")"
+compile_time_integer_expression ::= expression
+c_record_decl   ::= [ "private" ] "type" identifier [ type_params ] [ alignment_clause ] "extern" '"C"' "struct"
                     "{" field_decl { "," field_decl } [ "," ] "}"
-unknown_decl     ::= "type" identifier "unknown" ";"
+unknown_decl     ::= [ "private" ] "type" identifier "unknown" ";"
 type_params     ::= "[" type_parameter { "," type_parameter } "]"
 type_parameter  ::= identifier [ ":" constraint ]
 constraint      ::= "effects" | type_expr | interface_composition
@@ -280,7 +298,7 @@ interface_self_parameter ::= "self" | "*" [ "const" ] "self"
 effect_operation ::= ["suspend"] identifier [ type_params ]
                      "(" [ parameter_list ] ")" [ return_type ] ";"
 embedded_interface ::= qualified_name [ "[" type_arg_list "]" ] ";"
-field_decl      ::= [ "private" ] identifier ":" type_expr
+field_decl      ::= [ "private" ] identifier ":" type_expr [ alignment_clause ]
 variant_decl    ::= identifier [ "(" type_expr ")" ]
 ```
 
@@ -358,6 +376,12 @@ An enum may optionally specify a direct built-in integer type in parentheses
 before `enum`, as in `type Status(i32) enum { Ready = 1, Done, }`. A variant may
 specify an expression after `=`. The expression must be a compile-time integer
 constant, and this syntax is valid only for integer-backed enums.
+
+An enum without a declared integer representation uses the optimization-
+permitted layout described in [Ryo Alignment](alignment.md). The syntax does
+not expose or freeze its discriminant storage. C ABI enum declarations, when
+supported by a target ABI profile, use a separate explicit representation and
+are not inferred from an ordinary enum.
 
 The optional `suspend` modifier is permitted only on ordinary effect
 operations. Its invocation and continuation rules are defined in
@@ -629,11 +653,11 @@ statement          ::= local_decl ";"
                      | return_stmt ";"
 defer_stmt         ::= "defer" expression ";"
 const_decl         ::= "const" identifier [ ":" type_expr ] "=" expression
-let_decl           ::= "let" identifier [ ":" ( type_expr | interface_composition | inferred_array_type ) ] "=" expression
+let_decl           ::= "let" identifier [ ":" ( type_expr | interface_composition | inferred_array_type ) ] [ alignment_clause ] "=" expression
 local_decl         ::= identifier ":=" expression
-var_decl           ::= "var" identifier ":" ( type_expr | interface_composition ) [ "=" expression ]
+var_decl           ::= "var" identifier ":" ( type_expr | interface_composition ) [ alignment_clause ] [ "=" expression ]
                      | "var" identifier "=" expression
-                     | "var" identifier ":" inferred_array_type "=" expression
+                     | "var" identifier ":" inferred_array_type [ alignment_clause ] "=" expression
 assignment         ::= expression assign_op expression
 assign_op          ::= "=" | "+=" | "-=" | "*=" | "/=" | "%="
                      | "&=" | "|=" | "^=" | "<<=" | ">>="
@@ -655,7 +679,9 @@ type_pattern       ::= type_expr
 
 `name := expression` declares a local mutable variable with an inferred type.
 It is not permitted at module scope. `var` declares a mutable variable with
-an optional type annotation under the existing initialization rules. `let`
+an optional type annotation under the existing initialization rules. `aligns`
+may follow the object's type to give its storage an explicit alignment.
+The shorthand `:=` has no alignment modifier. `let`
 declares an immutable variable and requires an initializer, with an optional
 type annotation. Both `var` and `let` are permitted at module and local scope.
 `const` declares a compile-time constant, including generic constants under
@@ -777,6 +803,7 @@ primary          ::= int_lit
                    | array_literal
                    | function_literal
                    | resume_expr
+                   | align_cast_expr
                    | "(" expression ")"
 argument_list    ::= call_argument { "," call_argument } [ "," ]
 call_argument    ::= "..." expression | generic_argument
@@ -794,6 +821,7 @@ underlying_conversion ::= ( array_type | slice_type | tuple_type | "(" pointer_t
 slice_conversion ::= "[" "]" [ "const" ] type_expr "(" expression "," expression ")"
 field_init       ::= identifier ":" expression
 resume_expr      ::= "resume" "(" [ expression ] ")"
+align_cast_expr  ::= "align_cast" "(" expression ")"
 ```
 
 Named conversion targets use ordinary call syntax. Parenthesize a pointer
@@ -935,8 +963,11 @@ var absent: *Item = nil;
 var items: []Item = nil;
 ```
 
-Pointer expressions use `&` for address-of and `*` for dereference. Pointer
-and slice behavior, including field-selection auto-dereference, is defined in
+Pointer expressions use `&` for address-of and `*` for dereference.
+`usize(p)` uses ordinary explicit conversion syntax. Element offsets use
+the existing additive expressions `p + n` and `p - n` and compound assignments
+`p += n` and `p -= n`. Pointer and slice behavior, including field-selection
+auto-dereference, is defined in
 [Pointers and Slices](pointers-and-slices.md).
 `&T{...}` takes the address of an anonymous object initialized from the
 structure literal. Each evaluation creates a fresh object; binding extension
@@ -951,6 +982,9 @@ convert to `[]T` or `[]const T` where a slice is expected, as defined in
 [Pointers and Slices](pointers-and-slices.md).
 `ptr_cast[*T](pointer)` is the built-in explicit conversion to pointer type
 `*T`; `ptr_cast[*const T](pointer)` targets a read-only pointer type.
+`align_cast(pointer)` targets the pointer type required by its surrounding
+expression and applies the alignment-checking rules in [Ryo Alignment](alignment.md).
+The target pointer type is inferred from that surrounding context.
 
 ### 5.2 Variant Construction and Destructuring
 

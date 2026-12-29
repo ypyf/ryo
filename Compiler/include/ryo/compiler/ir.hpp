@@ -99,6 +99,7 @@ enum class HIRExpressionKind {
     Block,
     Resume,
     Convert,
+    AlignCast,
     ArrayToSlice,
     AddressOf,
     Dereference,
@@ -155,6 +156,7 @@ struct HIRDeclaration {
     TypeId type = 0;
     SourceSpan span;
     bool read_only = false;
+    std::optional<std::uint64_t> declared_alignment = std::nullopt;
 };
 
 struct HIRParameter {
@@ -350,6 +352,7 @@ struct MirDeclaration {
     TypeId type = 0;
     SourceSpan span;
     bool read_only = false;
+    std::optional<std::uint64_t> declared_alignment = std::nullopt;
 };
 
 struct HIRVerificationResult;
@@ -400,6 +403,7 @@ struct MirSlot {
     std::optional<ValueId> pointer_value = std::nullopt;
     SourceSpan span = { };
     bool read_only = false;
+    std::optional<std::uint64_t> declared_alignment = std::nullopt;
 };
 
 enum class MirOpcode {
@@ -433,6 +437,7 @@ enum class MirOpcode {
     Unary,
     Binary,
     Convert,
+    AlignCast,
     ArrayToSlice,
     SliceConstruct,
     SliceRange,
@@ -752,6 +757,13 @@ struct CheckedExpressions {
     };
     std::unordered_map<const Expr *, Closure> closures;
     std::unordered_map<const VarDecl *, TypeId> global_types;
+    std::unordered_map<const TypeDecl *, std::optional<std::uint64_t>> declaration_alignments;
+    std::unordered_map<const TypeDecl *, std::shared_ptr<const ConstantExpression>>
+        declaration_alignment_expressions;
+    std::unordered_map<const FieldDecl *, std::optional<std::uint64_t>> field_alignments;
+    std::unordered_map<const FieldDecl *, std::shared_ptr<const ConstantExpression>>
+        field_alignment_expressions;
+    std::unordered_map<const VarDecl *, std::optional<std::uint64_t>> object_alignments;
     std::vector<const VarDecl *> global_initialization_order;
     std::optional<FunctionId> global_initializer;
     std::unordered_map<const VarDecl *, TypeId> constant_binding_types;

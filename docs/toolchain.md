@@ -14,13 +14,6 @@ Xcode or Command Line Tools with a macOS SDK remain platform prerequisites.
 C source inputs and custom native configurations require an external Clang
 toolchain. The LLVM backend remains responsible only for target code generation.
 
-Each parallel codegen unit owns an independent LLVM context, module, and target
-machine. The optimizer and object emitter reuse those objects. Bitcode transfers
-partitions out of the original shared context before parallel optimization.
-Optimized units keep the complete LLVM pipeline for the selected optimization
-level. Explicit mem2reg promotion runs only at O0 because optimized pipelines
-already perform SROA and promotion.
-
 Linux and Windows target emission is available, but bundled runtime publication
 and native executable conformance remain future work. Their host builds retain
 the existing external toolchain workflow. Cross-target object or IR emission
@@ -32,6 +25,29 @@ architecture or operating system use LLVM's generic CPU model. Host-target
 artifacts may use instructions unavailable on older processors with the same
 architecture, so deployments that require a wider CPU baseline should select
 and validate an appropriate target configuration.
+
+## Parallel code generation
+
+Dev, test and release builds share the same lowering and partitioning rules.
+Honor the selected [build profile](modules.md#compilation-units) and CLI
+overrides. Keep local IR names for textual LLVM output. Object emission may
+discard local names while preserving linkage names and requested debug data.
+
+1. Finalize [module storage](compiler-design.md#llvm-storage-representation)
+   and verify the module. For multiple units, order functions by decreasing
+   instruction count and distribute them round-robin. Bound the unit count by
+   the number of function definitions.
+2. Run `StripDeadPrototypesPass` on each partition before serialization.
+   Preserve referenced imports. Submit each partition as soon as its bitcode
+   is ready. Only serialized bitcode crosses LLVM context boundaries.
+3. Give each unit its own LLVM context, module and target machine with the
+   selected target settings. Verify the unit before and after the full LLVM
+   pipeline for its optimization level. Run explicit mem2reg only at O0.
+   Optimized pipelines already perform SROA and promotion.
+4. Collect diagnostics and results in partition order. For executable builds,
+   emit each object on its worker using the same target machine. For single
+   object output, link the optimized bitcode in one context and verify the
+   combined module before emission. Textual LLVM output bypasses partitioning.
 
 ## Release validation
 

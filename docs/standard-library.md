@@ -777,7 +777,7 @@ provide neither unique seeds nor cryptographic entropy.
 
 ## `std/mem`
 
-This module exports the byte-level `Alloc` effect, the `HeapAlloc` handler
+This module exports the byte-level `Alloc` effect, `ArenaAlloc`, the `HeapAlloc` handler
 type, the `AllocationError` enum, and the generic `alloc`, `free`, `zero_bytes`,
 and `copy` functions:
 
@@ -795,12 +795,12 @@ func alloc[T](count: usize) []T uses {Alloc, effects.Failure[AllocationError]};
 func free[T](items: []T) uses {Alloc};
 func zero_bytes(bytes: []u8);
 func copy[T](destination: []T, source: []const T) usize;
-type Arena struct { ... }
-func Arena.new(chunk_size: usize) Self;
-func Arena.alloc[T](self: *Self, count: usize) []T
+type ArenaAlloc struct { ... }
+func ArenaAlloc.new(chunk_size: usize) Self;
+func ArenaAlloc.alloc[T](self: *Self, count: usize) []T
     uses {Alloc, effects.Failure[AllocationError]};
-func Arena.reset(self: *Self);
-func Arena.drop(self: *Self) uses {Alloc};
+func ArenaAlloc.reset(self: *Self);
+func ArenaAlloc.drop(self: *Self) uses {Alloc};
 ```
 
 `zero_bytes` sets every byte in its slice to zero. An empty slice performs no
@@ -820,9 +820,13 @@ specified in [Allocation](allocation.md). The native ABI and runtime failure
 behavior are specified in [Runtime](runtime.md#allocation). Slice construction
 and pointer validity are specified in [Pointers and Slices](pointers-and-slices.md).
 
-`Arena` allocates linked chunks and serves typed slices from the current chunk.
-Each chunk is aligned for the first type placed in it. A request with a larger
-alignment starts a new chunk. `reset` keeps chunks for reuse and invalidates
+`ArenaAlloc` serves typed slices from linked chunks supplied by the active
+`Alloc` handler. Each chunk is aligned for the first type placed in it.
+The arena rounds each offset up to the requested alignment and scans retained
+chunks for sufficient alignment and space before appending a chunk.
+Empty and zero-sized requests consume no storage. Size overflow raises
+`Failure[AllocationError]` before requesting storage.
+`reset` keeps chunks for reuse and invalidates
 all slices returned before the reset. `drop` releases every chunk. Arena
 allocation never individually frees an item, so it is intended for values with
 a shared lifetime.

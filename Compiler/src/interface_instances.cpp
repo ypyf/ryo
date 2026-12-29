@@ -25,7 +25,7 @@ std::optional<TypeId> InterfaceInstances::equality_bound(HIRTypeTable &types, Ty
         return std::nullopt;
     auto bound = types.records[*equality_interface];
     bound.arguments = { GenericArgument { right } };
-    return types.intern(std::move(bound));
+    return types.intern(bound);
 }
 
 bool HIRInterfaceCall::valid_dispatch(const HIRTypeTable &types) const
@@ -142,6 +142,7 @@ std::vector<InstanceMatch> InterfaceInstances::find(
     HIRTypeTable &types, std::optional<TypeId> interface_type, TypeId target_type) const
 {
     std::vector<InstanceMatch> result;
+    TypeAnalysis query(types);
     for (std::size_t index = 0; index < entries.size(); ++index) {
         const auto &entry = entries[index];
         if (interface_type
@@ -155,9 +156,8 @@ std::vector<InstanceMatch> InterfaceInstances::find(
             && (target.kind != pattern.kind || target.symbol != pattern.symbol))
             continue;
         if (entry.parameters.empty()) {
-            TypeAnalysis analysis(types);
-            if (!analysis.inspect(target_type).dependent
-                && (!interface_type || !analysis.inspect(*interface_type).dependent)) {
+            if (!query.inspect(target_type).dependent
+                && (!interface_type || !query.inspect(*interface_type).dependent)) {
                 if (types.equivalent(entry.target_type, target_type)
                     && (!interface_type || types.equivalent(entry.interface_type, *interface_type)))
                     result.push_back({ index, { } });

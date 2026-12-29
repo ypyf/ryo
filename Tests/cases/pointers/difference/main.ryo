@@ -1,0 +1,7 @@
+func difference(a: *i32, b: *i32) isize { return a - b; }
+
+test {}
+
+// RUN: test --emit=llvm-ir
+// EXIT: 1
+// STDERR-CONTAINS: "pointer offset must be an integer"

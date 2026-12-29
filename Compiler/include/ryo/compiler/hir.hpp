@@ -4,6 +4,7 @@
 
 #include <deque>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -23,6 +24,8 @@ struct HIRField {
     std::string name = { };
     TypeId type = 0;
     bool is_private = false;
+    std::optional<std::uint64_t> declared_alignment = std::nullopt;
+    std::shared_ptr<const ConstantExpression> declared_alignment_expression = nullptr;
     SourceSpan span = { };
 };
 
@@ -85,6 +88,8 @@ struct HIRType {
     std::optional<TypeId> enum_underlying = std::nullopt;
     TypeDecl::Kind declaration_kind = TypeDecl::Kind::Struct;
     bool c_layout = false;
+    std::optional<std::uint64_t> declared_alignment = std::nullopt;
+    std::shared_ptr<const ConstantExpression> declared_alignment_expression = nullptr;
     std::optional<ConstantExpression> array_length = std::nullopt;
     bool read_only = false;
     std::vector<TypeId> function_effects = { };
@@ -106,7 +111,7 @@ public:
         constant_application;
     std::vector<DiagnosticRecord> constant_diagnostics;
 
-    TypeId intern(HIRType type);
+    TypeId intern(const HIRType &type);
     // Publish a nominal definition; existing instances are refreshed at the
     // next completion boundary. Interning alone only establishes type identity.
     TypeId define(HIRType type);
@@ -167,7 +172,7 @@ public:
     }
     [[nodiscard]] TypeComputationResult common(TypeId left, TypeId right);
     // Rewriting proceeds bottom-up. Keep the symbolic node for later substitutions.
-    TypeId rebuild(HIRType type);
+    TypeId rebuild(const HIRType &type);
 
 private:
     TypeId common_node(TypeId left, TypeId right);
