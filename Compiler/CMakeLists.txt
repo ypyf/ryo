@@ -1,4 +1,3 @@
-find_package(LLVM CONFIG REQUIRED)
 find_package(Threads REQUIRED)
 find_library(GMP_LIBRARY NAMES gmp REQUIRED)
 find_path(GMP_INCLUDE_DIR gmp.h REQUIRED)

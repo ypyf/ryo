@@ -81,29 +81,49 @@ jobs:
         run: ctest --test-dir build/Release --output-on-failure --parallel 4
 
   build-and-test-windows:
-    # Keep the runner aligned with the Visual Studio 17 2022 generator below.
     runs-on: windows-2022
+    env:
+      VCPKG_DEFAULT_TRIPLET: x64-windows-static
     steps:
       - name: Check out source
         uses: actions/checkout@v6
 
-      - name: Install dependencies
+      # The Windows installer omits LLVM's development files. The 23.1.8
+      # release has no x64 Windows archive, so use the full 23.1.7 SDK.
+      - name: Install LLVM SDK
         shell: pwsh
+        working-directory: ${{ runner.temp }}
         run: |
-          choco install llvm --version=23.1.8 --no-progress --yes
-          vcpkg install gmp:x64-windows
-          "LLVM_DIR=C:/Program Files/LLVM/lib/cmake/llvm" >> $env:GITHUB_ENV
+          $version = '23.1.7'
+          $package = "clang+llvm-$version-x86_64-pc-windows-msvc"
+          $archive = [uri]::EscapeDataString("$package.tar.xz")
+          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/$archive"
+          curl.exe --fail --location --retry 3 --output llvm.tar.xz $url
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-FileHash llvm.tar.xz).Hash -ne '3e54d03209f260e806a303304766ce1c8451b931f846fbfb94938416c632eac0') {
+            throw 'LLVM SDK SHA-256 mismatch'
+          }
+          cmake -E tar xf llvm.tar.xz
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $bin = "$env:RUNNER_TEMP\$package\bin"
+          $llvmDir = & "$bin\llvm-config.exe" --cmakedir
+          if ($LASTEXITCODE -or !(Test-Path "$llvmDir\LLVMConfig.cmake")) {
+            throw "Missing LLVMConfig.cmake in $llvmDir"
+          }
+          "LLVM_BIN=$bin" >> $env:GITHUB_ENV
+          "LLVM_DIR=$llvmDir" >> $env:GITHUB_ENV
 
-      - name: Configure
-        shell: pwsh
-        run: >-
-          cmake -S . -B build/Release -G "Visual Studio 17 2022" -A x64
-          -DLLVM_DIR="$env:LLVM_DIR"
-          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
-          -DVCPKG_TARGET_TRIPLET=x64-windows
+      - name: Install dependencies
+        run: vcpkg install gmp zlib zstd libxml2
 
-      - name: Build
-        run: cmake --build build/Release --config Release --parallel
-
-      - name: Run tests
-        run: ctest --test-dir build/Release -C Release --output-on-failure --parallel 4
+      # Keep the VS environment active for Ninja, clang-cl and the test driver.
+      - name: Configure, build and test
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=x64 || exit /b 1
+          set "PATH=%LLVM_BIN%;%PATH%"
+          cmake -S . -B build/Release -G Ninja ^
+            -DCMAKE_BUILD_TYPE=Release ^
+            -DLLVM_DIR="%LLVM_DIR%" || exit /b 1
+          cmake --build build/Release --parallel || exit /b 1
+          ctest --test-dir build/Release --output-on-failure --parallel 4
