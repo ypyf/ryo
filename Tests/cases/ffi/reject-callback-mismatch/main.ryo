@@ -1,5 +1,5 @@
 type Callback = extern "C" func(i32) i32;
-pub export "C" func wrong(value: f64) i32 { return 1; }
+export "C" func wrong(value: f64) i32 { return 1; }
 func main() { let callback: Callback = wrong; }
 // RUN: compile --emit=llvm-ir
 // EXIT: 1

@@ -202,7 +202,7 @@ whose storage remains live for the entire native use.
 type Callback = extern "C" func(ffi.c_int, *ffi.c_void) ffi.c_int;
 extern "C" func invoke(callback: Callback, data: *ffi.c_void) ffi.c_int;
 
-pub export "C" func add(value: ffi.c_int, data: *ffi.c_void) ffi.c_int as "ryo_add" {
+export "C" func add(value: ffi.c_int, data: *ffi.c_void) ffi.c_int as "ryo_add" {
     let total = ptr_cast[*ffi.c_int](data);
     *total += value;
     return *total;
@@ -233,10 +233,15 @@ produces its native pointer in value position. For an export, this is the C ABI
 wrapper's address, never the internal Ryo entry point. Ordinary Ryo functions and
 capturing closures do not implicitly convert to C pointers.
 
-C exports require `pub export "C"` on a nongeneric, fixed-arity top-level function.
-Its default exported symbol is its name; `as` overrides it. `main` is reserved
-for the compiler-generated program entry. The compiler emits
-a C ABI wrapper and preserves the export even without a Ryo reference. Calls
+`export "C"` requires a nongeneric, fixed-arity top-level function. The
+compiler emits a C ABI wrapper with external linkage and preserves the symbol
+even without a Ryo reference. The symbol defaults to the function name.
+`as` overrides it. `main` is reserved for the compiler-generated program entry.
+
+Both `export "C" func` and `pub export "C" func` export the same C symbol.
+Only the latter lets other Ryo modules call the function or take its address
+by its Ryo name. In the example above, C can call `ryo_add` while the Ryo
+name `add` is private to its module. Calls
 by its Ryo name continue to obey Ryo semantics. Exports may accept and return C
 records. A callback must handle all effects inside its own body; it cannot
 access a caller's lexical effect handlers through C. Suspension may not escape
@@ -319,7 +324,7 @@ void install_log(void) { SetTraceLogCallback(log_bridge); }
 ```
 
 ```ryo
-pub export "C" func ryo_log(level: ffi.c_int, text: *const ffi.c_char, length: ffi.c_size_t) {
+export "C" func ryo_log(level: ffi.c_int, text: *const ffi.c_char, length: ffi.c_size_t) {
     print([]const u8(ptr_cast[*const u8](text), length));
 }
 extern "C" func install_log();

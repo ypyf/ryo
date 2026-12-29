@@ -4551,12 +4551,11 @@ void TypeChecker::validate_func_decl(const FuncDecl &function, std::size_t file_
         if (function.uses.has_value())
             report(file_index, "C declarations cannot have effect clauses", function.span);
         if (function.export_symbol
-            && (function.is_private || function.owner_target()
-                || !function.generic_parameters.empty() || function.c_variadic
-                || function.export_symbol->empty()
+            && (function.owner_target() || !function.generic_parameters.empty()
+                || function.c_variadic || function.export_symbol->empty()
                 || function.export_symbol->find('\0') != std::string::npos))
             report(file_index,
-                "C exports require a public non-generic fixed-arity function and a valid symbol",
+                "C exports require a non-generic fixed-arity top-level function and a valid symbol",
                 function.span);
         for (const auto &parameter : function.parameters)
             if (!c_compatible(facts_.checked_type_expressions.at(&parameter.type)))

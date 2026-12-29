@@ -38,11 +38,11 @@ with tempfile.TemporaryDirectory(prefix="ryo-panic-trace-") as temporary:
         (
             'type Callback = extern "C" func();\n'
             'extern "C" func native_invoke(f: Callback);\n'
-            'pub export "C" func ryo_callback() { panic(); }\n'
+            'export "C" func ryo_callback() { panic(); }\n'
             "func main() { native_invoke(ryo_callback); }\n",
-            r"Panic: execution aborted\n  at main\.ryo:3:38\n\nStack trace:\n"
+            r"Panic: execution aborted\n  at main\.ryo:3:34\n\nStack trace:\n"
             r"  at 0x[0-9a-f]{16} ryo_rt_abort_at \+ [0-9]+\n"
-            r"  at main\.ryo:3:38\n"
+            r"  at main\.ryo:3:34\n"
             r"  at 0x[0-9a-f]{16} native_invoke \+ [0-9]+\n  at main\.ryo:4:15\n",
         ),
     )

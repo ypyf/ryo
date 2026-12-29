@@ -1,5 +1,5 @@
 type E effect { read() i32; }
-pub export "C" func callback() i32 { return E.read(); }
+export "C" func callback() i32 { return E.read(); }
 func main() {}
 // RUN: compile --emit=llvm-ir
 // EXIT: 1

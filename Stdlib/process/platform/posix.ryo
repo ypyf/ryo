@@ -425,7 +425,7 @@ func reap_detached_process(argument: *ffi.c_void) *ffi.c_void {
 return nil;
 }
 
-pub export "C" func ryo_std_process_reap_detached(argument: *ffi.c_void) *ffi.c_void {
+export "C" func ryo_std_process_reap_detached(argument: *ffi.c_void) *ffi.c_void {
     return reap_detached_process(argument);
 }
 

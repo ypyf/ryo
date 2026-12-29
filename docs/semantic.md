@@ -595,8 +595,10 @@ the resulting value type and the remaining effect requirements.
 ### Imported symbols
 
 Top-level declarations, named structure fields and type-owned methods are
-private to their module unless marked `pub`. See [Visibility](modules.md#visibility)
-for member access and instance visibility.
+private to their module unless marked `pub`. This rule also applies to the
+Ryo name of a [C export](c-interop.md#function-pointers-and-callbacks).
+`export "C"` always exports the native symbol regardless of `pub`.
+See [Visibility](modules.md#visibility) for member access and instance visibility.
 
 The selected project directory defines the Root Module and the base for all
 ordinary imports, including transitive imports. Only the Root Module's `main`

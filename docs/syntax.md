@@ -16,8 +16,7 @@ qualified_import ::= "import" string_lit [ "as" identifier ]
 named_import ::= "import" "{" import_item { "," import_item } [ "," ] "}" "from" string_lit
 import_item ::= import_name [ "as" identifier ]
 import_name ::= identifier { "." identifier }
-top_decl   ::= [ "pub" ] ( type_decl | function_decl | extern_func_decl | method_decl )
-             | "pub" c_export_decl
+top_decl   ::= [ "pub" ] ( type_decl | function_decl | extern_func_decl | c_export_decl | method_decl )
              | [ "pub" ] ( const_decl | generic_const_decl | var_decl | let_decl ) ";"
              | instance_decl | test_decl | compile_if_decl
 test_decl  ::= "test" [ identifier | string_lit ] block
@@ -540,8 +539,9 @@ Explicit C records, incomplete types, native function pointers, `extern "C"`
 imports and `export "C"` definitions are specified in
 [C Interoperability](c-interop.md). Native function pointer parameter lists
 contain types, without parameter names. Explicit C signatures do not accept
-`uses`. C exports require `pub` and a fixed arity. C record construction keeps
-the existing `Color{r: 230, g: 41, b: 55, a: 255}` form.
+`uses`. C exports require a fixed arity. The optional `pub` precedes `export "C"`
+and controls only Ryo module visibility. C record construction keeps the
+existing `Color{r: 230, g: 41, b: 55, a: 255}` form.
 
 Tuple types and values are positional. Parentheses without a comma are grouping,
 so a one-element tuple requires a trailing comma. Anonymous structure types use
