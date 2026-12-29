@@ -26,6 +26,11 @@ artifacts may use instructions unavailable on older processors with the same
 architecture, so deployments that require a wider CPU baseline should select
 and validate an appropriate target configuration.
 
+For Linux targets the LLVM module and every target machine use
+position-independent code. This applies to standalone objects and to
+each parallel code generation unit so the system linker can build a PIE.
+The linker retains the toolchain's default executable policy.
+
 ## Parallel code generation
 
 Dev, test and release builds share the same lowering and partitioning rules.

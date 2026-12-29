@@ -1,4 +1,4 @@
-"""Check profile defaults, diagnostic metadata, and native symbol stripping."""
+"""Check profile defaults, diagnostic metadata, and native linking."""
 
 from pathlib import Path
 import subprocess
@@ -72,3 +72,21 @@ with tempfile.TemporaryDirectory(prefix="ryo-build-profiles-") as temporary:
         assert result.returncode == 0, result.stderr
         names = subprocess.run(["nm", output], capture_output=True, text=True)
         assert ("ryo_fn_" in names.stdout) == symbols, names.stdout
+
+    if sys.platform == "linux":
+        # Exercise byte literals and source locations with both the primary
+        # target machine and parallel workers, even on non-PIE-by-default hosts.
+        (root / "main.ryo").write_text(
+            'func message() []const u8 { return "linked"; }\n'
+            'func main() { print(message()); }\n'
+        )
+        manifest.write_text(
+            'name = "profiles"\n[native.pie]\nlink_args = ["-pie", "-Wl,-z,text"]\n'
+        )
+        for units in (1, 4):
+            result = subprocess.run(
+                [ryo, "run", "--opt-level=0", f"--codegen-units={units}", "-o", output],
+                cwd=root, capture_output=True, text=True,
+            )
+            assert result.returncode == 0, result.stderr
+            assert result.stdout == "linked", result.stdout

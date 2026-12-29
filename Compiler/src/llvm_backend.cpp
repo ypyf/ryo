@@ -119,10 +119,19 @@ constexpr auto print_buffer_capacity = limits::llvm_print_buffer_capacity;
     const Triple &triple, StringRef cpu, StringRef features, OptLevel level, std::string &error)
 {
     const auto *target = TargetRegistry::lookupTarget(triple, error);
-    if (target == nullptr)
+    if (target == nullptr) {
+        error = "unknown LLVM target `" + triple.str() + "`: " + error;
         return nullptr;
-    return std::unique_ptr<TargetMachine>(target->createTargetMachine(triple, cpu, features,
-        TargetOptions { }, std::nullopt, std::nullopt, codegen_opt_level(level)));
+    }
+    // Linux toolchains may link PIE by default, including across codegen units.
+    std::optional<Reloc::Model> relocation;
+    if (triple.isOSLinux())
+        relocation = Reloc::PIC_;
+    auto machine = std::unique_ptr<TargetMachine>(target->createTargetMachine(triple, cpu, features,
+        TargetOptions { }, relocation, std::nullopt, codegen_opt_level(level)));
+    if (!machine)
+        error = "LLVM cannot create target machine for `" + triple.str() + "`";
+    return machine;
 }
 
 [[nodiscard]] std::string serialize_module(Module &module)
@@ -191,13 +200,6 @@ LlvmBackend::LlvmBackend(const MirProgram &program, std::string requested_triple
                 + "`; supported architectures are arm64 and x86-64");
         return;
     }
-    std::string error;
-    const auto *target = TargetRegistry::lookupTarget(llvm_triple, error);
-    if (target == nullptr) {
-        result_.diagnostics.emplace_back(
-            DiagnosticPhase::Backend, "unknown LLVM target `" + triple + "`: " + error);
-        return;
-    }
     // The default target is the current host.  Supplying the host CPU lets LLVM
     // select the matching scheduling model and instruction set instead of
     // falling back to the deliberately conservative generic model.  Keep
@@ -213,11 +215,11 @@ LlvmBackend::LlvmBackend(const MirProgram &program, std::string requested_triple
             cpu = host_cpu;
     }
     target_cpu_ = cpu.str();
-    target_machine_.reset(target->createTargetMachine(llvm_triple, cpu, "", TargetOptions { },
-        std::nullopt, std::nullopt, codegen_opt_level(opt_level_)));
+    std::string error;
+    target_machine_
+        = create_target_machine(llvm_triple, target_cpu_, target_features_, opt_level_, error);
     if (target_machine_ == nullptr) {
-        result_.diagnostics.emplace_back(
-            DiagnosticPhase::Backend, "LLVM cannot create target machine for `" + triple + "`");
+        result_.diagnostics.emplace_back(DiagnosticPhase::Backend, error);
         return;
     }
     // Local IR names are only observable in textual dumps. DWARF and
@@ -225,6 +227,8 @@ LlvmBackend::LlvmBackend(const MirProgram &program, std::string requested_triple
     context_.setDiscardValueNames(!retain_module_text_);
     module_.setTargetTriple(llvm_triple);
     module_.setDataLayout(target_machine_->createDataLayout());
+    if (llvm_triple.isOSLinux())
+        module_.setPICLevel(PICLevel::BigPIC);
 }
 
 LlvmBackendResult LlvmBackend::lower()
@@ -341,7 +345,7 @@ LlvmBackendResult LlvmBackend::lower()
             auto target = create_target_machine(
                 target_triple, target_cpu_, target_features_, opt_level_, target_error);
             if (!target) {
-                unit_errors[index] = "LLVM cannot create codegen target: " + target_error;
+                unit_errors[index] = std::move(target_error);
                 return;
             }
             if (const auto diagnostic = optimize_module(*unit, *target, opt_level_)) {
