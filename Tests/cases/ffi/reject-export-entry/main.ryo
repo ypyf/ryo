@@ -1,4 +1,4 @@
-export "C" func callback() as "main" {}
+pub export "C" func callback() as "main" {}
 func main() {}
 // RUN: compile --emit=llvm-ir
 // EXIT: 1

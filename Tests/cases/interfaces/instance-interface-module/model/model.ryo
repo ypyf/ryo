@@ -1,1 +1,1 @@
-type Item struct { value: i32 }
+pub type Item struct { pub value: i32 }

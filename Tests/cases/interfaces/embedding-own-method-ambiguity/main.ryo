@@ -1,5 +1,5 @@
-type A interface { read(self) i32; }
-type B interface { A; read(self) i32; }
+type A interface { pub read(self) i32; }
+type B interface { A; pub read(self) i32; }
 instance A for i32 { func read(self: i32) i32 { return self; } }
 instance B for i32 { func read(self: i32) i32 { return 0; } }
 func read[T: B](value: T) { value.read(); }

@@ -130,15 +130,16 @@ types. All such requirements participate in the same ambiguity checks.
 `instance E for T` declares how a value of named type `T` handles the
 operations of effect `E`. The declaration belongs in the module defining
 `E` or `T`. Two implementations must never match the same effect and target
-pair. Instance blocks cannot be private. A private effect operation is
+pair. Instance blocks and their members take no visibility modifier. Each
+effect or error operation is private unless marked `pub`. A private effect operation is
 inaccessible outside the effect's module and can only be implemented for a
 target type declared in that module.
 
 For example, a private error operation is visible only inside its module:
 
 ```ryo
-type NetworkError error {
-    private raise(code: i32);
+pub type NetworkError error {
+    raise(code: i32);
 }
 ```
 

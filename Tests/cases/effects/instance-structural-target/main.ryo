@@ -1,4 +1,4 @@
-type Flush effect { flush(); }
+type Flush effect { pub flush(); }
 
 instance Flush for []u8 {
     func flush(self: Self) {}

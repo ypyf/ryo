@@ -1,4 +1,4 @@
-type Result[T, E] enum {
+pub type Result[T, E] enum {
     Ok(T),
     Err(E),
 }

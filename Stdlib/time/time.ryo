@@ -5,22 +5,22 @@ import "std/ffi";
 import "std/sys";
 
 compile_if sys.target.os == "windows" {
-    private type FileTime extern "C" struct { low: u32, high: u32 }
-    private extern "C" func windows_system_time(value: *FileTime)
+    type FileTime extern "C" struct { low: u32, high: u32 }
+    extern "C" func windows_system_time(value: *FileTime)
         as "GetSystemTimeAsFileTime";
-    private extern "C" func windows_query_counter(value: *i64) ffi.c_int
+    extern "C" func windows_query_counter(value: *i64) ffi.c_int
         as "QueryPerformanceCounter";
-    private extern "C" func windows_query_frequency(value: *i64) ffi.c_int
+    extern "C" func windows_query_frequency(value: *i64) ffi.c_int
         as "QueryPerformanceFrequency";
-    private extern "C" func windows_sleep(milliseconds: ffi.c_uint) as "Sleep";
+    extern "C" func windows_sleep(milliseconds: ffi.c_uint) as "Sleep";
 
-    private const windows_epoch_seconds: i64 = 11644473600;
-    private const windows_tick_nanos: i64 = 100;
-    private const milliseconds_nanos: u64 = 1000000;
-    private const seconds_nanos: i64 = 1000000000;
-    private const windows_max_sleep_milliseconds: u64 = u64(limits.max(u32));
+    const windows_epoch_seconds: i64 = 11644473600;
+    const windows_tick_nanos: i64 = 100;
+    const milliseconds_nanos: u64 = 1000000;
+    const seconds_nanos: i64 = 1000000000;
+    const windows_max_sleep_milliseconds: u64 = u64(limits.max(u32));
 
-    private func wall_nanos() i64 {
+    func wall_nanos() i64 {
         var value = FileTime{low: 0, high: 0};
         windows_system_time(&value);
         let ticks = (u64(value.high) << 32) | u64(value.low);
@@ -34,7 +34,7 @@ compile_if sys.target.os == "windows" {
         return total - epoch;
     }
 
-    private func monotonic_nanos() u64 {
+    func monotonic_nanos() u64 {
         var counter: i64 = 0;
         var frequency: i64 = 0;
         if windows_query_counter(&counter) == 0 || windows_query_frequency(&frequency) == 0
@@ -48,7 +48,7 @@ compile_if sys.target.os == "windows" {
         return base + fraction;
     }
 
-    private func sleep_nanos(nanos: u64) {
+    func sleep_nanos(nanos: u64) {
         remaining := nanos;
         while remaining > 0 {
             milliseconds := (remaining + milliseconds_nanos - 1) / milliseconds_nanos;
@@ -62,17 +62,17 @@ compile_if sys.target.os == "windows" {
         }
     }
 } else if sys.target.os == "linux" {
-    private type Timespec extern "C" struct { seconds: ffi.c_long, nanoseconds: ffi.c_long }
-    private extern "C" func clock_gettime(clock: ffi.c_int, value: *Timespec) ffi.c_int;
-    private extern "C" func nanosleep(request: *const Timespec, remaining: *Timespec) ffi.c_int;
-    private extern "C" func __errno_location() *ffi.c_int;
-    private const monotonic_clock: i32 = 1;
-    private func wall_nanos() i64 {
+    type Timespec extern "C" struct { seconds: ffi.c_long, nanoseconds: ffi.c_long }
+    extern "C" func clock_gettime(clock: ffi.c_int, value: *Timespec) ffi.c_int;
+    extern "C" func nanosleep(request: *const Timespec, remaining: *Timespec) ffi.c_int;
+    extern "C" func __errno_location() *ffi.c_int;
+    const monotonic_clock: i32 = 1;
+    func wall_nanos() i64 {
         var value = Timespec{seconds: 0, nanoseconds: 0};
         if clock_gettime(0, &value) != 0 { panic(); }
         return unix_nanos(i64(value.seconds), i64(value.nanoseconds));
     }
-    private func monotonic_nanos() u64 {
+    func monotonic_nanos() u64 {
         var value = Timespec{seconds: 0, nanoseconds: 0};
         if clock_gettime(monotonic_clock, &value) != 0 { panic(); }
         let seconds = u64(value.seconds);
@@ -82,7 +82,7 @@ compile_if sys.target.os == "windows" {
         }
         return seconds * 1000000000 + nanoseconds;
     }
-    private func sleep_nanos(nanos: u64) {
+    func sleep_nanos(nanos: u64) {
         remaining := nanos;
         while remaining > 0 {
             seconds := remaining / 1000000000;
@@ -100,17 +100,17 @@ compile_if sys.target.os == "windows" {
         }
     }
 } else if sys.target.os == "macos" {
-    private type Timespec extern "C" struct { seconds: ffi.c_long, nanoseconds: ffi.c_long }
-    private extern "C" func clock_gettime(clock: ffi.c_int, value: *Timespec) ffi.c_int;
-    private extern "C" func nanosleep(request: *const Timespec, remaining: *Timespec) ffi.c_int;
-    private extern "C" func __error() *ffi.c_int;
-    private const monotonic_clock: i32 = 6;
-    private func wall_nanos() i64 {
+    type Timespec extern "C" struct { seconds: ffi.c_long, nanoseconds: ffi.c_long }
+    extern "C" func clock_gettime(clock: ffi.c_int, value: *Timespec) ffi.c_int;
+    extern "C" func nanosleep(request: *const Timespec, remaining: *Timespec) ffi.c_int;
+    extern "C" func __error() *ffi.c_int;
+    const monotonic_clock: i32 = 6;
+    func wall_nanos() i64 {
         var value = Timespec{seconds: 0, nanoseconds: 0};
         if clock_gettime(0, &value) != 0 { panic(); }
         return unix_nanos(i64(value.seconds), i64(value.nanoseconds));
     }
-    private func monotonic_nanos() u64 {
+    func monotonic_nanos() u64 {
         var value = Timespec{seconds: 0, nanoseconds: 0};
         if clock_gettime(monotonic_clock, &value) != 0 { panic(); }
         let seconds = u64(value.seconds);
@@ -120,7 +120,7 @@ compile_if sys.target.os == "windows" {
         }
         return seconds * 1000000000 + nanoseconds;
     }
-    private func sleep_nanos(nanos: u64) {
+    func sleep_nanos(nanos: u64) {
         remaining := nanos;
         while remaining > 0 {
             seconds := remaining / 1000000000;
@@ -141,7 +141,7 @@ compile_if sys.target.os == "windows" {
     compile_error("std/time currently requires a Windows, Linux, or macOS target");
 }
 
-private func unix_nanos(seconds: i64, nanoseconds: i64) i64 {
+func unix_nanos(seconds: i64, nanoseconds: i64) i64 {
     const billion: i64 = 1000000000;
     if nanoseconds < 0 || nanoseconds >= billion { panic(); }
     const minimum = limits.min(i64);
@@ -159,45 +159,45 @@ private func unix_nanos(seconds: i64, nanoseconds: i64) i64 {
     return seconds * billion + nanoseconds;
 }
 
-type Duration struct {
-    private nanos: u64,
+pub type Duration struct {
+    nanos: u64,
 }
 
-func Duration.from_nanos(value: u64) Self {
+pub func Duration.from_nanos(value: u64) Self {
     return Self{nanos: value};
 }
 
-func Duration.from_micros(value: u64) Self {
+pub func Duration.from_micros(value: u64) Self {
     if value > (limits.max(u64) / 1000) { panic(); }
     return Self{nanos: value * 1000};
 }
 
-func Duration.from_millis(value: u64) Self {
+pub func Duration.from_millis(value: u64) Self {
     if value > (limits.max(u64) / 1000000) { panic(); }
     return Self{nanos: value * 1000000};
 }
 
-func Duration.from_secs(value: u64) Self {
+pub func Duration.from_secs(value: u64) Self {
     if value > (limits.max(u64) / 1000000000) { panic(); }
     return Self{nanos: value * 1000000000};
 }
 
-func Duration.as_nanos(self: Self) u64 { return self.nanos; }
-func Duration.as_micros(self: Self) u64 { return self.nanos / 1000; }
-func Duration.as_millis(self: Self) u64 { return self.nanos / 1000000; }
-func Duration.as_secs(self: Self) u64 { return self.nanos / 1000000000; }
+pub func Duration.as_nanos(self: Self) u64 { return self.nanos; }
+pub func Duration.as_micros(self: Self) u64 { return self.nanos / 1000; }
+pub func Duration.as_millis(self: Self) u64 { return self.nanos / 1000000; }
+pub func Duration.as_secs(self: Self) u64 { return self.nanos / 1000000000; }
 
-func Duration.checked_add(self: Self, other: Self) Option[Duration] {
+pub func Duration.checked_add(self: Self, other: Self) Option[Duration] {
     if self.nanos > limits.max(u64) - other.nanos { return None; }
     return Some(Self{nanos: self.nanos + other.nanos});
 }
 
-func Duration.checked_sub(self: Self, other: Self) Option[Duration] {
+pub func Duration.checked_sub(self: Self, other: Self) Option[Duration] {
     if self.nanos < other.nanos { return None; }
     return Some(Self{nanos: self.nanos - other.nanos});
 }
 
-func Duration.less_than(self: Self, other: Self) bool {
+pub func Duration.less_than(self: Self, other: Self) bool {
     return self.nanos < other.nanos;
 }
 
@@ -207,36 +207,36 @@ instance Eq[Self] for Duration {
     }
 }
 
-type Instant struct {
-    private nanos: u64,
+pub type Instant struct {
+    nanos: u64,
 }
 
-func Instant.from_nanos(value: u64) Self {
+pub func Instant.from_nanos(value: u64) Self {
     return Self{nanos: value};
 }
 
-func Instant.as_nanos(self: Self) u64 {
+pub func Instant.as_nanos(self: Self) u64 {
     return self.nanos;
 }
 
-func Instant.checked_duration_since(self: Self, earlier: Self) Option[Duration] {
+pub func Instant.checked_duration_since(self: Self, earlier: Self) Option[Duration] {
     if self.nanos < earlier.nanos { return None; }
     return Some(Duration.from_nanos(self.nanos - earlier.nanos));
 }
 
-func Instant.duration_since(self: Self, earlier: Self) Duration {
+pub func Instant.duration_since(self: Self, earlier: Self) Duration {
     switch self.checked_duration_since(earlier) {
     case Some(duration): return duration;
     case None: return Duration.from_nanos(0);
     }
 }
 
-func Instant.checked_add(self: Self, duration: Duration) Option[Instant] {
+pub func Instant.checked_add(self: Self, duration: Duration) Option[Instant] {
     if self.nanos > limits.max(u64) - duration.as_nanos() { return None; }
     return Some(Self{nanos: self.nanos + duration.as_nanos()});
 }
 
-func Instant.is_before(self: Self, other: Self) bool {
+pub func Instant.is_before(self: Self, other: Self) bool {
     return self.nanos < other.nanos;
 }
 
@@ -246,19 +246,19 @@ instance Eq[Self] for Instant {
     }
 }
 
-type Timestamp struct {
-    private unix_nanos: i64,
+pub type Timestamp struct {
+    unix_nanos: i64,
 }
 
-func Timestamp.from_unix_nanos(value: i64) Self {
+pub func Timestamp.from_unix_nanos(value: i64) Self {
     return Self{unix_nanos: value};
 }
 
-func Timestamp.as_unix_nanos(self: Self) i64 {
+pub func Timestamp.as_unix_nanos(self: Self) i64 {
     return self.unix_nanos;
 }
 
-func Timestamp.checked_duration_since(self: Self, earlier: Self) Option[Duration] {
+pub func Timestamp.checked_duration_since(self: Self, earlier: Self) Option[Duration] {
     if self.unix_nanos < earlier.unix_nanos { return None; }
     if earlier.unix_nanos < 0 && self.unix_nanos >= 0 {
         let earlier_magnitude = u64(~earlier.unix_nanos) + 1;
@@ -267,14 +267,14 @@ func Timestamp.checked_duration_since(self: Self, earlier: Self) Option[Duration
     return Some(Duration.from_nanos(u64(self.unix_nanos - earlier.unix_nanos)));
 }
 
-func Timestamp.duration_since(self: Self, earlier: Self) Duration {
+pub func Timestamp.duration_since(self: Self, earlier: Self) Duration {
     switch self.checked_duration_since(earlier) {
     case Some(duration): return duration;
     case None: return Duration.from_nanos(0);
     }
 }
 
-func Timestamp.checked_add(self: Self, duration: Duration) Option[Timestamp] {
+pub func Timestamp.checked_add(self: Self, duration: Duration) Option[Timestamp] {
     let amount = duration.as_nanos();
     if self.unix_nanos >= 0 {
         if amount > u64(limits.max(i64)) - u64(self.unix_nanos) { return None; }
@@ -295,7 +295,7 @@ func Timestamp.checked_add(self: Self, duration: Duration) Option[Timestamp] {
     return Some(Self{unix_nanos: i64(positive)});
 }
 
-func Timestamp.is_before(self: Self, other: Self) bool {
+pub func Timestamp.is_before(self: Self, other: Self) bool {
     return self.unix_nanos < other.unix_nanos;
 }
 
@@ -305,11 +305,11 @@ instance Eq[Self] for Timestamp {
     }
 }
 
-type WallClock effect {
-    now() Timestamp;
+pub type WallClock effect {
+    pub now() Timestamp;
 }
 
-type SystemClock struct {}
+pub type SystemClock struct {}
 
 instance WallClock for SystemClock {
     func now(self: Self) Timestamp {
@@ -317,8 +317,8 @@ instance WallClock for SystemClock {
     }
 }
 
-type MonotonicClock effect {
-    now() Instant;
+pub type MonotonicClock effect {
+    pub now() Instant;
 }
 
 instance MonotonicClock for SystemClock {
@@ -327,8 +327,8 @@ instance MonotonicClock for SystemClock {
     }
 }
 
-type Sleep effect {
-    sleep(duration: Duration);
+pub type Sleep effect {
+    pub sleep(duration: Duration);
 }
 
 instance Sleep for SystemClock {

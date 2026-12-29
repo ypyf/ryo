@@ -8,8 +8,8 @@ This specification defines `==`, `!=`, and their integration with the standard
 `std/ops` declares the following interface:
 
 ```ryo
-type Eq[Rhs] interface {
-    eq(self, other: Rhs) bool;
+pub type Eq[Rhs] interface {
+    pub eq(self, other: Rhs) bool;
 }
 ```
 

@@ -2,30 +2,30 @@ import "std/ffi";
 import "std/sys";
 import "std/fs/kinds" as kinds;
 
-type DirectoryRecord struct {
-    name: *const ffi.c_char,
-    kind: kinds.EntryKind,
+pub type DirectoryRecord struct {
+    pub name: *const ffi.c_char,
+    pub kind: kinds.EntryKind,
 }
 
-type DirHandle = *ffi.c_void;
+pub type DirHandle = *ffi.c_void;
 
-type OpenResult struct {
-    valid: bool,
-    handle: DirHandle,
-    entry: *ffi.c_void,
-    error_code: i32,
+pub type OpenResult struct {
+    pub valid: bool,
+    pub handle: DirHandle,
+    pub entry: *ffi.c_void,
+    pub error_code: i32,
 }
 
-private type DirentKind(u8) enum { Directory = 4, RegularFile = 8 }
-private type ErrorCode(i32) enum { NoSuchFile = 2, NotDirectory = 20 }
-private type StatMode(u32) enum {
+type DirentKind(u8) enum { Directory = 4, RegularFile = 8 }
+type ErrorCode(i32) enum { NoSuchFile = 2, NotDirectory = 20 }
+type StatMode(u32) enum {
     TypeMask = 61440,
     Directory = 16384,
     RegularFile = 32768,
 }
-private const linux_dirent_name_chars: usize = 256;
-private const macos_dirent_name_chars: usize = 1024;
-private type DirectoryPermission(u32) enum {
+const linux_dirent_name_chars: usize = 256;
+const macos_dirent_name_chars: usize = 1024;
+type DirectoryPermission(u32) enum {
     OwnerRead = 256,
     OwnerWrite = 128,
     OwnerExecute = 64,
@@ -36,39 +36,39 @@ private type DirectoryPermission(u32) enum {
     OtherWrite = 2,
     OtherExecute = 1,
 }
-private const default_directory_mode: ffi.c_uint = ffi.c_uint(
+const default_directory_mode: ffi.c_uint = ffi.c_uint(
     u32(DirectoryPermission.OwnerRead) | u32(DirectoryPermission.OwnerWrite)
         | u32(DirectoryPermission.OwnerExecute) | u32(DirectoryPermission.GroupRead)
         | u32(DirectoryPermission.GroupWrite) | u32(DirectoryPermission.GroupExecute)
         | u32(DirectoryPermission.OtherRead) | u32(DirectoryPermission.OtherWrite)
         | u32(DirectoryPermission.OtherExecute));
-private const success: i32 = 0;
-private const failure: i32 = -1;
+const success: i32 = 0;
+const failure: i32 = -1;
 
 compile_if sys.target.os == "linux" {
-    private type Dirent extern "C" struct {
+    type Dirent extern "C" struct {
         inode: u64,
         offset: i64,
         record_length: u16,
         kind: u8,
         name: [linux_dirent_name_chars]ffi.c_char,
     }
-    private type StatHead extern "C" struct { device: u64, inode: u64, links: u64, mode: u32 }
-    private type StatStorage extern "C" struct { words: [24]u64 }
-    private extern "C" func opendir(path: *const ffi.c_char) *ffi.c_void;
-    private extern "C" func readdir(directory: *ffi.c_void) *Dirent;
-    private extern "C" func closedir(directory: *ffi.c_void) ffi.c_int;
-    private extern "C" func stat(path: *const ffi.c_char, value: *ffi.c_void) ffi.c_int;
-    private extern "C" func mkdir(path: *const ffi.c_char, mode: ffi.c_uint) ffi.c_int;
-    private extern "C" func libc_remove(path: *const ffi.c_char) ffi.c_int as "remove";
-    private extern "C" func libc_rename(source: *const ffi.c_char,
+    type StatHead extern "C" struct { device: u64, inode: u64, links: u64, mode: u32 }
+    type StatStorage extern "C" struct { words: [24]u64 }
+    extern "C" func opendir(path: *const ffi.c_char) *ffi.c_void;
+    extern "C" func readdir(directory: *ffi.c_void) *Dirent;
+    extern "C" func closedir(directory: *ffi.c_void) ffi.c_int;
+    extern "C" func stat(path: *const ffi.c_char, value: *ffi.c_void) ffi.c_int;
+    extern "C" func mkdir(path: *const ffi.c_char, mode: ffi.c_uint) ffi.c_int;
+    extern "C" func libc_remove(path: *const ffi.c_char) ffi.c_int as "remove";
+    extern "C" func libc_rename(source: *const ffi.c_char,
         destination: *const ffi.c_char) ffi.c_int as "rename";
-    private extern "C" func __errno_location() *ffi.c_int;
+    extern "C" func __errno_location() *ffi.c_int;
 
-    private func last_error() i32 { return i32(*__errno_location()); }
-    private func clear_error() { *__errno_location() = 0; }
-    private func entry_name(entry: *Dirent) *const ffi.c_char { return &entry.name[0]; }
-    private func entry_kind(entry: *Dirent) kinds.EntryKind {
+    func last_error() i32 { return i32(*__errno_location()); }
+    func clear_error() { *__errno_location() = 0; }
+    func entry_name(entry: *Dirent) *const ffi.c_char { return &entry.name[0]; }
+    func entry_kind(entry: *Dirent) kinds.EntryKind {
         if entry.kind == u8(DirentKind.Directory) {
             return kinds.EntryKind.Directory;
         }
@@ -77,7 +77,7 @@ compile_if sys.target.os == "linux" {
         }
         return kinds.EntryKind.Other;
     }
-    private func path_kind(path: *const ffi.c_char, error_code: *ffi.c_int) kinds.PathKind {
+    func path_kind(path: *const ffi.c_char, error_code: *ffi.c_int) kinds.PathKind {
         var value: StatStorage;
         if stat(path, ptr_cast[*ffi.c_void](&value)) != 0 {
             let failure = last_error();
@@ -95,17 +95,17 @@ compile_if sys.target.os == "linux" {
         if mode == u32(StatMode.RegularFile) { return kinds.PathKind.RegularFile; }
         return kinds.PathKind.Other;
     }
-    private func directory_is_invalid(handle: DirHandle) bool { return handle == nil; }
-    private func directory_invalid() DirHandle { return nil; }
-    private func directory_storage() *ffi.c_void { return nil; }
-    private func release_directory_storage(storage: *ffi.c_void) {}
-    private func directory_open(path: *const ffi.c_char, storage: *ffi.c_void,
+    func directory_is_invalid(handle: DirHandle) bool { return handle == nil; }
+    func directory_invalid() DirHandle { return nil; }
+    func directory_storage() *ffi.c_void { return nil; }
+    func release_directory_storage(storage: *ffi.c_void) {}
+    func directory_open(path: *const ffi.c_char, storage: *ffi.c_void,
         error_code: *ffi.c_int) DirHandle {
         let handle = opendir(path);
         if handle == nil { *error_code = ffi.c_int(last_error()); }
         return handle;
     }
-    private func directory_next(handle: DirHandle, storage: *ffi.c_void,
+    func directory_next(handle: DirHandle, storage: *ffi.c_void,
         first: *bool, error_code: *ffi.c_int) DirectoryRecord {
         clear_error();
         let entry = readdir(handle);
@@ -116,27 +116,27 @@ compile_if sys.target.os == "linux" {
         }
         return DirectoryRecord{name: entry_name(entry), kind: entry_kind(entry)};
     }
-    private func directory_close(handle: DirHandle, storage: *ffi.c_void,
+    func directory_close(handle: DirHandle, storage: *ffi.c_void,
         error_code: *ffi.c_int) i32 {
         let result = closedir(handle);
         if result != 0 { *error_code = ffi.c_int(last_error()); }
         return result;
     }
-    private func create_directory(path: *const ffi.c_char, error_code: *ffi.c_int) i32 {
+    func create_directory(path: *const ffi.c_char, error_code: *ffi.c_int) i32 {
         if mkdir(path, default_directory_mode) != success {
             *error_code = ffi.c_int(last_error());
             return failure;
         }
         return success;
     }
-    private func remove_path(path: *const ffi.c_char, error_code: *ffi.c_int) i32 {
+    func remove_path(path: *const ffi.c_char, error_code: *ffi.c_int) i32 {
         if libc_remove(path) != success {
             *error_code = ffi.c_int(last_error());
             return failure;
         }
         return success;
     }
-    private func rename_path(source: *const ffi.c_char, destination: *const ffi.c_char,
+    func rename_path(source: *const ffi.c_char, destination: *const ffi.c_char,
         error_code: *ffi.c_int) i32 {
         if libc_rename(source, destination) != success {
             *error_code = ffi.c_int(last_error());
@@ -145,7 +145,7 @@ compile_if sys.target.os == "linux" {
         return success;
     }
 } else if sys.target.os == "macos" {
-    private type Dirent extern "C" struct {
+    type Dirent extern "C" struct {
         inode: u64,
         seek_offset: u64,
         record_length: u16,
@@ -153,22 +153,22 @@ compile_if sys.target.os == "linux" {
         kind: u8,
         name: [macos_dirent_name_chars]ffi.c_char,
     }
-    private type StatHead extern "C" struct { device: i32, mode: u16, links: u16 }
-    private type StatStorage extern "C" struct { words: [24]u64 }
-    private extern "C" func opendir(path: *const ffi.c_char) *ffi.c_void;
-    private extern "C" func readdir(directory: *ffi.c_void) *Dirent;
-    private extern "C" func closedir(directory: *ffi.c_void) ffi.c_int;
-    private extern "C" func stat(path: *const ffi.c_char, value: *ffi.c_void) ffi.c_int;
-    private extern "C" func mkdir(path: *const ffi.c_char, mode: ffi.c_uint) ffi.c_int;
-    private extern "C" func libc_remove(path: *const ffi.c_char) ffi.c_int as "remove";
-    private extern "C" func libc_rename(source: *const ffi.c_char,
+    type StatHead extern "C" struct { device: i32, mode: u16, links: u16 }
+    type StatStorage extern "C" struct { words: [24]u64 }
+    extern "C" func opendir(path: *const ffi.c_char) *ffi.c_void;
+    extern "C" func readdir(directory: *ffi.c_void) *Dirent;
+    extern "C" func closedir(directory: *ffi.c_void) ffi.c_int;
+    extern "C" func stat(path: *const ffi.c_char, value: *ffi.c_void) ffi.c_int;
+    extern "C" func mkdir(path: *const ffi.c_char, mode: ffi.c_uint) ffi.c_int;
+    extern "C" func libc_remove(path: *const ffi.c_char) ffi.c_int as "remove";
+    extern "C" func libc_rename(source: *const ffi.c_char,
         destination: *const ffi.c_char) ffi.c_int as "rename";
-    private extern "C" func __error() *ffi.c_int;
+    extern "C" func __error() *ffi.c_int;
 
-    private func last_error() i32 { return i32(*__error()); }
-    private func clear_error() { *__error() = 0; }
-    private func entry_name(entry: *Dirent) *const ffi.c_char { return &entry.name[0]; }
-    private func entry_kind(entry: *Dirent) kinds.EntryKind {
+    func last_error() i32 { return i32(*__error()); }
+    func clear_error() { *__error() = 0; }
+    func entry_name(entry: *Dirent) *const ffi.c_char { return &entry.name[0]; }
+    func entry_kind(entry: *Dirent) kinds.EntryKind {
         if entry.kind == u8(DirentKind.Directory) {
             return kinds.EntryKind.Directory;
         }
@@ -177,7 +177,7 @@ compile_if sys.target.os == "linux" {
         }
         return kinds.EntryKind.Other;
     }
-    private func path_kind(path: *const ffi.c_char, error_code: *ffi.c_int) kinds.PathKind {
+    func path_kind(path: *const ffi.c_char, error_code: *ffi.c_int) kinds.PathKind {
         var value: StatStorage;
         if stat(path, ptr_cast[*ffi.c_void](&value)) != 0 {
             let failure = last_error();
@@ -195,17 +195,17 @@ compile_if sys.target.os == "linux" {
         if mode == u32(StatMode.RegularFile) { return kinds.PathKind.RegularFile; }
         return kinds.PathKind.Other;
     }
-    private func directory_is_invalid(handle: DirHandle) bool { return handle == nil; }
-    private func directory_invalid() DirHandle { return nil; }
-    private func directory_storage() *ffi.c_void { return nil; }
-    private func release_directory_storage(storage: *ffi.c_void) {}
-    private func directory_open(path: *const ffi.c_char, storage: *ffi.c_void,
+    func directory_is_invalid(handle: DirHandle) bool { return handle == nil; }
+    func directory_invalid() DirHandle { return nil; }
+    func directory_storage() *ffi.c_void { return nil; }
+    func release_directory_storage(storage: *ffi.c_void) {}
+    func directory_open(path: *const ffi.c_char, storage: *ffi.c_void,
         error_code: *ffi.c_int) DirHandle {
         let handle = opendir(path);
         if handle == nil { *error_code = ffi.c_int(last_error()); }
         return handle;
     }
-    private func directory_next(handle: DirHandle, storage: *ffi.c_void,
+    func directory_next(handle: DirHandle, storage: *ffi.c_void,
         first: *bool, error_code: *ffi.c_int) DirectoryRecord {
         clear_error();
         let entry = readdir(handle);
@@ -216,27 +216,27 @@ compile_if sys.target.os == "linux" {
         }
         return DirectoryRecord{name: entry_name(entry), kind: entry_kind(entry)};
     }
-    private func directory_close(handle: DirHandle, storage: *ffi.c_void,
+    func directory_close(handle: DirHandle, storage: *ffi.c_void,
         error_code: *ffi.c_int) i32 {
         let result = closedir(handle);
         if result != 0 { *error_code = ffi.c_int(last_error()); }
         return result;
     }
-    private func create_directory(path: *const ffi.c_char, error_code: *ffi.c_int) i32 {
+    func create_directory(path: *const ffi.c_char, error_code: *ffi.c_int) i32 {
         if mkdir(path, default_directory_mode) != success {
             *error_code = ffi.c_int(last_error());
             return failure;
         }
         return success;
     }
-    private func remove_path(path: *const ffi.c_char, error_code: *ffi.c_int) i32 {
+    func remove_path(path: *const ffi.c_char, error_code: *ffi.c_int) i32 {
         if libc_remove(path) != success {
             *error_code = ffi.c_int(last_error());
             return failure;
         }
         return success;
     }
-    private func rename_path(source: *const ffi.c_char, destination: *const ffi.c_char,
+    func rename_path(source: *const ffi.c_char, destination: *const ffi.c_char,
         error_code: *ffi.c_int) i32 {
         if libc_rename(source, destination) != success {
             *error_code = ffi.c_int(last_error());
@@ -248,7 +248,7 @@ compile_if sys.target.os == "linux" {
     compile_error("std/fs/posix requires a Linux or macOS target");
 }
 
-func open(path: *const ffi.c_char) OpenResult {
+pub func open(path: *const ffi.c_char) OpenResult {
     var error_code: ffi.c_int = 0;
     let handle = directory_open(path, nil, &error_code);
     if directory_is_invalid(handle) {
@@ -258,30 +258,30 @@ func open(path: *const ffi.c_char) OpenResult {
     return OpenResult{valid: true, handle: handle, entry: nil, error_code: 0};
 }
 
-func next(handle: DirHandle, storage: *ffi.c_void, first: *bool,
+pub func next(handle: DirHandle, storage: *ffi.c_void, first: *bool,
     error_code: *ffi.c_int) DirectoryRecord {
     return directory_next(handle, storage, first, error_code);
 }
 
-func invalid_handle() DirHandle { return directory_invalid(); }
+pub func invalid_handle() DirHandle { return directory_invalid(); }
 
-func close(handle: DirHandle, storage: *ffi.c_void, error_code: *ffi.c_int) i32 {
+pub func close(handle: DirHandle, storage: *ffi.c_void, error_code: *ffi.c_int) i32 {
     return directory_close(handle, storage, error_code);
 }
 
-func kind(path: *const ffi.c_char, error_code: *ffi.c_int) kinds.PathKind {
+pub func kind(path: *const ffi.c_char, error_code: *ffi.c_int) kinds.PathKind {
     return path_kind(path, error_code);
 }
 
-func create_dir(path: *const ffi.c_char, error_code: *ffi.c_int) i32 {
+pub func create_dir(path: *const ffi.c_char, error_code: *ffi.c_int) i32 {
     return create_directory(path, error_code);
 }
 
-func remove(path: *const ffi.c_char, error_code: *ffi.c_int) i32 {
+pub func remove(path: *const ffi.c_char, error_code: *ffi.c_int) i32 {
     return remove_path(path, error_code);
 }
 
-func rename(source: *const ffi.c_char, destination: *const ffi.c_char,
+pub func rename(source: *const ffi.c_char, destination: *const ffi.c_char,
     error_code: *ffi.c_int) i32 {
     return rename_path(source, destination, error_code);
 }

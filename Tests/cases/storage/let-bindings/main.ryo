@@ -4,9 +4,9 @@ import { initial } from "state";
 
 var calls: i32 = 0;
 let global_value = next();
-private let global_copy: i32 = global_value;
-private let writable_elements: []i32 = &[1]i32{1};
-private var readonly_elements: []const i32 = &[1]i32{2};
+let global_copy: i32 = global_value;
+let writable_elements: []i32 = &[1]i32{1};
+var readonly_elements: []const i32 = &[1]i32{2};
 
 func next() i32 {
     calls += 1;

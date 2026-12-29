@@ -2,7 +2,7 @@ import "std/async/driver";
 import "std/ffi";
 import "std/time";
 
-private type Kevent extern "C" struct {
+type Kevent extern "C" struct {
     ident: ffi.c_uintptr_t,
     filter: i16,
     flags: u16,
@@ -11,34 +11,34 @@ private type Kevent extern "C" struct {
     udata: *ffi.c_void,
 }
 
-private type Timespec extern "C" struct {
+type Timespec extern "C" struct {
     seconds: i64,
     nanoseconds: i64,
 }
 
-private extern "C" func kqueue() ffi.c_int;
-private extern "C" func kevent(queue: ffi.c_int, changes: *const Kevent,
+extern "C" func kqueue() ffi.c_int;
+extern "C" func kevent(queue: ffi.c_int, changes: *const Kevent,
     change_count: ffi.c_int, events: *Kevent, event_capacity: ffi.c_int,
     timeout: *const Timespec) ffi.c_int;
-private extern "C" func close(handle: ffi.c_int) ffi.c_int;
+extern "C" func close(handle: ffi.c_int) ffi.c_int;
 
-private const evfilt_read: i16 = -1;
-private const evfilt_write: i16 = -2;
-private const evfilt_user: i16 = -10;
-private const evfilt_proc: i16 = -5;
-private const ev_add: u16 = 1;
-private const ev_delete: u16 = 2;
-private const ev_enable: u16 = 4;
-private const ev_clear: u16 = 32;
-private const note_trigger: u32 = 16777216;
-private const note_exit: u32 = 2147483648;
-private const wake_ident: usize = 0;
+const evfilt_read: i16 = -1;
+const evfilt_write: i16 = -2;
+const evfilt_user: i16 = -10;
+const evfilt_proc: i16 = -5;
+const ev_add: u16 = 1;
+const ev_delete: u16 = 2;
+const ev_enable: u16 = 4;
+const ev_clear: u16 = 32;
+const note_trigger: u32 = 16777216;
+const note_exit: u32 = 2147483648;
+const wake_ident: usize = 0;
 
-type KqueueDriver struct {
-    private queue: ffi.c_int,
+pub type KqueueDriver struct {
+    queue: ffi.c_int,
 }
 
-func KqueueDriver.open() Self {
+pub func KqueueDriver.open() Self {
     let queue = kqueue();
     if queue >= 0 {
         let wake_event = Kevent{
@@ -50,12 +50,12 @@ func KqueueDriver.open() Self {
     return Self{queue: queue};
 }
 
-func KqueueDriver.close(self: *Self) {
+pub func KqueueDriver.close(self: *Self) {
     if self.queue >= 0 { close(self.queue); }
     self.queue = -1;
 }
 
-private func filter_for_interest(interest: driver.Interest) i16 {
+func filter_for_interest(interest: driver.Interest) i16 {
     if interest case driver.Interest.Read { return evfilt_read; }
     if interest case driver.Interest.ProcessExit { return evfilt_proc; }
     return evfilt_write;

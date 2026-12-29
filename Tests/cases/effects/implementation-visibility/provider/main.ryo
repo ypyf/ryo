@@ -1,11 +1,11 @@
-type Read effect { read() i64; }
-type Provider struct {value: i64}
+pub type Read effect { pub read() i64; }
+pub type Provider struct { pub value: i64 }
 instance Read for Provider {
     func read(self: Provider) i64 { return self.value; }
 }
-type LocalRead effect { private read() i64; }
-type Local struct {}
+pub type LocalRead effect { read() i64; }
+pub type Local struct {}
 instance LocalRead for Local {
     func read(self: Local) i64 { return 7; }
 }
-func local() i64 { return LocalRead.read() |> Local{}; }
+pub func local() i64 { return LocalRead.read() |> Local{}; }

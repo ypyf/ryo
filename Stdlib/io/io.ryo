@@ -5,42 +5,42 @@ import "std/sys";
 import "std/io/types" as types;
 import { Failure } from "std/effects";
 
-type FileMode = types.FileMode;
-type StandardDescriptor = types.StandardDescriptor;
+pub type FileMode = types.FileMode;
+pub type StandardDescriptor = types.StandardDescriptor;
 
 compile_if sys.target.os == "windows" {
     import "std/io/platform/windows" as platform;
-    private type FileDescriptor = ffi.c_uintptr_t;
+    type FileDescriptor = ffi.c_uintptr_t;
 } else if sys.target.os == "linux" || sys.target.os == "macos" {
     import "std/io/platform/posix" as platform;
-    private type FileDescriptor = ffi.c_int;
+    type FileDescriptor = ffi.c_int;
 } else {
     compile_error("std/io requires a Windows, Linux, or macOS target");
 }
 
-type FileHandle struct { private value: FileDescriptor, }
-func FileHandle.from_raw(value: FileDescriptor) Self { return Self{value: value}; }
-private func FileHandle.closed() Self { return Self{value: platform.invalid_handle()}; }
-private func FileHandle.raw(self: Self) FileDescriptor { return self.value; }
-private func FileHandle.is_open(self: Self) bool {
+pub type FileHandle struct { value: FileDescriptor, }
+pub func FileHandle.from_raw(value: FileDescriptor) Self { return Self{value: value}; }
+func FileHandle.closed() Self { return Self{value: platform.invalid_handle()}; }
+func FileHandle.raw(self: Self) FileDescriptor { return self.value; }
+func FileHandle.is_open(self: Self) bool {
     return self.value != platform.invalid_handle();
 }
 
-private func standard_handle(descriptor: StandardDescriptor) FileHandle {
+func standard_handle(descriptor: StandardDescriptor) FileHandle {
     return FileHandle.from_raw(platform.standard_handle(descriptor));
 }
-private func open_handle(path: *const ffi.c_char, mode: FileMode, error_code: *ffi.c_int) FileHandle {
+func open_handle(path: *const ffi.c_char, mode: FileMode, error_code: *ffi.c_int) FileHandle {
     let handle = platform.open(path, mode, error_code);
     if handle == platform.invalid_handle() { return FileHandle.closed(); }
     return FileHandle.from_raw(handle);
 }
-private func close_handle(handle: FileHandle, error_code: *ffi.c_int) i32 {
+func close_handle(handle: FileHandle, error_code: *ffi.c_int) i32 {
     if !handle.is_open() { return 0; }
     return platform.close(handle.raw(), error_code);
 }
-private func flush_handle(handle: FileHandle, error_code: *ffi.c_int) i32 { return platform.flush(handle.raw(), error_code); }
+func flush_handle(handle: FileHandle, error_code: *ffi.c_int) i32 { return platform.flush(handle.raw(), error_code); }
 
-type IoError enum {
+pub type IoError enum {
     OsError(i32),
     Closed,
     NotReadable,
@@ -49,7 +49,7 @@ type IoError enum {
     AllocationFailed,
 }
 
-type Reader effect {
+pub type Reader effect {
     /// Reads up to buffer.len bytes.
     ///
     /// Returns the number of bytes read. For a non-empty buffer, a return value
@@ -57,24 +57,24 @@ type Reader effect {
     /// determining EOF. The returned count never exceeds buffer.len.
     ///
     /// If an error occurs, the handler raises a typed failure.
-    read(buffer: []u8) usize;
+    pub read(buffer: []u8) usize;
 }
 
-type Writer effect {
+pub type Writer effect {
     /// Writes up to bytes.len bytes and returns the accepted byte count.
     /// A writer may raise a typed failure.
-    write(bytes: []const u8) usize;
+    pub write(bytes: []const u8) usize;
 
     /// Writes the entire slice, retrying partial writes.
     /// If the handler cannot make progress, it raises a typed failure.
-    write_all(bytes: []const u8);
+    pub write_all(bytes: []const u8);
 }
 
-private func stdin_handle() FileHandle { return standard_handle(StandardDescriptor.Input); }
-private func stdout_handle() FileHandle { return standard_handle(StandardDescriptor.Output); }
-private func stderr_handle() FileHandle { return standard_handle(StandardDescriptor.Error); }
+func stdin_handle() FileHandle { return standard_handle(StandardDescriptor.Input); }
+func stdout_handle() FileHandle { return standard_handle(StandardDescriptor.Output); }
+func stderr_handle() FileHandle { return standard_handle(StandardDescriptor.Error); }
 
-private func read_handle(handle: FileHandle, buffer: []u8) usize uses {Failure[IoError]} {
+func read_handle(handle: FileHandle, buffer: []u8) usize uses {Failure[IoError]} {
     var error_code: ffi.c_int = 0;
     let count = platform.read(handle.raw(), ptr_cast[*ffi.c_void](buffer.ptr), buffer.len, &error_code);
     if count < 0 {
@@ -83,7 +83,7 @@ private func read_handle(handle: FileHandle, buffer: []u8) usize uses {Failure[I
     return usize(count);
 }
 
-private func write_handle(handle: FileHandle, bytes: []const u8) usize uses {Failure[IoError]} {
+func write_handle(handle: FileHandle, bytes: []const u8) usize uses {Failure[IoError]} {
     var error_code: ffi.c_int = 0;
     let count = platform.write(handle.raw(), ptr_cast[*const ffi.c_void](bytes.ptr), bytes.len, &error_code);
     if count < 0 {
@@ -92,7 +92,7 @@ private func write_handle(handle: FileHandle, bytes: []const u8) usize uses {Fai
     return usize(count);
 }
 
-private func write_all_handle(handle: FileHandle, bytes: []const u8) uses {Failure[IoError]} {
+func write_all_handle(handle: FileHandle, bytes: []const u8) uses {Failure[IoError]} {
     var offset: usize = 0;
     while offset < bytes.len {
         let count = write_handle(handle, bytes[offset..]);
@@ -103,20 +103,20 @@ private func write_all_handle(handle: FileHandle, bytes: []const u8) uses {Failu
     }
 }
 
-type FixedBuffer struct {
-    private data: []u8,
-    private used: usize,
+pub type FixedBuffer struct {
+    data: []u8,
+    used: usize,
 }
 
-func FixedBuffer.new(data: []u8) Self {
+pub func FixedBuffer.new(data: []u8) Self {
     return Self{data: data, used: 0};
 }
 
-func FixedBuffer.written(self: Self) []const u8 {
+pub func FixedBuffer.written(self: Self) []const u8 {
     return self.data[..self.used];
 }
 
-private func write_fixed_buffer(self: *FixedBuffer, bytes: []const u8) usize {
+func write_fixed_buffer(self: *FixedBuffer, bytes: []const u8) usize {
     let remaining = self.data.len - self.used;
     var count = bytes.len;
     if count > remaining {
@@ -146,18 +146,18 @@ instance Writer for FixedBuffer {
     }
 }
 
-type Stdin struct {}
-type Stdout struct {}
-type Stderr struct {}
+pub type Stdin struct {}
+pub type Stdout struct {}
+pub type Stderr struct {}
 
-type BufferedReader struct {
-    private handle: FileHandle,
-    private data: []u8,
-    private position: usize,
-    private end: usize,
+pub type BufferedReader struct {
+    handle: FileHandle,
+    data: []u8,
+    position: usize,
+    end: usize,
 }
 
-func BufferedReader.new(handle: FileHandle, capacity: usize) Self
+pub func BufferedReader.new(handle: FileHandle, capacity: usize) Self
     uses {mem.Alloc, Failure[mem.AllocationError]} {
     var size = capacity;
     if size == 0 { size = 4096; }
@@ -165,7 +165,7 @@ func BufferedReader.new(handle: FileHandle, capacity: usize) Self
     return Self{handle: handle, data: buffer, position: 0, end: 0};
 }
 
-func BufferedReader.read(self: *Self, output: []u8) usize uses {Failure[IoError]} {
+pub func BufferedReader.read(self: *Self, output: []u8) usize uses {Failure[IoError]} {
     var written: usize = 0;
     while written < output.len {
         if self.position == self.end {
@@ -183,7 +183,7 @@ func BufferedReader.read(self: *Self, output: []u8) usize uses {Failure[IoError]
     return written;
 }
 
-func BufferedReader.read_line(self: *Self, output: []u8) usize uses {Failure[IoError]} {
+pub func BufferedReader.read_line(self: *Self, output: []u8) usize uses {Failure[IoError]} {
     var written: usize = 0;
     while written < output.len {
         if self.position == self.end {
@@ -199,15 +199,15 @@ func BufferedReader.read_line(self: *Self, output: []u8) usize uses {Failure[IoE
     return written;
 }
 
-func BufferedReader.drop(self: *Self) uses {mem.Alloc} { mem.free(self.data); self.data = nil; }
+pub func BufferedReader.drop(self: *Self) uses {mem.Alloc} { mem.free(self.data); self.data = nil; }
 
-type BufferedWriter struct {
-    private handle: FileHandle,
-    private data: []u8,
-    private used: usize,
+pub type BufferedWriter struct {
+    handle: FileHandle,
+    data: []u8,
+    used: usize,
 }
 
-func BufferedWriter.new(handle: FileHandle, capacity: usize) Self
+pub func BufferedWriter.new(handle: FileHandle, capacity: usize) Self
     uses {mem.Alloc, Failure[mem.AllocationError]} {
     var size = capacity;
     if size == 0 { size = 4096; }
@@ -215,7 +215,7 @@ func BufferedWriter.new(handle: FileHandle, capacity: usize) Self
     return Self{handle: handle, data: buffer, used: 0};
 }
 
-func BufferedWriter.flush(self: *Self) uses {Failure[IoError]} {
+pub func BufferedWriter.flush(self: *Self) uses {Failure[IoError]} {
     if self.used > 0 {
         write_all_handle(self.handle, self.data[..self.used]);
         self.used = 0;
@@ -226,7 +226,7 @@ func BufferedWriter.flush(self: *Self) uses {Failure[IoError]} {
     }
 }
 
-func BufferedWriter.write(self: *Self, bytes: []const u8) usize uses {Failure[IoError]} {
+pub func BufferedWriter.write(self: *Self, bytes: []const u8) usize uses {Failure[IoError]} {
     var offset: usize = 0;
     while offset < bytes.len {
         if self.used == self.data.len { self.flush(); }
@@ -240,11 +240,11 @@ func BufferedWriter.write(self: *Self, bytes: []const u8) usize uses {Failure[Io
     return bytes.len;
 }
 
-func BufferedWriter.write_all(self: *Self, bytes: []const u8) uses {Failure[IoError]} {
+pub func BufferedWriter.write_all(self: *Self, bytes: []const u8) uses {Failure[IoError]} {
     self.write(bytes);
 }
 
-func BufferedWriter.drop(self: *Self) uses {mem.Alloc} { mem.free(self.data); self.data = nil; self.used = 0; }
+pub func BufferedWriter.drop(self: *Self) uses {mem.Alloc} { mem.free(self.data); self.data = nil; self.used = 0; }
 
 instance Writer for BufferedWriter {
     func write(self: *Self, bytes: []const u8) usize uses {Failure[IoError]} {

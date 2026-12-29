@@ -1,1 +1,1 @@
-extern "C" func native(value: i64);
+pub extern "C" func native(value: i64);

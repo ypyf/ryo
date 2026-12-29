@@ -4815,10 +4815,8 @@ void TypeChecker::validate_type(const HIRType &type, std::size_t file_index,
         report(
             file_index, "interface name may only be used in a constraint or embedding", type.span);
     }
-    if (declaration != type_references_.end() && declaration->second->declaration->is_private
-        && module_key(declaration->second->file_index) != module_key(file_index)) {
-        report(file_index, "private type cannot be referenced from another module", type.span);
-    }
+    // Name resolution checks visibility at the reference site. Substitution can
+    // introduce a caller's private types into a different module's generic body.
     if (type.kind == HIRType::Kind::Named) {
         if (declaration != type_references_.end()) {
             const auto &source = *declaration->second->declaration;

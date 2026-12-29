@@ -1,5 +1,5 @@
-var value = 12;
-private let delta = 1;
-func read() i32 { return value; }
-func bump() { value += delta; }
-func address() *i32 { return &value; }
+pub var value = 12;
+let delta = 1;
+pub func read() i32 { return value; }
+pub func bump() { value += delta; }
+pub func address() *i32 { return &value; }

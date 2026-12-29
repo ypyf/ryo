@@ -10,32 +10,32 @@ extern "C" func ryo_rt_task_cancel(request_id: ffi.c_ulonglong) ffi.c_uchar;
 
 // An opaque logical task identifies one detached continuation. It does not
 // identify or require a particular operating-system thread.
-type Task[T] struct {
-    private id_value: u64,
-    private signature_value: u64,
+pub type Task[T] struct {
+    id_value: u64,
+    signature_value: u64,
 }
 
-func Task.id(self: Self) u64 { return self.id_value; }
+pub func Task.id(self: Self) u64 { return self.id_value; }
 
 // Suspend the current effect control invocation and return its result storage
 // as T. A provider submits the current task to its driver after calling
 // suspend_current, then returns the value produced when the task is completed.
-func suspend_current[T]() T {
+pub func suspend_current[T]() T {
     let storage = ryo_rt_task_detach_current();
     return *ptr_cast[*const T](storage);
 }
 
-func current_task[T]() Task[T] {
+pub func current_task[T]() Task[T] {
     return Task[T]{id_value: ryo_rt_task_current_id(),
         signature_value: ryo_rt_task_current_signature()};
 }
 
-func complete[T](task: Task[T], value: T) bool {
+pub func complete[T](task: Task[T], value: T) bool {
     return ryo_rt_task_complete(task.id(),
         ptr_cast[*const ffi.c_void](&value), sizeof(T), alignof(T),
         task.signature_value) != 0;
 }
 
-func cancel[T](task: Task[T]) bool {
+pub func cancel[T](task: Task[T]) bool {
     return ryo_rt_task_cancel(task.id()) != 0;
 }

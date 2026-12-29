@@ -1,6 +1,6 @@
 import "std/testing";
 
-type Add interface { add(self, n: i32) i32; }
+type Add interface { pub add(self, n: i32) i32; }
 instance Add for i32 {
     func add(self: i32, n: i32) i32 { return self + n; }
 }

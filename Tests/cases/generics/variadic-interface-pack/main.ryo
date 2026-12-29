@@ -1,6 +1,6 @@
 import "std/testing";
 
-type Display interface { number(self) i32; }
+type Display interface { pub number(self) i32; }
 instance Display for i32 {
     func number(self: Self) i32 { return self; }
 }
@@ -33,7 +33,7 @@ test "interface packs check each element" {
     testing.expect_eq(13, relay(n));
 }
 
-type Same[T] interface { same(self, other: T) bool; }
+type Same[T] interface { pub same(self, other: T) bool; }
 instance Same[Self] for i32 {
     func same(self: Self, other: Self) bool { return self == other; }
 }
@@ -49,7 +49,7 @@ test "pack constraints substitute their element type" {
     testing.expect(same());
 }
 
-type ReadAs[R] interface { read(self) R; }
+type ReadAs[R] interface { pub read(self) R; }
 instance ReadAs[i32] for bool {
     func read(self: Self) i32 { if self { return 1; } return 0; }
 }

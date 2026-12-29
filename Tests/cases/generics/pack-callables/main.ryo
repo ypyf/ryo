@@ -1,5 +1,5 @@
 import "std/testing";
-type Show interface { number(self) i32; }
+type Show interface { pub number(self) i32; }
 instance Show for i32 { func number(self: Self) i32 { return self; } }
 instance Show for bool { func number(self: Self) i32 { if self { return 10; } return 0; } }
 type Counter struct {}

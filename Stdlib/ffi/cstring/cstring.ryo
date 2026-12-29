@@ -4,11 +4,11 @@ import "std/mem";
 import "std/limits";
 import { Failure } from "std/effects";
 
-type CString struct {
-    private buffer: []u8,
+pub type CString struct {
+    buffer: []u8,
 }
 
-func CString.from_slice(bytes: []const u8) Self uses {mem.Alloc, Failure[mem.AllocationError]} {
+pub func CString.from_slice(bytes: []const u8) Self uses {mem.Alloc, Failure[mem.AllocationError]} {
     if bytes.len == limits.max(usize) {
         Failure.raise(mem.AllocationError.Overflow);
     }
@@ -18,27 +18,27 @@ func CString.from_slice(bytes: []const u8) Self uses {mem.Alloc, Failure[mem.All
     return Self{buffer: buffer};
 }
 
-func CString.as_ptr(self: Self) *const ffi.c_char {
+pub func CString.as_ptr(self: Self) *const ffi.c_char {
     return ptr_cast[*const ffi.c_char](self.buffer.ptr);
 }
 
-func CString.as_bytes(self: Self) []const u8 {
+pub func CString.as_bytes(self: Self) []const u8 {
     return []const u8(self.buffer.ptr, self.buffer.len - 1);
 }
 
-func CString.len(self: Self) usize {
+pub func CString.len(self: Self) usize {
     return self.buffer.len - 1;
 }
 
-func CString.is_empty(self: Self) bool {
+pub func CString.is_empty(self: Self) bool {
     return self.len() == 0;
 }
 
-func CString.clone(self: Self) Self uses {mem.Alloc, Failure[mem.AllocationError]} {
+pub func CString.clone(self: Self) Self uses {mem.Alloc, Failure[mem.AllocationError]} {
     return CString.from_slice(self.as_bytes());
 }
 
-func CString.drop(self: *Self) uses {mem.Alloc} {
+pub func CString.drop(self: *Self) uses {mem.Alloc} {
     mem.free(self.buffer);
     self.buffer = nil;
 }

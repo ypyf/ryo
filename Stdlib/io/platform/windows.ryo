@@ -2,60 +2,60 @@ import "std/ffi";
 import "std/limits";
 import "std/io/types" as types;
 
-private const failure: i32 = -1;
-private const success: i32 = 0;
+const failure: i32 = -1;
+const success: i32 = 0;
 
-private type SecurityAttributes extern "C" struct {
+type SecurityAttributes extern "C" struct {
     length: ffi.c_uint,
     descriptor: *ffi.c_void,
     inheritable: ffi.c_int,
 }
-private extern "C" func windows_create_file(path: *const ffi.c_char,
+extern "C" func windows_create_file(path: *const ffi.c_char,
     access: ffi.c_uint, share: ffi.c_uint, security: *SecurityAttributes,
     creation: ffi.c_uint, attributes: ffi.c_uint, template: ffi.c_uintptr_t)
     ffi.c_uintptr_t as "CreateFileA";
-private extern "C" func windows_read_file(handle: ffi.c_uintptr_t,
+extern "C" func windows_read_file(handle: ffi.c_uintptr_t,
     buffer: *ffi.c_void, length: ffi.c_uint, count: *ffi.c_uint,
     overlapped: *ffi.c_void) ffi.c_int as "ReadFile";
-private extern "C" func windows_write_file(handle: ffi.c_uintptr_t,
+extern "C" func windows_write_file(handle: ffi.c_uintptr_t,
     buffer: *const ffi.c_void, length: ffi.c_uint, count: *ffi.c_uint,
     overlapped: *ffi.c_void) ffi.c_int as "WriteFile";
-private extern "C" func windows_close_handle(handle: ffi.c_uintptr_t) ffi.c_int
+extern "C" func windows_close_handle(handle: ffi.c_uintptr_t) ffi.c_int
     as "CloseHandle";
-private extern "C" func windows_flush_file_buffers(handle: ffi.c_uintptr_t) ffi.c_int
+extern "C" func windows_flush_file_buffers(handle: ffi.c_uintptr_t) ffi.c_int
     as "FlushFileBuffers";
-private extern "C" func windows_get_std_handle(kind: ffi.c_uint) ffi.c_uintptr_t
+extern "C" func windows_get_std_handle(kind: ffi.c_uint) ffi.c_uintptr_t
     as "GetStdHandle";
-private extern "C" func windows_get_last_error() ffi.c_uint as "GetLastError";
+extern "C" func windows_get_last_error() ffi.c_uint as "GetLastError";
 
-private type Access(u32) enum { GenericRead = 2147483648, GenericWrite = 1073741824, FileAppendData = 4 }
-private type Share(u32) enum { Read = 1, Write = 2, Delete = 4 }
-private type Creation(u32) enum { Always = 2, Existing = 3, OpenAlways = 4 }
-private type Attribute(u32) enum { Normal = 128 }
-private type StandardHandle(u32) enum { Input = 4294967286, Output = 4294967285, Error = 4294967284 }
-private const generic_read: ffi.c_uint = ffi.c_uint(u32(Access.GenericRead));
-private const generic_write: ffi.c_uint = ffi.c_uint(u32(Access.GenericWrite));
-private const file_append_data: ffi.c_uint = ffi.c_uint(u32(Access.FileAppendData));
-private const share_read: ffi.c_uint = ffi.c_uint(u32(Share.Read));
-private const share_write: ffi.c_uint = ffi.c_uint(u32(Share.Write));
-private const share_delete: ffi.c_uint = ffi.c_uint(u32(Share.Delete));
-private const create_always: ffi.c_uint = ffi.c_uint(u32(Creation.Always));
-private const open_existing: ffi.c_uint = ffi.c_uint(u32(Creation.Existing));
-private const open_always: ffi.c_uint = ffi.c_uint(u32(Creation.OpenAlways));
-private const normal_file: ffi.c_uint = ffi.c_uint(u32(Attribute.Normal));
-private const standard_input_kind: ffi.c_uint = ffi.c_uint(u32(StandardHandle.Input));
-private const standard_output_kind: ffi.c_uint = ffi.c_uint(u32(StandardHandle.Output));
-private const standard_error_kind: ffi.c_uint = ffi.c_uint(u32(StandardHandle.Error));
-private const invalid_file_handle: ffi.c_uintptr_t = ffi.c_uintptr_t(limits.max(usize));
+type Access(u32) enum { GenericRead = 2147483648, GenericWrite = 1073741824, FileAppendData = 4 }
+type Share(u32) enum { Read = 1, Write = 2, Delete = 4 }
+type Creation(u32) enum { Always = 2, Existing = 3, OpenAlways = 4 }
+type Attribute(u32) enum { Normal = 128 }
+type StandardHandle(u32) enum { Input = 4294967286, Output = 4294967285, Error = 4294967284 }
+const generic_read: ffi.c_uint = ffi.c_uint(u32(Access.GenericRead));
+const generic_write: ffi.c_uint = ffi.c_uint(u32(Access.GenericWrite));
+const file_append_data: ffi.c_uint = ffi.c_uint(u32(Access.FileAppendData));
+const share_read: ffi.c_uint = ffi.c_uint(u32(Share.Read));
+const share_write: ffi.c_uint = ffi.c_uint(u32(Share.Write));
+const share_delete: ffi.c_uint = ffi.c_uint(u32(Share.Delete));
+const create_always: ffi.c_uint = ffi.c_uint(u32(Creation.Always));
+const open_existing: ffi.c_uint = ffi.c_uint(u32(Creation.Existing));
+const open_always: ffi.c_uint = ffi.c_uint(u32(Creation.OpenAlways));
+const normal_file: ffi.c_uint = ffi.c_uint(u32(Attribute.Normal));
+const standard_input_kind: ffi.c_uint = ffi.c_uint(u32(StandardHandle.Input));
+const standard_output_kind: ffi.c_uint = ffi.c_uint(u32(StandardHandle.Output));
+const standard_error_kind: ffi.c_uint = ffi.c_uint(u32(StandardHandle.Error));
+const invalid_file_handle: ffi.c_uintptr_t = ffi.c_uintptr_t(limits.max(usize));
 
-func standard_handle(descriptor: types.StandardDescriptor) ffi.c_uintptr_t {
+pub func standard_handle(descriptor: types.StandardDescriptor) ffi.c_uintptr_t {
     kind := standard_input_kind;
     if descriptor case types.StandardDescriptor.Output { kind = standard_output_kind; }
     if descriptor case types.StandardDescriptor.Error { kind = standard_error_kind; }
     return windows_get_std_handle(kind);
 }
 
-private func windows_access(mode: types.FileMode) ffi.c_uint {
+func windows_access(mode: types.FileMode) ffi.c_uint {
     switch mode {
     case types.FileMode.Read: return generic_read;
     case types.FileMode.Write: return generic_write;
@@ -65,7 +65,7 @@ private func windows_access(mode: types.FileMode) ffi.c_uint {
     }
 }
 
-private func windows_creation(mode: types.FileMode) ffi.c_uint {
+func windows_creation(mode: types.FileMode) ffi.c_uint {
     switch mode {
     case types.FileMode.Read: return open_existing;
     case types.FileMode.Write: return create_always;
@@ -75,7 +75,7 @@ private func windows_creation(mode: types.FileMode) ffi.c_uint {
     }
 }
 
-func open(path: *const ffi.c_char, mode: types.FileMode,
+pub func open(path: *const ffi.c_char, mode: types.FileMode,
     error_code: *ffi.c_int) ffi.c_uintptr_t {
     var security = SecurityAttributes{
         length: ffi.c_uint(sizeof(SecurityAttributes)),
@@ -91,7 +91,7 @@ func open(path: *const ffi.c_char, mode: types.FileMode,
     return handle;
 }
 
-func read(handle: ffi.c_uintptr_t, buffer: *ffi.c_void, length: usize,
+pub func read(handle: ffi.c_uintptr_t, buffer: *ffi.c_void, length: usize,
     error_code: *ffi.c_int) isize {
     if length == 0 { return success; }
     requested := length;
@@ -104,7 +104,7 @@ func read(handle: ffi.c_uintptr_t, buffer: *ffi.c_void, length: usize,
     return isize(count);
 }
 
-func write(handle: ffi.c_uintptr_t, buffer: *const ffi.c_void, length: usize,
+pub func write(handle: ffi.c_uintptr_t, buffer: *const ffi.c_void, length: usize,
     error_code: *ffi.c_int) isize {
     if length == 0 { return success; }
     requested := length;
@@ -117,7 +117,7 @@ func write(handle: ffi.c_uintptr_t, buffer: *const ffi.c_void, length: usize,
     return isize(count);
 }
 
-func close(handle: ffi.c_uintptr_t, error_code: *ffi.c_int) i32 {
+pub func close(handle: ffi.c_uintptr_t, error_code: *ffi.c_int) i32 {
     if handle == invalid_file_handle { return success; }
     if windows_close_handle(handle) == 0 {
         *error_code = ffi.c_int(windows_get_last_error());
@@ -126,12 +126,12 @@ func close(handle: ffi.c_uintptr_t, error_code: *ffi.c_int) i32 {
     return success;
 }
 
-func flush(handle: ffi.c_uintptr_t, error_code: *ffi.c_int) i32 {
+pub func flush(handle: ffi.c_uintptr_t, error_code: *ffi.c_int) i32 {
     if windows_flush_file_buffers(handle) == 0 {
         *error_code = ffi.c_int(windows_get_last_error());
         return failure;
     }
     return success;
 }
-func invalid_handle() ffi.c_uintptr_t { return invalid_file_handle; }
+pub func invalid_handle() ffi.c_uintptr_t { return invalid_file_handle; }
 

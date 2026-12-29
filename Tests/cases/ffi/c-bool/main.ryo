@@ -8,7 +8,7 @@ extern "C" func c_bool_record(value: BoolRecord) BoolRecord;
 extern "C" func c_bool_layout_size() ffi.c_size_t;
 extern "C" func call_ryo_bool() ffi.c_bool;
 
-export "C" func ryo_bool(value: ffi.c_bool) ffi.c_bool {
+pub export "C" func ryo_bool(value: ffi.c_bool) ffi.c_bool {
     return !value;
 }
 
@@ -19,7 +19,7 @@ extern "C" func c_record_align() usize;
 extern "C" func c_bool_bytes(value: *ffi.c_bool) ffi.c_int;
 extern "C" func c_bool_callback(callback: Toggle) ffi.c_bool;
 extern "C" func c_check_record() ffi.c_bool;
-export "C" func ryo_bool_record(value: BoolRecord) BoolRecord {
+pub export "C" func ryo_bool_record(value: BoolRecord) BoolRecord {
     return BoolRecord{flag: !value.flag, marker: value.marker + 1};
 }
 

@@ -8,48 +8,48 @@ import "std/fs/kinds" as kinds;
 import { Failure } from "std/effects";
 import { Option, Option.Some, Option.None } from "std/option";
 
-type FsError enum {
+pub type FsError enum {
     OsError(i32),
     AllocationFailed,
     NameTooLong,
 }
 
-type EntryKind = kinds.EntryKind;
-type PathKind = kinds.PathKind;
+pub type EntryKind = kinds.EntryKind;
+pub type PathKind = kinds.PathKind;
 
 compile_if sys.target.os == "windows" {
     import "std/fs/platform/windows" as platform;
-    private type DirectoryHandle = platform.DirHandle;
+    type DirectoryHandle = platform.DirHandle;
 } else if sys.target.os == "linux" || sys.target.os == "macos" {
     import "std/fs/platform/posix" as platform;
-    private type DirectoryHandle = platform.DirHandle;
+    type DirectoryHandle = platform.DirHandle;
 } else {
     compile_error("std/fs requires a Windows, Linux, or macOS target");
 }
 
-private const dot_name_length: usize = 1;
-private const dot_dot_name_length: usize = 2;
+const dot_name_length: usize = 1;
+const dot_dot_name_length: usize = 2;
 
-type DirEntry struct {
-    name: string.String,
-    kind: EntryKind,
+pub type DirEntry struct {
+    pub name: string.String,
+    pub kind: EntryKind,
 }
 
-func DirEntry.is_dir(self: Self) bool {
+pub func DirEntry.is_dir(self: Self) bool {
     return self.kind == kinds.EntryKind.Directory;
 }
-func DirEntry.is_file(self: Self) bool {
+pub func DirEntry.is_file(self: Self) bool {
     return self.kind == kinds.EntryKind.RegularFile;
 }
 
-type Dir struct {
-    private handle: DirectoryHandle,
-    private entry: *ffi.c_void,
-    private first: bool,
-    private closed: bool,
+pub type Dir struct {
+    handle: DirectoryHandle,
+    entry: *ffi.c_void,
+    first: bool,
+    closed: bool,
 }
 
-func open(path: []const u8) Dir uses {mem.Alloc, Failure[FsError]} {
+pub func open(path: []const u8) Dir uses {mem.Alloc, Failure[FsError]} {
     cs := cstring.CString.from_slice(path)
         catch Failure.raise(_) => Failure.raise(FsError.AllocationFailed);
     defer cs.drop();
@@ -72,7 +72,7 @@ func open(path: []const u8) Dir uses {mem.Alloc, Failure[FsError]} {
     };
 }
 
-func Dir.next(self: *Self) Option[DirEntry]
+pub func Dir.next(self: *Self) Option[DirEntry]
     uses {mem.Alloc, Failure[FsError]} {
     if self.closed { return None; }
     while true {
@@ -97,7 +97,7 @@ func Dir.next(self: *Self) Option[DirEntry]
     return None;
 }
 
-func Dir.close(self: *Self) uses {mem.Alloc, Failure[FsError]} {
+pub func Dir.close(self: *Self) uses {mem.Alloc, Failure[FsError]} {
     if self.closed { return; }
     var error_code: ffi.c_int = 0;
     if platform.close(self.handle, self.entry, &error_code) != 0 {
@@ -108,7 +108,7 @@ func Dir.close(self: *Self) uses {mem.Alloc, Failure[FsError]} {
     self.entry = nil;
 }
 
-func kind(path: []const u8) PathKind uses {mem.Alloc, Failure[FsError]} {
+pub func kind(path: []const u8) PathKind uses {mem.Alloc, Failure[FsError]} {
     cs := cstring.CString.from_slice(path)
         catch Failure.raise(_) => Failure.raise(FsError.AllocationFailed);
     defer cs.drop();
@@ -120,17 +120,17 @@ func kind(path: []const u8) PathKind uses {mem.Alloc, Failure[FsError]} {
     return result;
 }
 
-func exists(path: []const u8) bool uses {mem.Alloc, Failure[FsError]} {
+pub func exists(path: []const u8) bool uses {mem.Alloc, Failure[FsError]} {
     return kind(path) != kinds.PathKind.Missing;
 }
-func is_file(path: []const u8) bool uses {mem.Alloc, Failure[FsError]} {
+pub func is_file(path: []const u8) bool uses {mem.Alloc, Failure[FsError]} {
     return kind(path) == kinds.PathKind.RegularFile;
 }
-func is_dir(path: []const u8) bool uses {mem.Alloc, Failure[FsError]} {
+pub func is_dir(path: []const u8) bool uses {mem.Alloc, Failure[FsError]} {
     return kind(path) == kinds.PathKind.Directory;
 }
 
-func create_dir(path: []const u8) uses {mem.Alloc, Failure[FsError]} {
+pub func create_dir(path: []const u8) uses {mem.Alloc, Failure[FsError]} {
     cs := cstring.CString.from_slice(path)
         catch Failure.raise(_) => Failure.raise(FsError.AllocationFailed);
     defer cs.drop();
@@ -140,7 +140,7 @@ func create_dir(path: []const u8) uses {mem.Alloc, Failure[FsError]} {
     }
 }
 
-func remove(path: []const u8) uses {mem.Alloc, Failure[FsError]} {
+pub func remove(path: []const u8) uses {mem.Alloc, Failure[FsError]} {
     cs := cstring.CString.from_slice(path)
         catch Failure.raise(_) => Failure.raise(FsError.AllocationFailed);
     defer cs.drop();
@@ -150,7 +150,7 @@ func remove(path: []const u8) uses {mem.Alloc, Failure[FsError]} {
     }
 }
 
-func rename(source_path: []const u8, destination_path: []const u8)
+pub func rename(source_path: []const u8, destination_path: []const u8)
     uses {mem.Alloc, Failure[FsError]} {
     source := cstring.CString.from_slice(source_path)
         catch Failure.raise(_) => Failure.raise(FsError.AllocationFailed);

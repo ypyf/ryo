@@ -2,121 +2,121 @@ import "std/ffi";
 import "std/sys";
 import "std/process/types" as types;
 
-private type ThreadEntry = extern "C" func(*ffi.c_void) *ffi.c_void;
+type ThreadEntry = extern "C" func(*ffi.c_void) *ffi.c_void;
 
 compile_if sys.target.os == "linux" {
-    private type ThreadHandle = ffi.c_ulong;
-    private type FcntlCommand(i32) enum { DuplicateCloseOnExec = 1030 }
-    private const descriptor_duplicate_close_on_exec: ffi.c_int =
+    type ThreadHandle = ffi.c_ulong;
+    type FcntlCommand(i32) enum { DuplicateCloseOnExec = 1030 }
+    const descriptor_duplicate_close_on_exec: ffi.c_int =
         ffi.c_int(i32(FcntlCommand.DuplicateCloseOnExec));
-    private extern "C" func libc_errno_location() *ffi.c_int as "__errno_location";
-    private extern "C" func libc_pthread_create(handle: *ThreadHandle,
+    extern "C" func libc_errno_location() *ffi.c_int as "__errno_location";
+    extern "C" func libc_pthread_create(handle: *ThreadHandle,
         attributes: *const ffi.c_void, entry: ThreadEntry, argument: *ffi.c_void) ffi.c_int
         as "pthread_create";
-    private extern "C" func libc_pthread_detach(handle: ThreadHandle) ffi.c_int
+    extern "C" func libc_pthread_detach(handle: ThreadHandle) ffi.c_int
         as "pthread_detach";
 } else if sys.target.os == "macos" {
-    private type ThreadHandle = *ffi.c_void;
-    private type FcntlCommand(i32) enum { DuplicateCloseOnExec = 67 }
-    private const descriptor_duplicate_close_on_exec: ffi.c_int =
+    type ThreadHandle = *ffi.c_void;
+    type FcntlCommand(i32) enum { DuplicateCloseOnExec = 67 }
+    const descriptor_duplicate_close_on_exec: ffi.c_int =
         ffi.c_int(i32(FcntlCommand.DuplicateCloseOnExec));
-    private extern "C" func libc_errno_location() *ffi.c_int as "__error";
-    private extern "C" func libc_pthread_create(handle: *ThreadHandle,
+    extern "C" func libc_errno_location() *ffi.c_int as "__error";
+    extern "C" func libc_pthread_create(handle: *ThreadHandle,
         attributes: *const ffi.c_void, entry: ThreadEntry, argument: *ffi.c_void) ffi.c_int
         as "pthread_create";
-    private extern "C" func libc_pthread_detach(handle: ThreadHandle) ffi.c_int
+    extern "C" func libc_pthread_detach(handle: ThreadHandle) ffi.c_int
         as "pthread_detach";
 }
 
-private type PollDescriptor extern "C" struct {
+type PollDescriptor extern "C" struct {
     handle: ffi.c_int,
     events: i16,
     revents: i16,
 }
-private type StandardDescriptor(i32) enum {
+type StandardDescriptor(i32) enum {
     Input = 0,
     Output = 1,
     Error = 2,
 }
-private type OpenAccess(i32) enum { ReadOnly = 0, WriteOnly = 1 }
-private type FcntlOperation(i32) enum { SetDescriptorFlags = 2 }
-private type DescriptorFlag(i32) enum { CloseOnExec = 1 }
-private type WaitOption(i32) enum { Blocking = 0, NoHang = 1 }
-private type Signal(i32) enum { Kill = 9 }
-private type ErrorCode(i32) enum {
+type OpenAccess(i32) enum { ReadOnly = 0, WriteOnly = 1 }
+type FcntlOperation(i32) enum { SetDescriptorFlags = 2 }
+type DescriptorFlag(i32) enum { CloseOnExec = 1 }
+type WaitOption(i32) enum { Blocking = 0, NoHang = 1 }
+type Signal(i32) enum { Kill = 9 }
+type ErrorCode(i32) enum {
     Interrupted = 4,
     OutOfMemory = 12,
     InvalidArgument = 22,
 }
-private type ExecExitCode(i32) enum { Failed = 127 }
-private type WaitStatus(i32) enum { SignalMask = 127, ExitCodeMask = 255 }
-private type PollEvent(i16) enum { Input = 1, Error = 8, Hangup = 16 }
-private extern "C" func libc_read(handle: ffi.c_int, buffer: *ffi.c_void,
+type ExecExitCode(i32) enum { Failed = 127 }
+type WaitStatus(i32) enum { SignalMask = 127, ExitCodeMask = 255 }
+type PollEvent(i16) enum { Input = 1, Error = 8, Hangup = 16 }
+extern "C" func libc_read(handle: ffi.c_int, buffer: *ffi.c_void,
     length: ffi.c_size_t) ffi.c_ptrdiff_t as "read";
-private extern "C" func libc_write(handle: ffi.c_int, buffer: *const ffi.c_void,
+extern "C" func libc_write(handle: ffi.c_int, buffer: *const ffi.c_void,
     length: ffi.c_size_t) ffi.c_ptrdiff_t as "write";
-private extern "C" func libc_close(handle: ffi.c_int) ffi.c_int as "close";
-private extern "C" func libc_pipe(handles: *ffi.c_int) ffi.c_int as "pipe";
-private extern "C" func libc_fork() ffi.c_int as "fork";
-private extern "C" func libc_dup2(source: ffi.c_int, destination: ffi.c_int)
+extern "C" func libc_close(handle: ffi.c_int) ffi.c_int as "close";
+extern "C" func libc_pipe(handles: *ffi.c_int) ffi.c_int as "pipe";
+extern "C" func libc_fork() ffi.c_int as "fork";
+extern "C" func libc_dup2(source: ffi.c_int, destination: ffi.c_int)
 ffi.c_int as "dup2";
-private extern "C" func libc_open(path: *const ffi.c_char, flags: ffi.c_int, ...)
+extern "C" func libc_open(path: *const ffi.c_char, flags: ffi.c_int, ...)
 ffi.c_int as "open";
-private extern "C" func libc_fcntl(handle: ffi.c_int, command: ffi.c_int, ...)
+extern "C" func libc_fcntl(handle: ffi.c_int, command: ffi.c_int, ...)
 ffi.c_int as "fcntl";
-private extern "C" func libc_chdir(path: *const ffi.c_char) ffi.c_int as "chdir";
-private extern "C" func libc_putenv(value: *ffi.c_char) ffi.c_int as "putenv";
-private extern "C" func libc_execvp(program: *const ffi.c_char,
+extern "C" func libc_chdir(path: *const ffi.c_char) ffi.c_int as "chdir";
+extern "C" func libc_putenv(value: *ffi.c_char) ffi.c_int as "putenv";
+extern "C" func libc_execvp(program: *const ffi.c_char,
     arguments: *const *const ffi.c_char) ffi.c_int as "execvp";
-private extern "C" func libc_waitpid(process: ffi.c_int, status: *ffi.c_int,
+extern "C" func libc_waitpid(process: ffi.c_int, status: *ffi.c_int,
     options: ffi.c_int) ffi.c_int as "waitpid";
-private extern "C" func libc_kill(process: ffi.c_int, signal: ffi.c_int)
+extern "C" func libc_kill(process: ffi.c_int, signal: ffi.c_int)
 ffi.c_int as "kill";
-private extern "C" func libc__exit(code: ffi.c_int) noreturn as "_exit";
-private extern "C" func libc_exit(code: ffi.c_int) noreturn as "exit";
-private extern "C" func libc_poll(descriptors: *PollDescriptor, count: ffi.c_size_t,
+extern "C" func libc__exit(code: ffi.c_int) noreturn as "_exit";
+extern "C" func libc_exit(code: ffi.c_int) noreturn as "exit";
+extern "C" func libc_poll(descriptors: *PollDescriptor, count: ffi.c_size_t,
     timeout_ms: ffi.c_int) ffi.c_int as "poll";
-private extern "C" func libc_malloc(size: ffi.c_size_t) *ffi.c_void as "malloc";
-private extern "C" func libc_free(pointer: *ffi.c_void) as "free";
-private const invalid_descriptor: ffi.c_int = -1;
-private const minimum_child_descriptor: ffi.c_int = 3;
-private const pipe_endpoint_count: usize = 2;
-private const pipe_read_endpoint: usize = 0;
-private const pipe_write_endpoint: usize = 1;
-private const standard_input: ffi.c_int = ffi.c_int(i32(StandardDescriptor.Input));
-private const standard_output: ffi.c_int = ffi.c_int(i32(StandardDescriptor.Output));
-private const standard_error: ffi.c_int = ffi.c_int(i32(StandardDescriptor.Error));
-private const read_only: ffi.c_int = ffi.c_int(i32(OpenAccess.ReadOnly));
-private const write_only: ffi.c_int = ffi.c_int(i32(OpenAccess.WriteOnly));
-private const descriptor_set_flags: ffi.c_int =
+extern "C" func libc_malloc(size: ffi.c_size_t) *ffi.c_void as "malloc";
+extern "C" func libc_free(pointer: *ffi.c_void) as "free";
+const invalid_descriptor: ffi.c_int = -1;
+const minimum_child_descriptor: ffi.c_int = 3;
+const pipe_endpoint_count: usize = 2;
+const pipe_read_endpoint: usize = 0;
+const pipe_write_endpoint: usize = 1;
+const standard_input: ffi.c_int = ffi.c_int(i32(StandardDescriptor.Input));
+const standard_output: ffi.c_int = ffi.c_int(i32(StandardDescriptor.Output));
+const standard_error: ffi.c_int = ffi.c_int(i32(StandardDescriptor.Error));
+const read_only: ffi.c_int = ffi.c_int(i32(OpenAccess.ReadOnly));
+const write_only: ffi.c_int = ffi.c_int(i32(OpenAccess.WriteOnly));
+const descriptor_set_flags: ffi.c_int =
     ffi.c_int(i32(FcntlOperation.SetDescriptorFlags));
-private const descriptor_close_on_exec: ffi.c_int =
+const descriptor_close_on_exec: ffi.c_int =
     ffi.c_int(i32(DescriptorFlag.CloseOnExec));
-private const wait_blocking: ffi.c_int = ffi.c_int(i32(WaitOption.Blocking));
-private const wait_no_hang: ffi.c_int = ffi.c_int(i32(WaitOption.NoHang));
-private const kill_signal: ffi.c_int = ffi.c_int(i32(Signal.Kill));
-private const interrupted_error: i32 = i32(ErrorCode.Interrupted);
-private const invalid_argument_error: i32 = i32(ErrorCode.InvalidArgument);
-private const failed_exec_exit_code: ffi.c_int = ffi.c_int(i32(ExecExitCode.Failed));
-private const wait_signal_mask: ffi.c_int =
+const wait_blocking: ffi.c_int = ffi.c_int(i32(WaitOption.Blocking));
+const wait_no_hang: ffi.c_int = ffi.c_int(i32(WaitOption.NoHang));
+const kill_signal: ffi.c_int = ffi.c_int(i32(Signal.Kill));
+const interrupted_error: i32 = i32(ErrorCode.Interrupted);
+const invalid_argument_error: i32 = i32(ErrorCode.InvalidArgument);
+const failed_exec_exit_code: ffi.c_int = ffi.c_int(i32(ExecExitCode.Failed));
+const wait_signal_mask: ffi.c_int =
     ffi.c_int(i32(WaitStatus.SignalMask));
-private const wait_exit_shift: u32 = 8;
-private const wait_exit_mask: ffi.c_int =
+const wait_exit_shift: u32 = 8;
+const wait_exit_mask: ffi.c_int =
     ffi.c_int(i32(WaitStatus.ExitCodeMask));
-private const wait_stopped_signal: ffi.c_int = wait_signal_mask;
-private const poll_input: i16 = i16(PollEvent.Input);
-private const poll_error: i16 = i16(PollEvent.Error);
-private const poll_hangup: i16 = i16(PollEvent.Hangup);
+const wait_stopped_signal: ffi.c_int = wait_signal_mask;
+const poll_input: i16 = i16(PollEvent.Input);
+const poll_error: i16 = i16(PollEvent.Error);
+const poll_hangup: i16 = i16(PollEvent.Hangup);
 
-func invalid_argument_code() i32 { return invalid_argument_error; }
+pub func invalid_argument_code() i32 { return invalid_argument_error; }
 
-private func last_error() i32 { return i32(*libc_errno_location()); }
+func last_error() i32 { return i32(*libc_errno_location()); }
 
-private func close_descriptor(handle: ffi.c_int) {
+func close_descriptor(handle: ffi.c_int) {
     if handle >= 0 { libc_close(handle); }
 }
 
-private func normalize_descriptor(handle: *ffi.c_int, error_code: *i32) bool {
+func normalize_descriptor(handle: *ffi.c_int, error_code: *i32) bool {
     if *handle < minimum_child_descriptor {
         let duplicate = libc_fcntl(*handle, descriptor_duplicate_close_on_exec,
             minimum_child_descriptor);
@@ -139,7 +139,7 @@ if libc_fcntl(*handle, descriptor_set_flags, descriptor_close_on_exec) < 0 {
 return true;
 }
 
-private func create_pipe(read_handle: *ffi.c_int, write_handle: *ffi.c_int,
+func create_pipe(read_handle: *ffi.c_int, write_handle: *ffi.c_int,
     error_code: *i32) bool {
     var handles: [pipe_endpoint_count]ffi.c_int;
     if libc_pipe(&handles[pipe_read_endpoint]) != 0 {
@@ -161,7 +161,7 @@ if !normalize_descriptor(write_handle, error_code) {
 return true;
 }
 
-private func close_spawn_descriptors(error_read: ffi.c_int, error_write: ffi.c_int,
+func close_spawn_descriptors(error_read: ffi.c_int, error_write: ffi.c_int,
     child_stdin: ffi.c_int, child_stdout: ffi.c_int, child_stderr: ffi.c_int,
     parent_stdin: ffi.c_int, parent_stdout: ffi.c_int, parent_stderr: ffi.c_int) {
     close_descriptor(error_read);
@@ -174,7 +174,7 @@ private func close_spawn_descriptors(error_read: ffi.c_int, error_write: ffi.c_i
     close_descriptor(parent_stderr);
 }
 
-private func return_spawn_error(error_code: i32, error_read: ffi.c_int,
+func return_spawn_error(error_code: i32, error_read: ffi.c_int,
     error_write: ffi.c_int, child_stdin: ffi.c_int, child_stdout: ffi.c_int,
     child_stderr: ffi.c_int, parent_stdin: ffi.c_int, parent_stdout: ffi.c_int,
     parent_stderr: ffi.c_int) types.SpawnResult {
@@ -185,13 +185,13 @@ private func return_spawn_error(error_code: i32, error_read: ffi.c_int,
     };
 }
 
-private func spawn_error(error_pipe: ffi.c_int, code: ffi.c_int) noreturn {
+func spawn_error(error_pipe: ffi.c_int, code: ffi.c_int) noreturn {
     libc_write(error_pipe, ptr_cast[*const ffi.c_void](&code),
         ffi.c_size_t(sizeof(ffi.c_int)));
     libc__exit(failed_exec_exit_code);
 }
 
-func spawn(program: *const ffi.c_char, arguments: *const *const ffi.c_char,
+pub func spawn(program: *const ffi.c_char, arguments: *const *const ffi.c_char,
     argument_count: usize, environment: *const *const ffi.c_char, environment_count: usize,
     working_directory: *const ffi.c_char, null_device: *const ffi.c_char,
     stdin_mode: types.Stdio, stdout_mode: types.Stdio, stderr_mode: types.Stdio) types.SpawnResult {
@@ -354,7 +354,7 @@ return types.SpawnResult{
 };
 }
 
-private func decode_wait_status(status: ffi.c_int) types.WaitResult {
+func decode_wait_status(status: ffi.c_int) types.WaitResult {
     let signal = status & wait_signal_mask;
     if signal == 0 {
         return types.WaitResult{
@@ -370,7 +370,7 @@ return types.WaitResult{exited: true, kind: types.CompletionKind.Unknown,
     code: 0, error_code: 0};
 }
 
-func wait(process: usize) types.WaitResult {
+pub func wait(process: usize) types.WaitResult {
     if process == 0 {
         return types.WaitResult{exited: false, kind: types.CompletionKind.Unknown,
             code: 0, error_code: invalid_argument_error};
@@ -387,7 +387,7 @@ if result < 0 {
 return decode_wait_status(status);
 }
 
-func try_wait(process: usize) types.WaitResult {
+pub func try_wait(process: usize) types.WaitResult {
     if process == 0 {
         return types.WaitResult{exited: false, kind: types.CompletionKind.Unknown,
             code: 0, error_code: invalid_argument_error};
@@ -408,13 +408,13 @@ if result == 0 {
 return decode_wait_status(status);
 }
 
-func kill(process: usize) i32 {
+pub func kill(process: usize) i32 {
     if process == 0 { return invalid_argument_error; }
     if libc_kill(ffi.c_int(process), kill_signal) != 0 { return last_error(); }
     return 0;
 }
 
-private func reap_detached_process(argument: *ffi.c_void) *ffi.c_void {
+func reap_detached_process(argument: *ffi.c_void) *ffi.c_void {
     let process = *ptr_cast[*ffi.c_int](argument);
     libc_free(argument);
     var status: ffi.c_int = 0;
@@ -425,11 +425,11 @@ private func reap_detached_process(argument: *ffi.c_void) *ffi.c_void {
 return nil;
 }
 
-export "C" func ryo_std_process_reap_detached(argument: *ffi.c_void) *ffi.c_void {
+pub export "C" func ryo_std_process_reap_detached(argument: *ffi.c_void) *ffi.c_void {
     return reap_detached_process(argument);
 }
 
-func detach(process: usize) i32 {
+pub func detach(process: usize) i32 {
     if process == 0 { return invalid_argument_error; }
     let argument = libc_malloc(ffi.c_size_t(sizeof(ffi.c_int)));
     if argument == nil { return i32(ErrorCode.OutOfMemory); }
@@ -444,9 +444,9 @@ libc_pthread_detach(thread);
 return 0;
 }
 
-func process_exit(code: i32) noreturn { libc_exit(ffi.c_int(code)); }
+pub func process_exit(code: i32) noreturn { libc_exit(ffi.c_int(code)); }
 
-func read_pipe(handle: usize, buffer: []u8) types.IoResult {
+pub func read_pipe(handle: usize, buffer: []u8) types.IoResult {
     if buffer.len == 0 { return types.IoResult{count: 0, error_code: 0}; }
     var count = libc_read(ffi.c_int(handle), ptr_cast[*ffi.c_void](buffer.ptr),
         ffi.c_size_t(buffer.len));
@@ -458,7 +458,7 @@ if count < 0 { return types.IoResult{count: 0, error_code: last_error()}; }
 return types.IoResult{count: usize(count), error_code: 0};
 }
 
-func write_pipe(handle: usize, bytes: []const u8) types.IoResult {
+pub func write_pipe(handle: usize, bytes: []const u8) types.IoResult {
     if bytes.len == 0 { return types.IoResult{count: 0, error_code: 0}; }
     var count = libc_write(ffi.c_int(handle), ptr_cast[*const ffi.c_void](bytes.ptr),
         ffi.c_size_t(bytes.len));
@@ -470,13 +470,13 @@ if count < 0 { return types.IoResult{count: 0, error_code: last_error()}; }
 return types.IoResult{count: usize(count), error_code: 0};
 }
 
-func close_pipe(handle: usize) i32 {
+pub func close_pipe(handle: usize) i32 {
     if handle == 0 { return 0; }
     if libc_close(ffi.c_int(handle)) != 0 { return last_error(); }
     return 0;
 }
 
-func poll_pipes(stdout: usize, stderr: usize, timeout_ms: i32) types.PipePollResult {
+pub func poll_pipes(stdout: usize, stderr: usize, timeout_ms: i32) types.PipePollResult {
     var descriptors: [2]PollDescriptor;
     var stdout_handle = invalid_descriptor;
     var stderr_handle = invalid_descriptor;

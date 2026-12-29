@@ -211,7 +211,7 @@ resolved target type as one owner:
 
 ```ryo
 type Hashable interface {
-    hash(self) u64;
+    pub hash(self) u64;
 }
 
 instance Hashable for i32 {
@@ -224,7 +224,7 @@ The owner identity of an Interface-instance method is the pair
 arguments of both declarations. The method belongs to that interface instance
 and does not enter the target type's Type-owned method set.
 
-A private interface method is only visible in the interface's defining module.
+An interface method is private to the defining module unless marked `pub`.
 An interface with private methods can only be implemented for target types
 declared in that module. Instance declarations inherit visibility from the
 interface and target type.

@@ -12,7 +12,7 @@ instance Read[i32] for Cell {
 
 type Reader = Readable;
 type Readable interface { read(self) i32; }
-type Read[T] effect { private read() T; }
+type Read[T] effect { read() T; }
 
 func through_interface[T: Readable](cell: T) i32 { return cell.read(); }
 
@@ -35,7 +35,7 @@ test "control resumes the handled expression before adjusting its result" {
     testing.expect_eq(43, (Read[i32].read() * 2) |> Controlled{value: 21});
 }
 
-type LocalSecret interface { private code(self) i32; }
+type LocalSecret interface { code(self) i32; }
 type LocalSecretValue struct {}
 instance LocalSecret for LocalSecretValue {
     func code(self: Self) i32 { return 9; }

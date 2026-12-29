@@ -1,6 +1,6 @@
 // Standard target identifiers. Compilation environment values are provided by std/sys.
 
-type Arch enum {
+pub type Arch enum {
     X86,
     X86_64,
     Arm,
@@ -12,7 +12,7 @@ type Arch enum {
     Unknown,
 }
 
-type Os enum {
+pub type Os enum {
     Windows,
     Linux,
     Macos,
@@ -25,7 +25,7 @@ type Os enum {
     Unknown,
 }
 
-type Abi enum {
+pub type Abi enum {
     Gnu,
     Musl,
     Msvc,
@@ -42,7 +42,7 @@ type Abi enum {
     Unknown,
 }
 
-type Vendor enum {
+pub type Vendor enum {
     Apple,
     Pc,
     Ibm,

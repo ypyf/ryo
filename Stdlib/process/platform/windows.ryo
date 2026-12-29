@@ -7,13 +7,13 @@ import "std/process/types" as types;
 import { Failure } from "std/effects";
 
 
-private type Handle = ffi.c_uintptr_t;
-private type SecurityAttributes extern "C" struct {
+type Handle = ffi.c_uintptr_t;
+type SecurityAttributes extern "C" struct {
     length: ffi.c_uint,
     descriptor: *ffi.c_void,
     inheritable: ffi.c_int,
 }
-private type StartupInfo extern "C" struct {
+type StartupInfo extern "C" struct {
     size: ffi.c_uint,
     reserved: *ffi.c_char,
     desktop: *ffi.c_char,
@@ -33,129 +33,129 @@ private type StartupInfo extern "C" struct {
     standard_output: Handle,
     standard_error: Handle,
 }
-private type ProcessInformation extern "C" struct {
+type ProcessInformation extern "C" struct {
     process: Handle,
     thread: Handle,
     process_id: ffi.c_uint,
     thread_id: ffi.c_uint,
 }
-private type ThreadEntry = extern "C" func(*ffi.c_void) ffi.c_uint;
-private type EnvironmentEntry struct {
+type ThreadEntry = extern "C" func(*ffi.c_void) ffi.c_uint;
+type EnvironmentEntry struct {
     value: *const u8,
     length: usize,
     name_length: usize,
 }
 
-private extern "C" func windows_create_pipe(read_handle: *Handle,
+extern "C" func windows_create_pipe(read_handle: *Handle,
     write_handle: *Handle, security: *SecurityAttributes,
     size: ffi.c_uint) ffi.c_int as "CreatePipe";
-private extern "C" func windows_set_handle_information(handle: Handle,
+extern "C" func windows_set_handle_information(handle: Handle,
     mask: ffi.c_uint, flags: ffi.c_uint) ffi.c_int as "SetHandleInformation";
-private extern "C" func windows_get_std_handle(kind: ffi.c_uint) Handle
+extern "C" func windows_get_std_handle(kind: ffi.c_uint) Handle
 as "GetStdHandle";
-private extern "C" func windows_create_file(path: *const ffi.c_char,
+extern "C" func windows_create_file(path: *const ffi.c_char,
     access: ffi.c_uint, share: ffi.c_uint, security: *SecurityAttributes,
     creation: ffi.c_uint, attributes: ffi.c_uint, template: Handle) Handle
 as "CreateFileA";
-private extern "C" func windows_create_process(application: *const ffi.c_char,
+extern "C" func windows_create_process(application: *const ffi.c_char,
     command_line: *ffi.c_char, process_attributes: *ffi.c_void,
     thread_attributes: *ffi.c_void, inherit_handles: ffi.c_int,
     flags: ffi.c_uint, environment: *ffi.c_void, working_directory: *ffi.c_char,
     startup: *StartupInfo, information: *ProcessInformation) ffi.c_int
 as "CreateProcessA";
-private extern "C" func windows_get_environment_strings() *ffi.c_char
+extern "C" func windows_get_environment_strings() *ffi.c_char
 as "GetEnvironmentStringsA";
-private extern "C" func windows_free_environment_strings(environment: *ffi.c_char)
+extern "C" func windows_free_environment_strings(environment: *ffi.c_char)
 ffi.c_int as "FreeEnvironmentStringsA";
-private extern "C" func windows_close_handle(handle: Handle) ffi.c_int
+extern "C" func windows_close_handle(handle: Handle) ffi.c_int
 as "CloseHandle";
-private extern "C" func windows_wait(handle: Handle, milliseconds: ffi.c_uint)
+extern "C" func windows_wait(handle: Handle, milliseconds: ffi.c_uint)
 ffi.c_uint as "WaitForSingleObject";
-private extern "C" func windows_get_exit_code(handle: Handle,
+extern "C" func windows_get_exit_code(handle: Handle,
     code: *ffi.c_uint) ffi.c_int as "GetExitCodeProcess";
-private extern "C" func windows_terminate(handle: Handle, code: ffi.c_uint)
+extern "C" func windows_terminate(handle: Handle, code: ffi.c_uint)
 ffi.c_int as "TerminateProcess";
-private extern "C" func windows_exit(code: ffi.c_uint) noreturn as "ExitProcess";
-private extern "C" func windows_read_file(handle: Handle, buffer: *ffi.c_void,
+extern "C" func windows_exit(code: ffi.c_uint) noreturn as "ExitProcess";
+extern "C" func windows_read_file(handle: Handle, buffer: *ffi.c_void,
     length: ffi.c_uint, count: *ffi.c_uint, overlapped: *ffi.c_void) ffi.c_int
 as "ReadFile";
-private extern "C" func windows_write_file(handle: Handle,
+extern "C" func windows_write_file(handle: Handle,
     buffer: *const ffi.c_void, length: ffi.c_uint, count: *ffi.c_uint,
     overlapped: *ffi.c_void) ffi.c_int as "WriteFile";
-private extern "C" func windows_peek_pipe(handle: Handle, buffer: *ffi.c_void,
+extern "C" func windows_peek_pipe(handle: Handle, buffer: *ffi.c_void,
     buffer_length: ffi.c_uint, read_count: *ffi.c_uint, available: *ffi.c_uint,
     message_count: *ffi.c_uint) ffi.c_int as "PeekNamedPipe";
-private extern "C" func windows_sleep(milliseconds: ffi.c_uint) as "Sleep";
-private extern "C" func windows_get_last_error() ffi.c_uint as "GetLastError";
-private extern "C" func libc_malloc(size: ffi.c_size_t) *ffi.c_void as "malloc";
-private extern "C" func libc_free(pointer: *ffi.c_void) as "free";
+extern "C" func windows_sleep(milliseconds: ffi.c_uint) as "Sleep";
+extern "C" func windows_get_last_error() ffi.c_uint as "GetLastError";
+extern "C" func libc_malloc(size: ffi.c_size_t) *ffi.c_void as "malloc";
+extern "C" func libc_free(pointer: *ffi.c_void) as "free";
 
-private type AccessMask(u32) enum {
+type AccessMask(u32) enum {
     GenericRead = 2147483648,
     GenericWrite = 1073741824,
 }
-private type ShareMode(u32) enum { Read = 1, Write = 2 }
-private type CreationDisposition(u32) enum { OpenExisting = 3 }
-private type FileAttribute(u32) enum { Normal = 128 }
-private type HandleFlag(u32) enum { NoFlags = 0, Inherit = 1 }
-private type StartupFlag(u32) enum { None = 0, UseStandardHandles = 256 }
-private type StandardHandle(u32) enum {
+type ShareMode(u32) enum { Read = 1, Write = 2 }
+type CreationDisposition(u32) enum { OpenExisting = 3 }
+type FileAttribute(u32) enum { Normal = 128 }
+type HandleFlag(u32) enum { NoFlags = 0, Inherit = 1 }
+type StartupFlag(u32) enum { None = 0, UseStandardHandles = 256 }
+type StandardHandle(u32) enum {
     Input = 4294967286,
     Output = 4294967285,
     Error = 4294967284,
 }
-private type WaitResult(u32) enum { Signaled = 0, TimedOut = 258 }
-private type WaitDuration(u32) enum { Infinite = 4294967295 }
-private type ErrorCode(i32) enum { BrokenPipe = 109, InvalidParameter = 87 }
-private type WaitError(i32) enum { InvalidHandle = -1 }
-private type ExitCode(u32) enum { Terminated = 1 }
-private type Boolean(i32) enum { Disabled = 0, Enabled = 1 }
-private type PipeBufferSize(u32) enum { Default = 0 }
-private type CreationFlags(u32) enum { None = 0 }
+type WaitResult(u32) enum { Signaled = 0, TimedOut = 258 }
+type WaitDuration(u32) enum { Infinite = 4294967295 }
+type ErrorCode(i32) enum { BrokenPipe = 109, InvalidParameter = 87 }
+type WaitError(i32) enum { InvalidHandle = -1 }
+type ExitCode(u32) enum { Terminated = 1 }
+type Boolean(i32) enum { Disabled = 0, Enabled = 1 }
+type PipeBufferSize(u32) enum { Default = 0 }
+type CreationFlags(u32) enum { None = 0 }
 
-private const invalid_windows_handle: Handle = Handle(limits.max(usize));
-private const no_windows_handle: Handle = Handle(0);
-private const generic_read: ffi.c_uint = ffi.c_uint(u32(AccessMask.GenericRead));
-private const generic_write: ffi.c_uint = ffi.c_uint(u32(AccessMask.GenericWrite));
-private const file_share_read: ffi.c_uint = ffi.c_uint(u32(ShareMode.Read));
-private const file_share_write: ffi.c_uint = ffi.c_uint(u32(ShareMode.Write));
-private const open_existing: ffi.c_uint =
+const invalid_windows_handle: Handle = Handle(limits.max(usize));
+const no_windows_handle: Handle = Handle(0);
+const generic_read: ffi.c_uint = ffi.c_uint(u32(AccessMask.GenericRead));
+const generic_write: ffi.c_uint = ffi.c_uint(u32(AccessMask.GenericWrite));
+const file_share_read: ffi.c_uint = ffi.c_uint(u32(ShareMode.Read));
+const file_share_write: ffi.c_uint = ffi.c_uint(u32(ShareMode.Write));
+const open_existing: ffi.c_uint =
     ffi.c_uint(u32(CreationDisposition.OpenExisting));
-private const normal_file: ffi.c_uint = ffi.c_uint(u32(FileAttribute.Normal));
-private const handle_flag_inherit: ffi.c_uint = ffi.c_uint(u32(HandleFlag.Inherit));
-private const handle_flags_none: ffi.c_uint = ffi.c_uint(u32(HandleFlag.NoFlags));
-private const startf_use_std_handles: ffi.c_uint =
+const normal_file: ffi.c_uint = ffi.c_uint(u32(FileAttribute.Normal));
+const handle_flag_inherit: ffi.c_uint = ffi.c_uint(u32(HandleFlag.Inherit));
+const handle_flags_none: ffi.c_uint = ffi.c_uint(u32(HandleFlag.NoFlags));
+const startf_use_std_handles: ffi.c_uint =
     ffi.c_uint(u32(StartupFlag.UseStandardHandles));
-private const startup_flags_none: ffi.c_uint = ffi.c_uint(u32(StartupFlag.None));
-private const standard_input: ffi.c_uint = ffi.c_uint(u32(StandardHandle.Input));
-private const standard_output: ffi.c_uint = ffi.c_uint(u32(StandardHandle.Output));
-private const standard_error: ffi.c_uint = ffi.c_uint(u32(StandardHandle.Error));
-private const wait_object: ffi.c_uint = ffi.c_uint(u32(WaitResult.Signaled));
-private const wait_timeout: ffi.c_uint = ffi.c_uint(u32(WaitResult.TimedOut));
-private const wait_infinite: ffi.c_uint = ffi.c_uint(u32(WaitDuration.Infinite));
-private const error_broken_pipe: i32 = i32(ErrorCode.BrokenPipe);
-private const error_invalid_parameter: i32 = i32(ErrorCode.InvalidParameter);
-private const wait_failed_error: i32 = i32(WaitError.InvalidHandle);
-private const terminate_exit_code: ffi.c_uint = ffi.c_uint(u32(ExitCode.Terminated));
-private const inheritable_no: ffi.c_int = ffi.c_int(i32(Boolean.Disabled));
-private const inheritable_yes: ffi.c_int = ffi.c_int(i32(Boolean.Enabled));
-private const default_pipe_buffer_size: ffi.c_uint =
+const startup_flags_none: ffi.c_uint = ffi.c_uint(u32(StartupFlag.None));
+const standard_input: ffi.c_uint = ffi.c_uint(u32(StandardHandle.Input));
+const standard_output: ffi.c_uint = ffi.c_uint(u32(StandardHandle.Output));
+const standard_error: ffi.c_uint = ffi.c_uint(u32(StandardHandle.Error));
+const wait_object: ffi.c_uint = ffi.c_uint(u32(WaitResult.Signaled));
+const wait_timeout: ffi.c_uint = ffi.c_uint(u32(WaitResult.TimedOut));
+const wait_infinite: ffi.c_uint = ffi.c_uint(u32(WaitDuration.Infinite));
+const error_broken_pipe: i32 = i32(ErrorCode.BrokenPipe);
+const error_invalid_parameter: i32 = i32(ErrorCode.InvalidParameter);
+const wait_failed_error: i32 = i32(WaitError.InvalidHandle);
+const terminate_exit_code: ffi.c_uint = ffi.c_uint(u32(ExitCode.Terminated));
+const inheritable_no: ffi.c_int = ffi.c_int(i32(Boolean.Disabled));
+const inheritable_yes: ffi.c_int = ffi.c_int(i32(Boolean.Enabled));
+const default_pipe_buffer_size: ffi.c_uint =
     ffi.c_uint(u32(PipeBufferSize.Default));
-private const no_process_creation_flags: ffi.c_uint =
+const no_process_creation_flags: ffi.c_uint =
     ffi.c_uint(u32(CreationFlags.None));
 
-func invalid_argument_code() i32 { return error_invalid_parameter; }
+pub func invalid_argument_code() i32 { return error_invalid_parameter; }
 
-private func last_error() i32 { return i32(windows_get_last_error()); }
-private func to_windows_handle(handle: usize) Handle {
+func last_error() i32 { return i32(windows_get_last_error()); }
+func to_windows_handle(handle: usize) Handle {
     return Handle(handle);
 }
-private func from_windows_handle(handle: Handle) usize { return usize(handle); }
-private func close_windows_handle(handle: Handle) {
+func from_windows_handle(handle: Handle) usize { return usize(handle); }
+func close_windows_handle(handle: Handle) {
     if handle != invalid_windows_handle { windows_close_handle(handle); }
 }
 
-private func append_argument(command: *vec.Vec[u8], value: []const u8)
+func append_argument(command: *vec.Vec[u8], value: []const u8)
 uses {mem.Alloc, Failure[mem.AllocationError]} {
     command.push(u8('"'));
     var index: usize = 0;
@@ -185,7 +185,7 @@ command.push(u8('"'));
 command.push(u8(' '));
 }
 
-private func environment_name_length(value: []const u8) usize {
+func environment_name_length(value: []const u8) usize {
     var index: usize = 0;
     if value.len > 0 && value[0] == u8('=') { index = 1; }
     while index < value.len {
@@ -195,12 +195,12 @@ private func environment_name_length(value: []const u8) usize {
 return value.len;
 }
 
-private func environment_lower(byte: u8) u8 {
+func environment_lower(byte: u8) u8 {
     if byte >= u8('A') && byte <= u8('Z') { return byte + u8(32); }
     return byte;
 }
 
-private func environment_names_equal(left: EnvironmentEntry,
+func environment_names_equal(left: EnvironmentEntry,
     right: EnvironmentEntry) bool {
     if left.name_length != right.name_length { return false; }
     let left_bytes = []const u8(left.value, left.name_length);
@@ -215,7 +215,7 @@ private func environment_names_equal(left: EnvironmentEntry,
 return true;
 }
 
-private func environment_entry_less(left: EnvironmentEntry,
+func environment_entry_less(left: EnvironmentEntry,
     right: EnvironmentEntry) bool {
     let left_bytes = []const u8(left.value, left.name_length);
     let right_bytes = []const u8(right.value, right.name_length);
@@ -230,7 +230,7 @@ private func environment_entry_less(left: EnvironmentEntry,
 return left.name_length < right.name_length;
 }
 
-private func environment_is_overridden(value: []const u8,
+func environment_is_overridden(value: []const u8,
     environment: *const *const ffi.c_char, count: usize) bool {
     let candidate = EnvironmentEntry{
         value: value.ptr, length: value.len,
@@ -255,7 +255,7 @@ index += 1;
 return false;
 }
 
-private func build_environment(environment: *const *const ffi.c_char, count: usize)
+func build_environment(environment: *const *const ffi.c_char, count: usize)
 []u8 uses {mem.Alloc, Failure[mem.AllocationError]} {
     let inherited = windows_get_environment_strings();
     if inherited == nil { return nil; }
@@ -319,7 +319,7 @@ output.push(u8(0));
 return output.as_mut_slice();
 }
 
-private func create_pipe(read_handle: *Handle, write_handle: *Handle,
+func create_pipe(read_handle: *Handle, write_handle: *Handle,
     error_code: *i32) bool {
     var security = SecurityAttributes{
         length: ffi.c_uint(sizeof(SecurityAttributes)),
@@ -332,7 +332,7 @@ if windows_create_pipe(read_handle, write_handle, &security, default_pipe_buffer
 return true;
 }
 
-private func parent_handle_noninheritable(handle: Handle, error_code: *i32) bool {
+func parent_handle_noninheritable(handle: Handle, error_code: *i32) bool {
     if windows_set_handle_information(handle, handle_flag_inherit, handle_flags_none) == 0 {
         *error_code = last_error();
         return false;
@@ -340,7 +340,7 @@ private func parent_handle_noninheritable(handle: Handle, error_code: *i32) bool
 return true;
 }
 
-private func close_spawn_handles(child_stdin: Handle, child_stdout: Handle,
+func close_spawn_handles(child_stdin: Handle, child_stdout: Handle,
     child_stderr: Handle, parent_stdin: Handle, parent_stdout: Handle,
     parent_stderr: Handle) {
     close_windows_handle(child_stdin);
@@ -351,7 +351,7 @@ private func close_spawn_handles(child_stdin: Handle, child_stdout: Handle,
     close_windows_handle(parent_stderr);
 }
 
-func spawn(program: *const ffi.c_char, arguments: *const *const ffi.c_char,
+pub func spawn(program: *const ffi.c_char, arguments: *const *const ffi.c_char,
     argument_count: usize, environment: *const *const ffi.c_char, environment_count: usize,
     working_directory: *const ffi.c_char, null_device: *const ffi.c_char,
     stdin_mode: types.Stdio, stdout_mode: types.Stdio, stderr_mode: types.Stdio)
@@ -518,7 +518,7 @@ return types.SpawnResult{
 };
 }
 
-private func wait_process(process: Handle, blocking: bool) types.WaitResult {
+func wait_process(process: Handle, blocking: bool) types.WaitResult {
     milliseconds := wait_infinite;
     if !blocking { milliseconds = 0; }
     let result = windows_wait(process, milliseconds);
@@ -542,7 +542,7 @@ return types.WaitResult{exited: true, kind: types.CompletionKind.Exited,
     code: i32(code), error_code: 0};
 }
 
-func wait(process: usize) types.WaitResult {
+pub func wait(process: usize) types.WaitResult {
     if process == 0 {
         return types.WaitResult{exited: false, kind: types.CompletionKind.Unknown,
             code: 0, error_code: wait_failed_error};
@@ -550,7 +550,7 @@ func wait(process: usize) types.WaitResult {
 return wait_process(to_windows_handle(process), true);
 }
 
-func try_wait(process: usize) types.WaitResult {
+pub func try_wait(process: usize) types.WaitResult {
     if process == 0 {
         return types.WaitResult{exited: false, kind: types.CompletionKind.Unknown,
             code: 0, error_code: wait_failed_error};
@@ -558,7 +558,7 @@ func try_wait(process: usize) types.WaitResult {
 return wait_process(to_windows_handle(process), false);
 }
 
-func kill(process: usize) i32 {
+pub func kill(process: usize) i32 {
     if process == 0 { return wait_failed_error; }
     if windows_terminate(to_windows_handle(process), terminate_exit_code) == 0 {
         return last_error();
@@ -566,15 +566,15 @@ func kill(process: usize) i32 {
 return 0;
 }
 
-func detach(process: usize) i32 {
+pub func detach(process: usize) i32 {
     if process == 0 { return wait_failed_error; }
     if windows_close_handle(to_windows_handle(process)) == 0 { return last_error(); }
     return 0;
 }
 
-func process_exit(code: i32) noreturn { windows_exit(ffi.c_uint(code)); }
+pub func process_exit(code: i32) noreturn { windows_exit(ffi.c_uint(code)); }
 
-func read_pipe(handle: usize, buffer: []u8) types.IoResult {
+pub func read_pipe(handle: usize, buffer: []u8) types.IoResult {
     if buffer.len == 0 { return types.IoResult{count: 0, error_code: 0}; }
     var requested = buffer.len;
         if requested > usize(limits.max(u32)) { requested = usize(limits.max(u32)); }
@@ -588,7 +588,7 @@ func read_pipe(handle: usize, buffer: []u8) types.IoResult {
 return types.IoResult{count: usize(count), error_code: 0};
 }
 
-func write_pipe(handle: usize, bytes: []const u8) types.IoResult {
+pub func write_pipe(handle: usize, bytes: []const u8) types.IoResult {
     if bytes.len == 0 { return types.IoResult{count: 0, error_code: 0}; }
     var requested = bytes.len;
         if requested > usize(limits.max(u32)) { requested = usize(limits.max(u32)); }
@@ -600,19 +600,19 @@ func write_pipe(handle: usize, bytes: []const u8) types.IoResult {
 return types.IoResult{count: usize(count), error_code: 0};
 }
 
-func close_pipe(handle: usize) i32 {
+pub func close_pipe(handle: usize) i32 {
     if handle == 0 { return 0; }
     if windows_close_handle(to_windows_handle(handle)) == 0 { return last_error(); }
     return 0;
 }
 
-private func peek_pipe(handle: usize, available: *ffi.c_uint) i32 {
+func peek_pipe(handle: usize, available: *ffi.c_uint) i32 {
     if windows_peek_pipe(to_windows_handle(handle), nil, ffi.c_uint(0), nil,
         available, nil) != 0 { return 0; }
     return last_error();
 }
 
-func poll_pipes(stdout: usize, stderr: usize, timeout_ms: i32) types.PipePollResult {
+pub func poll_pipes(stdout: usize, stderr: usize, timeout_ms: i32) types.PipePollResult {
     var result = types.PipePollResult{
         stdout_ready: false, stderr_ready: false,
         stdout_eof: false, stderr_eof: false, error_code: 0,

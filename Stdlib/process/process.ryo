@@ -12,7 +12,7 @@ import "std/process/types" as types;
 import { Failure } from "std/effects";
 import { Option, Option.Some, Option.None } from "std/option";
 
-type Stdio = types.Stdio;
+pub type Stdio = types.Stdio;
 
 compile_if sys.target.os == "windows" {
     import "std/process/platform/windows" as platform;
@@ -22,22 +22,22 @@ compile_if sys.target.os == "windows" {
     compile_error("std/process requires a Windows, Linux, or macOS target");
 }
 
-private const invalid_handle: usize = 0;
-private const argv_program_index: usize = 0;
-private const argv_first_argument_index: usize = 1;
-private const argv_sentinel_slots: usize = 2;
-private const output_buffer_size: usize = 8192;
-private const poll_interval_millis: i32 = 10;
-private const successful_exit_code: i32 = 0;
+const invalid_handle: usize = 0;
+const argv_program_index: usize = 0;
+const argv_first_argument_index: usize = 1;
+const argv_sentinel_slots: usize = 2;
+const output_buffer_size: usize = 8192;
+const poll_interval_millis: i32 = 10;
+const successful_exit_code: i32 = 0;
 
-type SystemError struct {
-    private value: i32,
+pub type SystemError struct {
+    value: i32,
 }
 
-func SystemError.from_code(value: i32) Self { return Self{value: value}; }
-func SystemError.code(self: Self) i32 { return self.value; }
+pub func SystemError.from_code(value: i32) Self { return Self{value: value}; }
+pub func SystemError.code(self: Self) i32 { return self.value; }
 
-type ProcessError enum {
+pub type ProcessError enum {
     SpawnFailed(SystemError),
     WaitFailed(SystemError),
     KillFailed(SystemError),
@@ -49,126 +49,126 @@ type ProcessError enum {
     Overflow,
 }
 
-private type ProcessId struct {
-    private value: usize,
+type ProcessId struct {
+    value: usize,
 }
 
-private func ProcessId.from_raw(value: usize) Self { return Self{value: value}; }
-private func ProcessId.invalid() Self { return Self{value: invalid_handle}; }
-private func ProcessId.is_valid(self: Self) bool { return self.value != invalid_handle; }
-private func ProcessId.raw(self: Self) usize { return self.value; }
+func ProcessId.from_raw(value: usize) Self { return Self{value: value}; }
+func ProcessId.invalid() Self { return Self{value: invalid_handle}; }
+func ProcessId.is_valid(self: Self) bool { return self.value != invalid_handle; }
+func ProcessId.raw(self: Self) usize { return self.value; }
 
-private type FileDescriptor struct {
-    private value: usize,
+type FileDescriptor struct {
+    value: usize,
 }
 
-private func FileDescriptor.from_raw(value: usize) Self { return Self{value: value}; }
-private func FileDescriptor.invalid() Self { return Self{value: invalid_handle}; }
-private func FileDescriptor.is_valid(self: Self) bool {
+func FileDescriptor.from_raw(value: usize) Self { return Self{value: value}; }
+func FileDescriptor.invalid() Self { return Self{value: invalid_handle}; }
+func FileDescriptor.is_valid(self: Self) bool {
     return self.value != invalid_handle;
 }
-private func FileDescriptor.raw(self: Self) usize { return self.value; }
+func FileDescriptor.raw(self: Self) usize { return self.value; }
 
-type Pipe struct {
-    private handle: FileDescriptor,
-    private readable: bool,
-    private writable: bool,
+pub type Pipe struct {
+    handle: FileDescriptor,
+    readable: bool,
+    writable: bool,
 }
 
-private func Pipe.from_raw(handle: usize, readable: bool, writable: bool) Self {
+func Pipe.from_raw(handle: usize, readable: bool, writable: bool) Self {
     return Self{handle: FileDescriptor.from_raw(handle), readable: readable, writable: writable};
 }
 
-private func Pipe.closed() Self {
+func Pipe.closed() Self {
     return Self{handle: FileDescriptor.invalid(), readable: false, writable: false};
 }
 
-func Pipe.is_open(self: *Self) bool { return self.handle.is_valid(); }
+pub func Pipe.is_open(self: *Self) bool { return self.handle.is_valid(); }
 
-type ProcessHandle struct {
-    private value: ProcessId,
-    private stdin_pipe: Pipe,
-    private stdout_pipe: Pipe,
-    private stderr_pipe: Pipe,
+pub type ProcessHandle struct {
+    value: ProcessId,
+    stdin_pipe: Pipe,
+    stdout_pipe: Pipe,
+    stderr_pipe: Pipe,
 }
 
-func ProcessHandle.from_token(value: i32) Self {
+pub func ProcessHandle.from_token(value: i32) Self {
     return Self{value: ProcessId.from_raw(usize(value)),
         stdin_pipe: Pipe.closed(), stdout_pipe: Pipe.closed(),
         stderr_pipe: Pipe.closed()};
 }
 
-type ExitKind enum {
+pub type ExitKind enum {
     Exited(i32),
     Signaled(i32),
     Unknown,
 }
 
-type ExitStatus struct {
-    private kind: ExitKind,
+pub type ExitStatus struct {
+    kind: ExitKind,
 }
 
-type Output struct {
-    stdout: vec.Vec[u8],
-    stderr: vec.Vec[u8],
-    status: ExitStatus,
+pub type Output struct {
+    pub stdout: vec.Vec[u8],
+    pub stderr: vec.Vec[u8],
+    pub status: ExitStatus,
 }
 
-func Output.drop(self: *Self) uses {mem.Alloc} {
+pub func Output.drop(self: *Self) uses {mem.Alloc} {
     self.stdout.drop();
     self.stderr.drop();
 }
 
-func ExitStatus.exited(code: i32) Self { return Self{kind: ExitKind.Exited(code)}; }
-func ExitStatus.signaled(signal: i32) Self { return Self{kind: ExitKind.Signaled(signal)}; }
+pub func ExitStatus.exited(code: i32) Self { return Self{kind: ExitKind.Exited(code)}; }
+pub func ExitStatus.signaled(signal: i32) Self { return Self{kind: ExitKind.Signaled(signal)}; }
 
-private func ExitStatus.from_result(kind: types.CompletionKind, code: i32) Self {
+func ExitStatus.from_result(kind: types.CompletionKind, code: i32) Self {
     if kind case types.CompletionKind.Exited { return Self{kind: ExitKind.Exited(code)}; }
     if kind case types.CompletionKind.Signaled { return Self{kind: ExitKind.Signaled(code)}; }
     return Self{kind: ExitKind.Unknown};
 }
 
-func ExitStatus.success(self: Self) bool {
+pub func ExitStatus.success(self: Self) bool {
     if self.kind case ExitKind.Exited(code) { return code == successful_exit_code; }
     return false;
 }
 
-func ExitStatus.code(self: Self) Option[i32] {
+pub func ExitStatus.code(self: Self) Option[i32] {
     if self.kind case ExitKind.Exited(code) { return Some(code); }
     return None;
 }
 
-func ExitStatus.signal(self: Self) Option[i32] {
+pub func ExitStatus.signal(self: Self) Option[i32] {
     if self.kind case ExitKind.Signaled(signal) { return Some(signal); }
     return None;
 }
 
-type ProcessConfig struct {
-    program: string.String,
-    arguments: []const string.String,
-    environment: []const string.String,
-    working_directory: path.Path,
-    stdin_config: Stdio,
-    stdout_config: Stdio,
-    stderr_config: Stdio,
+pub type ProcessConfig struct {
+    pub program: string.String,
+    pub arguments: []const string.String,
+    pub environment: []const string.String,
+    pub working_directory: path.Path,
+    pub stdin_config: Stdio,
+    pub stdout_config: Stdio,
+    pub stderr_config: Stdio,
 }
 
-type Process effect {
-    spawn(config: ProcessConfig) ProcessHandle;
-    wait(handle: ProcessHandle) ExitStatus;
-    try_wait(handle: ProcessHandle) Option[ExitStatus];
-    kill(handle: ProcessHandle);
-    detach(handle: ProcessHandle);
-    exit(code: i32) noreturn;
+pub type Process effect {
+    pub spawn(config: ProcessConfig) ProcessHandle;
+    pub wait(handle: ProcessHandle) ExitStatus;
+    pub try_wait(handle: ProcessHandle) Option[ExitStatus];
+    pub kill(handle: ProcessHandle);
+    pub detach(handle: ProcessHandle);
+    pub exit(code: i32) noreturn;
 }
 
-type OsProcess struct {}
+pub type OsProcess struct {}
 
-private func process_error(code: i32) SystemError {
+func process_error(code: i32) SystemError {
     return SystemError.from_code(code);
 }
 
-private func drop_cstrings(values: []cstring.CString, count: usize) uses {mem.Alloc} {
+func drop_cstrings(values: []cstring.CString, count: usize) uses {mem.Alloc} {
     var index: usize = 0;
     while index < count {
         values[index].drop();
@@ -176,7 +176,7 @@ private func drop_cstrings(values: []cstring.CString, count: usize) uses {mem.Al
     }
 }
 
-private func valid_environment_entry(value: string.String) bool {
+func valid_environment_entry(value: string.String) bool {
     let bytes = value.as_bytes();
     var index: usize = 0;
     while index < bytes.len {
@@ -186,7 +186,7 @@ private func valid_environment_entry(value: string.String) bool {
     return false;
 }
 
-private func null_device_path() []const u8 {
+func null_device_path() []const u8 {
     compile_if sys.target.os == "windows" {
         return "NUL";
     } else {
@@ -194,7 +194,7 @@ private func null_device_path() []const u8 {
     }
 }
 
-private func spawn_process(config: ProcessConfig, working_directory: *const ffi.c_char)
+func spawn_process(config: ProcessConfig, working_directory: *const ffi.c_char)
     ProcessHandle uses {mem.Alloc, Failure[ProcessError]} {
     program := cstring.CString.from_slice(config.program.as_bytes())
         catch Failure.raise(_) => Failure.raise(ProcessError.AllocationFailed);
@@ -288,13 +288,13 @@ private func spawn_process(config: ProcessConfig, working_directory: *const ffi.
     };
 }
 
-private func wait_process(handle: ProcessHandle) ExitStatus uses {Failure[ProcessError]} {
+func wait_process(handle: ProcessHandle) ExitStatus uses {Failure[ProcessError]} {
     let result = platform.wait(handle.value.raw());
     if result.error_code != 0 { Failure.raise(ProcessError.WaitFailed(process_error(result.error_code))); }
     return ExitStatus.from_result(result.kind, result.code);
 }
 
-private func try_wait_process(handle: ProcessHandle) Option[ExitStatus]
+func try_wait_process(handle: ProcessHandle) Option[ExitStatus]
     uses {Failure[ProcessError]} {
     let result = platform.try_wait(handle.value.raw());
     if result.error_code != 0 { Failure.raise(ProcessError.WaitFailed(process_error(result.error_code))); }
@@ -302,12 +302,12 @@ private func try_wait_process(handle: ProcessHandle) Option[ExitStatus]
     return Some(ExitStatus.from_result(result.kind, result.code));
 }
 
-private func kill_process(handle: ProcessHandle) uses {Failure[ProcessError]} {
+func kill_process(handle: ProcessHandle) uses {Failure[ProcessError]} {
     let error_code = platform.kill(handle.value.raw());
     if error_code != 0 { Failure.raise(ProcessError.KillFailed(process_error(error_code))); }
 }
 
-private func detach_process(handle: ProcessHandle) uses {Failure[ProcessError]} {
+func detach_process(handle: ProcessHandle) uses {Failure[ProcessError]} {
     let error_code = platform.detach(handle.value.raw());
     if error_code != 0 { Failure.raise(ProcessError.DetachFailed(process_error(error_code))); }
 }
@@ -342,17 +342,17 @@ instance Process for OsProcess {
     func exit(self: Self, code: i32) noreturn { platform.process_exit(code); }
 }
 
-type Command struct {
-    private program: string.String,
-    private arguments: vec.Vec[string.String],
-    private environment: vec.Vec[string.String],
-    private working_directory: path.Path,
-    private stdin_config: Stdio,
-    private stdout_config: Stdio,
-    private stderr_config: Stdio,
+pub type Command struct {
+    program: string.String,
+    arguments: vec.Vec[string.String],
+    environment: vec.Vec[string.String],
+    working_directory: path.Path,
+    stdin_config: Stdio,
+    stdout_config: Stdio,
+    stderr_config: Stdio,
 }
 
-func Command.new(program: []const u8) Self
+pub func Command.new(program: []const u8) Self
     uses {mem.Alloc, Failure[string.StringError]} {
     return Self{
         program: string.String.from_slice(program),
@@ -365,7 +365,7 @@ func Command.new(program: []const u8) Self
     };
 }
 
-func Command.arg(self: *Self, value: []const u8)
+pub func Command.arg(self: *Self, value: []const u8)
     uses {mem.Alloc, Failure[string.StringError], Failure[mem.AllocationError]} {
     argument := string.String.from_slice(value);
     self.arguments.push(argument) catch Failure.raise(err) => {
@@ -374,14 +374,14 @@ func Command.arg(self: *Self, value: []const u8)
     };
 }
 
-func Command.current_dir(self: *Self, value: []const u8)
+pub func Command.current_dir(self: *Self, value: []const u8)
     uses {mem.Alloc, Failure[string.StringError]} {
     let replacement = path.Path.from_slice(value);
     self.working_directory.drop();
     self.working_directory = replacement;
 }
 
-func Command.env(self: *Self, name: []const u8, value: []const u8)
+pub func Command.env(self: *Self, name: []const u8, value: []const u8)
     uses {mem.Alloc, Failure[string.StringError], Failure[mem.AllocationError]} {
     entry := string.String.from_slices(name, "=", value);
     self.environment.push(entry) catch Failure.raise(err) => {
@@ -390,11 +390,11 @@ func Command.env(self: *Self, name: []const u8, value: []const u8)
     };
 }
 
-func Command.stdin(self: *Self, value: Stdio) { self.stdin_config = value; }
-func Command.stdout(self: *Self, value: Stdio) { self.stdout_config = value; }
-func Command.stderr(self: *Self, value: Stdio) { self.stderr_config = value; }
+pub func Command.stdin(self: *Self, value: Stdio) { self.stdin_config = value; }
+pub func Command.stdout(self: *Self, value: Stdio) { self.stdout_config = value; }
+pub func Command.stderr(self: *Self, value: Stdio) { self.stderr_config = value; }
 
-private func Command.config(self: Self) ProcessConfig {
+func Command.config(self: Self) ProcessConfig {
     return ProcessConfig{
         program: self.program,
         arguments: self.arguments.as_slice(),
@@ -406,7 +406,7 @@ private func Command.config(self: Self) ProcessConfig {
     };
 }
 
-private func Command.output_config(self: Self) ProcessConfig {
+func Command.output_config(self: Self) ProcessConfig {
     return ProcessConfig{
         program: self.program,
         arguments: self.arguments.as_slice(),
@@ -418,23 +418,23 @@ private func Command.output_config(self: Self) ProcessConfig {
     };
 }
 
-func Command.spawn(self: *Self) Child uses {Process} {
+pub func Command.spawn(self: *Self) Child uses {Process} {
     return Child.new(Process.spawn(Command.config(*self)));
 }
 
-func Command.status(self: *Self) ExitStatus uses {Process} {
+pub func Command.status(self: *Self) ExitStatus uses {Process} {
     var child = self.spawn();
     return child.wait();
 }
 
-func Command.output(self: *Self) Output
+pub func Command.output(self: *Self) Output
     uses {Process, mem.Alloc, Failure[ProcessError], Failure[io.IoError],
         Failure[mem.AllocationError]} {
     var child = Child.new(Process.spawn(Command.output_config(*self)));
     return child.wait_with_output();
 }
 
-func Command.drop(self: *Self) uses {mem.Alloc} {
+pub func Command.drop(self: *Self) uses {mem.Alloc} {
     let arguments = self.arguments.as_mut_slice();
     var index: usize = 0;
     while index < arguments.len {
@@ -453,17 +453,17 @@ func Command.drop(self: *Self) uses {mem.Alloc} {
     self.working_directory.drop();
 }
 
-type Child struct {
-    private handle: ProcessHandle,
-    private cached_status: Option[ExitStatus],
-    private killed: bool,
+pub type Child struct {
+    handle: ProcessHandle,
+    cached_status: Option[ExitStatus],
+    killed: bool,
 }
 
-func Child.new(handle: ProcessHandle) Self {
+pub func Child.new(handle: ProcessHandle) Self {
     return Self{handle: handle, cached_status: None, killed: false};
 }
 
-func Child.drop(self: *Self) uses {Process, Failure[ProcessError]} {
+pub func Child.drop(self: *Self) uses {Process, Failure[ProcessError]} {
     if self.handle.value.is_valid() {
         Process.detach(self.handle);
         self.handle.value = ProcessId.invalid();
@@ -473,7 +473,7 @@ func Child.drop(self: *Self) uses {Process, Failure[ProcessError]} {
     self.handle.stderr_pipe.release();
 }
 
-func Child.wait(self: *Self) ExitStatus uses {Process} {
+pub func Child.wait(self: *Self) ExitStatus uses {Process} {
     if self.cached_status case Some(status) { return status; }
     let status = Process.wait(self.handle);
     self.handle.stdin_pipe.release();
@@ -484,7 +484,7 @@ func Child.wait(self: *Self) ExitStatus uses {Process} {
     return status;
 }
 
-func Child.try_wait(self: *Self) Option[ExitStatus] uses {Process} {
+pub func Child.try_wait(self: *Self) Option[ExitStatus] uses {Process} {
     if self.cached_status case Some(status) { return Some(status); }
     let result = Process.try_wait(self.handle);
     if result case Some(status) {
@@ -498,12 +498,12 @@ func Child.try_wait(self: *Self) Option[ExitStatus] uses {Process} {
     return None;
 }
 
-func Child.kill(self: *Self) uses {Process} {
+pub func Child.kill(self: *Self) uses {Process} {
     Process.kill(self.handle);
     self.killed = true;
 }
 
-func Child.detach(self: *Self) uses {Process} {
+pub func Child.detach(self: *Self) uses {Process} {
     Process.detach(self.handle);
     self.handle.stdin_pipe.release();
     self.handle.stdout_pipe.release();
@@ -511,7 +511,7 @@ func Child.detach(self: *Self) uses {Process} {
     self.handle.value = ProcessId.invalid();
 }
 
-func Child.wait_with_output(self: *Self) Output
+pub func Child.wait_with_output(self: *Self) Output
     uses {Process, mem.Alloc, Failure[ProcessError], Failure[io.IoError],
         Failure[mem.AllocationError]} {
     self.handle.stdin_pipe.release();
@@ -595,11 +595,11 @@ func Child.wait_with_output(self: *Self) Output
     return Output{stdout: stdout, stderr: stderr, status: status};
 }
 
-func Child.stdin(self: *Self) *Pipe { return &self.handle.stdin_pipe; }
-func Child.stdout(self: *Self) *Pipe { return &self.handle.stdout_pipe; }
-func Child.stderr(self: *Self) *Pipe { return &self.handle.stderr_pipe; }
+pub func Child.stdin(self: *Self) *Pipe { return &self.handle.stdin_pipe; }
+pub func Child.stdout(self: *Self) *Pipe { return &self.handle.stdout_pipe; }
+pub func Child.stderr(self: *Self) *Pipe { return &self.handle.stderr_pipe; }
 
-private func Pipe.release(self: *Self) {
+func Pipe.release(self: *Self) {
     if !self.handle.is_valid() { return; }
     platform.close_pipe(self.handle.raw());
     self.handle = FileDescriptor.invalid();
@@ -636,7 +636,7 @@ instance io.Reader for Pipe {
     }
 }
 
-func Pipe.close(self: *Self) uses {Failure[io.IoError]} {
+pub func Pipe.close(self: *Self) uses {Failure[io.IoError]} {
     if !self.handle.is_valid() { return; }
     let error_code = platform.close_pipe(self.handle.raw());
     if error_code != 0 { Failure.raise(io.IoError.OsError(error_code)); }
@@ -645,4 +645,4 @@ func Pipe.close(self: *Self) uses {Failure[io.IoError]} {
     self.writable = false;
 }
 
-func exit(code: i32) noreturn uses {Process} { Process.exit(code); }
+pub func exit(code: i32) noreturn uses {Process} { Process.exit(code); }

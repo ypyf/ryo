@@ -1,3 +1,3 @@
-let copy: i32 = initial;
-let initial = value();
-func value() i32 { return 42; }
+pub let copy: i32 = initial;
+pub let initial = value();
+pub func value() i32 { return 42; }

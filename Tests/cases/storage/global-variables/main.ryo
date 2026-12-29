@@ -6,7 +6,7 @@ var count: i32;
 var empty: []i32;
 var absent: *i32;
 var zero: Vector;
-private var calls = 0;
+var calls = 0;
 let initial = make_initial();
 let forward = later + 1;
 let later = 40;

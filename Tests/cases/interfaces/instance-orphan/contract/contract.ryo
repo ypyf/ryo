@@ -1,1 +1,1 @@
-type Marker interface {}
+pub type Marker interface {}

@@ -1,6 +1,6 @@
 import "std/testing";
 func pair[A, B](a: A, b: B) A { return a; }
-type Show interface { number(self) i32; }
+type Show interface { pub number(self) i32; }
 instance Show for i32 { func number(self: Self) i32 { return self; } }
 func relay[T: Show](args: ...T) i32 { return pair[...T](...args).number(); }
 func fixed(a: i32, b: i32) i32 { return a * 10 + b; }

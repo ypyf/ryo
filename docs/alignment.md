@@ -44,14 +44,14 @@ declarations place it after the type name and generic parameters. Fields and
 objects place it after their type.
 
 ```ryo
-private type CacheLine aligns(64) struct {
+pub type CacheLine aligns(64) struct {
     value: u8,
 }
 
 var counter: u32 aligns(64);
 
-type Packet struct {
-    private payload: u8 aligns(32),
+pub type Packet struct {
+    pub payload: u8 aligns(32),
 }
 ```
 
@@ -76,8 +76,8 @@ effects, aliases, and `unknown` declarations have no applicable object layout
 and cannot carry `aligns`. Destructuring bindings do not introduce a separate
 alignment declaration.
 
-The canonical modifier order is `private type Name aligns(...)`,
-`field: Type aligns(...)`, or `var name: Type aligns(...)`.
+The canonical modifier order is `pub type Name aligns(...)`,
+`pub field: Type aligns(...)`, or `var name: Type aligns(...)`.
 
 ## Alignment expressions
 

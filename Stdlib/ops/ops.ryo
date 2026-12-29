@@ -1,5 +1,5 @@
-type Eq[Rhs] interface {
-    eq(self, other: Rhs) bool;
+pub type Eq[Rhs] interface {
+    pub eq(self, other: Rhs) bool;
 }
 
 instance Eq[Self] for bool {

@@ -8,23 +8,23 @@ extern "C" func memmove(destination: *ffi.c_void, source: *const ffi.c_void,
 extern "C" func memcpy(destination: *ffi.c_void, source: *const ffi.c_void,
     byte_count: ffi.c_size_t);
 
-type Alloc effect {
-    alloc(size: usize, alignment: usize) *u8;
-    free(pointer: *u8);
+pub type Alloc effect {
+    pub alloc(size: usize, alignment: usize) *u8;
+    pub free(pointer: *u8);
 }
 
-type AllocationError enum {
+pub type AllocationError enum {
     Overflow,
 }
 
-private func checked_mul(a: usize, b: usize) usize uses {Failure[AllocationError]} {
+func checked_mul(a: usize, b: usize) usize uses {Failure[AllocationError]} {
     if b != 0 && a > limits.max(usize) / b {
         Failure.raise(AllocationError.Overflow);
     }
     return a * b;
 }
 
-func alloc[T](count: usize) []T uses {Alloc, Failure[AllocationError]} {
+pub func alloc[T](count: usize) []T uses {Alloc, Failure[AllocationError]} {
     if count == 0 {
         return nil;
     }
@@ -37,7 +37,7 @@ func alloc[T](count: usize) []T uses {Alloc, Failure[AllocationError]} {
     return []T(pointer, count);
 }
 
-func free[T](items: []T) uses {Alloc} {
+pub func free[T](items: []T) uses {Alloc} {
     if items.len == 0 {
         return;
     }
@@ -47,7 +47,7 @@ func free[T](items: []T) uses {Alloc} {
     Alloc.free(ptr_cast[*u8](items.ptr));
 }
 
-func zero_bytes(bytes: []u8) {
+pub func zero_bytes(bytes: []u8) {
     if bytes.len == 0 {
         return;
     }
@@ -61,7 +61,7 @@ func zero_bytes(bytes: []u8) {
 // referenced by pointers or slices. Both arguments must be valid slices; the
 // copied source prefix must be initialized and readable, the destination
 // prefix writable, and its byte size representable as `usize`.
-func copy[T](destination: []T, source: []const T) usize {
+pub func copy[T](destination: []T, source: []const T) usize {
     var count = destination.len;
     if source.len < count {
         count = source.len;
@@ -82,7 +82,7 @@ func copy[T](destination: []T, source: []const T) usize {
 // arguments must be valid slices; the copied source prefix must be initialized
 // and readable, the destination prefix writable, and its byte size representable
 // as `usize`.
-func copy_nonoverlap[T](destination: []T, source: []const T) usize {
+pub func copy_nonoverlap[T](destination: []T, source: []const T) usize {
     var count = destination.len;
     if source.len < count {
         count = source.len;

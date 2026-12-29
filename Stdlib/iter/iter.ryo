@@ -1,9 +1,9 @@
-type Yield[T] effect {
-    emit(value: T);
+pub type Yield[T] effect {
+    pub emit(value: T);
 }
 
-type Iterable[T] interface {
-    iterate(self) uses {Yield[T]};
+pub type Iterable[T] interface {
+    pub iterate(self) uses {Yield[T]};
 }
 
 instance[T] Iterable[T] for []T {

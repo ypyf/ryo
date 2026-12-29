@@ -16,8 +16,9 @@ qualified_import ::= "import" string_lit [ "as" identifier ]
 named_import ::= "import" "{" import_item { "," import_item } [ "," ] "}" "from" string_lit
 import_item ::= import_name [ "as" identifier ]
 import_name ::= identifier { "." identifier }
-top_decl   ::= [ "private" ] ( type_decl | function_decl | extern_func_decl | c_export_decl | method_decl )
-             | [ "private" ] ( const_decl | generic_const_decl | var_decl | let_decl ) ";"
+top_decl   ::= [ "pub" ] ( type_decl | function_decl | extern_func_decl | method_decl )
+             | "pub" c_export_decl
+             | [ "pub" ] ( const_decl | generic_const_decl | var_decl | let_decl ) ";"
              | instance_decl | test_decl | compile_if_decl
 test_decl  ::= "test" [ identifier | string_lit ] block
 compile_if_decl ::= "compile_if" expression declaration_block
@@ -30,12 +31,12 @@ compile_error_call ::= "compile_error" [ "[" type_arg_list "]" ] call_suffix
 Only `compile_error_call` is permitted as a top-level expression statement.
 Generic arguments and argument count are checked semantically.
 
-`private` may precede a type (including an interface, effect, or error
-declaration), an ordinary or extern function, a method, a module-level `var`, `let`, or
-`const` binding, a structure field, or a member inside an interface, effect, or
-error declaration. Instance declarations inherit visibility from their
-interface and target type and cannot be marked `private`. Enum variants cannot
-be declared `private`. Visibility is defined in [Modules](modules.md).
+Declarations are private to their module by default. Use `pub` before a
+type, function, type-owned method, module-level binding, or named structure
+field to make it public. Methods and operations inside `interface`, `effect`
+and `error` declarations accept `pub` independently of their enclosing type.
+Enum variants, embedded interfaces, instance declarations and instance members
+take no visibility modifier. See [Visibility](modules.md#visibility).
 
 `qualified_import` binds a module qualifier. `named_import` binds each listed
 module-exported symbol to an unqualified name; an `as` clause changes the local
@@ -125,10 +126,11 @@ Comments use `//` or `/* ... */`; block comments do not nest.
 Reserved keywords are:
 
 ```text
-import as from private aligns type struct enum interface instance for effect error func if compile_if else while break continue switch case test catch
+import as from pub aligns type struct enum interface instance for effect error func if compile_if else while break continue switch case test catch
 return var let true false nil mut const control resume uses Self extern defer noreturn void unknown is
 ```
 
+`private` is an ordinary identifier.
 `export` is a contextual declaration marker, not a reserved lexer keyword.
 `void` is a keyword naming the incomplete type. `unknown` is a keyword that
 marks an incomplete nominal type declaration and is not a type expression. The string
@@ -178,9 +180,9 @@ expression and appears after a type declaration's name, a variable's type, or a
 structure field's type. The modifier may occur only once on a declaration.
 
 ```ryo
-private type CacheLine aligns(64) struct { value: u8 }
+pub type CacheLine aligns(64) struct { value: u8 }
 var counter: u32 aligns(64);
-type Packet struct { private payload: u8 aligns(32) }
+pub type Packet struct { pub payload: u8 aligns(32) }
 ```
 
 The alignment expression and its layout consequences are specified in
@@ -272,33 +274,34 @@ are defined in [Type System Specification](semantic.md) and
 ### 3.2 Structures, Variants, and Type Aliases
 
 ```ebnf
-type_decl       ::= [ "private" ] "type" identifier [ type_params ] [ alignment_clause ] type_body
+type_decl       ::= "type" identifier [ type_params ] [ alignment_clause ] type_body
 type_body       ::= "struct" "{" [ field_decl { "," field_decl } [ "," ] ] "}"
                   | "enum" "{" [ variant_decl { "," variant_decl } [ "," ] ] "}"
                   | "interface" "{" { interface_spec } "}"
                   | "effect" "{" effect_operation { effect_operation } "}"
+                  | "error" "{" error_operation { error_operation } "}"
                   | "=" ( type_expr | interface_composition ) ";"
                   | type_expr ";"
-                  | c_record_decl | unknown_decl
+                  | c_record_body | "unknown" ";"
 alignment_clause ::= "aligns" "(" compile_time_integer_expression ")"
 compile_time_integer_expression ::= expression
-c_record_decl   ::= [ "private" ] "type" identifier [ type_params ] [ alignment_clause ] "extern" '"C"' "struct"
+c_record_body   ::= "extern" '"C"' "struct"
                     "{" field_decl { "," field_decl } [ "," ] "}"
-unknown_decl     ::= [ "private" ] "type" identifier "unknown" ";"
 type_params     ::= "[" type_parameter { "," type_parameter } "]"
 type_parameter  ::= identifier [ ":" constraint ]
 constraint      ::= "effects" | type_expr | interface_composition
 interface_composition ::= named_type { "+" named_type }
 interface_spec  ::= method_spec | embedded_interface
-method_spec     ::= identifier [ type_params ] "(" [ interface_parameter_list ] ")"
+method_spec     ::= [ "pub" ] identifier [ type_params ] "(" [ interface_parameter_list ] ")"
                     [ return_type ] [ "uses" effect_set ]  ";"
 interface_parameter_list ::= interface_self_parameter [ "," [ parameter_list ] ]
                            | parameter_list
 interface_self_parameter ::= "self" | "*" [ "const" ] "self"
-effect_operation ::= ["suspend"] identifier [ type_params ]
+effect_operation ::= [ "pub" ] [ "suspend" ] identifier [ type_params ]
                      "(" [ parameter_list ] ")" [ return_type ] ";"
+error_operation ::= [ "pub" ] identifier [ type_params ] "(" [ parameter_list ] ")" ";"
 embedded_interface ::= qualified_name [ "[" type_arg_list "]" ] ";"
-field_decl      ::= [ "private" ] identifier ":" type_expr [ alignment_clause ]
+field_decl      ::= [ "pub" ] identifier ":" type_expr [ alignment_clause ]
 variant_decl    ::= identifier [ "(" type_expr ")" ]
 ```
 
@@ -439,9 +442,9 @@ A Type-owned method is a top-level declaration written
 In `instance C for T`, `C` names an interface or effect and `T` is the
 target type. The resolved declaration of `C` determines which
 [instance rules](semantic.md#instance-declarations) apply. Only an interface
-instance may declare explicit instance parameters or private methods. Only an
-effect instance may use `control`. Instance declarations cannot be private.
-Privacy for interface methods and effect operations is declared on the member.
+instance may declare explicit instance parameters. Only an effect instance
+may use `control`. Write `pub` on the interface method or effect operation
+that declares the signature. Its implementation inherits that visibility.
 
 An interface instance is declared as
 `instance I for T { ... }`. Its body contains Interface-instance methods,
@@ -537,7 +540,7 @@ Explicit C records, incomplete types, native function pointers, `extern "C"`
 imports and `export "C"` definitions are specified in
 [C Interoperability](c-interop.md). Native function pointer parameter lists
 contain types, without parameter names. Explicit C signatures do not accept
-`uses`. C exports cannot be private or variadic. C record construction keeps
+`uses`. C exports require `pub` and a fixed arity. C record construction keeps
 the existing `Color{r: 230, g: 41, b: 55, a: 255}` form.
 
 Tuple types and values are positional. Parentheses without a comma are grouping,

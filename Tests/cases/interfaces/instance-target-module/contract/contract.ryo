@@ -1,1 +1,1 @@
-type Read interface { read(self) i32; }
+pub type Read interface { pub read(self) i32; }

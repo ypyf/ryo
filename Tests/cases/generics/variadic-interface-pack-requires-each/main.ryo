@@ -1,4 +1,4 @@
-type Display interface { number(self) i32; }
+type Display interface { pub number(self) i32; }
 instance Display for i32 {
     func number(self: Self) i32 { return self; }
 }

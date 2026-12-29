@@ -4,12 +4,12 @@ Ryo uses one traversal protocol for strings, arrays, slices, vectors, maps, and
 user-defined collections. The protocol is provided by `std/iter`.
 
 ```ryo
-type Yield[T] effect {
-    emit(value: T);
+pub type Yield[T] effect {
+    pub emit(value: T);
 }
 
-type Iterable[T] interface {
-    iterate(self) uses {Yield[T]};
+pub type Iterable[T] interface {
+    pub iterate(self) uses {Yield[T]};
 }
 ```
 

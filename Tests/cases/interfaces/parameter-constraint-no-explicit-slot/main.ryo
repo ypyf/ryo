@@ -1,4 +1,4 @@
-type Drawable interface { draw(self) i32; }
+type Drawable interface { pub draw(self) i32; }
 instance Drawable for i32 {
     func draw(self: Self) i32 { return self; }
 }

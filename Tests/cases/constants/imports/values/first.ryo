@@ -1,9 +1,9 @@
-const Number = base + 1;
-const Message = "hello" + " world";
-const Enabled = Number == 101;
-private const Secret = 13;
-const Size = sizeof(Pair);
-type Pair struct { a: i32, b: i32 }
+pub const Number = base + 1;
+pub const Message = "hello" + " world";
+pub const Enabled = Number == 101;
+const Secret = 13;
+pub const Size = sizeof(Pair);
+pub type Pair struct { pub a: i32, pub b: i32 }
 
-type Byte = u8;
-type Scalar[T] = T;
+pub type Byte = u8;
+pub type Scalar[T] = T;

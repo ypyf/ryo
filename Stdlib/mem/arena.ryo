@@ -1,8 +1,8 @@
 import { Failure } from "std/effects";
 
-private const minimum_chunk_size: usize = 4096;
+const minimum_chunk_size: usize = 4096;
 
-private type ArenaChunk struct {
+type ArenaChunk struct {
     data: *u8,
     capacity: usize,
     used: usize,
@@ -10,19 +10,19 @@ private type ArenaChunk struct {
     next: *ArenaChunk,
 }
 
-type ArenaAlloc struct {
-    private first: *ArenaChunk,
-    private current: *ArenaChunk,
-    private chunk_size: usize,
+pub type ArenaAlloc struct {
+    first: *ArenaChunk,
+    current: *ArenaChunk,
+    chunk_size: usize,
 }
 
-func ArenaAlloc.new(chunk_size: usize) Self {
+pub func ArenaAlloc.new(chunk_size: usize) Self {
     size := chunk_size;
     if size < minimum_chunk_size { size = minimum_chunk_size; }
     return Self{first: nil, current: nil, chunk_size: size};
 }
 
-private func ArenaAlloc.alloc_bytes(self: *Self, size: usize, alignment: usize) *u8
+func ArenaAlloc.alloc_bytes(self: *Self, size: usize, alignment: usize) *u8
     uses {Alloc, Failure[AllocationError]} {
     // After reset, exhaust the retained chain before appending at its tail.
     chunk := self.current;
@@ -60,7 +60,7 @@ private func ArenaAlloc.alloc_bytes(self: *Self, size: usize, alignment: usize) 
     return data;
 }
 
-func ArenaAlloc.alloc[T](self: *Self, count: usize) []T
+pub func ArenaAlloc.alloc[T](self: *Self, count: usize) []T
     uses {Alloc, Failure[AllocationError]} {
     if count == 0 { return nil; }
     if sizeof(T) == 0 { return []T(nil, count); }
@@ -69,7 +69,7 @@ func ArenaAlloc.alloc[T](self: *Self, count: usize) []T
     return []T(pointer, count);
 }
 
-func ArenaAlloc.reset(self: *Self) {
+pub func ArenaAlloc.reset(self: *Self) {
     var chunk = self.first;
     while chunk != nil {
         chunk.used = 0;
@@ -78,7 +78,7 @@ func ArenaAlloc.reset(self: *Self) {
     self.current = self.first;
 }
 
-func ArenaAlloc.drop(self: *Self) uses {Alloc} {
+pub func ArenaAlloc.drop(self: *Self) uses {Alloc} {
     var chunk = self.first;
     while chunk != nil {
         let next = chunk.next;

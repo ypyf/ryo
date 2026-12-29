@@ -1,2 +1,2 @@
-type X(i32) enum { A = 1, B, }
-type Alias = X;
+pub type X(i32) enum { A = 1, B, }
+pub type Alias = X;

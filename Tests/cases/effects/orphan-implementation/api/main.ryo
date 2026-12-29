@@ -1,2 +1,2 @@
-type E effect { value(); }
-type T struct {}
+pub type E effect { pub value(); }
+pub type T struct {}

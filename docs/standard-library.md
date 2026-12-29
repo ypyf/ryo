@@ -27,15 +27,15 @@ tasks on a thread, but the task handle does not identify that thread or promise
 thread affinity.
 
 ```ryo
-type Task[T] struct {
-    private id_value: u64,
-    private signature_value: u64,
+pub type Task[T] struct {
+    id_value: u64,
+    signature_value: u64,
 }
-func Task.id(self: Self) u64;
-func suspend_current[T]() T;
-func current_task[T]() Task[T];
-func complete[T](task: Task[T], value: T) bool;
-func cancel[T](task: Task[T]) bool;
+pub func Task.id(self: Self) u64;
+pub func suspend_current[T]() T;
+pub func current_task[T]() Task[T];
+pub func complete[T](task: Task[T], value: T) bool;
+pub func cancel[T](task: Task[T]) bool;
 ```
 
 `suspend_current` is called from a suspending effect control implementation.
@@ -51,12 +51,12 @@ and its continuation storage are opaque to source code.
 This module provides compile-time type predicates:
 
 ```ryo
-const is_signed(T): bool;
-const is_unsigned(T): bool;
-const is_integer(T): bool;
-const is_array(T): bool;
-const is_slice(T): bool;
-const is_pointer(T): bool;
+pub const is_signed(T): bool;
+pub const is_unsigned(T): bool;
+pub const is_integer(T): bool;
+pub const is_array(T): bool;
+pub const is_slice(T): bool;
+pub const is_pointer(T): bool;
 ```
 
 The integer predicates recognize the built-in signed and unsigned integer
@@ -69,8 +69,8 @@ This module provides named integer bounds for code that must express exact
 representation limits:
 
 ```ryo
-const max(T): T;
-const min(T): T;
+pub const max(T): T;
+pub const min(T): T;
 ```
 
 The constants are derived from the selected integer type and avoid repeating
@@ -82,13 +82,13 @@ signed or unsigned integer type. Unsigned types have a minimum of zero.
 This module exports an owning, NUL-terminated byte string for C interoperation.
 
 ```ryo
-func CString.from_slice(bytes: []const u8) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
-func CString.as_ptr(self: Self) *const ffi.c_char;
-func CString.as_bytes(self: Self) []const u8;
-func CString.len(self: Self) usize;
-func CString.is_empty(self: Self) bool;
-func CString.clone(self: Self) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
-func CString.drop(self: *Self) uses {mem.Alloc};
+pub func CString.from_slice(bytes: []const u8) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+pub func CString.as_ptr(self: Self) *const ffi.c_char;
+pub func CString.as_bytes(self: Self) []const u8;
+pub func CString.len(self: Self) usize;
+pub func CString.is_empty(self: Self) bool;
+pub func CString.clone(self: Self) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+pub func CString.drop(self: *Self) uses {mem.Alloc};
 ```
 
 `from_slice` copies the input and appends one NUL byte. `as_bytes` and `len`
@@ -105,7 +105,7 @@ This module exports `Result[T, E]`, an ordinary generic enum representing a
 successful value or an error:
 
 ```ryo
-type Result[T, E] enum {
+pub type Result[T, E] enum {
     Ok(T),
     Err(E),
 }
@@ -119,8 +119,8 @@ respectively, and follow the ordinary generic enum semantics.
 This module exports the generic `Failure[E]` error type:
 
 ```ryo
-type Failure[E] error {
-    raise(err: E);
+pub type Failure[E] error {
+    pub raise(err: E);
 }
 ```
 
@@ -133,17 +133,17 @@ special behavior to the `Failure` name.
 This module defines the common traversal protocol:
 
 ```ryo
-type Yield[T] effect {
-    emit(value: T);
+pub type Yield[T] effect {
+    pub emit(value: T);
 }
 
-type Entry[K, V] struct {
-    key: K,
-    value: V,
+pub type Entry[K, V] struct {
+    pub key: K,
+    pub value: V,
 }
 
-type Iterable[T] interface {
-    iterate(self) uses {Yield[T]};
+pub type Iterable[T] interface {
+    pub iterate(self) uses {Yield[T]};
 }
 ```
 
@@ -159,7 +159,7 @@ This module exports `Option[T]`, an enum representing a value that may be
 absent:
 
 ```ryo
-type Option[T] enum {
+pub type Option[T] enum {
     Some(T),
     None,
 }
@@ -174,39 +174,39 @@ separate type with another name, but that type is not the standard `Option`.
 This module exports `String`, an owning UTF-8 byte string:
 
 ```ryo
-type StringError enum {
+pub type StringError enum {
     AllocationError,
     InvalidRange,
     InvalidUtf8,
     NotFound,
 }
 
-func String.new() Self;
-func String.from_slice(bytes: []const u8) Self uses {mem.Alloc, effects.Failure[StringError]};
-func String.from_validated_slice(bytes: []const u8) Self uses {mem.Alloc, effects.Failure[StringError]};
-func String.from_slices(parts: ...[]const u8) Self uses {mem.Alloc, effects.Failure[StringError]};
-func String.from_validated_slices(parts: ...[]const u8) Self uses {mem.Alloc, effects.Failure[StringError]};
-func String.repeat(bytes: []const u8, count: usize) Self uses {mem.Alloc, effects.Failure[StringError]};
-func String.clone(self: Self) Self uses {mem.Alloc, effects.Failure[StringError]};
-func String.drop(self: *Self) uses {mem.Alloc};
-func String.as_bytes(self: Self) []const u8;
-func String.len(self: Self) usize;
-func String.is_empty(self: Self) bool;
-func String.reserve(self: *Self, additional: usize) uses {mem.Alloc, effects.Failure[StringError]};
-func String.byte_at(self: Self, index: usize) option.Option[u8];
-func String.append(self: *Self, suffix: []const u8) uses {mem.Alloc, effects.Failure[StringError]};
-func String.clear(self: *Self);
-func String.starts_with(self: Self, prefix: Self) bool;
-func String.ends_with(self: Self, suffix: Self) bool;
-func String.index_of(self: Self, needle: Self) option.Option[usize];
-func String.contains(self: Self, needle: Self) bool;
-func String.substring(self: Self, start: usize, end: usize) Self uses {mem.Alloc, effects.Failure[StringError]};
-func String.strip_prefix(self: Self, prefix: Self) Self uses {mem.Alloc, effects.Failure[StringError]};
-func String.strip_suffix(self: Self, suffix: Self) Self uses {mem.Alloc, effects.Failure[StringError]};
-func String.compare(self: Self, other: Self) i32;
-func String.is_ascii(self: Self) bool;
-func String.chars(self: Self) []u32 uses {mem.Alloc, effects.Failure[StringError]};
-func String.iterate(self: Self) uses {iter.Yield[u32]};
+pub func String.new() Self;
+pub func String.from_slice(bytes: []const u8) Self uses {mem.Alloc, effects.Failure[StringError]};
+pub func String.from_validated_slice(bytes: []const u8) Self uses {mem.Alloc, effects.Failure[StringError]};
+pub func String.from_slices(parts: ...[]const u8) Self uses {mem.Alloc, effects.Failure[StringError]};
+pub func String.from_validated_slices(parts: ...[]const u8) Self uses {mem.Alloc, effects.Failure[StringError]};
+pub func String.repeat(bytes: []const u8, count: usize) Self uses {mem.Alloc, effects.Failure[StringError]};
+pub func String.clone(self: Self) Self uses {mem.Alloc, effects.Failure[StringError]};
+pub func String.drop(self: *Self) uses {mem.Alloc};
+pub func String.as_bytes(self: Self) []const u8;
+pub func String.len(self: Self) usize;
+pub func String.is_empty(self: Self) bool;
+pub func String.reserve(self: *Self, additional: usize) uses {mem.Alloc, effects.Failure[StringError]};
+pub func String.byte_at(self: Self, index: usize) option.Option[u8];
+pub func String.append(self: *Self, suffix: []const u8) uses {mem.Alloc, effects.Failure[StringError]};
+pub func String.clear(self: *Self);
+pub func String.starts_with(self: Self, prefix: Self) bool;
+pub func String.ends_with(self: Self, suffix: Self) bool;
+pub func String.index_of(self: Self, needle: Self) option.Option[usize];
+pub func String.contains(self: Self, needle: Self) bool;
+pub func String.substring(self: Self, start: usize, end: usize) Self uses {mem.Alloc, effects.Failure[StringError]};
+pub func String.strip_prefix(self: Self, prefix: Self) Self uses {mem.Alloc, effects.Failure[StringError]};
+pub func String.strip_suffix(self: Self, suffix: Self) Self uses {mem.Alloc, effects.Failure[StringError]};
+pub func String.compare(self: Self, other: Self) i32;
+pub func String.is_ascii(self: Self) bool;
+pub func String.chars(self: Self) []u32 uses {mem.Alloc, effects.Failure[StringError]};
+pub func String.iterate(self: Self) uses {iter.Yield[u32]};
 ```
 
 `String.new()` creates an empty string without allocating. `from_slice`
@@ -296,9 +296,9 @@ array `args`, use `meta.len(typeof(args))`; its element values are not evaluated
 `Writer` supplies byte output through a lexically installed handler:
 
 ```ryo
-type Writer effect {
-    write(bytes: []const u8) usize;
-    write_all(bytes: []const u8);
+pub type Writer effect {
+    pub write(bytes: []const u8) usize;
+    pub write_all(bytes: []const u8);
 }
 ```
 
@@ -332,8 +332,8 @@ io.Writer.write("warning\n") |> io.Stderr{};
 `FixedBuffer` is a non-owning writer into caller-provided byte storage:
 
 ```ryo
-func FixedBuffer.new(data: []u8) Self;
-func FixedBuffer.written(self: Self) []const u8;
+pub func FixedBuffer.new(data: []u8) Self;
+pub func FixedBuffer.written(self: Self) []const u8;
 ```
 
 `FixedBuffer.new` uses caller-provided storage. A write copies as many bytes as
@@ -354,7 +354,7 @@ with the host operating system's APIs. The public `File` API is shared across
 the platform modules.
 
 ```ryo
-type IoError enum {
+pub type IoError enum {
     OsError(i32),
     Closed,
     NotReadable,
@@ -363,14 +363,14 @@ type IoError enum {
     AllocationFailed,
 }
 
-type Reader effect {
-    read(buffer: []u8) usize;
+pub type Reader effect {
+    pub read(buffer: []u8) usize;
 }
 
-type FileMode enum { Read, Write, Append, ReadWrite, ReadAppend }
-func File.open(path: []const u8, mode: FileMode) Self uses {effects.Failure[IoError]};
-func File.close(self: *Self) uses {effects.Failure[IoError]};
-func File.flush(self: *Self) uses {effects.Failure[IoError]};
+pub type FileMode enum { Read, Write, Append, ReadWrite, ReadAppend }
+pub func File.open(path: []const u8, mode: FileMode) Self uses {effects.Failure[IoError]};
+pub func File.close(self: *Self) uses {effects.Failure[IoError]};
+pub func File.flush(self: *Self) uses {effects.Failure[IoError]};
 ```
 
 `Read` opens an existing file for reading. `Write` creates or truncates a file,
@@ -409,15 +409,15 @@ errors:
 ```ryo
 import { Failure } from "std/effects";
 
-type Display interface {
-    write(self) uses {io.Writer};
+pub type Display interface {
+    pub write(self) uses {io.Writer};
 }
 
-const parse(N: usize, S: [N]u8): Spec[N];
-func format[N: usize, T: Display](const fmt: [N]u8, args: ...T)
+pub const parse(N: usize, S: [N]u8): Spec[N];
+pub func format[N: usize, T: Display](const fmt: [N]u8, args: ...T)
     uses {io.Writer};
-func print[N: usize, T: Display](const template: [N]u8, args: ...T);
-func eprint[N: usize, T: Display](const template: [N]u8, args: ...T);
+pub func print[N: usize, T: Display](const template: [N]u8, args: ...T);
+pub func eprint[N: usize, T: Display](const template: [N]u8, args: ...T);
 ```
 
 ```ryo
@@ -482,24 +482,24 @@ provided; user types may implement `Display`.
 This module exports `Vec[T]`:
 
 ```ryo
-func Vec.new() Self;
-func Vec.from_slice(items: []const T) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
-func Vec.from_slices(parts: ...[]const T) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
-func Vec.repeat(items: []const T, count: usize) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
-func Vec.len(self: Self) usize;
-func Vec.capacity(self: Self) usize;
-func Vec.is_empty(self: Self) bool;
-func Vec.as_slice(self: Self) []const T;
-func Vec.as_mut_slice(self: *Self) []T;
-func Vec.reserve(self: *Self, additional: usize) uses {mem.Alloc, effects.Failure[mem.AllocationError]};
-func Vec.append(self: *Self, items: []const T) uses {mem.Alloc, effects.Failure[mem.AllocationError]};
-func Vec.push(self: *Self, value: T) uses {mem.Alloc, effects.Failure[mem.AllocationError]};
-func Vec.pop(self: *Self) option.Option[T];
-func Vec.truncate(self: *Self, new_len: usize);
-func Vec.clear(self: *Self);
-func Vec.clone(self: Self) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
-func Vec.drop(self: *Self) uses {mem.Alloc};
-func Vec.iterate(self: Self) uses {iter.Yield[T]};
+pub func Vec.new() Self;
+pub func Vec.from_slice(items: []const T) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+pub func Vec.from_slices(parts: ...[]const T) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+pub func Vec.repeat(items: []const T, count: usize) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+pub func Vec.len(self: Self) usize;
+pub func Vec.capacity(self: Self) usize;
+pub func Vec.is_empty(self: Self) bool;
+pub func Vec.as_slice(self: Self) []const T;
+pub func Vec.as_mut_slice(self: *Self) []T;
+pub func Vec.reserve(self: *Self, additional: usize) uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+pub func Vec.append(self: *Self, items: []const T) uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+pub func Vec.push(self: *Self, value: T) uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+pub func Vec.pop(self: *Self) option.Option[T];
+pub func Vec.truncate(self: *Self, new_len: usize);
+pub func Vec.clear(self: *Self);
+pub func Vec.clone(self: Self) Self uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+pub func Vec.drop(self: *Self) uses {mem.Alloc};
+pub func Vec.iterate(self: Self) uses {iter.Yield[T]};
 ```
 
 `Vec[T]` owns its storage. `new` is empty and allocation-free. `from_slice`
@@ -556,16 +556,16 @@ This module exports the `Hash` and `Hasher` interfaces and the concrete
 `DefaultHasher` type:
 
 ```ryo
-type Hasher interface {
-    finish(*const self) u64;
-    write(*self, bytes: []const u8);
+pub type Hasher interface {
+    pub finish(*const self) u64;
+    pub write(*self, bytes: []const u8);
 }
 
-type Hash interface {
-    hash[H: Hasher](self, state: *H);
+pub type Hash interface {
+    pub hash[H: Hasher](self, state: *H);
 }
 
-func DefaultHasher.new() Self;
+pub func DefaultHasher.new() Self;
 ```
 
 `DefaultHasher` provides a deterministic 64-bit hash. `write` incorporates the
@@ -593,18 +593,18 @@ Equal keys must hash identically. Keys must retain their equality and hash
 behavior while stored in the map.
 
 ```ryo
-func HashMap.new() Self;
-func HashMap.len(self: Self) usize;
-func HashMap.capacity(self: Self) usize;
-func HashMap.is_empty(self: Self) bool;
-func HashMap.reserve(self: *Self, additional: usize) uses {mem.Alloc, effects.Failure[mem.AllocationError]};
-func HashMap.insert(self: *Self, key: K, value: V) option.Option[V] uses {mem.Alloc, effects.Failure[mem.AllocationError]};
-func HashMap.get(self: Self, key: K) option.Option[V];
-func HashMap.contains_key(self: Self, key: K) bool;
-func HashMap.remove(self: *Self, key: K) option.Option[V];
-func HashMap.clear(self: *Self);
-func HashMap.drop(self: *Self) uses {mem.Alloc};
-func HashMap.iterate(self: Self) uses {iter.Yield[Entry[K, V]]};
+pub func HashMap.new() Self;
+pub func HashMap.len(self: Self) usize;
+pub func HashMap.capacity(self: Self) usize;
+pub func HashMap.is_empty(self: Self) bool;
+pub func HashMap.reserve(self: *Self, additional: usize) uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+pub func HashMap.insert(self: *Self, key: K, value: V) option.Option[V] uses {mem.Alloc, effects.Failure[mem.AllocationError]};
+pub func HashMap.get(self: Self, key: K) option.Option[V];
+pub func HashMap.contains_key(self: Self, key: K) bool;
+pub func HashMap.remove(self: *Self, key: K) option.Option[V];
+pub func HashMap.clear(self: *Self);
+pub func HashMap.drop(self: *Self) uses {mem.Alloc};
+pub func HashMap.iterate(self: Self) uses {iter.Yield[Entry[K, V]]};
 ```
 
 `new` creates an empty map without allocating. `insert` returns `None` for a
@@ -633,16 +633,16 @@ is not part of the map contract.
 This module provides deterministic, non-cryptographic pseudorandom numbers:
 
 ```ryo
-type Random effect {
-    next_u64() u64;
+pub type Random effect {
+    pub next_u64() u64;
 }
 
-type SplitMix64 struct { state: u64 }
-func SplitMix64.new(seed: u64) Self;
+pub type SplitMix64 struct { pub state: u64 }
+pub func SplitMix64.new(seed: u64) Self;
 
-func random_bool() bool uses {Random};
-func random_u32() u32 uses {Random};
-func random_bounded(upper_bound: u64) u64 uses {Random};
+pub func random_bool() bool uses {Random};
+pub func random_u32() u32 uses {Random};
+pub func random_bounded(upper_bound: u64) u64 uses {Random};
 ```
 
 `SplitMix64.new(seed)` initializes `state` to the supplied seed. Every `u64`
@@ -672,47 +672,47 @@ This module provides durations, wall-clock Unix timestamps, monotonic instants,
 and sleeping:
 
 ```ryo
-type Duration struct { private nanos: u64, }
-func Duration.from_nanos(value: u64) Self;
-func Duration.from_micros(value: u64) Self;
-func Duration.from_millis(value: u64) Self;
-func Duration.from_secs(value: u64) Self;
-func Duration.as_nanos(self: Self) u64;
-func Duration.as_micros(self: Self) u64;
-func Duration.as_millis(self: Self) u64;
-func Duration.as_secs(self: Self) u64;
-func Duration.checked_add(self: Self, other: Self) Option[Duration];
-func Duration.checked_sub(self: Self, other: Self) Option[Duration];
-func Duration.less_than(self: Self, other: Self) bool;
+pub type Duration struct { nanos: u64, }
+pub func Duration.from_nanos(value: u64) Self;
+pub func Duration.from_micros(value: u64) Self;
+pub func Duration.from_millis(value: u64) Self;
+pub func Duration.from_secs(value: u64) Self;
+pub func Duration.as_nanos(self: Self) u64;
+pub func Duration.as_micros(self: Self) u64;
+pub func Duration.as_millis(self: Self) u64;
+pub func Duration.as_secs(self: Self) u64;
+pub func Duration.checked_add(self: Self, other: Self) Option[Duration];
+pub func Duration.checked_sub(self: Self, other: Self) Option[Duration];
+pub func Duration.less_than(self: Self, other: Self) bool;
 
-type Instant struct { private nanos: u64, }
-func Instant.from_nanos(value: u64) Self;
-func Instant.as_nanos(self: Self) u64;
-func Instant.duration_since(self: Self, earlier: Self) Duration;
-func Instant.checked_duration_since(self: Self, earlier: Self) Option[Duration];
-func Instant.checked_add(self: Self, duration: Duration) Option[Instant];
-func Instant.is_before(self: Self, other: Self) bool;
+pub type Instant struct { nanos: u64, }
+pub func Instant.from_nanos(value: u64) Self;
+pub func Instant.as_nanos(self: Self) u64;
+pub func Instant.duration_since(self: Self, earlier: Self) Duration;
+pub func Instant.checked_duration_since(self: Self, earlier: Self) Option[Duration];
+pub func Instant.checked_add(self: Self, duration: Duration) Option[Instant];
+pub func Instant.is_before(self: Self, other: Self) bool;
 
-type Timestamp struct { private unix_nanos: i64, }
-func Timestamp.from_unix_nanos(value: i64) Self;
-func Timestamp.as_unix_nanos(self: Self) i64;
-func Timestamp.duration_since(self: Self, earlier: Self) Duration;
-func Timestamp.checked_duration_since(self: Self, earlier: Self) Option[Duration];
-func Timestamp.checked_add(self: Self, duration: Duration) Option[Timestamp];
-func Timestamp.is_before(self: Self, other: Self) bool;
+pub type Timestamp struct { unix_nanos: i64, }
+pub func Timestamp.from_unix_nanos(value: i64) Self;
+pub func Timestamp.as_unix_nanos(self: Self) i64;
+pub func Timestamp.duration_since(self: Self, earlier: Self) Duration;
+pub func Timestamp.checked_duration_since(self: Self, earlier: Self) Option[Duration];
+pub func Timestamp.checked_add(self: Self, duration: Duration) Option[Timestamp];
+pub func Timestamp.is_before(self: Self, other: Self) bool;
 
-type WallClock effect {
-    now() Timestamp;
+pub type WallClock effect {
+    pub now() Timestamp;
 }
 
-type SystemClock struct {}
+pub type SystemClock struct {}
 
-type MonotonicClock effect {
-    now() Instant;
+pub type MonotonicClock effect {
+    pub now() Instant;
 }
 
-type Sleep effect {
-    sleep(duration: Duration);
+pub type Sleep effect {
+    pub sleep(duration: Duration);
 }
 ```
 
@@ -782,25 +782,25 @@ type, the `AllocationError` enum, and the generic `alloc`, `free`, `zero_bytes`,
 and `copy` functions:
 
 ```ryo
-type Alloc effect {
-    alloc(size: usize, alignment: usize) *u8;
-    free(pointer: *u8);
+pub type Alloc effect {
+    pub alloc(size: usize, alignment: usize) *u8;
+    pub free(pointer: *u8);
 }
 
-type AllocationError enum {
+pub type AllocationError enum {
     Overflow,
 }
 
-func alloc[T](count: usize) []T uses {Alloc, effects.Failure[AllocationError]};
-func free[T](items: []T) uses {Alloc};
-func zero_bytes(bytes: []u8);
-func copy[T](destination: []T, source: []const T) usize;
-type ArenaAlloc struct { ... }
-func ArenaAlloc.new(chunk_size: usize) Self;
-func ArenaAlloc.alloc[T](self: *Self, count: usize) []T
+pub func alloc[T](count: usize) []T uses {Alloc, effects.Failure[AllocationError]};
+pub func free[T](items: []T) uses {Alloc};
+pub func zero_bytes(bytes: []u8);
+pub func copy[T](destination: []T, source: []const T) usize;
+pub type ArenaAlloc struct { ... }
+pub func ArenaAlloc.new(chunk_size: usize) Self;
+pub func ArenaAlloc.alloc[T](self: *Self, count: usize) []T
     uses {Alloc, effects.Failure[AllocationError]};
-func ArenaAlloc.reset(self: *Self);
-func ArenaAlloc.drop(self: *Self) uses {Alloc};
+pub func ArenaAlloc.reset(self: *Self);
+pub func ArenaAlloc.drop(self: *Self) uses {Alloc};
 ```
 
 `zero_bytes` sets every byte in its slice to zero. An empty slice performs no
@@ -837,8 +837,8 @@ Assertions use `std.effects.Failure[()]`. This module exports two assertion
 functions:
 
 ```ryo
-func expect(condition: bool) uses {effects.Failure[()]};
-func expect_eq[E: Eq[T], T](expected: E, actual: T) uses {effects.Failure[()]};
+pub func expect(condition: bool) uses {effects.Failure[()]};
+pub func expect_eq[E: Eq[T], T](expected: E, actual: T) uses {effects.Failure[()]};
 ```
 
 Assertion behavior, equality requirements, failure metadata, and runner
@@ -850,8 +850,8 @@ reporting are specified in [Testing](testing.md).
 entry point through the common `std/iter` traversal protocol:
 
 ```ryo
-type Args struct { private values: []const *const ffi.c_char, }
-func args() Args;
+pub type Args struct { values: []const *const ffi.c_char, }
+pub func args() Args;
 instance iter.Iterable[[]const u8] for Args;
 ```
 
@@ -867,48 +867,48 @@ is a lexically handled effect, so an operating-system backend and a test
 backend can implement the same operations:
 
 ```ryo
-type Process effect {
-    spawn(config: ProcessConfig) ProcessHandle;
-    wait(handle: ProcessHandle) ExitStatus;
-    try_wait(handle: ProcessHandle) Option[ExitStatus];
-    suspend wait_with_output(handle: ProcessHandle) Output;
-    kill(handle: ProcessHandle);
-    detach(handle: ProcessHandle);
-    exit(code: i32) noreturn;
+pub type Process effect {
+    pub spawn(config: ProcessConfig) ProcessHandle;
+    pub wait(handle: ProcessHandle) ExitStatus;
+    pub try_wait(handle: ProcessHandle) Option[ExitStatus];
+    pub suspend wait_with_output(handle: ProcessHandle) Output;
+    pub kill(handle: ProcessHandle);
+    pub detach(handle: ProcessHandle);
+    pub exit(code: i32) noreturn;
 }
 
-type OsProcess struct {}
-type Command struct { /* configuration fields are private */ }
-type Child struct { /* process handle and cached status are private */ }
-type Pipe struct { /* one standard stream endpoint, private state */ }
-func ProcessHandle.from_token(value: i32) ProcessHandle;
+pub type OsProcess struct {}
+pub type Command struct { /* configuration fields are private */ }
+pub type Child struct { /* process handle and cached status are private */ }
+pub type Pipe struct { /* one standard stream endpoint, private state */ }
+pub func ProcessHandle.from_token(value: i32) ProcessHandle;
 
-func Command.new(program: []const u8) Command;
-func Command.arg(self: *Self, value: []const u8);
-func Command.env(self: *Self, name: []const u8, value: []const u8);
-func Command.current_dir(self: *Self, value: []const u8);
-func Command.spawn(self: *Self) Child uses {Process};
-func Command.status(self: *Self) ExitStatus uses {Process};
-func Command.output(self: *Self) Output
+pub func Command.new(program: []const u8) Command;
+pub func Command.arg(self: *Self, value: []const u8);
+pub func Command.env(self: *Self, name: []const u8, value: []const u8);
+pub func Command.current_dir(self: *Self, value: []const u8);
+pub func Command.spawn(self: *Self) Child uses {Process};
+pub func Command.status(self: *Self) ExitStatus uses {Process};
+pub func Command.output(self: *Self) Output
     uses {Process, mem.Alloc, effects.Failure[ProcessError], effects.Failure[mem.AllocationError]};
-func Child.wait(self: *Self) ExitStatus uses {Process};
-func Child.try_wait(self: *Self) Option[ExitStatus] uses {Process};
-func Child.wait_with_output(self: *Self) Output
+pub func Child.wait(self: *Self) ExitStatus uses {Process};
+pub func Child.try_wait(self: *Self) Option[ExitStatus] uses {Process};
+pub func Child.wait_with_output(self: *Self) Output
     uses {Process, mem.Alloc, effects.Failure[ProcessError], effects.Failure[mem.AllocationError]};
-func Child.kill(self: *Self) uses {Process};
-func Child.detach(self: *Self) uses {Process};
-func Child.stdin(self: *Self) *Pipe;
-func Child.stdout(self: *Self) *Pipe;
-func Child.stderr(self: *Self) *Pipe;
-func Pipe.is_open(self: *Self) bool;
-func Pipe.close(self: *Self) uses {effects.Failure[io.IoError]};
-func exit(code: i32) noreturn;
-type ExitKind enum { Exited(i32), Signaled(i32), Unknown, }
-type ExitStatus struct { private kind: ExitKind, }
-func ExitStatus.success(self: Self) bool;
-func ExitStatus.code(self: Self) Option[i32];
-func ExitStatus.signal(self: Self) Option[i32];
-type Output struct { stdout: vec.Vec[u8], stderr: vec.Vec[u8], status: ExitStatus, }
+pub func Child.kill(self: *Self) uses {Process};
+pub func Child.detach(self: *Self) uses {Process};
+pub func Child.stdin(self: *Self) *Pipe;
+pub func Child.stdout(self: *Self) *Pipe;
+pub func Child.stderr(self: *Self) *Pipe;
+pub func Pipe.is_open(self: *Self) bool;
+pub func Pipe.close(self: *Self) uses {effects.Failure[io.IoError]};
+pub func exit(code: i32) noreturn;
+pub type ExitKind enum { Exited(i32), Signaled(i32), Unknown, }
+pub type ExitStatus struct { kind: ExitKind, }
+pub func ExitStatus.success(self: Self) bool;
+pub func ExitStatus.code(self: Self) Option[i32];
+pub func ExitStatus.signal(self: Self) Option[i32];
+pub type Output struct { pub stdout: vec.Vec[u8], pub stderr: vec.Vec[u8], pub status: ExitStatus, }
 ```
 
 `Command` only stores configuration. `spawn` is the first operation that can
@@ -941,16 +941,16 @@ module's conditional platform branch.
 over UTF-8 byte slices:
 
 ```ryo
-type Path struct { private value: string.String, }
-func Path.from_slice(bytes: []const u8) Path;
-func Path.as_bytes(self: Self) []const u8;
-func Path.is_empty(self: Self) bool;
-func Path.is_absolute(self: Self) bool;
-func Path.join(self: Self, right: Self) Path;
-func Path.basename(self: Self) Path;
-func Path.dirname(self: Self) Path;
-func Path.extension(self: Self) Path;
-func Path.drop(self: *Self);
+pub type Path struct { value: string.String, }
+pub func Path.from_slice(bytes: []const u8) Path;
+pub func Path.as_bytes(self: Self) []const u8;
+pub func Path.is_empty(self: Self) bool;
+pub func Path.is_absolute(self: Self) bool;
+pub func Path.join(self: Self, right: Self) Path;
+pub func Path.basename(self: Self) Path;
+pub func Path.dirname(self: Self) Path;
+pub func Path.extension(self: Self) Path;
+pub func Path.drop(self: *Self);
 ```
 
 The helpers copy their results into `String` values and use `/` when joining
@@ -962,21 +962,21 @@ relative components. Both `/` and `\\` are recognized as separators.
 platform handles:
 
 ```ryo
-func open(path: []const u8) Dir uses {mem.Alloc, effects.Failure[FsError]};
-func Dir.next(self: *Self) option.Option[DirEntry]
+pub func open(path: []const u8) Dir uses {mem.Alloc, effects.Failure[FsError]};
+pub func Dir.next(self: *Self) option.Option[DirEntry]
     uses {mem.Alloc, effects.Failure[FsError]};
-func Dir.close(self: *Self) uses {mem.Alloc, effects.Failure[FsError]};
-func kind(path: []const u8) PathKind
+pub func Dir.close(self: *Self) uses {mem.Alloc, effects.Failure[FsError]};
+pub func kind(path: []const u8) PathKind
     uses {mem.Alloc, effects.Failure[FsError]};
-func exists(path: []const u8) bool
+pub func exists(path: []const u8) bool
     uses {mem.Alloc, effects.Failure[FsError]};
-func is_file(path: []const u8) bool
+pub func is_file(path: []const u8) bool
     uses {mem.Alloc, effects.Failure[FsError]};
-func is_dir(path: []const u8) bool
+pub func is_dir(path: []const u8) bool
     uses {mem.Alloc, effects.Failure[FsError]};
-func create_dir(path: []const u8) uses {mem.Alloc, effects.Failure[FsError]};
-func remove(path: []const u8) uses {mem.Alloc, effects.Failure[FsError]};
-func rename(source: []const u8, destination: []const u8)
+pub func create_dir(path: []const u8) uses {mem.Alloc, effects.Failure[FsError]};
+pub func remove(path: []const u8) uses {mem.Alloc, effects.Failure[FsError]};
+pub func rename(source: []const u8, destination: []const u8)
     uses {mem.Alloc, effects.Failure[FsError]};
 ```
 
@@ -996,14 +996,14 @@ propagates other operating-system failures.
 `HashSet[K]` is an open-addressed set built on `std/collections/hashmap`:
 
 ```ryo
-func HashSet.new() Self;
-func HashSet.len(self: Self) usize;
-func HashSet.is_empty(self: Self) bool;
-func HashSet.contains(self: Self, key: K) bool;
-func HashSet.insert(self: *Self, key: K) bool;
-func HashSet.remove(self: *Self, key: K) bool;
-func HashSet.clear(self: *Self);
-func HashSet.drop(self: *Self) uses {mem.Alloc};
+pub func HashSet.new() Self;
+pub func HashSet.len(self: Self) usize;
+pub func HashSet.is_empty(self: Self) bool;
+pub func HashSet.contains(self: Self, key: K) bool;
+pub func HashSet.insert(self: *Self, key: K) bool;
+pub func HashSet.remove(self: *Self, key: K) bool;
+pub func HashSet.clear(self: *Self);
+pub func HashSet.drop(self: *Self) uses {mem.Alloc};
 ```
 
 Keys must implement `hash.Hash`. `insert` and `remove` report whether the set
@@ -1015,9 +1015,9 @@ The `timsort` and `stable_sort` functions in `std/algo` perform stable in-place
 sorting:
 
 ```ryo
-func timsort[T](items: []T, less: func (T, T) bool)
+pub func timsort[T](items: []T, less: func (T, T) bool)
     uses {mem.Alloc, effects.Failure[mem.AllocationError]};
-func stable_sort[T](items: []T, less: func (T, T) bool)
+pub func stable_sort[T](items: []T, less: func (T, T) bool)
     uses {mem.Alloc, effects.Failure[mem.AllocationError]};
 ```
 

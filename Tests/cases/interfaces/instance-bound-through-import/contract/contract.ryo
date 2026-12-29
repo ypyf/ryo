@@ -1,1 +1,1 @@
-type Read[R] interface { read(self) R; }
+pub type Read[R] interface { pub read(self) R; }

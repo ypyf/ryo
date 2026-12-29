@@ -1,2 +1,2 @@
-type Choice[T] enum { Some(T), None }
-private type Hidden[T] = Choice[T];
+pub type Choice[T] enum { Some(T), None }
+type Hidden[T] = Choice[T];

@@ -1,5 +1,5 @@
-type A interface { value(self) i32; }
-type B interface { value(self) i32; }
+type A interface { pub value(self) i32; }
+type B interface { pub value(self) i32; }
 instance A for i32 { func value(self: i32) i32 { return 1; } }
 instance B for i32 { func value(self: i32) i32 { return 2; } }
 test "ambiguous owners" { let value: i32 = 3; value.value(); }

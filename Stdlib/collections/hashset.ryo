@@ -4,16 +4,16 @@ import "std/mem";
 import { Failure } from "std/effects";
 import { Option.Some, Option.None } from "std/option";
 
-type HashSet[K: hash.Hash] struct {
-    private entries: hashmap.HashMap[K, ()],
+pub type HashSet[K: hash.Hash] struct {
+    entries: hashmap.HashMap[K, ()],
 }
 
-func HashSet.new() Self { return Self{entries: hashmap.HashMap[K, ()].new()}; }
-func HashSet.len(self: Self) usize { return self.entries.len(); }
-func HashSet.is_empty(self: Self) bool { return self.entries.is_empty(); }
-func HashSet.contains(self: Self, key: K) bool { return self.entries.contains_key(key); }
+pub func HashSet.new() Self { return Self{entries: hashmap.HashMap[K, ()].new()}; }
+pub func HashSet.len(self: Self) usize { return self.entries.len(); }
+pub func HashSet.is_empty(self: Self) bool { return self.entries.is_empty(); }
+pub func HashSet.contains(self: Self, key: K) bool { return self.entries.contains_key(key); }
 
-func HashSet.insert(self: *Self, key: K) bool
+pub func HashSet.insert(self: *Self, key: K) bool
     uses {mem.Alloc, Failure[mem.AllocationError]} {
     let previous = self.entries.insert(key, ());
     switch previous {
@@ -22,7 +22,7 @@ func HashSet.insert(self: *Self, key: K) bool
     }
 }
 
-func HashSet.remove(self: *Self, key: K) bool {
+pub func HashSet.remove(self: *Self, key: K) bool {
     let previous = self.entries.remove(key);
     switch previous {
     case Some(_): return true;
@@ -30,5 +30,5 @@ func HashSet.remove(self: *Self, key: K) bool {
     }
 }
 
-func HashSet.clear(self: *Self) { self.entries.clear(); }
-func HashSet.drop(self: *Self) uses {mem.Alloc} { self.entries.drop(); }
+pub func HashSet.clear(self: *Self) { self.entries.clear(); }
+pub func HashSet.drop(self: *Self) uses {mem.Alloc} { self.entries.drop(); }

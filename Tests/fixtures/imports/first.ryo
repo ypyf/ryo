@@ -1,1 +1,1 @@
-type Item struct { x: i64 }
+pub type Item struct { pub x: i64 }

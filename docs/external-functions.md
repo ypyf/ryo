@@ -15,14 +15,15 @@ visibility and name-resolution rules.
 ```ryo
 import "std/ffi";
 
-private extern "C" func ryo_rt_alloc(size: ffi.c_size_t, alignment: ffi.c_size_t)
+extern "C" func ryo_rt_alloc(size: ffi.c_size_t, alignment: ffi.c_size_t)
     *ffi.c_void;
-private extern "C" func ryo_rt_release(pointer: *ffi.c_void);
+extern "C" func ryo_rt_release(pointer: *ffi.c_void);
 ```
 
 The default symbol is the function's declared name, without the importing
 module's qualifier. An optional `as "symbol"` selects another native symbol.
-`private` restricts source visibility; it does not rename the native symbol.
+External declarations are module-private by default. `pub extern "C" func`
+exposes the Ryo name to importers without changing the native symbol.
 These declarations illustrate a runtime binding. Platform-specific bindings
 for the standard library HeapAlloc handler are defined in `std/mem/heap`.
 A direct external call invokes native work; calling the Alloc operation instead

@@ -7,18 +7,18 @@ func number(fail: bool) i32 uses {Fault} {
     if fail { Fault.bad(42); }
     return 7;
 }
-export "C" func scalar(fail: bool) i32 {
+pub export "C" func scalar(fail: bool) i32 {
     return number(fail) catch Fault.bad(code) => code;
 }
-export "C" func small(fail: bool) Small {
+pub export "C" func small(fail: bool) Small {
     let value = number(fail) catch Fault.bad(code) => code;
     return Small{x: value, y: value + 1};
 }
-export "C" func large(fail: bool) Large {
+pub export "C" func large(fail: bool) Large {
     let value = number(fail) catch Fault.bad(code) => code;
     return Large{values: [8]i64{i64(value), 2, 3, 4, 5, 6, 7, 8}};
 }
-export "C" func unit(fail: bool, value: *i32) {
+pub export "C" func unit(fail: bool, value: *i32) {
     *value = number(fail) catch Fault.bad(code) => code;
 }
 extern "C" func verify_exports() bool;

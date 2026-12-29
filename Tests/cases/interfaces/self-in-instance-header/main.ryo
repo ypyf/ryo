@@ -1,6 +1,6 @@
 import "std/testing";
 
-type Same[T] interface { same(self, other: T) bool; }
+type Same[T] interface { pub same(self, other: T) bool; }
 instance Same[Self] for i64 {
     func same(self: Self, other: Self) bool { return self == other; }
 }

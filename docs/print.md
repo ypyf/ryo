@@ -44,7 +44,7 @@ its bytes came from a literal, an array, or other live storage. Printing reads
 those bytes under the ordinary slice validity rules. An alias has its target's
 type identity and format. `std/vec.Vec[T]` follows
 the structure rule. An empty structure prints `T{}`. All structure fields are
-printed, including `private` fields, regardless of the call site. Printing
+printed, including private fields, regardless of the call site. Printing
 does not grant source code access to those fields.
 
 Nested `[]const u8` values are surrounded by double quotes. Printable ASCII

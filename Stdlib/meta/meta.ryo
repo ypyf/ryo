@@ -1,4 +1,4 @@
-const len(T): usize = {
+pub const len(T): usize = {
     if T is [N]Element { return N; }
     if T is () { return 0; }
     if T is (Head, ...Tail) { return 1 + len(Tail); }

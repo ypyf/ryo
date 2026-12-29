@@ -5,40 +5,40 @@ import "std/ffi/cstring";
 import "std/fs/kinds" as kinds;
 import { Failure } from "std/effects";
 
-type Error enum { AllocationFailed }
+pub type Error enum { AllocationFailed }
 
-type DirectoryRecord struct {
-    name: *const ffi.c_char,
-    kind: kinds.EntryKind,
+pub type DirectoryRecord struct {
+    pub name: *const ffi.c_char,
+    pub kind: kinds.EntryKind,
 }
 
-type DirHandle = ffi.c_uintptr_t;
+pub type DirHandle = ffi.c_uintptr_t;
 
-type OpenResult struct {
-    valid: bool,
-    handle: DirHandle,
-    entry: *ffi.c_void,
-    error_code: i32,
+pub type OpenResult struct {
+    pub valid: bool,
+    pub handle: DirHandle,
+    pub entry: *ffi.c_void,
+    pub error_code: i32,
 }
 
-private type FileAttribute(u32) enum { Directory = 16 }
-private type MoveOption(u32) enum { ReplaceExisting = 1 }
-private type ErrorCode(i32) enum {
+type FileAttribute(u32) enum { Directory = 16 }
+type MoveOption(u32) enum { ReplaceExisting = 1 }
+type ErrorCode(i32) enum {
     NotEnoughMemory = 8,
     FileNotFound = 2,
     PathNotFound = 3,
     InvalidParameter = 87,
     NoMoreFiles = 18,
 }
-private const windows_path_chars: usize = 260;
-private const windows_alternate_path_chars: usize = 14;
-private const directory_pattern_suffix_length: usize = 2;
-private const directory_separator: u8 = u8('\\');
-private const directory_wildcard: u8 = u8('*');
-private const success: i32 = 0;
-private const failure: i32 = -1;
-private type FileTime extern "C" struct { low: u32, high: u32 }
-private type FindData extern "C" struct {
+const windows_path_chars: usize = 260;
+const windows_alternate_path_chars: usize = 14;
+const directory_pattern_suffix_length: usize = 2;
+const directory_separator: u8 = u8('\\');
+const directory_wildcard: u8 = u8('*');
+const success: i32 = 0;
+const failure: i32 = -1;
+type FileTime extern "C" struct { low: u32, high: u32 }
+type FindData extern "C" struct {
     attributes: ffi.c_uint,
     creation_time: FileTime,
     access_time: FileTime,
@@ -50,46 +50,46 @@ private type FindData extern "C" struct {
     name: [windows_path_chars]ffi.c_char,
     alternate_name: [windows_alternate_path_chars]ffi.c_char,
 }
-private extern "C" func windows_find_first(path: *const ffi.c_char,
+extern "C" func windows_find_first(path: *const ffi.c_char,
     data: *FindData) DirHandle as "FindFirstFileA";
-private extern "C" func windows_find_next(handle: DirHandle,
+extern "C" func windows_find_next(handle: DirHandle,
     data: *FindData) ffi.c_int as "FindNextFileA";
-private extern "C" func windows_find_close(handle: DirHandle) ffi.c_int as "FindClose";
-private extern "C" func windows_get_attributes(path: *const ffi.c_char) ffi.c_uint
+extern "C" func windows_find_close(handle: DirHandle) ffi.c_int as "FindClose";
+extern "C" func windows_get_attributes(path: *const ffi.c_char) ffi.c_uint
     as "GetFileAttributesA";
-private extern "C" func windows_create_directory(path: *const ffi.c_char,
+extern "C" func windows_create_directory(path: *const ffi.c_char,
     security: *ffi.c_void) ffi.c_int as "CreateDirectoryA";
-private extern "C" func windows_delete_file(path: *const ffi.c_char) ffi.c_int
+extern "C" func windows_delete_file(path: *const ffi.c_char) ffi.c_int
     as "DeleteFileA";
-private extern "C" func windows_remove_directory(path: *const ffi.c_char) ffi.c_int
+extern "C" func windows_remove_directory(path: *const ffi.c_char) ffi.c_int
     as "RemoveDirectoryA";
-private extern "C" func windows_move_file(source: *const ffi.c_char,
+extern "C" func windows_move_file(source: *const ffi.c_char,
     destination: *const ffi.c_char, flags: ffi.c_uint) ffi.c_int as "MoveFileExA";
-private extern "C" func windows_get_last_error() ffi.c_uint as "GetLastError";
+extern "C" func windows_get_last_error() ffi.c_uint as "GetLastError";
 
-private const invalid_file_attributes: ffi.c_uint = ffi.c_uint(limits.max(u32));
-private const file_attribute_directory: ffi.c_uint = ffi.c_uint(u32(FileAttribute.Directory));
-private const error_file_not_found: i32 = i32(ErrorCode.FileNotFound);
-private const error_path_not_found: i32 = i32(ErrorCode.PathNotFound);
-private const move_replace_existing: ffi.c_uint = ffi.c_uint(u32(MoveOption.ReplaceExisting));
-private const invalid_directory_handle: DirHandle = DirHandle(limits.max(usize));
+const invalid_file_attributes: ffi.c_uint = ffi.c_uint(limits.max(u32));
+const file_attribute_directory: ffi.c_uint = ffi.c_uint(u32(FileAttribute.Directory));
+const error_file_not_found: i32 = i32(ErrorCode.FileNotFound);
+const error_path_not_found: i32 = i32(ErrorCode.PathNotFound);
+const move_replace_existing: ffi.c_uint = ffi.c_uint(u32(MoveOption.ReplaceExisting));
+const invalid_directory_handle: DirHandle = DirHandle(limits.max(usize));
 
-private func directory_is_invalid(handle: DirHandle) bool {
+func directory_is_invalid(handle: DirHandle) bool {
     return handle == invalid_directory_handle;
 }
-private func directory_invalid() DirHandle { return invalid_directory_handle; }
+func directory_invalid() DirHandle { return invalid_directory_handle; }
 
-private func last_error() i32 { return i32(windows_get_last_error()); }
-private func directory_storage() *ffi.c_void
+func last_error() i32 { return i32(windows_get_last_error()); }
+func directory_storage() *ffi.c_void
     uses {mem.Alloc, Failure[Error]} {
     let storage = mem.alloc[FindData](1)
         catch Failure.raise(_) => Failure.raise(Error.AllocationFailed);
     return ptr_cast[*ffi.c_void](storage.ptr);
 }
-private func release_directory_storage(storage: *ffi.c_void) uses {mem.Alloc} {
+func release_directory_storage(storage: *ffi.c_void) uses {mem.Alloc} {
     if storage != nil { mem.free([]FindData(ptr_cast[*FindData](storage), 1)); }
 }
-private func directory_open(path: *const ffi.c_char, storage: *ffi.c_void,
+func directory_open(path: *const ffi.c_char, storage: *ffi.c_void,
     error_code: *ffi.c_int) DirHandle uses {mem.Alloc, Failure[Error]} {
     if path == nil {
         *error_code = ffi.c_int(ErrorCode.InvalidParameter);
@@ -124,7 +124,7 @@ private func directory_open(path: *const ffi.c_char, storage: *ffi.c_void,
     }
     return handle;
 }
-private func directory_next(handle: DirHandle, storage: *ffi.c_void,
+func directory_next(handle: DirHandle, storage: *ffi.c_void,
     first: *bool, error_code: *ffi.c_int) DirectoryRecord {
     let data = ptr_cast[*FindData](storage);
         if !*first && windows_find_next(handle, data) == failure {
@@ -139,7 +139,7 @@ private func directory_next(handle: DirHandle, storage: *ffi.c_void,
     }
     return DirectoryRecord{name: &data.name[0], kind: kind};
 }
-private func directory_close(handle: DirHandle, storage: *ffi.c_void,
+func directory_close(handle: DirHandle, storage: *ffi.c_void,
     error_code: *ffi.c_int) i32 uses {mem.Alloc} {
     let result = windows_find_close(handle);
     if result == failure {
@@ -149,7 +149,7 @@ private func directory_close(handle: DirHandle, storage: *ffi.c_void,
     release_directory_storage(storage);
     return success;
 }
-private func path_kind(path: *const ffi.c_char, error_code: *ffi.c_int) kinds.PathKind {
+func path_kind(path: *const ffi.c_char, error_code: *ffi.c_int) kinds.PathKind {
     let attributes = windows_get_attributes(path);
     if attributes == invalid_file_attributes {
         let failure = last_error();
@@ -162,14 +162,14 @@ private func path_kind(path: *const ffi.c_char, error_code: *ffi.c_int) kinds.Pa
         if (attributes & file_attribute_directory) != 0 { return kinds.PathKind.Directory; }
         return kinds.PathKind.RegularFile;
 }
-private func create_directory(path: *const ffi.c_char, error_code: *ffi.c_int) i32 {
+func create_directory(path: *const ffi.c_char, error_code: *ffi.c_int) i32 {
         if windows_create_directory(path, nil) == failure {
         *error_code = ffi.c_int(last_error());
             return failure;
     }
         return success;
 }
-private func remove_path(path: *const ffi.c_char, error_code: *ffi.c_int) i32 {
+func remove_path(path: *const ffi.c_char, error_code: *ffi.c_int) i32 {
     let attributes = windows_get_attributes(path);
     if attributes == invalid_file_attributes {
         *error_code = ffi.c_int(last_error());
@@ -184,7 +184,7 @@ private func remove_path(path: *const ffi.c_char, error_code: *ffi.c_int) i32 {
     if result == failure { *error_code = ffi.c_int(last_error()); return failure; }
     return success;
 }
-private func rename_path(source: *const ffi.c_char, destination: *const ffi.c_char,
+func rename_path(source: *const ffi.c_char, destination: *const ffi.c_char,
     error_code: *ffi.c_int) i32 {
     if windows_move_file(source, destination, move_replace_existing) == failure {
         *error_code = ffi.c_int(last_error());
@@ -193,7 +193,7 @@ private func rename_path(source: *const ffi.c_char, destination: *const ffi.c_ch
     return success;
 }
 
-func open(path: *const ffi.c_char) OpenResult uses {mem.Alloc, Failure[Error]} {
+pub func open(path: *const ffi.c_char) OpenResult uses {mem.Alloc, Failure[Error]} {
     let storage = directory_storage();
     var error_code: ffi.c_int = 0;
     let handle = directory_open(path, storage, &error_code);
@@ -205,31 +205,31 @@ func open(path: *const ffi.c_char) OpenResult uses {mem.Alloc, Failure[Error]} {
     return OpenResult{valid: true, handle: handle, entry: storage, error_code: 0};
 }
 
-func next(handle: DirHandle, storage: *ffi.c_void, first: *bool,
+pub func next(handle: DirHandle, storage: *ffi.c_void, first: *bool,
     error_code: *ffi.c_int) DirectoryRecord {
     return directory_next(handle, storage, first, error_code);
 }
 
-func invalid_handle() DirHandle { return invalid_directory_handle; }
+pub func invalid_handle() DirHandle { return invalid_directory_handle; }
 
-func close(handle: DirHandle, storage: *ffi.c_void, error_code: *ffi.c_int) i32
+pub func close(handle: DirHandle, storage: *ffi.c_void, error_code: *ffi.c_int) i32
     uses {mem.Alloc} {
     return directory_close(handle, storage, error_code);
 }
 
-func kind(path: *const ffi.c_char, error_code: *ffi.c_int) kinds.PathKind {
+pub func kind(path: *const ffi.c_char, error_code: *ffi.c_int) kinds.PathKind {
     return path_kind(path, error_code);
 }
 
-func create_dir(path: *const ffi.c_char, error_code: *ffi.c_int) i32 {
+pub func create_dir(path: *const ffi.c_char, error_code: *ffi.c_int) i32 {
     return create_directory(path, error_code);
 }
 
-func remove(path: *const ffi.c_char, error_code: *ffi.c_int) i32 {
+pub func remove(path: *const ffi.c_char, error_code: *ffi.c_int) i32 {
     return remove_path(path, error_code);
 }
 
-func rename(source: *const ffi.c_char, destination: *const ffi.c_char,
+pub func rename(source: *const ffi.c_char, destination: *const ffi.c_char,
     error_code: *ffi.c_int) i32 {
     return rename_path(source, destination, error_code);
 }

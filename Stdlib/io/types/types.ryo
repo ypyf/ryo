@@ -1,4 +1,4 @@
-type FileMode enum {
+pub type FileMode enum {
     Read,
     Write,
     Append,
@@ -6,7 +6,7 @@ type FileMode enum {
     ReadAppend,
 }
 
-type StandardDescriptor(i32) enum {
+pub type StandardDescriptor(i32) enum {
     Input = 0,
     Output = 1,
     Error = 2,

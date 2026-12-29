@@ -1,1 +1,1 @@
-type NetworkError error { private raise(code: i32); }
+pub type NetworkError error { raise(code: i32); }

@@ -1,1 +1,1 @@
-type Item struct {}
+pub type Item struct {}

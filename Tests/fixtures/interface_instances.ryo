@@ -1,4 +1,4 @@
-type Value interface { get(self) i32; }
+type Value interface { pub get(self) i32; }
 instance Value for i32 { func get(self: i32) i32 { return self; } }
 type Extended interface { Value; }
 instance Extended for i32 {}

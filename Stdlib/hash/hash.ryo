@@ -1,17 +1,17 @@
-type Hasher interface {
-    finish(*const self) u64;
-    write(*self, bytes: []const u8);
+pub type Hasher interface {
+    pub finish(*const self) u64;
+    pub write(*self, bytes: []const u8);
 }
 
-type Hash interface {
-    hash[H: Hasher](self, state: *H);
+pub type Hash interface {
+    pub hash[H: Hasher](self, state: *H);
 }
 
-type DefaultHasher struct {
-    private state: u64,
+pub type DefaultHasher struct {
+    state: u64,
 }
 
-func DefaultHasher.new() Self {
+pub func DefaultHasher.new() Self {
     return Self{state: 0x9e3779b97f4a7c15};
 }
 

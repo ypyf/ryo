@@ -2,37 +2,37 @@ import "std/mem";
 import "std/string";
 import { Failure } from "std/effects";
 
-type Path struct {
-    private value: string.String,
+pub type Path struct {
+    value: string.String,
 }
 
-func Path.from_slice(bytes: []const u8) Self
+pub func Path.from_slice(bytes: []const u8) Self
     uses {mem.Alloc, Failure[string.StringError]} {
     return Self{value: string.String.from_slice(bytes)};
 }
 
-func Path.as_bytes(self: Self) []const u8 {
+pub func Path.as_bytes(self: Self) []const u8 {
     return self.value.as_bytes();
 }
 
-func Path.is_empty(self: Self) bool {
+pub func Path.is_empty(self: Self) bool {
     return self.value.is_empty();
 }
 
-func Path.drop(self: *Self) uses {mem.Alloc} {
+pub func Path.drop(self: *Self) uses {mem.Alloc} {
     self.value.drop();
 }
 
-func Path.is_absolute(self: Self) bool {
+pub func Path.is_absolute(self: Self) bool {
     return is_absolute_bytes(self.as_bytes());
 }
 
-func Path.join(self: Self, right: Self) Self
+pub func Path.join(self: Self, right: Self) Self
     uses {mem.Alloc, Failure[string.StringError]} {
     return Self{value: join_bytes(self.as_bytes(), right.as_bytes())};
 }
 
-func Path.basename(self: Self) Self
+pub func Path.basename(self: Self) Self
     uses {mem.Alloc, Failure[string.StringError]} {
     let bytes = self.as_bytes();
     if bytes.len == 0 { return Self{value: string.String.from_slice("")}; }
@@ -44,7 +44,7 @@ func Path.basename(self: Self) Self
     return Self{value: string.String.from_slice(bytes[start..end])};
 }
 
-func Path.dirname(self: Self) Self
+pub func Path.dirname(self: Self) Self
     uses {mem.Alloc, Failure[string.StringError]} {
     let bytes = self.as_bytes();
     if bytes.len == 0 { return Self{value: string.String.from_slice(".")}; }
@@ -57,7 +57,7 @@ func Path.dirname(self: Self) Self
     return Self{value: string.String.from_slice(bytes[..index])};
 }
 
-func Path.extension(self: Self) Self
+pub func Path.extension(self: Self) Self
     uses {mem.Alloc, Failure[string.StringError]} {
     name := self.basename();
     defer name.drop();
@@ -73,7 +73,7 @@ func Path.extension(self: Self) Self
     return Self{value: string.String.from_slice("")};
 }
 
-private func join_bytes(left: []const u8, right: []const u8) string.String
+func join_bytes(left: []const u8, right: []const u8) string.String
     uses {mem.Alloc, Failure[string.StringError]} {
     if right.len == 0 { return string.String.from_slice(left); }
     if left.len == 0 || is_absolute_bytes(right) { return string.String.from_slice(right); }
@@ -83,11 +83,11 @@ private func join_bytes(left: []const u8, right: []const u8) string.String
     return string.String.from_slices(left, "/", right);
 }
 
-private func is_separator(byte: u8) bool {
+func is_separator(byte: u8) bool {
     return byte == u8('/') || byte == u8('\\');
 }
 
-private func is_absolute_bytes(path: []const u8) bool {
+func is_absolute_bytes(path: []const u8) bool {
     if path.len == 0 { return false; }
     if is_separator(path[0]) { return true; }
     return path.len >= 3 && path[1] == u8(':') && is_separator(path[2]);

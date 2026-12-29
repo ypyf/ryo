@@ -3,13 +3,13 @@ import "std/ffi";
 import { Failure } from "std/effects";
 import { CString } from "std/ffi/cstring";
 
-type File struct {
-    private handle: FileHandle,
-    private readable: bool,
-    private writable: bool,
+pub type File struct {
+    handle: FileHandle,
+    readable: bool,
+    writable: bool,
 }
 
-func File.open(path: []const u8, mode: FileMode) Self uses {Failure[IoError]} {
+pub func File.open(path: []const u8, mode: FileMode) Self uses {Failure[IoError]} {
     readable := true;
     writable := false;
     switch mode {
@@ -38,7 +38,7 @@ func File.open(path: []const u8, mode: FileMode) Self uses {Failure[IoError]} {
     return File{handle: handle, readable: readable, writable: writable};
 }
 
-func File.close(self: *Self) uses {Failure[IoError]} {
+pub func File.close(self: *Self) uses {Failure[IoError]} {
     if !self.handle.is_open() {
         return;
     }
@@ -52,7 +52,7 @@ func File.close(self: *Self) uses {Failure[IoError]} {
     self.writable = false;
 }
 
-func File.flush(self: *Self) uses {Failure[IoError]} {
+pub func File.flush(self: *Self) uses {Failure[IoError]} {
     if !self.handle.is_open() {
         Failure.raise(IoError.Closed);
     }

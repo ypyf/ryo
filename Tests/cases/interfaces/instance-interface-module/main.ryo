@@ -1,6 +1,6 @@
 import "std/testing";
 import "model";
-type Copy interface { copy(self) Self; }
+type Copy interface { pub copy(self) Self; }
 instance Copy for model.Item {
     func copy(self: Self) Self { return Self{value: self.value}; }
 }

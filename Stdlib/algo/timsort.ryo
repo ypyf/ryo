@@ -2,7 +2,7 @@ import "std/mem";
 import "std/limits";
 import { Failure } from "std/effects";
 
-private func insertion_sort[T](items: []T, start: usize, end: usize,
+func insertion_sort[T](items: []T, start: usize, end: usize,
     less: func (T, T) bool) {
     var index = start + 1;
     while index < end {
@@ -17,7 +17,7 @@ private func insertion_sort[T](items: []T, start: usize, end: usize,
     }
 }
 
-private func merge_runs[T](items: []T, scratch: []T, left: usize, middle: usize, right: usize,
+func merge_runs[T](items: []T, scratch: []T, left: usize, middle: usize, right: usize,
     less: func (T, T) bool) {
     var first = left;
     var second = middle;
@@ -47,7 +47,7 @@ private func merge_runs[T](items: []T, scratch: []T, left: usize, middle: usize,
 
 // Stable Timsort. Natural runs are extended to 32 elements with insertion sort,
 // then merged bottom-up while always taking the left item first on equality.
-func timsort[T](items: []T, less: func (T, T) bool)
+pub func timsort[T](items: []T, less: func (T, T) bool)
     uses {mem.Alloc, Failure[mem.AllocationError]} {
     if items.len < 2 { return; }
     let scratch = mem.alloc[T](items.len);
@@ -80,7 +80,7 @@ func timsort[T](items: []T, less: func (T, T) bool)
     }
 }
 
-func stable_sort[T](items: []T, less: func (T, T) bool)
+pub func stable_sort[T](items: []T, less: func (T, T) bool)
     uses {mem.Alloc, Failure[mem.AllocationError]} {
     timsort(items, less);
 }

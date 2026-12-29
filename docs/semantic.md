@@ -396,7 +396,7 @@ structure, even when their component types match.
 
 Allow `struct { field Type, ... }` wherever an ordinary value type is accepted,
 including function results, parameters, annotations, aliases, and generic type
-arguments. Reuse structure field declaration syntax, without private fields.
+arguments. Anonymous fields are always accessible and take no visibility modifier.
 
 ```ryo
 func size() struct { width i32, height i32 } {
@@ -567,11 +567,12 @@ the resolved declaration after alias expansion. An interface instance provides
 evidence for a constraint on `T`. An effect instance provides operations for
 a handler of type `T`. The two forms have separate overlap checks and dispatch
 rules, so an interface method and an effect operation may share a name on
-the same target. A private interface method is visible only in its defining
-module and restricts implementations to target types in that module. A private
-effect or error operation is inaccessible outside its declaration module and
-restricts handlers to target types defined there. An error declaration requires
-`catch` and cannot have instances.
+the same target. Members of `interface`, `effect` and `error` declarations
+are private by default, even when the enclosing type is public. Each method
+or operation may be marked `pub`. Only the defining module can access a
+private member. A private interface method or effect operation restricts
+implementations to target types defined in that module. Errors are handled
+with `catch` and cannot have instances.
 
 Interfaces are compile-time method-set constraints, not runtime value types.
 An interface constraint is discharged by a unique explicit interface instance
@@ -592,6 +593,10 @@ distinct kind and cannot stand for value types or constants. The
 the resulting value type and the remaining effect requirements.
 
 ### Imported symbols
+
+Top-level declarations, named structure fields and type-owned methods are
+private to their module unless marked `pub`. See [Visibility](modules.md#visibility)
+for member access and instance visibility.
 
 The selected project directory defines the Root Module and the base for all
 ordinary imports, including transitive imports. Only the Root Module's `main`
@@ -645,7 +650,8 @@ A `var` declaration at module level declares one mutable storage location for
 that module binding, with program lifetime. Functions, test blocks, qualified
 imports, and named imports refer to the same location. Ordinary type inference,
 assignment, copying, and addressability rules apply. A global participates in
-the module declaration namespace and may be `private`; local bindings shadow it.
+the module declaration namespace. Module-level `var`, `let` and `const` bindings
+are private unless prefixed with `pub`. Local bindings may shadow them.
 A module-level `let` has the same storage lifetime and runtime initialization
 order, with read-only access after initialization. Typed module-level `const`
 bindings remain compile-time values and also have

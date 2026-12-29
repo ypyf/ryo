@@ -140,7 +140,7 @@ declaration checking. The Root Module must contain exactly one entry function
 named `main`. It must be a non-generic Ryo function with no receiver or
 parameters and a unit result. The usual spelling is `func main()`. It may
 declare a `uses` clause like any other function. The [process entry](effect-system.md#diagnostics-and-boundaries)
-handles error effects that remain after applying that bound. A `main`
+handles error effects that remain after applying that bound. A public `main`
 function in any other module is an ordinary function and is referenced through
 its module qualifier. If that module is selected as the Root Module, its
 `main` function is the entry function for that invocation.
@@ -319,15 +319,26 @@ enum-variant rules. Thus `math.Point` names a module symbol, while
 
 ## Visibility
 
-Top-level declarations are public by default. A public declaration may be
-referenced from another file in the same module or from an importing module.
-A `private` top-level declaration is visible throughout its declaring module,
-including from other source files in that module, but not from other modules.
-A `private` field or method is likewise visible throughout its declaring
-module and inaccessible from other modules. Enum variants cannot be declared
-`private`; the visibility of an enum declaration governs access to its
-variants. Visibility of a member is checked after its containing type is
-resolved.
+Top-level declarations are private by default. They are visible in every
+source file of their declaring module. Prefix a declaration with `pub` to
+allow other modules to reference it through qualified or named imports.
+The root module's entry function needs no `pub` modifier.
+
+Named structure fields, type-owned methods, interface methods, effect
+operations and error operations are independently private by default.
+Making a type public leaves its members private unless they also have `pub`.
+Enum variants inherit the visibility of their enum.
+
+```ryo
+pub type Point struct { pub x: i32, pub y: i32 }
+pub type Store effect { pub put(value: i32); reset(); }
+```
+
+Importers can construct `Point` and call `Store.put`. Only the declaring
+module can call `Store.reset`. Visibility is checked when resolving a name.
+Passing a private type as a generic argument does not expose its name to
+the module defining the generic declaration.
+
 Method ownership and signatures follow [Interfaces](interfaces.md).
 
 Interface instances inherit visibility from the interface and target type.

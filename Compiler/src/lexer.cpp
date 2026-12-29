@@ -135,7 +135,7 @@ struct CharacterValue {
         "compile_if",
         "as",
         "from",
-        "private",
+        "pub",
         "aligns",
         "type",
         "struct",

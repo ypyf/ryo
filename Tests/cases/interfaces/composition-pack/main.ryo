@@ -1,7 +1,7 @@
 import "std/testing";
 
-type Read interface { read(self) i32; }
-type Twice interface { twice(self) i32; }
+type Read interface { pub read(self) i32; }
+type Twice interface { pub twice(self) i32; }
 instance Read for i32 { func read(self: Self) i32 { return self; } }
 instance Twice for i32 { func twice(self: Self) i32 { return self * 2; } }
 

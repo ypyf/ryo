@@ -1,12 +1,12 @@
 import { Eq } from "std/ops";
 
-type EntryKind(u8) enum {
+pub type EntryKind(u8) enum {
     Directory = 1,
     RegularFile = 2,
     Other = 3,
 }
 
-type PathKind(i32) enum {
+pub type PathKind(i32) enum {
     Missing = 0,
     RegularFile = 1,
     Directory = 2,

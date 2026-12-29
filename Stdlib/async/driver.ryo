@@ -2,21 +2,21 @@ import "std/time";
 
 // A Driver is a synchronous operating-system event source. It does not own
 // tasks and does not suspend Ryo control flow.
-type Interest enum {
+pub type Interest enum {
     Read,
     Write,
     ProcessExit,
 }
 
-type DriverEvent struct {
-    operation: u64,
-    interest: Interest,
-    error_code: i32,
+pub type DriverEvent struct {
+    pub operation: u64,
+    pub interest: Interest,
+    pub error_code: i32,
 }
 
-type Driver interface {
-    register(self: *Self, handle: isize, interest: Interest) u64;
-    unregister(self: *Self, operation: u64);
-    poll(self: *Self, timeout: time.Duration, events: []DriverEvent) usize;
-    wake(self: *Self);
+pub type Driver interface {
+    pub register(self: *Self, handle: isize, interest: Interest) u64;
+    pub unregister(self: *Self, operation: u64);
+    pub poll(self: *Self, timeout: time.Duration, events: []DriverEvent) usize;
+    pub wake(self: *Self);
 }

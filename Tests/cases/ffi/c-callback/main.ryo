@@ -13,13 +13,13 @@ extern "C" func invoke_transform(callback: Transform, value: Vec) Vec;
 extern "C" func invoke_table(callbacks: Callbacks, data: *ffi.c_void) ffi.c_int;
 extern "C" func invoke_factory(factory: extern "C" func() Callback, data: *ffi.c_void) ffi.c_int;
 func pass_callback(callback: Callback) Callback { return callback; }
-export "C" func callback_factory() Callback { return increment; }
+pub export "C" func callback_factory() Callback { return increment; }
 extern "C" func reenter(callback: Callback, depth: ffi.c_int, data: *ffi.c_void) ffi.c_int;
 type Step effect { amount() ffi.c_int; }
 type StepHandler struct {}
 instance Step for StepHandler { func amount(self: StepHandler) ffi.c_int { return 1; } }
 
-export "C" func recursive_callback(depth: ffi.c_int, data: *ffi.c_void) ffi.c_int {
+pub export "C" func recursive_callback(depth: ffi.c_int, data: *ffi.c_void) ffi.c_int {
     if depth == 0 { return *ptr_cast[*ffi.c_int](data); }
     let step = Step.amount() |> StepHandler{};
     return step + reenter(recursive_callback, depth - 1, data);
@@ -28,17 +28,17 @@ export "C" func recursive_callback(depth: ffi.c_int, data: *ffi.c_void) ffi.c_in
 extern "C" func call_unused_export() ffi.c_int;
 extern "C" func call_export() ffi.c_int;
 
-export "C" func increment(value: ffi.c_int, data: *ffi.c_void) ffi.c_int as "ryo_increment" {
+pub export "C" func increment(value: ffi.c_int, data: *ffi.c_void) ffi.c_int as "ryo_increment" {
     let p = ptr_cast[*ffi.c_int](data);
     *p += value;
     return *p;
 }
 
-export "C" func rotate(value: Vec) Vec {
+pub export "C" func rotate(value: Vec) Vec {
     return Vec{x: value.z, y: value.x, z: value.y};
 }
 
-export "C" func only_called_from_c() ffi.c_int { return 42; }
+pub export "C" func only_called_from_c() ffi.c_int { return 42; }
 
 test "C and Ryo call native pointers and exports in both directions" {
     var total: ffi.c_int = 10;

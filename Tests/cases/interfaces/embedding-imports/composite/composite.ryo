@@ -1,7 +1,7 @@
 import "base";
-type Left interface { base.Readable; }
-type Right interface { base.Readable; }
-type ReadWrite interface { Left; Right; }
+pub type Left interface { base.Readable; }
+pub type Right interface { base.Readable; }
+pub type ReadWrite interface { Left; Right; }
 instance Left for i32 {}
 instance Right for i32 {}
 instance ReadWrite for i32 {}

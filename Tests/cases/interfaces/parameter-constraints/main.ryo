@@ -1,7 +1,7 @@
 import "std/testing";
 import "std/hash";
 
-type Drawable interface { draw(self) i32; }
+type Drawable interface { pub draw(self) i32; }
 instance Drawable for i32 {
     func draw(self: Self) i32 { return self; }
 }
@@ -22,7 +22,7 @@ func prefixed[T](prefix: T, value: Bound) T {
     testing.expect_eq(3, value.draw());
     return prefix;
 }
-type ReadAs[R] interface { read(self) R; }
+type ReadAs[R] interface { pub read(self) R; }
 instance ReadAs[i32] for bool {
     func read(self: Self) i32 { if self { return 1; } return 0; }
 }

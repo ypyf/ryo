@@ -1,6 +1,6 @@
 import "std/testing";
-type Number interface { read(self) i32; }
-type Boolean interface { read(self) bool; }
+type Number interface { pub read(self) i32; }
+type Boolean interface { pub read(self) bool; }
 type Both interface { Number; Boolean; }
 instance Number for i32 { func read(self: i32) i32 { return self; } }
 instance Boolean for i32 { func read(self: i32) bool { return self != 0; } }

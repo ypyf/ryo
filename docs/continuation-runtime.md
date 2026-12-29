@@ -46,16 +46,16 @@ native request formats, and worker selection remain provider responsibilities.
 The effect-operation grammar is:
 
 ```ebnf
-effect_operation ::= ["suspend"] identifier [type_params]
+effect_operation ::= ["pub"] ["suspend"] identifier [type_params]
                      "(" [parameter_list] ")" [return_type] ";"
 ```
 
 For example:
 
 ```ryo
-type Process effect {
-    wait(handle: ProcessHandle) ExitStatus;
-    suspend wait_with_output(handle: ProcessHandle) Output;
+pub type Process effect {
+    pub wait(handle: ProcessHandle) ExitStatus;
+    pub suspend wait_with_output(handle: ProcessHandle) Output;
 }
 ```
 
@@ -122,13 +122,13 @@ Ryo does not define a universal asynchronous request effect. A domain module
 owns the operation parameters and result type:
 
 ```ryo
-type Process effect {
-    wait(handle: ProcessHandle) ExitStatus;
-    suspend wait_with_output(handle: ProcessHandle) Output;
+pub type Process effect {
+    pub wait(handle: ProcessHandle) ExitStatus;
+    pub suspend wait_with_output(handle: ProcessHandle) Output;
 }
 
-type Timer effect {
-    suspend sleep(duration: Duration);
+pub type Timer effect {
+    pub suspend sleep(duration: Duration);
 }
 ```
 
@@ -138,10 +138,10 @@ The `std/task` module provides only the opaque task bridge used by a control
 implementation:
 
 ```ryo
-func suspend_current[T]() T;
-func current_task[T]() Task[T];
-func complete[T](task: Task[T], value: T) bool;
-func cancel[T](task: Task[T]) bool;
+pub func suspend_current[T]() T;
+pub func current_task[T]() Task[T];
+pub func complete[T](task: Task[T], value: T) bool;
+pub func cancel[T](task: Task[T]) bool;
 ```
 
 A control implementation calls `suspend_current[T]`, submits
