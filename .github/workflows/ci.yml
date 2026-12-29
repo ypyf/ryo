@@ -81,7 +81,8 @@ jobs:
         run: ctest --test-dir build/Release --output-on-failure --parallel 4
 
   build-and-test-windows:
-    runs-on: windows-latest
+    # Keep the runner aligned with the Visual Studio 17 2022 generator below.
+    runs-on: windows-2022
     steps:
       - name: Check out source
         uses: actions/checkout@v6
