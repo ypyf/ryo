@@ -1,0 +1,8 @@
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "const initializer"
+
+type Wrapped enum { Value(i32), Empty }
+func runtime_value() i32 { return 2; }
+
+const invalid = Wrapped.Value(runtime_value());

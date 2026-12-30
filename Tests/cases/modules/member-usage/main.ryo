@@ -1,10 +1,11 @@
 import "data" as d;
 
+
 test "resolved members must support their use" {
     d.number();
     d.Item();
-    print(d.Item);
-    print(d.answer);
+    discard(d.Item);
+    discard(d.answer);
 }
 
 // PROJECT: .
@@ -15,3 +16,4 @@ test "resolved members must support their use" {
 // STDERR-CONTAINS: "member `d.Item` is not callable"
 // STDERR-CONTAINS: "member `d.Item` cannot be used as a value"
 // STDERR-CONTAINS: "member `d.answer` cannot be used as a value"
+func discard[T](value: T) {}

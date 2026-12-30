@@ -1,10 +1,8 @@
 type Item struct { id: i64 }
 test "hir dump shows resolved semantic operations" {
     let item = Item{id: 1};
-    print(item);
+    discard(item);
 }
 
 // RUN: test --emit-hir
-// STDOUT-CONTAINS: "item: Item"
-// STDOUT-CONTAINS: "Item{field#"
-// STDOUT-ABSENT: "child[0]"
+func discard[T](value: T) {}

@@ -463,13 +463,6 @@ struct BuildConfiguration {
 [[nodiscard]] std::vector<path> source_files(const path &directory, std::error_code &ec)
 {
     std::vector<path> files;
-    std::error_code single_status_error;
-    const auto single_status = std::filesystem::symlink_status(directory, single_status_error);
-    if (!single_status_error && std::filesystem::is_regular_file(single_status)
-        && is_source_file(directory)) {
-        files.push_back(directory);
-        return files;
-    }
     for (const auto &entry : std::filesystem::directory_iterator(directory, ec)) {
         if (ec) {
             return { };
@@ -502,19 +495,18 @@ struct BuildConfiguration {
     return true;
 }
 
-[[nodiscard]] std::optional<std::string> validate_local_module_path(std::string_view value)
+[[nodiscard]] bool valid_module_path(std::string_view value)
 {
-    if (value.empty() || value.front() == '/' || value.back() == '/'
+    if (value.empty() || value == "std" || value.front() == '/' || value.back() == '/'
         || value.find('\\') != std::string_view::npos || value.find(':') != std::string_view::npos)
-        return std::nullopt;
-    std::string normalized;
+        return false;
     std::size_t start = 0;
     while (start < value.size()) {
         const auto end = value.find('/', start);
         const auto component = value.substr(
             start, end == std::string_view::npos ? value.size() - start : end - start);
         if (!valid_module_component(component))
-            return std::nullopt;
+            return false;
 #ifdef _WIN32
         const auto upper = [&] {
             std::string value(component);
@@ -525,16 +517,13 @@ struct BuildConfiguration {
         if (upper == "CON" || upper == "PRN" || upper == "AUX" || upper == "NUL"
             || (upper.size() == 4 && (upper.starts_with("COM") || upper.starts_with("LPT"))
                 && upper.back() >= '1' && upper.back() <= '9'))
-            return std::nullopt;
+            return false;
 #endif
-        if (!normalized.empty())
-            normalized += '/';
-        normalized += component;
         if (end == std::string_view::npos)
             break;
         start = end + 1;
     }
-    return normalized;
+    return true;
 }
 
 struct ResolvedModule {
@@ -542,65 +531,40 @@ struct ResolvedModule {
     path location;
 };
 
-[[nodiscard]] std::optional<ResolvedModule> resolve_module(const path &base,
-    const path &containment, std::string_view requested, bool standard, std::string &message)
+[[nodiscard]] std::optional<ResolvedModule> resolve_module(const path &root,
+    const path &standard_library, const std::string &requested, std::string &message)
 {
-    const auto normalized = validate_local_module_path(requested);
-    if (!normalized || (standard && *normalized == "std")) {
-        message = standard ? "standard library module is not provided by this toolchain: `"
-                + std::string(requested) + "`"
-                           : "invalid module import path `" + std::string(requested) + "`";
+    if (!valid_module_path(requested)) {
+        message = "invalid module import path `" + requested + "`";
         return std::nullopt;
     }
-    const auto relative = path(standard ? normalized->substr(4) : *normalized);
-    auto target_directory = base / relative;
-    auto target_file = target_directory;
-    target_file += ".ryo";
+    const auto prefix = requested.starts_with("std/") ? "std/"sv : ""sv;
+    const auto &base = prefix.empty() ? root : standard_library;
+    if (base.empty()) {
+        message = "module search directory unavailable for `" + requested + "`";
+        return std::nullopt;
+    }
 
     std::error_code ec;
     auto current = base;
-    for (auto component = relative.begin(); component != relative.end(); ++component) {
-        current /= *component;
-        if (std::next(component) == relative.end())
-            break;
+    for (const auto &component : path(std::string_view(requested).substr(prefix.size()))) {
+        current /= component;
         const auto status = std::filesystem::symlink_status(current, ec);
-        if (ec || std::filesystem::is_symlink(status) || !std::filesystem::is_directory(status)) {
-            message = standard
-                ? "standard library module is not provided by this toolchain: `"
-                    + std::string(requested) + "`"
-                : "module path is not a safe source beneath the root: " + *normalized;
+        if (ec || !std::filesystem::is_directory(status)) {
+            message
+                = "module path must name a directory beneath the search root: `" + requested + "`";
             return std::nullopt;
         }
     }
-
-    std::error_code directory_ec;
-    std::error_code file_ec;
-    const auto directory_status = std::filesystem::symlink_status(target_directory, directory_ec);
-    const auto file_status = std::filesystem::symlink_status(target_file, file_ec);
-    const bool directory_entry = !directory_ec && std::filesystem::is_directory(directory_status)
-        && !std::filesystem::is_symlink(directory_status);
-    const bool file_entry = !file_ec && std::filesystem::is_regular_file(file_status)
-        && !std::filesystem::is_symlink(file_status) && is_source_file(target_file);
-    if (!directory_entry && !file_entry) {
-        message = standard ? "standard library module is not provided by this toolchain: `"
-                + std::string(requested) + "`"
-                           : "module path is not a safe source beneath the root: " + *normalized;
-        return std::nullopt;
-    }
-
-    const auto target = directory_entry ? target_directory : target_file;
-    const auto resolved = std::filesystem::canonical(target, ec);
+    const auto resolved = std::filesystem::canonical(current, ec);
     if (ec
-        || std::mismatch(containment.begin(), containment.end(), resolved.begin(), resolved.end())
-                .first
-            != containment.end()) {
-        message = standard ? "standard library module is not provided by this toolchain: `"
-                + std::string(requested) + "`"
-                           : "module path escapes the root module directory";
+        || std::mismatch(base.begin(), base.end(), resolved.begin(), resolved.end()).first
+            != base.end()) {
+        message = "module path escapes the search root: `" + requested + "`";
         return std::nullopt;
     }
     return ResolvedModule {
-        standard ? *normalized : resolved.lexically_relative(containment).generic_string(), resolved
+        std::string(prefix) + resolved.lexically_relative(base).generic_string(), resolved
     };
 }
 
@@ -826,13 +790,15 @@ struct CompileTargetInfo {
 
 #endif
 
-[[nodiscard]] std::optional<path> standard_library_directory()
+[[nodiscard]] path standard_library_directory()
 {
     const auto executable = llvm::sys::fs::getMainExecutable(
         "", reinterpret_cast<void *>(&standard_library_directory));
     if (executable.empty())
-        return std::nullopt;
-    return path(executable).parent_path().parent_path() / "share" / "std";
+        return { };
+    std::error_code ec;
+    return std::filesystem::canonical(
+        path(executable).parent_path().parent_path() / "share" / "std", ec);
 }
 
 [[nodiscard]] std::string executable_name(std::string name, const path &project_directory)
@@ -1114,28 +1080,11 @@ CompileResult compile_driver(const CompileOptions &options)
                 module_edges[module_key].emplace_back("std/sys");
                 continue;
             }
-            const bool is_standard = import.path == "std" || import.path.starts_with("std/");
-            if (is_standard && !standard_library) {
-                result.diagnostics.push_back(
-                    error("standard library module is not provided by this toolchain: `"
-                            + import.path + "`",
-                        file, 0, 0, source_text, import.span));
-                continue;
-            }
             std::string message;
-            path containment = root;
-            if (is_standard)
-                containment = std::filesystem::canonical(*standard_library, ec);
-            const auto resolved = ec ? std::optional<ResolvedModule> { }
-                                     : resolve_module(is_standard ? *standard_library : root,
-                                           containment, import.path, is_standard, message);
+            const auto resolved = resolve_module(root, standard_library, import.path, message);
             if (!resolved) {
-                if (message.empty())
-                    message = "standard library module is not provided by this toolchain: `"
-                        + import.path + "`";
                 result.diagnostics.push_back(
                     error(std::move(message), file, 0, 0, source_text, import.span));
-                ec.clear();
                 continue;
             }
             resolved_imports.emplace(import.path, resolved->key);

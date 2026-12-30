@@ -6,10 +6,11 @@ func read() i64 uses {Ask} {
 }
 
 func main() {
-    print(read() |> () -> 41);
+    discard(read() |> () -> 41);
 }
 
 // RUN: compile --emit=llvm-ir --opt-level=0
 // ARTIFACT-CONTAINS: "continuation.frame.persistent = call ptr @ryo_rt_continuation_owner_alloc"
 // RUN: test
 // EXIT: 0
+func discard[T](value: T) {}

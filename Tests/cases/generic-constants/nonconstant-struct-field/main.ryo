@@ -1,0 +1,8 @@
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "const initializer"
+
+type Pair struct { first: i32, second: i32 }
+func runtime_value() i32 { return 2; }
+
+const invalid = Pair{first: runtime_value(), second: 1};

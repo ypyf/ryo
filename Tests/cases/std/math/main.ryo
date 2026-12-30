@@ -1,0 +1,16 @@
+import "std/math";
+import "std/testing";
+
+func close(actual: f64, expected: f64) bool {
+    return math.abs(actual - expected) < 0.0000000001;
+}
+
+test "math constants and basic helpers" {
+    testing.expect(close(math.tau, math.pi * 2));
+    testing.expect(close(math.e, 2.718281828459045));
+    testing.expect_eq(3.0, math.abs(-3.0));
+    testing.expect_eq(2.0, math.min(2.0, 5.0));
+    testing.expect_eq(5.0, math.max(2.0, 5.0));
+    testing.expect_eq(4.0, math.clamp(8.0, 1.0, 4.0));
+    testing.expect_eq(1.0, math.clamp(-2.0, 1.0, 4.0));
+}

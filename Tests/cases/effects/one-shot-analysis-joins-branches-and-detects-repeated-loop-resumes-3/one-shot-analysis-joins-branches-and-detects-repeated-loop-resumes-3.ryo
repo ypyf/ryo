@@ -9,8 +9,9 @@ instance Ask for Answer {
     }
 }
 func read() i64 uses {Ask} { return Ask.value() ;}
-test "one shot analysis joins branches and detects repeated loop resumes 3" { print(read() |> Answer{}); }
+test "one shot analysis joins branches and detects repeated loop resumes 3" { discard(read() |> Answer{}); }
 
 // RUN: test
 // EXIT: 1
 // STDERR-REGEX: "^[^\\n]*: control\\ may\\ resume\\ a\\ continuation\\ more\\ than\\ once$"
+func discard[T](value: T) {}

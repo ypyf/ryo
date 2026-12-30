@@ -107,6 +107,8 @@ float ryo_rt_f128_to_f32(ryo::runtime::RyoRuntimeU128 value);
 double ryo_rt_f128_to_f64(ryo::runtime::RyoRuntimeU128 value);
 std::uint64_t ryo_rt_f128_to_integer(
     ryo::runtime::RyoRuntimeU128 value, std::uint32_t width, std::uint8_t is_signed);
+std::uint64_t ryo_rt_format_binary(const void *value, std::uint32_t byte_width,
+    std::uint32_t decimal_precision, char *output, std::uint64_t capacity);
 std::uint64_t ryo_rt_format_f32(float value, char *output, std::uint64_t capacity);
 std::uint64_t ryo_rt_format_f64(double value, char *output, std::uint64_t capacity);
 std::uint64_t ryo_rt_format_f128(

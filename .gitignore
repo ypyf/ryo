@@ -1,5 +1,6 @@
 build/
 target/
+!/Stdlib/target/
 .cache/
 .vscode/
 .DS_Store

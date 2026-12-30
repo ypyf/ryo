@@ -77,8 +77,9 @@ with tempfile.TemporaryDirectory(prefix="ryo-build-profiles-") as temporary:
         # Exercise byte literals and source locations with both the primary
         # target machine and parallel workers, even on non-PIE-by-default hosts.
         (root / "main.ryo").write_text(
+            'import "std/fmt";\n'
             'func message() []const u8 { return "linked"; }\n'
-            'func main() { print(message()); }\n'
+            'func main() { fmt.print("{}", message()); }\n'
         )
         manifest.write_text(
             'name = "profiles"\n[native.pie]\nlink_args = ["-pie", "-Wl,-z,text"]\n'

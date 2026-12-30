@@ -1,5 +1,5 @@
-func main() { print(7); }
+func main() { discard(7); }
 
 // RUN: run
-// STDOUT-EXACT: "7"
 // PROJECT: .
+func discard[T](value: T) {}

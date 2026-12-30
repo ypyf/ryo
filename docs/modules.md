@@ -159,7 +159,7 @@ directory relative to the root module directory.
 import "math";
 import "collections/vector" as vector;
 import "std/io";
-import "std/collections/vector";
+import "std/collections/hashmap";
 import { Result } from "std/result";
 import { Vec as Buffer } from "std/vec";
 import { Option.Some } from "std/option";
@@ -177,22 +177,21 @@ Thus `import { Result.Ok } from "std/result"` and
 same name. Module identity and dependency deduplication are computed separately
 from these local bindings.
 
-An ordinary local import path is a slash-separated sequence of path
-components. Each component uses ASCII letters, digits, and underscores,
+An import path is a slash-separated sequence of components. Each component uses ASCII letters, digits, and underscores,
 begins with a letter or underscore, and contains no Unicode characters.
-Components are case-sensitive. A local path has no leading or trailing slash,
+Components are case-sensitive. A path has no leading or trailing slash,
 `.` or `..` component, file extension, or platform-specific separator. The
-compiler resolves it to a descendant directory of the root, never relative to
-the importing file or module.
+compiler resolves ordinary imports relative to the project root, independently
+of the importing file or module.
 
 The `std/` prefix is reserved. A path whose first component is exactly `std`
 must have at least one following component and resolves only as a standard
 library path. Bare `std` is invalid as an import path. No local directory can
-provide or shadow a `std/...` import. Standard library paths use the same
-component spelling, case, and separator rules, with the `std` component
-followed by one or more module components.
+provide or shadow a `std/...` import. For physical modules, `std/` selects
+the toolchain's standard library search root. The compiler resolves the
+remaining components using the same directory rules as for ordinary imports.
 
-The compiler does not case-fold local import paths. On a case-insensitive file
+The compiler does not case-fold import paths. On a case-insensitive file
 system, differently cased paths that resolve to the same accessible
 directory identify the same module; the compiler must not treat them as
 distinct modules. On a case-sensitive file system, distinct directories
@@ -200,23 +199,22 @@ whose names differ only by case are distinct modules. If the file system
 cannot represent two such directories, they cannot identify two distinct
 modules in that compilation.
 
-### Local Path Resolution Requirements
+### Path Resolution Requirements
 
-The compiler resolves a local import using filesystem operations relative to
-the root module directory. It must not interpret an import as an absolute path,
-current-working-directory path, drive path, network path, alternate data
-stream, or device path. The path grammar excludes the separators and syntax
+The compiler resolves a physical module relative to the selected search root.
+It must not interpret an import as an absolute path, current-working-directory
+path, drive path, network path, alternate data stream, or device path. The path grammar excludes the separators and syntax
 used for these forms; implementations must not reinterpret a valid Ryo path
 as one of them.
 
 Before loading a module, the compiler normalizes the root-relative path and
-verifies that the resolved directory remains beneath the root module
-directory. No import may escape the root, including through symbolic links,
+verifies that the resolved directory remains beneath the search root.
+No import may escape the root, including through symbolic links,
 Windows reparse points or junctions, or other filesystem redirections.
 Every path component below the root must be an ordinary directory entry, not
 a symbolic link, reparse point, or special filesystem entry. The final entry
-must be a directory. Source files loaded from it must be ordinary regular
-files. On Windows, reserved device names are not valid module path
+must be a directory. The compiler never appends `.ryo` to locate a module.
+Source files loaded from it must be ordinary regular files. On Windows, reserved device names are not valid module path
 components. A path that violates any of these requirements is a compile-time
 error. Mount points, bind mounts, or other filesystem redirections that make
 a module path resolve outside the root are also forbidden.
@@ -238,7 +236,7 @@ directly contained in the module directory are loaded; the compiler does not
 recursively scan subdirectories. A subdirectory becomes a module only when
 imported. These rules do not use platform-specific hidden-file attributes.
 
-The Root Module and every imported module must contain at least one
+The Root Module and every imported physical module must contain at least one
 non-hidden regular `.ryo` source file.
 
 For a qualified import, the optional alias is the module qualifier. Without an
@@ -289,18 +287,29 @@ to canonical module identities, merges repeated identities into one dependency
 node, and checks cycles in that graph. Aliases and repeated symbol bindings do
 not change module identity.
 
-An import qualifier is a namespace, not a runtime value. A module's exported
-symbols are referenced through that qualifier:
+An import qualifier names a module's namespace and cannot be used as a runtime
+value. In the source tree above, `app/math/integer.ryo` can export a function
+and a type.
+
+```ryo
+pub func add(a: i32, b: i32) i32 { return a + b; }
+pub type Point struct { pub x: i32, pub y: i32 }
+```
+
+`app/main.ryo` uses the qualifiers `math` and `fmt` to access exported symbols.
 
 ```ryo
 import "math";
+import "std/fmt";
 
 func main() {
     let result = math.add(1, 2);
     let point = math.Point{x: 3, y: 4};
-    print(point.x + result);
+    fmt.print("{}\n", point.x + result);
 }
 ```
+
+Running `ryo run ./app` prints `6`.
 
 Qualified references start with `module_alias.member`. The first component is
 an import alias and the next component selects an exported symbol within that
@@ -382,10 +391,8 @@ toolchain. It is separate from the root module directory and is imported
 explicitly through `std/...`. A standard library module uses the same qualified
 and named import, declaration lookup, and public/private visibility rules as a
 local module.
-Each imported standard library module is loaded at most once per compilation
-unit, by its canonical import path. If the active toolchain does not provide
-the requested module, compilation fails; the compiler does not fall back to a
-local directory.
+If the active toolchain does not provide the requested module, compilation
+fails without searching local directories.
 
 Standard library modules may import other standard library modules, but may
 not import user-defined modules. They do not re-export their dependencies;
@@ -395,10 +402,11 @@ same cycle check as local module edges.
 
 The standard library is distributed with, and versioned as part of, the Ryo
 toolchain. Its public modules and APIs are defined by the standard library
-specification. This module specification does not require a physical source
-directory layout or separate compiled artifacts. Toolchain implementations
-may use source files, compiler-supported implementations, or runtime support,
-provided imported symbols obey the module's public interface.
+specification. For example, `std/collections/hashmap` resolves to the
+`collections/hashmap/` directory beneath the standard library search root.
+The files `fmt/fmt.ryo` and `fmt/float.ryo` both belong to `std/fmt`.
+The latter file does not make `std/fmt/float` importable.
+The compiler supplies [`std/sys` as a virtual module](#conditional-and-virtual-modules).
 
 Language built-ins are available without an import and are defined by the
 language specification. Standard library declarations are imported explicitly
@@ -408,9 +416,10 @@ The standard library may use compiler or runtime facilities internally.
 ## Resolution and Cycles
 
 The compiler constructs the dependency graph from the Root Module and the
-module paths named by its symbol-import declarations. Each dependency node is
-identified by its resolved directory or canonical standard-library path, and
-equal nodes are merged. All files in a dependency node are parsed and checked
+module paths named by its symbol-import declarations. Each physical module
+has one node per resolved directory. Equal relative paths under different
+search roots identify distinct modules. The virtual module `std/sys` has
+its own identity. All files in a dependency node are parsed and checked
 together. A module has one shared
 top-level declaration namespace across its files. Top-level declaration
 names follow the language-wide collision rules: types, aliases, effects,
@@ -433,8 +442,7 @@ module-level `var` and `let` declarations follows
 [Global variables](semantic.md#global-variables).
 
 Module dependencies are separate from symbol imports. The dependency graph has
-one node per resolved local module directory or canonical standard library
-module path and one deduplicated directed edge `A -> B` when any symbol-import
+one deduplicated directed edge `A -> B` when any symbol-import
 declaration in module `A` names module `B`. A cycle exists
 when a module is reachable from itself by one or more edges, including a
 self-import. Any cycle is a compile-time error. For each cyclic strongly

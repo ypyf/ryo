@@ -1,0 +1,40 @@
+import "std/testing";
+import "std/unicode";
+
+test "Unicode decodes and encodes scalar boundaries" {
+    let bytes: []const u8 = "Aé我😀";
+    let first = unicode.decode_at(bytes, 0);
+    let second = unicode.decode_at(bytes, 1);
+    let third = unicode.decode_at(bytes, 3);
+    let fourth = unicode.decode_at(bytes, 6);
+    testing.expect(unicode.is_ascii("ascii"));
+    testing.expect(!unicode.is_ascii(bytes));
+    testing.expect(first.valid && first.value == 'A' && first.width == 1);
+    testing.expect(second.valid && second.value == 'é' && second.width == 2);
+    testing.expect(third.valid && third.value == '我' && third.width == 3);
+    testing.expect(fourth.valid && fourth.value == '😀' && fourth.width == 4);
+    testing.expect(unicode.scalar_count(bytes) == 4);
+    testing.expect(unicode.prefix_byte_length(bytes, 3) == 6);
+
+    var encoded: [4]u8;
+    let length = unicode.encode_scalar('😀', &encoded);
+    testing.expect(length == 4);
+    testing.expect(encoded[0] == 0xf0 && encoded[1] == 0x9f
+        && encoded[2] == 0x98 && encoded[3] == 0x80);
+    testing.expect(unicode.encode_scalar(0xd800, &encoded) == 0);
+    testing.expect(unicode.encode_scalar(0x110000, &encoded) == 0);
+}
+
+test "Unicode rejects malformed UTF-8 and invalid byte offsets" {
+    let overlong: []const u8 = "\xe0\x80\x80";
+    let surrogate: []const u8 = "\xed\xa0\x80";
+    let truncated: []const u8 = "\xf0\x9f\x98";
+    testing.expect(!unicode.decode_at(overlong, 0).valid);
+    testing.expect(!unicode.decode_at(surrogate, 0).valid);
+    testing.expect(!unicode.decode_at(truncated, 0).valid);
+    let one_byte: []const u8 = "x";
+    testing.expect(!unicode.decode_at(one_byte, 1).valid);
+}
+
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3

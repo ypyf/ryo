@@ -341,10 +341,13 @@ private:
     {
         const auto result = owner_.result_type(type);
         const auto layout = owner_.program_.error_results.at(result);
-        if (!value && owner_.program_.types.records[result].variants.front().payload)
+        // A Never-valued resume can still have an SSA result, but its success
+        // variant has no payload.
+        if (!owner_.program_.types.records[result].variants.front().payload)
+            return construct(result, layout.success, { });
+        if (!value)
             value = emit(MirOpcode::Constant, type);
-        return construct(
-            result, layout.success, value ? std::vector { *value } : std::vector<ValueId> { });
+        return construct(result, layout.success, { *value });
     }
 
     void unwrap(ValueId result, TypeId type, const std::vector<NodeId> &scopes,
@@ -678,37 +681,39 @@ void ErrorLowering::FunctionLowering::dispatch(
                             LocationProjection::Kind::TupleElement,
                             static_cast<DeclarationId>(index))));
                 if (function_.role == FunctionRole::TestEntry) {
-                    const auto print = [&](ValueId value) {
-                        emit({ .opcode = MirOpcode::Print,
+                    const auto write_diagnostic = [&](ValueId value) {
+                        emit({ .opcode = MirOpcode::DiagnosticFormat,
                             .type = owner_.tuple({ }),
                             .operands = { value },
-                            .print_type = owner_.location_type_ });
+                            .diagnostic_type = owner_.location_type_ });
                     };
                     const auto text = [&](std::string value) {
                         return emit({ .opcode = MirOpcode::Constant,
                             .type = owner_.location_type_,
                             .text = std::move(value) });
                     };
-                    print(text("FAIL " + function_.test_origin->display_name + "\n  at "));
-                    print(read(project(arguments, owner_.location_type_,
+                    write_diagnostic(
+                        text("FAIL " + function_.test_origin->display_name + "\n  at "));
+                    write_diagnostic(read(project(arguments, owner_.location_type_,
                         LocationProjection::Kind::TupleElement,
                         static_cast<DeclarationId>(operation.parameters.size()))));
-                    print(text("\n"));
+                    write_diagnostic(text("\n"));
                 } else if (function_.role == FunctionRole::Entry) {
-                    const auto print = [&](ValueId value, TypeId type) {
-                        emit({ .opcode = MirOpcode::Print,
+                    const auto write_diagnostic = [&](ValueId value, TypeId type) {
+                        emit({ .opcode = MirOpcode::DiagnosticFormat,
                             .type = owner_.tuple({ }),
                             .operands = { value },
-                            .print_type = type,
-                            .print_stderr = true });
+                            .diagnostic_type = type,
+                            .diagnostic_stderr = true });
                     };
                     const auto text = [&](std::string value) {
                         return emit({ .opcode = MirOpcode::Constant,
                             .type = owner_.location_type_,
                             .text = std::move(value) });
                     };
-                    print(text("Unhandled error: " + owner_.program_.types.display(operation.effect)
-                              + "." + operation.name + "\n"),
+                    write_diagnostic(
+                        text("Unhandled error: " + owner_.program_.types.display(operation.effect)
+                            + "." + operation.name + "\n"),
                         owner_.location_type_);
                     MirInstruction trace;
                     trace.opcode = MirOpcode::ErrorTracePrint;

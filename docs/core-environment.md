@@ -24,21 +24,14 @@ aliases used to implement `std/ffi`. Source bindings should use the public
 
 ## Built-in Operations
 
-`print` is a predeclared function-like operation. It accepts one value and
-returns `()`. It uses compiler-defined structural printing
-rules rather than an interface constraint. Its evaluation, formatting, and
-failure behavior are defined by [Print](print.md).
-
 `sizeof(T)` and `alignof(T)` are predeclared layout queries. Their single
 argument is a type expression, and each returns `usize`. Results are determined
 by the selected compilation target's type layout.
 
 `ptr_cast[*T](pointer)` and `align_cast(pointer)` are predeclared pointer
 conversions described in [Pointers and Slices](pointers-and-slices.md) and
-[Ryo Alignment](alignment.md). Like the other core operations, each is
-recognized by its resolved declaration identity. `panic()` is the
-predeclared terminating operation defined in
-[Panic and Diagnostics](panic-and-diagnostics.md).
+[Ryo Alignment](alignment.md). `panic()` is the predeclared terminating
+operation defined in [Panic and Diagnostics](panic-and-diagnostics.md).
 
 ## Resolution
 
@@ -49,8 +42,8 @@ visibility, representation, and type rules. The source declaration participates
 in unqualified lookup within that module, while the core declaration remains
 unchanged and is selected in scopes without the source declaration.
 
-The same rule applies to primitive types and predeclared operations such as
-`print` and `panic`. A source declaration with one of those spellings is an
+The same rule applies to primitive types and the predeclared operation
+`panic`. A source declaration with one of those spellings is an
 ordinary user declaration; it does not replace or modify the corresponding core
 declaration. The current source syntax has no qualified path for selecting a
 core declaration from a scope containing a same-spelled source declaration.

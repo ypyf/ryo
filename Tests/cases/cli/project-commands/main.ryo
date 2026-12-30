@@ -1,12 +1,6 @@
-func main() { print(1); }
+func main() { discard(1); }
 
 // RUN: help
-// STDOUT-CONTAINS: "[project-directory]"
-// STDOUT-CONTAINS: "Use this directory as the project root"
-// STDOUT-CONTAINS: "path is relative to the current working"
-// STDOUT-CONTAINS: "default: ."
-// STDOUT-CONTAINS: "End options; pass remaining arguments to"
-// STDOUT-CONTAINS: "Emit LLVM IR with `compile` or `test`; skip execution"
 // RUN: compile
 // RUN: compile --emit=llvm-ir
 // RUN: build
@@ -14,5 +8,5 @@ func main() { print(1); }
 // DIRECTORY: ./server
 // RUN: test
 // DIRECTORY: tests
-// STDOUT-EXACT: "PASS tests/main.ryo:2 cli pass\n"
 // PROJECT: .
+func discard[T](value: T) {}

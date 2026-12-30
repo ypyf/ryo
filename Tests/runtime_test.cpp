@@ -3,8 +3,11 @@
 #include "../Runtime/ryo_runtime.hpp"
 #include "../Runtime/time_conversion.hpp"
 
+#include <array>
 #include <bit>
 #include <limits>
+#include <ostream>
+#include <string_view>
 
 using ryo::runtime::filetime_unix_nanos;
 using ryo::runtime::monotonic_nanos;
@@ -203,4 +206,55 @@ TEST_CASE("binary128 integer conversion preserves boundaries and truncation")
     CHECK(ryo_rt_f128_to_integer(ryo_rt_f128_from_u64(255), 8, 0) == 255);
     CHECK(ryo_rt_f128_to_integer(ryo_rt_f128_from_f64(42.75), 8, 1) == 42);
     CHECK(ryo_rt_f128_to_integer(ryo_rt_f128_from_f64(-42.75), 8, 1) == 214);
+}
+
+TEST_CASE("binary128 remainder handles unsigned significands without native division")
+{
+    const auto ten = ryo_rt_f128_from_i64(10);
+    const auto three = ryo_rt_f128_from_i64(3);
+    const auto negative_ten = ryo_rt_f128_from_i64(-10);
+    CHECK(ryo_rt_f128_compare(ryo_rt_f128_remainder(ten, three), ryo_rt_f128_from_i64(1)) == 0);
+    CHECK(ryo_rt_f128_compare(ryo_rt_f128_remainder(negative_ten, three), ryo_rt_f128_from_i64(-1))
+        == 0);
+    CHECK(ryo_rt_f128_compare(
+              ryo_rt_f128_remainder(ten, ryo_rt_f128_from_i64(-3)), ryo_rt_f128_from_i64(1))
+        == 0);
+}
+
+TEST_CASE("binary64 fixed formatting rounds exact values and preserves signed zero")
+{
+    std::array<char, 384> buffer { };
+    const auto format = [&](double value, std::uint32_t precision) {
+        const auto length
+            = ryo_rt_format_binary(&value, sizeof(value), precision, buffer.data(), buffer.size());
+        CHECK(length != 0);
+        return std::string_view(buffer.data(), static_cast<std::size_t>(length));
+    };
+
+    CHECK(format(1.25, 1) == "1.2");
+    CHECK(format(1.75, 1) == "1.8");
+    CHECK(format(9.99, 1) == "10.0");
+    CHECK(format(-0.0, 2) == "-0.00");
+    CHECK(format(std::numeric_limits<double>::infinity(), 3) == "inf");
+    CHECK(format(0.1, std::numeric_limits<std::uint32_t>::max()) == "0.1");
+}
+
+TEST_CASE("fixed formatting checks capacity before writing large finite values")
+{
+    using u128 = ryo::runtime::RyoRuntimeU128;
+    constexpr auto lowest_binary128 = (u128 { 0xffff } << 112) - 1;
+    const auto check = [](auto value, std::size_t length, std::string_view prefix) {
+        std::array<char, 5064> buffer { };
+        buffer.fill('#');
+        CHECK(ryo_rt_format_binary(&value, sizeof(value), 128, buffer.data(), length - 1) == 0);
+        CHECK(buffer.front() == '#');
+        REQUIRE(ryo_rt_format_binary(&value, sizeof(value), 128, buffer.data(), length) == length);
+        const std::string_view text(buffer.data(), length);
+        CHECK(text.starts_with(prefix));
+        CHECK(text[length - 129] == '.');
+        CHECK(text.find_first_not_of('0', length - 128) == std::string_view::npos);
+        CHECK(buffer[length] == '#');
+    };
+    check(std::numeric_limits<double>::max(), 438, "17976931348623157");
+    check(lowest_binary128, 5063, "-11897314953572317");
 }

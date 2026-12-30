@@ -1,4 +1,5 @@
-test "array and constant generic requirements are validated before emission 14" {let a = [1][]i32{nil};print(a==a);}
+test "array and constant generic requirements are validated before emission 14" {let a = [1][]i32{nil};discard(a==a);}
 
 // RUN: test
 // EXIT: 0
+func discard[T](value: T) {}

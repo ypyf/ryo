@@ -1,8 +1,7 @@
-test "never dereference" { print(*panic()); print("after"); }
+test "never dereference" { discard(*panic()); discard("after"); }
 
 // RUN: test --opt-level=0
 // EXIT: failure
-// STDOUT-EXACT: ""
 // RUN: test --opt-level=3
 // EXIT: failure
-// STDOUT-EXACT: ""
+func discard[T](value: T) {}

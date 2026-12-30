@@ -893,8 +893,8 @@ return when a value is required. These rules apply to function literals in
 every expression context.
 
 In a handler position, a closure, ordinary named function, type-qualified
-method, or compatible built-in function such as `print` can implement a
-matching single-operation effect when that operation is an ordinary function operation.
+method can implement a matching single-operation effect when that operation
+is an ordinary function operation.
 Control operations cannot be implemented this way. The handler context
 selects the effect and operation, while the function retains its ordinary
 function type everywhere else. Effects can be named in `uses` lists, but an
@@ -1047,9 +1047,9 @@ The single-variant form is:
 ```ryo
 func show(result: Option[Item]) {
     if result case Option.Some(item) {
-        print(item);
+        fmt.print(item);
     } else {
-        print("missing");
+        fmt.print("missing");
     }
 }
 ```

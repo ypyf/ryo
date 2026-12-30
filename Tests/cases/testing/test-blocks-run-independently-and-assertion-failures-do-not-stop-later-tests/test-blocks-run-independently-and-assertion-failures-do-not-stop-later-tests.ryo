@@ -1,6 +1,10 @@
 import "std/testing";
+
 test "passes" { testing.expect_eq(2 + 2, 4); }
-test "fails" { testing.expect(false); print("unreachable"); }
+test "fails" {
+    testing.expect(false);
+    panic();
+}
 test "continues" { testing.expect(true); }
 
 test "return exits a test body normally" {
@@ -10,7 +14,7 @@ test "return exits a test body normally" {
 
 // RUN: test
 // EXIT: 1
-// STDOUT-CONTAINS: "PASS test-blocks-run-independently-and-assertion-failures-do-not-stop-later-tests.ryo:2 passes\n"
-// STDOUT-CONTAINS: "FAIL test-blocks-run-independently-and-assertion-failures-do-not-stop-later-tests.ryo:3 fails\n"
-// STDOUT-CONTAINS: "PASS test-blocks-run-independently-and-assertion-failures-do-not-stop-later-tests.ryo:4 continues\n"
-// STDOUT-CONTAINS: "PASS test-blocks-run-independently-and-assertion-failures-do-not-stop-later-tests.ryo:6 return exits a test body normally\n"
+// STDOUT-REGEX: "^PASS .+\\.ryo:[0-9]+ passes$"
+// STDOUT-REGEX: "^FAIL .+\\.ryo:[0-9]+ fails$"
+// STDOUT-REGEX: "^PASS .+\\.ryo:[0-9]+ continues$"
+// STDOUT-REGEX: "^PASS .+\\.ryo:[0-9]+ return exits a test body normally$"

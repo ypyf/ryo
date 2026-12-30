@@ -15,10 +15,11 @@ func run() u64 uses {mem.Alloc, Failure[string.StringError]} {
     var checksum: u64 = 0;
     formatted := string.String.new();
     formatted.reserve(64);
+    var formatter = fmt.Formatter.new();
     var value: usize = 0;
     while value < 1000000 {
         formatted.clear();
-        fmt.format("{}:{}:{}\n", value, payload, value * 3 + 1) |> &formatted;
+        fmt.write(&formatter, "{}:{}:{}\n", value, payload, value * 3 + 1) |> &formatted;
 
         bytes := formatted.as_bytes();
         var index: usize = 0;

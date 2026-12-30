@@ -111,7 +111,6 @@ enum class HIRExpressionKind {
     Unary,
     Binary,
     Panic,
-    Print,
 };
 
 enum class HIRStatementKind {
@@ -132,7 +131,6 @@ enum class HIRStatementKind {
 
 enum class HIRIntrinsic {
     Panic,
-    Print,
 };
 
 enum class HIRDeclarationKind {
@@ -430,8 +428,8 @@ enum class MirOpcode {
     Catch,
     HandleEnd,
     Resume,
-    Print,
     ErrorTraceStart,
+    DiagnosticFormat,
     ErrorTracePrint,
     ErrorTraceClear,
     Unary,
@@ -478,8 +476,8 @@ struct MirInstruction {
     std::vector<NodeId> handler_scopes = { };
     std::vector<MirCatchClause> catch_clauses = { };
     std::optional<NodeId> variant = std::nullopt;
-    std::optional<TypeId> print_type = std::nullopt;
-    bool print_stderr = false;
+    std::optional<TypeId> diagnostic_type = std::nullopt;
+    bool diagnostic_stderr = false;
     std::optional<HIRPropertyProjection> property_projection = std::nullopt;
     std::optional<BigInt> integer_value = std::nullopt;
     std::optional<std::vector<std::uint64_t>> floating_value = std::nullopt;

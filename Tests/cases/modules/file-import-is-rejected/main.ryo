@@ -1,0 +1,7 @@
+import "pkg/helper";
+test "file imports are rejected" { helper.value(); }
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "module path must name a directory"

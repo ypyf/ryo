@@ -1,0 +1,6 @@
+import "testing" as local;
+import "std/testing";
+
+test "identical relative paths in different search roots name distinct modules" {
+    testing.expect_eq(42, local.value());
+}

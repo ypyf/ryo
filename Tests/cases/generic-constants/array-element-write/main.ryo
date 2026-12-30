@@ -29,6 +29,8 @@ const assigned(N: usize): [2]u8 = {
     return destination;
 };
 
+const global_partial = partial(7);
+
 test "compile-time array element writes" {
     const value = rest("abc");
     testing.expect(value[0] == 'b');
@@ -40,5 +42,7 @@ test "compile-time array element writes" {
     testing.expect_eq(usize(2), incomplete.len);
     testing.expect_eq(usize(2), copied_value.len);
     testing.expect_eq(usize(2), assigned_value.len);
+    testing.expect_eq(u8(7), global_partial[0]);
+    testing.expect_eq(usize(2), global_partial.len);
     testing.expect_eq(usize(2), length(copied_value));
 }

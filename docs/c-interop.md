@@ -325,7 +325,7 @@ void install_log(void) { SetTraceLogCallback(log_bridge); }
 
 ```ryo
 export "C" func ryo_log(level: ffi.c_int, text: *const ffi.c_char, length: ffi.c_size_t) {
-    print([]const u8(ptr_cast[*const u8](text), length));
+    fmt.print([]const u8(ptr_cast[*const u8](text), length));
 }
 extern "C" func install_log();
 ```

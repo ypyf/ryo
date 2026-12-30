@@ -4,7 +4,9 @@ import "std/testing";
 
 type Point struct { x: i32, y: i32 }
 instance fmt.Display for Point {
-    func write(self: Point) uses {io.Writer} { fmt.Display.write(self.x); }
+    func format(self: Self, f: *fmt.Formatter) uses {io.Writer} {
+        fmt.write(f, "({}, {})", self.x, self.y);
+    }
 }
 type Printable = fmt.Display;
 func keep[T: Printable](value: T) T {

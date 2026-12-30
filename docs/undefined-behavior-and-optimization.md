@@ -130,8 +130,8 @@ out-of-bounds element indexing detected in `-check-unsafe` mode, explicit
 panic behavior. Stack exhaustion and invalid memory access follow the
 detection boundary defined in [Panic and Diagnostics](panic-and-diagnostics.md).
 
-Output produced by `print` is observable. Its failure and termination rules
-are defined in [Print](print.md).
+Output produced by `fmt.print` is observable. Its failure and termination rules
+are defined by `std/io` writer operations.
 
 A memory leak is defined behavior. A leak does not make any subsequent access
 to its storage valid.

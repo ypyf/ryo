@@ -1,4 +1,4 @@
-test { let p: *u8 = nil; print(usize(p + 1)); }
+test { let p: *u8 = nil; discard(usize(p + 1)); }
 
 // RUN: test --check-unsafe --opt-level=0
 // EXIT: failure
@@ -6,3 +6,4 @@ test { let p: *u8 = nil; print(usize(p + 1)); }
 // RUN: test --check-unsafe --opt-level=3
 // EXIT: failure
 // STDERR-CONTAINS: "Panic: execution aborted"
+func discard[T](value: T) {}

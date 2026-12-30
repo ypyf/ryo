@@ -6,6 +6,8 @@ pub const is_unsigned(T): bool =
 
 pub const is_integer(T): bool = is_signed(T) || is_unsigned(T);
 
+pub const is_float(T): bool = T is f32 || T is f64 || T is f128;
+
 pub const is_array(T): bool = T is [N]U;
 pub const is_slice(T): bool = T is []U;
 pub const is_pointer(T): bool = T is *U;

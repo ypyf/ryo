@@ -32,6 +32,7 @@ ryo_rt_error_trace_clear() -> ()
 ryo_rt_format_f32(value: f32, output: ptr, capacity: u64) -> u64
 ryo_rt_format_f64(value: f64, output: ptr, capacity: u64) -> u64
 ryo_rt_format_f128(bits: u128, output: ptr, capacity: u64) -> u64
+ryo_rt_format_binary(value: ptr, byte_width: u32, decimal_precision: u32, output: ptr, capacity: u64) -> u64
 ```
 
 `u64` and `i64` are unsigned and signed 64-bit integers. `isize` is a signed
@@ -86,13 +87,18 @@ recovers this pointer with a byte offset and passes it to `HeapFree`.
 The header belongs to the handler and lies outside the caller's allocation.
 Overflow when reserving the extra space is a heap allocation failure.
 
-The `ryo_format_f*` functions are private compiler-generated calls used by
-`print`; they are not source-level APIs. They write the formatted bytes into
+The `ryo_format_f*` functions are private compiler-generated formatting helpers;
+they are not source-level APIs. They write the formatted bytes into
 `output` and return their length without appending a terminator. A return value
 of zero means the supplied capacity was insufficient. The `f128` argument is
 the IEEE binary128 bit pattern passed as an unsigned 128-bit integer. These
-helpers implement the format specified in [Print](print.md), do not narrow
+helpers implement the runtime floating-point format, do not narrow
 binary128, and do not allocate heap memory.
+
+`ryo_rt_format_binary` is used by `std/fmt` for fixed-precision formatting.
+Its `byte_width` is the input float's storage size and accepts 4, 8, or 16
+bytes for binary32, binary64, or binary128. `decimal_precision` is the number
+of fractional decimal digits.
 
 ## Allocation
 
@@ -149,9 +155,8 @@ runtime does not append a terminator.
 The source-level `std/io` handlers check the negative return value and convert
 the platform error to `IoError.OsError`. Their `write_all` helpers repeat
 short writes and raise `IoError.WriteZero` when a write makes no progress.
-Compiler-generated `print` buffering stops adding output after a short or
-failed buffer flush. The source-level `print` operation has no error result,
-so a write failure is not propagated to its caller. Compiler-generated test
+Compiler-generated diagnostic buffering stops adding output after a short or
+failed buffer flush. Compiler-generated test
 reports, unhandled-error reports, panic text, and error trace lines are also
 best-effort outputs and ignore their write result while reporting the original
 failure.
@@ -229,7 +234,7 @@ without adding C++ library linkage.
 ## Floating-Point Formatting
 
 The runtime formatter implements the locale-independent shortest round-trip
-decimal format defined in [Print](print.md). It handles binary32, binary64,
+decimal format used by the runtime diagnostics. It handles binary32, binary64,
 and binary128 directly. Binary128 formatting does not depend on a host
 `long double` or binary128 library type. Its exact decimal conversion uses
 fixed-capacity stack storage; it does not allocate memory or depend on a

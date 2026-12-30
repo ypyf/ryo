@@ -236,11 +236,6 @@ private:
                 return;
             auto call = std::move(mir_.blocks[current_].instructions.back());
             mir_.blocks[current_].instructions.pop_back();
-            if (call.opcode == MirOpcode::Print && !call.slots.empty()) {
-                const auto value = load_slot(call.slots.front(), false);
-                call.operands = { value->id };
-                call.slots.clear();
-            }
             for (const auto operand : call.operands) {
                 const auto type = value_types_.at(operand);
                 const auto slot = cleanup_slot(type);
@@ -845,26 +840,6 @@ private:
             const auto slot = lower_slot(expression_id);
             return slot.has_value() ? load_slot(*slot, consume) : std::nullopt;
         }
-        if (expression.kind == HIRExpressionKind::Print && expression.operand.has_value()) {
-            const auto &source = program_.expressions[*expression.operand];
-            std::vector<ValueId> operands;
-            std::vector<SlotId> slots;
-            if (source.category == HIRValueCategory::Location) {
-                const auto slot = lower_slot(*expression.operand);
-                if (!slot.has_value())
-                    return std::nullopt;
-                slots.push_back(*slot);
-            } else {
-                const auto value = lower_expression(*expression.operand, false);
-                if (!value.has_value())
-                    return std::nullopt;
-                operands.push_back(value->id);
-            }
-            auto result = emit(
-                MirOpcode::Print, expression.type, { }, std::move(operands), std::move(slots));
-            mir_.blocks[current_].instructions.back().print_type = source.type;
-            return result;
-        }
         if (expression.kind == HIRExpressionKind::AddressOf && expression.operand.has_value()) {
             const auto slot = lower_slot(*expression.operand);
             if (!slot.has_value())
@@ -1082,7 +1057,6 @@ private:
             break;
         case HIRExpressionKind::AddressOf:
         case HIRExpressionKind::Panic:
-        case HIRExpressionKind::Print:
         case HIRExpressionKind::Handle:
         case HIRExpressionKind::Catch:
         case HIRExpressionKind::Block:
@@ -1744,7 +1718,6 @@ private:
     std::unordered_map<const VariantDecl *, DeclarationId> variant_declarations_;
     std::unordered_map<std::string, DeclarationId> types_by_name_;
     std::unordered_map<std::string, DeclarationId> values_by_name_;
-    std::unordered_map<TypeId, FunctionId> print_functions_;
     std::vector<std::unordered_map<std::string, DeclarationId>> scopes_;
     DeclarationId current_function_declaration_ = 0;
     FunctionId next_closure_ = 0;
@@ -1871,66 +1844,6 @@ private:
         span.file_index = current_file_;
         program_.declarations.push_back({ id, kind, std::move(name), current_file_, parent, type,
             span, read_only, declared_alignment });
-        return id;
-    }
-
-    // Present the intrinsic through the same closure ABI used by ordinary functions.
-    FunctionId print_function(TypeId function_type, SourceSpan span)
-    {
-        function_type = program_.types.resolve_alias(function_type);
-        if (const auto found = print_functions_.find(function_type);
-            found != print_functions_.end())
-            return found->second;
-        const auto &signature = program_.types.records[function_type];
-        const auto result_type = signature.arguments.front().type_id();
-        const auto parameter_type = signature.arguments[1].type_id();
-
-        HIRFunction function;
-        function.id = next_closure_++;
-        function.closure = true;
-        function.name = "$builtin.print";
-        function.file_index = current_file_;
-        function.span = span;
-        function.return_type = result_type;
-        function.effect_bounds = signature.function_effects;
-        function.declaration = add_declaration(
-            HIRDeclarationKind::Function, function.name, result_type, std::nullopt, span);
-        const auto parameter = add_declaration(
-            HIRDeclarationKind::Parameter, "$value", parameter_type, function.declaration, span);
-        function.parameters.push_back({ parameter, "$value", parameter_type, span });
-
-        HIRExpression read;
-        read.id = static_cast<NodeId>(program_.expressions.size());
-        read.span = span;
-        read.kind = HIRExpressionKind::Read;
-        read.type = parameter_type;
-        read.category = HIRValueCategory::Location;
-        read.declaration = parameter;
-        program_.expressions.push_back(std::move(read));
-        const auto value = static_cast<NodeId>(program_.expressions.size() - 1);
-
-        HIRExpression print;
-        print.id = static_cast<NodeId>(program_.expressions.size());
-        print.span = span;
-        print.kind = HIRExpressionKind::Print;
-        print.type = result_type;
-        print.intrinsic = HIRIntrinsic::Print;
-        print.operand = value;
-        print.arguments.push_back({ value, parameter_type });
-        program_.expressions.push_back(std::move(print));
-        const auto output = static_cast<NodeId>(program_.expressions.size() - 1);
-
-        HIRStatement statement;
-        statement.id = static_cast<NodeId>(program_.statements.size());
-        statement.kind = HIRStatementKind::Expression;
-        statement.expression = output;
-        statement.span = span;
-        function.body.push_back(statement.id);
-        program_.statements.push_back(std::move(statement));
-
-        const auto id = function.id;
-        program_.functions.push_back(std::move(function));
-        print_functions_.emplace(function_type, id);
         return id;
     }
 
@@ -3007,19 +2920,6 @@ private:
             program_.expressions.push_back(std::move(typed));
             return static_cast<NodeId>(program_.expressions.size() - 1);
         }
-        if (source.kind == Expr::Kind::Name && resolution.intrinsic == HIRIntrinsic::Print) {
-            const auto function_type = program_.types.resolve_alias(typed.type);
-            if (function_type < program_.types.records.size()
-                && program_.types.records[function_type].kind == HIRType::Kind::Function
-                && program_.types.records[function_type].arguments.size() == 2) {
-                typed.kind = HIRExpressionKind::FunctionAddress;
-                typed.resolved_call = HIRCallTarget { };
-                typed.resolved_call->function = print_function(typed.type, source.span);
-                typed.id = static_cast<NodeId>(program_.expressions.size());
-                program_.expressions.push_back(std::move(typed));
-                return static_cast<NodeId>(program_.expressions.size() - 1);
-            }
-        }
         if (resolution.global) {
             typed.kind = HIRExpressionKind::Read;
             typed.declaration = global_declarations_.at(resolution.global);
@@ -3577,15 +3477,9 @@ private:
             if (callee_resolution.intrinsic) {
                 const auto intrinsic = *callee_resolution.intrinsic;
                 typed.intrinsic = intrinsic;
-                typed.kind = intrinsic == HIRIntrinsic::Print ? HIRExpressionKind::Print
-                                                              : HIRExpressionKind::Panic;
-                if (children.size() > 1) {
+                typed.kind = HIRExpressionKind::Panic;
+                if (children.size() > 1)
                     typed.operand = children[1];
-                    if (intrinsic == HIRIntrinsic::Print) {
-                        const auto operand_type = program_.expressions[children[1]].type;
-                        typed.arguments.push_back({ children[1], operand_type });
-                    }
-                }
             } else if (target != nullptr && target->kind == HIRDeclarationKind::Variant) {
                 typed.kind = HIRExpressionKind::ConstructEnum;
                 typed.variant = target->id;
@@ -4364,14 +4258,6 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
             && expression.category != HIRValueCategory::Never) {
             fail("HIR panic does not have Never category");
         }
-        if (expression.kind == HIRExpressionKind::Print
-            && (!expression.operand.has_value() || *expression.operand >= program.expressions.size()
-                || expression.arguments.size() != 1
-                || expression.arguments.front().value != *expression.operand
-                || expression.arguments.front().parameter_type
-                    != program.expressions[*expression.operand].type)) {
-            fail("HIR print has no valid operand");
-        }
     }
     for (const auto &statement : program.statements) {
         if (statement.kind == HIRStatementKind::Assignment && statement.expression
@@ -4451,8 +4337,7 @@ HIRVerificationResult verify_hir(const HIRProgram &program)
         }
         const auto kind = program.expressions[*statement.expression].kind;
         if (kind != HIRExpressionKind::Call && kind != HIRExpressionKind::Perform
-            && kind != HIRExpressionKind::IndirectCall && kind != HIRExpressionKind::Print
-            && kind != HIRExpressionKind::Panic)
+            && kind != HIRExpressionKind::IndirectCall && kind != HIRExpressionKind::Panic)
             fail("HIR defer requires an executable call");
     }
     for (const auto &function : program.functions) {
@@ -5268,7 +5153,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                                           && (instruction.opcode == MirOpcode::Call
                                               || instruction.opcode == MirOpcode::IndirectCall
                                               || instruction.opcode == MirOpcode::Perform
-                                              || instruction.opcode == MirOpcode::Print);
+                                              || instruction.opcode == MirOpcode::DiagnosticFormat);
                                   });
                           });
                     if (action == function.blocks.end())
@@ -5322,7 +5207,7 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                     diagnose(function.id, block.id, instruction.span,
                         "MIR instruction has an unknown lexical scope");
                 for (const auto type : { instruction.effect_type,
-                         instruction.continuation_result_type, instruction.print_type })
+                         instruction.continuation_result_type, instruction.diagnostic_type })
                     if (type.has_value() && *type >= program.types.records.size())
                         diagnose(function.id, block.id, instruction.span,
                             "MIR instruction has an unknown metadata type");
@@ -5626,12 +5511,12 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                     diagnose(function.id, block.id, instruction.span,
                         "MIR enum construction has too many payload operands");
                 }
-                if (instruction.opcode == MirOpcode::Print
-                    && (!instruction.print_type.has_value()
-                        || *instruction.print_type >= program.types.records.size()
+                if (instruction.opcode == MirOpcode::DiagnosticFormat
+                    && (!instruction.diagnostic_type.has_value()
+                        || *instruction.diagnostic_type >= program.types.records.size()
                         || instruction.slots.size() + instruction.operands.size() != 1)) {
                     diagnose(function.id, block.id, instruction.span,
-                        "MIR print requires one typed source");
+                        "MIR diagnostic format requires one typed source");
                 }
                 if (instruction.opcode == MirOpcode::Catch) {
                     if (instruction.catch_clauses.empty() || instruction.result
@@ -6028,16 +5913,19 @@ MirVerificationResult MirVerifier::verify(const MirProgram &program)
                                     + program.types.display(instruction.type) + "`");
                     }
                 }
-                if (instruction.opcode == MirOpcode::Print && instruction.print_type.has_value()
-                    && *instruction.print_type < program.types.records.size()) {
+                if (instruction.opcode == MirOpcode::DiagnosticFormat
+                    && instruction.diagnostic_type.has_value()
+                    && *instruction.diagnostic_type < program.types.records.size()) {
                     const auto actual = !instruction.slots.empty()
                         ? slot_type(instruction.slots.front())
                         : !instruction.operands.empty() ? value_type(instruction.operands.front())
                                                         : std::nullopt;
-                    if (actual.has_value() && !types.equivalent(*actual, *instruction.print_type)
-                        && !has_open_type(*actual) && !has_open_type(*instruction.print_type)) {
+                    if (actual.has_value()
+                        && !types.equivalent(*actual, *instruction.diagnostic_type)
+                        && !has_open_type(*actual)
+                        && !has_open_type(*instruction.diagnostic_type)) {
                         diagnose(function.id, block.id, instruction.span,
-                            "MIR print source type does not match its format type");
+                            "MIR diagnostic source type does not match its format type");
                     }
                 }
                 if (instruction.destination.has_value()) {

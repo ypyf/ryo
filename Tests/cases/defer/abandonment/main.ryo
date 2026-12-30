@@ -2,26 +2,31 @@
 // STDOUT-EXACT: "32170"
 // RUN: run --opt-level=3
 // STDOUT-EXACT: "32170"
+
+import "std/fmt";
+
 type Stop effect { stop(); }
 type Recover struct {}
 instance Stop for Recover {
     control stop(self: Recover) { return 7; }
 }
 func leaf() uses {Stop} {
-    defer print(3);
+    defer emit(3);
     Stop.stop();
-    print(100);
+    emit(100);
 }
 func middle() uses {Stop} {
-    defer print(2);
+    defer emit(2);
     leaf();
 }
 func main() {
-    defer print(0);
+    defer emit(0);
     let value = {
-        defer print(1);
+        defer emit(1);
         middle();
         9;
     } |> Recover{};
-    print(value);
+    emit(value);
 }
+
+func emit(value: i64) { fmt.print("{}", value) catch _ => panic(); }

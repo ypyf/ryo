@@ -1,0 +1,7 @@
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "const initializer"
+
+func runtime_value() i32 { return 2; }
+
+const invalid = (runtime_value(), 1);

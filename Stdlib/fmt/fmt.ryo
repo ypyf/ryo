@@ -1,152 +1,419 @@
 import "std/io";
+import "std/limits";
+import "std/option";
+import "std/unicode";
 import { String } from "std/string";
 import { Failure } from "std/effects";
 
-pub type Display interface {
-    pub write(self) uses {io.Writer};
+pub type Alignment enum {
+    Left,
+    Right,
+    Center,
 }
 
-func write_bytes(bytes: []const u8) uses {io.Writer} {
-    io.Writer.write_all(bytes);
+pub type FormatSpec struct {
+    fill: u32,
+    alignment: Alignment,
+    width: usize,
+    precision: option.Option[usize],
+    radix: u8,
+    zero_pad: bool,
 }
 
-func append_unsigned(value: u64) uses {io.Writer} {
-    var digits: [20]u8;
-    var index: usize = 20;
+pub const default_format_spec = FormatSpec {
+    fill: ' ',
+    alignment: Alignment.Right,
+    width: 0,
+    precision: option.Option[usize].None,
+    radix: 10,
+    zero_pad: false,
+};
+
+pub type Formatter struct {
+    spec: FormatSpec,
+
+    pub func new() Self {
+        return Self{spec: default_format_spec};
+    }
+
+    pub func width(self: *const Self) usize {
+        return self.spec.width;
+    }
+
+    pub func alignment(self: *const Self) Alignment {
+        return self.spec.alignment;
+    }
+
+    pub func fill(self: *const Self) u32 {
+        if self.spec.zero_pad { return '0'; }
+        return self.spec.fill;
+    }
+
+    pub func precision(self: *const Self) option.Option[usize] {
+        return self.spec.precision;
+    }
+
+    pub func radix(self: *const Self) u8 {
+        return self.spec.radix;
+    }
+
+    pub func zero_pad(self: *const Self) bool {
+        return self.spec.zero_pad;
+    }
+}
+
+func write_padding(count: usize, fill: u32) uses {io.Writer} {
+    var encoded: [4]u8;
+    let encoded_length = unicode.encode_scalar(fill, &encoded);
+    if encoded_length == 0 { panic(); }
+    var index: usize = 0;
+    while index < count {
+        io.Writer.write_all(encoded[..encoded_length]);
+        index += 1;
+    }
+}
+
+func write_float[T](f: *Formatter, value: T) uses {io.Writer} {
+    var precision: usize = 6;
+    if f.spec.precision case option.Option.Some(p) {
+        precision = p;
+    }
+
+    var storage: [384]u8;
+    var formatted = io.FixedBuffer.new(storage[..]);
+    write_fixed_float(value, precision) |> &formatted
+        catch Failure[io.IoError].raise(_) => panic();
+    let bytes = formatted.written();
+
+    var padding: usize = 0;
+    if f.spec.width > bytes.len {
+        padding = f.spec.width - bytes.len;
+    }
+
+    var left_padding: usize = 0;
+    var right_padding: usize = 0;
+    var zero_padding: usize = 0;
+    if f.spec.zero_pad {
+        zero_padding = padding;
+    } else if f.spec.alignment case Alignment.Left {
+        right_padding = padding;
+    } else if f.spec.alignment case Alignment.Right {
+        left_padding = padding;
+    } else {
+        left_padding = padding / 2;
+        right_padding = padding - left_padding;
+    }
+
+    write_padding(left_padding, f.spec.fill);
+    if zero_padding != 0 && bytes.len != 0 && bytes[0] == '-' {
+        io.Writer.write_all("-");
+        write_padding(zero_padding, '0');
+        io.Writer.write_all(bytes[1..bytes.len]);
+    } else {
+        write_padding(zero_padding, '0');
+        io.Writer.write_all(bytes);
+    }
+    write_padding(right_padding, f.spec.fill);
+}
+
+func write_integer(f: *Formatter, digits: []const u8, negative: bool) uses {io.Writer} {
+    var digit_padding: usize = 0;
+    var zero_pad = f.spec.zero_pad;
+
+    if f.spec.precision case option.Option.Some(precision) {
+        zero_pad = false;
+        if precision > digits.len {
+            digit_padding = precision - digits.len;
+        }
+    }
+
+    var sign_length: usize = 0;
+    if negative {
+        sign_length = 1;
+    }
+
+    let content_length = sign_length + digit_padding + digits.len;
+
+    var padding: usize = 0;
+
+    if f.spec.width > content_length {
+        padding = f.spec.width - content_length;
+    }
+
+    var zero_padding: usize = 0;
+    var left_padding: usize = 0;
+    var right_padding: usize = 0;
+
+    if zero_pad {
+        zero_padding = padding;
+    } else if f.spec.alignment case Alignment.Left {
+        right_padding = padding;
+    } else if f.spec.alignment case Alignment.Right {
+        left_padding = padding;
+    } else {
+        left_padding = padding / 2;
+        right_padding = padding - left_padding;
+    }
+
+    write_padding(left_padding, f.spec.fill);
+
+    if negative {
+        io.Writer.write_all("-");
+    }
+
+    write_padding(digit_padding + zero_padding, '0');
+    io.Writer.write_all(digits);
+
+    write_padding(right_padding, f.spec.fill);
+}
+
+func write_magnitude(f: *Formatter, value: u64, negative: bool) uses {io.Writer} {
+    var digits: [64]u8;
+    var index: usize = 64;
     var remaining = value;
+    let radix = f.spec.radix;
+
+    if radix < 2 || radix > 36 {
+        // format: radix must be in the range 2 to 36
+        panic();
+    }
+
     if remaining == 0 {
-        write_bytes("0");
-        return;
-    }
-    while remaining > 0 {
         index -= 1;
-        digits[index] = u8(remaining % 10) + 48;
-        remaining /= 10;
+        digits[index] = '0';
+    } else {
+        while remaining > 0 {
+            index -= 1;
+
+            let digit = u8(remaining % u64(radix));
+
+            if digit < 10 {
+                digits[index] = digit + '0';
+            } else {
+                digits[index] = digit - 10 + 'a';
+            }
+
+            remaining /= u64(radix);
+        }
     }
-    write_bytes(digits[index..20]);
+
+    write_integer(f, digits[index..64], negative);
 }
 
-func append_signed(value: i64) uses {io.Writer} {
+func write_unsigned(f: *Formatter, value: u64) uses {io.Writer} {
+    write_magnitude(f, value, false);
+}
+
+func write_signed(f: *Formatter, value: i64) uses {io.Writer} {
     if value < 0 {
-        write_bytes("-");
-        append_unsigned(u64(-(value + 1)) + 1);
+         // Avoid negation overflow for i64.MIN
+        let magnitude = u64(-(value + 1)) + 1;
+        write_magnitude(f, magnitude, true);
+    } else {
+        write_magnitude(f, u64(value), false);
+    }
+}
+
+pub func write_text(f: *Formatter, text: []const u8) uses {io.Writer} {
+    var limit = text.len;
+    if f.spec.precision case option.Option.Some(precision) {
+        limit = precision;
+    } else if f.spec.width == 0 {
+        io.Writer.write_all(text);
         return;
     }
-    append_unsigned(u64(value));
+
+    var length: usize = 0;
+    var output_characters: usize = 0;
+    while length < text.len && output_characters < limit {
+        let decoded = unicode.decode_at(text, length);
+        if decoded.valid {
+            length += decoded.width;
+        } else {
+            // Preserve each malformed byte as a single formatting unit.
+            length += 1;
+        }
+        output_characters += 1;
+    }
+
+    // Calculate padding.
+    var padding: usize = 0;
+
+    if f.spec.width > output_characters {
+        padding = f.spec.width - output_characters;
+    }
+
+    var left_padding: usize = 0;
+    var right_padding: usize = 0;
+
+    if f.spec.alignment case Alignment.Left {
+        right_padding = padding;
+    } else if f.spec.alignment case Alignment.Right {
+        left_padding = padding;
+    } else {
+        left_padding = padding / 2;
+        right_padding = padding - left_padding;
+    }
+
+    let fill = f.fill();
+    write_padding(left_padding, fill);
+    io.Writer.write_all(text[0..length]);
+    write_padding(right_padding, fill);
+}
+
+pub type Display interface {
+    pub format(self, f: *Formatter) uses {io.Writer};
 }
 
 instance Display for bool {
-    func write(self: bool) uses {io.Writer} {
+    func format(self: Self, f: *Formatter) uses {io.Writer} {
         if self {
-            write_bytes("true");
+            write_text(f, "true");
             return;
         }
-        write_bytes("false");
+        write_text(f, "false");
     }
 }
 
 instance Display for i8 {
-    func write(self: i8) uses {io.Writer} {
-        append_signed(i64(self));
+    func format(self: Self, f: *Formatter) uses {io.Writer} {
+        write_signed(f, i64(self));
     }
 }
 
 instance Display for i16 {
-    func write(self: i16) uses {io.Writer} {
-        append_signed(i64(self));
+    func format(self: Self, f: *Formatter) uses {io.Writer} {
+        write_signed(f, i64(self));
     }
 }
 
 instance Display for i32 {
-    func write(self: i32) uses {io.Writer} {
-        append_signed(i64(self));
+    func format(self: Self, f: *Formatter) uses {io.Writer} {
+        write_signed(f, i64(self));
     }
 }
 
 instance Display for i64 {
-    func write(self: i64) uses {io.Writer} {
-        append_signed(self);
+    func format(self: Self, f: *Formatter) uses {io.Writer} {
+        write_signed(f, i64(self));
     }
 }
 
 instance Display for isize {
-    func write(self: isize) uses {io.Writer} {
-        append_signed(i64(self));
+    func format(self: Self, f: *Formatter) uses {io.Writer} {
+        write_signed(f, i64(self));
     }
 }
 
 instance Display for u8 {
-    func write(self: u8) uses {io.Writer} {
-        append_unsigned(u64(self));
+    func format(self: Self, f: *Formatter) uses {io.Writer} {
+        write_unsigned(f, u64(self));
     }
 }
 
 instance Display for u16 {
-    func write(self: u16) uses {io.Writer} {
-        append_unsigned(u64(self));
+    func format(self: Self, f: *Formatter) uses {io.Writer} {
+        write_unsigned(f, u64(self));
     }
 }
 
 instance Display for u32 {
-    func write(self: u32) uses {io.Writer} {
-        append_unsigned(u64(self));
+    func format(self: Self, f: *Formatter) uses {io.Writer} {
+        write_unsigned(f, u64(self));
     }
 }
 
 instance Display for u64 {
-    func write(self: u64) uses {io.Writer} {
-        append_unsigned(self);
+    func format(self: Self, f: *Formatter) uses {io.Writer} {
+        write_unsigned(f, self);
     }
 }
 
 instance Display for usize {
-    func write(self: usize) uses {io.Writer} {
-        append_unsigned(u64(self));
+    func format(self: Self, f: *Formatter) uses {io.Writer} {
+        write_unsigned(f, u64(self));
+    }
+}
+
+instance Display for f32 {
+    func format(self: Self, f: *Formatter) uses {io.Writer} {
+        write_float(f, self);
+    }
+}
+
+instance Display for f64 {
+    func format(self: Self, f: *Formatter) uses {io.Writer} {
+        write_float(f, self);
+    }
+}
+
+instance Display for f128 {
+    func format(self: Self, f: *Formatter) uses {io.Writer} {
+        write_float(f, self);
     }
 }
 
 instance Display for []const u8 {
-    func write(self: []const u8) uses {io.Writer} {
-        write_bytes(self);
+    func format(self: Self, f: *Formatter) uses {io.Writer} {
+        write_text(f, self);
     }
 }
 
 instance Display for []u8 {
-    func write(self: []u8) uses {io.Writer} {
-        write_bytes(self);
+    func format(self: Self, f: *Formatter) uses {io.Writer} {
+        write_text(f, self);
     }
 }
 
-instance[N: usize] Display for [N]u8 {
-    func write(self: [N]u8) uses {io.Writer} {
-        write_bytes(self[..]);
+instance[T: Display, N: usize] Display for [N]T {
+    func format(self: Self, f: *Formatter) uses {io.Writer} {
+        var previous = f.spec;
+        defer () -> { f.spec = previous; }();
+        f.spec = default_format_spec;
+        write_text(f, "[");
+        var index: usize = 0;
+        while index < N {
+            if index != 0 {
+                write_text(f, ", ");
+            }
+            write(f, "{}", self[index]);
+            index += 1;
+        }
+        write_text(f, "]");
     }
 }
 
 instance Display for String {
-    func write(self: String) uses {io.Writer} {
-        write_bytes(self.as_bytes());
+    func format(self: Self, f: *Formatter) uses {io.Writer} {
+        write_text(f, self.as_bytes());
     }
+}
+
+pub type Segment struct {
+    length: usize,
+    format: FormatSpec,
 }
 
 pub type Spec[N: usize] struct {
     text: [N]u8,
-    segments: [N / 2]usize,
+    segments: [N / 2]Segment,
     trailing: usize,
     holes: usize,
 }
 
 pub const parse(N: usize, S: [N]u8): Spec[N] = {
     var text: [N]u8;
-    var segments: [N / 2]usize;
+    var segments: [N / 2]Segment;
+
     var zero: usize = 0;
     while zero < N {
         text[zero] = 0;
         zero += 1;
     }
+
     zero = 0;
     while zero < segments.len {
-        segments[zero] = 0;
+        segments[zero] = Segment{length: 0, format: default_format_spec};
         zero += 1;
     }
 
@@ -154,42 +421,188 @@ pub const parse(N: usize, S: [N]u8): Spec[N] = {
     var segment_start: usize = 0;
     var holes: usize = 0;
     var index: usize = 0;
+
     while index < N {
         if S[index] == '{' {
+            // Escaped opening brace.
             if index + 1 < N && S[index + 1] == '{' {
-                text[length] = S[index];
+                text[length] = '{';
                 length += 1;
                 index += 2;
                 continue;
             }
-            if index + 1 < N && S[index + 1] == '}' {
-                segments[holes] = length - segment_start;
-                segment_start = length;
-                holes += 1;
-                index += 2;
-                continue;
+
+            // Plain placeholder or placeholder with a format specifier.
+            if index + 1 < N {
+                if S[index + 1] == '}' {
+                    segments[holes] = Segment{length: length - segment_start,
+                        format: default_format_spec};
+
+                    segment_start = length;
+                    holes += 1;
+                    index += 2;
+                    continue;
+                }
+
+                if S[index + 1] == ':' {
+                    var format_start = index + 2;
+                    var format_end = format_start;
+
+                    while format_end < N && S[format_end] != '}' {
+                        if S[format_end] == '{' {
+                            compile_error("format: unexpected '{' in format specifier");
+                        }
+                        format_end += 1;
+                    }
+
+                    if format_end >= N {
+                        compile_error("format: unmatched '{'");
+                    }
+
+                    segments[holes] = Segment{length: length - segment_start,
+                        format: parse_format_spec(S, format_start, format_end)};
+
+                    segment_start = length;
+                    holes += 1;
+                    index = format_end + 1;
+                    continue;
+                }
             }
-            compile_error("format: expected '{}' or '{{'");
+
+            compile_error("format: expected '{}', '{:...}' or '{{'");
         }
+
         if S[index] == '}' {
+            // Escaped closing brace.
             if index + 1 < N && S[index + 1] == '}' {
-                text[length] = S[index];
+                text[length] = '}';
                 length += 1;
                 index += 2;
                 continue;
             }
+
             compile_error("format: unmatched '}' (escape it as '}}')");
         }
+
         text[length] = S[index];
         length += 1;
         index += 1;
     }
+
     return Spec[N]{
         text: text,
         segments: segments,
         trailing: length - segment_start,
         holes: holes,
     };
+};
+
+const parse_usize(N: usize, S: [N]u8, start: usize, end: usize): usize = {
+    var value: usize = 0;
+    var index = start;
+
+    while index < end {
+        let digit = usize(S[index] - '0');
+
+        if value > (limits.max(usize) - digit) / 10 {
+            compile_error("format: integer value overflow");
+        }
+
+        value = value * 10 + digit;
+        index += 1;
+    }
+
+    return value;
+};
+
+const parse_format_spec(N: usize, S: [N]u8, start: usize, end: usize): FormatSpec = {
+    var result = default_format_spec;
+    var index = start;
+
+    // A fill scalar must be followed by the alignment marker.
+    if end - start >= 2 {
+        let fill_width = unicode.scalar_width(S, start, end);
+        if fill_width != 0 && start + fill_width < end {
+            let alignment = S[start + fill_width];
+            if alignment == '<' || alignment == '>' || alignment == '^' {
+                result.fill = unicode.scalar_value(S, start, end);
+                index += fill_width;
+            }
+        }
+    }
+
+    // [align]
+    if index < end {
+        if S[index] == '<' {
+            result.alignment = Alignment.Left;
+            index += 1;
+        } else if S[index] == '>' {
+            result.alignment = Alignment.Right;
+            index += 1;
+        } else if S[index] == '^' {
+            result.alignment = Alignment.Center;
+            index += 1;
+        }
+    }
+
+    // [zero_pad]
+    if index < end && S[index] == '0' {
+        result.zero_pad = true;
+        index += 1;
+    }
+
+    // [width]
+    let width_start = index;
+    while index < end && S[index] >= '0' && S[index] <= '9' {
+        index += 1;
+    }
+    if index > width_start {
+        result.width = parse_usize(S, width_start, index);
+    }
+
+    if result.zero_pad && result.width == 0 {
+        compile_error("format: zero padding requires a width");
+    }
+
+    // [.precision]
+    if index < end && S[index] == '.' {
+        index += 1;
+
+        let precision_start = index;
+
+        while index < end && S[index] >= '0' && S[index] <= '9' {
+            index += 1;
+        }
+
+        if index == precision_start {
+            compile_error("format: expected precision after '.'");
+        }
+
+        result.precision = option.Option[usize].Some(parse_usize(S, precision_start, index));
+    }
+
+    // [type]
+    if index < end {
+        if S[index] == 'd' {
+            result.radix = 10;
+        } else if S[index] == 'x' {
+            result.radix = 16;
+        } else if S[index] == 'b' {
+            result.radix = 2;
+        } else if S[index] == 'o' {
+            result.radix = 8;
+        } else {
+            compile_error("format: invalid format type");
+        }
+
+        index += 1;
+    }
+
+    if index != end {
+        compile_error("format: invalid format specifier");
+    }
+
+    return result;
 };
 
 const checked_parse(N: usize, S: [N]u8, Count: usize): Spec[N] = {
@@ -209,24 +622,32 @@ const count_types(...T): usize = {
     return count;
 };
 
-pub func format[N: usize, T: Display](const fmt: [N]u8, args: ...T) uses {io.Writer} {
-    const spec = checked_parse(fmt, count_types(...T));
+pub func write[N: usize, T: Display](f: *Formatter, const template: [N]u8, args: ...T) uses {io.Writer} {
+    const spec = checked_parse(template, count_types(...T));
+    var previous = f.spec;
+    defer () -> { f.spec = previous; }();
+
     var slot: usize = 0;
     var position: usize = 0;
+
     ...args |arg| {
-        let length = spec.segments[slot];
-        write_bytes(spec.text[position..position + length]);
+        let length = spec.segments[slot].length;
+        io.Writer.write_all(spec.text[position..position + length]);
         position += length;
-        arg.write();
+        f.spec = spec.segments[slot].format;
+        arg.format(f);
         slot += 1;
     }
-    write_bytes(spec.text[position..position + spec.trailing]);
+
+    io.Writer.write_all(spec.text[position..position + spec.trailing]);
 }
 
 pub func print[N: usize, T: Display](const template: [N]u8, args: ...T) uses {Failure[io.IoError]} {
-    format(template, ...args) |> io.Stdout{};
+    var formatter = Formatter.new();
+    write(&formatter, template, ...args) |> io.Stdout{};
 }
 
 pub func eprint[N: usize, T: Display](const template: [N]u8, args: ...T) uses {Failure[io.IoError]} {
-    format(template, ...args) |> io.Stderr{};
+    var formatter = Formatter.new();
+    write(&formatter, template, ...args) |> io.Stderr{};
 }

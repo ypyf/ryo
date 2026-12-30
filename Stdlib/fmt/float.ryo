@@ -1,0 +1,25 @@
+import "std/ffi";
+import "std/io";
+import "std/types";
+
+extern "C" func ryo_rt_format_binary(value: *const ffi.c_void, byte_width: ffi.c_uint, precision: ffi.c_uint,
+    output: *ffi.c_char, capacity: ffi.c_size_t) ffi.c_size_t;
+
+func write_fixed_float[T](magnitude: T, precision: usize) uses {io.Writer} {
+    if !types.is_float(T) {
+        compile_error("fixed floating-point formatting requires a floating-point type");
+    }
+
+    if precision > 128 {
+        panic();
+    }
+
+    var buffer: [384]u8;
+    const byte_width = sizeof(T);
+    let value = ptr_cast[*const ffi.c_void](&magnitude);
+    let length = ryo_rt_format_binary(value, ffi.c_uint(byte_width), ffi.c_uint(precision), ptr_cast[*ffi.c_char](&buffer[0]), ffi.c_size_t(buffer.len));
+    if length == 0 || usize(length) > buffer.len {
+        panic();
+    }
+    io.Writer.write_all([]const u8(&buffer[0], usize(length)));
+}

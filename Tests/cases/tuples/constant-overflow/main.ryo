@@ -1,6 +1,7 @@
 const VALUE: (u8,) = (256,);
-test "tuple constants must fit component types" { print(VALUE); }
+test "tuple constants must fit component types" { discard(VALUE); }
 
 // RUN: test
 // EXIT: 1
 // STDERR-CONTAINS: "constant"
+func discard[T](value: T) {}

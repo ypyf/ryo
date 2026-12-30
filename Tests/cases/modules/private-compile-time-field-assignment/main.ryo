@@ -1,0 +1,15 @@
+import "model";
+
+const mutate(n: i32): model.A = {
+    var value = model.initial;
+    value.value = n;
+    return value;
+};
+
+const result = mutate(2);
+func main() {}
+
+// RUN: compile
+// EXIT: 1
+// STDERR-CONTAINS: "private field cannot be accessed"
+// PROJECT: .

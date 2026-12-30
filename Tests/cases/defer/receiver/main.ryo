@@ -2,11 +2,14 @@
 // STDOUT-EXACT: "2313"
 // RUN: run --opt-level=3
 // STDOUT-EXACT: "2313"
+
+import "std/fmt";
+
 type Item struct {
     value: i64,
 
-    func show(self: Item, x: i64) { print(self.value + x); }
-    func show_ptr(self: *Item, x: i64) { print(self.value + x); }
+    func show(self: Item, x: i64) { emit(self.value + x); }
+    func show_ptr(self: *Item, x: i64) { emit(self.value + x); }
 }
 func main() {
     item := Item{value: 10};
@@ -14,3 +17,5 @@ func main() {
     defer item.show_ptr(3);
     item.value = 20;
 }
+
+func emit(value: i64) { fmt.print("{}", value) catch _ => panic(); }

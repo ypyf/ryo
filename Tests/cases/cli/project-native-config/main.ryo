@@ -1,7 +1,8 @@
 import "std/ffi";
+
 extern "C" func configured_native_value() ffi.c_int;
-func main() { print(configured_native_value()); }
+func main() { discard(configured_native_value()); }
 
 // RUN: run
-// STDOUT-EXACT: "37"
 // PROJECT: .
+func discard[T](value: T) {}

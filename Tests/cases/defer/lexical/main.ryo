@@ -2,7 +2,10 @@
 // STDOUT-EXACT: "20102001299"
 // RUN: run --opt-level=3
 // STDOUT-EXACT: "20102001299"
-func show(value: i64) { print(value); }
+
+import "std/fmt";
+
+func show(value: i64) { fmt.print("{}", value) catch _ => panic(); }
 func result() i64 {
     value := 10;
     defer show(value);
@@ -11,7 +14,7 @@ func result() i64 {
     return value;
 }
 func main() {
-    print(result());
+    show(result());
     i := 0;
     while i < 5 {
         defer show(i);

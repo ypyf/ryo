@@ -1,0 +1,72 @@
+pub const pi: f64 = 3.14159265358979323846264338327950288;
+pub const tau: f64 = 6.28318530717958647692528676655900576;
+pub const e: f64 = 2.71828182845904523536028747135266250;
+pub const sqrt2: f64 = 1.41421356237309504880168872420969808;
+pub const ln2: f64 = 0.693147180559945309417232121458176568;
+pub const ln10: f64 = 2.30258509299404568401799145468436421;
+
+extern "C" func c_sqrt(value: f64) f64 as "sqrt";
+extern "C" func c_cbrt(value: f64) f64 as "cbrt";
+extern "C" func c_pow(base: f64, exponent: f64) f64 as "pow";
+extern "C" func c_hypot(x: f64, y: f64) f64 as "hypot";
+extern "C" func c_sin(value: f64) f64 as "sin";
+extern "C" func c_cos(value: f64) f64 as "cos";
+extern "C" func c_tan(value: f64) f64 as "tan";
+extern "C" func c_asin(value: f64) f64 as "asin";
+extern "C" func c_acos(value: f64) f64 as "acos";
+extern "C" func c_atan(value: f64) f64 as "atan";
+extern "C" func c_atan2(y: f64, x: f64) f64 as "atan2";
+extern "C" func c_exp(value: f64) f64 as "exp";
+extern "C" func c_exp2(value: f64) f64 as "exp2";
+extern "C" func c_log(value: f64) f64 as "log";
+extern "C" func c_log2(value: f64) f64 as "log2";
+extern "C" func c_log10(value: f64) f64 as "log10";
+extern "C" func c_floor(value: f64) f64 as "floor";
+extern "C" func c_ceil(value: f64) f64 as "ceil";
+extern "C" func c_trunc(value: f64) f64 as "trunc";
+extern "C" func c_round(value: f64) f64 as "round";
+extern "C" func c_fmod(x: f64, y: f64) f64 as "fmod";
+
+pub func abs(value: f64) f64 {
+    if value < 0 { return -value; }
+    return value;
+}
+
+pub func min(x: f64, y: f64) f64 {
+    if x < y { return x; }
+    return y;
+}
+
+pub func max(x: f64, y: f64) f64 {
+    if x > y { return x; }
+    return y;
+}
+
+pub func clamp(value: f64, lower: f64, upper: f64) f64 {
+    if lower > upper { panic(); }
+    if value < lower { return lower; }
+    if value > upper { return upper; }
+    return value;
+}
+
+pub func sqrt(value: f64) f64 { return c_sqrt(value); }
+pub func cbrt(value: f64) f64 { return c_cbrt(value); }
+pub func pow(base: f64, exponent: f64) f64 { return c_pow(base, exponent); }
+pub func hypot(x: f64, y: f64) f64 { return c_hypot(x, y); }
+pub func sin(value: f64) f64 { return c_sin(value); }
+pub func cos(value: f64) f64 { return c_cos(value); }
+pub func tan(value: f64) f64 { return c_tan(value); }
+pub func asin(value: f64) f64 { return c_asin(value); }
+pub func acos(value: f64) f64 { return c_acos(value); }
+pub func atan(value: f64) f64 { return c_atan(value); }
+pub func atan2(y: f64, x: f64) f64 { return c_atan2(y, x); }
+pub func exp(value: f64) f64 { return c_exp(value); }
+pub func exp2(value: f64) f64 { return c_exp2(value); }
+pub func log(value: f64) f64 { return c_log(value); }
+pub func log2(value: f64) f64 { return c_log2(value); }
+pub func log10(value: f64) f64 { return c_log10(value); }
+pub func floor(value: f64) f64 { return c_floor(value); }
+pub func ceil(value: f64) f64 { return c_ceil(value); }
+pub func trunc(value: f64) f64 { return c_trunc(value); }
+pub func round(value: f64) f64 { return c_round(value); }
+pub func rem(x: f64, y: f64) f64 { return c_fmod(x, y); }

@@ -141,7 +141,8 @@ are defined in [Equality Protocol](equality.md#operand-types-and-selection).
 Array equality is provided by `std/ops`, requiring `T: Eq[T]` for the
 element type; it does not derive instances for elements.
 
-`print` formats an array as `[v0, v1, ...]`, using the format of each element
+`fmt.write` formats an array as `[v0, v1, ...]` when the element type
+implements `fmt.Display`, using the format of each element
 and preserving element order. The empty array prints as `[]`. Formatting an
 array reads every element and therefore requires every element to be
 initialized.

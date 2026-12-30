@@ -1,0 +1,164 @@
+// UTF-8 scalar decoding and encoding shared by text-oriented modules.
+pub type Utf8Decode struct {
+    pub value: u32,
+    pub width: usize,
+    pub valid: bool,
+}
+
+func invalid_decode() Utf8Decode {
+    return Utf8Decode{value: 0, width: 0, valid: false};
+}
+
+func is_continuation_runtime(byte: u8) bool {
+    return byte >= 0x80 && byte <= 0xbf;
+}
+
+const is_continuation_const(byte: u8): bool = {
+    return byte >= 0x80 && byte <= 0xbf;
+};
+
+// Decodes one Unicode scalar at a byte offset. Invalid or incomplete input
+// returns valid=false. Callers must ensure index < bytes.len.
+pub func decode_at(bytes: []const u8, index: usize) Utf8Decode {
+    if index >= bytes.len { return invalid_decode(); }
+    let first = bytes[index];
+    if first <= 0x7f { return Utf8Decode{value: u32(first), width: 1, valid: true}; }
+    if first >= 0xc2 && first <= 0xdf {
+        if bytes.len - index < 2 { return invalid_decode(); }
+        let second = bytes[index + 1];
+        if !is_continuation_runtime(second) { return invalid_decode(); }
+        return Utf8Decode{value: (u32(first & 0x1f) << 6) | u32(second & 0x3f), width: 2, valid: true};
+    }
+    if first >= 0xe0 && first <= 0xef {
+        if bytes.len - index < 3 { return invalid_decode(); }
+        let second = bytes[index + 1];
+        let third = bytes[index + 2];
+        if !is_continuation_runtime(second) || !is_continuation_runtime(third)
+            || (first == 0xe0 && second < 0xa0) || (first == 0xed && second > 0x9f) {
+            return invalid_decode();
+        }
+        let value = (u32(first & 0x0f) << 12) | (u32(second & 0x3f) << 6) | u32(third & 0x3f);
+        return Utf8Decode{value: value, width: 3, valid: true};
+    }
+    if first >= 0xf0 && first <= 0xf4 {
+        if bytes.len - index < 4 { return invalid_decode(); }
+        let second = bytes[index + 1];
+        let third = bytes[index + 2];
+        let fourth = bytes[index + 3];
+        if !is_continuation_runtime(second) || !is_continuation_runtime(third) || !is_continuation_runtime(fourth)
+            || (first == 0xf0 && second < 0x90) || (first == 0xf4 && second > 0x8f) {
+            return invalid_decode();
+        }
+        let value = (u32(first & 0x07) << 18) | (u32(second & 0x3f) << 12)
+            | (u32(third & 0x3f) << 6) | u32(fourth & 0x3f);
+        return Utf8Decode{value: value, width: 4, valid: true};
+    }
+    return invalid_decode();
+}
+
+// Writes a Unicode scalar in UTF-8. Returns zero for surrogate or out-of-range values.
+pub func encode_scalar(value: u32, output: *[4]u8) usize {
+    if value <= 0x7f {
+        (*output)[0] = u8(value);
+        return 1;
+    }
+    if value <= 0x7ff {
+        (*output)[0] = u8(0xc0 | (value >> 6));
+        (*output)[1] = u8(0x80 | (value & 0x3f));
+        return 2;
+    }
+    if value >= 0xd800 && value <= 0xdfff { return 0; }
+    if value <= 0xffff {
+        (*output)[0] = u8(0xe0 | (value >> 12));
+        (*output)[1] = u8(0x80 | ((value >> 6) & 0x3f));
+        (*output)[2] = u8(0x80 | (value & 0x3f));
+        return 3;
+    }
+    if value <= 0x10ffff {
+        (*output)[0] = u8(0xf0 | (value >> 18));
+        (*output)[1] = u8(0x80 | ((value >> 12) & 0x3f));
+        (*output)[2] = u8(0x80 | ((value >> 6) & 0x3f));
+        (*output)[3] = u8(0x80 | (value & 0x3f));
+        return 4;
+    }
+    return 0;
+}
+
+pub const scalar_width(N: usize, S: [N]u8, index: usize, end: usize): usize = {
+    if index >= end || end > N { return 0; }
+    let first = S[index];
+    if first <= 0x7f { return 1; }
+    if first >= 0xc2 && first <= 0xdf {
+        if end - index < 2 || !is_continuation_const(S[index + 1]) { return 0; }
+        return 2;
+    }
+    if first >= 0xe0 && first <= 0xef {
+        if end - index < 3 { return 0; }
+        let second = S[index + 1];
+        if !is_continuation_const(second) || !is_continuation_const(S[index + 2])
+            || (first == 0xe0 && second < 0xa0) || (first == 0xed && second > 0x9f) {
+            return 0;
+        }
+        return 3;
+    }
+    if first >= 0xf0 && first <= 0xf4 {
+        if end - index < 4 { return 0; }
+        let second = S[index + 1];
+        if !is_continuation_const(second) || !is_continuation_const(S[index + 2])
+            || !is_continuation_const(S[index + 3]) || (first == 0xf0 && second < 0x90)
+            || (first == 0xf4 && second > 0x8f) {
+            return 0;
+        }
+        return 4;
+    }
+    return 0;
+};
+
+pub const scalar_value(N: usize, S: [N]u8, index: usize, end: usize): u32 = {
+    let width = scalar_width(S, index, end);
+    if width == 0 { return 0; }
+    let first = S[index];
+    if width == 1 { return u32(first); }
+    if width == 2 {
+        return (u32(first & 0x1f) << 6) | u32(S[index + 1] & 0x3f);
+    }
+    if width == 3 {
+        return (u32(first & 0x0f) << 12) | (u32(S[index + 1] & 0x3f) << 6)
+            | u32(S[index + 2] & 0x3f);
+    }
+    return (u32(first & 0x07) << 18) | (u32(S[index + 1] & 0x3f) << 12)
+        | (u32(S[index + 2] & 0x3f) << 6) | u32(S[index + 3] & 0x3f);
+};
+
+pub func is_ascii(bytes: []const u8) bool {
+    var index: usize = 0;
+    while index < bytes.len {
+        if bytes[index] > 0x7f { return false; }
+        index += 1;
+    }
+    return true;
+}
+
+pub func scalar_count(bytes: []const u8) usize {
+    var count: usize = 0;
+    var index: usize = 0;
+    while index < bytes.len {
+        let decoded = decode_at(bytes, index);
+        if !decoded.valid { panic(); }
+        index += decoded.width;
+        count += 1;
+    }
+    return count;
+}
+
+pub func prefix_byte_length(bytes: []const u8, scalar_limit: usize) usize {
+    var count: usize = 0;
+    var index: usize = 0;
+    while index < bytes.len && count < scalar_limit {
+        let decoded = decode_at(bytes, index);
+        if !decoded.valid { panic(); }
+        index += decoded.width;
+        count += 1;
+    }
+    return index;
+}

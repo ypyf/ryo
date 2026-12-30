@@ -4,8 +4,9 @@ type Recover struct {}
 instance Stop for Recover {
     control stop(self: Recover) { return resume(); }
 }
-test "handler results infer a handle type when its body never completes 2" { print({ Stop.stop(); panic(); } |> Recover{}); }
+test "handler results infer a handle type when its body never completes 2" { discard({ Stop.stop(); panic(); } |> Recover{}); }
 
 // RUN: test
 // EXIT: 1
 // STDERR-REGEX: "^[^\\n]*: cannot\\ infer\\ with\\ result\\ type\\ from\\ control\\ results$"
+func discard[T](value: T) {}

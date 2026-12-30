@@ -2,6 +2,9 @@
 // STDOUT-EXACT: "1238"
 // RUN: run --opt-level=3
 // STDOUT-EXACT: "1238"
+
+import "std/fmt";
+
 type Stop effect { stop(); }
 type OuterStop effect { stop(); }
 type Provider struct {}
@@ -9,20 +12,22 @@ instance Stop for Provider { control stop(self: Provider) { return 7; } }
 type Outer struct {}
 instance OuterStop for Outer { control stop(self: Outer) { return 8; } }
 func interrupt() uses {OuterStop} {
-    print(1);
+    emit(1);
     OuterStop.stop();
-    print(100);
+    emit(100);
 }
 func work() i64 uses {Stop, OuterStop} {
-    defer print(2);
+    defer emit(2);
     defer interrupt();
     Stop.stop();
     return 9;
 }
 func main() {
     let value = {
-        defer print(3);
+        defer emit(3);
         work() |> Provider{};
     } |> Outer{};
-    print(value);
+    emit(value);
 }
+
+func emit(value: i64) { fmt.print("{}", value) catch _ => panic(); }

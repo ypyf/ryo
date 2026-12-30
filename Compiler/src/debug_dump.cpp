@@ -57,7 +57,7 @@ const char *opcode_text(MirOpcode opcode)
     case MirOpcode::ErrorTraceStart:
         return "error-trace-start";
     case MirOpcode::ErrorTracePrint:
-        return "error-trace-print";
+        return "error-trace-output";
     case MirOpcode::ErrorTraceClear:
         return "error-trace-clear";
     case MirOpcode::CleanupEnter:
@@ -104,8 +104,8 @@ const char *opcode_text(MirOpcode opcode)
         return "handle-end";
     case MirOpcode::Resume:
         return "resume";
-    case MirOpcode::Print:
-        return "print";
+    case MirOpcode::DiagnosticFormat:
+        return "diagnostic-format";
     case MirOpcode::Unary:
         return "unary";
     case MirOpcode::Binary:
@@ -391,8 +391,6 @@ std::string hir_pseudo_expression(const HIRProgram &program, NodeId id)
             + (expression.right.has_value() ? child(*expression.right) : "<missing>") + ")";
     case HIRExpressionKind::Panic:
         return "panic()";
-    case HIRExpressionKind::Print:
-        return "print(" + operand() + ")";
     }
     return "<unknown>";
 }

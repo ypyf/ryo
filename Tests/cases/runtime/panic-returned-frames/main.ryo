@@ -1,4 +1,4 @@
-func returned() { print(1); }
+func returned() { discard(1); }
 func leaf() { panic(); }
 func main() { returned(); leaf(); }
 
@@ -14,3 +14,4 @@ func main() { returned(); leaf(); }
 // RUN: execute
 // EXIT: failure
 // STDERR-REGEX: "\\APanic: execution aborted\n  at main\\.ryo:2:15\n"
+func discard[T](value: T) {}

@@ -8,7 +8,8 @@ instance io.Writer for Sink {
 }
 
 func render[N: usize](const pattern: [N]u8, value: i32) uses {io.Writer} {
-    fmt.format(pattern, value);
+    var formatter = fmt.Formatter.new();
+    fmt.write(&formatter, pattern, value);
 }
 func main() {
     render("{} {}", 1) |> Sink{};
@@ -16,4 +17,4 @@ func main() {
 // RUN: build
 // EXIT: 1
 // STDERR-CONTAINS: "format: too few arguments"
-// STDERR-REGEX: "main.ryo:11:.*note: while instantiating function"
+// STDERR-REGEX: "main.ryo:12:.*note: while instantiating function"

@@ -98,10 +98,11 @@ const greeting = "hello" + " world";
 The initializer is required and must be a constant expression defined by this
 specification. `const` does not enable execution of ordinary function calls or
 reads of runtime variables during compilation. Bindings contain scalar or
-aggregate constants. An aggregate binding may retain uninitialized fields or
-elements. Copying, returning, or passing the aggregate does not read those
-components, while projecting a field or element requires that component to be
-initialized.
+aggregate constants. Array constants may retain uninitialized elements, and
+copying, returning, or passing such an array does not read those elements.
+Every field of a structure constant, every payload component of an enum
+constant, and every component of a tuple constant must itself be a compile-time
+constant. Projecting an array element requires that element to be initialized.
 
 Without a type annotation, the binding preserves the initializer's constant
 category and typed or untyped status. Declaring or referencing the binding does
@@ -174,9 +175,10 @@ const LEVELS = [3]u8{0, 128, 255};
 const RED_CHANNEL = RED.r;
 ```
 
-Every component must satisfy the supported constant-expression rules. Constant
-field selection and constant-index array or tuple projection produce typed
-constant values; invalid indexes are compile-time errors. A runtime variable
+Every component of a structure, enum, or tuple constant must satisfy the
+supported constant-expression rules. Constant field selection and
+constant-index array or tuple projection produce typed constant values;
+invalid indexes are compile-time errors. A runtime variable
 remains a runtime value even if its initializer is constant. For anonymous
 objects created by literal address-taking, expression context determines
 lifetime regardless of constant initialization; see

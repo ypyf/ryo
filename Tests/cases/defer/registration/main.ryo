@@ -2,8 +2,11 @@
 // STDOUT-EXACT: "123124"
 // RUN: run --opt-level=3
 // STDOUT-EXACT: "123124"
-func argument(x: i64) i64 { print(x); return x; }
-func combine(a: i64, b: i64) { print(a * 10 + b); }
+
+import "std/fmt";
+
+func argument(x: i64) i64 { emit(x); return x; }
+func combine(a: i64, b: i64) { emit(a * 10 + b); }
 func change(value: *i64) { *value = 99; }
 func result() i64 {
     var value: i64 = 4;
@@ -13,7 +16,9 @@ func result() i64 {
 func main() {
     {
         defer combine(argument(1), argument(2));
-        print(3);
+        emit(3);
     }
-    print(result());
+    emit(result());
 }
+
+func emit(value: i64) { fmt.print("{}", value) catch _ => panic(); }

@@ -20,7 +20,7 @@ Repository test organization and execution are documented in
   equal-priority method owner selection, and static specialization of calls
   through interface constraints.
 - Lexical-block `defer` for supported direct function, method, generic,
-  effect-operation, print, and panic calls. Operands are saved at registration;
+  effect-operation and panic calls. Operands are saved at registration;
   scope exits and continuation abandonment consume pending calls in LIFO order.
   Tests cover loop exits, nested handlers, resumption, interrupted cleanup,
   argument evaluation, and panic. Function-value calls remain subject to the
@@ -90,7 +90,6 @@ Repository test organization and execution are documented in
   chunks consumes its existing tail padding and preserves size, alignment, and
   payload offset. This avoids byte-wise expansion of aggregate copies in LLVM
   SROA. Compiler-generated error results retain their typed payload fields.
-- `print(value)` lowers through HIR, MIR, LLVM, and the stdout writer; it formats values structurally and returns `()`.
 
 - Test reports include paths relative to the compiler invocation directory,
   test declaration lines, and precise assertion call locations. Implicit
@@ -164,7 +163,7 @@ for the implemented boundary and its supported shim paths.
 ## Runtime and Output
 
 - The runtime implements `ryo_rt_alloc`, `ryo_rt_release`, `ryo_rt_abort`,
-  `ryo_rt_write`, floating-point print formatters, and the private error-trace
+  `ryo_rt_write`, floating-point formatters, and the private error-trace
   helpers. `ryo_rt_write` reports the count accepted by one platform write and
   retries only `EINTR` on Unix. The standard library handles negative results
   and repeats short writes for `write_all`; compiler-generated diagnostics and
@@ -204,7 +203,7 @@ The `f32`, `f64`, and `f128` language and runtime paths in
 floating-point values and compile-time operations use the compiler's `BigFloat`
 representation. Typed operations preserve the selected IEEE format; binary128
 arithmetic, comparison, and conversions use software runtime helpers where
-needed. `print` uses format-specific runtime helpers and does not narrow
+needed. diagnostic formatting uses format-specific runtime helpers and does not narrow
 binary128.
 
 Tests cover typed arithmetic, NaNs and infinities, subnormals, signed zero,

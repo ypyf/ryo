@@ -1,5 +1,6 @@
-test { let data = [2]i32{1, 2}; print(data[..1.5]); }
+test { let data = [2]i32{1, 2}; discard(data[..1.5]); }
 
 // RUN: test --emit=llvm-ir
 // EXIT: 1
 // STDERR-CONTAINS: "slice bound must be an integer"
+func discard[T](value: T) {}

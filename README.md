@@ -44,9 +44,14 @@ type Point struct {
 }
 
 instance fmt.Display for Point {
-    func write(self: Self) {
-        fmt.format("({}, {})", self.x, self.y);
+    func format(self: Self, f: *fmt.Formatter) uses {io.Writer} {
+        fmt.write(f, "({}, {})", self.x, self.y);
     }
+}
+
+func write_point_line(value: Point) uses {io.Writer} {
+    var formatter = fmt.Formatter.new();
+    fmt.write(&formatter, "{}\n", value);
 }
 
 func main() {
@@ -64,7 +69,7 @@ func main() {
 
     values.iterate()
         |> (v) -> iter.Yield.emit(Point{x: v.x * 2, y: v.y * 2})
-        |> (v) -> fmt.format("{}\n", v)
+        |> write_point_line
         |> file;
 }
 ```

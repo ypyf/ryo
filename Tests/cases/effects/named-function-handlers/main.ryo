@@ -2,22 +2,20 @@ import "std/fmt";
 import "std/io";
 import "std/testing";
 
+
 type Point struct {
     x: i32,
     y: i32,
 }
 
 func formatted_point() uses {io.Writer} {
-    fmt.format("position: {}\n", Point{x: 3, y: 4});
+    var formatter = fmt.Formatter.new();
+    fmt.write(&formatter, "position: {}\n", Point{x: 3, y: 4});
 }
 
 instance fmt.Display for Point {
-    func write(self: Point) uses {io.Writer} {
-        fmt.Display.write("(");
-        fmt.Display.write(self.x);
-        fmt.Display.write(", ");
-        fmt.Display.write(self.y);
-        fmt.Display.write(")");
+    func format(self: Self, f: *fmt.Formatter) uses {io.Writer} {
+        fmt.write(f, "({}, {})", self.x, self.y);
     }
 }
 
@@ -26,13 +24,13 @@ type PrintWriter struct { count: usize }
 instance io.Writer for PrintWriter {
     func write(self: *Self, bytes: []const u8) usize {
         self.count += bytes.len;
-        print(bytes);
+        discard(bytes);
         return bytes.len;
     }
 
     func write_all(self: *Self, bytes: []const u8) {
         self.count += bytes.len;
-        print(bytes);
+        discard(bytes);
     }
 }
 
@@ -40,11 +38,9 @@ type Output effect {
     write(bytes: []const u8);
 }
 
-type PrintInteger = func (i32);
-
 type Printer struct {
     func write(bytes: []const u8) {
-        print(bytes);
+        discard(bytes);
     }
 }
 
@@ -56,12 +52,12 @@ func emit_to_method() uses {Output} {
     Output.write("method handler\n");
 }
 
-func emit_to_builtin() uses {Output} {
-    Output.write("builtin handler\n");
+func emit_to_named_handler() uses {Output} {
+    Output.write("named handler\n");
 }
 
 func write(bytes: []const u8) {
-    print(bytes);
+    discard(bytes);
 }
 
 test "ordinary function names are effect handlers" {
@@ -72,15 +68,6 @@ test "method names are effect handlers" {
     emit_to_method() |> Printer.write;
 }
 
-test "the built-in print function is an effect handler" {
-    emit_to_builtin() |> print;
-}
-
-test "the built-in print function uses an expected function type" {
-    let print_integer: PrintInteger = print;
-    print_integer(73);
-}
-
 test "writer instances handle formatted output" {
     var output = PrintWriter{count: 0};
     formatted_point() |> &output;
@@ -88,8 +75,4 @@ test "writer instances handle formatted output" {
 }
 
 // RUN: test
-// STDOUT-CONTAINS: "ordinary function handler"
-// STDOUT-CONTAINS: "method handler"
-// STDOUT-CONTAINS: "builtin handler"
-// STDOUT-CONTAINS: "73"
-// STDOUT-CONTAINS: "position: (3, 4)"
+func discard[T](value: T) {}

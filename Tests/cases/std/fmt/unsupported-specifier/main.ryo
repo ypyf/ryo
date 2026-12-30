@@ -7,10 +7,11 @@ instance io.Writer for Sink {
     func write_all(self: Self, bytes: []const u8) {}
 }
 
-const invalid = "{:x}";
+const invalid = "{:q}";
 func main() {
-    fmt.format(invalid, i32(1)) |> Sink{};
+    var formatter = fmt.Formatter.new();
+    fmt.write(&formatter, invalid, i32(1)) |> Sink{};
 }
 // RUN: build
 // EXIT: 1
-// STDERR-CONTAINS: "format: expected '{}' or '{{'"
+// STDERR-CONTAINS: "format: invalid format type"

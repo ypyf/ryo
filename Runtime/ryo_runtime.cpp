@@ -434,7 +434,34 @@ std::size_t small_bucket(std::uint64_t size)
 }
 
 using u128 = ryo::runtime::RyoRuntimeU128;
-__extension__ using i128 = __int128;
+
+// MSVC's linker does not provide compiler-rt's 128-bit division helpers.
+// Divide by processing 32-bit limbs. Each intermediate is at most 64 bits,
+// so x64 targets use their native integer division instruction instead of a
+// compiler-rt 128-bit helper.
+std::uint32_t divide_u128_by_u32(u128 value, std::uint32_t divisor, u128 &quotient)
+{
+    std::uint64_t remainder = 0;
+    std::uint32_t quotient_limbs[4] { };
+    const auto high = static_cast<std::uint64_t>(value >> 64);
+    const auto low = static_cast<std::uint64_t>(value);
+    const std::uint32_t value_limbs[4] {
+        static_cast<std::uint32_t>(high >> 32),
+        static_cast<std::uint32_t>(high),
+        static_cast<std::uint32_t>(low >> 32),
+        static_cast<std::uint32_t>(low),
+    };
+    for (unsigned index = 0; index != 4; ++index) {
+        const auto intermediate = (remainder << 32) | value_limbs[index];
+        const auto quotient_limb = intermediate / divisor;
+        remainder = intermediate - quotient_limb * divisor;
+        quotient_limbs[index] = static_cast<std::uint32_t>(quotient_limb);
+    }
+    quotient = (static_cast<u128>(quotient_limbs[0]) << 96)
+        | (static_cast<u128>(quotient_limbs[1]) << 64)
+        | (static_cast<u128>(quotient_limbs[2]) << 32) | quotient_limbs[3];
+    return static_cast<std::uint32_t>(remainder);
+}
 
 constexpr unsigned f128_fraction_bits = 112;
 constexpr unsigned f128_precision = 113;
@@ -460,6 +487,20 @@ unsigned highest_bit(u128 value)
     return high != 0
         ? 127U - static_cast<unsigned>(std::countl_zero(high))
         : 63U - static_cast<unsigned>(std::countl_zero(static_cast<std::uint64_t>(value)));
+}
+
+u128 modulo_u128(u128 value, u128 divisor)
+{
+    if (value < divisor)
+        return value;
+    const auto value_bit = highest_bit(value);
+    const auto divisor_bit = highest_bit(divisor);
+    for (unsigned shift = value_bit - divisor_bit + 1; shift != 0; --shift) {
+        const auto aligned_divisor = divisor << (shift - 1);
+        if (value >= aligned_divisor)
+            value -= aligned_divisor;
+    }
+    return value;
 }
 
 u128 shift_right_jam(u128 value, unsigned count)
@@ -731,13 +772,12 @@ u128 f128_remainder(u128 numerator_bits, u128 denominator_bits)
     // The significands are integers with a common binary scale. Compute
     // (numerator.significand * 2^exponent_delta) modulo the denominator
     // significand, then restore that scale to obtain the remainder.
-    u128 remainder = 0;
-    for (unsigned bit_index = f128_precision; bit_index != 0; --bit_index) {
-        remainder = (remainder << 1) | ((numerator.significand >> (bit_index - 1)) & 1);
-        remainder %= denominator.significand;
+    u128 remainder = modulo_u128(numerator.significand, denominator.significand);
+    for (int shift = 0; shift < exponent_delta; ++shift) {
+        remainder <<= 1;
+        if (remainder >= denominator.significand)
+            remainder -= denominator.significand;
     }
-    for (int shift = 0; shift < exponent_delta; ++shift)
-        remainder = (remainder << 1) % denominator.significand;
     if (remainder == 0)
         return pack_special(FloatKind::Zero, numerator.negative, f128_precision, 15);
 
@@ -845,6 +885,7 @@ constexpr std::uint32_t decimal_base = 1000000000;
 // The unnormalized exact decimal denominator for the smallest binary128
 // subnormal is 10^16606, which needs 1846 base-10^9 words.
 constexpr unsigned decimal_capacity = 1900;
+constexpr unsigned formatted_capacity = decimal_capacity * 9 + 64;
 
 struct DecimalBig {
     std::uint32_t words[decimal_capacity] { };
@@ -854,8 +895,9 @@ struct DecimalBig {
     {
         DecimalBig result;
         while (value != 0) {
-            result.words[result.size++] = static_cast<std::uint32_t>(value % decimal_base);
-            value /= decimal_base;
+            u128 quotient;
+            result.words[result.size++] = divide_u128_by_u32(value, decimal_base, quotient);
+            value = quotient;
         }
         return result;
     }
@@ -1147,12 +1189,18 @@ u128 decimal_to_binary(const DecimalBig &coefficient, int decimal_scale, bool ne
         denominator.multiply_power_ten(static_cast<unsigned>(-decimal_scale));
     const auto decimal_exponent
         = static_cast<int>(coefficient.decimal_digits()) - 1 + decimal_scale;
-    constexpr std::int64_t log2_ten_numerator = 3321928094887362LL;
-    constexpr std::int64_t log2_ten_denominator = 1000000000000000LL;
-    const auto approximate = static_cast<i128>(decimal_exponent) * log2_ten_numerator;
-    auto exponent = approximate >= 0
-        ? static_cast<int>(approximate / log2_ten_denominator)
-        : -static_cast<int>((-approximate + log2_ten_denominator - 1) / log2_ten_denominator);
+    constexpr std::uint64_t log2_ten_numerator = 3321928094887362ULL;
+    constexpr std::uint64_t log2_ten_denominator = 1000000000000000ULL;
+    constexpr auto numerator_whole = log2_ten_numerator / log2_ten_denominator;
+    constexpr auto numerator_fraction = log2_ten_numerator % log2_ten_denominator;
+    const auto exponent_magnitude = static_cast<std::uint64_t>(
+        decimal_exponent < 0 ? -static_cast<std::int64_t>(decimal_exponent) : decimal_exponent);
+    const auto fraction_product = exponent_magnitude * numerator_fraction;
+    const auto approximate_quotient
+        = exponent_magnitude * numerator_whole + fraction_product / log2_ten_denominator;
+    const auto has_remainder = fraction_product % log2_ten_denominator != 0;
+    auto exponent = decimal_exponent >= 0 ? static_cast<int>(approximate_quotient)
+                                          : -static_cast<int>(approximate_quotient + has_remainder);
     while (compare_ratio_power_two(numerator, denominator, exponent) < 0)
         --exponent;
     while (compare_ratio_power_two(numerator, denominator, exponent + 1) >= 0)
@@ -1172,10 +1220,73 @@ u128 decimal_to_binary(const DecimalBig &coefficient, int decimal_scale, bool ne
     return pack_extended(negative, exponent, significand, precision, exponent_bits, bias);
 }
 
+std::uint64_t format_fixed_binary(
+    const FloatParts &value, unsigned precision, char *output, std::uint64_t capacity)
+{
+    char result[formatted_capacity];
+    unsigned length = 0;
+    if (value.kind == FloatKind::NaN) {
+        std::memcpy(result, "nan", 3);
+        length = 3;
+    } else if (value.kind == FloatKind::Infinity) {
+        if (value.negative)
+            result[length++] = '-';
+        std::memcpy(result + length, "inf", 3);
+        length += 3;
+    } else {
+        if (value.negative)
+            result[length++] = '-';
+
+        DecimalBig coefficient;
+        if (value.kind != FloatKind::Zero) {
+            DecimalBig numerator, denominator, remainder;
+            exact_decimal(value, numerator, denominator);
+            numerator.multiply_power_ten(precision);
+            divide_big(numerator, denominator, coefficient, remainder);
+            auto twice_remainder = remainder;
+            twice_remainder.multiply_small(2);
+            const auto half = twice_remainder.compare(denominator);
+            if (half > 0 || (half == 0 && coefficient.odd()))
+                coefficient.add_small(1);
+        }
+
+        char digits[formatted_capacity];
+        unsigned digit_count = 0;
+        coefficient.to_digits(digits, digit_count);
+        if (precision == 0) {
+            std::memcpy(result + length, digits, digit_count);
+            length += digit_count;
+        } else if (digit_count <= precision) {
+            result[length++] = '0';
+            result[length++] = '.';
+            for (unsigned zeros = digit_count; zeros < precision; ++zeros)
+                result[length++] = '0';
+            std::memcpy(result + length, digits, digit_count);
+            length += digit_count;
+        } else {
+            const auto integer_digits = digit_count - precision;
+            std::memcpy(result + length, digits, integer_digits);
+            length += integer_digits;
+            result[length++] = '.';
+            std::memcpy(result + length, digits + integer_digits, precision);
+            length += precision;
+        }
+    }
+    if (length > capacity)
+        return 0;
+    std::memcpy(output, result, length);
+    return length;
+}
+
 std::uint64_t format_binary(u128 bits, unsigned precision, unsigned exponent_bits, int bias,
-    unsigned maximum_digits, char *output, std::uint64_t capacity)
+    unsigned maximum_digits, std::uint32_t decimal_precision, char *output, std::uint64_t capacity)
 {
     const auto value = decode_binary(bits, precision, exponent_bits, bias);
+    if (decimal_precision != std::numeric_limits<std::uint32_t>::max()) {
+        if (decimal_precision > 128)
+            return 0;
+        return format_fixed_binary(value, decimal_precision, output, capacity);
+    }
     char result[128];
     unsigned length = 0;
     if (value.kind == FloatKind::NaN) {
@@ -1652,19 +1763,38 @@ extern "C" std::uint64_t ryo_rt_f128_to_integer(
     return result;
 }
 
+extern "C" std::uint64_t ryo_rt_format_binary(const void *value, std::uint32_t byte_width,
+    std::uint32_t decimal_precision, char *output, std::uint64_t capacity)
+{
+    if (value == nullptr || output == nullptr
+        || (byte_width != 4 && byte_width != 8 && byte_width != 16))
+        return 0;
+    u128 bits = 0;
+    std::memcpy(&bits, value, byte_width);
+    const auto significand_bits = byte_width == 4 ? 24U : byte_width == 8 ? 53U : f128_precision;
+    const auto exponent_bits = byte_width == 4 ? 8U : byte_width == 8 ? 11U : 15U;
+    const auto bias = byte_width == 4 ? 127 : byte_width == 8 ? 1023 : f128_bias;
+    const auto maximum_digits = byte_width == 4 ? 9U : byte_width == 8 ? 17U : 36U;
+    return format_binary(bits, significand_bits, exponent_bits, bias, maximum_digits,
+        decimal_precision, output, capacity);
+}
+
 extern "C" std::uint64_t ryo_rt_format_f32(float value, char *output, std::uint64_t capacity)
 {
-    return format_binary(std::bit_cast<std::uint32_t>(value), 24, 8, 127, 9, output, capacity);
+    return format_binary(std::bit_cast<std::uint32_t>(value), 24, 8, 127, 9,
+        std::numeric_limits<std::uint32_t>::max(), output, capacity);
 }
 
 extern "C" std::uint64_t ryo_rt_format_f64(double value, char *output, std::uint64_t capacity)
 {
-    return format_binary(std::bit_cast<std::uint64_t>(value), 53, 11, 1023, 17, output, capacity);
+    return format_binary(std::bit_cast<std::uint64_t>(value), 53, 11, 1023, 17,
+        std::numeric_limits<std::uint32_t>::max(), output, capacity);
 }
 
 extern "C" std::uint64_t ryo_rt_format_f128(u128 value, char *output, std::uint64_t capacity)
 {
-    return format_binary(value, f128_precision, 15, f128_bias, 36, output, capacity);
+    return format_binary(value, f128_precision, 15, f128_bias, 36,
+        std::numeric_limits<std::uint32_t>::max(), output, capacity);
 }
 
 extern "C" void ryo_rt_error_trace_start(const void *bytes, std::uint64_t length)

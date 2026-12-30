@@ -33,13 +33,28 @@ const P *argument_parameter(const std::vector<P> &parameters, std::size_t index)
     return !parameters.empty() && parameters.back().variadic ? &parameters.back() : nullptr;
 }
 
-bool concrete_constant(const ConstantExpression &value, bool aggregate_component = false)
+bool concrete_constant(
+    const ConstantExpression &value, const HIRTypeTable &types, bool aggregate_component = false)
 {
     if (value.kind == ConstantExpression::Kind::Invalid)
         return aggregate_component;
-    if (value.kind == ConstantExpression::Kind::Aggregate)
-        return std::ranges::all_of(value.elements,
-            [](const auto &element) { return element && concrete_constant(*element, true); });
+    if (value.kind == ConstantExpression::Kind::Aggregate) {
+        const auto type_id = value.result_type.value_or(value.aggregate_type);
+        if (type_id >= types.records.size())
+            return false;
+        const auto type = types.resolve_alias(type_id);
+        const bool require_all_components = types.records[type].kind != HIRType::Kind::Array
+            && (types.records[type].kind == HIRType::Kind::Tuple
+                || types.records[type].declaration_kind == TypeDecl::Kind::Struct
+                || types.records[type].declaration_kind == TypeDecl::Kind::Enum);
+        return std::ranges::all_of(value.elements, [&](const auto &element) {
+            return element
+                && concrete_constant(*element, types, require_all_components ? false : true);
+        });
+    }
+    if (value.kind == ConstantExpression::Kind::Contextual && value.left
+        && value.left->kind == ConstantExpression::Kind::Aggregate)
+        return concrete_constant(*value.left, types, aggregate_component);
     return evaluate(value).has_value();
 }
 
@@ -494,6 +509,11 @@ CompileConditionResult TypeChecker::select_compile_conditions(
     // It publishes failures only when selection can no longer make progress.
     CompileConditionResult result;
     result.diagnostics = diagnostics_.take();
+    // Condition expressions are evaluated against a provisional declaration
+    // view. Their diagnostics are speculative until that view has no earlier
+    // semantic errors. Keep them separate so a primary error cannot acquire
+    // diagnostics from dependent standard-library conditions.
+    std::vector<DiagnosticRecord> condition_diagnostics;
     for (const auto &[file, conditional] : conditions) {
         current_file_ = file;
         std::optional<std::size_t> selected = conditional->branches.size();
@@ -511,6 +531,13 @@ CompileConditionResult TypeChecker::select_compile_conditions(
                     report(file, "module-level if condition must be a compile-time bool constant",
                         expression.span);
             }
+            if (diagnostics_.changed_since(checkpoint)) {
+                auto probe_diagnostics = diagnostics_.take();
+                condition_diagnostics.insert(condition_diagnostics.end(),
+                    std::make_move_iterator(probe_diagnostics.begin()),
+                    std::make_move_iterator(probe_diagnostics.end()));
+                condition.reset();
+            }
             if (!condition) {
                 selected.reset();
                 break;
@@ -522,9 +549,27 @@ CompileConditionResult TypeChecker::select_compile_conditions(
         }
         result.selections.push_back(selected);
     }
-    auto diagnostics = diagnostics_.take();
-    result.diagnostics.insert(result.diagnostics.end(),
-        std::make_move_iterator(diagnostics.begin()), std::make_move_iterator(diagnostics.end()));
+    // A primary declaration or binding error explains why condition selection
+    // could not proceed. Publish condition diagnostics only when it is the
+    // first failing phase.
+    if (result.diagnostics.empty())
+        result.diagnostics.insert(result.diagnostics.end(),
+            std::make_move_iterator(condition_diagnostics.begin()),
+            std::make_move_iterator(condition_diagnostics.end()));
+    std::vector<DiagnosticRecord> unique;
+    unique.reserve(result.diagnostics.size());
+    for (auto &diagnostic : result.diagnostics) {
+        const auto duplicate = std::ranges::any_of(unique, [&](const auto &existing) {
+            return existing.span.file_index == diagnostic.span.file_index
+                && existing.span.begin_offset == diagnostic.span.begin_offset
+                && existing.span.end_offset == diagnostic.span.end_offset
+                && existing.message == diagnostic.message
+                && existing.severity == diagnostic.severity;
+        });
+        if (!duplicate)
+            unique.push_back(std::move(diagnostic));
+    }
+    result.diagnostics = std::move(unique);
     return result;
 }
 
@@ -656,7 +701,7 @@ TypeCheckResult TypeChecker::check(bool check_unsafe)
             continue;
         if (auto value = resolve_const_binding(binding)) {
             *value = TypeSubstitution(type_table_).constant(*value);
-            if (!concrete_constant(*value))
+            if (!concrete_constant(*value, type_table_))
                 report(binding.file_index, "const initializer has no valid concrete value",
                     binding.declaration->span);
             else {
@@ -5882,7 +5927,7 @@ void TypeChecker::check_statement(const Stmt &statement)
             && checked_call->second.indirect_call;
         const bool builtin = call.kind == Expr::Kind::Call && !call.children.empty()
             && call.children.front()->kind == Expr::Kind::Name
-            && (call.children.front()->value == "print" || call.children.front()->value == "panic");
+            && call.children.front()->value == "panic";
         if (call.kind != Expr::Kind::Call
             || (!function && !indirect && !builtin && !facts_.effect_calls.contains(&call)))
             report(current_file_, "defer requires an executable call", call.span);
@@ -7845,17 +7890,6 @@ private:
             solver_.equate(result, constructed(HIRType::Kind::Never), origin(expression.span));
             return;
         }
-        if (callee.kind == Expr::Kind::Name && callee.value == "print") {
-            if (actuals.size() == 1) {
-                const auto constant = checker_.expression_constant(*actual_sources.front());
-                if (constant && !constant->is_typed()
-                    && constant->category() == ConstantExpression::Category::String)
-                    solver_.coerce(actuals.front(), checker_.byte_slice_type_,
-                        origin(actual_sources.front()->span));
-            }
-            solver_.equate(result, constructed(HIRType::Kind::Tuple), origin(expression.span));
-            return;
-        }
         if (callee.kind == Expr::Kind::Selector && !callee.children.empty()) {
             if (const auto owner = checker_.explicit_instance(*callee.children.front())) {
                 methods_.emplace(&expression,
@@ -8362,11 +8396,7 @@ std::optional<HIRType> TypeChecker::check_expression(
                 if (resolve_alias(*result).kind == HIRType::Kind::Function
                     || resolve_alias(*result).kind == HIRType::Kind::CFunction)
                     facts_.resolved_expressions[&expression].function = function->declaration;
-            } else if (expression.value == "print"
-                && resolve_alias(*result).kind == HIRType::Kind::Function
-                && (current_file_ >= imported_symbols_.size()
-                    || !imported_symbols_[current_file_].contains(expression.value)))
-                facts_.resolved_expressions[&expression].intrinsic = HIRIntrinsic::Print;
+            }
         }
         if (result.has_value() && current_file_ < imported_symbols_.size()) {
             const auto found = imported_symbols_[current_file_].find(expression.value);
@@ -9706,20 +9736,6 @@ std::optional<HIRType> TypeChecker::infer_name(const std::string &name, const HI
             return check_variant_call(
                 reference, generic_arguments_of(generic_syntax), { }, expected);
         }
-    }
-    if (name == "print" && generic_syntax.empty()) {
-        HIRType argument = type_table_.records[byte_slice_type_];
-        if (expected != nullptr) {
-            const auto destination = resolve_alias(*expected);
-            if (destination.kind == HIRType::Kind::Function && destination.arguments.size() == 2
-                && is_unit_type(type_table_.records[destination.arguments.front().type_id()]))
-                argument = type_table_.records[destination.arguments[1].type_id()];
-        }
-        HIRType signature;
-        signature.kind = HIRType::Kind::Function;
-        signature.arguments.emplace_back(type_table_.intern(unit_type()));
-        signature.arguments.emplace_back(type_table_.intern(argument));
-        return signature;
     }
     report(current_file_, "unresolved name `" + name + "`");
     return std::nullopt;
@@ -11527,36 +11543,13 @@ std::optional<HIRType> TypeChecker::infer_call(const Expr &expression, const HIR
     }
 
     if (callee.kind == Expr::Kind::Name && callee_syntax.generic_arguments.empty()
-        && (callee.value == "panic" || callee.value == "print")) {
-        facts_.resolved_expressions[&callee].intrinsic
-            = callee.value == "print" ? HIRIntrinsic::Print : HIRIntrinsic::Panic;
-        if (callee.value == "panic") {
-            if (!check_argument_count(arguments, 0)) {
-                for (const auto argument : arguments)
-                    infer_expression(*argument);
-            }
-            return never_type();
-        }
-        if (!check_argument_count(arguments, 1)) {
+        && callee.value == "panic") {
+        facts_.resolved_expressions[&callee].intrinsic = HIRIntrinsic::Panic;
+        if (!check_argument_count(arguments, 0)) {
             for (const auto argument : arguments)
                 infer_expression(*argument);
-            return std::nullopt;
         }
-        const auto constant = expression_constant(*arguments.front());
-        const auto *context = constant && !constant->is_typed()
-                && constant->category() == ConstantExpression::Category::String
-            ? &type_table_.records[byte_slice_type_]
-            : nullptr;
-        const auto argument = infer_expression(*arguments.front(), context);
-        if (!argument.has_value())
-            return std::nullopt;
-        if (argument->kind == HIRType::Kind::Never)
-            return never_type();
-        if (callee.value == "print") {
-            return unit_type();
-        }
-        report(current_file_, "unknown built-in function");
-        return std::nullopt;
+        return never_type();
     }
 
     if (const auto target = conversion_target(expression)) {

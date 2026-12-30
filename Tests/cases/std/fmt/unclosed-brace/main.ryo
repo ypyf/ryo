@@ -3,4 +3,4 @@ const parsed = fmt.parse("{");
 func main() {}
 // RUN: build
 // EXIT: 1
-// STDERR-CONTAINS: "format: expected '{}' or '{{'"
+// STDERR-CONTAINS: "format: expected '{}', '{:...}' or '{{'"

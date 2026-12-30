@@ -105,13 +105,14 @@ a function value may implement a matching single-operation
 effect when its selected operation is an ordinary function operation. This
 includes closures, ordinary named functions, type-qualified methods, and
 built-in functions whose function type matches the operation. For example,
-the built-in `print` can handle the byte-writing operation required by
-`fmt.format`:
+a writer handler can handle the byte-writing operation required by
+`fmt.write`:
 
 ```ryo
 import "std/fmt";
 
-fmt.format("formatted output\n") |> print;
+var formatter = fmt.Formatter.new();
+fmt.write(&formatter, "formatted output\n") |> io.Stdout{};
 ```
 
 The handler context determines the effect identity. The function signature is

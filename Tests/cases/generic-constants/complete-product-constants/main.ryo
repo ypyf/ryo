@@ -1,0 +1,12 @@
+import "std/testing";
+
+type Point struct { x: i32, y: i32 }
+type Wrapped enum { Value(Point), Empty }
+
+const point = Point{x: 3, y: 4};
+const nested: (Point, Wrapped) = (point, Wrapped.Value(point));
+
+test "product aggregates preserve compile-time constant components" {
+    testing.expect_eq(3, point.x);
+    testing.expect_eq(4, nested[0].y);
+}

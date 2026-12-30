@@ -1,6 +1,7 @@
 import "std/limits";
 
-test { let x: u8 = 1; print(usize(&x - limits.max(usize))); }
+
+test { let x: u8 = 1; discard(usize(&x - limits.max(usize))); }
 
 // RUN: test --check-unsafe --opt-level=0
 // EXIT: failure
@@ -8,3 +9,4 @@ test { let x: u8 = 1; print(usize(&x - limits.max(usize))); }
 // RUN: test --check-unsafe --opt-level=3
 // EXIT: failure
 // STDERR-CONTAINS: "Panic: execution aborted"
+func discard[T](value: T) {}

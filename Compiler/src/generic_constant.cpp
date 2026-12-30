@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <format>
+#include <functional>
+#include <limits>
 #include <utility>
 
 namespace ryo::compiler {
@@ -728,18 +730,49 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_statement(const S
         break;
     }
     case Stmt::Kind::Assignment: {
-        const bool element_assignment = statement.expression->kind == Expr::Kind::Bracket
-            && statement.expression->children.size() == 1
-            && statement.expression->generic_arguments.size() == 1
-            && statement.expression->generic_arguments.front().expression
-            && statement.expression->children.front()->kind == Expr::Kind::Name;
-        const auto &name = element_assignment ? statement.expression->children.front()->value
-                                              : statement.expression->value;
-        if (!element_assignment && statement.expression->kind != Expr::Kind::Name) {
+        struct Component {
+            bool is_index = false;
+            std::string field;
+            std::size_t index = 0;
+        };
+        std::vector<Component> components;
+        const Expr *root = statement.expression.get();
+        std::function<bool(const Expr &)> collect_components = [&](const Expr &target) {
+            if (target.kind == Expr::Kind::Name) {
+                root = &target;
+                return true;
+            }
+            if (target.kind == Expr::Kind::Selector && target.children.size() == 1) {
+                if (!collect_components(*target.children.front()))
+                    return false;
+                components.push_back(Component { false, target.value, 0 });
+                return true;
+            }
+            if (target.kind == Expr::Kind::Bracket && target.children.size() == 1
+                && target.generic_arguments.size() == 1
+                && target.generic_arguments.front().expression) {
+                if (!collect_components(*target.children.front()))
+                    return false;
+                auto index
+                    = execute_constant_expression(*target.generic_arguments.front().expression);
+                const auto integer = index ? concrete_integer(*index) : std::nullopt;
+                const auto offset = integer ? integer->to_uint64() : std::nullopt;
+                if (!offset || *offset > std::numeric_limits<std::size_t>::max()) {
+                    report(current_file_, "aggregate index must be a non-negative constant",
+                        target.span);
+                    return false;
+                }
+                components.push_back(Component { true, { }, static_cast<std::size_t>(*offset) });
+                return true;
+            }
+            return false;
+        };
+        if (!collect_components(*statement.expression) || root->kind != Expr::Kind::Name) {
             report(
                 current_file_, "compile-time assignment requires a local variable", statement.span);
             break;
         }
+        const auto &name = root->value;
         const auto *local = local_binding(name);
         if (!local || local->read_only) {
             report(current_file_, "compile-time assignment requires a mutable local variable",
@@ -749,40 +782,153 @@ TypeChecker::ConstantBlockResult TypeChecker::execute_constant_statement(const S
         auto value = execute_constant_expression(*statement.second_expression);
         if (!value)
             break;
-        if (element_assignment) {
-            auto index = execute_constant_expression(
-                *statement.expression->generic_arguments.front().expression);
-            if (!index)
-                break;
-            const auto offset = concrete_integer(*index);
-            if (!offset || !offset->to_uint64()) {
-                report(
-                    current_file_, "array index must be a non-negative constant", statement.span);
-                break;
-            }
+        if (!components.empty()) {
             for (auto &constant_frame : std::views::reverse(constant_frames_)) {
                 const auto found = constant_frame.find(name);
                 if (found == constant_frame.end())
                     continue;
                 if (!found->second.value
                     || found->second.value->kind != ConstantExpression::Kind::Aggregate) {
-                    report(current_file_, "compile-time array assignment requires an array local",
+                    report(current_file_, "compile-time assignment requires an aggregate local",
                         statement.span);
                     break;
                 }
-                auto &array = *found->second.value;
-                const auto position = offset->to_uint64();
-                if (!position || *position >= array.elements.size()) {
-                    report(current_file_, "array index is out of bounds", statement.span);
+                std::vector<std::size_t> positions;
+                positions.reserve(components.size());
+                auto type_id = found->second.type;
+                bool valid_path = true;
+                bool access_error = false;
+                for (const auto &component : components) {
+                    const auto &type = type_table_.records[type_table_.resolve_alias(type_id)];
+                    if (component.is_index) {
+                        if (type.kind != HIRType::Kind::Array
+                            && type.kind != HIRType::Kind::Tuple) {
+                            valid_path = false;
+                            break;
+                        }
+                        const auto position = component.index;
+                        if (position >= type.arguments.size()
+                            && type.kind == HIRType::Kind::Tuple) {
+                            valid_path = false;
+                            break;
+                        }
+                        if (type.kind == HIRType::Kind::Array && type.array_length) {
+                            const auto length = concrete_integer(*type.array_length);
+                            const auto count = length ? length->to_uint64() : std::nullopt;
+                            if (!count || *count > std::numeric_limits<std::size_t>::max()
+                                || position >= static_cast<std::size_t>(*count)) {
+                                valid_path = false;
+                                break;
+                            }
+                        }
+                        positions.push_back(position);
+                        type_id = type.kind == HIRType::Kind::Array
+                            ? type.arguments.front().type_id()
+                            : type.arguments[position].type_id();
+                    } else {
+                        if (type.kind != HIRType::Kind::Named) {
+                            valid_path = false;
+                            break;
+                        }
+                        const auto field = std::find_if(
+                            type.fields.begin(), type.fields.end(), [&](const auto &candidate) {
+                                return candidate.name == component.field;
+                            });
+                        if (field == type.fields.end()) {
+                            valid_path = false;
+                            break;
+                        }
+                        if (field->is_private) {
+                            const auto *structure = find_structure(type);
+                            if (structure
+                                && module_key(type_decl_file(*structure))
+                                    != module_key(current_file_)) {
+                                report(current_file_,
+                                    "private field cannot be accessed from another module",
+                                    statement.span);
+                                access_error = true;
+                                valid_path = false;
+                                break;
+                            }
+                        }
+                        const auto field_index
+                            = static_cast<std::size_t>(field - type.fields.begin());
+                        positions.push_back(field_index);
+                        type_id = field->type;
+                    }
+                }
+                if (!valid_path) {
+                    if (!access_error)
+                        report(current_file_, "invalid compile-time aggregate assignment path",
+                            statement.span);
                     break;
                 }
-                const auto type = type_table_.records[found->second.type];
-                const auto element_type = type_table_.records[type.arguments.front().type_id()];
-                value = convert_constant_value(std::move(*value), element_type, statement.span);
+                value = convert_constant_value(
+                    std::move(*value), type_table_.records[type_id], statement.span);
                 if (!value || !charge_constant_value(*value, statement.span))
                     break;
-                array.elements[static_cast<std::size_t>(*position)]
-                    = std::make_shared<const ConstantExpression>(std::move(*value));
+                const auto compound = statement.assignment_operator != SyntaxOperator::Assign
+                    ? std::optional { resolve_scalar_operator(statement.assignment_operator) }
+                    : std::nullopt;
+                bool assignment_error = false;
+                std::function<bool(ConstantExpression &, std::size_t)> assign_component =
+                    [&](ConstantExpression &aggregate, std::size_t depth) {
+                        const auto position = positions[depth];
+                        if (position >= aggregate.elements.size())
+                            return false;
+                        if (depth + 1 == positions.size()) {
+                            auto replacement = std::move(*value);
+                            if (compound) {
+                                if (!aggregate.elements[position]
+                                    || aggregate.elements[position]->kind
+                                        == ConstantExpression::Kind::Invalid) {
+                                    report(current_file_,
+                                        "read of uninitialized compile-time variable",
+                                        statement.span);
+                                    assignment_error = true;
+                                    return false;
+                                }
+                                if (aggregate.elements[position]->category()
+                                        == ConstantExpression::Category::String
+                                    || aggregate.elements[position]->kind
+                                        == ConstantExpression::Kind::Aggregate) {
+                                    report(current_file_,
+                                        "invalid compound assignment in compile-time evaluation",
+                                        statement.span);
+                                    assignment_error = true;
+                                    return false;
+                                }
+                                if (!charge_constant_operation(*compound,
+                                        *aggregate.elements[position], replacement, statement.span))
+                                    return false;
+                                replacement = ConstantExpression::binary(
+                                    *compound, *aggregate.elements[position], replacement);
+                                replacement.integer_type
+                                    = aggregate.elements[position]->integer_type;
+                                replacement.float_type = aggregate.elements[position]->float_type;
+                            }
+                            aggregate.elements[position]
+                                = std::make_shared<const ConstantExpression>(
+                                    std::move(replacement));
+                            return true;
+                        }
+                        if (!aggregate.elements[position]
+                            || aggregate.elements[position]->kind
+                                != ConstantExpression::Kind::Aggregate)
+                            return false;
+                        auto child = *aggregate.elements[position];
+                        if (!assign_component(child, depth + 1))
+                            return false;
+                        aggregate.elements[position]
+                            = std::make_shared<const ConstantExpression>(std::move(child));
+                        return true;
+                    };
+                if (!assign_component(*found->second.value, 0)) {
+                    if (!assignment_error)
+                        report(current_file_, "invalid compile-time aggregate assignment path",
+                            statement.span);
+                    break;
+                }
                 break;
             }
             break;

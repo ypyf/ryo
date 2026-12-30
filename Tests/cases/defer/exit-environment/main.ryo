@@ -2,10 +2,13 @@
 // STDOUT-EXACT: "10123"
 // RUN: run --opt-level=3
 // STDOUT-EXACT: "10123"
+
+import "std/fmt";
+
 type Log effect { write(value: i64); }
 type Logger struct { offset: i64, }
 instance Log for Logger {
-    func write(self: Logger, value: i64) { print(self.offset + value); }
+    func write(self: Logger, value: i64) { emit(self.offset + value); }
 }
 func work() uses {Log} {
     defer Log.write(2);
@@ -16,5 +19,7 @@ func work() uses {Log} {
 }
 func main() {
     { work(); } |> Logger{offset: 0};
-    print(3);
+    emit(3);
 }
+
+func emit(value: i64) { fmt.print("{}", value) catch _ => panic(); }

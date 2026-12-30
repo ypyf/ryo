@@ -8,7 +8,8 @@ instance io.Writer for Sink {
 }
 
 func main() {
-    fmt.format("{{}}", i32(1)) |> Sink{};
+    var formatter = fmt.Formatter.new();
+    fmt.write(&formatter, "{{}}", i32(1)) |> Sink{};
 }
 // RUN: build
 // EXIT: 1

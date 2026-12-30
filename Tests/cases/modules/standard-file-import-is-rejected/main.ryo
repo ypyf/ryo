@@ -1,0 +1,7 @@
+import "std/fmt/float";
+test "standard file imports are rejected" {}
+
+// RUN: test
+// EXIT: 1
+// DIAGNOSTIC-COUNT: 1
+// STDERR-CONTAINS: "module path must name a directory"

@@ -1,1 +1,2 @@
-func __ryo_main_body() { print(42); }
+func __ryo_main_body() { discard(42); }
+func discard[T](value: T) {}

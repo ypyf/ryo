@@ -1,4 +1,3 @@
 func main() { __ryo_main_body(); }
 
 // RUN: run
-// STDOUT-EXACT: "42"

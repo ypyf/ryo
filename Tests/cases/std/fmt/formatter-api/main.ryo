@@ -1,0 +1,92 @@
+import { Failure } from "std/effects";
+import "std/fmt";
+import "std/io";
+import "std/option";
+import "std/testing";
+
+type Point(f32, f32) struct {
+    func x(self: Self) f32 { return self[0]; }
+    func y(self: Self) f32 { return self[1]; }
+}
+
+instance fmt.Display for Point {
+    func format(self: Self, f: *fmt.Formatter) uses {io.Writer} {
+        // Display implementations can inspect the active format specification.
+        if f.width() != 24 { panic(); }
+        if f.alignment() case fmt.Alignment.Right {} else { panic(); }
+        if f.fill() != ' ' { panic(); }
+        if f.radix() != 10 || f.zero_pad() { panic(); }
+        if f.precision() case option.Option.None {} else { panic(); }
+
+        var storage: [64]u8;
+        var buffer = io.FixedBuffer.new(storage[..]);
+        var inner = fmt.Formatter.new();
+        fmt.write(&inner, "({}, {})", self.x(), self.y())
+            |> &buffer
+            catch Failure[io.IoError].raise(_) => panic();
+
+        // write_text applies the active width, alignment, and fill.
+        fmt.write_text(f, buffer.written());
+    }
+}
+
+test "custom Display uses Formatter queries and shared padding" {
+    var formatter = fmt.Formatter.new();
+    var storage: [64]u8;
+    var output = io.FixedBuffer.new(storage[..]);
+    fmt.write(&formatter, "{:>24}", Point(1.5, 2.5))
+        |> &output catch Failure[io.IoError].raise(_) => testing.expect(false);
+    testing.expect_eq("    (1.500000, 2.500000)", output.written());
+}
+
+
+type SpecProbe struct {}
+
+instance fmt.Display for SpecProbe {
+    func format(self: Self, f: *fmt.Formatter) uses {io.Writer} {
+        if f.width() != 8 { panic(); }
+        if f.alignment() case fmt.Alignment.Center {} else { panic(); }
+        if f.fill() != '*' { panic(); }
+        if f.precision() case option.Option.Some(p) {
+            if p != 3 { panic(); }
+        } else { panic(); }
+        if f.radix() != 16 || f.zero_pad() { panic(); }
+        fmt.write_text(f, "probe");
+    }
+}
+
+type ZeroProbe struct {}
+
+instance fmt.Display for ZeroProbe {
+    func format(self: Self, f: *fmt.Formatter) uses {io.Writer} {
+        if f.width() != 8 || !f.zero_pad() { panic(); }
+        fmt.write_text(f, "x");
+    }
+}
+
+test "Formatter queries expose the active nondefault specification" {
+    var formatter = fmt.Formatter.new();
+    var storage: [32]u8;
+    var output = io.FixedBuffer.new(storage[..]);
+    fmt.write(&formatter, "{:*^8.3x}", SpecProbe{})
+        |> &output catch Failure[io.IoError].raise(_) => testing.expect(false);
+    testing.expect_eq("**pro***", output.written());
+
+    output = io.FixedBuffer.new(storage[..]);
+    fmt.write(&formatter, "{:08}", ZeroProbe{})
+        |> &output catch Failure[io.IoError].raise(_) => testing.expect(false);
+    testing.expect_eq("0000000x", output.written());
+}
+
+test "Formatter starts with the default specification" {
+    var formatter = fmt.Formatter.new();
+    testing.expect_eq(0, formatter.width());
+    if formatter.alignment() case fmt.Alignment.Right {} else { testing.expect(false); }
+    testing.expect_eq(u32(' '), formatter.fill());
+    if formatter.precision() case option.Option.None {} else { testing.expect(false); }
+    testing.expect_eq(10, formatter.radix());
+    testing.expect(!formatter.zero_pad());
+}
+
+// RUN: test --opt-level=0
+// RUN: test --opt-level=3

@@ -1,0 +1,7 @@
+import "std/fmt";
+const parsed = fmt.parse("{:*<>5}");
+func main() {}
+
+// RUN: build
+// EXIT: 1
+// STDERR-CONTAINS: "format: invalid"

@@ -1,4 +1,35 @@
+import "std/testing";
+
 const next(N: usize): usize = N + 1;
 func ordinary() usize { return 1; }
 const bad(N: usize): usize = { var x = [1]usize{N}; x[0] = 1; return N; };
-test { let value = bad(0); }
+
+type Pair struct { value: usize, nested: (usize, bool) }
+const mutate_pair(N: usize): Pair = {
+    var pair = Pair{value: N, nested: (N, false)};
+    pair.value = next(N);
+    pair.value += 2;
+    pair.nested[0] = next(pair.nested[0]);
+    pair.nested[0] += 2;
+    pair.nested[1] = true;
+    return pair;
+};
+
+type Choice enum { Some(usize), None }
+const mutate_enum(N: usize): Choice = {
+    var choice = Choice.Some(N);
+    choice = Choice.Some(next(N));
+    return choice;
+};
+
+test {
+    let value = bad(0);
+    let pair = mutate_pair(3);
+    testing.expect(pair.value == 6);
+    testing.expect(pair.nested[0] == 6);
+    testing.expect(pair.nested[1]);
+    switch mutate_enum(7) {
+        case Choice.Some(value): testing.expect(value == 8);
+        case Choice.None: testing.expect(false);
+    }
+}

@@ -2,13 +2,18 @@
 // STDOUT-EXACT: "2130"
 // RUN: run --opt-level=3
 // STDOUT-EXACT: "2130"
+
+import "std/fmt";
+
 func main() {
-    defer print(0);
+    defer emit(0);
     {
-        defer print(1);
+        defer emit(1);
         {
-            defer print(2);
+            defer emit(2);
         }
     }
-    print(3);
+    emit(3);
 }
+
+func emit(value: i64) { fmt.print("{}", value) catch _ => panic(); }

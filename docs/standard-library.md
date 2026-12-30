@@ -174,6 +174,40 @@ The declaration is `option.Option`; its variants are
 `option.Option.Some(value)` and `option.Option.None`. Programs may declare a
 separate type with another name, but that type is not the standard `Option`.
 
+## `std/unicode`
+
+This module contains reusable UTF-8 scalar operations for byte slices:
+
+```ryo
+pub type Utf8Decode struct {
+    pub value: u32,
+    pub width: usize,
+    pub valid: bool,
+}
+
+pub const scalar_width(N: usize, S: [N]u8, index: usize, end: usize): usize;
+pub const scalar_value(N: usize, S: [N]u8, index: usize, end: usize): u32;
+pub func decode_at(bytes: []const u8, index: usize) Utf8Decode;
+pub func is_ascii(bytes: []const u8) bool;
+pub func encode_scalar(value: u32, output: *[4]u8) usize;
+pub func scalar_count(bytes: []const u8) usize;
+pub func prefix_byte_length(bytes: []const u8, scalar_limit: usize) usize;
+```
+
+`scalar_width` and `scalar_value` are compile-time helpers for a bounded byte
+array. They return zero for malformed or incomplete input. `is_ascii` reports
+whether every byte is ASCII. `decode_at` returns
+`valid = false` for an out-of-range index, malformed sequence, or incomplete
+sequence. On success, `value` is one Unicode scalar
+value and `width` is its encoded byte length. `encode_scalar` writes a valid
+scalar to the supplied four-byte array and returns the number of bytes written.
+It returns zero for surrogate values and values above U+10FFFF. The count and
+prefix helpers require valid UTF-8 and panic on malformed bytes. They count
+Unicode scalar values, without grapheme segmentation or normalization.
+
+`std/string` uses these routines when decoding text, and `std/fmt` uses them
+for text width, precision, and fill-character encoding.
+
 ## `std/string`
 
 This module exports `String`, an owning UTF-8 byte string:
@@ -281,8 +315,9 @@ byte order and does not allocate a code-point array. `chars` remains the
 materializing API for callers that explicitly require an independent `[]u32`.
 `chars()` decodes it into a newly allocated slice of Unicode scalar values
 (`[]u32`). Its elements are code points, not grapheme clusters. It performs no
-normalization. The decoder rejects stray continuation bytes, truncated
-sequences, overlong encodings, surrogate values, and values above U+10FFFF;
+normalization. The shared decoder in [`std/unicode`](#stdunicode) rejects stray continuation
+bytes, truncated sequences, overlong encodings, surrogate values, and values
+above U+10FFFF;
 malformed storage is not constructible through the safe API. Valid input is
 converted to a slice of `u32` elements. Empty input returns an empty slice.
 The result is independent of the string; the caller releases it with
@@ -414,8 +449,9 @@ must be delivered.
 ## `std/fmt`
 
 This module provides compile-time parsed format strings and allocation-free
-formatting through `io.Writer`. For `format`, callers install `io.FixedBuffer`
-or a value with an `io.Writer` instance through `|>`. `fmt.print` selects
+formatting through `io.Writer`. `fmt.write` writes to the active writer binding.
+Callers can install `io.FixedBuffer` or a value with an `io.Writer` instance
+through `|>`. `fmt.print` selects
 standard output and `fmt.eprint` selects standard error. Formatting through a custom writer
 propagates failures from its `write_all` operation.
 `fmt.print` and `fmt.eprint` may raise `Failure[io.IoError]` for operating-system
@@ -425,11 +461,21 @@ errors:
 import { Failure } from "std/effects";
 
 pub type Display interface {
-    pub write(self) uses {io.Writer};
+    pub format(self, f: *Formatter) uses {io.Writer};
 }
 
 pub const parse(N: usize, S: [N]u8): Spec[N];
-pub func format[N: usize, T: Display](const fmt: [N]u8, args: ...T)
+pub type Formatter struct {
+    pub func new() Self;
+    pub func width(self: *const Self) usize;
+    pub func alignment(self: *const Self) Alignment;
+    pub func fill(self: *const Self) u32;
+    pub func precision(self: *const Self) option.Option[usize];
+    pub func radix(self: *const Self) u8;
+    pub func zero_pad(self: *const Self) bool;
+}
+pub func write_text(f: *Formatter, text: []const u8) uses {io.Writer};
+pub func write[N: usize, T: Display](f: *Formatter, const template: [N]u8, args: ...T)
     uses {io.Writer};
 pub func print[N: usize, T: Display](const template: [N]u8, args: ...T);
 pub func eprint[N: usize, T: Display](const template: [N]u8, args: ...T);
@@ -444,7 +490,8 @@ var storage: [64]u8;
 var out = io.FixedBuffer.new(storage[..]);
 type FormatStatus enum { Complete, Failed, }
 let status = {
-    fmt.format("name={}, age={}", "Alice", i32(20));
+    var formatter = fmt.Formatter.new();
+    fmt.write(&formatter, "name={}, age={}", "Alice"[..], i32(20));
     FormatStatus.Complete;
 } |> &out catch {
     Failure.raise(_) => FormatStatus.Failed
@@ -454,43 +501,69 @@ let status = {
 ```ryo
 import "std/fmt";
 
-fmt.print("name={}, age={}", "Alice", i32(20));
-fmt.eprint("warning: {}", "low disk space");
+fmt.print("name={}, age={}", "Alice"[..], i32(20));
+fmt.eprint("warning: {}", "low disk space"[..]);
 ```
 
 `parse` validates a compile-time byte-array format string. A literal or another
 compile-time `[N]u8` value supplies the format string; a runtime slice does
 not. The grammar accepts `{}` placeholders and the escapes `{{` and `}}`.
-Any other brace form, including a format specifier such as `{:x}`, is invalid.
+Format specifiers accept at most one alignment marker (`<`, `>`, `^`), optionally
+preceded by one Unicode fill character. In `{:<<5}` the first `<` is the fill
+and the second selects left alignment. A second alignment after a fill and
+alignment pair, as in `{:*<>5}`, is invalid.
+
+The remaining options, in order, are a zero-padding flag, width, precision,
+and an integer radix type (`b`, `o`, `d`, or `x`). Integer precision sets the
+minimum digit count and disables the zero-padding flag even when the value
+already has enough digits. The field uses the specified fill or a space.
+For example, `{:08.5}` formats `-42` as `  -00042`.
+
+Byte slices are written verbatim. Fixed arrays are formatted as
+`[v0, v1, ...]` when their element type implements `Display`, including
+`[N]u8`. The array's format specification does not pad or truncate its
+brackets or separators. Each element is formatted with the default
+specification. Text width and precision
+count Unicode scalar values, treating each malformed byte as one unit and
+preserving its value. Truncation never splits a valid UTF-8 character.
+Floating-point values use six fractional digits by default, and a precision specifier selects
+the number of fractional digits for `f32`, `f64`, and `f128` values.
 The number of placeholders is bounded only by the format string's length.
 
-`format` calls `parse` at compile time. Callers pass the format string directly,
-for example `fmt.format("name={}, age={}", "Alice", i32(20))`.
+`write` calls `parse` at compile time. Callers create a `Formatter` and pass it
+with the format string, for example `fmt.write(&formatter, "name={}, age={}",
+"Alice", i32(20))`.
 
-`format` writes the format's literal bytes and each argument's `Display`
+Custom `Display` implementations can query the active specification through
+`width`, `alignment`, `fill`, `precision`, `radix`, and `zero_pad`. The
+`write_text` helper applies the active width, alignment, fill, and text
+precision to a UTF-8 byte slice. A custom implementation can render its value
+into a temporary buffer and pass that slice to `write_text`.
+
+`write` writes the format's literal bytes and each argument's `Display`
 output, in placeholder order, through `Writer.write_all`. Arguments are
 supplied as a constrained type pack, so their types are checked at compile time
 and different formattable types may be mixed. Malformed format strings and too
 few or too many arguments are compile-time errors reported through `compile_error`.
 Calling `parse` directly also rejects malformed strings at compile time.
 Nested formatting uses the current writer binding; an inner `|>` can select
-another destination. `format` returns `()` on normal completion. A writer may
+another destination. `write` returns `()` on normal completion. A writer may
 raise another typed error such as `Failure[E]`; callers can handle it with
-`catch`, and output written before the error is not rolled back. `format` and
-the built-in `Display` instances expose `io.Writer` and do not allocate. Custom
+`catch`, and output written before the error is not rolled back. `write` and
+the built-in `Display` instances expose `io.Writer` and do not allocate.
+`Formatter` stores mutable formatting state and has no IO operations. Custom
 handlers and instances determine their own storage requirements and failure
 types.
 
 `fmt.print` formats through `io.Stdout`, and `fmt.eprint` formats through
 `io.Stderr`, so callers do not need to install a writer handler. Neither adds a
-newline. Their arguments use `Display`, unlike the language's built-in `print`,
-which uses structural debug formatting. The built-in `print` is not used by
-the standard IO or formatting library.
+newline. Their arguments use the `Display` interface. The standard IO and formatting
+library do not depend on compiler-provided output operations.
 
 `Display` instances are provided for `bool`, every built-in integer type,
-`[]const u8`, `[]u8`, `[N]u8`, and `String`. Floating-point types, aggregate
-types, alignment, base conversion, and positional placeholder syntax are not
-provided; user types may implement `Display`.
+`f32`, `f64`, `f128`, byte slices, `[N]T` when `T` implements `Display`,
+and `String`. User types may implement `Display` by calling `fmt.write`
+with the supplied `Formatter`.
 
 ## `std/vec`
 
@@ -806,7 +879,7 @@ func main() {
     let timestamp = time.WallClock.now() |> time.SystemClock{};
     let seed = u64(timestamp.as_unix_nanos());
     rng := random.SplitMix64.new(seed);
-    print(random.Random.next_u64() |> rng);
+    fmt.print(random.Random.next_u64() |> rng);
 }
 ```
 

@@ -8,8 +8,9 @@ instance Ask for Answer {
     }
 }
 func read() i64 uses {Ask} { return Ask.value() ;}
-test "resume uses the operation result type and is one shot" { print(read() |> Answer{number: 41}); }
+test "resume uses the operation result type and is one shot" { discard(read() |> Answer{number: 41}); }
 
 // RUN: test
 // EXIT: 1
 // STDERR-CONTAINS: "resume argument type mismatch: expected `i64`, got `[5]u8`"
+func discard[T](value: T) {}

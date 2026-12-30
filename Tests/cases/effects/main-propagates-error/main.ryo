@@ -1,3 +1,5 @@
+import "std/fmt";
+
 type StartupError error { failed(message: []const u8); }
 
 func fail_at_startup() {
@@ -7,7 +9,7 @@ func fail_at_startup() {
 func panic() {}
 
 func main() {
-    defer print(42);
+    defer fmt.print("42");
     fail_at_startup();
 }
 
@@ -16,10 +18,10 @@ func main() {
 // EXIT: 1
 // STDOUT-EXACT: "42"
 // STDERR-CONTAINS: "Unhandled error: StartupError.failed"
-// STDERR-REGEX: "\\AUnhandled error: StartupError\\.failed\n  at main\\.ryo:4:5\n\nStack trace:\n  at main\\.ryo:4:5\n  at main\\.ryo:11:5\n(?:  at 0x[0-9a-f]{16}(?: [^\\n]+ \\+ [0-9]+)?\\n)*\\Z"
+// STDERR-REGEX: "\\AUnhandled error: StartupError\\.failed\n  at main\\.ryo:6:5\n\nStack trace:\n  at main\\.ryo:6:5\n  at main\\.ryo:13:5\n(?:  at 0x[0-9a-f]{16}(?: [^\\n]+ \\+ [0-9]+)?\\n)*\\Z"
 // RUN: build --release
 // RUN: execute
 // EXIT: 1
 // STDOUT-EXACT: "42"
 // STDERR-CONTAINS: "Unhandled error: StartupError.failed"
-// STDERR-CONTAINS: "\n  at main.ryo:4:5\n"
+// STDERR-CONTAINS: "\n  at main.ryo:6:5\n"

@@ -442,7 +442,7 @@ func size() struct { width i32, height i32 } {
 }
 
 let dimensions = size();
-print(dimensions.width);
+fmt.print(dimensions.width);
 ```
 
 The return annotation is a type; its field names do not declare local variables.
@@ -483,7 +483,7 @@ simply a tuple result:
 func dimensions() (i32, i32) { return (800, 450); }
 
 let size = dimensions();
-print(size[0]);
+fmt.print(size[0]);
 (width, height) := dimensions();
 ```
 
@@ -639,7 +639,9 @@ Ryo name of a [C export](c-interop.md#function-pointers-and-callbacks).
 See [Visibility](modules.md#visibility) for member access and instance visibility.
 
 The selected project directory defines the Root Module and the base for all
-ordinary imports, including transitive imports. Only the Root Module's `main`
+ordinary imports, including transitive imports. The `std/` prefix selects the
+toolchain's standard library search root. All physical modules follow the same
+[directory rules](modules.md#path-resolution-requirements). Only the Root Module's `main`
 is the program entry function; imported `main` declarations are ordinary
 functions. Project selection and path resolution follow [Modules](modules.md).
 
@@ -1665,10 +1667,8 @@ closure does not perform its body or install its effects. Calling it requires
 its function type's effects at the invocation site. A function value may be
 converted to an otherwise identical function type with additional effect
 requirements. In a handler context, closures, ordinary named functions,
-type-qualified methods, and the built-in `print` can provide a matching
-single-operation function effect. The handler's operation determines the
-expected function signature. The built-in `print` uses that signature to
-select its argument type.
+type-qualified methods can provide a matching single-operation function
+effect. The handler's operation determines the expected function signature.
 
 An expression-bodied function literal returns its expression's value. A
 block-bodied function literal follows ordinary function return rules. Its

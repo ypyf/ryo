@@ -1,5 +1,6 @@
 import "std/testing";
 import "std/effects";
+
 func inner() uses {effects.Failure[()]} {
     testing.expect(false) catch {
         effects.Failure.raise(_) => (),
@@ -16,14 +17,14 @@ func ordinary() uses {effects.Failure[()]} {
 test "direct" {
     testing.expect(true);
     testing.expect(false);
-    print("unreachable");
+    discard("unreachable");
 }
 test {
     outer();
 }
 test "forward" {
     forwarded();
-    print("unreachable");
+    discard("unreachable");
 }
 test "recovered" {
     testing.expect_eq(i64(1), i64(2)) catch {
@@ -40,3 +41,4 @@ test "continues" {
 // EXIT: 1
 // RUN: test --opt-level=3
 // EXIT: 1
+func discard[T](value: T) {}

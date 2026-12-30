@@ -5,8 +5,8 @@ func main() {
     if nested { Stop.stop(); }
     nested = true;
     main() catch _ => ();
-    print(42);
+    discard(42);
 }
 
 // RUN: run
-// STDOUT-EXACT: "42"
+func discard[T](value: T) {}

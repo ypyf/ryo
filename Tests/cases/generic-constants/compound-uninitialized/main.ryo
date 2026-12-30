@@ -1,0 +1,12 @@
+const update(N: usize): [1]usize = {
+    var values: [1]usize;
+    values[0] += N;
+    return values;
+};
+
+const result = update(2);
+test {}
+
+// RUN: test
+// EXIT: 1
+// STDERR-CONTAINS: "read of uninitialized compile-time variable"

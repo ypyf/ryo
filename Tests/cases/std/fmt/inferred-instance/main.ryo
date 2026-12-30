@@ -1,16 +1,16 @@
 import "std/io";
-import { Display, print } from "std/fmt";
+import "std/fmt";
 
 type A(i32) struct {}
 
-instance Display for A {
-    func write(self: A) uses {io.Writer} {
-        Display.write(self[0]);
+instance fmt.Display for A {
+    func format(self: Self, f: *fmt.Formatter) uses {io.Writer} {
+        fmt.write(f, "{}", self[0]);
     }
 }
 
 test "delegate Display to i32" {
-    print("value={}", A(-42)) catch _ => ();
+    fmt.print("value={}", A(-42)) catch _ => ();
 }
 
 // RUN: test

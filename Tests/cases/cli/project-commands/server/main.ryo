@@ -1,2 +1,4 @@
 import "shared";
-func main() { print(shared.value()); }
+
+func main() { discard(shared.value()); }
+func discard[T](value: T) {}

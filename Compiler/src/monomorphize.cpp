@@ -270,8 +270,8 @@ std::vector<DiagnosticRecord> collect_monomorphized_mir(MirProgram &program)
                         argument = substitution.argument(argument);
                     }
                 }
-                if (instruction.print_type.has_value()) {
-                    instruction.print_type = substitution.apply(*instruction.print_type);
+                if (instruction.diagnostic_type.has_value()) {
+                    instruction.diagnostic_type = substitution.apply(*instruction.diagnostic_type);
                 }
                 for (auto &generic_argument : instruction.generic_arguments) {
                     generic_argument = substitution.argument(generic_argument);

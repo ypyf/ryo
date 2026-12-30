@@ -2,14 +2,17 @@
 // STDOUT-EXACT: "123417"
 // RUN: run --opt-level=3
 // STDOUT-EXACT: "123417"
+
+import "std/fmt";
+
 type Ask effect { value(which: i64) i64; }
 type Provider struct {}
 instance Ask for Provider {
     control value(self: Provider, which: i64) {
         if which == 1 {
-            defer print(4);
+            defer emit(4);
             let result = resume(1);
-            print(3);
+            emit(3);
             return result + 10;
         }
         return 7;
@@ -17,10 +20,12 @@ instance Ask for Provider {
 }
 func main() {
     let result = {
-        defer print(2);
+        defer emit(2);
         let first = Ask.value(1);
-        defer print(1);
+        defer emit(1);
         Ask.value(2);
     } |> Provider{};
-    print(result);
+    emit(result);
 }
+
+func emit(value: i64) { fmt.print("{}", value) catch _ => panic(); }

@@ -1,0 +1,13 @@
+import "std/testing";
+
+const update(N: usize): [1][3]usize = {
+    var values = [1][3]usize{[3]usize{1, 2, 3}};
+    values[0][2] = N;
+    return values;
+};
+
+test "nested array writes use the bounds of the selected row" {
+    const values = update(9);
+    testing.expect_eq(9, values[0][2]);
+    testing.expect_eq(1, values[0][0]);
+}

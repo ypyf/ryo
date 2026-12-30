@@ -13,7 +13,9 @@ with tempfile.TemporaryDirectory(prefix='ryo release ') as temporary:
     ryo = root / archive.name.removesuffix('.tar.gz') / 'bin' / 'ryo'
     project = root / 'project'
     project.mkdir()
-    (project / 'main.ryo').write_text('func main() { print(42); }\n')
+    (project / 'main.ryo').write_text(
+        'import "std/fmt";\nfunc main() { fmt.print("{}", 42); }\n'
+    )
     tools = root / 'empty'
     tools.mkdir()
     for cpu, arch in (('aarch64', 'arm64'), ('x86_64', 'x86_64')):

@@ -4,6 +4,7 @@ import "std/iter";
 import "std/mem";
 import "std/ops";
 import "std/vec";
+import "std/unicode";
 import { Failure } from "std/effects";
 import { Option, Option.Some, Option.None } from "std/option";
 
@@ -188,13 +189,7 @@ pub type String struct {
     }
 
     pub func is_ascii(self: Self) bool {
-        let bytes = self.as_bytes();
-        var index: usize = 0;
-        while index < bytes.len {
-            if bytes[index] > 0x7f { return false; }
-            index += 1;
-        }
-        return true;
+        return unicode.is_ascii(self.as_bytes());
     }
 
     pub func chars(self: Self) []u32 uses {mem.Alloc, Failure[StringError]} {
@@ -203,10 +198,11 @@ pub type String struct {
         var byte_index: usize = 0;
         var char_index: usize = 0;
         while byte_index < bytes.len {
-            let step = decode_utf8(bytes, byte_index) catch Failure.raise(err) => {
+            let step = unicode.decode_at(bytes, byte_index);
+            if !step.valid {
                 mem.free(buffer);
-                Failure.raise(err);
-            };
+                Failure.raise(StringError.InvalidUtf8);
+            }
             buffer[char_index] = step.value;
             byte_index += step.width;
             char_index += 1;
@@ -241,98 +237,15 @@ pub type String struct {
     }
 }
 
-type Utf8Step struct {
-    value: u32,
-    width: usize,
-}
-
-func is_continuation(byte: u8) bool {
-    return byte >= 0x80 && byte <= 0xbf;
-}
-
-func decode_utf8(bytes: []const u8, index: usize) Utf8Step uses {Failure[StringError]} {
-    let first = bytes[index];
-    if first <= 0x7f {
-        return Utf8Step{value: u32(first), width: 1};
-    }
-
-    if first >= 0xc2 && first <= 0xdf {
-        if bytes.len - index < 2 { Failure.raise(StringError.InvalidUtf8); }
-        let second = bytes[index + 1];
-        if !is_continuation(second) { Failure.raise(StringError.InvalidUtf8); }
-        let value = (u32(first & 0x1f) << 6) | u32(second & 0x3f);
-        return Utf8Step{value: value, width: 2};
-    }
-
-    if first >= 0xe0 && first <= 0xef {
-        if bytes.len - index < 3 { Failure.raise(StringError.InvalidUtf8); }
-        let second = bytes[index + 1];
-        let third = bytes[index + 2];
-        if !is_continuation(second) || !is_continuation(third)
-            || (first == 0xe0 && second < 0xa0)
-            || (first == 0xed && second > 0x9f) {
-            return Failure.raise(StringError.InvalidUtf8);
-        }
-        let value = (u32(first & 0x0f) << 12) | (u32(second & 0x3f) << 6)
-            | u32(third & 0x3f);
-        return Utf8Step{value: value, width: 3};
-    }
-
-    if first >= 0xf0 && first <= 0xf4 {
-        if bytes.len - index < 4 { Failure.raise(StringError.InvalidUtf8); }
-        let second = bytes[index + 1];
-        let third = bytes[index + 2];
-        let fourth = bytes[index + 3];
-        if !is_continuation(second) || !is_continuation(third)
-            || !is_continuation(fourth) || (first == 0xf0 && second < 0x90)
-            || (first == 0xf4 && second > 0x8f) {
-            Failure.raise(StringError.InvalidUtf8);
-        }
-        let value = (u32(first & 0x07) << 18) | (u32(second & 0x3f) << 12)
-            | (u32(third & 0x3f) << 6) | u32(fourth & 0x3f);
-        return Utf8Step{value: value, width: 4};
-    }
-    return Failure.raise(StringError.InvalidUtf8);
-}
-
-func decode_utf8_valid(bytes: []const u8, index: usize) Utf8Step {
-    let first = bytes[index];
-    if first <= 0x7f {
-        return Utf8Step{value: u32(first), width: 1};
-    }
-    if first <= 0xdf {
-        let second = bytes[index + 1];
-        return Utf8Step{
-            value: (u32(first & 0x1f) << 6) | u32(second & 0x3f),
-            width: 2,
-        };
-    }
-    if first <= 0xef {
-        let second = bytes[index + 1];
-        let third = bytes[index + 2];
-        return Utf8Step{
-            value: (u32(first & 0x0f) << 12)
-                | (u32(second & 0x3f) << 6) | u32(third & 0x3f),
-            width: 3,
-        };
-    }
-    let second = bytes[index + 1];
-    let third = bytes[index + 2];
-    let fourth = bytes[index + 3];
-    return Utf8Step{
-        value: (u32(first & 0x07) << 18)
-            | (u32(second & 0x3f) << 12)
-            | (u32(third & 0x3f) << 6) | u32(fourth & 0x3f),
-        width: 4,
-    };
-}
-
 instance iter.Iterable[u32] for String {
     func iterate(self: Self) uses {iter.Yield[u32]} {
         let bytes = self.as_bytes();
         var byte_index: usize = 0;
         while byte_index < bytes.len {
-            let step = decode_utf8_valid(bytes, byte_index);
+            let step = unicode.decode_at(bytes, byte_index);
+            // String values may contain arbitrary bytes. This iterator follows
+            // the existing contract that iteration is used for valid UTF-8.
+            if !step.valid { panic(); }
             iter.Yield.emit(step.value);
             byte_index += step.width;
         }

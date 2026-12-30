@@ -221,19 +221,19 @@ private:
 
     Value *enum_tag_address(TypeId type, Value *object);
 
-    void emit_print_bytes(Value *data, Value *length);
+    void emit_diagnostic_bytes(Value *data, Value *length);
 
-    void emit_print_text(std::string_view text);
+    void emit_diagnostic_text(std::string_view text);
 
-    void emit_print_number(Value *number, bool signed_decimal, bool hexadecimal);
+    void emit_diagnostic_number(Value *number, bool signed_decimal, bool hexadecimal);
 
-    void emit_print_bytes(Value *value, bool nested);
+    void emit_diagnostic_bytes(Value *value, bool nested);
 
-    void emit_print_value(TypeId type, Value *value, bool nested);
+    void emit_diagnostic_value(TypeId type, Value *value, bool nested);
 
-    void emit_print_child(TypeId type, Value *value, bool nested);
+    void emit_diagnostic_child(TypeId type, Value *value, bool nested);
 
-    Function *print_function(TypeId type, bool nested);
+    Function *diagnostic_function(TypeId type, bool nested);
 
     StructType *diagnostic_metadata_type();
     Constant *source_metadata(const std::string &source);
@@ -308,7 +308,7 @@ private:
 
     std::map<std::pair<FunctionId, TypeId>, Function *> function_value_entries_;
 
-    std::unordered_map<std::uint64_t, Function *> print_functions_;
+    std::unordered_map<std::uint64_t, Function *> diagnostic_functions_;
 
     std::unordered_map<Constant *, GlobalVariable *> byte_literals_;
     std::unordered_map<std::string, Constant *> source_metadata_;
@@ -319,11 +319,11 @@ private:
     std::unordered_map<Function *, AllocaInst *> source_trace_frames_;
     Value *caller_metadata_ = nullptr;
 
-    Value *print_buffer_ = nullptr;
+    Value *diagnostic_buffer_ = nullptr;
 
-    Value *print_position_ = nullptr;
+    Value *diagnostic_position_ = nullptr;
 
-    Value *print_failed_ = nullptr;
+    Value *diagnostic_failed_ = nullptr;
 
     std::unordered_map<ValueId, Value *> values_;
 

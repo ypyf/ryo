@@ -42,7 +42,7 @@ using namespace llvm;
 
 namespace {
 
-constexpr auto print_buffer_capacity = limits::llvm_print_buffer_capacity;
+constexpr auto diagnostic_buffer_capacity = limits::llvm_diagnostic_buffer_capacity;
 
 [[nodiscard]] CodeGenOptLevel codegen_opt_level(OptLevel level)
 {
@@ -2595,14 +2595,14 @@ Value *LlvmBackend::enum_tag_address(TypeId type, Value *object)
         : builder_.CreateStructGEP(layout->storage, object, layout->tag_index, "enum.tag");
 }
 
-void LlvmBackend::emit_print_bytes(Value *data, Value *length)
+void LlvmBackend::emit_diagnostic_bytes(Value *data, Value *length)
 {
     auto *start = builder_.GetInsertBlock();
-    auto *copy = BasicBlock::Create(context_, "print.copy", current_function_);
-    auto *flush = BasicBlock::Create(context_, "print.flush", current_function_);
-    auto *advance = BasicBlock::Create(context_, "print.advance", current_function_);
-    auto *done = BasicBlock::Create(context_, "print.copy.done", current_function_);
-    auto *failed = builder_.CreateLoad(builder_.getInt1Ty(), print_failed_);
+    auto *copy = BasicBlock::Create(context_, "diagnostic.copy", current_function_);
+    auto *flush = BasicBlock::Create(context_, "diagnostic.flush", current_function_);
+    auto *advance = BasicBlock::Create(context_, "diagnostic.advance", current_function_);
+    auto *done = BasicBlock::Create(context_, "diagnostic.copy.done", current_function_);
+    auto *failed = builder_.CreateLoad(builder_.getInt1Ty(), diagnostic_failed_);
     builder_.CreateCondBr(builder_.CreateAnd(builder_.CreateICmpNE(length, builder_.getInt64(0)),
                               builder_.CreateNot(failed)),
         copy, done);
@@ -2612,51 +2612,54 @@ void LlvmBackend::emit_print_bytes(Value *data, Value *length)
     auto *offset = builder_.CreatePHI(builder_.getInt64Ty(), 2);
     remaining->addIncoming(length, start);
     offset->addIncoming(builder_.getInt64(0), start);
-    auto *position = builder_.CreateLoad(builder_.getInt64Ty(), print_position_);
-    auto *available = builder_.CreateSub(builder_.getInt64(print_buffer_capacity), position);
+    auto *position = builder_.CreateLoad(builder_.getInt64Ty(), diagnostic_position_);
+    auto *available = builder_.CreateSub(builder_.getInt64(diagnostic_buffer_capacity), position);
     auto *count
         = builder_.CreateSelect(builder_.CreateICmpULT(remaining, available), remaining, available);
-    auto *destination = builder_.CreateInBoundsGEP(builder_.getInt8Ty(), print_buffer_, position);
+    auto *destination
+        = builder_.CreateInBoundsGEP(builder_.getInt8Ty(), diagnostic_buffer_, position);
     auto *source = builder_.CreateInBoundsGEP(builder_.getInt8Ty(), data, offset);
     builder_.CreateMemCpy(destination, MaybeAlign(1), source, MaybeAlign(1), count);
     auto *next_position = builder_.CreateAdd(position, count);
     auto *next_remaining = builder_.CreateSub(remaining, count);
     auto *next_offset = builder_.CreateAdd(offset, count);
-    builder_.CreateStore(next_position, print_position_);
+    builder_.CreateStore(next_position, diagnostic_position_);
     builder_.CreateCondBr(
-        builder_.CreateICmpEQ(next_position, builder_.getInt64(print_buffer_capacity)), flush,
+        builder_.CreateICmpEQ(next_position, builder_.getInt64(diagnostic_buffer_capacity)), flush,
         advance);
 
     builder_.SetInsertPoint(flush);
     auto *written = builder_.CreateCall(module_.getFunction("ryo_rt_write"),
-        { builder_.getInt64(1), print_buffer_, builder_.getInt64(print_buffer_capacity),
+        { builder_.getInt64(1), diagnostic_buffer_, builder_.getInt64(diagnostic_buffer_capacity),
             ConstantPointerNull::get(PointerType::get(context_, 0)) });
     builder_.CreateStore(
-        builder_.CreateICmpNE(written, builder_.getInt64(print_buffer_capacity)), print_failed_);
-    builder_.CreateStore(builder_.getInt64(0), print_position_);
+        builder_.CreateICmpNE(written, builder_.getInt64(diagnostic_buffer_capacity)),
+        diagnostic_failed_);
+    builder_.CreateStore(builder_.getInt64(0), diagnostic_position_);
     builder_.CreateBr(advance);
 
     builder_.SetInsertPoint(advance);
     auto *can_continue
         = builder_.CreateAnd(builder_.CreateICmpNE(next_remaining, builder_.getInt64(0)),
-            builder_.CreateNot(builder_.CreateLoad(builder_.getInt1Ty(), print_failed_)));
+            builder_.CreateNot(builder_.CreateLoad(builder_.getInt1Ty(), diagnostic_failed_)));
     builder_.CreateCondBr(can_continue, copy, done);
     remaining->addIncoming(next_remaining, advance);
     offset->addIncoming(next_offset, advance);
     builder_.SetInsertPoint(done);
 }
 
-void LlvmBackend::emit_print_text(std::string_view text)
+void LlvmBackend::emit_diagnostic_text(std::string_view text)
 {
     if (text.empty())
         return;
-    auto *global = builder_.CreateGlobalString(StringRef(text.data(), text.size()), "print.text");
+    auto *global
+        = builder_.CreateGlobalString(StringRef(text.data(), text.size()), "diagnostic.text");
     auto *bytes = builder_.CreateInBoundsGEP(
         global->getValueType(), global, { builder_.getInt32(0), builder_.getInt32(0) });
-    emit_print_bytes(bytes, builder_.getInt64(text.size()));
+    emit_diagnostic_bytes(bytes, builder_.getInt64(text.size()));
 }
 
-void LlvmBackend::emit_print_number(Value *number, bool signed_decimal, bool hexadecimal)
+void LlvmBackend::emit_diagnostic_number(Value *number, bool signed_decimal, bool hexadecimal)
 {
     auto *integer = number->getType()->isPointerTy()
         ? builder_.CreatePtrToInt(number, builder_.getInt64Ty())
@@ -2670,13 +2673,13 @@ void LlvmBackend::emit_print_number(Value *number, bool signed_decimal, bool hex
     auto *array_type = ArrayType::get(builder_.getInt8Ty(), 32);
     IRBuilder<> entry_builder(
         &current_function_->getEntryBlock(), current_function_->getEntryBlock().begin());
-    auto *buffer = entry_builder.CreateAlloca(array_type, nullptr, "print.digits");
+    auto *buffer = entry_builder.CreateAlloca(array_type, nullptr, "diagnostic.digits");
     auto *position = entry_builder.CreateAlloca(builder_.getInt64Ty());
     auto *remaining = entry_builder.CreateAlloca(builder_.getInt64Ty());
     builder_.CreateStore(builder_.getInt64(32), position);
     builder_.CreateStore(magnitude, remaining);
-    auto *loop = BasicBlock::Create(context_, "print.digit", current_function_);
-    auto *finished = BasicBlock::Create(context_, "print.digits.done", current_function_);
+    auto *loop = BasicBlock::Create(context_, "diagnostic.digit", current_function_);
+    auto *finished = BasicBlock::Create(context_, "diagnostic.digits.done", current_function_);
     builder_.CreateBr(loop);
     builder_.SetInsertPoint(loop);
     auto *value = builder_.CreateLoad(builder_.getInt64Ty(), remaining);
@@ -2697,8 +2700,8 @@ void LlvmBackend::emit_print_number(Value *number, bool signed_decimal, bool hex
     builder_.CreateCondBr(builder_.CreateICmpNE(quotient, builder_.getInt64(0)), loop, finished);
     builder_.SetInsertPoint(finished);
     if (signed_decimal) {
-        auto *minus = BasicBlock::Create(context_, "print.minus", current_function_);
-        auto *ready = BasicBlock::Create(context_, "print.number.ready", current_function_);
+        auto *minus = BasicBlock::Create(context_, "diagnostic.minus", current_function_);
+        auto *ready = BasicBlock::Create(context_, "diagnostic.number.ready", current_function_);
         builder_.CreateCondBr(negative, minus, ready);
         builder_.SetInsertPoint(minus);
         auto *offset = builder_.CreateSub(
@@ -2710,30 +2713,30 @@ void LlvmBackend::emit_print_number(Value *number, bool signed_decimal, bool hex
         builder_.SetInsertPoint(ready);
     }
     auto *begin = builder_.CreateLoad(builder_.getInt64Ty(), position);
-    emit_print_bytes(
+    emit_diagnostic_bytes(
         builder_.CreateInBoundsGEP(array_type, buffer, { builder_.getInt64(0), begin }),
         builder_.CreateSub(builder_.getInt64(32), begin));
 }
 
-void LlvmBackend::emit_print_bytes(Value *value, bool nested)
+void LlvmBackend::emit_diagnostic_bytes(Value *value, bool nested)
 {
     auto *bytes = builder_.CreateExtractValue(value, { 0 });
     auto *length = builder_.CreateExtractValue(value, { 1 });
     if (!nested) {
-        emit_print_bytes(bytes, length);
+        emit_diagnostic_bytes(bytes, length);
         return;
     }
-    emit_print_text("\"");
-    auto *index = create_alloca(builder_.getInt64Ty(), 0, "print.index");
+    emit_diagnostic_text("\"");
+    auto *index = create_alloca(builder_.getInt64Ty(), 0, "diagnostic.index");
     auto *hex_type = ArrayType::get(builder_.getInt8Ty(), 2);
     IRBuilder<> entry_builder(
         &current_function_->getEntryBlock(), current_function_->getEntryBlock().begin());
-    auto *hex_buffer = entry_builder.CreateAlloca(hex_type, nullptr, "print.bytes.hex");
+    auto *hex_buffer = entry_builder.CreateAlloca(hex_type, nullptr, "diagnostic.bytes.hex");
     builder_.CreateStore(builder_.getInt64(0), index);
-    auto *loop = BasicBlock::Create(context_, "print.bytes", current_function_);
-    auto *body = BasicBlock::Create(context_, "print.bytes.byte", current_function_);
-    auto *advance = BasicBlock::Create(context_, "print.bytes.advance", current_function_);
-    auto *done = BasicBlock::Create(context_, "print.bytes.done", current_function_);
+    auto *loop = BasicBlock::Create(context_, "diagnostic.bytes", current_function_);
+    auto *body = BasicBlock::Create(context_, "diagnostic.bytes.byte", current_function_);
+    auto *advance = BasicBlock::Create(context_, "diagnostic.bytes.advance", current_function_);
+    auto *done = BasicBlock::Create(context_, "diagnostic.bytes.done", current_function_);
     builder_.CreateBr(loop);
     builder_.SetInsertPoint(loop);
     auto *offset = builder_.CreateLoad(builder_.getInt64Ty(), index);
@@ -2741,17 +2744,18 @@ void LlvmBackend::emit_print_bytes(Value *value, bool nested)
     builder_.SetInsertPoint(body);
     auto *address = builder_.CreateInBoundsGEP(builder_.getInt8Ty(), bytes, offset);
     auto *byte = builder_.CreateLoad(builder_.getInt8Ty(), address);
-    auto *ordinary = BasicBlock::Create(context_, "print.bytes.raw", current_function_);
-    auto *printable = BasicBlock::Create(context_, "print.bytes.printable", current_function_);
-    auto *escaped = BasicBlock::Create(context_, "print.bytes.hex", current_function_);
+    auto *ordinary = BasicBlock::Create(context_, "diagnostic.bytes.raw", current_function_);
+    auto *printable = BasicBlock::Create(context_, "diagnostic.bytes.printable", current_function_);
+    auto *escaped = BasicBlock::Create(context_, "diagnostic.bytes.hex", current_function_);
     auto *dispatch = builder_.CreateSwitch(byte, ordinary, 6);
     const std::pair<unsigned, std::string_view> escapes[] = { { '"', "\\\"" }, { '\\', "\\\\" },
         { '\n', "\\n" }, { '\r', "\\r" }, { '\t', "\\t" }, { 0, "\\0" } };
     for (const auto &[character, escaped] : escapes) {
-        auto *case_block = BasicBlock::Create(context_, "print.bytes.escape", current_function_);
+        auto *case_block
+            = BasicBlock::Create(context_, "diagnostic.bytes.escape", current_function_);
         dispatch->addCase(builder_.getInt8(character), case_block);
         builder_.SetInsertPoint(case_block);
-        emit_print_text(escaped);
+        emit_diagnostic_text(escaped);
         builder_.CreateBr(advance);
     }
     builder_.SetInsertPoint(ordinary);
@@ -2759,7 +2763,7 @@ void LlvmBackend::emit_print_bytes(Value *value, bool nested)
         builder_.CreateICmpULE(byte, builder_.getInt8(126)));
     builder_.CreateCondBr(is_printable, printable, escaped);
     builder_.SetInsertPoint(printable);
-    emit_print_bytes(address, builder_.getInt64(1));
+    emit_diagnostic_bytes(address, builder_.getInt64(1));
     builder_.CreateBr(advance);
     builder_.SetInsertPoint(escaped);
     const auto hex_digit = [&](Value *digit) {
@@ -2775,8 +2779,8 @@ void LlvmBackend::emit_print_bytes(Value *value, bool nested)
         hex_type, hex_buffer, { builder_.getInt32(0), builder_.getInt32(1) });
     builder_.CreateStore(hex_digit(high), high_address);
     builder_.CreateStore(hex_digit(low), low_address);
-    emit_print_text("\\x");
-    emit_print_bytes(high_address, builder_.getInt64(2));
+    emit_diagnostic_text("\\x");
+    emit_diagnostic_bytes(high_address, builder_.getInt64(2));
     builder_.CreateBr(advance);
     builder_.SetInsertPoint(advance);
     builder_.CreateStore(
@@ -2784,19 +2788,20 @@ void LlvmBackend::emit_print_bytes(Value *value, bool nested)
         index);
     builder_.CreateBr(loop);
     builder_.SetInsertPoint(done);
-    emit_print_text("\"");
+    emit_diagnostic_text("\"");
 }
 
-void LlvmBackend::emit_print_child(TypeId type, Value *value, bool nested)
+void LlvmBackend::emit_diagnostic_child(TypeId type, Value *value, bool nested)
 {
-    builder_.CreateCall(print_function(type, nested),
-        { coerce(value, argument_type(type)), print_buffer_, print_position_, print_failed_ });
+    builder_.CreateCall(diagnostic_function(type, nested),
+        { coerce(value, argument_type(type)), diagnostic_buffer_, diagnostic_position_,
+            diagnostic_failed_ });
 }
 
-Function *LlvmBackend::print_function(TypeId type, bool nested)
+Function *LlvmBackend::diagnostic_function(TypeId type, bool nested)
 {
     const auto key = (static_cast<std::uint64_t>(type) << 1) | nested;
-    if (const auto found = print_functions_.find(key); found != print_functions_.end())
+    if (const auto found = diagnostic_functions_.find(key); found != diagnostic_functions_.end())
         return found->second;
     auto *signature = FunctionType::get(builder_.getVoidTy(),
         { argument_type(type), PointerType::getUnqual(context_), PointerType::getUnqual(context_),
@@ -2804,81 +2809,81 @@ Function *LlvmBackend::print_function(TypeId type, bool nested)
         false);
     auto *function = Function::Create(signature, GlobalValue::InternalLinkage,
         "ryo_print_" + std::to_string(type) + (nested ? "_nested" : ""), module_);
-    print_functions_.emplace(key, function);
+    diagnostic_functions_.emplace(key, function);
     IRBuilder<>::InsertPointGuard guard(builder_);
     auto *previous = current_function_;
-    auto *previous_buffer = print_buffer_;
-    auto *previous_position = print_position_;
-    auto *previous_failed = print_failed_;
+    auto *previous_buffer = diagnostic_buffer_;
+    auto *previous_position = diagnostic_position_;
+    auto *previous_failed = diagnostic_failed_;
     current_function_ = function;
     builder_.SetCurrentDebugLocation(DebugLoc());
     builder_.SetInsertPoint(BasicBlock::Create(context_, "entry", function));
     auto argument = function->arg_begin();
     auto *data = &*argument++;
-    print_buffer_ = &*argument++;
-    print_position_ = &*argument++;
-    print_failed_ = &*argument++;
-    emit_print_value(type, data, nested);
+    diagnostic_buffer_ = &*argument++;
+    diagnostic_position_ = &*argument++;
+    diagnostic_failed_ = &*argument++;
+    emit_diagnostic_value(type, data, nested);
     builder_.CreateRetVoid();
     current_function_ = previous;
-    print_buffer_ = previous_buffer;
-    print_position_ = previous_position;
-    print_failed_ = previous_failed;
+    diagnostic_buffer_ = previous_buffer;
+    diagnostic_position_ = previous_position;
+    diagnostic_failed_ = previous_failed;
     return function;
 }
 
-void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested)
+void LlvmBackend::emit_diagnostic_value(TypeId type, Value *value, bool nested)
 {
     const auto *record = mir_type(type);
     if (record == nullptr)
         return;
     const auto &expression = (*record);
     if (expression.kind == HIRType::Kind::Pointer) {
-        emit_print_text("0x");
-        emit_print_number(value, false, true);
+        emit_diagnostic_text("0x");
+        emit_diagnostic_number(value, false, true);
         return;
     }
     if (expression.kind == HIRType::Kind::Tuple) {
-        emit_print_text("(");
+        emit_diagnostic_text("(");
         for (std::size_t i = 0; i < expression.arguments.size(); ++i) {
             if (i)
-                emit_print_text(", ");
-            emit_print_child(expression.arguments[i].type_id(),
+                emit_diagnostic_text(", ");
+            emit_diagnostic_child(expression.arguments[i].type_id(),
                 builder_.CreateExtractValue(value, { physical_index(type, i) }), true);
         }
         if (expression.arguments.size() == 1)
-            emit_print_text(",");
-        emit_print_text(")");
+            emit_diagnostic_text(",");
+        emit_diagnostic_text(")");
         return;
     }
     if (expression.kind == HIRType::Kind::Array) {
-        emit_print_text("[");
+        emit_diagnostic_text("[");
         const auto count = concrete_integer(*expression.array_length)->to_uint64().value();
         if (count != 0) {
             auto *storage = storage_type(type);
-            auto *array = create_alloca(storage, 0, "print.array");
+            auto *array = create_alloca(storage, 0, "diagnostic.array");
             builder_.CreateStore(value, array);
             auto *entry = builder_.GetInsertBlock();
-            auto *loop = BasicBlock::Create(context_, "print.array.loop", current_function_);
+            auto *loop = BasicBlock::Create(context_, "diagnostic.array.loop", current_function_);
             auto *separator
-                = BasicBlock::Create(context_, "print.array.separator", current_function_);
+                = BasicBlock::Create(context_, "diagnostic.array.separator", current_function_);
             auto *element_block
-                = BasicBlock::Create(context_, "print.array.element", current_function_);
-            auto *done = BasicBlock::Create(context_, "print.array.done", current_function_);
+                = BasicBlock::Create(context_, "diagnostic.array.element", current_function_);
+            auto *done = BasicBlock::Create(context_, "diagnostic.array.done", current_function_);
             builder_.CreateBr(loop);
             builder_.SetInsertPoint(loop);
-            auto *index = builder_.CreatePHI(builder_.getInt64Ty(), 2, "print.array.index");
+            auto *index = builder_.CreatePHI(builder_.getInt64Ty(), 2, "diagnostic.array.index");
             index->addIncoming(builder_.getInt64(0), entry);
             builder_.CreateCondBr(
                 builder_.CreateICmpEQ(index, builder_.getInt64(0)), element_block, separator);
             builder_.SetInsertPoint(separator);
-            emit_print_text(", ");
+            emit_diagnostic_text(", ");
             builder_.CreateBr(element_block);
             builder_.SetInsertPoint(element_block);
             const auto element = expression.arguments.front().type_id();
             auto *item = builder_.CreateLoad(storage_type(element),
                 builder_.CreateInBoundsGEP(storage, array, { builder_.getInt64(0), index }));
-            emit_print_child(element, item, true);
+            emit_diagnostic_child(element, item, true);
             auto *next = builder_.CreateAdd(index, builder_.getInt64(1));
             auto *advance = builder_.GetInsertBlock();
             builder_.CreateCondBr(
@@ -2886,23 +2891,23 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested)
             index->addIncoming(next, advance);
             builder_.SetInsertPoint(done);
         }
-        emit_print_text("]");
+        emit_diagnostic_text("]");
         return;
     }
     if (program_.types.is_byte_slice(type)) {
-        emit_print_bytes(value, nested);
+        emit_diagnostic_bytes(value, nested);
         return;
     }
     if (expression.kind != HIRType::Kind::Named)
         return;
     if (record->underlying.has_value()) {
-        emit_print_child(*record->underlying, value, nested);
+        emit_diagnostic_child(*record->underlying, value, nested);
         return;
     }
     if (const auto *input = layout_input(type); input != nullptr && input->scalar_floating) {
         const auto bits = input->scalar_bits.value_or(0);
         auto *scratch_type = ArrayType::get(builder_.getInt8Ty(), 128);
-        auto *scratch = create_alloca(scratch_type, 0, "print.float.buffer");
+        auto *scratch = create_alloca(scratch_type, 0, "diagnostic.float.buffer");
         auto *destination = builder_.CreateInBoundsGEP(
             scratch_type, scratch, { builder_.getInt32(0), builder_.getInt32(0) });
         auto *length_type = builder_.getInt64Ty();
@@ -2922,30 +2927,30 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested)
                     length_type, { format_type, destination->getType(), length_type }, false));
             length = builder_.CreateCall(formatter, { value, destination, builder_.getInt64(128) });
         }
-        emit_print_bytes(destination, length);
+        emit_diagnostic_bytes(destination, length);
         return;
     }
     if (const auto *input = layout_input(type); input != nullptr
         && (input->scalar_bits.has_value() || input->pointer_sized) && !input->scalar_boolean) {
-        emit_print_number(value, input->scalar_signed.value_or(false), false);
+        emit_diagnostic_number(value, input->scalar_signed.value_or(false), false);
         return;
     }
     if (const auto *input = layout_input(type); input != nullptr && input->scalar_boolean) {
-        auto *yes = BasicBlock::Create(context_, "print.true", current_function_);
-        auto *no = BasicBlock::Create(context_, "print.false", current_function_);
-        auto *done = BasicBlock::Create(context_, "print.bool.done", current_function_);
+        auto *yes = BasicBlock::Create(context_, "diagnostic.true", current_function_);
+        auto *no = BasicBlock::Create(context_, "diagnostic.false", current_function_);
+        auto *done = BasicBlock::Create(context_, "diagnostic.bool.done", current_function_);
         builder_.CreateCondBr(value, yes, no);
         builder_.SetInsertPoint(yes);
-        emit_print_text("true");
+        emit_diagnostic_text("true");
         builder_.CreateBr(done);
         builder_.SetInsertPoint(no);
-        emit_print_text("false");
+        emit_diagnostic_text("false");
         builder_.CreateBr(done);
         builder_.SetInsertPoint(done);
         return;
     }
     if (record->is_record()) {
-        emit_print_text(expression.name + (record->is_newtype() ? "(" : "{"));
+        emit_diagnostic_text(expression.name + (record->is_newtype() ? "(" : "{"));
         auto *object = value;
         const bool aggregate_value = !object->getType()->isPointerTy();
         if (!aggregate_value) {
@@ -2955,9 +2960,9 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested)
             const auto &field = record->fields[index];
             const auto physical = field_index(type, field.declaration).value_or(index);
             if (index != 0)
-                emit_print_text(", ");
+                emit_diagnostic_text(", ");
             if (!record->is_newtype())
-                emit_print_text(field.name + ": ");
+                emit_diagnostic_text(field.name + ": ");
             auto *field_value = aggregate_value
                 ? builder_.CreateExtractValue(value, { physical })
                 : builder_.CreateLoad(slot_value_type(MirSlot { .type = field.type }),
@@ -2972,21 +2977,21 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested)
                     cast<LoadInst>(field_value)
                         ->setAlignment(Align(std::max<std::uint64_t>(1, alignment)));
             }
-            emit_print_child(field.type, coerce(field_value, argument_type(field.type)), true);
+            emit_diagnostic_child(field.type, coerce(field_value, argument_type(field.type)), true);
         }
-        emit_print_text(record->is_newtype() ? ")" : "}");
+        emit_diagnostic_text(record->is_newtype() ? ")" : "}");
         return;
     }
     if (record->declaration_kind == TypeDecl::Kind::Enum) {
         auto *object = enum_address(type, value);
         auto *tag = enum_tag(type, value);
-        auto *done = BasicBlock::Create(context_, "print.enum.done", current_function_);
+        auto *done = BasicBlock::Create(context_, "diagnostic.enum.done", current_function_);
         auto *dispatch
             = builder_.CreateSwitch(tag, done, static_cast<unsigned>(record->variants.size()));
         for (unsigned index = 0; index < record->variants.size(); ++index) {
             const auto &variant = record->variants[index];
             auto *case_block
-                = BasicBlock::Create(context_, "print.enum.variant", current_function_);
+                = BasicBlock::Create(context_, "diagnostic.enum.variant", current_function_);
             const auto value = enum_variant_value(type, variant.declaration)
                                    .value_or(BigInt(static_cast<std::int64_t>(index)));
             const auto *layout = enum_layout(type);
@@ -2995,24 +3000,24 @@ void LlvmBackend::emit_print_value(TypeId type, Value *value, bool nested)
                 ConstantInt::get(context_, APInt(bits, ArrayRef<std::uint64_t>(value.words(bits)))),
                 case_block);
             builder_.SetInsertPoint(case_block);
-            emit_print_text(expression.name + "." + variant.name);
+            emit_diagnostic_text(expression.name + "." + variant.name);
             if (variant.payload.has_value()) {
-                emit_print_text("(");
+                emit_diagnostic_text("(");
                 auto *address = enum_payload_address(type, object, variant.declaration);
                 auto *payload = is_zero_sized(*variant.payload)
                     ? Constant::getNullValue(argument_type(*variant.payload))
                     : coerce(builder_.CreateLoad(storage_type(*variant.payload), address),
                           argument_type(*variant.payload));
-                emit_print_child(*variant.payload, payload, true);
-                emit_print_text(")");
+                emit_diagnostic_child(*variant.payload, payload, true);
+                emit_diagnostic_text(")");
             }
             builder_.CreateBr(done);
         }
         builder_.SetInsertPoint(done);
         return;
     }
-    result_.diagnostics.emplace_back(
-        DiagnosticPhase::Backend, "print has no formatter for type `" + expression.name + "`");
+    result_.diagnostics.emplace_back(DiagnosticPhase::Backend,
+        "diagnostic formatting has no formatter for type `" + expression.name + "`");
 }
 
 StructType *LlvmBackend::diagnostic_metadata_type()
@@ -3162,24 +3167,25 @@ void LlvmBackend::emit_panic()
 
 void LlvmBackend::begin_diagnostic_output()
 {
-    print_buffer_
-        = builder_.CreateAlloca(ArrayType::get(builder_.getInt8Ty(), print_buffer_capacity));
-    print_position_ = create_alloca(builder_.getInt64Ty(), 0, "print.index");
-    print_failed_ = builder_.CreateAlloca(builder_.getInt1Ty());
-    builder_.CreateStore(builder_.getInt64(0), print_position_);
-    builder_.CreateStore(builder_.getFalse(), print_failed_);
+    diagnostic_buffer_
+        = builder_.CreateAlloca(ArrayType::get(builder_.getInt8Ty(), diagnostic_buffer_capacity));
+    diagnostic_position_ = create_alloca(builder_.getInt64Ty(), 0, "diagnostic.index");
+    diagnostic_failed_ = builder_.CreateAlloca(builder_.getInt1Ty());
+    builder_.CreateStore(builder_.getInt64(0), diagnostic_position_);
+    builder_.CreateStore(builder_.getFalse(), diagnostic_failed_);
 }
 
 void LlvmBackend::finish_diagnostic_output()
 {
     auto *flush = BasicBlock::Create(context_, "diagnostic.flush", current_function_);
     auto *done = BasicBlock::Create(context_, "diagnostic.done", current_function_);
-    auto *length = builder_.CreateLoad(builder_.getInt64Ty(), print_position_);
+    auto *length = builder_.CreateLoad(builder_.getInt64Ty(), diagnostic_position_);
     builder_.CreateCondBr(
-        builder_.CreateNot(builder_.CreateLoad(builder_.getInt1Ty(), print_failed_)), flush, done);
+        builder_.CreateNot(builder_.CreateLoad(builder_.getInt1Ty(), diagnostic_failed_)), flush,
+        done);
     builder_.SetInsertPoint(flush);
     builder_.CreateCall(module_.getFunction("ryo_rt_write"),
-        { builder_.getInt64(1), print_buffer_, length,
+        { builder_.getInt64(1), diagnostic_buffer_, length,
             ConstantPointerNull::get(PointerType::get(context_, 0)) });
     builder_.CreateBr(done);
     builder_.SetInsertPoint(done);
@@ -4385,9 +4391,9 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             result = builder_.CreateLoad(resume_type, resume_result);
         }
         break;
-    case MirOpcode::Print:
-        if (instruction.print_type.has_value()) {
-            const auto source_type = *instruction.print_type;
+    case MirOpcode::DiagnosticFormat:
+        if (instruction.diagnostic_type.has_value()) {
+            const auto source_type = *instruction.diagnostic_type;
             Value *source = nullptr;
             if (!instruction.slots.empty())
                 source = slot_value(instruction.slots.front(), source_type);
@@ -4396,24 +4402,27 @@ void LlvmBackend::lower_instruction(const MirInstruction &instruction)
             if (source != nullptr) {
                 auto *saved_stack = builder_.CreateStackSave();
                 auto *buffer = builder_.CreateAlloca(
-                    ArrayType::get(builder_.getInt8Ty(), print_buffer_capacity), nullptr,
-                    "print.buffer");
+                    ArrayType::get(builder_.getInt8Ty(), diagnostic_buffer_capacity), nullptr,
+                    "diagnostic.buffer");
                 auto *position
-                    = builder_.CreateAlloca(builder_.getInt64Ty(), nullptr, "print.position");
-                auto *failed = builder_.CreateAlloca(builder_.getInt1Ty(), nullptr, "print.failed");
+                    = builder_.CreateAlloca(builder_.getInt64Ty(), nullptr, "diagnostic.position");
+                auto *failed
+                    = builder_.CreateAlloca(builder_.getInt1Ty(), nullptr, "diagnostic.failed");
                 builder_.CreateStore(builder_.getInt64(0), position);
                 builder_.CreateStore(builder_.getFalse(), failed);
-                auto *formatter = print_function(source_type, false);
+                auto *formatter = diagnostic_function(source_type, false);
                 builder_.CreateCall(formatter, { source, buffer, position, failed });
                 auto *remaining = builder_.CreateLoad(builder_.getInt64Ty(), position);
-                auto *flush = BasicBlock::Create(context_, "print.final.flush", current_function_);
-                auto *done = BasicBlock::Create(context_, "print.final.done", current_function_);
+                auto *flush
+                    = BasicBlock::Create(context_, "diagnostic.final.flush", current_function_);
+                auto *done
+                    = BasicBlock::Create(context_, "diagnostic.final.done", current_function_);
                 builder_.CreateCondBr(
                     builder_.CreateAnd(builder_.CreateICmpNE(remaining, builder_.getInt64(0)),
                         builder_.CreateNot(builder_.CreateLoad(builder_.getInt1Ty(), failed))),
                     flush, done);
                 builder_.SetInsertPoint(flush);
-                if (instruction.print_stderr) {
+                if (instruction.diagnostic_stderr) {
                     auto *handle_type = IntegerType::get(
                         context_, module_.getDataLayout().getPointerSizeInBits());
                     builder_.CreateCall(module_.getFunction("ryo_rt_write"),
