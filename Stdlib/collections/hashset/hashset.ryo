@@ -1,6 +1,8 @@
 import "std/hash";
 import "std/collections/hashmap";
 import "std/mem";
+import "std/fmt";
+import "std/io";
 import { Failure } from "std/effects";
 import { Option.Some, Option.None } from "std/option";
 
@@ -31,4 +33,17 @@ pub type HashSet[K: hash.Hash] struct {
 
     pub func clear(self: *Self) { self.entries.clear(); }
     pub func drop(self: *Self) uses {mem.Alloc} { self.entries.drop(); }
+}
+
+instance[K: hash.Hash + fmt.Display] fmt.Display for HashSet[K] {
+    func format(self: Self, f: *fmt.Formatter) uses {io.Writer} {
+        fmt.write(f, "{{");
+        var emitted: usize = 0;
+        self.entries.keys() |> (key) -> {
+            if emitted != 0 { fmt.write(f, ", "); }
+            fmt.write(f, "{}", key);
+            emitted += 1;
+        };
+        fmt.write(f, "}}");
+    }
 }

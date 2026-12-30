@@ -700,6 +700,7 @@ pub type HashMap[K: hash.Hash, V] struct {
     pub func remove(self: *Self, key: K) option.Option[V];
     pub func clear(self: *Self);
     pub func drop(self: *Self) uses {mem.Alloc};
+    pub func keys(self: Self) uses {iter.Yield[K]};
 }
 
 instance[K: hash.Hash, V] iter.Iterable[Entry[K, V]] for HashMap[K, V] {
@@ -727,6 +728,12 @@ responsible for any resources owned by keys or values.
 `HashMap[K, V]` implements `iter.Iterable[Entry[K, V]]`. Traversal emits
 each live entry once. Entry order follows the map's current storage layout and
 is not part of the map contract.
+
+`keys()` emits each live key in the map's current storage order.
+
+When `K` and `V` implement `fmt.Display`, `HashMap[K, V]` implements
+`fmt.Display` and formats entries as `{key: value, ...}` using the same order as
+`keys()`.
 
 ## `std/random`
 
@@ -1152,6 +1159,9 @@ pub type HashSet[K: hash.Hash] struct {
 
 Keys must implement `hash.Hash`. `insert` and `remove` report whether the set
 changed, and allocation failures use `Failure[mem.AllocationError]`.
+
+When `K` implements `fmt.Display`, `HashSet[K]` implements `fmt.Display` and
+formats keys as `{key, ...}` using the same order as `HashMap.keys()`.
 
 ## `std/algo`
 

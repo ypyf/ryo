@@ -3,6 +3,8 @@ import "std/hash";
 import "std/iter";
 import "std/mem";
 import "std/limits";
+import "std/fmt";
+import "std/io";
 import { Option, Option.Some, Option.None } from "std/option";
 
 pub type Entry[K, V] struct {
@@ -11,22 +13,20 @@ pub type Entry[K, V] struct {
 }
 
 // Open-addressed hash map using linear probing.
-// State: 0 = empty, 1 = deleted (tombstone), 2..129 = occupied hash fingerprint.
+// Control bytes: 0 = empty, 1 = deleted (tombstone), 2..129 = occupied hash fingerprint.
 //
-// Key and Value are stored in separately allocated arrays so that unused
-// slots do not require default constructors.
+// Entries are stored separately from control bytes so that bucket state stays
+// compact and lookup can inspect it without loading an entry.
 pub type HashMap[K: hash.Hash, V] struct {
-    keys: *K,
-    values: *V,
-    states: *u8,
+    entries: *Entry[K, V],
+    control_bytes: *u8,
     length: usize,
     cap: usize,
 
     pub func new() Self {
         return Self{
-            keys: nil,
-            values: nil,
-            states: nil,
+            entries: nil,
+            control_bytes: nil,
             length: 0,
             cap: 0,
         };
@@ -42,6 +42,18 @@ pub type HashMap[K: hash.Hash, V] struct {
 
     pub func is_empty(self: Self) bool {
         return self.length == 0;
+    }
+
+    pub func keys(self: Self) uses {iter.Yield[K]} {
+        let entries = []Entry[K, V](self.entries, self.cap);
+        let control_view = []u8(self.control_bytes, self.cap);
+        var index: usize = 0;
+        while index < self.cap {
+            if control_view[index] > 1 {
+                iter.Yield.emit(entries[index].key);
+            }
+            index += 1;
+        }
     }
 
     func hash_key(key: K) usize {
@@ -65,15 +77,15 @@ pub type HashMap[K: hash.Hash, V] struct {
             return (0, false, 0);
         }
 
-        let keys = []K(self.keys, self.cap);
-        let states = []u8(self.states, self.cap);
+        let entries = []Entry[K, V](self.entries, self.cap);
+        let control_view = []u8(self.control_bytes, self.cap);
         let fingerprint = HashMap[K, V].fingerprint(hash_value);
         var index = hash_value & (self.cap - 1);
         var first_deleted = self.cap;
         var probes: usize = 0;
 
         while probes < self.cap {
-            let state = states[index];
+            let state = control_view[index];
 
             if state == 0 {
                 if first_deleted != self.cap {
@@ -87,7 +99,7 @@ pub type HashMap[K: hash.Hash, V] struct {
                     first_deleted = index;
                 }
             } else if state == fingerprint {
-                if keys[index] == key {
+                if entries[index].key == key {
                     return (index, true, fingerprint);
                 }
             }
@@ -106,61 +118,50 @@ pub type HashMap[K: hash.Hash, V] struct {
         return HashMap[K, V].find_slot_hashed(self, key, HashMap[K, V].hash_key(key));
     }
 
-    func allocate_arrays(capacity: usize) (*K, *V, *u8) uses {mem.Alloc, Failure[mem.AllocationError]} {
-        let keys = mem.alloc[K](capacity);
-        let values = mem.alloc[V](capacity) catch Failure.raise(err) => {
-            mem.free(keys);
+    func allocate_arrays(capacity: usize) (*Entry[K, V], *u8) uses {mem.Alloc, Failure[mem.AllocationError]} {
+        let entries = mem.alloc[Entry[K, V]](capacity);
+        let control_view = mem.alloc[u8](capacity) catch Failure.raise(err) => {
+            mem.free(entries);
             Failure.raise(err);
         };
-        let states = mem.alloc[u8](capacity) catch Failure.raise(err) => {
-            mem.free(values);
-            mem.free(keys);
-            Failure.raise(err);
-        };
-        mem.zero_bytes(states);
-        return (keys.ptr, values.ptr, states.ptr);
+        mem.zero_bytes(control_view);
+        return (entries.ptr, control_view.ptr);
     }
 
     func rehash(self: *Self, new_capacity: usize) uses {mem.Alloc, Failure[mem.AllocationError]} {
         let arrays = HashMap[K, V].allocate_arrays(new_capacity);
-        let new_keys = arrays[0];
-        let new_values = arrays[1];
-        let new_states = arrays[2];
+        let new_entries = arrays[0];
+        let new_control = arrays[1];
 
-        let old_keys = []K(self.keys, self.cap);
-        let old_values = []V(self.values, self.cap);
-        let old_states = []u8(self.states, self.cap);
-        let new_keys_view = []K(new_keys, new_capacity);
-        let new_values_view = []V(new_values, new_capacity);
-        let new_states_view = []u8(new_states, new_capacity);
+        let old_entries = []Entry[K, V](self.entries, self.cap);
+        let old_control = []u8(self.control_bytes, self.cap);
+        let new_entries_view = []Entry[K, V](new_entries, new_capacity);
+        let new_control_view = []u8(new_control, new_capacity);
         var i: usize = 0;
         while i < self.cap {
-            if old_states[i] > 1 {
+            if old_control[i] > 1 {
                 var hasher = hash.DefaultHasher.new();
-                old_keys[i].hash(&hasher);
+                old_entries[i].key.hash(&hasher);
                 let hash_value = usize(hasher.finish());
                 index := hash_value & (new_capacity - 1);
 
-                while new_states_view[index] > 1 {
+                while new_control_view[index] > 1 {
                     index = (index + 1) & (new_capacity - 1);
                 }
 
-                new_keys_view[index] = old_keys[i];
-                new_values_view[index] = old_values[i];
-                new_states_view[index] = HashMap[K, V].fingerprint(hash_value);
+                new_entries_view[index] = old_entries[i];
+                new_control_view[index] = HashMap[K, V].fingerprint(hash_value);
             }
             i += 1;
         }
 
         if self.cap > 0 {
-            mem.free([]K(self.keys, self.cap));
-            mem.free([]V(self.values, self.cap));
-            mem.free([]u8(self.states, self.cap));
+            mem.free([]Entry[K, V](self.entries, self.cap));
+            mem.free([]u8(self.control_bytes, self.cap));
         }
 
-        self.keys = new_keys;
-        self.values = new_values;
-        self.states = new_states;
+        self.entries = new_entries;
+        self.control_bytes = new_control;
         self.cap = new_capacity;
     }
 
@@ -196,8 +197,9 @@ pub type HashMap[K: hash.Hash, V] struct {
         if self.cap > 0 {
             let slot = HashMap[K, V].find_slot_hashed(*self, key, hash_value);
             if slot[1] {
-                let old = ([]V(self.values, self.cap))[slot[0]];
-                ([]V(self.values, self.cap))[slot[0]] = value;
+                let entries = []Entry[K, V](self.entries, self.cap);
+                let old = entries[slot[0]].value;
+                entries[slot[0]].value = value;
                 return Some(old);
             }
 
@@ -217,9 +219,9 @@ pub type HashMap[K: hash.Hash, V] struct {
             }
         }
 
-        ([]K(self.keys, self.cap))[insertion_slot] = key;
-        ([]V(self.values, self.cap))[insertion_slot] = value;
-        ([]u8(self.states, self.cap))[insertion_slot] = insertion_fingerprint;
+        ([]Entry[K, V](self.entries, self.cap))[insertion_slot] =
+            Entry[K, V]{key: key, value: value};
+        ([]u8(self.control_bytes, self.cap))[insertion_slot] = insertion_fingerprint;
         self.length += 1;
         return None;
     }
@@ -230,7 +232,7 @@ pub type HashMap[K: hash.Hash, V] struct {
         }
         let slot = HashMap[K, V].find_slot(self, key);
         if slot[1] {
-            return Some(([]V(self.values, self.cap))[slot[0]]);
+            return Some(([]Entry[K, V](self.entries, self.cap))[slot[0]].value);
         }
         return None;
     }
@@ -252,17 +254,17 @@ pub type HashMap[K: hash.Hash, V] struct {
             return None;
         }
 
-        let value = ([]V(self.values, self.cap))[slot[0]];
-        ([]u8(self.states, self.cap))[slot[0]] = 1;
+        let value = ([]Entry[K, V](self.entries, self.cap))[slot[0]].value;
+        ([]u8(self.control_bytes, self.cap))[slot[0]] = 1;
         self.length -= 1;
         return Some(value);
     }
 
     pub func clear(self: *Self) {
-        let states = []u8(self.states, self.cap);
+        let control_view = []u8(self.control_bytes, self.cap);
         var i: usize = 0;
         while i < self.cap {
-            states[i] = 0;
+            control_view[i] = 0;
             i += 1;
         }
         self.length = 0;
@@ -270,14 +272,12 @@ pub type HashMap[K: hash.Hash, V] struct {
 
     pub func drop(self: *Self) uses {mem.Alloc} {
         if self.cap > 0 {
-            mem.free([]K(self.keys, self.cap));
-            mem.free([]V(self.values, self.cap));
-            mem.free([]u8(self.states, self.cap));
+            mem.free([]Entry[K, V](self.entries, self.cap));
+            mem.free([]u8(self.control_bytes, self.cap));
         }
 
-        self.keys = nil;
-        self.values = nil;
-        self.states = nil;
+        self.entries = nil;
+        self.control_bytes = nil;
         self.length = 0;
         self.cap = 0;
     }
@@ -285,16 +285,28 @@ pub type HashMap[K: hash.Hash, V] struct {
 
 instance[K: hash.Hash, V] iter.Iterable[Entry[K, V]] for HashMap[K, V] {
     func iterate(self: Self) uses {iter.Yield[Entry[K, V]]} {
-        let keys = []K(self.keys, self.cap);
-        let values = []V(self.values, self.cap);
-        let states = []u8(self.states, self.cap);
+        let entries = []Entry[K, V](self.entries, self.cap);
+        let control_view = []u8(self.control_bytes, self.cap);
         var index: usize = 0;
         while index < self.cap {
-            if states[index] > 1 {
-                iter.Yield[Entry[K, V]].emit(
-                    Entry[K, V]{key: keys[index], value: values[index]});
+            if control_view[index] > 1 {
+                iter.Yield[Entry[K, V]].emit(entries[index]);
             }
             index += 1;
         }
+    }
+}
+
+instance[K: hash.Hash + fmt.Display, V: fmt.Display] fmt.Display for HashMap[K, V] {
+    func format(self: Self, f: *fmt.Formatter) uses {io.Writer} {
+        fmt.write(f, "{{");
+        var emitted: usize = 0;
+        self.iterate() |> (entry) -> {
+            if emitted != 0 { fmt.write(f, ", "); }
+            fmt.write(f, "{}: {}", entry.key, entry.value);
+            emitted += 1;
+        };
+
+        fmt.write(f, "}}");
     }
 }
