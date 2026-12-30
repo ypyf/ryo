@@ -20,7 +20,9 @@ if (CMAKE_HOST_WIN32 AND NOT CMAKE_SYSTEM_NAME AND NOT CMAKE_TOOLCHAIN_FILE
         endif ()
     endif ()
     if (DEFINED ENV{VCPKG_INSTALLATION_ROOT})
-        set(CMAKE_TOOLCHAIN_FILE "$ENV{VCPKG_INSTALLATION_ROOT}/scripts/buildsystems/vcpkg.cmake")
+        # CMake embeds this path in a quoted include() in CMakeSystem.cmake.
+        string(REPLACE "\\" "/" CMAKE_TOOLCHAIN_FILE
+            "$ENV{VCPKG_INSTALLATION_ROOT}/scripts/buildsystems/vcpkg.cmake")
         if (DEFINED ENV{VCPKG_DEFAULT_TRIPLET})
             set(VCPKG_TARGET_TRIPLET "$ENV{VCPKG_DEFAULT_TRIPLET}" CACHE STRING "vcpkg target triplet")
         endif ()
